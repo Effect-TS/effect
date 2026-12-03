@@ -463,6 +463,65 @@ describe("HtmlServerVite.plugin", () => {
     expect(build).not.toHaveBeenCalled()
   })
 
+  it("fills Vite's CSP nonce placeholder per request in dev and production builds", async () => {
+    const placeholder = "__TEST_CSP_NONCE__"
+    const entry = "/src/entry.nonce.ts"
+    const expectNonce = (page: string, nonce: string) => {
+      expect(page.match(/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc=")[^>]*>/)?.[0])
+        .toContain(`nonce="${nonce}"`)
+      expect(page.match(/<link\b(?=[^>]*\brel="stylesheet")[^>]*>/)?.[0]).toContain(`nonce="${nonce}"`)
+      expect(page).toContain(`<script nonce="${nonce}" type="application/json" id="state">`)
+      expect(page).not.toContain(placeholder)
+    }
+
+    const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-nonce-"))
+    const sharedConfig = { html: { cspNonce: placeholder }, cacheDir: path.join(dir, "cache") }
+    try {
+      const server = await createServer(config({
+        ...sharedConfig,
+        server: { port: 0, strictPort: false, ws: false },
+        plugins: [plugin({ entry })]
+      }))
+      try {
+        await server.listen()
+        const get = async (nonce: string) => {
+          const response = await fetch(server.resolvedUrls!.local[0]!, { headers: { "x-nonce": nonce } })
+          expect(response.status).toBe(200)
+          return response.text()
+        }
+        expectNonce(await get("dev-1"), "dev-1")
+        const second = await get("dev-2")
+        expectNonce(second, "dev-2")
+        expect(second).not.toContain("nonce=\"dev-1\"")
+      } finally {
+        await server.close()
+      }
+
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      const builder = await createBuilder(config({
+        ...sharedConfig,
+        build: { outDir: clientOutDir, emptyOutDir: true },
+        plugins: [plugin({ entry, serverOutDir })]
+      }))
+      await builder.buildApp()
+
+      const built = (await import(pathToFileURL(path.join(serverOutDir, "index.js")).href)) as {
+        readonly handler: (request: Request) => Promise<Response>
+        readonly dispose: () => Promise<void>
+      }
+      try {
+        const response = await built.handler(new Request("http://localhost/", { headers: { "x-nonce": "prod-1" } }))
+        expect(response.status).toBe(200)
+        expectNonce(await response.text(), "prod-1")
+      } finally {
+        await built.dispose()
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   // Bun's and Deno's `node:http` report a response as handled after the reload starts disposing the old entry.
   it.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "disposes a server entry once its requests end, on reload and on close",
