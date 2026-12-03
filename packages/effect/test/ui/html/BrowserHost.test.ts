@@ -1120,7 +1120,27 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(app.textContent).toBe("abcd")
       }).pipe(Effect.scoped))
 
-    it.effect("audio and video in rows built alike are each made, as a private copy would load its source", () =>
+    it.effect("new rows built alike next to a kept row don't take the value typed into it", () =>
+      Effect.gen(function*() {
+        const RowMessage = UiSchema.TaggedEnum({ Set: { rows: Schema.Array(Schema.String) } })
+        const Rows = Html.component({
+          name: "TypedRows",
+          model: Schema.Array(Schema.String),
+          message: RowMessage
+        }).make({
+          init: () => ["b"],
+          update: (_, message) => message.rows,
+          view: (h, rows) => h.ul(rows.map((row) => h.li.key(row).children(h.input.attr("name", "field"))))
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Rows, {}, app)
+        app.querySelector("input")!.value = "typed"
+        root.send(RowMessage.Set({ rows: ["a", "b", "c", "d", "e"] }))
+        yield* tick
+        expect([...app.querySelectorAll("input")].map((input) => input.value)).toEqual(["", "typed", "", "", ""])
+      }).pipe(Effect.scoped))
+
+    it.effect("audio, video, scripts and details in rows built alike are each made", () =>
       Effect.gen(function*() {
         const Rows = Html.component({
           name: "MediaRows",
@@ -1131,7 +1151,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           update: ($) => $.model,
           view: (h) =>
             h.div(
-              ["a", "b", "c", "d"].map((row) => h.p(h.audio.attr("src", "/a.mp3"), h.video.attr("src", "/v.mp4"), row))
+              [
+                h.audio.attr("src", "/a.mp3"),
+                h.video.attr("src", "/v.mp4"),
+                h.el("details").attr("name", "group").attr("open", ""),
+                h.el("script").attr("type", "text/plain")
+              ].flatMap((element) => ["a", "b", "c", "d"].map((row) => h.p(element, row)))
             )
         })
         const cloneNode = Node.prototype.cloneNode
@@ -1145,7 +1170,30 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* BrowserHost.mountEffect(Rows, {}, app)
         expect(copies).toBe(0)
         expect(app.querySelectorAll("audio[src='/a.mp3']").length).toBe(4)
-        expect(app.textContent).toBe("abcd")
+        expect(app.textContent).toBe("abcd".repeat(4))
+      }).pipe(Effect.scoped))
+
+    it.effect("an element alike the three before it but for the order of its attribute writes gets the attribute its own writes give", () =>
+      Effect.gen(function*() {
+        // `TITLE` and `title` set one HTML attribute, so the later write wins.
+        const Rows = Html.component({
+          name: "AttributeOrder",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.section(
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("title", "B").attr("TITLE", "A")
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual(["B", "B", "B", "A"])
       }).pipe(Effect.scoped))
 
     it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>

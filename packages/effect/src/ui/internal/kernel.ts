@@ -58,10 +58,11 @@ export interface Host<N = any> {
     | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
-  /** With `clone`: a private copy of `node`, which `create` just built from `view`, for later elements of its shape, or `undefined` when copying it isn't the same as building it. */
-  readonly shape?: ((node: N, view: View.Element<any, any>) => N | undefined) | undefined
-  /** A deep copy of `shape`, or `undefined` when it can't go under `parent`. */
-  readonly clone?: ((shape: N, parent?: N | undefined) => N | undefined) | undefined
+  /**
+   * A deep copy of `node`, just built alike `view`, to build `view` under `parent`, or `undefined` when copying
+   * it isn't the same as building it. No `view` when `node` is itself such a copy, so known to copy.
+   */
+  readonly clone?: ((node: N, parent?: N | undefined, view?: View.Element<any, any>) => N | undefined) | undefined
   /** With `clone`: a node's first child. */
   readonly firstOf?: ((node: N) => N) | undefined
   readonly form?: ((node: N) => void) | undefined
@@ -324,11 +325,10 @@ export interface Tree {
   readonly context?: Context.Context<any> | undefined
   closing?: Set<Fiber.Fiber<any, any>> | undefined
   building?: Set<{ readonly flush: number }> | undefined
-  /** The element `create` built last, as it ended, how many in a row were built alike, and the shape it copies with the host's copy of it: see `same`. */
+  /** The element `create` built last, as it ended, its node while the next one built alike may copy it, and whether that node is a copy: see `same`. */
   built?: View.Element<any, any> | undefined
-  alike?: number | undefined
-  shape?: View.Element<any, any> | undefined
-  copy?: unknown
+  source?: unknown
+  copied?: boolean | undefined
   flush?: (() => number) | undefined
   builds?: number | undefined
   failedBuild?: number | undefined
@@ -947,8 +947,8 @@ export const flush = (
   try {
     flushNow(tree, from)
   } finally {
-    // A shape is kept for the flush that built it only, so it holds no old view.
-    tree.built = tree.shape = tree.copy = undefined
+    // Kept for the flush that built it only, so it holds no old view or node.
+    tree.built = tree.source = undefined
     leave(tree)
   }
 }
@@ -1647,30 +1647,31 @@ const setProps = (
 
 // Copying repeated shapes. A list's items, such as a table's rows, are mostly built from one shape. Making,
 // filling and inserting each of their nodes costs more than one deep `cloneNode` of a finished item and setting
-// its texts, so once three elements in a row are built alike, later ones of that shape are copied from the third.
-// Two alike may be a pair, whose copy would never be used.
+// its texts, so an element built alike the one built just before it is copied from that one's nodes. Every copy
+// is used, and none is kept past the next element built.
 // `same` keeps to shapes whose building runs nothing but the host's node writes: equal tags and attributes, and
-// no properties, mounts or headless layers. The host's `shape` refuses the rest, such as custom elements.
-/**
- * Whether `b` builds the same nodes as `a` but for its texts, and builds only nodes and attributes.
- * `a` is the tree's shape, which passed as a `b`, or the element built before `b`, whose nodes aren't kept.
- */
+// no properties, mounts or headless layers. The host's `clone` refuses the rest, such as custom elements.
+const names: Array<string> = []
+
+/** Whether `a` and `b` build the same nodes but for their texts, and build only nodes and attributes. */
 const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
   if (a._tag !== "Element" || b._tag !== "Element") {
     return a._tag === "Text" && b._tag === "Text"
   }
   if (
     a.tag !== b.tag || a.children.length !== b.children.length ||
+    a.props !== View.noFields || a.mount !== undefined || a.owned?.length ||
     b.props !== View.noFields || b.mount !== undefined || b.owned?.length
   ) return false
   if (a.attrs !== b.attrs) {
+    // In write order: two names, such as `TITLE` and `title`, may set one attribute, and the later write wins.
     let count = 0
-    for (const name in a.attrs) {
-      if (a.attrs[name] !== b.attrs[name]) return false
-      count++
+    for (const name in a.attrs) names[count++] = name
+    let index = 0
+    for (const name in b.attrs) {
+      if (index === count || names[index++] !== name || a.attrs[name] !== b.attrs[name]) return false
     }
-    for (const _ in b.attrs) count--
-    if (count !== 0) return false
+    if (index !== count) return false
   }
   for (let index = 0; index < a.children.length; index++) {
     if (!same(a.children[index]!, b.children[index]!)) return false
@@ -1683,7 +1684,7 @@ export const create = (
   inst: Instance,
   view: View.Node<any, any>,
   parent?: unknown,
-  // In a copy of the tree's shape: the node of the copy that `view` takes, in place of a new one.
+  // In a copy: the node of the copy that `view` takes, in place of a new one.
   copy?: unknown
 ): Rec => {
   const host = inst.tree.host
@@ -1694,13 +1695,11 @@ export const create = (
       return new Rec(view, copy, undefined, inst)
     case "Element": {
       const tree = inst.tree
-      const before = tree.built
-      const alike = tree.alike!
       // Hydration takes `clone` away while it adopts served nodes, which may be mid-flush.
       if (
-        copy === undefined && host.clone !== undefined && tree.copy !== undefined &&
-        same(tree.shape!, view)
-      ) copy = host.clone(tree.copy, parent)
+        copy === undefined && tree.source !== undefined && host.clone !== undefined &&
+        same(tree.built!, view)
+      ) copy = host.clone(tree.source, parent, tree.copied ? undefined : view)
       if (view.owned?.length) view = owned(inst, view, view.owned)
       const node = copy === undefined
         ? host.createElement(view.tag, view.props, parent)
@@ -1737,15 +1736,10 @@ export const create = (
         inst.live++
         ;(view.mount as unknown as Attachable)["~attach"](rec)
       }
-      // The third built in a row alike: its nodes are kept to copy for the rest.
-      if (copy === undefined && host.clone !== undefined) {
-        tree.alike = before !== undefined && same(before, view) ? alike + 1 : 1
-        if (tree.alike === 3) {
-          tree.shape = view
-          tree.copy = host.shape!(node, view)
-        }
-      }
+      // Only placed after this, so the next element built may copy it as it was built.
       tree.built = view
+      tree.source = node
+      tree.copied = copy !== undefined
       return rec
     }
     case "Child": {
@@ -1990,6 +1984,8 @@ const patchElement = (
   if (layers?.length) view = owned(inst, view, layers)
   rec.v = view
   rec.plain = false
+  // Its nodes no longer match the view built last.
+  inst.tree.source = undefined
   if (prev.attrs !== view.attrs) patchAttrs(host, node, prev.attrs, view.attrs)
   if (
     view.handlers !== prev.handlers || view.eventOptions !== prev.eventOptions

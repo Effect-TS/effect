@@ -30,11 +30,13 @@ export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
 
 // A copy is the same as building only if building runs nothing but node writes: a custom element's
 // constructor and callbacks would run in another order, a form is registered as it is made, and an
-// audio or video loads its source as it is made, even unconnected, so the private copy would load it
-// once more. Read from the view, as a form's named controls shadow its DOM methods.
+// audio or video starts loading as it is made. The copy is of a node already inserted, so it is also
+// refused where inserting changes what a copy takes: a script is marked as run, and a named details
+// may be closed. Read from the view, as a form's named controls shadow its DOM methods.
 const copyable = (view: View.Node<any, any>): boolean =>
   view._tag !== "Element" ||
-  !isCustomTag(view.tag) && !/^(?:form|audio|video)$/i.test(view.tag) && view.children.every(copyable)
+  !isCustomTag(view.tag) && !/^(?:form|audio|video|script|details)$/i.test(view.tag) &&
+    view.children.every(copyable)
 
 /** @internal */
 export const attributeOf = (
@@ -834,8 +836,8 @@ export const makeHost = (
       return element
     },
     form,
-    shape: (node, view) => copyable(view) ? node.cloneNode(true) : undefined,
-    clone: (shape, parent) => fits(parent!, shape) ? shape.cloneNode(true) : undefined,
+    clone: (node, parent, view) =>
+      (view === undefined || copyable(view)) && fits(parent!, node) ? node.cloneNode(true) : undefined,
     firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
