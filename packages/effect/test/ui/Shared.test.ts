@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Component, MessageLog, UiSchema } from "effect/ui"
+import { Component, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
 import { defect } from "./utils/scoped.ts"
@@ -1144,6 +1144,8 @@ describe("a component that reads its own kind", () => {
     update: (_, message) => NestMessage.match(message, { ChangedBelow: ({ open }) => open }),
     parts: (p, below) => ({ nested: p.reads.parent !== undefined, below })
   })
+  type NestParts = { readonly nested: boolean; readonly below: number }
+  const labelOf = (name: string, nest: NestParts) => `${name} ${nest.nested ? "nested" : "outer"} ${nest.below}`
   const Toggle = UiSchema.TaggedEnum({ Toggled: {} })
   const Nests = Component.define({
     name: "Nests",
@@ -1153,14 +1155,7 @@ describe("a component that reads its own kind", () => {
     init: () => true,
     update: ($) => !$.model,
     view: (h, open) => {
-      const label = (
-        name: string,
-        nest: { readonly nested: boolean; readonly below: number }
-      ) =>
-        h.el(
-          "span",
-          `${name} ${nest.nested ? "nested" : "outer"} ${nest.below}`
-        )
+      const label = (name: string, nest: NestParts) => h.el("span", labelOf(name, nest))
       return Nest(h, {
         props: { open: true },
         view: (outerNest) =>
@@ -1197,6 +1192,38 @@ describe("a component that reads its own kind", () => {
       assert.deepStrictEqual(labels(), [
         "a outer 1",
         "b nested 0",
+        "c nested 0"
+      ])
+    })))
+
+  const Moves = Component.define({
+    name: "Moves",
+    model: Schema.Boolean,
+    message: Toggle
+  }).make({
+    init: () => false,
+    update: ($) => !$.model,
+    view: (h, moved) => {
+      const nest = (key: string, below?: View.Content<typeof Toggle.Type, any>) =>
+        Nest(h, {
+          key,
+          props: { open: true },
+          view: (n) => h.el("div", [h.el("span", labelOf(key, n)), below])
+        })
+      const middle = nest("b", nest("c"))
+      return nest("a", moved ? h.el("section", [middle]) : middle)
+    }
+  })
+
+  it.effect("reports to the one above after moving under another element", () =>
+    provideHost(Effect.gen(function*() {
+      const root = yield* TestHost.mount(Moves, {})
+      yield* TestHost.settle
+      root.send(Toggle.Toggled())
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.all(Locator.tag("span")).map(Locator.textOf), [
+        "a outer 2",
+        "b nested 1",
         "c nested 0"
       ])
     })))

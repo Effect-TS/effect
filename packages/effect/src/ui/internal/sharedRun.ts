@@ -102,7 +102,8 @@ const within = (inst: Inst, top: Inst): boolean => {
  */
 export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
 
-// The nearest owner whose readers `inst` is among.
+// A remount starts before the old instance closes. Owners iterate in start order,
+// so prefer the later owner at the same path and exclude the reader's own path.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
@@ -117,8 +118,8 @@ const above = (
   for (const owner of sharedOf(inst.tree).owners) {
     const prefix = readersPrefix(owner)
     if (
-      !owner.closed && owner !== inst && prefix.length > depth && paths.some((path) => path.startsWith(prefix)) &&
-      test(owner)
+      !owner.closed && owner.path !== inst.path && (prefix.length > depth || owner.path === found?.path) &&
+      paths.some((path) => path.startsWith(prefix)) && test(owner)
     ) {
       found = owner
       depth = prefix.length
