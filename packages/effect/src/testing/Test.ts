@@ -165,9 +165,14 @@ const emptyConfig: Config = {
  *
  * The layers remove what they provide from the services the spec needs. A
  * shared layer can only need what shared layers above it provide; a local
- * one, what any layer above it or the shared layer beside it provides. A
- * service several provide comes from the nearest, a local layer winning
- * over the shared one beside it, and any of them over the test services.
+ * one, what any layer above it or the shared layer beside it provides.
+ *
+ * Layers stack in two tracks. The shared layers of a test and the suites
+ * above it stack, each built with those above it, the nearest winning: the
+ * hooks and dynamic suites see them. The local ones stack the same way, over
+ * all the shared ones: a test sees its test services, the shared track over
+ * them, and the local track over both, so a local layer wins over any shared
+ * one.
  *
  * The nearest suite or test that sets a setting, `failing`, `ignore` or
  * `concurrency` wins; tags and layers add up, from the outermost.

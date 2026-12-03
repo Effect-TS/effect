@@ -629,19 +629,27 @@ export default Test.register(function*() {
         assert.strictEqual(Cause.squash(failureOf(yield* resultOf(spec)).cause), "no counter")
       })
 
-      yield* Test.test("the nearest layer wins, a local over the shared beside it")(function*() {
-        const counter = (id: number) => Layer.succeed(Counter, { id })
-        const expect = (expected: number) =>
-          Effect.flatMap(Effect.service(Counter), ({ id }) => id === expected ? Effect.void : Effect.fail(id))
-        const spec = Test.suite({ label: "outer", local: counter(1), shared: counter(2) })([
-          Test.test("local over the shared beside it")(expect(1)),
-          Test.suite({ label: "inner", shared: counter(3) })([
-            Test.test("an inner shared over an outer local")(expect(3)),
-            Test.test({ label: "a local over all", local: counter(4) })(expect(4))
+      yield* Test.test("layers stack in two tracks, the nearest winning in each, and locals over shared ones")(
+        function*() {
+          const counter = (id: number) => Layer.succeed(Counter, { id })
+          const expect = (expected: number) =>
+            Effect.flatMap(Effect.service(Counter), ({ id }) => id === expected ? Effect.void : Effect.fail(id))
+          const spec = Test.suite({ label: "outer", shared: counter(1) })([
+            Test.suite({ label: "inner", shared: counter(2) })([
+              Test.test("the nearest shared")(expect(2)),
+              Test.beforeEach(expect(2)),
+              Test.test({ label: "a local over the shared beside it", local: counter(3) })(expect(3))
+            ]),
+            Test.suite({ label: "with a local", local: counter(4) })([
+              Test.suite({ label: "inner", shared: counter(5) })([
+                Test.test("an outer local over an inner shared")(expect(4)),
+                Test.beforeEach(expect(5))
+              ])
+            ])
           ])
-        ])
-        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 3)
-      })
+          assert.strictEqual((yield* TestExecutor.run(spec)).passed, 3)
+        }
+      )
 
       yield* Test.test("a local layer can use the layers above it and the shared layer beside it")(function*() {
         const doubled = Layer.effect(Counter, Effect.map(Effect.service(Counter), ({ id }) => ({ id: id * 2 })))
