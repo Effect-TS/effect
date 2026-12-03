@@ -826,6 +826,27 @@ export const makeHost = (
       return element
     },
     form,
+    // A copy is the same as building only if building runs nothing: a custom element's constructor and
+    // callbacks would run in another order, and a form is registered as it is made.
+    shape(node) {
+      for (const element of [node as globalThis.Element, ...(node as globalThis.Element).querySelectorAll("*")]) {
+        if (
+          isCustomTag(element.localName) || element.localName === "form" ||
+          element.hasAttribute("is")
+        ) return
+      }
+      return node.cloneNode(true)
+    },
+    clone(shape, parent) {
+      if (!fits(parent!, shape)) return
+      const nodes: Array<globalThis.Node> = []
+      const add = (node: globalThis.Node) => {
+        nodes.push(node)
+        for (let kid = node.firstChild; kid !== null; kid = kid.nextSibling) add(kid)
+      }
+      add(shape.cloneNode(true))
+      return nodes
+    },
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
       ;(node as globalThis.Text).data = text
