@@ -51,6 +51,7 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  */
 export interface Options {
   readonly islands?: Markdown.IslandDefinitions | undefined
+  readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?:
     | MarkdownParser.FrontmatterDefinition
     | ReadonlyArray<FrontmatterRule>
@@ -144,8 +145,8 @@ export interface TransformResult {
  * @since 4.2.0
  */
 export const markdown = (options: Options = {}): Plugin => {
-  const { frontmatter, islands } = options
-  MarkdownParser.parseMarkdown("", { islands })
+  const { frontmatter, inlineIslands, islands } = options
+  MarkdownParser.parseMarkdown("", { islands, inlineIslands })
   const schemaFor = isRules(frontmatter) ? selectByPath(frontmatter) : constant(checked(frontmatter))
   let root = path.resolve()
   return {
@@ -159,6 +160,7 @@ export const markdown = (options: Options = {}): Plugin => {
       }
       const parsed = MarkdownParser.parseMarkdownWithFrontmatter(source, {
         islands,
+        inlineIslands,
         frontmatter: schemaFor(root, source, id)
       })
       const fields = Option.match(parsed.frontmatter, {

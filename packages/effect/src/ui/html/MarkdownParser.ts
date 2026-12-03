@@ -2,12 +2,12 @@
  * Parses Markdown source into a `Markdown.Document`, with no dependencies.
  *
  * The parser follows CommonMark and adds GFM tables, strikethrough,
- * autolinks and task lists, and `::Name` and `:::Name` island directives.
- * Strict parsing reports the construct and line for unsupported syntax:
- * raw HTML, reference links and images, footnotes, inline
- * directives, leaf directive labels, and URLs that fail
- * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is
- * text.
+ * autolinks and task lists, `::Name` and `:::Name` block islands, and
+ * `:Name[label]{key="value"}` inline islands. Strict parsing reports the
+ * construct and line for unsupported syntax: raw HTML, reference links and
+ * images, footnotes, leaf directive labels, a block island written inside
+ * a line, and URLs that fail `Markdown.isAllowedUrl`. A bare `:name` in
+ * prose, such as `10:30`, is text.
  *
  * `parseMarkdownLenient` recovers unsupported syntax as text and returns
  * diagnostics alongside the document.
@@ -66,9 +66,11 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  *
  * **Details**
  *
- * With `islands`, a directive whose name isn't listed, an attribute its
- * schema doesn't declare, or a value its schema rejects is a problem.
- * Without it, any island parses.
+ * `islands` lists the block islands (`::Name` and `:::Name`) and
+ * `inlineIslands` the inline ones (`:Name[label]{...}`). With either set,
+ * both lists are closed, and a missing one is empty: an island whose name
+ * isn't listed for its position, an attribute its schema doesn't declare, or
+ * a value its schema rejects is a problem. With neither, any island parses.
  *
  * With `frontmatter`, a leading `---` block of flat `key: value` lines is
  * checked against the schema and left out of the document. Without it, a
@@ -81,6 +83,7 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  */
 export interface Options {
   readonly islands?: Markdown.IslandDefinitions | undefined
+  readonly inlineIslands?: Markdown.IslandDefinitions | undefined
   readonly frontmatter?: FrontmatterDefinition | undefined
 }
 
@@ -111,14 +114,19 @@ export interface LenientParsed extends Parsed {
 
 const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
 
-const checkOptions = (options: Options): Options => {
-  for (const [name, schema] of Object.entries(options.islands ?? {})) {
+const checkIslands = (islands: Markdown.IslandDefinitions | undefined, noun: string) => {
+  for (const [name, schema] of Object.entries(islands ?? {})) {
     if (!isStruct(schema)) {
       throw new Error(
-        `Island "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
+        `${noun} "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
       )
     }
   }
+}
+
+const checkOptions = (options: Options): Options => {
+  checkIslands(options.islands, "Island")
+  checkIslands(options.inlineIslands, "Inline island")
   if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
     throw new Error(
       "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
@@ -170,24 +178,36 @@ const allowedText = (allowed: ReadonlyArray<string>, noun: string): string =>
     ? `It takes no ${noun}.`
     : `Allowed ${noun}: ${allowed.join(", ")}.`
 
-const islandCheck = (islands: Markdown.IslandDefinitions) =>
+const islandCheck = (
+  islands: Markdown.IslandDefinitions,
+  inlineIslands: Markdown.IslandDefinitions
+) =>
 (
   name: string,
   attributes: Readonly<Record<string, string>>,
-  line: number
+  line: number,
+  inline: boolean
 ): string | undefined => {
-  if (!Object.hasOwn(islands, name)) {
-    return `Unknown island "${name}" (line ${line}). Allowed islands: ${Object.keys(islands).join(", ")}.`
+  const definitions = inline ? inlineIslands : islands
+  const noun = inline ? "inline island" : "island"
+  if (!Object.hasOwn(definitions, name)) {
+    const allowed = Object.keys(definitions)
+    const hint = inline && Object.hasOwn(islands, name)
+      ? ` "${name}" is a block island: write \`::${name}\` on its own line.`
+      : ""
+    return `Unknown ${noun} "${name}" (line ${line}). ${
+      allowed.length === 0 ? `No ${noun}s are declared.` : `Allowed ${noun}s: ${allowed.join(", ")}.`
+    }${hint}`
   }
-  const problem = checkFields(islands[name], attributes)
+  const problem = checkFields(definitions[name], attributes)
   if (problem === undefined) {
     return undefined
   }
   return problem._tag === "Unknown"
-    ? `Unknown attribute "${problem.name}" for island "${name}" (line ${line}). ${
+    ? `Unknown attribute "${problem.name}" for ${noun} "${name}" (line ${line}). ${
       allowedText(problem.allowed, "attributes")
     }`
-    : `Invalid attributes for island "${name}" (line ${line}). ${problem.detail}`
+    : `Invalid attributes for ${noun} "${name}" (line ${line}). ${problem.detail}`
 }
 
 const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
@@ -255,7 +275,7 @@ const parseFrontmatter = (
  * Recovery preserves surrounding structure. For example, `<br>` becomes
  * text inside its table cell. Recovery depends on the construct:
  *
- * - Raw HTML, inline directives and reference definitions become literal text.
+ * - Raw HTML, invalid inline islands and reference definitions become literal text.
  * - Reference links, reference images, footnote references and links or images
  *   with disallowed URLs retain their source delimiters as text. Markdown
  *   inside their labels still parses. Disallowed autolinks become literal text.
@@ -271,9 +291,10 @@ const parseFrontmatter = (
  *
  * **Gotchas**
  *
- * Pass `islands: {}` to recover unregistered directives as text. Without
- * `islands`, any valid `::Name` directive parses as an island, which renders
- * nothing unless a view is registered for it.
+ * Pass `islands: {}` to recover unregistered islands as text. Without
+ * `islands` or `inlineIslands`, any valid `::Name` or `:Name[label]`
+ * directive parses as an island, which renders nothing unless a view is
+ * registered for it.
  *
  * **Example** (Parsing a streamed answer)
  *
@@ -298,7 +319,7 @@ export const parseMarkdownLenient = (
   input: string,
   options: Options = {}
 ): LenientParsed => {
-  const { frontmatter, islands } = checkOptions(options)
+  const { frontmatter, inlineIslands, islands } = checkOptions(options)
   const source = input.replace(/^\uFEFF/, "")
   const split = splitFrontmatter(source)
   const problems: Array<Problem> = []
@@ -317,7 +338,11 @@ export const parseMarkdownLenient = (
       }
     }
   }
-  const parsed = parse(body, { island: islands === undefined ? undefined : islandCheck(islands) })
+  const parsed = parse(body, {
+    island: islands === undefined && inlineIslands === undefined
+      ? undefined
+      : islandCheck(islands ?? {}, inlineIslands ?? {})
+  })
   for (const { line, message } of parsed.problems) {
     problems.push({ line, message })
   }

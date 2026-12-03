@@ -87,6 +87,84 @@ describe("parseMarkdown", () => {
     ])
   })
 
+  it("parses inline islands with phrasing labels wherever inline content is parsed", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+    const island = (
+      name: string,
+      attributes: Record<string, string>,
+      ...content: ReadonlyArray<object>
+    ) => ({ _tag: "InlineIsland", name, attributes, content })
+    const cell = (...content: ReadonlyArray<object>) => ({ _tag: "TableCell", content })
+    const url = (value: string) => ({ _tag: "Link", url: value, title: Option.none(), content: [text(value)] })
+
+    expect(
+      parseMarkdown(
+        lines(
+          "Kill the :ZombieTooltip{zombie=\"mangler\"} first, hold :Kbd[**Shift**], [see :Kbd[F1]](/help) ![press :Kbd[Esc]](/esc.png).",
+          "",
+          "| Enemy | Weakness |",
+          "| --- | --- |",
+          "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
+          "",
+          ":Kbd[https://example.com]{} :Kbd[https://example.com/?f[a[b]]=1]{}"
+        ),
+        {
+          inlineIslands: {
+            ZombieTooltip: Schema.Struct({ zombie: Schema.String }),
+            Kbd: Schema.Struct({})
+          }
+        }
+      ).blocks
+    ).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [
+          text("Kill the "),
+          island("ZombieTooltip", { zombie: "mangler" }),
+          text(" first, hold "),
+          island("Kbd", {}, { _tag: "Strong", content: [text("Shift")] }),
+          text(", "),
+          {
+            _tag: "Link",
+            url: "/help",
+            title: Option.none(),
+            content: [text("see "), island("Kbd", {}, text("F1"))]
+          },
+          text(" "),
+          { _tag: "Image", url: "/esc.png", alt: "press Esc", title: Option.none() },
+          text(".")
+        ]
+      },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: { _tag: "TableRow", cells: [cell(text("Enemy")), cell(text("Weakness"))] },
+        bodyRows: [{
+          _tag: "TableRow",
+          cells: [
+            cell(
+              island(
+                "ZombieTooltip",
+                { zombie: "mangler" },
+                text("the "),
+                { _tag: "Emphasis", content: [text("mangler")] }
+              )
+            ),
+            cell(text("Fire"))
+          ]
+        }]
+      },
+      {
+        _tag: "Paragraph",
+        content: [
+          island("Kbd", {}, url("https://example.com")),
+          text(" "),
+          island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))
+        ]
+      }
+    ])
+  })
+
   it("reads island attributes with spaces around =, merged classes, and literal backslashes", () => {
     const Counter = Schema.Struct({
       label: Schema.optionalKey(Schema.String),
@@ -191,7 +269,7 @@ describe("parseMarkdown", () => {
       lines(
         "# Title",
         "",
-        "Prose with a [link](https://example.com).",
+        "Prose with a [link](https://example.com) and :Kbd[*Shift*]{size=\"s\"}.",
         "",
         "3. starts at three",
         "",
@@ -264,15 +342,47 @@ describe("parseMarkdown", () => {
       .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
   })
 
-  it("rejects inline directives", () => {
-    expect(() => parseMarkdown("An inline :Counter[label] directive."))
+  it("validates inline islands against the inline islands only", () => {
+    const islands = { Callout: Schema.Struct({}) }
+    const inlineIslands = { ZombieTooltip: Schema.Struct({ zombie: Schema.String }) }
+
+    expect(() => parseMarkdown("Kill the :Zombie{} first.", { islands, inlineIslands }))
+      .toThrowError("Unknown inline island \"Zombie\" (line 1). Allowed inline islands: ZombieTooltip.")
+    expect(() => parseMarkdown("A :Callout[note] here.", { islands, inlineIslands }))
+      .toThrowError(/Unknown inline island "Callout" \(line 1\).*`::Callout`/)
+    expect(() => parseMarkdown("A :ZombieTooltip{zombi=\"x\"}.", { inlineIslands }))
       .toThrowError(
-        /Inline directives are not supported/
+        "Unknown attribute \"zombi\" for inline island \"ZombieTooltip\" (line 1). Allowed attributes: zombie."
       )
-    expect(() => parseMarkdown("An inline :Counter{step=2} directive."))
-      .toThrowError(
-        /Inline directives are not supported/
+    for (
+      const source of [
+        "A :ZombieTooltip{zombie=} here.",
+        "A :ZombieTooltip{zombie=\"x}.",
+        "A :ZombieTooltip[a]{zombie=\"x}."
+      ]
+    ) {
+      expect(() => parseMarkdown(source, { inlineIslands })).toThrowError(/Malformed attributes/)
+    }
+    expect(() => parseMarkdown("Press :Kbd{} now.", { islands }))
+      .toThrowError(/Unknown inline island "Kbd"/)
+  })
+
+  it("rejects a block island written in inline position", () => {
+    const sources = [
+      ["Kill the ::ZombieTooltip{zombie=\"mangler\"} first.", 1],
+      [lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |"), 3]
+    ] as const
+    for (const [source, line] of sources) {
+      expect(() => parseMarkdown(source)).toThrowError(
+        new RegExp(`"ZombieTooltip".*\\(line ${line}\\).*own line.*\`:ZombieTooltip\\{`)
       )
+    }
+    expect(parseMarkdown("Style ::before and call std::vector{1}.").blocks).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: "Style ::before and call std::vector{1}." }]
+      }
+    ])
   })
 
   it("keeps a bare :name in prose as text", () => {
@@ -287,7 +397,7 @@ describe("parseMarkdown", () => {
   it("rejects a line holding only :Name as a mistyped island", () => {
     for (const line of [":Counter", "  :Counter", "\t:Counter"]) {
       expect(() => parseMarkdown(lines("Prose.", line))).toThrowError(
-        /Unsupported markdown node "textDirective" \(line 2\)/
+        /\(line 2\).*`::Counter`.*`:Counter\{\}`/
       )
     }
   })
@@ -615,7 +725,7 @@ describe("parseMarkdownLenient", () => {
       paragraph(text(":::"))
     ])
     expect(frontmatter).toStrictEqual(Option.none())
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 21])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })

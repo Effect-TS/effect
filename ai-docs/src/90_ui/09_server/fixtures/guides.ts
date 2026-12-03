@@ -15,6 +15,14 @@ export const GuideIslands = {
   NoteActivity: Schema.Struct({ note: Schema.String })
 }
 
+// Inline islands sit inside a line of prose or a table cell:
+// `:Kbd[Ctrl+S]`, with optional `{key="value"}` attributes after the label.
+// They are a separate vocabulary, so a block island used inside a line fails
+// the build instead of rendering a block element inside a paragraph.
+export const GuideInlineIslands = {
+  Kbd: Schema.Struct({})
+}
+
 // Flat `key: value` lines between `---` fences. A field the struct doesn't
 // know fails the build.
 export const GuideFrontmatter = Schema.Struct({

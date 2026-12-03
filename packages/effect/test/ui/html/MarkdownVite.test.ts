@@ -63,6 +63,10 @@ describe("markdown", () => {
       .toThrowError(
         "Unknown island \"Conuter\" (line 1). Allowed islands: Counter."
       )
+    expect(() =>
+      markdown({ inlineIslands: { Kbd: Schema.Struct({}) } })
+        .transform("Press :Kbd{x=\"1\"}.", "/site/src/content/post.md")
+    ).toThrowError(/Unknown attribute "x" for inline island "Kbd"/)
   })
 
   it("checks its options when the plugin is created", () => {
@@ -71,6 +75,9 @@ describe("markdown", () => {
     } as unknown as MarkdownParser.Options
 
     expect(() => markdown(malformed)).toThrowError(/must be a Schema struct/)
+    expect(() => markdown({ inlineIslands: { Kbd: Schema.String } } as unknown as MarkdownVite.Options)).toThrowError(
+      /must map to a Schema struct/
+    )
   })
 
   describe("per-path frontmatter", () => {

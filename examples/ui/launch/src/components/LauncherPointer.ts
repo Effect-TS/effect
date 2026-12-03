@@ -1,5 +1,4 @@
-import type { View } from "effect/ui"
-import type { Html } from "effect/ui/html"
+import type { Html, Markdown } from "effect/ui/html"
 
 const drawing = {
   fill: "none",
@@ -15,7 +14,7 @@ const drawing = {
  */
 export const LauncherPointer = <M>(
   h: Html.H<M>,
-  content: ReadonlyArray<View.Content<M>>
+  content: Markdown.InlineContent<M>
 ) =>
   h.div.class("launcher-section mx-auto mt-[1.1em] max-w-(--column)")
     .children(

@@ -11,7 +11,7 @@ import * as Prompt from "#domain/Prompt"
 import { fromDocument, fromHeading } from "#domain/Section"
 import { Snippets } from "#domain/Snippet"
 import { Effect, Option, Schema, Stream } from "effect"
-import { Head, Subscription, type View } from "effect/ui"
+import { Head, Subscription } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import source, { frontmatter } from "./article.md"
 import { Counter } from "./autocounter/Counter.ts"
@@ -45,7 +45,7 @@ const heading =
 
 const Caption = <M>(
   h: Html.H<M>,
-  content: ReadonlyArray<View.Content<M>>
+  content: Markdown.InlineContent<M>
 ) =>
   content.length > 0 &&
   h.figcaption.class(caption).children(content)
