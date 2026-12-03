@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { assertNone, assertSome } from "@effect/vitest/utils"
 import { Channel, Effect, Ref, Result, Stream } from "effect"
 import { Xml } from "effect/encoding"
 
@@ -632,21 +633,21 @@ describe("Xml", () => {
         const [a] = yield* elements(xml, ["r", "a"], { namespaces: "strict" })
         const [c, b] = a.children as ReadonlyArray<Xml.Element>
         // Inherit bindings from outside the collected tree
-        assert.deepStrictEqual(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
-        assert.deepStrictEqual(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
-        assert.deepStrictEqual(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
-        assert.deepStrictEqual(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
-        assert.isUndefined(Xml.resolveQName(b, "p:Item"))
+        assertSome(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
+        assertSome(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
+        assertSome(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
+        assertSome(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
+        assertNone(Xml.resolveQName(b, "p:Item"))
         // Match attributes by namespace URI
-        assert.strictEqual(Xml.attribute(a, xsi, "type"), "t:Order")
-        assert.strictEqual(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
-        assert.strictEqual(Xml.attribute(a, "", "n"), "1")
-        assert.isUndefined(Xml.attribute(a, "urn:d", "n"))
+        assertSome(Xml.attribute(a, xsi, "type"), "t:Order")
+        assertSome(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
+        assertSome(Xml.attribute(a, "", "n"), "1")
+        assertNone(Xml.attribute(a, "urn:d", "n"))
         // Read only element-local declarations in the xmlns namespace
         const xmlns = "http://www.w3.org/2000/xmlns/"
-        assert.strictEqual(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
-        assert.strictEqual(Xml.attribute(c, xmlns, "t"), "urn:u")
-        assert.isUndefined(Xml.attribute(a, xmlns, "t"))
+        assertSome(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
+        assertSome(Xml.attribute(c, xmlns, "t"), "urn:u")
+        assertNone(Xml.attribute(a, xmlns, "t"))
         const plain: Xml.Element = { name: "a", attributes: { n: "1" }, children: [] }
         assert.throws(() => Xml.attribute(plain, "", "n"))
         assert.throws(() => Xml.resolveQName(plain, "a"))

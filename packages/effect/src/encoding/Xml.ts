@@ -22,6 +22,7 @@ import * as Cause from "../Cause.ts"
 import * as Channel from "../Channel.ts"
 import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
+import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import { isWellFormed } from "../String.ts"
@@ -616,7 +617,7 @@ export const elements = <IE = never, Done = unknown>(
 }
 
 /**
- * Returns an attribute's value by namespace URI and local name, or `undefined`
+ * Returns an attribute's value by namespace URI and local name, or `Option.none()`
  * if absent.
  *
  * **Details**
@@ -634,7 +635,7 @@ export const elements = <IE = never, Done = unknown>(
  * **Example** (Reading `xsi:type`)
  *
  * ```ts import.meta.vitest
- * import { Effect, Stream } from "effect"
+ * import { Effect, Option, Stream } from "effect"
  * import { Xml } from "effect/encoding"
  *
  * const xsi = "http://www.w3.org/2001/XMLSchema-instance"
@@ -647,7 +648,7 @@ export const elements = <IE = never, Done = unknown>(
  *     Stream.runCollect
  *   )
  * )
- * Xml.attribute(a, xsi, "type") // => "Order"
+ * Xml.attribute(a, xsi, "type") // => Option.some("Order")
  * ```
  *
  * @see {@link resolveQName} for resolving a qualified name in a value
@@ -656,33 +657,33 @@ export const elements = <IE = never, Done = unknown>(
  * @category accessors
  * @since 4.2.1
  */
-export const attribute = (element: Element, namespace: string, localName: string): string | undefined => {
+export const attribute = (element: Element, namespace: string, localName: string): Option.Option<string> => {
   const namespaces = namespacesOf(element)
   const attributes = element.attributes
   if (namespace === xmlnsNamespace) {
     const name = localName === "xmlns" ? localName : `xmlns:${localName}`
-    return Object.hasOwn(attributes, name) ? attributes[name] : undefined
+    return Object.hasOwn(attributes, name) ? Option.some(attributes[name]) : Option.none()
   }
   if (namespace === "") {
     // The xmlns attribute belongs to the xmlns namespace
     return localName !== "xmlns" && !localName.includes(":") && Object.hasOwn(attributes, localName)
-      ? attributes[localName]
-      : undefined
+      ? Option.some(attributes[localName])
+      : Option.none()
   }
   for (const name in attributes) {
     if (!Object.hasOwn(attributes, name)) continue
     const colon = name.length - localName.length - 1
     if (colon > 0 && name.charCodeAt(colon) === COLON && name.endsWith(localName)) {
       const prefix = name.slice(0, colon)
-      if (lookupNamespace(namespaces, prefix) === namespace) return attributes[name]
+      if (lookupNamespace(namespaces, prefix) === namespace) return Option.some(attributes[name])
     }
   }
-  return undefined
+  return Option.none()
 }
 
 /**
  * Resolves a qualified name in a value, such as `tns:Order`, using an element's
- * namespace bindings. Returns `undefined` for an invalid name or undeclared prefix.
+ * namespace bindings. Returns `Option.none()` for an invalid name or undeclared prefix.
  *
  * **Details**
  *
@@ -700,16 +701,16 @@ export const attribute = (element: Element, namespace: string, localName: string
  * @category accessors
  * @since 4.2.1
  */
-export const resolveQName = (element: Element, value: string): QName | undefined => {
+export const resolveQName = (element: Element, value: string): Option.Option<QName> => {
   const namespaces = namespacesOf(element)
   let end = value.length
   while (end > 0 && isSpace(value.charCodeAt(end - 1))) end--
   const name = value.slice(skipSpace(value, 0, end), end)
   const colon = isName(name) ? qnameColon(name) : -2
-  if (colon === -2) return undefined
-  if (colon === -1) return { namespace: lookupNamespace(namespaces, "") ?? "", localName: name }
+  if (colon === -2) return Option.none()
+  if (colon === -1) return Option.some({ namespace: lookupNamespace(namespaces, "") ?? "", localName: name })
   const namespace = lookupNamespace(namespaces, name.slice(0, colon))
-  return namespace === undefined ? undefined : { namespace, localName: name.slice(colon + 1) }
+  return namespace === undefined ? Option.none() : Option.some({ namespace, localName: name.slice(colon + 1) })
 }
 
 const namespacesOf = (element: Element): Namespaces => {
