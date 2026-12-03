@@ -14,3 +14,7 @@ Base: `07c9262e73e9e594838d60426f441da52d0b3d93`. Run every script from the root
 - `modules.mjs <entry> [n]`: minified bytes per input module of a bundle.
 
 The measure is two runs of `pnpm bench-ui --base 07c9262e --rounds 5`, scored by the lowest of the nine median improvements, taking the worse run.
+- `shapes.mjs <root,...> [kinds] [n] [rounds] [steps]`: time to build n keyed bench-shaped rows of a kind (unlike, pairs, triples, varying, uniform) per source tree, rotating order, with each tree's median per-round ratio against the first. A root needs only `packages/effect/src` and `packages/effect/package.json`.
+- `clear-layout-probe.mjs [reps]`: plain-DOM clear of 1000 laid-out rows, by how the rows were made (setAttribute, cloned, shallow copies per cell, className, no attributes).
+- `clone-source-probe.mjs`: plain-DOM cost of cloning the previous inserted row against a private detached copy.
+- `ab.mjs` and `sizes.mjs` resolve `effect` to each root's `packages/effect/src`, so a worktree without node_modules works as a root.

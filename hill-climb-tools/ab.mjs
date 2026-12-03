@@ -5,6 +5,7 @@
 // A root holds packages/effect/benchmark/ui/rows/entry.ts and packages/effect/src. Run from the effect repo root.
 import { execSync } from "node:child_process"
 import { createRequire } from "node:module"
+import * as fs from "node:fs"
 import * as path from "node:path"
 const require = createRequire(path.resolve("packages/effect/package.json"))
 const { build } = require("esbuild")
@@ -17,7 +18,14 @@ const variant = process.argv[7] ?? "lazy"
 const bundle = async (root) => (await build({
   entryPoints: [path.join(root, "packages/effect/benchmark/ui/rows/entry.ts")], bundle: true, minify: true,
   format: "iife", platform: "browser", target: "es2023", define: { "process.env.NODE_ENV": "\"production\"" },
-  conditions: ["production"], write: false, logLevel: "error"
+  conditions: ["production"], write: false, logLevel: "error",
+  nodePaths: [path.resolve("packages/effect/node_modules"), path.resolve("node_modules")],
+  plugins: [{ name: "effect", setup(b) {
+    b.onResolve({ filter: /^effect(\/.*)?$/ }, (args) => {
+      const base = path.join(root, "packages/effect/src", args.path.slice("effect".length))
+      return { path: fs.existsSync(base + "/index.ts") ? base + "/index.ts" : base + ".ts" }
+    })
+  } }]
 })).outputFiles[0].text
 const code = [await bundle(a), await bundle(b)]
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? execSync("which chromium").toString().trim(), headless: true })
