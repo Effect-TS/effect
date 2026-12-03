@@ -39,6 +39,7 @@ import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import { SingleShotGen } from "../Utils.ts"
 import * as TestProperty from "./TestProperty.ts"
+import * as TestServices from "./TestServices.ts"
 import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
@@ -158,10 +159,13 @@ const emptyConfig: Config = {
  * - `tags`: tags of each test.
  * - `local`: a layer each run of each test beneath gets an instance of its
  *   own, which only the test sees.
- * - `shared`: a layer built once, with the live services, when the run
- *   reaches the suite or test, and released when it ends: every test beneath,
- *   each of its runs, and the hooks and dynamic suites beneath share it. On a
- *   test, its runs share it.
+ * - `shared`: a layer built once, when the run reaches the suite or test, and
+ *   released when it ends: every test beneath, each of its runs, and the
+ *   hooks and dynamic suites beneath share it. On a test, its runs share it.
+ *   It opens a shared domain, which it is built in, with the live clock,
+ *   console and random generator, and a `TestLogger` of its own; the
+ *   `beforeAll` hooks and dynamic suites beneath run in it, and a test reaches
+ *   it with {@link shared}.
  *
  * The layers remove what they provide from the services the spec needs. A
  * shared layer can only need what shared layers above it provide; a local
@@ -554,7 +558,7 @@ export const test = <L extends Layer.Any = never, S extends Layer.Any = never>(
     make<Case<any, any>>({
       _tag: "Case",
       label: options.label,
-      body: Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body),
+      body: Effect.asVoid(Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<any, unknown, never>)),
       config: configure(emptyConfig, options)
     })) as TestBody<L, S>
 }
@@ -785,7 +789,7 @@ const makeDynamic = (options: Options<any, any>, maker: Maker): Dynamic<any, any
     _tag: "Dynamic",
     label: options.label,
     make: Effect.map(
-      typeof maker === "function" ? Effect.gen(maker) : maker,
+      Effect.isEffect(maker) ? maker : Effect.gen(maker),
       (made): Spec.Any => isSpec(made) ? made : makeSuite({}, Array.from(made))
     ),
     config: configure(emptyConfig, options)
@@ -916,7 +920,7 @@ export type HookServices<H> = Exclude<
 >
 
 const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
-  typeof body === "function" ? Effect.gen(body) : body
+  Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<Effect.Effect<any, any, any>, unknown, never>)
 
 const HookProto = {
   [HookTypeId]: { _R: identity },
@@ -1031,3 +1035,61 @@ export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * @since 4.1.8
  */
 export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(Effect.void, body)
+
+// -----------------------------------------------------------------------------
+// Shared domain
+// -----------------------------------------------------------------------------
+
+/**
+ * Runs an `Effect` or a generator function in the shared domain of the test
+ * it runs in: with the services of the nearest shared layer's domain over
+ * those of the test, so with the live clock, console and random generator,
+ * and the `TestLogger` the shared layer, `beforeAll` hooks and dynamic suites
+ * log to. Everything else, the test's layers included, stays as it is.
+ *
+ * **Details**
+ *
+ * Each spec with a `shared` layer opens a shared domain, and a run has one
+ * for what is above them all (`TestServices.CurrentShared`). Outside a run,
+ * it runs the `Effect` as it is.
+ *
+ * **Example** (Reading what a shared server logged)
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Test, TestLogger } from "effect/testing"
+ *
+ * class Server extends Context.Service<Server, {
+ *   readonly handle: (path: string) => Effect.Effect<void>
+ * }>()("Server") {}
+ *
+ * const server = Layer.succeed(Server, {
+ *   handle: (path) => Effect.log(`handled ${path}`)
+ * })
+ *
+ * Test.suite({ label: "server", shared: server })(function*() {
+ *   yield* Test.test("logs the requests it handles")(function*() {
+ *     yield* Test.shared((yield* Server).handle("/"))
+ *     const logged = yield* Test.shared(TestLogger.entries)
+ *     if (logged.length !== 1) throw new Error("expected one log")
+ *   })
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category shared
+ * @since 4.1.8
+ */
+export const shared: {
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
+  <Eff extends Effect.Effect<any, any, any>, A>(
+    body: () => Generator<Eff, A, never>
+  ): Effect.Effect<
+    A,
+    [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer E, infer _R>] ? E : never,
+    YieldedServices<Eff>
+  >
+} = (body: Effect.Effect<any, any, any> | (() => Generator<any, any, never>)): Effect.Effect<any, any, any> => {
+  const effect = Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<any, any, never>)
+  return Effect.withFiber((fiber) => Effect.provide(effect, fiber.getRef(TestServices.CurrentShared)))
+}
