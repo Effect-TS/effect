@@ -27,13 +27,13 @@ export const normalize = (
   return [...out]
 }
 
-/** A record's `data-*` attributes, normalized; other names aren't the head's to set. @internal */
+/** Normalized `data-*` attributes with non-empty suffixes, excluding `data-eui`. @internal */
 export const data = (
   record: Readonly<Record<string, string>>
 ): ReadonlyArray<readonly [string, string]> =>
   normalize(Object.entries(record)).filter(([name]) => name.length > 5 && name.startsWith("data-"))
 
-/** The attributes of a meta or link tag, in a stable order, without the marker. Links have no `nonce` or event attributes. @internal */
+/** @internal */
 export const attributes = (
   entry: HtmlHead.Meta | HtmlHead.Link
 ): ReadonlyArray<readonly [string, string]> => {

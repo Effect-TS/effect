@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `HtmlHead.link` rendering `nonce` and event attributes, and document `data` records setting attributes other than `data-*`, when given extra runtime keys.
+`HtmlHead.link` now omits `nonce` and event attributes supplied through extra runtime keys. The `html.data` and `body.data` records now emit only valid `data-*` attributes, excluding the host-managed `data-eui` marker.
