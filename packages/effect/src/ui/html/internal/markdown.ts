@@ -1095,8 +1095,8 @@ export const parse = (
       return true
     }
     let hasLiteral = false
-    // Lengths of backtick runs with no closing run of that length ahead.
-    const unclosed = new Set<number>()
+    // The start of the last backtick run of each length, from the first scan that found no closer.
+    let lastRuns: Map<number, number> | undefined
     // Links cannot nest: a link opener before the opener of the last link is inactive.
     let linkEnd = -1
     // Open inline island labels.
@@ -1172,6 +1172,10 @@ export const parse = (
 
     // Resolves the delimiters above `bottom`, whose nodes all sit at or after `base`.
     const processEmphasis = (bottom: Delimiter | null, base: number) => {
+      // Without this, the walk below would cross every delimiter under `bottom`.
+      if (delimiters === bottom) {
+        return
+      }
       // Nodes return to `nodes` as closers reach them, so that each wrap happens at its end.
       const pending = nodes.splice(base)
       let read = 0
@@ -1450,10 +1454,12 @@ export const parse = (
 
     const codeSpan = () => {
       const ticks = match(/^`+/)?.[0] ?? ""
-      if (unclosed.has(ticks.length)) {
+      // No run of this length ahead means no closer, so only scans that consume a code span remain.
+      if (lastRuns !== undefined && (lastRuns.get(ticks.length) ?? -1) < pos) {
         text(ticks)
         return
       }
+      const runs = new Map<number, number>()
       const closing = /`+/g
       closing.lastIndex = pos
       for (
@@ -1462,6 +1468,7 @@ export const parse = (
         found = closing.exec(subject)
       ) {
         if (found[0].length !== ticks.length) {
+          runs.set(found[0].length, found.index)
           continue
         }
         const value = subject.slice(pos, found.index).replace(/\n/g, " ")
@@ -1473,7 +1480,7 @@ export const parse = (
         pos = closing.lastIndex
         return
       }
-      unclosed.add(ticks.length)
+      lastRuns = runs
       text(ticks)
     }
     const angle = () => {

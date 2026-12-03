@@ -739,8 +739,9 @@ describe("parseMarkdownLenient", () => {
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
     const prose = (source: string) => [source, paragraph([text(source)])] as const
     const spaces = " ".repeat(n)
-    // Each link or literal autolink once walked the open brackets before it.
+    // Each link or literal autolink once walked the open brackets or emphasis delimiters before it.
     const open = "[".repeat(2 * n)
+    const stars = "*a ".repeat(n / 2)
     const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
       prose("word ".repeat(n / 5) + "end"),
       prose("a".repeat(n)),
@@ -761,6 +762,10 @@ describe("parseMarkdownLenient", () => {
         paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
       ],
       [open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))])],
+      [
+        stars + "[](u)".repeat(n / 4),
+        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
+      ],
       prose("[a](b".repeat(n / 5)),
       prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
       prose("x <br>\n".repeat(n / 7) + "x"),
