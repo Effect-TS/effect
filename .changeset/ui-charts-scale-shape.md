@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-Add `effect/ui/charts` with `Scale` and `Shape`, tree-shakeable functions for axis scales, round ticks and SVG path data for lines, areas, pies and stacks.
+Add `Scale` and `Shape` to `effect/ui/charts` for laying out axes, stacking series, and drawing SVG lines, areas and pie slices.

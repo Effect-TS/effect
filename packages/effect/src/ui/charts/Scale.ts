@@ -1,11 +1,7 @@
 /**
- * Scales map data values to positions, and pick the round values an axis
- * labels.
+ * Scales map data values to positions and choose axis ticks.
  *
- * Everything here is a plain function of numbers. It reads no DOM and
- * imports nothing from the rest of `effect/ui`, so it runs on the server and
- * feeds SVG, `Canvas` and the non-browser hosts alike. Each function is its
- * own export, so a chart bundles only the ones it calls.
+ * These functions have no UI dependencies and can run on the server.
  *
  * A value axis usually takes four steps: find the data's `extent`, widen it
  * to round values with `nice`, map it onto the plot with `linear`, and
@@ -52,7 +48,7 @@ export interface Linear {
   readonly range: Interval
 }
 
-// Finite, and not so small that it has lost precision.
+// Excludes subnormals, whose precision decreases toward zero.
 const normal = (value: number) => Math.abs(value) >= 2 ** -1022 && Math.abs(value) < Infinity
 
 /**
@@ -80,32 +76,27 @@ const normal = (value: number) => Math.abs(value) >= 2 ** -1022 && Math.abs(valu
 export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
-  // Halved when wider than the largest number: the domain on both sides of
-  // the fraction, and the range before it's doubled back.
+  // Halving prevents overflow when subtracting finite endpoints.
   const half = isFinite(d1 - d0) ? 1 : 0.5
   const double = isFinite(r1 - r0) ? 1 : 2
   let start = r0 / double
   let end = r1 / double
   let width = d1 * half - d0 * half
-  // A zero-width domain maps every finite value to the middle of the range.
   if (!width) {
     end = start += (end - start) / 2
     width = 1
   }
   const span = end - start
   return Object.assign((value: number) => {
-    // Measured from the nearer end of the domain, so a value close to it keeps
-    // its precision, and each end maps to exactly its end of the range.
+    // Measuring from the nearer endpoint preserves small distances to it.
     const near = Math.abs(value - d0) <= Math.abs(value - d1)
     const from = near ? d0 : d1
     let scale = half
     let distance = value * scale - from * scale
-    // Halved again for a finite value far enough outside to overflow it.
+    // Extrapolation can overflow the distance even when the domain width is finite.
     if (!isFinite(distance)) distance = value * (scale /= 2) - from * scale
-    // An identity scale only moves the value. Otherwise the distance is
-    // multiplied by the span, then divided by the width. Where that product
-    // isn't a normal number, the fraction of the width is used, or the slope
-    // when neither is.
+    // Choose an operation order that avoids overflow and subnormal precision loss.
+    // Equal spans need no multiplication or division.
     const product = distance * span
     const fraction = distance / width
     const shift = span === width
@@ -120,8 +111,8 @@ export const linear = (domain: Interval, range: Interval): Linear => {
 }
 
 /**
- * Returns the domain value at a position in a scale's range, undoing
- * `linear`.
+ * Maps a range position back to a domain value, subject to floating-point
+ * rounding.
  *
  * **When to use**
  *
@@ -169,25 +160,20 @@ export const extent: {
   return min > max ? [0, 0] : [min, max]
 }
 
-// A step of 1, 2 or 5 times a power of ten that splits [min, max] into about
-// `count` parts. Steps below 1 are kept as their reciprocal and divided by,
-// so tick 3 of a 0.1 step is exactly 0.3 rather than 0.30000000000000004.
-// Returns the tick value at an integer index, and a snap from a value to the
-// index at or past it in the given direction.
+// Returns tick values by index and snaps values to indices in either direction.
+// Reciprocal steps below 1 give 3 / 10 = 0.3 instead of 3 * 0.1 = 0.30000000000000004.
 const grid = (min: number, max: number, count: number) => {
   const parts = Math.max(1, count)
-  // Each end is divided on its own for a domain wider than the largest number.
+  // Divide before subtracting if the domain width overflows.
   const part = isFinite(max - min) ? (max - min) / parts : max / parts - min / parts
-  // No finer than the doubles around the domain, so an index stays below
-  // 2 ** 53, and never 0, so a domain of a few subnormals still gets a step.
-  // At most 1e308, so the step is finite.
+  // Keep indices below 2 ** 53 so incrementing advances them. Bound the step
+  // away from zero and infinity, including for subnormal domains.
   const raw = Math.min(1e308, Math.max(part, Math.max(-min, max) * 2 ** -52, Number.MIN_VALUE))
   const log = Math.log10(raw)
   const power = Math.floor(log)
   const error = 10 ** (log - power)
   const factor = error >= 7.07 ? 10 : error >= 3.16 ? 5 : error >= 1.41 ? 2 : 1
-  // Below 1e-308 the reciprocal would overflow, so it is kept 1e300 times
-  // smaller and `scale` makes up the difference.
+  // Scale tiny steps to keep their reciprocals finite.
   const shift = power < -308 ? 300 : 0
   const scale = 10 ** shift
   const inverse = power < 0 ? 10 ** (-power - shift) / factor : 0
@@ -208,10 +194,8 @@ const grid = (min: number, max: number, count: number) => {
  *
  * **Details**
  *
- * The spacing is 1, 2 or 5 times a power of ten, whichever comes closest to
- * `count` ticks, so the actual number varies. Each tick is a whole multiple
- * of the spacing. Give the domain to `nice` first, and the first and last
- * ticks land on its ends.
+ * The spacing is 1, 2 or 5 times a power of ten, with an approximate count.
+ * Use `nice` to align the domain ends with ticks; see its boundary exceptions.
  *
  * **Gotchas**
  *
@@ -231,8 +215,7 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
   if (min === max) return [min]
   const [at, snap] = grid(min, max, count)
   const out: Array<number> = []
-  // With a step close to the gap between doubles, neighbouring ticks can
-  // round to the same number, so each is kept once.
+  // Adjacent ticks can round to the same floating-point value.
   for (let i = snap(min, true), last = snap(max, false); i <= last; i++) {
     const tick = at(i)
     if (tick !== out[out.length - 1]) out.push(tick)
@@ -253,10 +236,9 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
  *
  * - A domain of zero width, or with `NaN` or an infinite end, comes back
  *   unchanged.
- * - With a `count` of 1, the ends are widened once, to multiples of the
- *   spacing `ticks` picks for the input, so `[999, 1001]` gives
- *   `[998, 1002]` and `[-1, 1]` gives `[-2, 2]`. They need not land on a
- *   tick, as no round domain around zero has one tick at each end.
+ * - With `count: 1`, widens once using the input domain's spacing. For
+ *   example, `[999, 1001]` becomes `[998, 1002]`. Recomputing ticks for
+ *   the widened domain can change the spacing, leaving the ends off ticks.
  * - Near the largest number, an end with no finite round value beyond it
  *   stays where it is, so `[1e308, Number.MAX_VALUE]` keeps its upper end.
  *
@@ -276,7 +258,6 @@ export const nice = (domain: Interval, count = 5): Interval => {
   // one tick, each pass only picks a coarser spacing, so widen once.
   for (let i = count > 1 ? 10 : 1; i--;) {
     const [at, snap] = grid(min, max, count)
-    // An end with no finite tick past it stays where it is.
     const outward = (end: number, up: boolean) => {
       const tick = at(snap(end, up))
       return isFinite(tick) ? tick : end
@@ -340,12 +321,10 @@ export const band = (count: number, range: Interval, options?: {
   const inner = options?.inner ?? 0.2
   const outer = options?.outer ?? inner
   const steps = Math.max(count, 1) - inner + 2 * outer
-  // A lone band with no outer gap fills the range whatever `inner` is, so at
-  // `inner: 1`, where there's no step to divide by, it fills it too.
+  // A single band with no outer padding fills the range even at inner: 1.
   const step = (range[1] - range[0]) / (steps || 1)
   const width = step * (steps ? 1 - inner : 1)
-  // In a reversed range, each band starts one band width lower, so it still
-  // runs from `scale(i)` up to `scale(i) + width`.
+  // Reversed bands still start at their lower coordinate.
   const start = range[0] + step * outer + Math.min(0, width)
   return Object.assign((index: number) => start + step * index, {
     width: Math.abs(width),

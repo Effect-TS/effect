@@ -3,9 +3,7 @@ import { UiSchema } from "effect/ui"
 import { Scale, Shape } from "effect/ui/charts"
 import { BrowserHost, Html } from "effect/ui/html"
 
-// A bar chart with a value axis, and a smoothed line with an area, drawn from
-// the same values. Only the Scale and Shape functions called here belong in
-// the bundle.
+// Unused Scale and Shape exports should be absent from this chart bundle.
 const Message = UiSchema.TaggedEnum({ Added: {} })
 
 const box = { viewBox: "0 0 480 240" }

@@ -1,16 +1,12 @@
 /**
- * SVG path data for lines, areas and pie slices, built from points that a
- * `Scale` has already placed.
+ * Builds SVG paths from drawing coordinates, pie angles from weights, and
+ * stacked spans from series.
  *
- * Everything here is a plain function from numbers to a string for the `d`
- * attribute of a `path`. It reads no DOM and imports nothing from the rest
- * of `effect/ui`, so the paths can be rendered on the server. Each function
- * is its own export, so a chart bundles only the ones it calls.
+ * These functions have no UI dependencies and can run on the server. Pass
+ * the path strings to an SVG `path` element's `d` attribute.
  *
- * Coordinates are rounded to two decimals, which keeps paths short. That is
- * finer than a pixel when the viewBox is measured in pixels, as a chart's
- * usually is, however large. Draw in a viewBox at least a few hundred units
- * across, not in units of 0 to 1.
+ * Path coordinates are rounded to two decimals. Use a viewBox a few hundred
+ * units across to keep rounding small relative to the drawing.
  *
  * **Example** (Drawing a smoothed line with an area)
  *
@@ -53,11 +49,9 @@ export type Curve = (points: ReadonlyArray<Point>) => string
 
 const round = (value: number) => Math.round(value * 100) / 100
 const xy = (x: number, y: number) => round(x) + "," + round(y)
-// A point that is missing, or has a coordinate that isn't finite, is a gap.
 const defined = (point: Point | undefined) => point !== undefined && isFinite(point.x) && isFinite(point.y)
 
-// Calls `draw` for each run of indices where `has` holds, so an index
-// without a value leaves a gap.
+// Draw each contiguous run separately to preserve gaps.
 const runs = (length: number, has: (i: number) => boolean, draw: (from: number, to: number) => string) => {
   let d = ""
   let from = 0
@@ -104,10 +98,8 @@ export const line: Curve = curve(straight)
  *
  * **When to use**
  *
- * Use when drawing a smoothed line over points sorted by `x`. Between two
- * points the curve only rises or only falls, so a peak in the curve is a
- * peak in the data, and the curve never dips below a zero baseline that the
- * data stays above.
+ * Use for points sorted by `x`. Each segment only rises or only falls,
+ * preserving the data's peaks and troughs.
  *
  * **Gotchas**
  *
@@ -130,9 +122,7 @@ export const monotone: Curve = curve((points, from, to) => {
   for (let i = from; i < to - 1; i++) {
     const p = points[i]!
     const q = points[i + 1]!
-    // The tangent at each point is the harmonic mean of the slopes on either
-    // side, flat at a peak or a trough, and the one slope at either end.
-    // This keeps every segment within its two points.
+    // Harmonic-mean tangents, flattened at extrema, prevent overshoot.
     const last = i + 2 === to
     const b = last ? a : slope(i + 1)
     const t1 = last ? a : a * b > 0 ? 2 * a * b / (a + b) : 0
@@ -145,8 +135,7 @@ export const monotone: Curve = curve((points, from, to) => {
 })
 
 /**
- * Returns path data for the region between a curve through `points` and a
- * baseline, closed.
+ * Returns a closed path between a curve through `points` and a baseline.
  *
  * **Details**
  *
@@ -179,8 +168,7 @@ export const area = (
     (i) => defined(points[i]) && (typeof baseline === "number" ? isFinite(baseline) : defined(baseline[i])),
     (from, to) => {
       const top = points.slice(from, to)
-      // The bottom edge runs backwards, and its `M` becomes an `L` to join it
-      // to the end of the top edge.
+      // Reverse the baseline and replace its move with a line to join the edges.
       return curve(top) + "L" + (typeof baseline === "number"
         ? xy(top[to - from - 1]!.x, baseline) + "L" + xy(top[0]!.x, baseline)
         : curve(baseline.slice(from, to).reverse()).slice(1)) +
@@ -236,9 +224,7 @@ export const arc = (options: ArcOptions): string => {
   const end = Math.min(options.end, start + TAU)
   if (!(end > start)) return ""
   const at = (radius: number, angle: number) => xy(x + radius * Math.sin(angle), y - radius * Math.cos(angle))
-  // Clockwise along the outer edge, back along the inner one. Arcs longer
-  // than half a turn are drawn in two halves, so a full turn doesn't start
-  // and end on the same point, which SVG would skip.
+  // Split arcs longer than half a turn: SVG skips a single arc whose ends coincide.
   const sweep = (radius: number, clockwise: 0 | 1) => {
     const segment = (angle: number) => "A" + xy(radius, radius) + " 0 0 " + clockwise + " " + at(radius, angle)
     return (end - start > Math.PI ? segment((start + end) / 2) : "") + segment(clockwise ? end : start)
@@ -282,14 +268,14 @@ export const pie = (values: ReadonlyArray<number>): ReadonlyArray<Slice> => {
   const weight = (value: number) => value > 0 && value < Infinity ? value * scale : 0
   let scale = 2
   let total = Infinity
-  // Halving every weight until the total is finite keeps their ratios.
+  // Rescale together when the sum overflows to preserve relative slice sizes.
   while (total === Infinity) {
     scale /= 2
     total = 0
     for (const value of values) total += weight(value)
   }
   let sum = 0
-  // Dividing the running sum, so the last slice ends at exactly a full turn.
+  // Cumulative angles make the last positive slice end at exactly a full turn.
   const angle = () => sum / (total || 1) * TAU
   return values.map((value) => {
     const start = angle()
@@ -309,10 +295,8 @@ export const pie = (values: ReadonlyArray<number>): ReadonlyArray<Slice> => {
  *
  * **Details**
  *
- * Positive values stack upwards from zero and negative values downwards, so a
- * negative value never overlaps a positive one. At each index the highest
- * `high` is the sum of the positive values, and the lowest `low` the sum of
- * the negative ones. A missing or `NaN` value is an empty span.
+ * Positive and negative values accumulate separately from zero. `NaN`
+ * produces an empty span; series may have different lengths.
  *
  * @see {@link area}
  *

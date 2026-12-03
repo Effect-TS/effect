@@ -62,8 +62,7 @@ describe("Scale", () => {
     fc.assert(fc.property(domain, count, ([min, max], count) => {
       const [low, high] = Scale.nice([min, max], count)
       assert.isTrue(low <= min && high >= max)
-      // With one tick, a domain around a round value, such as zero, can't
-      // start and end on a tick, so it's widened once.
+      // A count of one widens once; the new domain may use different tick spacing.
       if (count === 1) return
       const ticks = Scale.ticks([low, high], count)
       assert.strictEqual(ticks[0], low)

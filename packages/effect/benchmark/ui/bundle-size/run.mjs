@@ -245,8 +245,7 @@ async function measure() {
     const baseline = await bundle(root, baselineInput, checkBaseline)
     const results = []
     for (const app of apps) {
-      // An app importing an entry point the package doesn't have, such as a
-      // base from before it was added, is skipped so the others are measured.
+      // Older base revisions may lack an entry point; still measure the other apps.
       const source = fs.readFileSync(benchmark(app.file), "utf8")
       const missing = [...source.matchAll(/from "effect\/([^"]+)"/g)]
         .map((match) => "./" + match[1])
