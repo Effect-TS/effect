@@ -1680,6 +1680,26 @@ describe("Equal.equals", () => {
       class FakeNode {
         constructor(readonly nodeType: number, readonly ownerDocument: unknown) {}
       }
+      class SelectionSnapshot {
+        #tag = "SelectionSnapshot"
+        constructor(readonly _start: unknown, readonly endContainer: unknown, readonly collapsed: boolean) {}
+        get startContainer() {
+          return this._start
+        }
+        get [Symbol.toStringTag]() {
+          return this.#tag
+        }
+      }
+      class GuardedNode {
+        #kind = 1
+        constructor(readonly ownerDocument: unknown) {}
+        get nodeType() {
+          return this.#kind
+        }
+        get ELEMENT_NODE() {
+          return this.#kind
+        }
+      }
       const makeForeignRecord = window.eval(
         "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
       ) as (node: unknown, doc: unknown) => object
@@ -1699,15 +1719,33 @@ describe("Equal.equals", () => {
         assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
         assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
         assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+        assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
+        assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
         assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
       }
 
       // Without DOM globals (foreign DOM in Node)
       checkAll()
 
-      // With DOM globals (same-realm, cross-realm, and detached)
+      // With matching DOM globals (same-realm, cross-realm, and detached)
       vi.stubGlobal("Node", window.Node)
       vi.stubGlobal("Range", window.Range)
+      checkAll()
+
+      // With incompatible DOM globals (e.g. JS DOM implementation inside a browser)
+      class OtherDomNode {
+        get nodeType() {
+          throw new TypeError("Illegal invocation")
+        }
+      }
+      ;(OtherDomNode.prototype as any).DOCUMENT_NODE = 9
+      class OtherDomRange {
+        get startContainer() {
+          throw new TypeError("Illegal invocation")
+        }
+      }
+      vi.stubGlobal("Node", OtherDomNode)
+      vi.stubGlobal("Range", OtherDomRange)
       checkAll()
 
       const custom = (tag: number) =>

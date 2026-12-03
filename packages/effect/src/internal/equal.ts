@@ -42,6 +42,16 @@ export const byReferenceInstances = new WeakSet<object>()
 
 const emptyObject = {}
 
+const ownDataValue = (o: object, key: PropertyKey): unknown => Object.getOwnPropertyDescriptor(o, key)?.value
+
+const getDataValue = (proto: object, key: PropertyKey): unknown => {
+  for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
+    const desc = Object.getOwnPropertyDescriptor(p, key)
+    if (desc !== undefined) return desc.value
+  }
+  return undefined
+}
+
 const getAccessor = (proto: object, key: string): ((this: unknown) => unknown) | undefined => {
   for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
     const desc = Object.getOwnPropertyDescriptor(p, key)
@@ -73,7 +83,8 @@ const getGlobalNodeGetter = (): ((this: unknown) => unknown) | undefined => {
   const ctor = (globalThis as any).Node
   if (ctor !== cachedNodeCtor) {
     cachedNodeCtor = ctor
-    const getter = typeof ctor === "function" && ctor.prototype != null && ctor.prototype.DOCUMENT_NODE === 9
+    const getter = typeof ctor === "function" && ctor.prototype != null &&
+        getDataValue(ctor.prototype, "DOCUMENT_NODE") === 9
       ? getAccessor(ctor.prototype, "nodeType")
       : undefined
     cachedNodeGetter = getter !== undefined && !checkNodeGetter(getter, emptyObject) ? getter : undefined
@@ -99,8 +110,8 @@ const isForeignDomNode = (u: object, proto: object): boolean => {
   for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
     const getter = Object.getOwnPropertyDescriptor(p, "nodeType")?.get
     if (getter !== undefined) {
-      return (p as any).ELEMENT_NODE === 1 &&
-        (p as any).DOCUMENT_NODE === 9 &&
+      return ownDataValue(p, "ELEMENT_NODE") === 1 &&
+        ownDataValue(p, "DOCUMENT_NODE") === 9 &&
         Object.getOwnPropertyDescriptor(p, "ownerDocument")?.get !== undefined &&
         checkNodeGetter(getter, u) &&
         !checkNodeGetter(getter, emptyObject)
@@ -113,9 +124,9 @@ const isForeignDomRange = (u: object, proto: object): boolean => {
   for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
     const getter = Object.getOwnPropertyDescriptor(p, "startContainer")?.get
     if (getter !== undefined) {
-      const tag = (p as any)[Symbol.toStringTag]
+      const tag = ownDataValue(p, Symbol.toStringTag)
       return (tag === "AbstractRange" || tag === "Range" ||
-        typeof Object.getOwnPropertyDescriptor(p, "compareBoundaryPoints")?.value === "function") &&
+        typeof ownDataValue(p, "compareBoundaryPoints") === "function") &&
         Object.getOwnPropertyDescriptor(p, "endContainer")?.get !== undefined &&
         Object.getOwnPropertyDescriptor(p, "startOffset")?.get !== undefined &&
         Object.getOwnPropertyDescriptor(p, "endOffset")?.get !== undefined &&
@@ -142,13 +153,13 @@ export const isDomReference = (u: object): boolean => {
   }
   if ("nodeType" in u && "ownerDocument" in u) {
     const getter = getGlobalNodeGetter()
-    if (getter !== undefined ? checkNodeGetter(getter, u) : isForeignDomNode(u, proto)) {
+    if ((getter !== undefined && checkNodeGetter(getter, u)) || isForeignDomNode(u, proto)) {
       return true
     }
   }
   if ("startContainer" in u && "endContainer" in u && "collapsed" in u) {
     const getter = getGlobalRangeGetter()
-    if (getter !== undefined ? checkRangeGetter(getter, u) : isForeignDomRange(u, proto)) {
+    if ((getter !== undefined && checkRangeGetter(getter, u)) || isForeignDomRange(u, proto)) {
       return true
     }
   }
