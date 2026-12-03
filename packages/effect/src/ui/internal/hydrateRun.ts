@@ -10,7 +10,7 @@ import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { restored } from "./sharedRun.ts"
-import { type Decoded, decodePage } from "./stateCodec.ts"
+import { decodeAt, type Decoded } from "./stateCodec.ts"
 
 /** @internal */
 export interface Adopting<N = any> {
@@ -99,18 +99,15 @@ const decode = (
   from: Saved,
   path: string,
   shipped?: queryCore.ShippedContext | undefined
-): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> =>
-  runCodec(
-    Effect.provideService(
-      decodePage(
-        component as unknown as Component.Any,
-        from[path],
-        from["~reported"]?.[path]
-      ),
-      queryCore.Shipped,
-      shipped
-    )
-  )
+): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
+  const own = decodeAt(component as unknown as Component.Any, from, path)
+  const hosted = (component as Kernel.Runnable)["~decode"]?.(path, from)
+  return runCodec(Effect.provideService(
+    hosted ? Effect.zipWith(own, hosted, (decoded, hosted) => ({ ...decoded, hosted })) : own,
+    queryCore.Shipped,
+    shipped
+  ))
+}
 
 const decodeRoot = (
   component: Kernel.Runnable,
@@ -411,6 +408,7 @@ export const make = (
         if (Exit.isExit(exit) && Exit.isSuccess(exit)) got = exit.value
       }
       if (got === undefined) return undefined
+      for (const [at, exit] of got.hosted ?? []) decoded.set(at, Exit.isSuccess(exit) ? exit.value : undefined)
       adopting.add(inst)
       if (
         inst.component.layer !== undefined ||

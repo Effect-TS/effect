@@ -24,6 +24,7 @@ import * as View from "../View.ts"
 import { propsEqual } from "./equal.ts"
 import { withScheduler } from "./fork.ts"
 import { segmentOf, slotSegment } from "./paths.ts"
+import type { Hosted } from "./stateCodec.ts"
 
 /** @internal */
 export interface Host<N = any> {
@@ -107,6 +108,9 @@ export interface Attachable {
 }
 
 /** @internal */
+export type HostedProps = (props: any, model: any) => unknown
+
+/** @internal */
 export interface Runnable {
   readonly definition: { readonly name: string }
   readonly init: (props: any) => Next
@@ -120,6 +124,22 @@ export interface Runnable {
   ) => Next | undefined
   readonly view: Function
   readonly layer?: unknown
+  /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
+  readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
+  /**
+   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
+   * saved none. With `history`, skips a provider with `restore: false`.
+   */
+  readonly "~decode"?:
+    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
+    | undefined
+  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  readonly "~restore"?:
+    | (<A, E, R>(
+      path: string,
+      go: (decoded: undefined, hosted?: Hosted) => Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E, R>)
+    | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
     | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
@@ -403,6 +423,10 @@ export class Instance {
   declare owning: Owned | undefined
   declare reading: unknown
   declare bound: Bound | undefined
+  /** The providers it hosts: started with it, at paths its children can't take, and drawn nowhere. */
+  declare hosted: Array<Instance> | undefined
+  /** For a hosted provider, its host's path: its readers are below it, and the host is one too. */
+  declare scope: string | undefined
   named: string | undefined = undefined
   constructor(
     tree: Tree,
@@ -1088,11 +1112,11 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
 
 /**
  * Starts a child `owner` binds, at `rec`, without drawing it: its path is
- * fixed under `owner`, and it resolves its services from `env`.
+ * fixed under `owner`, or `path` when given, and it resolves its services from `env`.
  *
  * @internal
  */
-export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env): Instance => {
+export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env, path?: string): Instance => {
   const outer = slot
   slot = undefined
   busy++
@@ -1105,6 +1129,7 @@ export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: E
       (rec.v as View.Child<any, any>).props,
       env
     )
+    child.named = path
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
@@ -1147,8 +1172,8 @@ const none: ReadonlyArray<never> = []
  */
 export const unplaced = (inst: Instance): ReadonlyArray<Instance> => {
   const bound = inst.bound
-  if (bound === undefined) return none
-  const out: Array<Instance> = []
+  if (bound === undefined) return inst.hosted ?? none
+  const out = inst.hosted?.slice() ?? []
   for (const entry of bound.entries.values()) {
     const child = entry.inst
     if (child !== undefined && entry.placed === undefined && !child.closed) out.push(child)
@@ -1436,9 +1461,9 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
         waiting: []
       }
     }
-  } else if (
-    loaded === null || owner.tree.host.hold?.(owner, rec, at, component)
-  ) {
+  }
+  // Held after a feature resolves, so its implementation's saved state can decode first.
+  if (held === undefined && (loaded === null || owner.tree.host.hold?.(owner, rec, at, component))) {
     held = create(owner, heldText)
   }
   const child = rec.inst = held === undefined

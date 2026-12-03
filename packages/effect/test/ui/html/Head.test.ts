@@ -94,7 +94,9 @@ describe("BrowserHost head", { concurrent: false }, () => {
       href: "/first",
       ...injected,
       HREF: "/last",
-      "data-EUI": "fake"
+      "data-EUI": "fake",
+      onLoad: "alert(1)",
+      NONCE: "n"
     }
     const entries = [
       HtmlHead.link(linkAttributes),
@@ -106,7 +108,12 @@ describe("BrowserHost head", { concurrent: false }, () => {
       HtmlHead.bodyData("data-theme", "middle"),
       HtmlHead.bodyData("data-THEME", "a\"<&"),
       HtmlHead.htmlData("data-EUI", "fake"),
-      HtmlHead.bodyData("data-EUI", "fake")
+      HtmlHead.bodyData("data-EUI", "fake"),
+      HtmlHead.reduce((below) => ({
+        ...below,
+        html: { ...below.html, data: { ...below.html.data, title: "x", "data-": "x" } },
+        body: { ...below.body, data: { ...below.body.data, title: "x", "data-": "x" } }
+      }))
     ]
     const rendered = await render(entries)
     const invalidOnly = await render(unsafeData)

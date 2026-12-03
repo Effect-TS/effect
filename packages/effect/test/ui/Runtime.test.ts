@@ -4690,6 +4690,25 @@ describe("Runtime", () => {
       assert.notInclude(JSON.stringify(encoded), "must-not-log")
     })
 
+    it("the Wire keeps a __proto__ key as data, in args and in a record's fallback", () => {
+      const Upload = Command.make(
+        "Upload",
+        {
+          args: {
+            ["__proto__"]: Schema.NumberFromString,
+            files: Schema.Record(Schema.String, Schema.instanceOf(File))
+          }
+        },
+        () => Effect.succeed(1)
+      )
+      const file = new File(["x"], "a.txt")
+      const command = Upload.make({ ["__proto__"]: 1, files: { ["__proto__"]: file } } as any)
+      assert.strictEqual(
+        JSON.stringify(MessageLog.encodeCommand(command).args),
+        `{"__proto__":"1","files":{"__proto__":{}}}`
+      )
+    })
+
     it("the Wire redacts a key that two record signatures match, through the codec and in the fallback", () => {
       const EncodedSecret = Schema.Redacted(Schema.String).pipe(
         Schema.decodeTo(

@@ -23,6 +23,7 @@ import * as Router from "effect/ui/Router"
 import * as RouterStack from "effect/ui/RouterStack"
 import * as UiSchema from "effect/ui/UiSchema"
 import mark from "./assets/mark.png"
+import { ControlsDemo } from "./ControlsDemo.ts"
 import { ListDemo } from "./ListDemo.ts"
 import { AppRoute } from "./routes.ts"
 
@@ -48,6 +49,7 @@ const Message = UiSchema.TaggedEnum({
   CancelledDrag: {},
   ToggledVirtual: {},
   ToggledList: {},
+  ToggledControls: {},
   JumpedFar: {},
   ModeChanged: {
     id: Schema.String,
@@ -112,7 +114,7 @@ const pressable = (
 
 export const Home = Native.component({
   name: "Home",
-  props: Schema.Struct({ backdrop: Schema.Boolean }),
+  props: Schema.Struct({ backdrop: Schema.Boolean, apple: Schema.Boolean }),
   model: Schema.Struct({
     count: Schema.Number,
     name: Schema.String,
@@ -126,6 +128,7 @@ export const Home = Native.component({
     dropped: Schema.Number,
     showVirtual: Schema.Boolean,
     showList: Schema.Boolean,
+    showControls: Schema.Boolean,
     hidden: Schema.Record(Schema.String, Rect)
   }),
   message: Message
@@ -142,6 +145,7 @@ export const Home = Native.component({
     dropped: 0,
     showVirtual: false,
     showList: false,
+    showControls: false,
     hidden: {}
   }),
   update: {
@@ -167,6 +171,7 @@ export const Home = Native.component({
     CancelledDrag: ($) => $.evolve({ dragged: $.model.dropped }),
     ToggledVirtual: ($) => $.evolve({ showVirtual: (show) => !show, hidden: () => ({}) }),
     ToggledList: ($) => $.evolve({ showList: (show) => !show }),
+    ToggledControls: ($) => $.evolve({ showControls: (show) => !show }),
     JumpedFar: ($) => $.run(ScrollFar.make()),
     ModeChanged: ($, { id, mode, rect }) =>
       $.evolve({
@@ -191,6 +196,14 @@ export const Home = Native.component({
           })
             .children(pressable(h, Message.ToggledList(), "Back")),
           ListDemo(h, {})
+        )
+    }
+    if (model.showControls) {
+      return h.view.style({ flex: 1, paddingTop: 48, backgroundColor })
+        .children(
+          h.view.style({ paddingHorizontal: 12, alignItems: "flex-start" })
+            .children(pressable(h, Message.ToggledControls(), "Back")),
+          ControlsDemo(h, { props: { apple: h.props.apple } })
         )
     }
     if (model.showVirtual) {
@@ -299,6 +312,7 @@ export const Home = Native.component({
             rowLabel
           ),
           pressable(h, Message.ToggledList(), "Long list", rowButton, rowLabel),
+          pressable(h, Message.ToggledControls(), "Controls", rowButton, rowLabel),
           Link(h, { href: AppRoute.About.href() }).style(rowButton)
             .children(h.text.style(rowLabel).children("About"))
         ),
@@ -395,7 +409,9 @@ export const App = Native.component({
   name: "App",
   props: Schema.Struct({
     stack: RouterStack.Stack(AppRoute),
-    backdrop: Schema.Boolean
+    backdrop: Schema.Boolean,
+    // iOS or macOS, which have the app's own native views.
+    apple: Schema.Boolean
   }),
   model: RouterStack.Stack(AppRoute),
   message: AppMessage
@@ -416,7 +432,11 @@ export const App = Native.component({
       entries: stack,
       screen: (s, { route }): Native.NoTextInput<never, Router.Services> =>
         AppRoute.match(route, {
-          Home: () => Home(s, { key: "home", props: { backdrop: h.props.backdrop } }),
+          Home: () =>
+            Home(s, {
+              key: "home",
+              props: { backdrop: h.props.backdrop, apple: h.props.apple }
+            }),
           About: () => About(s, { key: "about", props: { backdrop: h.props.backdrop } })
         }),
       transition: StackTransition.slide({ swipeBack: StackSwipe.swipeBack() })

@@ -981,6 +981,10 @@
     @apply flex flex-1;
   }
 
+  .kit-sortable-group {
+    @apply flex flex-1 gap-1.5;
+  }
+
   .kit-sortable {
     @apply m-0 flex flex-1 list-none flex-col justify-center gap-1 p-0;
   }
@@ -1043,6 +1047,32 @@
     [data-playing] & {
       @apply opacity-0;
       transform: translateY(-4px) scale(0.94);
+    }
+  }
+
+  .kit-sortable-board {
+    @apply relative flex flex-1 gap-1.5 self-stretch;
+  }
+
+  .kit-sortable-column {
+    @apply flex flex-1 flex-col gap-1 rounded-sm border border-dashed border-border p-1;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-sortable-card {
+    @apply absolute top-1 left-1 flex rounded-[3px] border border-accent bg-card px-1 py-0.5;
+    box-shadow: 0 3px 8px -4px rgb(0 0 0 / 0.4);
+    transition-property: transform;
+
+    .kit-bar {
+      @apply h-1;
+    }
+
+    [data-playing] & {
+      transform: translateX(calc(100% + 0.75rem)) translateY(2px);
     }
   }
 

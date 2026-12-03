@@ -488,6 +488,71 @@ describe("nested dialogs", () => {
           ?.["data-nested-dialog-open"]
       )
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  // Shows whether the nearest dialog above it is open.
+  const DialogStatus = Html.component({
+    name: "DialogStatus",
+    model: Schema.Null,
+    message: Schema.Never,
+    reads: { dialog: Dialog }
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => h.span.class("status").children(String(h.reads.dialog.open))
+  })
+
+  // Draws `inner` in the view of `middle`, and `middle` in the view of `outer`, each beside the popup.
+  const Stack = Html.component({
+    name: "Stack",
+    props: Schema.Struct({ outer: Schema.Boolean, middle: Schema.Boolean }),
+    model: Schema.Null,
+    message: Schema.Never
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => {
+      const dialog = (key: string, open: boolean, beside?: View.Content<never, any>) =>
+        Dialog(h, {
+          key,
+          props: { open },
+          view: (d) =>
+            h.div(
+              d.portal(h.div)?.children(
+                d.backdrop(h.div.class(key + "-backdrop")),
+                d.popup(h.div.class(key)).children(key)
+              ),
+              beside
+            )
+        })
+      return dialog(
+        "outer",
+        h.props.outer,
+        dialog("middle", h.props.middle, h.div(DialogStatus(h, {}), dialog("inner", true)))
+      )
+    }
+  })
+
+  it.effect("a dialog nests only while one above it is open, even through a closed one", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(Stack, { outer: false, middle: false })
+      yield* TestHost.settle
+      const attrs = (name: string) => root.get(Locator.attr("class", name)).attrs
+      // Beside closed popups, as with the closed navigation drawer of #11328.
+      assert.isUndefined(attrs("inner")?.["data-nested"])
+      assert.isDefined(root.query(Locator.attr("class", "inner-backdrop")))
+      // The closed middle dialog passes the open outer one through, though it reads as closed.
+      root.setProps({ outer: true, middle: false })
+      yield* TestHost.settle
+      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
+      assert.strictEqual(attrs("inner")?.["data-nested"], "")
+      assert.isUndefined(root.query(Locator.attr("class", "inner-backdrop")))
+      assert.include(attrs("outer")?.style, "--nested-dialogs:1")
+      root.setProps({ outer: true, middle: true })
+      yield* TestHost.settle
+      assert.strictEqual(attrs("middle")?.["data-nested"], "")
+      assert.include(attrs("middle")?.style, "--nested-dialogs:1")
+      assert.include(attrs("outer")?.style, "--nested-dialogs:2")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })
 
 const h = View.makeHelper<string, {}, Html.Elements>({}, Html)

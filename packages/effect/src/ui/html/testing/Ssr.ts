@@ -171,8 +171,9 @@ const serverNodes = (container: globalThis.Element): Array<ServerNode> => {
         continue
       }
       out.push({ node, paths: paths.slice() })
-      // A text-only element's content is rebuilt by design: only the element itself is adopted.
-      if (!server.textOnlyTags.has((node as globalThis.Element).localName)) {
+      // Hydration rebuilds the contents of text-only HTML elements, adopting only the element itself.
+      const element = node as globalThis.Element
+      if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !server.textOnlyTags.has(element.localName)) {
         visit(node)
       }
     }

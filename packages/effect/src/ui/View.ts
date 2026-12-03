@@ -35,6 +35,7 @@
  * @since 4.2.0
  */
 import { dev } from "#ui/dev"
+import * as InternalRecord from "../internal/record.ts"
 import * as Pipeable from "../Pipeable.ts"
 import type * as AsyncResult from "../reactivity/AsyncResult.ts"
 import type * as Command from "./Command.ts"
@@ -1234,9 +1235,9 @@ const withEntry = <A>(
   }
   const out: Record<string, A> = {}
   for (const key in record) {
-    if (key !== name) put(out, key, record[key]!)
+    if (key !== name) InternalRecord.assignProperty(out, key, record[key]!)
   }
-  if (value !== undefined) put(out, name, value)
+  if (value !== undefined) InternalRecord.assignProperty(out, name, value)
   return out
 }
 
@@ -1252,7 +1253,7 @@ const assoc = <A>(
   // The first entry of most records: nothing to copy.
   if (record === noFields) return firstEntry(name, value)
   const out: Record<string, A> = { ...record }
-  put(out, name, value)
+  InternalRecord.assignProperty(out, name, value)
   return out
 }
 
@@ -1273,22 +1274,8 @@ const firstEntry = <A>(name: string, value: A): Record<string, A> => {
       return { input: value }
   }
   const out: Record<string, A> = {}
-  put(out, name, value)
+  InternalRecord.assignProperty(out, name, value)
   return out
-}
-
-/** Sets an own entry, `__proto__` included, which a plain store would take as the prototype. */
-const put = <A>(record: Record<string, A>, name: string, value: A): void => {
-  if (name === "__proto__") {
-    Object.defineProperty(record, name, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true
-    })
-  } else {
-    record[name] = value
-  }
 }
 
 type Mutable<A> = { -readonly [K in keyof A]: A[K] }
@@ -1616,7 +1603,7 @@ export class ElementBuilder<
       } else {
         next ??= current === noFields ? {} : { ...current }
         if (Object.hasOwn(next, name)) delete next[name]
-        put(next, name, value)
+        InternalRecord.assignProperty(next, name, value)
       }
     }
     if (removals !== undefined) out.removals = removals
@@ -1650,7 +1637,7 @@ export class ElementBuilder<
     let next: Record<string, unknown> | undefined
     for (const name in properties) {
       if (Object.hasOwn(properties, name)) {
-        put(next ??= { ...this.elementProps }, name, properties[name])
+        InternalRecord.assignProperty(next ??= { ...this.elementProps }, name, properties[name])
       }
     }
     if (next !== undefined) out.elementProps = next

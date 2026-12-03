@@ -31,9 +31,10 @@ const voidTags: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Elements whose content the HTML parser reads as text: escaped text
+ * HTML elements whose content the HTML parser reads as text: escaped text
  * (`textarea`, `title`) or raw text. Markers or tags inside them would become
- * part of the text, so the server writes only their text.
+ * part of the text, so the server writes only their text. These rules do not
+ * apply to elements in the SVG or MathML namespace.
  *
  * @internal
  */
@@ -53,6 +54,53 @@ const escapedTextTags: ReadonlySet<string> = new Set(["textarea", "title"])
 
 /** Elements whose first newline the HTML parser drops. */
 const newlineTags: ReadonlySet<string> = new Set(["pre", "textarea", "listing"])
+
+// Child parsing contexts can differ from the parent element's namespace at integration points.
+const HtmlContent = 0
+const SvgContent = 1
+const MathContent = 2
+/** A MathML text integration point: HTML content, but `mglyph` and `malignmark` stay MathML. */
+const MathText = 3
+/** An `annotation-xml` that isn't an HTML integration point: MathML content, but `svg` is SVG. */
+const Annotation = 4
+
+/**
+ * Resolve an element's namespace from its parent's child parsing context.
+ * `name` must be ASCII lowercase, matching the HTML parser's tag names.
+ */
+const namespaceOf = (content: number, name: string): number => {
+  if (content === SvgContent || content === MathContent) return content
+  if (content === Annotation) return name === "svg" ? SvgContent : MathContent
+  if (content === MathText && (name === "mglyph" || name === "malignmark")) return MathContent
+  return name === "svg" ? SvgContent : name === "math" ? MathContent : HtmlContent
+}
+
+/** Child parsing context for an SVG or MathML element. `name` must be ASCII lowercase. */
+const foreignContent = (
+  namespace: number,
+  name: string,
+  attrs: Readonly<Record<string, string>>
+): number => {
+  if (namespace === SvgContent) {
+    return name === "foreignobject" || name === "desc" || name === "title" ? HtmlContent : SvgContent
+  }
+  switch (name) {
+    case "mi":
+    case "mo":
+    case "mn":
+    case "ms":
+    case "mtext":
+      return MathText
+    case "annotation-xml": {
+      let encoding = ""
+      for (const key in attrs) {
+        if (elements.attributeName(key, false) === "encoding") encoding = elements.asciiLower(attrs[key]!)
+      }
+      return encoding === "text/html" || encoding === "application/xhtml+xml" ? HtmlContent : Annotation
+    }
+  }
+  return MathContent
+}
 
 // Most text and values need no escaping, and are returned as they are without a replace.
 const textSpecial = /[&<>]/
@@ -251,6 +299,10 @@ const write = (tape: ReadonlyArray<any>): string => {
   let skips = false
   /** The value of the select the options being written belong to, cleared once an option matches it. */
   let selectValue: string | undefined
+  /** How the parser reads the innermost open element's children. */
+  let content = HtmlContent
+  /** Parent contexts to restore on close, including for elements skipped during writing. */
+  const contents: Array<number> = []
   for (let at = 0; at < tape.length;) {
     switch (tape[at++]) {
       case Text: {
@@ -277,10 +329,13 @@ const write = (tape: ReadonlyArray<any>): string => {
         const props: Readonly<Record<string, unknown>> = tape[at++]
         depth++
         bare = false
+        contents.push(content)
         if (skips) break
+        const name = elements.asciiLower(tag)
+        const namespace = namespaceOf(content, name)
+        content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const plain = plainAttributes(tag, attrs, props)
-        // Most elements: outside a select, and closed by their closing tag.
-        if (selectValue === undefined && !framed.has(tag)) {
+        if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
           out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props))}>`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value
@@ -340,6 +395,7 @@ const write = (tape: ReadonlyArray<any>): string => {
       }
       case Close: {
         const tag: string = tape[at++]
+        content = contents.pop()!
         const open = frame
         if (open === undefined || open.depth !== depth) {
           depth--
@@ -443,7 +499,7 @@ export const bodyOwned = (
   ...(head.body.class.length === 0
     ? []
     : [["class", head.body.class.join(" ")] as const]),
-  ...Object.entries(head.body.data)
+  ...headAttributes.data(head.body.data)
 ]
 
 /** Escaped attributes, plus the marker listing their names; empty when the head sets none. */

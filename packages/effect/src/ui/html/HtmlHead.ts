@@ -49,6 +49,7 @@
  * @stability unstable
  * @since 4.2.0
  */
+import * as InternalRecord from "../../internal/record.ts"
 import * as Head from "../Head.ts"
 import * as headFold from "../internal/headFold.ts"
 import * as heads from "../internal/heads.ts"
@@ -504,7 +505,7 @@ const canonical = (value: unknown, path: string): unknown => {
     for (const key of Object.keys(value).sort()) {
       const item = (value as Record<string, unknown>)[key]
       if (item === undefined) continue
-      out[key] = canonical(item, pathOf(path, key))
+      InternalRecord.assignProperty(out, key, canonical(item, pathOf(path, key)))
     }
     return out
   }
@@ -651,8 +652,8 @@ export const identity = (entry: Meta | Link | JsonLd): string => {
 }
 
 /**
- * The attributes of a meta or link tag, in a stable order, without the
- * marker.
+ * Returns a meta or link tag's attribute pairs, excluding `data-eui`.
+ * For links, also excludes `nonce` and event attributes.
  *
  * @stability unstable
  * @category utils
@@ -682,12 +683,8 @@ const slotsOf = (head: HtmlHead): ReadonlyMap<string, string> => {
   }
   for (const entry of head.links) out.set(identity(entry), linkSignature(entry))
   for (const entry of head.jsonLd) out.set(identity(entry), entry.json)
-  for (const name in head.html.data) {
-    out.set(dataSlot("html", name), head.html.data[name]!)
-  }
-  for (const name in head.body.data) {
-    out.set(dataSlot("body", name), head.body.data[name]!)
-  }
+  for (const [name, value] of headAttributes.data(head.html.data)) out.set(dataSlot("html", name), value)
+  for (const [name, value] of headAttributes.data(head.body.data)) out.set(dataSlot("body", name), value)
   return out
 }
 
@@ -750,12 +747,8 @@ const combine = (
     if (child.html.dir !== undefined) dirValue = child.html.dir
     for (const token of child.html.class) htmlClasses.add(token)
     for (const token of child.body.class) bodyClasses.add(token)
-    for (const [name, value] of Object.entries(child.html.data)) {
-      htmlDataMap.set(name, value)
-    }
-    for (const [name, value] of Object.entries(child.body.data)) {
-      bodyDataMap.set(name, value)
-    }
+    for (const [name, value] of headAttributes.data(child.html.data)) htmlDataMap.set(name, value)
+    for (const [name, value] of headAttributes.data(child.body.data)) bodyDataMap.set(name, value)
   }
   if (conflicted.has("lang")) lang = undefined
   if (conflicted.has("dir")) dirValue = undefined
