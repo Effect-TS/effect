@@ -52,6 +52,30 @@ for (const [name, { options: spec, valid }] of Object.entries<any>(json("codecs.
   if (Result.isSuccess(made)) codecs.set(name, made.success as Quantity.Codec)
 }
 
+// The least cold time of one call, in ns, over rounds of at least 2 ms: the codec's memo tables of inputs read are
+// emptied before each call, so it costs a first read
+const coldTime = (codec: Quantity.Codec, f: () => unknown): number => {
+  const memo = codec as any
+  let best = Infinity
+  for (let round = 0; round < 5; round++) {
+    let k = 0
+    const start = performance.now()
+    let now = start
+    do {
+      memo.parsedUnits = undefined
+      memo.parsedQuantities = undefined
+      memo.recent = undefined
+      f()
+      k++
+      now = performance.now()
+    } while (now - start < 2)
+    best = Math.min(best, (now - start) * 1e6 / k)
+  }
+  return best
+}
+const inputOf = (i: any, n: number): string =>
+  i.template !== undefined ? i.template.replaceAll("{n}", String(n)) : i.prefix + i.repeat.repeat(n) + i.suffix
+
 describe("Quantity against the units-golden dataset", () => {
   it("spells out the library's readings and SI vocabulary", () => {
     deepStrictEqual(options.readings.lenient, { ...Quantity.readings.lenient })
@@ -82,6 +106,34 @@ describe("Quantity against the units-golden dataset", () => {
       deepStrictEqual(wrong, [])
     })
   }
+
+  it("keeps within the complexity bounds of cases/complexity.jsonl", () => {
+    const plain = codecs.get("plain")!
+    const over: Array<string> = []
+    const families = readFileSync(join(root, "cases", "complexity.jsonl"), "utf8").split("\n").filter((l) => l !== "")
+    for (const line of families) {
+      const f = JSON.parse(line)
+      const codec = codecs.get(f.codec)!
+      const decoding = f.direction === "decode"
+      const run = (input: string): [number, string | null | undefined] => {
+        if (decoding) return [coldTime(codec, () => Quantity.decode(input, codec)), undefined]
+        const x = Quantity.decodeUnsafe(input, plain)
+        const r = Quantity.encode(x, codec)
+        return [coldTime(codec, () => Quantity.encode(x, codec)), Result.isSuccess(r) ? r.success : null]
+      }
+      const referenceInput: string = f.reference.text ?? f.reference.quantity
+      const [reference] = run(referenceInput)
+      for (const n of f.sizes) {
+        const input = inputOf(f.input, n)
+        const [t, got] = run(input)
+        const length = [...(f.size === "output" && typeof got === "string" ? got : input)].length
+        const x = Math.max(1, length / [...referenceInput].length)
+        const bound = f.bound.constant * x ** f.bound.degree * Math.max(1, Math.log2(x)) ** f.bound.log
+        if (t / reference > bound) over.push(`${f.family} n=${n}: ${(t / reference).toFixed(1)} > ${bound.toFixed(0)}`)
+      }
+    }
+    deepStrictEqual(over, [])
+  })
 
   for (const [file, cases] of caseFiles("encode")) {
     it(`writes the quantities of ${file}`, () => {

@@ -20,6 +20,7 @@ codecs.json             29 named codecs: options over the defaults, and the feat
 cases/decode/*.jsonl    texts, and what each codec reads from them: one case per line
 cases/encode/*.jsonl    quantities, and what each codec writes for them: one case per line
 cases/categories.json   what each case file holds
+cases/complexity.jsonl  families of inputs over a size, each with an upper bound on its time
 conformance/            features, levels, and check.mjs (Node 18+, no dependencies)
 implementations/        registered implementations: their claims and results
 schema/*.schema.json    JSON Schemas of the files above
@@ -123,6 +124,33 @@ Decode files: `numbers` (marks and grouping), `scientific`, `signs`, `fractions`
 `units` (composed units, exponents), `symbols`, `malformed`.
 
 Encode files: `simple`, `composed`, `generated` (seeded random powers and products of symbols).
+
+## Complexity
+
+A reader or writer can be exact and still unusable: a 15-character text such as `1e1000000000000000 m` must not
+cost time polynomial in the exponent's value, which is exponential in the text's length. `cases/complexity.jsonl`
+states upper bounds on time, as functions of the length L of the text read (or written), in bit complexity:
+big-number work is not unit cost.
+
+```jsonl
+{"family":"decode plain: 1e{n} m","direction":"decode","codec":"plain","input":{"template":"1e{n} m"},"sizes":[10,1000,1000000,1000000000000000],"size":"input","reference":{"text":"1 m"},"bound":{"degree":1,"log":0,"constant":100}}
+```
+
+Times are normalised: an implementation reports, for each family and size, its least **cold** time of one call
+(over repeats; any memo of inputs read emptied before each call), divided by its own cold time for the family's
+reference input with the same codec, measured in the same run. A time is then a number of reference operations,
+whatever the machine. The bound requires
+
+    time ≤ constant × x^degree × max(1, log₂ x)^log,   x = max(1, L / L₀)
+
+with L₀ the reference's length. The constant absorbs constant costs (a refusal may cost more than a read); the
+families separate what matters: the slowness behind real defects is millions of reference operations on short
+texts, where the bound is a few hundred.
+
+Finite measurements cannot prove an asymptotic bound: each measurement is a test that can only refute one. A
+fixed per-call cost biases the test towards passing, so it catches gross violations and is silent on constant
+factors. Results lines: `{"family":"decode plain: 1e{n} m","n":1000000,"time":24.2}`, with `"got"` (the text
+written, or null) for encode families. `conformance/check.mjs` reports the measurements past their bounds.
 
 ## Principles behind the expectations
 
