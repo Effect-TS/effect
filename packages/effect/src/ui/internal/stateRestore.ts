@@ -13,8 +13,8 @@ import { segment } from "./paths.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
-import { restored as release } from "./sharedRun.ts"
-import { type Decoded, decodePage, encodePage, stateCodecOf } from "./stateCodec.ts"
+import { readersPrefix, restored as release } from "./sharedRun.ts"
+import { type Decoded, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
 /** @internal */
 export type Saved = Record<string, unknown>
@@ -45,6 +45,8 @@ export interface Options {
   readonly onDecodeFailure?:
     | ((inst: Kernel.Instance, cause: Cause.Cause<SchemaIssue.Issue>) => void)
     | undefined
+  /** What the root's providers saved, decoded before it mounted. */
+  readonly hosted?: Hosted | undefined
 }
 
 /** @internal */
@@ -214,7 +216,7 @@ export const make = (options: Options): StateRestore => {
   let owners: Array<Kernel.Instance> = []
   // Match sharedRun's owner lookup: a reader in slot content is placed outside its saved path.
   const below = (owner: Kernel.Instance, held: Held) => {
-    const prefix = owner.path + "/"
+    const prefix = readersPrefix(owner)
     const within = (slot: string | undefined) => slot !== undefined && (slot + "/").startsWith(prefix)
     if (held.path.startsWith(prefix) || within(held.under)) return true
     for (let at: Kernel.Instance | undefined = held.owner; at; at = at.parent) {
@@ -279,16 +281,16 @@ export const make = (options: Options): StateRestore => {
       releaseOwners()
     }
   }
-  const taken = new Map<
-    string,
-    readonly [services.PageState, Exit.Exit<Decoded, SchemaIssue.Issue>]
-  >()
+  const taken = new Map<string, Exit.Exit<Decoded, SchemaIssue.Issue>>()
+  // A host's providers start with it, so each takes what decoded with the host.
+  const take = (hosted: Hosted) => {
+    for (const [at, exit] of hosted) taken.set(at, exit as Exit.Exit<Decoded, SchemaIssue.Issue>)
+  }
+  if (options.hosted !== undefined) take(options.hosted)
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
-    if (lazy.isLazy(component) || component.definition?.restore === false) {
-      return false
-    }
+    if (lazy.isLazy(component)) return false
     const path = (at || owner.path) + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
@@ -303,23 +305,31 @@ export const make = (options: Options): StateRestore => {
     go: () => void
   ): (() => void) | undefined => {
     if (taken.has(path)) return undefined
-    const found = restoreAt(path)
-    if (found === undefined) return undefined
+    // A host with `restore: false` starts fresh, but still waits for its providers' saved state.
+    const found = component.definition.restore === false ? undefined : restoreAt(path)
+    const current = entry()
+    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
+    if (found === undefined && hosted === undefined) return undefined
+    const own = found &&
+      Effect.map(Effect.exit(decodePage(component, found.state, found.reported)), (exit): Hosted => [[path, exit]])
     const decoded = runCodec(
-      decodePage(component, found.state, found.reported)
+      own && hosted ? Effect.zipWith(own, hosted, (own, hosted) => [...own, ...hosted]) : (own ?? hosted)!
     )
+    const keep = (exit: Exit.Exit<Hosted>) => {
+      if (Exit.isSuccess(exit)) take(exit.value)
+    }
     if (Exit.isExit(decoded)) {
-      taken.set(path, [found, decoded])
+      keep(decoded)
       return undefined
     }
-    const current = entry()
-    const saved: Saved = { [path]: found.state }
+    const saved: Saved = {}
     for (const key in current) {
       if (key.startsWith(path + "/")) saved[key] = current[key]
     }
-    saved["~reported"] = {
-      ...current?.["~reported"] as Saved | undefined,
-      [path]: found.reported
+    saved["~reported"] = { ...current?.["~reported"] as Saved | undefined }
+    if (found !== undefined) {
+      saved[path] = found.state
+      ;(saved["~reported"] as Saved)[path] = found.reported
     }
     waitingFor.set(rec, { owner, rec, path, under: at, saved, component })
     let live = true
@@ -329,7 +339,7 @@ export const make = (options: Options): StateRestore => {
         if (!live) return
         live = false
         waitingFor.delete(rec)
-        taken.set(path, [found, exit])
+        keep(exit)
         go()
         taken.delete(path)
         Kernel.flush(tree)
@@ -353,11 +363,9 @@ export const make = (options: Options): StateRestore => {
       if (adopted === true || component.definition.restore === false) {
         return first
       }
-      const found = held !== undefined ? held[0] : restoreAt(inst.path)
-      if (found === undefined) return first
-      const exit = held?.[1] ?? Effect.runSyncExit(
-        decodePage(component, found.state, found.reported)
-      )
+      const found = held === undefined ? restoreAt(inst.path) : undefined
+      if (held === undefined && found === undefined) return first
+      const exit = held ?? Effect.runSyncExit(decodePage(component, found!.state, found!.reported))
       if (Exit.isFailure(exit)) {
         onDecodeFailure?.(inst, exit.cause)
         return first
@@ -395,7 +403,7 @@ export const make = (options: Options): StateRestore => {
       tree.defer = (owner, rec, path, resolved, go) => {
         const component = resolved as unknown as Component.Any
         const outer = defer?.(owner, rec, path, resolved, go)
-        if (outer !== undefined || lazy.isLazy(component) || component.definition.restore === false) return outer
+        if (outer !== undefined || lazy.isLazy(component)) return outer
         return later(owner, rec, path, undefined, component, go)
       }
     }

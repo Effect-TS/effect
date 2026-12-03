@@ -3,6 +3,13 @@
 Each value has one owner: a caller's prop, a component's Model, a headless
 owner of shared state, or an effect Atom.
 
+State that many components read has an owner in one of two places:
+
+- Rendered in the tree, around the components that read it: state for one
+  subtree, which goes when the subtree does.
+- Hosted on the root with `Component.withProviders`: app-wide state, such
+  as the theme, the session or a collapsed sidebar.
+
 - **[Who owns the state](./10_who-owns-the-state.ts)**:
   Choose between a controlled prop, the Model and an `initial*` seed, and
   which channel carries what.
@@ -13,6 +20,9 @@ owner of shared state, or an effect Atom.
 - **[Sharing state with descendants](./40_shared-state.ts)**:
   Share an owner's state with its descendants with `shares`, `reads` and
   `$.send`.
+- **[App-wide state with Component.withProviders](./45_app-wide-providers.ts)**:
+  Share app-wide state by hosting headless owners on the root with
+  `Component.withProviders`. Readers use `reads` and `$.send` as usual.
 - **[Nested owners, optional reads and reports](./50_nested-owners-and-reports.ts)**:
   Owners that read their own kind, derived shares, optional readers and
   `collects` reports.
