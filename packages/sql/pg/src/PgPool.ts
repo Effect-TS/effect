@@ -243,8 +243,9 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // no traced borrower may be queued: the pool hands a new session to whichever
   // borrower is first in its queue. Both counts can only err high. A traced
   // borrower counts from before it joins the queue until after it leaves it, an
-  // untraced one for its whole checkout, which covers replacing a session it
-  // rejects. Startup and background refills keep the pool's setting.
+  // untraced one until it accepts a session, which covers replacing a session
+  // it rejects. Neither counts while it uses a session, so refills nobody waits
+  // for keep the pool's setting, as do startup ones.
   const borrowers = { traced: 0, untraced: 0 }
   // Counts the fiber if its kind is `counted`, until `leave` or exit.
   const borrow = <A, E, R>(
@@ -263,7 +264,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
           }
         }
         borrowers[kind]++
-        return Effect.ensuring(restore(f(kind === "traced" ? leave : constVoid)), Effect.sync(leave))
+        return Effect.ensuring(restore(f(leave)), Effect.sync(leave))
       })
     })
   const acquire = Effect.uninterruptibleMask((restore) => {
@@ -308,12 +309,6 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
     timeToLiveStrategy: "usage"
   })
   const poolGet = borrow("traced", () => Pool.get(pool))
-  const poolUse = <A, E, R>(f: (connection: PgConnection.PgConnection) => Effect.Effect<A, E, R>) =>
-    borrow("any", (leave) =>
-      Pool.use(pool, (connection) => {
-        leave()
-        return f(connection)
-      }))
 
   const expired = (connection: PgConnection.PgConnection): boolean => {
     if (connectionInternals(connection).deadError() !== undefined) return true
@@ -425,19 +420,31 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
       }
       const run = (connection: PgConnection.PgConnection) =>
         connects.has(connection) ? Effect.andThen(reportConnect(connection), f(connection)) : f(connection)
-      if (connectionTTL === undefined) return poolUse(run)
+      if (connectionTTL === undefined) {
+        return borrow("any", (leave) =>
+          Pool.use(pool, (connection) => {
+            leave()
+            return run(connection)
+          }))
+      }
       // An expired session is rejected inside the lease and replaced after it:
       // requesting the replacement while holding the lease can deadlock a
       // size-one pool. The callback keeps its own scope, as on the scoped path.
-      return Effect.flatMap(
-        poolUse((connection): Effect.Effect<A | typeof rejected, E, R> =>
-          expired(connection)
-            ? Effect.as(Pool.invalidate(pool, connection), rejected)
-            : Effect.scoped(run(connection))
-        ),
-        (a): Effect.Effect<A, E | SqlError, R> =>
-          a === rejected ? Effect.scoped(Effect.flatMap(get, f)) : Effect.succeed(a)
-      )
+      return borrow("any", (leave) =>
+        Effect.flatMap(
+          Pool.use(pool, (connection): Effect.Effect<A | typeof rejected, E, R> => {
+            if (expired(connection)) return Effect.as(Pool.invalidate(pool, connection), rejected)
+            leave()
+            return Effect.scoped(run(connection))
+          }),
+          (a): Effect.Effect<A, E | SqlError, R> =>
+            a === rejected
+              ? Effect.scoped(Effect.flatMap(get, (connection) => {
+                leave()
+                return f(connection)
+              }))
+              : Effect.succeed(a)
+        ))
     })
 
   const pgPool: PgPool = {

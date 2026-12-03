@@ -387,7 +387,7 @@ describe("PgPool connection spans", () => {
           .pipe(Effect.withTracerEnabled(false))
       )
       yield* held.await
-      assert.strictEqual(named("sql.connect").length, 0)
+      const cold = named("sql.connect").length
 
       // A traced borrower queued behind an untraced one may receive the replacement.
       const borrowers = yield* Effect.forkChild(Effect.all([
@@ -398,7 +398,32 @@ describe("PgPool connection spans", () => {
       yield* retire.open
       yield* Fiber.join(holder)
       yield* Fiber.join(borrowers)
+      assert.deepStrictEqual([cold, named("sql.connect").length], [0, 1])
+
+      // Replacing a session an untraced checkout rejects is its own demand.
+      const ttl = yield* PgPool.make({ username: "test", connectionTTL: "1 second", stream: emptyQueryStream })
+      for (let i = 0; i < 2; i++) {
+        yield* ttl.use(() => Effect.void).pipe(Effect.withTracerEnabled(false))
+        yield* TestClock.adjust("2 seconds")
+      }
       assert.strictEqual(named("sql.connect").length, 1)
+
+      // A refill nobody waits for keeps its span while an untraced callback holds a session.
+      const warm = yield* PgPool.make({ username: "test", minConnections: 2, stream: emptyQueryStream })
+      while ((yield* warm.stats).idle < 2) yield* Effect.yieldNow
+      const opened = named("sql.connect").length
+      const busy = yield* Latch.make()
+      const done = yield* Latch.make()
+      const user = yield* Effect.forkChild(
+        warm.use(() => Effect.andThen(busy.open, done.await)).pipe(Effect.withTracerEnabled(false))
+      )
+      yield* busy.await
+      yield* warm.invalidate(yield* Effect.scoped(warm.get))
+      while ((yield* warm.stats).idle < 1) yield* Effect.yieldNow
+      const refilled = named("sql.connect").length - opened
+      yield* done.open
+      yield* Fiber.join(user)
+      assert.strictEqual(refilled, 1)
     }).pipe(Effect.withTracer(tracer))
   })
 
