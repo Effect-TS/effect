@@ -443,7 +443,7 @@ export const bodyOwned = (
   ...(head.body.class.length === 0
     ? []
     : [["class", head.body.class.join(" ")] as const]),
-  ...Object.entries(head.body.data)
+  ...headAttributes.data(head.body.data)
 ]
 
 /** Escaped attributes, plus the marker listing their names; empty when the head sets none. */

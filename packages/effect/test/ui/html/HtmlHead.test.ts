@@ -27,7 +27,8 @@ describe("HtmlHead", () => {
       HtmlHead.link({ rel: "preload", href: "/font.woff2", as: "font" }),
       HtmlHead.jsonLd({ a: 1 }, { key: "page" }),
       HtmlHead.htmlData("data-theme", "light"),
-      HtmlHead.htmlClass("a")
+      HtmlHead.htmlClass("a"),
+      HtmlHead.reduce((below) => ({ ...below, body: { ...below.body, data: { "data-THEME": "a", title: "a" } } }))
     ])
     const b = at("/App/B[b]", [
       HtmlHead.lang("fr"),
@@ -38,7 +39,8 @@ describe("HtmlHead", () => {
       HtmlHead.link({ as: "font", href: "/font.woff2", rel: "preload" }),
       HtmlHead.jsonLd({ b: 1 }, { key: "page" }),
       HtmlHead.htmlData("data-theme", "dark"),
-      HtmlHead.htmlClass("b")
+      HtmlHead.htmlClass("b"),
+      HtmlHead.reduce((below) => ({ ...below, body: { ...below.body, data: { "data-theme": "b", title: "b" } } }))
     ])
     const fold = (children: ReadonlyArray<Head.Tree<HtmlHead.Entry>>) => {
       const conflicts: Array<Head.Conflict> = []
@@ -66,6 +68,7 @@ describe("HtmlHead", () => {
     assert.strictEqual(folded.head.title, "App")
     assert.strictEqual(folded.head.html.lang, undefined)
     assert.deepStrictEqual(folded.head.html.data, {})
+    assert.deepStrictEqual(folded.head.body.data, {})
     assert.deepStrictEqual(folded.head.meta.map((meta) => meta.content), [
       "Ada",
       "Site"
@@ -84,6 +87,7 @@ describe("HtmlHead", () => {
     assert.deepStrictEqual(folded.head.html.class, ["app", "a", "b"])
     const both = ["/App/A[a]", "/App/B[b]"]
     assert.deepStrictEqual(folded.conflicts, [
+      ["body data-theme", both],
       ["html data-theme", both],
       ["jsonld key:page", both],
       ["lang", both],
