@@ -197,9 +197,7 @@ describe("trackPosition in a document", { concurrent: false }, () => {
         configurable: true,
         value: 2
       })
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => delete (window as any).devicePixelRatio)
-      )
+      yield* Effect.addFinalizer(() => Effect.sync(() => delete (window as any).devicePixelRatio))
       const two = yield* track(false, at)
       assert.strictEqual(two.node.style.left, "300.5px")
       assert.strictEqual(two.node.style.top, "200.5px")
