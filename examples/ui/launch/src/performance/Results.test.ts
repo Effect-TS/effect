@@ -1,12 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
-import {
-  format,
-  type Framework,
-  load,
-  summary,
-  value
-} from "./Results.ts"
+import { format, type Framework, load, summary, value } from "./Results.ts"
 
 describe("benchmark results", () => {
   it("are the figures the article quotes", () => {

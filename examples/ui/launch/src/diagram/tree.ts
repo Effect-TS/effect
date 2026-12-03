@@ -255,8 +255,7 @@ export const Tree = <M>(h: Html.H<M>, options: TreeOptions) => {
           viewBox: `0 0 ${width} ${height}`,
           // Nothing is drawn above Root's top edge, where a link that
           // starts there would otherwise show as a sliver.
-          class:
-            "absolute inset-0 size-full [clip-path:inset(3.6%_0_0_0)]",
+          class: "absolute inset-0 size-full [clip-path:inset(3.6%_0_0_0)]",
           "aria-hidden": "true"
         })
         .children(

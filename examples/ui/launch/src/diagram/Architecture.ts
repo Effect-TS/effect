@@ -107,9 +107,7 @@ const Pair = <M>(
  */
 export const Architecture = <M>(h: Html.H<M>) =>
   h.figure
-    .class(
-      "mx-auto my-8 max-w-(--column) @container/diagram [p+&]:mt-[1.4em]"
-    )
+    .class("mx-auto my-8 max-w-(--column) @container/diagram [p+&]:mt-[1.4em]")
     .attr("aria-label", "Component tree in Effect UI")
     .children(
       h.div

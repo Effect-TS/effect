@@ -9,7 +9,8 @@ import { Locator } from "effect/ui/testing"
 import { AppNoDeps, RetrySearch } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 
-const search = (q?: string) => AppRoute.Search({ search: q === undefined ? {} : { q } })
+const search = (q?: string) =>
+  AppRoute.Search({ search: q === undefined ? {} : { q } })
 const firstPage = (label: string) => ({ label, ...rangeOfPage(0) })
 const searchBox = HtmlLocator.role("searchbox", { name: "Search domains" })
 const results = HtmlLocator.role("list", { name: "All domain results" })

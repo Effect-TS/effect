@@ -100,8 +100,7 @@ const Draw = <M>(h: Html.H<M>, { kind, node }: Item, key: string) => {
           mark
         )
         .style({
-          gridTemplateColumns:
-            `repeat(${node.columns}, minmax(0, 1fr))`
+          gridTemplateColumns: `repeat(${node.columns}, minmax(0, 1fr))`
         })
         .children(
           node.cells.map((tone, at) =>
@@ -181,10 +180,7 @@ const Draw = <M>(h: Html.H<M>, { kind, node }: Item, key: string) => {
     case "aside":
       return h.span
         .key(key)
-        .class(
-          "rounded-sm text-[0.8125rem]/[1.5] text-muted-foreground",
-          mark
-        )
+        .class("rounded-sm text-[0.8125rem]/[1.5] text-muted-foreground", mark)
         .children(node.text)
   }
 }
@@ -208,8 +204,6 @@ export const Wireframe = <M>(
           : h.div
             .key(String(index))
             .class("flex flex-wrap items-center gap-x-2 gap-y-1.5")
-            .children(
-              row.map((item, at) => Draw(h, item, String(at)))
-            )
+            .children(row.map((item, at) => Draw(h, item, String(at))))
       })
     )

@@ -23,8 +23,12 @@ const isUploading = (upload: Upload): boolean => upload.status === "Uploading"
 
 // Sets the status of one upload. `UiStruct.evolve` changes one row, and
 // returning a function lets `$.evolve` pass it the current uploads.
-const withStatus = (uploadId: number, status: UploadStatus) => (uploads: ReadonlyArray<Upload>) =>
-  uploads.map((upload) => upload.id === uploadId ? UiStruct.evolve(upload, { status }) : upload)
+const withStatus =
+  (uploadId: number, status: UploadStatus) =>
+  (uploads: ReadonlyArray<Upload>) =>
+    uploads.map((upload) =>
+      upload.id === uploadId ? UiStruct.evolve(upload, { status }) : upload
+    )
 
 export const UploadsMessage = UiSchema.TaggedEnum({
   ClickedStartUpload: {},
@@ -72,7 +76,8 @@ const BADGE_CLASS: Record<UploadStatus, string> = {
   Cancelled: "bg-gray-200 text-gray-600"
 }
 
-const ACTION_BUTTON_CLASS = "px-3 py-1 text-sm font-medium rounded-md border transition"
+const ACTION_BUTTON_CLASS =
+  "px-3 py-1 text-sm font-medium rounded-md border transition"
 
 const UploadsDef = Html.component({
   name: "Uploads",
@@ -84,15 +89,27 @@ const UploadAction = UploadsDef.fragment((h, upload: Upload) => {
   switch (upload.status) {
     case "Uploading":
       return h.button
-        .on("click", UploadsMessage.ClickedCancelUpload({ uploadId: upload.id }))
+        .on(
+          "click",
+          UploadsMessage.ClickedCancelUpload({ uploadId: upload.id })
+        )
         .attr("aria-label", `Cancel upload ${upload.id}`)
-        .class(ACTION_BUTTON_CLASS, "border-red-300 text-red-600 hover:bg-red-50")
+        .class(
+          ACTION_BUTTON_CLASS,
+          "border-red-300 text-red-600 hover:bg-red-50"
+        )
         .children("Cancel")
     case "Cancelled":
       return h.button
-        .on("click", UploadsMessage.ClickedRestartUpload({ uploadId: upload.id }))
+        .on(
+          "click",
+          UploadsMessage.ClickedRestartUpload({ uploadId: upload.id })
+        )
         .attr("aria-label", `Restart upload ${upload.id}`)
-        .class(ACTION_BUTTON_CLASS, "border-blue-300 text-blue-600 hover:bg-blue-50")
+        .class(
+          ACTION_BUTTON_CLASS,
+          "border-blue-300 text-blue-600 hover:bg-blue-50"
+        )
         .children("Restart")
     case "Done":
       return null
@@ -121,7 +138,10 @@ const UploadRow = UploadsDef.fragment((h, upload: Upload) =>
             .class("flex items-center gap-3 shrink-0")
             .children(
               h.span
-                .class("px-2 py-0.5 text-xs font-semibold rounded-full", BADGE_CLASS[upload.status])
+                .class(
+                  "px-2 py-0.5 text-xs font-semibold rounded-full",
+                  BADGE_CLASS[upload.status]
+                )
                 .children(upload.status),
               UploadAction(h, upload)
             )
@@ -154,7 +174,9 @@ export const UploadsNoDeps = UploadsDef.make({
     },
 
     ClickedCancelUpload: ($, { uploadId }) =>
-      $.model.uploads.some((upload) => upload.id === uploadId && isUploading(upload))
+      $.model.uploads.some((upload) =>
+          upload.id === uploadId && isUploading(upload)
+        )
         ? $.evolve({ uploads: withStatus(uploadId, "Cancelled") }).run(
           Command.interrupt(UploadFile, { uploadId })
         )
@@ -171,7 +193,9 @@ export const UploadsNoDeps = UploadsDef.make({
       }).run(Command.interrupt(UploadFile)),
 
     ClickedRestartUpload: ($, { uploadId }) => {
-      const upload = $.model.uploads.find((upload) => upload.id === uploadId && upload.status === "Cancelled")
+      const upload = $.model.uploads.find((upload) =>
+        upload.id === uploadId && upload.status === "Cancelled"
+      )
       return upload === undefined
         ? $.model
         : $.evolve({ uploads: withStatus(uploadId, "Uploading") }).run(
@@ -179,7 +203,8 @@ export const UploadsNoDeps = UploadsDef.make({
         )
     },
 
-    CompletedUploadFile: ($, { uploadId }) => $.evolve({ uploads: withStatus(uploadId, "Done") })
+    CompletedUploadFile: ($, { uploadId }) =>
+      $.evolve({ uploads: withStatus(uploadId, "Done") })
   },
   head: () => [Head.title("Effect UI Interrupting Commands Example")],
   view: (h, model) =>
@@ -197,7 +222,9 @@ export const UploadsNoDeps = UploadsDef.make({
               .children(
                 h.button
                   .on("click", UploadsMessage.ClickedStartUpload())
-                  .class("px-4 py-2 rounded-md bg-blue-500 text-white font-medium hover:bg-blue-600 transition")
+                  .class(
+                    "px-4 py-2 rounded-md bg-blue-500 text-white font-medium hover:bg-blue-600 transition"
+                  )
                   .children("Upload a file"),
                 model.uploads.some(isUploading) &&
                   h.button

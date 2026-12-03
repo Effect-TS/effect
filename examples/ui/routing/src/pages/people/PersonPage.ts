@@ -43,7 +43,10 @@ export const PersonPage = <M>(h: Html.H<M>, personId: number) =>
             .children(
               h.div
                 .class("grid grid-cols-2 gap-4")
-                .children(Detail(h, "ID", String(person.id)), Detail(h, "Role", person.role))
+                .children(
+                  Detail(h, "ID", String(person.id)),
+                  Detail(h, "Role", person.role)
+                )
             )
         )
       )

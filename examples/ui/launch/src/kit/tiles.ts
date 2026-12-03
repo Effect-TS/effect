@@ -1,12 +1,6 @@
 import { Icon } from "#components/Icon"
 import { DateTime, Effect, Redacted, Schema, Stream } from "effect"
-import {
-  Component,
-  Mount,
-  Subscription,
-  UiSchema,
-  type View
-} from "effect/ui"
+import { Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   Accordion,
@@ -390,9 +384,7 @@ const pictures: Record<Module, Picture> = {
             h.div
               .class("kit-input kit-typing-wrap")
               .attr("id", "kit-autocomplete-input")
-              .children(
-                autocomplete.input(h.input.class("kit-typing"))
-              ),
+              .children(autocomplete.input(h.input.class("kit-typing"))),
             autocomplete.positioner(h.div.class("kit-positioner"))
               .children(
                 autocomplete.popup(h.div.class("kit-popup kit-list"))
@@ -1278,8 +1270,7 @@ const pictures: Record<Module, Picture> = {
               )
           )
     }),
-  Toaster: (h, on) =>
-    ToasterTile(h, { key: "Toaster", props: { on } }),
+  Toaster: (h, on) => ToasterTile(h, { key: "Toaster", props: { on } }),
   Toggle: (h, on) =>
     h.div
       .class("kit-row mx-auto")
@@ -1400,10 +1391,7 @@ const pictures: Record<Module, Picture> = {
               h.div
                 .key(label)
                 .class("kit-typeahead-row")
-                .attr(
-                  "data-matched",
-                  index === matched ? "" : undefined
-                )
+                .attr("data-matched", index === matched ? "" : undefined)
                 .children(label)
             )
           ),
@@ -1455,12 +1443,8 @@ const pictures: Record<Module, Picture> = {
         }
       },
       view: (grid) =>
-        grid.viewport(
-          h.div.class("kit-scroll kit-virtual kit-virtual-grid")
-        )
-          .onMount(
-            ScrollTo({ top: on ? 12 * 16 : 0, left: on ? 24 * 8 : 0 })
-          )
+        grid.viewport(h.div.class("kit-scroll kit-virtual kit-virtual-grid"))
+          .onMount(ScrollTo({ top: on ? 12 * 16 : 0, left: on ? 24 * 8 : 0 }))
           .children(
             grid.grid(h.div.class("kit-cells")).children(
               grid.body(h.div).children(
@@ -1499,9 +1483,7 @@ const pictures: Record<Module, Picture> = {
           .style({
             height: `${Math.round(keyboardCover(on) * 100)}%`
           })
-          .children(
-            h.div.children(Array.from({ length: 12 }, () => h.span))
-          )
+          .children(h.div.children(Array.from({ length: 12 }, () => h.span)))
       ),
   VirtualList: (h, on) =>
     VirtualList(h, {

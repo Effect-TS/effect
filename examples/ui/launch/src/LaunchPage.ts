@@ -40,8 +40,7 @@ const listing = [
   "my-10 flex flex-col gap-3 [p+&]:mt-[1.1em]"
 ].join(" ")
 
-const heading =
-  "min-w-0 scroll-mt-[calc(var(--nav-bar)+24px)] text-balance"
+const heading = "min-w-0 scroll-mt-[calc(var(--nav-bar)+24px)] text-balance"
 
 const Caption = <M>(
   h: Html.H<M>,
@@ -94,9 +93,7 @@ const Card = (h: Html.H<never>, feature: Feature) =>
           "grid size-9 place-items-center rounded-lg text-accent-text",
           "bg-[color-mix(in_oklab,var(--color-accent)_10%,var(--color-background))]"
         )
-        .children(
-          Icon(h, feature.icon, { class: "size-[1.125rem]" })
-        ),
+        .children(Icon(h, feature.icon, { class: "size-[1.125rem]" })),
       h.div.children(
         // Level with the middle of the icon.
         h.p
@@ -219,10 +216,7 @@ export const LaunchPage = Html.component({
                     h.picture.children(
                       h.source
                         .attr("srcset", "/effect-ui-white.svg")
-                        .attr(
-                          "media",
-                          "(prefers-color-scheme: dark)"
-                        ),
+                        .attr("media", "(prefers-color-scheme: dark)"),
                       h.img
                         .attr("src", "/effect-ui-black.svg")
                         .attr("alt", "Effect UI")
@@ -237,10 +231,7 @@ export const LaunchPage = Html.component({
                       .attr("href", "https://effect.website/docs/v4")
                       .children("Effect docs"),
                     h.a
-                      .attr(
-                        "href",
-                        "https://github.com/Effect-TS/effect"
-                      )
+                      .attr("href", "https://github.com/Effect-TS/effect")
                       .class("inline-flex items-center gap-0.5")
                       .children(
                         "GitHub",
@@ -333,9 +324,7 @@ export const LaunchPage = Html.component({
                 List: (h, list, items) =>
                   list.isOrdered
                     ? Markdown.defaultViews.List(h, list, items)
-                    : list.items.every((item) =>
-                        fromItem(item) !== undefined
-                      )
+                    : list.items.every((item) => fromItem(item) !== undefined)
                     ? h.ul
                       .class(
                         block,

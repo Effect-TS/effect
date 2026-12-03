@@ -35,7 +35,8 @@ export const LoggedOut = Html.component({
           Login: () =>
             LoginPage(h, {
               onEmit: {
-                SignedIn: ({ session }) => LoggedOutMessage.SignedInLogin({ session })
+                SignedIn: ({ session }) =>
+                  LoggedOutMessage.SignedInLogin({ session })
               }
             }),
           NotFound: (route) =>

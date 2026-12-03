@@ -1,10 +1,19 @@
-import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
+import {
+  OpenTui,
+  OpenTuiCommand,
+  OpenTuiSubscription
+} from "@effect/ui-opentui"
 import { RGBA } from "@opentui/core"
 import { Array } from "effect"
 import { UiSchema } from "effect/ui"
 import * as Position from "snake/domain/position"
 import * as Snake from "snake/domain/snake"
-import { GAME_STATE_TEXT, keyTable, SnakeGameLogic, type SnakeGameModel } from "snake/SnakeGameLogic"
+import {
+  GAME_STATE_TEXT,
+  keyTable,
+  SnakeGameLogic,
+  type SnakeGameModel
+} from "snake/SnakeGameLogic"
 
 // Quitting is the terminal's: the browser game has no such message.
 export const TuiMessage = UiSchema.TaggedEnum({ PressedQuit: {} })
@@ -59,7 +68,10 @@ export const SnakeGame = OpenTui.component(SnakeGameLogic, {
       .children(
         h.text
           .style({ fg: ANSI.default })
-          .children(h.b("Snake"), `  Score: ${model.points}  High: ${model.highScore}`),
+          .children(
+            h.b("Snake"),
+            `  Score: ${model.points}  High: ${model.highScore}`
+          ),
         h.text
           .style({ fg: ANSI.default })
           .children(GAME_STATE_TEXT[model.gameState]),
@@ -84,6 +96,8 @@ export const SnakeGame = OpenTui.component(SnakeGameLogic, {
           ),
         h.text
           .style({ fg: ANSI.brightBlack })
-          .children("Arrows/WASD: move  SPACE: start/pause  R: restart  Q: quit")
+          .children(
+            "Arrows/WASD: move  SPACE: start/pause  R: restart  Q: quit"
+          )
       )
 })

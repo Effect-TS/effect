@@ -25,10 +25,14 @@ export const HomePage = <M>(h: Html.H<M>) =>
             .children("Welcome to Auth Example"),
           h.p
             .class("text-xl text-gray-600 mb-8")
-            .children("A demonstration of authentication with a Model union and route guards in Effect UI."),
+            .children(
+              "A demonstration of authentication with a Model union and route guards in Effect UI."
+            ),
           h.a
             .attr("href", LoggedOutRoute.Login.href())
-            .class("inline-block px-8 py-3 bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-600 transition")
+            .class(
+              "inline-block px-8 py-3 bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-600 transition"
+            )
             .children("Sign In")
         ),
       h.div

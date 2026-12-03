@@ -43,7 +43,8 @@ export const ReadFile = Command.make(
     )
 )
 
-const BUTTON_CLASS = "px-4 py-2 rounded-md font-medium transition cursor-pointer"
+const BUTTON_CLASS =
+  "px-4 py-2 rounded-md font-medium transition cursor-pointer"
 
 const FilePreviewDef = Html.component({
   name: "FilePreview",
@@ -59,14 +60,19 @@ const Status = FilePreviewDef.fragment((h, preview: Preview) =>
         .children("Choose a text file to preview it."),
     Reading: ({ name }) =>
       h.div
-        .class("flex items-center justify-between gap-3 p-4 bg-white rounded-lg shadow")
+        .class(
+          "flex items-center justify-between gap-3 p-4 bg-white rounded-lg shadow"
+        )
         .children(
           h.span
             .class("text-gray-700")
             .children(`Reading ${name}…`),
           h.button
             .on("click", PreviewMessage.ClickedCancel())
-            .class(BUTTON_CLASS, "border border-red-300 text-red-600 hover:bg-red-50")
+            .class(
+              BUTTON_CLASS,
+              "border border-red-300 text-red-600 hover:bg-red-50"
+            )
             .children("Cancel")
         ),
     Read: ({ head, lines, name }) =>
@@ -106,7 +112,8 @@ export const FilePreview = FilePreviewDef.make({
           Command.interrupt(ReadFile)
         )
         : $.model,
-    CompletedReadFile: (_, { head, lines, name }) => Preview.Read({ name, lines, head }),
+    CompletedReadFile: (_, { head, lines, name }) =>
+      Preview.Read({ name, lines, head }),
     FailedReadFile: (_, { name }) => Preview.Failed({ name })
   },
   head: () => [Head.title("Effect UI File Preview Example")],
@@ -121,14 +128,18 @@ export const FilePreview = FilePreviewDef.make({
               .class("text-3xl font-bold text-gray-800 text-center")
               .children("File Preview"),
             h.label
-              .class(BUTTON_CLASS, "self-center bg-blue-500 text-white hover:bg-blue-600")
+              .class(
+                BUTTON_CLASS,
+                "self-center bg-blue-500 text-white hover:bg-blue-600"
+              )
               .children(
                 "Choose a file",
                 h.input
                   .attr("type", "file")
                   .class("sr-only")
                   .value("")
-                  .on("change", ({ files }) => PreviewMessage.ChoseFiles({ files }))
+                  .on("change", ({ files }) =>
+                    PreviewMessage.ChoseFiles({ files }))
               ),
             Status(h, preview)
           )

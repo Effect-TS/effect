@@ -25,21 +25,19 @@ const body = (lines: ReadonlyArray<string>, name: string): Fold => {
   return { label: name, start: first + 1, end: first + 1 + length }
 }
 
-export const bodies =
-  (...names: ReadonlyArray<string>): Folds => (code) => {
-    const lines = code.split("\n")
-    return names.map((name) => body(lines, name)).sort((a, b) =>
-      a.start - b.start
-    )
-  }
+export const bodies = (...names: ReadonlyArray<string>): Folds => (code) => {
+  const lines = code.split("\n")
+  return names.map((name) => body(lines, name)).sort((a, b) =>
+    a.start - b.start
+  )
+}
 
 /** Folds every line before the first line starting with `prefix`. */
-export const before =
-  (prefix: string, label: string): Folds => (code) => {
-    const lines = code.split("\n")
-    const end = lines.findIndex((line) => line.startsWith(prefix))
-    if (end < 0) {
-      throw new Error(`No line starting with "${prefix}"`)
-    }
-    return end === 0 ? [] : [{ label, start: 0, end }]
+export const before = (prefix: string, label: string): Folds => (code) => {
+  const lines = code.split("\n")
+  const end = lines.findIndex((line) => line.startsWith(prefix))
+  if (end < 0) {
+    throw new Error(`No line starting with "${prefix}"`)
   }
+  return end === 0 ? [] : [{ label, start: 0, end }]
+}

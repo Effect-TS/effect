@@ -66,7 +66,9 @@ export const QrDesigner = Html.component({
   },
   view: (h, model) =>
     h.main
-      .class("min-h-screen bg-gray-50 flex flex-wrap items-start justify-center gap-10 p-10")
+      .class(
+        "min-h-screen bg-gray-50 flex flex-wrap items-start justify-center gap-10 p-10"
+      )
       .children(
         h.section
           .class("flex flex-col gap-5 w-72")
@@ -81,7 +83,8 @@ export const QrDesigner = Html.component({
                 h.input
                   .class("border border-gray-300 bg-white px-3 py-2")
                   .value(model.text)
-                  .on("input", ({ value }) => QrDesignerMessage.ChangedText({ text: value }))
+                  .on("input", ({ value }) =>
+                    QrDesignerMessage.ChangedText({ text: value }))
               ),
             h.div
               .class("flex gap-2")
@@ -92,7 +95,8 @@ export const QrDesigner = Html.component({
             HexColorPicker(h)
               .attr("aria-label", "Color")
               .color(model[model.editing])
-              .on("color-changed", ({ value }) => QrDesignerMessage.PickedColor({ color: value })),
+              .on("color-changed", ({ value }) =>
+                QrDesignerMessage.PickedColor({ color: value })),
             h.label
               .class(LABEL_CLASS)
               .children(
@@ -103,7 +107,8 @@ export const QrDesigner = Html.component({
                   .attr("max", "0.5")
                   .attr("step", "0.05")
                   .value(String(model.radius))
-                  .on("input", ({ value }) => QrDesignerMessage.ChangedRadius({ radius: Number(value) }))
+                  .on("input", ({ value }) =>
+                    QrDesignerMessage.ChangedRadius({ radius: Number(value) }))
               )
           ),
         h.figure

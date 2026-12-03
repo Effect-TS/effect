@@ -11,15 +11,12 @@ const listing = [
 ].join(" ")
 
 // A long file starts collapsed to a preview.
-export const previewOf = (snippet: Snippet) =>
-  Preview.of(textOf(snippet))
+export const previewOf = (snippet: Snippet) => Preview.of(textOf(snippet))
 
 // The app a listing's code builds, running above the code.
 const Example = <M>(h: Html.H<M>, app: View.Content<M>) =>
   h.div
-    .class(
-      "code-window overflow-clip rounded-lg border border-border"
-    )
+    .class("code-window overflow-clip rounded-lg border border-border")
     .attrs({
       role: "group",
       "aria-label": "The app, running"

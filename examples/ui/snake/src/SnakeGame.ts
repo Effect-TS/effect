@@ -2,7 +2,12 @@ import * as Position from "#domain/position"
 import * as Snake from "#domain/snake"
 import { Array } from "effect"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { GAME_STATE_TEXT, keyTable, SnakeGameLogic, type SnakeGameModel } from "./SnakeGameLogic.ts"
+import {
+  GAME_STATE_TEXT,
+  keyTable,
+  SnakeGameLogic,
+  type SnakeGameModel
+} from "./SnakeGameLogic.ts"
 
 const KEYS = keyTable({
   Up: "ArrowUp",
@@ -24,7 +29,9 @@ export const SnakeGame = Html.component(SnakeGameLogic).make({
   subscriptions: () => [HtmlSubscription.shortcuts(KEYS)],
   view: (h, model) =>
     h.div
-      .class("flex flex-col items-center justify-center min-h-screen bg-black text-white p-8")
+      .class(
+        "flex flex-col items-center justify-center min-h-screen bg-black text-white p-8"
+      )
       .children(
         h.h1
           .class("text-4xl font-bold mb-4")
@@ -57,6 +64,10 @@ export const SnakeGame = Html.component(SnakeGameLogic).make({
           ),
         h.div
           .class("mt-4 text-sm text-gray-400")
-          .children(h.p("Use ARROW KEYS or WASD to move"), h.p("SPACE to pause/start"), h.p("R to restart"))
+          .children(
+            h.p("Use ARROW KEYS or WASD to move"),
+            h.p("SPACE to pause/start"),
+            h.p("R to restart")
+          )
       )
 })

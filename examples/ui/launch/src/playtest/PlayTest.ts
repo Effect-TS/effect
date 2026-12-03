@@ -28,9 +28,7 @@ export const RunPlayTest = Command.make(
   { args: { scenario: ScenarioId } },
   ({ scenario }) =>
     scenarios[scenario].run.pipe(
-      Effect.map((frames) =>
-        PlayTestMessage.CompletedRun({ scenario, frames })
-      )
+      Effect.map((frames) => PlayTestMessage.CompletedRun({ scenario, frames }))
     )
 )
 
@@ -48,8 +46,7 @@ type PlayTestModel = typeof PlayTestModel.Type
 
 const lastOf = (model: PlayTestModel) => model.frames.length - 1
 
-const mono =
-  "font-mono font-features-[normal] [font-variant-ligatures:none]"
+const mono = "font-mono font-features-[normal] [font-variant-ligatures:none]"
 
 // What else the test can read after the line it just ran, such as the
 // TestClock. Before the first line, these are the values it starts
@@ -78,10 +75,7 @@ const Facts = (
               )
               .children(fact.label),
             h.dd
-              .class(
-                mono,
-                "truncate text-sm/[1.4] font-semibold tabular-nums"
-              )
+              .class(mono, "truncate text-sm/[1.4] font-semibold tabular-nums")
               .attr("data-part", fact.part)
               .children(fact.value)
           )
@@ -175,9 +169,7 @@ const Lines = (
   // by how many times it has come up.
   const earlier = position === null
     ? 0
-    : sources.slice(0, position).filter((source) =>
-      source === current
-    )
+    : sources.slice(0, position).filter((source) => source === current)
       .length
   const texts = snippet.lines.map((tokens) =>
     tokens.map((token) => token.text)
@@ -185,9 +177,7 @@ const Lines = (
       .trim()
   )
   const shown =
-    texts.flatMap((text, index) =>
-      text === current ? [index] : []
-    )[earlier]
+    texts.flatMap((text, index) => text === current ? [index] : [])[earlier]
   if (snippet.folds.length === 0) {
     return h.pre
       .class(
@@ -196,9 +186,7 @@ const Lines = (
       )
       .children(
         h.code.children(
-          snippet.lines.map((tokens, index) =>
-            Line(h, tokens, index, shown)
-          )
+          snippet.lines.map((tokens, index) => Line(h, tokens, index, shown))
         )
       )
   }
@@ -227,10 +215,7 @@ const Lines = (
               collapsible.root(h.div).children(
                 collapsible.trigger(
                   h.button
-                    .attr(
-                      "aria-label",
-                      `${fold.label}, ${linesLabel}`
-                    )
+                    .attr("aria-label", `${fold.label}, ${linesLabel}`)
                     .class(
                       "mb-2 flex w-full cursor-pointer items-center gap-1.5",
                       "px-3.5 py-0.5 text-start text-muted-foreground",
@@ -387,9 +372,7 @@ export const PlayTest = Html.component({
       runs: 0,
       expandedFolds: []
     }).run(
-      ...$.props.tests.map(({ id }) =>
-        RunPlayTest.make({ scenario: id })
-      )
+      ...$.props.tests.map(({ id }) => RunPlayTest.make({ scenario: id }))
     )
   },
   update: {
@@ -573,9 +556,7 @@ export const PlayTest = Html.component({
         h.p
           .class(srOnly)
           .attr("aria-live", "polite")
-          .children(
-            model.position === null ? "" : notes[model.position]
-          )
+          .children(model.position === null ? "" : notes[model.position])
       )
   }
 })

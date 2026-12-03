@@ -1,4 +1,13 @@
-import { Button, Glass, Pressable, Progress, Segmented, SFSymbol, Switch, WindowDragArea } from "@effect/ui-native/kit"
+import {
+  Button,
+  Glass,
+  Pressable,
+  Progress,
+  Segmented,
+  SFSymbol,
+  Switch,
+  WindowDragArea
+} from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
 import * as UiSchema from "effect/ui/UiSchema"
@@ -33,7 +42,8 @@ export const ControlsDemo = Native.component({
   init: () => ({ tab: 0, count: 2, done: false }),
   update: {
     Picked: ($, { index }) => $.evolve({ tab: index }),
-    Stepped: ($, { by }) => $.evolve({ count: (count) => Math.max(0, count + by) }),
+    Stepped: ($, { by }) =>
+      $.evolve({ count: (count) => Math.max(0, count + by) }),
     Added: ($) => $.evolve({ count: (count) => count + 1 }),
     Cleared: ($) => $.evolve({ count: 0 }),
     Toggled: ($, { checked }) => $.evolve({ done: checked })
@@ -47,15 +57,30 @@ export const ControlsDemo = Native.component({
           .style({ height: 52, justifyContent: "center" })
           .children(
             Glass(h, { props: { cornerRadius: 22 } })
-              .style({ flexDirection: "row", alignItems: "center", gap: 8, padding: 6, alignSelf: "flex-start" })
+              .style({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                padding: 6,
+                alignSelf: "flex-start"
+              })
               .children(
                 SFSymbol(h, {
-                  props: { name: "checklist", size: 17, weight: "medium", accessibilityLabel: "Tasks" },
+                  props: {
+                    name: "checklist",
+                    size: 17,
+                    weight: "medium",
+                    accessibilityLabel: "Tasks"
+                  },
                   fallback: h.text.children("☑")
                 }).style({ marginLeft: 6 }),
                 h.text.children(`${model.count} tasks`),
                 Button(h, {
-                  props: { symbol: "plus", accessibilityLabel: "New task", tint: "rgba(115, 115, 115, 0.4)" },
+                  props: {
+                    symbol: "plus",
+                    accessibilityLabel: "New task",
+                    tint: "rgba(115, 115, 115, 0.4)"
+                  },
                   onActivate: Message.Added(),
                   fallback: Pressable(h, { onPress: Message.Added() })
                     .style({ paddingHorizontal: 12, paddingVertical: 6 })
@@ -71,17 +96,24 @@ export const ControlsDemo = Native.component({
         h.text.children(`Showing: ${tabs[model.tab]}`),
         Segmented(h, {
           props: {
-            segments: [{ label: "Fewer", symbol: "minus" }, { label: "More", symbol: "plus" }],
+            segments: [{ label: "Fewer", symbol: "minus" }, {
+              label: "More",
+              symbol: "plus"
+            }],
             momentary: true,
             size: "small"
           },
-          onActivate: ({ index }) => Message.Stepped({ by: index === 0 ? -1 : 1 })
+          onActivate: ({ index }) =>
+            Message.Stepped({ by: index === 0 ? -1 : 1 })
         }).style({ width: 96 }),
         h.view
           .style({ flexDirection: "row", alignItems: "center", gap: 12 })
           .children(
-            Progress(h, { props: { value: Math.min(model.count / 10, 1), shape: "circle" } }),
-            Progress(h, { props: { value: Math.min(model.count / 10, 1) } }).style({ flex: 1 })
+            Progress(h, {
+              props: { value: Math.min(model.count / 10, 1), shape: "circle" }
+            }),
+            Progress(h, { props: { value: Math.min(model.count / 10, 1) } })
+              .style({ flex: 1 })
           ),
         h.view
           .style({ flexDirection: "row", alignItems: "center", gap: 12 })
@@ -95,7 +127,9 @@ export const ControlsDemo = Native.component({
             Button(h, {
               props: { label: "Clear", symbol: "trash", bezel: "plain" },
               onActivate: Message.Cleared(),
-              fallback: Pressable(h, { onPress: Message.Cleared() }).children(h.text.children("Clear"))
+              fallback: Pressable(h, { onPress: Message.Cleared() }).children(
+                h.text.children("Clear")
+              )
             })
           ),
         // The app's own view, which only iOS and macOS register.

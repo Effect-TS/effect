@@ -1,4 +1,8 @@
-import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
+import {
+  OpenTui,
+  OpenTuiCommand,
+  OpenTuiSubscription
+} from "@effect/ui-opentui"
 import { Schema } from "effect"
 import { Command, Head, Router, RouterStack, UiSchema } from "effect/ui"
 import { issues } from "./issues.ts"
@@ -89,7 +93,8 @@ export const App = OpenTui.component({
 }).make({
   init: ($) => $.props.stack,
   update: {
-    Navigated: ($, { navigation }) => $.set(RouterStack.follow(AppRoute, $.model, navigation)),
+    Navigated: ($, { navigation }) =>
+      $.set(RouterStack.follow(AppRoute, $.model, navigation)),
     // Esc goes back a screen, and quits on the first one.
     PressedEscape: ($) =>
       $.run(
@@ -122,7 +127,8 @@ export const App = OpenTui.component({
           .children(
             AppRoute.match(route, {
               Issues: () => IssueList(s, { key: "issues" }),
-              Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
+              Issue: ({ params }) =>
+                IssuePage(s, { key: "issue", props: params })
             })
           )
     }))

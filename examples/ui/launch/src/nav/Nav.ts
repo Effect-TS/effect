@@ -46,9 +46,7 @@ const TrackSection = (ids: ReadonlyArray<string>) =>
         Stream.prepend([undefined]),
         Stream.map(() => currentSection(ids)),
         Stream.changes,
-        Stream.map((current) =>
-          NavMessage.ChangedSection({ current })
-        )
+        Stream.map((current) => NavMessage.ChangedSection({ current }))
       )
   )
 
@@ -76,8 +74,7 @@ export const Nav = Html.component({
     model.isOpen &&
     HtmlSubscription.onDocument(
       "keydown",
-      ({ key }) =>
-        key === "Escape" ? NavMessage.PressedEscape() : undefined
+      ({ key }) => key === "Escape" ? NavMessage.PressedEscape() : undefined
     )
   ],
   view: (h, model) => {
@@ -90,8 +87,7 @@ export const Nav = Html.component({
       key: "sections",
       props: { open: model.isOpen, keepMounted: "css" },
       onEmit: {
-        Toggled: ({ open }) =>
-          NavMessage.ToggledSections({ isOpen: open }),
+        Toggled: ({ open }) => NavMessage.ToggledSections({ isOpen: open }),
         Settled: () => undefined
       },
       view: (collapsible) =>

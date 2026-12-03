@@ -22,9 +22,7 @@ export const CopyPrompt = Command.make(
   ({ text }) =>
     Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
       Effect.as(AgentPromptsMessage.SucceededCopyPrompt()),
-      Effect.orElseSucceed(() =>
-        AgentPromptsMessage.FailedCopyPrompt()
-      )
+      Effect.orElseSucceed(() => AgentPromptsMessage.FailedCopyPrompt())
     )
 )
 
@@ -150,10 +148,8 @@ export const AgentPrompts = Html.component({
                   sideOffset: 4
                 },
                 onEmit: {
-                  RequestedOpen: () =>
-                    AgentPromptsMessage.RequestedOpenTip(),
-                  RequestedClose: () =>
-                    AgentPromptsMessage.RequestedCloseTip()
+                  RequestedOpen: () => AgentPromptsMessage.RequestedOpenTip(),
+                  RequestedClose: () => AgentPromptsMessage.RequestedCloseTip()
                 },
                 view: (tooltip) =>
                   h.div
@@ -219,9 +215,7 @@ export const AgentPrompts = Html.component({
           h.span
             .class("sr-only")
             .attr("role", "status")
-            .children(
-              model.status === "Idle" ? "" : labels[model.status]
-            )
+            .children(model.status === "Idle" ? "" : labels[model.status])
         )
     })
   }

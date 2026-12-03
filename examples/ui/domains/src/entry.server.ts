@@ -11,7 +11,9 @@ import { DomainsApiLive } from "./server/DomainsApiLive.ts"
 import { Domains } from "./services/Domains.ts"
 
 // Runs before the client entry loads, so typing during startup shows at once.
-const bootstrap = `<script>(${bootstrapSearch})(${JSON.stringify(bootstrapConfig)}, ${normalizeLabel})</script>`
+const bootstrap = `<script>(${bootstrapSearch})(${
+  JSON.stringify(bootstrapConfig)
+}, ${normalizeLabel})</script>`
 
 const page = (rendered: HtmlServer.Rendered<unknown>): string => {
   const html = document(rendered)
