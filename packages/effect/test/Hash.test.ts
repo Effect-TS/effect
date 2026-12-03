@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
+import { Window } from "happy-dom"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
 
@@ -255,6 +256,17 @@ describe("Hash", () => {
         assert.strictEqual(mutable[Hash.symbol](), Hash.hash(HashMap.fromIterable(mutable)))
       })
     })
+  })
+
+  it("hashes DOM nodes by reference unless they implement Hash", async () => {
+    const window = new Window()
+    const a = window.document.createElement("div")
+    const b = window.document.createElement("div")
+    assert.strictEqual(Hash.hash({ a }), Hash.hash({ a }))
+    assert.notStrictEqual(Hash.hash(a), Hash.hash(b))
+    const custom = Object.assign(window.document.createElement("div"), { [Hash.symbol]: () => 42 })
+    assert.strictEqual(Hash.hash(custom), 42)
+    await window.happyDOM.close()
   })
 
   describe("Error objects", () => {

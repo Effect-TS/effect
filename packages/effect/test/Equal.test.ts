@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Option from "effect/Option"
+import { Window } from "happy-dom"
 import { describe, expect, it, vi } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
@@ -1664,5 +1665,25 @@ describe("Equal.equals", () => {
       expect(() => Equal.equals(obj1, obj2)).not.toThrow()
       expect(Equal.equals(obj1, obj2)).toBe(false)
     })
+  })
+
+  // A happy-dom window is a foreign realm here, so globalThis.Node does not match its nodes.
+  it("compares DOM nodes and ranges by reference", async () => {
+    const window = new Window()
+    const other = new Window()
+    const { document } = window
+    const detached = document.implementation.createHTMLDocument()
+    const pairs = [
+      [document, other.document],
+      [document.createElement("div"), document.createElement("div")],
+      [detached.createElement("div"), detached.createElement("div")],
+      [document.createRange(), document.createRange()]
+    ]
+    for (const [a, b] of pairs) {
+      assert.isTrue(Equal.equals({ a }, { a }))
+      assert.isFalse(Equal.equals({ a }, { a: b }))
+    }
+    await window.happyDOM.close()
+    await other.happyDOM.close()
   })
 })

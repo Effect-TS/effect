@@ -40,6 +40,23 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
+const isDomNode = (u: any): boolean =>
+  typeof u === "object" && u !== null && "nodeType" in u && "ownerDocument" in u &&
+  (u.ownerDocument ?? u).nodeType === 9
+
+/**
+ * DOM nodes and ranges compare and hash by reference: walking their properties
+ * traverses the document and can throw. Duck typed to also match nodes from
+ * other realms and detached documents.
+ *
+ * @internal
+ */
+export const isDomReference = (u: object): boolean => {
+  const proto = Object.getPrototypeOf(u)
+  return proto !== Object.prototype && proto !== null &&
+    (isDomNode(u) || ("startContainer" in u && isDomNode(u.startContainer)))
+}
+
 /** @internal */
 export const objectKind = (u: object): number =>
   Array.isArray(u) ?
