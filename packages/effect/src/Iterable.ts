@@ -1498,10 +1498,29 @@ export const map: {
   ): (self: Iterable<A>) => Iterable<B>
   <A, B>(self: Iterable<A>, f: (a: NoInfer<A>, i: number) => B): Iterable<B>
 } = dual(2, <A, B>(self: Iterable<A>, f: (a: A, i: number) => B): Iterable<B> => ({
-  *[Symbol.iterator]() {
+  [Symbol.iterator]() {
+    const iterator = self[Symbol.iterator]()
     let i = 0
-    for (const a of self) {
-      yield f(a, i++)
+    let done = false
+    return {
+      next() {
+        if (done) {
+          return { done: true, value: undefined }
+        }
+        const result = iterator.next()
+        if (result.done) {
+          done = true
+          return { done: true, value: undefined }
+        }
+        return { done: false, value: f(result.value, i++) }
+      },
+      return() {
+        if (!done) {
+          done = true
+          iterator.return?.()
+        }
+        return { done: true, value: undefined }
+      }
     }
   }
 }))
