@@ -22,7 +22,7 @@ interface Reading {
 
 interface Shared {
   // By `readersPrefix`, so a reader finds its owners from its own path.
-  readonly owners: Map<string, Array<Inst>>
+  readonly owners: Map<string, Set<Inst>>
   readonly readers: Set<Inst>
   readonly hidden: WeakSet<Inst>
   readonly rounds: Array<Inst>
@@ -112,8 +112,10 @@ const above = (
   const owners = sharedOf(inst.tree).owners
   const path = inst.path + "/"
   for (let end = path.length; end > 1; end = path.lastIndexOf("/", end - 2) + 1) {
-    const owner = owners.get(path.slice(0, end))?.find((owner) => !owner.closed && owner !== inst && test(owner))
-    if (owner !== undefined) return owner
+    const at = owners.get(path.slice(0, end))
+    if (at !== undefined) {
+      for (const owner of at) if (!owner.closed && owner !== inst && test(owner)) return owner
+    }
   }
 }
 
@@ -209,7 +211,9 @@ export const first = (inst: Inst): void => {
     inst.owning = owning
     const owners = sharedOf(inst.tree).owners
     const prefix = readersPrefix(inst)
-    owners.set(prefix, [...owners.get(prefix) ?? [], inst])
+    const at = owners.get(prefix)
+    if (at === undefined) owners.set(prefix, new Set([inst]))
+    else at.add(inst)
     refresh(inst, undefined)
     if (saved?.collected !== undefined && !saved.held) due(inst)
   }
@@ -244,9 +248,8 @@ const leave = (inst: Inst): void => {
   if (inst.owning !== undefined) {
     // A host's providers share its prefix: the others stay.
     const prefix = readersPrefix(inst)
-    const left = shared.owners.get(prefix)?.filter((owner) => owner !== inst)
-    if (left?.length) shared.owners.set(prefix, left)
-    else shared.owners.delete(prefix)
+    const at = shared.owners.get(prefix)
+    if (at?.delete(inst) && at.size === 0) shared.owners.delete(prefix)
   }
 }
 
