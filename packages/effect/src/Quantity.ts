@@ -1172,8 +1172,9 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
         }
         unit = factor!
       } else {
-        if (!Number.isSafeInteger(scale) || Math.abs(scale) > maximumExponent) {
-          fail(`the power of ten of ${quoted} must be an integer within ±${maximumExponent}, received ${scale}`)
+        // A declared unit's factor is bounded as every unit's, its power of ten at four bits a digit
+        if (!Number.isSafeInteger(scale) || Math.abs(scale) * 4 > maximumFactorBits) {
+          fail(`the power of ten of ${quoted} must be an integer within ±${maximumFactorBits / 4}, received ${scale}`)
         }
         unit = uncheckedUnit(dimension, scale)
       }

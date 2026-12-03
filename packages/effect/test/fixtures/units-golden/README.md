@@ -16,9 +16,10 @@ implementation at the level it reaches (see [Conformance](#conformance)).
 ```
 vocabulary/si.json      the units: SI base and derived units, prefixes, and non-SI units with exact factors
 options.json            the default options, and the two named readings (lenient, strict) spelled out flag by flag
-codecs.json             29 named codecs: options over the defaults, and the features they need
+codecs.json             31 named codecs: options over the defaults, and the features they need
 cases/decode/*.jsonl    texts, and what each codec reads from them: one case per line
 cases/encode/*.jsonl    quantities, and what each codec writes for them: one case per line
+cases/vocabulary.jsonl  vocabularies made or refused, and pairs merged in either order
 cases/categories.json   what each case file holds
 cases/complexity.jsonl  families of inputs over a size, each with an upper bound on its time
 conformance/            features, levels, and check.mjs (Node 18+, no dependencies)
@@ -44,6 +45,24 @@ schema/*.schema.json    JSON Schemas of the files above
 - A factor is either an integer `n`, meaning `10^n` base units, or a decimal string giving an exact factor.
 - Symbols may be composed when reading and writing: `km/h^2`, `kg·m/s^2`, `m²`, `m⁻¹`.
 - The micro sign `µ` (U+00B5) and the Greek mu `μ` (U+03BC) read alike. The declared spelling is the one written.
+
+A vocabulary is refused when it could not be read and written consistently:
+
+- A symbol names one unit, never two.
+- Symbols and base names hold no space, no invisible character (controls, format characters such as a zero-width
+  space or a direction override), and none of `·`, `*`, `/`, `^`, parentheses or superscripts. A symbol is never
+  read as a number (`5`, `½`).
+- A factor is a positive exact number within 65,536 bits, a power of ten counted at four bits a digit (`10^n` for
+  `|n| ≤ 16384`). It is checked before it is computed: `10^1000000000000` is written in a few characters.
+- Two vocabularies merge when no symbol names two units across them, and every unit they share is written with
+  one symbol: otherwise the merge would read or write differently depending on its order.
+
+`cases/vocabulary.jsonl` holds these cases, a vocabulary or a pair to merge, valid or refused:
+
+```jsonl
+{"about":"a power of ten past the factor bound, 10^1000000","vocabulary":[{"dimension":"m","units":[["huge",1000000]]}],"features":["vocabularies"],"expect":"refused"}
+{"about":"vocabularies of different dimensions","merge":[[{"dimension":"m","units":[["km",3]]}],[{"dimension":"s","units":[["min","60"]]}]],"features":["vocabularies"],"expect":"valid"}
+```
 
 ## Values
 
@@ -157,6 +176,11 @@ written, or null) for encode families. `conformance/check.mjs` reports the measu
 - **Exact or refused.** A text is read exactly or refused. A quantity is written exactly, rounded only by an
   explicit `precision`, or refused (for example `5 km/h^2` in the base unit, `m·s^-2`, has no finite decimal).
 - **Writers write only what their own reader reads back**, within `maximumLength` and the exponent bounds.
+- **Every text written is a fixed point**: read back and written again with the same codec, it is the same text.
+  A compact unit is therefore the compact unit of the amount as written, rounded (`999.6 m` to no decimals is
+  `1 km`, not `1000 m`); a unit with no family among the symbols is compacted in its base unit's family, the base
+  unit included (`12 kWh/km` is `43.2 kN`, `1 km^3` is `1000000000 m^3`); and compact units with a precision
+  coarser than whole units are refused, since no unit then writes a value the same way twice.
 - **No ambiguity is resolved by guessing.** For example:
   - `1,234 km` is 1 234 km where `,` groups digits, 1.234 km where it is the decimal mark, and refused where no
     digits are grouped.
@@ -181,23 +205,25 @@ The cases were produced and cross-checked by two independent implementations. Th
 Not every implementation needs every notation. Conformance is graded in levels, separately for reading
 (`decode`) and writing (`encode`), so a parser that only reads is conformant at its level.
 
-| level | name      | features (`conformance/features.json`)                                                                                                |
-| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | strict    | the strict reading, decimal and group marks                                                                                           |
-| 2     | lenient   | + the lenient reading, length and exponent bounds                                                                                     |
-| 3     | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units |
-| 4     | full      | + fractions, compound amounts, space products, any-case reading                                                                       |
+| level | name      | features (`conformance/features.json`)                                                                                                                              |
+| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | strict    | the strict reading, decimal and group marks                                                                                                                         |
+| 2     | lenient   | + the lenient reading, length and exponent bounds                                                                                                                   |
+| 3     | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units, vocabularies made and merged |
+| 4     | full      | + fractions, compound amounts, space products, any-case reading                                                                                                     |
 
 Each codec lists the features its options need, and each case lists the features it needs: its codec's, plus
 `composed-units` for encode cases in composed units. A level is reached when every case those features cover passes,
-including making or refusing the codecs themselves.
+including making or refusing the codecs themselves, and the vocabulary cases, which count in both directions.
 
 To check an implementation:
 
 1. Run every case and write a results file of JSON lines (`schema/result.schema.json`): one line per codec,
    `{"codec":"fr","made":"made"}` (or `refused`, `unsupported`), and one line per case run, the case's input
    and codec with what came out in `got`: `{"text":"1,5 km","codec":"fr","got":{"dimension":"m","value":"1500"}}`,
-   `{"quantity":"1500 m","codec":"fr","got":"1 500 m"}`, `null` when refused. Leave out what you do not run.
+   `{"quantity":"1500 m","codec":"fr","got":"1 500 m"}`, `null` when refused; for a vocabulary case, its
+   `vocabulary` or `merge` with `got` set to `valid`, `refused` or (a merge differing by order) `order-dependent`.
+   Leave out what you do not run.
 2. Run `node conformance/check.mjs results.jsonl`. It prints the level reached in each direction and the
    failures blocking the next level.
 

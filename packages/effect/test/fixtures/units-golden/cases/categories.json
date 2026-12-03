@@ -14,5 +14,8 @@
     "simple": "Quantities in one symbol (or none), written with each codec's marks, layout, precision and unit choice.",
     "composed": "Quantities in composed units (`km/h^2`, `mol/L`, `kV/µF`): written composed of symbols, or in the base unit, or refused when no finite decimal or no readable text exists.",
     "generated": "Quantities in random powers and products of symbols (seeded), written by every codec."
+  },
+  "vocabulary": {
+    "vocabulary": "Vocabularies made or refused (symbols, names, factors and their bounds), and pairs merged in either order."
   }
 }

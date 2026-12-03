@@ -151,6 +151,40 @@ describe("Quantity against the units-golden dataset", () => {
     deepStrictEqual(over, [])
   })
 
+  it("makes the valid vocabularies of cases/vocabulary.jsonl, merges them in either order, and refuses the others", () => {
+    const lines = readFileSync(join(root, "cases", "vocabulary.jsonl"), "utf8").split("\n").filter((l) => l !== "")
+    // A vocabulary as the dataset writes one: dimensions in order, each with its symbols and factors in order
+    const made = (
+      dimensions: ReadonlyArray<{ dimension: string; units: ReadonlyArray<[string, number | string]> }>
+    ) => {
+      const definition: Record<string, Record<string, number | string>> = {}
+      for (const { dimension, units } of dimensions) definition[dimension] = Object.fromEntries(units)
+      return Quantity.makeVocabulary(definition as Quantity.VocabularyDefinition)
+    }
+    const merged = (a: any, b: any): string => {
+      const x = made(a)
+      const y = made(b)
+      if (Result.isFailure(x) || Result.isFailure(y)) return "invalid"
+      const cx = Quantity.makeCodec(x.success as any, {})
+      const cy = Quantity.makeCodec(y.success as any, {})
+      if (Result.isFailure(cx) || Result.isFailure(cy)) return "invalid"
+      return Result.isSuccess(Quantity.merge(cx.success as any, cy.success as any)) ? "valid" : "refused"
+    }
+    const wrong: Array<string> = []
+    for (const line of lines) {
+      const c = JSON.parse(line)
+      let got: string
+      if (c.vocabulary !== undefined) got = Result.isSuccess(made(c.vocabulary)) ? "valid" : "refused"
+      else {
+        const [a, b] = c.merge
+        got = merged(a, b) === merged(b, a) ? merged(a, b) : "order-dependent"
+      }
+      if (got !== c.expect) wrong.push(`${c.about}: ${got}, want ${c.expect}`)
+    }
+    assertTrue(lines.length > 0)
+    deepStrictEqual(wrong, [])
+  })
+
   for (const [file, cases] of caseFiles("encode")) {
     it(`writes the quantities of ${file}`, () => {
       const plain = codecs.get("plain")!

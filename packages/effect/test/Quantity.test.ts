@@ -81,7 +81,7 @@ describe("Quantity", () => {
     rejects({ EUR: {}, seat: { "EUR": 2 } }, `symbol "EUR" is also a dimension name`)
     rejects(
       { EUR: { "k€": 1.5 } },
-      `the power of ten of "k€" must be an integer within ±1125899906842624, received 1.5`
+      `the power of ten of "k€" must be an integer within ±16384, received 1.5`
     )
     rejects({ EUR: 3 }, `dimension "EUR" must map its symbols to powers of ten or factors`)
     rejects(null, "expected a record of dimensions")
