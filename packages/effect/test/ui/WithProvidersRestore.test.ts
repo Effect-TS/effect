@@ -35,29 +35,55 @@ const AppMessage = UiSchema.TaggedEnum({
   Navigated: {}
 })
 
-const App = Component.define({
-  name: "App",
-  props: Schema.Struct({ route: AppRoute }),
-  model: AppRoute,
-  message: AppMessage
+// The host, around the reader `child` renders.
+const Shell = (child: (h: any) => any) =>
+  Component.define({
+    name: "App",
+    props: Schema.Struct({ route: AppRoute }),
+    model: AppRoute,
+    message: AppMessage
+  }).make({
+    init: ($) => $.props.route,
+    update: ($, message) =>
+      AppMessage.match(message, {
+        ChangedRoute: (changed) => changed.route,
+        Go: ({ route }) => $.run(Router.push(AppRoute, route).pipe(Command.map(() => AppMessage.Navigated()))),
+        Navigated: () => $.model
+      }),
+    subscriptions: ({ model: route }) => [
+      Router.subscription(AppRoute, route, (next) => AppMessage.ChangedRoute({ route: next }))
+    ],
+    view: (h) =>
+      h.el(
+        "div",
+        h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() })).children("Home"),
+        child(h)
+      )
+  })
+
+const App = Shell((h) => Reader(h, {})).pipe(Component.withProviders([Kept, Fresh]))
+
+// Takes the route the host is at as props.
+const Place = Component.define({
+  name: "Place",
+  props: Schema.Struct({ at: Schema.String }),
+  model: Schema.Number,
+  message: Bump,
+  shares: { value: ({ model, props }) => `${props.at} ${model}`, receives: ["Bumped"] }
+}).make({ init: () => 0, update: ($) => $.model + 1 })
+
+const PlaceReader = Component.define({
+  name: "PlaceReader",
+  model: Schema.Null,
+  message: Bump,
+  reads: { place: Place }
 }).make({
-  init: ($) => $.props.route,
-  update: ($, message) =>
-    AppMessage.match(message, {
-      ChangedRoute: (changed) => changed.route,
-      Go: ({ route }) => $.run(Router.push(AppRoute, route).pipe(Command.map(() => AppMessage.Navigated()))),
-      Navigated: () => $.model
-    }),
-  subscriptions: ({ model: route }) => [
-    Router.subscription(AppRoute, route, (next) => AppMessage.ChangedRoute({ route: next }))
-  ],
-  view: (h) =>
-    h.el(
-      "div",
-      h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() })).children("Home"),
-      Reader(h, {})
-    )
-}).pipe(Component.withProviders([Kept, Fresh]))
+  init: () => null,
+  update: ($, message) => $.send(Place, message),
+  view: (h) => h.el("button").on("click", Bump.Bumped()).children(`place ${h.reads.place}`)
+})
+
+const Placed = Component.withProviders(Shell((h) => PlaceReader(h, {})), [[Place, (_, route) => ({ at: route._tag })]])
 
 const click = (root: TestHost.TestRoot<unknown, never, unknown>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
@@ -128,6 +154,33 @@ describe("restore of a hosted provider", () => {
       }).pipe(Effect.scoped, Effect.provide(router))
       // What the entry saved when the app left it, as for the host's own Model.
       assert.strictEqual(reloaded, "Homekept 1 fresh 0")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("a reload restores a provider's Model and gives it the props of the host it restores", () =>
+    Effect.gen(function*() {
+      const history = Router.memoryHistory("/page")
+      const router = Router.make({ routes: AppRoute, history })
+      yield* Effect.gen(function*() {
+        const app = yield* TestHost.mount(Placed, Router.props(AppRoute))
+        yield* TestHost.settle
+        click(app, "place Page 0")
+        yield* TestHost.settle
+        click(app, "Home")
+        yield* TestHost.settle
+        click(app, "place Home 1")
+        yield* TestHost.settle
+        history.go(-1)
+        yield* TestHost.settle
+        // The host stayed mounted: the provider keeps its Model and takes the route's props.
+        assert.include(app.text(), "place Page 2")
+      }).pipe(Effect.scoped, Effect.provide(router))
+      const reloaded = yield* Effect.gen(function*() {
+        const app = yield* TestHost.mount(Placed, Router.props(AppRoute))
+        yield* TestHost.settle
+        return [app.text(), app.log().filter((entry) => entry._tag === "PropsChanged").length] as const
+      }).pipe(Effect.scoped, Effect.provide(router))
+      // What the entry saved when the app left it, with props from the restored route.
+      assert.deepStrictEqual(reloaded, ["Homeplace Page 1", 0])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect.each(

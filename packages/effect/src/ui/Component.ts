@@ -5531,78 +5531,64 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
   : R
 
 /**
- * Checks a list of providers: each must be an owner whose props are all optional, and no two may share a name.
- * An entry that fails resolves to a message naming the problem.
+ * Checks a list of providers: each must be an owner, and no two may share a name. An entry that fails resolves
+ * to a message naming the problem.
  *
  * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
-export type Hostable<Es extends ReadonlyArray<unknown>> = {
-  readonly [
-    // Mapped, and `unknown` for an entry that passes, so a props function keeps the parameter types its entry gives.
-    K in keyof Es
-  ]: Es[K] extends readonly [infer P, (...args: ReadonlyArray<any>) => infer Given]
-    ? Checked<Es, K, P, Unowned<P> | ([Given] extends [Props<P>] ? never : "These aren't the provider's props")>
-    // `infer`, as checking `Es[K]` itself stops the list from being inferred.
-    : Es[K] extends infer P ? Checked<Es, K, P, Unhostable<P>>
-    : never
+export type Hostable<Ps extends ReadonlyArray<unknown>> = {
+  readonly [K in keyof Ps]: [Unowned<Ps[K]>] extends [never] ? Unique<Ps, K> : Unowned<Ps[K]>
 }
-
-type Checked<Es extends ReadonlyArray<unknown>, K, P, Problem> = [Problem] extends [never] ? Unique<Es, K, P> : Problem
-
-// A name widened to `string` can't be told apart: the runtime throws for a duplicate.
-type Unique<Es extends ReadonlyArray<unknown>, K, P, Rest = Exclude<keyof Es & `${number}`, K>> = Shared<string> extends
-  Shared.Of<P> ? unknown
-  // Indexing by `never` here gives every entry, not none.
-  : [Rest] extends [never] ? unknown
-  : Shared.Of<P> extends Sure<HostedOf<Es[Rest & keyof Es]>> ? "Two providers have this name"
-  : unknown
-
-/**
- * SPIKE. The provider of an entry: itself, or the first of a provider and the props it takes.
- *
- * @stability unstable
- * @category utility types
- * @since 4.2.0
- */
-export type HostedOf<Entry> = Entry extends readonly [infer P, any] ? P : Entry
-
-/**
- * SPIKE. The providers of a list of entries.
- *
- * @stability unstable
- * @category utility types
- * @since 4.2.0
- */
-export type HostedAll<Es extends ReadonlyArray<unknown>> = { readonly [K in keyof Es]: HostedOf<Es[K]> }
-
-/**
- * SPIKE. An entry of `withProviders`: a provider, or one with the props it takes from the host's props and Model.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export type HostedEntry<Props = any, Model = any> =
-  | Headless.Any
-  | readonly [Headless.Any, (props: Props, model: Model) => unknown]
-
-// The curried form: each entry's parameters, annotated by hand, must take the component's props and Model.
-type HostTakes<C, Es> = Es extends readonly [infer Head, ...infer Tail] ?
-    & (Head extends readonly [any, (props: infer P, model: infer M) => any] ? [Props<C>] extends [P] ? KeyTakes<C, M>
-      : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
-      : unknown)
-    & HostTakes<C, Tail>
-  : unknown
 
 // Checked per member, so an entry typed as a union fails when any of its owners would.
 type Unowned<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares" : never
   : never
-type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares"
+
+// A name widened to `string` can't be told apart: the runtime throws for a duplicate.
+type Unique<Ps extends ReadonlyArray<unknown>, K> = Shared<string> extends Shared.Of<Ps[K & keyof Ps]> ? unknown
+  : Shared.Of<Ps[K & keyof Ps]> extends { readonly [J in keyof Ps]: J extends K ? never : Sure<Ps[J]> }[number]
+    ? "Two providers have this name"
+  : unknown
+
+/**
+ * The list `withProviders` takes: each provider, or a provider and a function of the host's props and Model that
+ * returns its props. A provider with a required prop is listed with a function.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedEntries<HostProps, HostModel, Ps> = {
+  readonly [
+    // `Ps` has no constraint: with one, the list isn't inferred around a props function.
+    K in keyof Ps
+  ]:
+    | OptionalProps<Ps[K]>
+    | readonly [Ps[K], (props: HostProps, model: HostModel) => Props<Ps[K]>]
+}
+
+// `P` when every member's props are all optional, else `never`. The checked type holds no `P`, or inference
+// would read the entry into it.
+type OptionalProps<P> = [P extends unknown ? {} extends Props<P> ? never : true : never] extends [never] ? P : never
+
+type HostedEntry<HostProps, HostModel> =
+  | Headless.Any
+  | readonly [Headless.Any, (props: HostProps, model: HostModel) => unknown]
+
+// A plain list: every provider is an owner whose props are all optional. Checked over the whole list, so a union
+// of lists fails when any of them would.
+type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
+  : ReadonlyArray<Unplain<Ps[number]>>
+type Unplain<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares"
   : {} extends Props<P> ? never
-  : "A provider's props are all optional, or it is listed with the props it takes"
+  : "A provider's props are all optional, or it is listed with a function that returns them"
   : never
+
+// The curried form: the props functions, annotated by hand, must take the component's props and Model.
+type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTakes<C, HostModel>
+  : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
 
 /**
  * Hosts owners on a component, so every component under it can read and send to them without the view
@@ -5615,8 +5601,12 @@ type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A pro
  *
  * **Details**
  *
- * A provider is an ordinary headless owner whose props are all optional, usually defined with
- * `Component.define` and no `elements`, so one definition works under any host. Each provider starts after the
+ * A provider is an ordinary headless owner, usually defined with `Component.define` and no `elements`, so one
+ * definition works under any host. List it alone when its props are all optional. To give it props, list it with a
+ * function of the host's props and Model that returns them, `[Session, (props, model) => ({ user: props.user })]`,
+ * the parameters `Component.provide`'s `key` takes. The function runs at the host's `init`, after each update
+ * and when the host's props change. When it returns other props, the provider keeps its Model and its readers
+ * re-render. A provider with a required prop must be listed with a function. Each provider starts after the
  * host's `init`, in list order, and before the host renders. It lives as long as the host, runs its Commands and
  * Subscriptions with the host's services, and has its own path, `Sidebar[%provider]` under the host's, in the
  * message log, server state and history snapshots. The host's children keep their paths. A provider's message
@@ -5628,7 +5618,8 @@ type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A pro
  *   services, but the type still requires what the Layer provides.
  * - When a keyed `Component.provide` on the host switches services, the providers start again from `init`,
  *   as the host's children do.
- * - A provider that fails fails its host.
+ * - A provider that fails fails its host, and so does a props function that throws.
+ * - In a pipe, annotate a props function's parameters: only `withProviders(component, providers)` infers them.
  * - An owner with the same key rendered in the view wins below it.
  * - `collects` works, but every reader in the app reporting to one owner is costly.
  *
@@ -5678,18 +5669,64 @@ type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A pro
  * BrowserHost.mount(App, {}, document.body)
  * ```
  *
+ * **Example** (Giving a provider the host's props)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * // A required prop: it can only be listed with a function that gives it
+ * const Session = Component.define({
+ *   name: "Session",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   shares: ({ props }) => props.user
+ * }).make({ init: () => null, update: ($) => $.model })
+ *
+ * const Greeting = Html.component({
+ *   name: "Greeting",
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   reads: { session: Session }
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.p(`Hello, ${h.reads.session}`) })
+ *
+ * const Shell = Html.component({
+ *   name: "Shell",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.main(Greeting(h, {})) })
+ *
+ * // Mounted with another user, Session shares the new one
+ * const App = Component.withProviders(Shell, [[Session, (props) => ({ user: props.user })]])
+ *
+ * BrowserHost.mount(App, { user: "ann" }, document.body)
+ * ```
+ *
  * @stability unstable
  * @category composition
  * @since 4.2.0
  */
 export const withProviders: {
-  <const Es extends ReadonlyArray<HostedEntry>>(
-    providers: Es & Hostable<Es>
-  ): <C extends Mountable.Any>(component: C & HostTakes<C, Es>) => Hosting<C, HostedAll<Es>>
-  <C extends Mountable.Any, const Es extends ReadonlyArray<HostedEntry<Props<C>, Model<C>>>>(
+  // `Hostable` is a constraint, as checking the list itself stops it from being inferred around a props function.
+  // A plain list is its own overload, so a union of lists is still inferred.
+  <const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps> & Plain<Ps>>(
+    providers: Ps
+  ): <C extends Mountable.Any>(component: C) => Hosting<C, Ps>
+  <const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps>, HostProps = unknown, HostModel = unknown>(
+    // The intersection infers the parameters of each props function, annotated by hand here.
+    providers: HostedEntries<HostProps, HostModel, Ps> & ReadonlyArray<HostedEntry<HostProps, HostModel>>
+  ): <C extends Mountable.Any>(component: C & HostTakes<C, HostProps, HostModel>) => Hosting<C, Ps>
+  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps> & Plain<Ps>>(
     component: C,
-    providers: Es & Hostable<Es>
-  ): Hosting<C, HostedAll<Es>>
+    providers: Ps
+  ): Hosting<C, Ps>
+  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps>>(
+    component: C,
+    providers: HostedEntries<Props<C>, Model<C>, Ps>
+  ): Hosting<C, Ps>
 } = ((...args: ReadonlyArray<any>): any => {
   if (args.length === 1) return (component: Any) => (withProviders as any)(component, args[0])
   const component = args[0] as Any & Kernel.Runnable
