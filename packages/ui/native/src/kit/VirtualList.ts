@@ -810,8 +810,11 @@ export const VirtualList = Native.component({
           k++
         }
         out.push(child)
+        // Keyed by the last row: past every row, native anchors on the first
+        // view that ends after the offset, and a new window would move this
+        // one by about the distance scrolled.
         if (item && k === plan.items.length) {
-          out.push(spacer("after", plan.after))
+          out.push(spacer("after:" + plan.items[k - 1], plan.after))
         }
       }
       if (k === 0) out.push(before, spacer("after", plan.after))

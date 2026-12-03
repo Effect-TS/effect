@@ -350,6 +350,33 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  it("leaves native nothing to anchor on after a scroll past every rendered row", async () => {
+    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+    const list = await setup({ keys, itemSize: 40, measure: false })
+    await list.layOut()
+    await list.scrollTo(2020)
+    // Each child's start and end, below the 20-point header.
+    const frames = () => {
+      let y = 0
+      return new Map(
+        list.content().children.map((n) => {
+          const start = y
+          y += Number(n.props.height ?? 20)
+          return [n.tag, [start, y]] as const
+        })
+      )
+    }
+    // As React Native's maintainVisibleContentPosition: the first child that
+    // ends past the offset keeps it in place across the commit.
+    const offset = 20 + 500 * 40
+    const before = frames()
+    const [tag, [start]] = [...before].find(([, [, end]]) => end > offset)!
+    await list.scrollTo(offset)
+    assert.include(list.children(), " 500 ")
+    assert.strictEqual(frames().get(tag)?.[0] ?? start, start)
+    await list.close()
+  })
+
   it("drops where native placed a row on switching to fixed sizes, before any native event", async () => {
     const sizes = Array.from({ length: 1000 }, (_, i) => i === 900 ? 120 : 40)
     const list = await setup({ count: 1000, itemSize: 40, sizes })
