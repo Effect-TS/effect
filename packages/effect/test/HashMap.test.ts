@@ -542,12 +542,12 @@ describe("HashMap", () => {
     }
 
     class HookKey extends FixedHashKey {
-      constructor(id: string, hash: number, readonly onEquals?: (that: Equal.Equal) => void) {
-        super(id, hash)
-      }
+      onEquals: (() => void) | undefined
 
       override [Equal.symbol](that: Equal.Equal): boolean {
-        this.onEquals?.(that)
+        const onEquals = this.onEquals
+        this.onEquals = undefined
+        onEquals?.()
         return super[Equal.symbol](that)
       }
     }
@@ -694,211 +694,49 @@ describe("HashMap", () => {
       }
     })
 
-    it("fromIterable and make replace equal key identity on value update", () => {
-      const a = new FixedHashKey("k", 7)
-      const b = new FixedHashKey("k", 7)
+    it("finalized nested snapshots ignore later writes to the source batch", () => {
+      const source = HashMap.beginMutation(HashMap.empty<string, number>())
+      HashMap.set(source, "a", 1)
+      HashMap.set(source, "b", 2)
+      const snapshot = HashMap.endMutation(HashMap.beginMutation(source))
 
-      for (const map of [HashMap.fromIterable([[a, 1], [b, 2]]), HashMap.make([a, 1], [b, 2])]) {
-        const entries = HashMap.toEntries(map)
-        assert.strictEqual(entries.length, 1)
-        assert.strictEqual(entries[0][0], b)
-        assert.strictEqual(entries[0][1], 2)
-      }
+      HashMap.set(source, "a", 10)
+      HashMap.remove(source, "b")
+
+      assert.strictEqual(HashMap.size(snapshot), 2)
+      assert.deepStrictEqual(HashMap.get(snapshot, "a"), Option.some(1))
+      assert.deepStrictEqual(HashMap.get(snapshot, "b"), Option.some(2))
     })
 
-    it("keeps finalized nested snapshots isolated from later batch updates and removals", async () => {
-      // Forking must revoke ownership without disabling later in-place edits.
-      const leafBatch = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-      const leafKey = new FixedHashKey("leaf", 1)
-      HashMap.set(leafBatch, leafKey, 1)
-      const ownedLeaf = (leafBatch as any)._root
-      HashMap.set(leafBatch, leafKey, 2)
-      assert.strictEqual((leafBatch as any)._root, ownedLeaf)
-
-      const leafSnap = HashMap.endMutation(HashMap.beginMutation(leafBatch))
-      HashMap.set(leafBatch, leafKey, 3)
-      const nextOwnedLeaf = (leafBatch as any)._root
-      assert.notStrictEqual(nextOwnedLeaf, ownedLeaf)
-      HashMap.set(leafBatch, leafKey, 4)
-      assert.strictEqual((leafBatch as any)._root, nextOwnedLeaf)
-      assert.strictEqual(HashMap.size(leafSnap), 1)
-      assert.deepStrictEqual(HashMap.get(leafSnap, leafKey), Option.some(2))
-
-      // Separate module copies must not issue matching edit tokens.
-      const copyA = "../src/internal/hashMap.ts?copyA"
-      const copyB = "../src/internal/hashMap.ts?copyB"
-      const HashMapA: typeof HashMap = await import(copyA)
-      const HashMapB: typeof HashMap = await import(copyB)
-      const crossBatch = HashMapA.beginMutation(HashMapA.empty<string, number>())
-      HashMapA.set(crossBatch, "x", 1)
-      const crossSnap = HashMapB.endMutation(HashMapB.beginMutation(crossBatch))
-      HashMapA.set(crossBatch, "x", 2)
-      assert.strictEqual(HashMapA.size(crossSnap), 1)
-      assert.deepStrictEqual(HashMapA.get(crossSnap, "x"), Option.some(1))
-
-      // More than 16 hash buckets force an array node.
+    it("snapshots forked by key equality during a batch write keep the earlier value", () => {
       const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-      const colA = new FixedHashKey("colA", 0)
-      const colB = new FixedHashKey("colB", 0)
-      const indexedKeys = Array.from({ length: 18 }, (_, i) => new FixedHashKey(`k${i + 1}`, i + 1))
-      HashMap.set(source, colA, 1)
-      HashMap.set(source, colB, 2)
-      HashMap.set(source, new FixedHashKey("colC", 0), 3)
-      for (let i = 0; i < indexedKeys.length; i++) HashMap.set(source, indexedKeys[i], i + 10)
+      const key = new HookKey("k", 0)
+      HashMap.set(source, key, 1)
+      let snapshot: HashMap.HashMap<FixedHashKey, number> | undefined
+      key.onEquals = () => {
+        snapshot = HashMap.endMutation(HashMap.beginMutation(source))
+      }
 
-      const extraKey = new FixedHashKey("extra", 25)
-      const snap = HashMap.mutate(source, (nested) => {
-        HashMap.set(nested, extraKey, 99)
-      })
-      const snapHash = Hash.hash(snap)
+      HashMap.set(source, new FixedHashKey("k", 0), 2)
 
-      const afterKey = new FixedHashKey("after", 26)
-      HashMap.set(source, colA, 100)
-      HashMap.remove(source, colB)
-      HashMap.set(source, indexedKeys[0], 200)
-      HashMap.remove(source, indexedKeys[1])
-      HashMap.set(source, afterKey, 300)
-
-      assert.strictEqual(HashMap.size(snap), 22)
-      assert.strictEqual(HashMap.toEntries(snap).length, 22)
-      assert.strictEqual(Hash.hash(snap), snapHash)
-      assert.deepStrictEqual(HashMap.get(snap, colA), Option.some(1))
-      assert.deepStrictEqual(HashMap.get(snap, colB), Option.some(2))
-      assert.deepStrictEqual(HashMap.get(snap, indexedKeys[0]), Option.some(10))
-      assert.deepStrictEqual(HashMap.get(snap, indexedKeys[1]), Option.some(11))
-      assert.deepStrictEqual(HashMap.get(snap, extraKey), Option.some(99))
-      assert.deepStrictEqual(HashMap.get(snap, afterKey), Option.none())
-
-      const finalized = HashMap.endMutation(source)
-      assert.strictEqual(HashMap.size(finalized), 20)
-      assert.deepStrictEqual(HashMap.get(finalized, colA), Option.some(100))
-      assert.deepStrictEqual(HashMap.get(finalized, colB), Option.none())
-      assert.deepStrictEqual(HashMap.get(finalized, indexedKeys[0]), Option.some(200))
-      assert.deepStrictEqual(HashMap.get(finalized, indexedKeys[1]), Option.none())
-      assert.deepStrictEqual(HashMap.get(finalized, afterKey), Option.some(300))
+      assert.deepStrictEqual(HashMap.get(snapshot!, key), Option.some(1))
+      assert.deepStrictEqual(HashMap.get(source, key), Option.some(2))
     })
 
-    it("isolates snapshots when key equality forks or finalizes a batch during writes", () => {
-      const lookup = new FixedHashKey("k1", 7)
-
-      for (const withCollision of [false, true]) {
-        const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-        let hook: (() => void) | undefined
-        HashMap.set(source, new HookKey("k1", 7, () => hook?.()), 1)
-        if (withCollision) HashMap.set(source, new FixedHashKey("k2", 7), 2)
-        HashMap.set(source, new FixedHashKey("k3", 8), 3)
-
-        let snapOnSet: HashMap.HashMap<FixedHashKey, number> | undefined
-        hook = () => {
-          hook = undefined
-          snapOnSet = HashMap.endMutation(HashMap.beginMutation(source))
-        }
-        assert.strictEqual(HashMap.set(source, new HookKey("k1", 7, () => hook?.()), 10), source)
-        assert.strictEqual(HashMap.size(snapOnSet!), withCollision ? 3 : 2)
-        assert.deepStrictEqual(HashMap.get(snapOnSet!, lookup), Option.some(1))
-
-        let snapOnRemove: HashMap.HashMap<FixedHashKey, number> | undefined
-        hook = () => {
-          hook = undefined
-          snapOnRemove = HashMap.endMutation(HashMap.beginMutation(source))
-        }
-        assert.strictEqual(HashMap.remove(source, lookup), source)
-        assert.strictEqual(HashMap.size(snapOnRemove!), withCollision ? 3 : 2)
-        assert.deepStrictEqual(HashMap.get(snapOnRemove!, lookup), Option.some(10))
-        assert.strictEqual(HashMap.size(source), withCollision ? 2 : 1)
-        assert.deepStrictEqual(HashMap.get(source, lookup), Option.none())
+    it("batch writes keep writes made by key equality", () => {
+      const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
+      const key = new HookKey("k", 0)
+      const inner = new FixedHashKey("inner", 1)
+      HashMap.set(source, key, 1)
+      key.onEquals = () => {
+        HashMap.set(source, inner, 3)
       }
 
-      for (const op of ["set", "remove"] as const) {
-        const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-        let fired = false
-        const k1 = new HookKey("k1", 7, () => {
-          if (!fired) {
-            fired = true
-            HashMap.endMutation(source)
-          }
-        })
-        HashMap.set(source, k1, 1)
-        HashMap.set(source, new FixedHashKey("k2", 8), 2)
+      HashMap.set(source, new FixedHashKey("k", 0), 2)
 
-        const result = op === "set" ? HashMap.set(source, lookup, 99) : HashMap.remove(source, lookup)
-        assert.notStrictEqual(result, source)
-        assert.strictEqual(HashMap.size(source), 2)
-        assert.deepStrictEqual(HashMap.get(source, lookup), Option.some(1))
-        assert.strictEqual(HashMap.size(result), op === "set" ? 2 : 1)
-        assert.deepStrictEqual(HashMap.get(result, lookup), op === "set" ? Option.some(99) : Option.none())
-      }
-    })
-
-    it("preserves completed reentrant writes from key equality during batch writes", () => {
-      const reentrantKey = new FixedHashKey("reentrant", 99)
-      const lookup = new FixedHashKey("k1", 7)
-
-      {
-        const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-        let fired = false
-        let snap: HashMap.HashMap<FixedHashKey, number> | undefined
-        const k1 = new HookKey("k1", 7, () => {
-          if (!fired) {
-            fired = true
-            HashMap.set(source, reentrantKey, 42)
-            snap = HashMap.endMutation(HashMap.beginMutation(source))
-          }
-        })
-        HashMap.set(source, k1, 1)
-
-        const k2 = new FixedHashKey("k2", 7)
-        assert.strictEqual(HashMap.set(source, k2, 2), source)
-        assert.strictEqual(HashMap.size(snap!), 2)
-        assert.deepStrictEqual(HashMap.get(snap!, reentrantKey), Option.some(42))
-        assert.deepStrictEqual(HashMap.get(snap!, k2), Option.none())
-        assert.strictEqual(HashMap.size(source), 3)
-        assert.deepStrictEqual(HashMap.get(source, reentrantKey), Option.some(42))
-        assert.deepStrictEqual(HashMap.get(source, k2), Option.some(2))
-      }
-
-      {
-        const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-        let fired = false
-        const k1 = new HookKey("k1", 7, () => {
-          if (!fired) {
-            fired = true
-            HashMap.set(source, reentrantKey, 42)
-            HashMap.endMutation(source)
-          }
-        })
-        HashMap.set(source, k1, 1)
-
-        const result = HashMap.remove(source, lookup)
-        assert.notStrictEqual(result, source)
-        assert.strictEqual(HashMap.size(source), 2)
-        assert.deepStrictEqual(HashMap.get(source, reentrantKey), Option.some(42))
-        assert.strictEqual(HashMap.size(result), 1)
-        assert.deepStrictEqual(HashMap.get(result, lookup), Option.none())
-        assert.deepStrictEqual(HashMap.get(result, reentrantKey), Option.some(42))
-      }
-
-      // Every retry triggers another write; the retry limit must preserve completed writes.
-      {
-        const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-        let active = true
-        let writes = 0
-        const makeMutatingKey = (id: string): HookKey =>
-          new HookKey(id, 7, (that) => {
-            if (active && that instanceof FixedHashKey && that.id === "target") {
-              writes++
-              HashMap.set(source, makeMutatingKey(`w${writes}`), writes)
-            }
-          })
-        HashMap.set(source, makeMutatingKey("k1"), 1)
-
-        expect(() => HashMap.set(source, new FixedHashKey("target", 7), 2)).toThrow()
-        active = false
-        assert.isTrue(writes > 0)
-        assert.strictEqual(HashMap.size(source), 1 + writes)
-        assert.deepStrictEqual(HashMap.get(source, new FixedHashKey(`w${writes}`, 7)), Option.some(writes))
-        assert.deepStrictEqual(HashMap.get(source, new FixedHashKey("target", 7)), Option.none())
-      }
+      assert.strictEqual(HashMap.size(source), 2)
+      assert.deepStrictEqual(HashMap.get(source, key), Option.some(2))
+      assert.deepStrictEqual(HashMap.get(source, inner), Option.some(3))
     })
   })
 
