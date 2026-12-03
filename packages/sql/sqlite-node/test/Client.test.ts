@@ -258,6 +258,38 @@ describe("Client", { concurrent: false }, () => {
       })
   )
 
+  it.effect.each(
+    [
+      ["ABORT", "statement"],
+      ["ROLLBACK", "statement"],
+      ["ROLLBACK", "nested transaction"]
+    ] as const
+  )(
+    "writes in the transaction after a caught %s conflict only while it is open (%s)",
+    ([conflict, write]) =>
+      Effect.gen(function*() {
+        const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+        yield* sql`CREATE TABLE items (id INTEGER PRIMARY KEY)`
+        yield* sql`INSERT INTO items VALUES (1)`
+
+        const insert = sql`INSERT INTO items VALUES (2)`
+        const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+          yield* sql.unsafe(`INSERT OR ${conflict} INTO items VALUES (1)`).pipe(
+            Effect.catchTag("SqlError", () => Effect.void)
+          )
+          yield* write === "statement" ? insert : sql.withTransaction(insert)
+        })))
+
+        if (conflict === "ABORT") {
+          assert.isTrue(Exit.isSuccess(exit))
+          assert.deepStrictEqual(yield* sql`SELECT id FROM items ORDER BY id`, [{ id: 1 }, { id: 2 }])
+        } else {
+          assert.isTrue(Exit.isFailure(exit) && Cause.pretty(exit.cause).includes("the transaction has already ended"))
+          assert.deepStrictEqual(yield* sql`SELECT id FROM items ORDER BY id`, [{ id: 1 }])
+        }
+      })
+  )
+
   it.effect.each(["missing savepoint", "unrelated cleanup error"] as const)(
     "keeps a %s as a defect and rolls back the outer transaction",
     (mode) =>
