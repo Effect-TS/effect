@@ -54,15 +54,15 @@ const isRangePrototype = (p: object): boolean => {
     hasGetter(p, "collapsed")
 }
 
-// Finds the first prototype defining `key` as an accessor and checks it is the
-// DOM interface. Only descriptors are read, so no application getter runs.
+// Checks whether `u` inherits a DOM accessor `key` from a matching interface
+// prototype. Only descriptors are read, so no application getter runs.
 const inheritsDomAccessor = (u: object, key: string, isInterface: (p: object) => boolean): boolean => {
   for (
     let p = Object.getPrototypeOf(u);
     p !== null && Object.getPrototypeOf(p) !== null;
     p = Object.getPrototypeOf(p)
   ) {
-    if (hasGetter(p, key)) return isInterface(p)
+    if (hasGetter(p, key) && isInterface(p)) return true
   }
   return false
 }
