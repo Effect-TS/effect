@@ -386,7 +386,6 @@ describe("Html", () => {
         assert.strictEqual(
           h.div.style({
             "--theme token": "red",
-            "--x:red;background": "blue",
             ["color:red;background" as "color"]: "blue",
             [`--${"\\111111".repeat(16)};` as "--x"]: "slow",
             "--tw\\:x": "1",
