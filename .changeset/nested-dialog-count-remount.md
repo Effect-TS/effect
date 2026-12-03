@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix shared state readers, such as nested `Dialog` and `Drawer` counts, losing their owner when a subtree moves under a different parent element.
+Fix lost shared state updates when a subtree moves under a different parent element. Nested `Dialog` and `Drawer` counts now stay accurate after the move.
