@@ -163,7 +163,7 @@ import { handle } from "../internal/handler.ts"
 import * as Renderer from "../Renderer.ts"
 import * as View from "../View.ts"
 import type * as HtmlHead from "./HtmlHead.ts"
-import { cssProperty } from "./internal/cssProperty.ts"
+import { cssProperty, cssPropertyName } from "./internal/cssProperty.ts"
 import * as elements from "./internal/elements.ts"
 
 // ---------------------------------------------------------------------------
@@ -1136,9 +1136,10 @@ export class VoidElement<
    * **Details**
    *
    * Values are strings with explicit units. Skips `false`, `null`, `undefined`
-   * and `""`. Each call replaces the previous style; an empty result removes
-   * the attribute. Merge objects with spread to keep earlier declarations.
-   * Raw CSS text can still be set with `attr("style", text)`.
+   * and `""`, and omits a name that is not a CSS identifier. Each call
+   * replaces the previous style; an empty result removes the attribute. Merge
+   * objects with spread to keep earlier declarations. Raw CSS text can still be
+   * set with `attr("style", text)`.
    *
    * Declarations written through `element.style` (such as from `onMount`)
    * whose value or priority differs from the previous view's survive when the
@@ -1169,8 +1170,9 @@ export class VoidElement<
   style(style: Style): this {
     const declarations: Array<string> = []
     for (const [name, value] of Object.entries(style)) {
-      if (!value) continue
-      declarations.push(cssProperty(name) + ":" + value)
+      const property = cssProperty(name)
+      if (!value || !cssPropertyName.test(property)) continue
+      declarations.push(property + ":" + value)
     }
     return this.attr(
       "style",
