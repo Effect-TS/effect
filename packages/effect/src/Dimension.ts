@@ -298,7 +298,9 @@ const unchecked = <D extends Exponents>(exponents: Entries): Dimension<D> => {
 const checkExponent = (exponent: number): number =>
   Number.isSafeInteger(exponent) ? exponent : invalid(`exponent must be a safe integer, received ${exponent}`)
 
-const reservedName = /[\s·*/^()⁰¹²³⁴⁵⁶⁷⁸⁹⁻]/u
+// Separators, spaces, superscripts, and invisible characters (controls, formats such as a zero-width space or a
+// direction override, variation selectors), which would let `m` and an invisible character print as `m`
+const reservedName = /[\s·*/^()⁰¹²³⁴⁵⁶⁷⁸⁹⁻\p{Cc}\p{Cf}\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u
 
 /**
  * Checks whether a string can name a base dimension.

@@ -317,3 +317,12 @@ describe("Quantity under attack, round 6", () => {
     fixedPoint(fractions, "1/7 m", "1/7 m")
   })
 })
+
+describe("Quantity under attack, round 7", () => {
+  it("base dimension names hold no invisible character, nor any space", () => {
+    for (const name of ["m​", "m­", "‮a", "a\u0000b", "a b", "a b", "a⁢b", "a﻿b"]) {
+      assertTrue(!Dimension.isValidName(name), JSON.stringify(name))
+    }
+    assertTrue(Dimension.isValidName("é") && Dimension.isValidName("EUR"))
+  })
+})
