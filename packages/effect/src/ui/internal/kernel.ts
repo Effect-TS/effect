@@ -1643,16 +1643,17 @@ const setProps = (
 // its texts, so once two elements in a row are built alike, later ones of that shape are copied from the second.
 // `same` keeps to shapes whose building runs nothing but the host's node writes: equal tags and attributes, and
 // no properties, mounts or headless layers. The host's `shape` refuses the rest, such as custom elements.
-/** Whether `b` builds the same nodes as `a` but for its texts, and both build only nodes and attributes. */
+/**
+ * Whether `b` builds the same nodes as `a` but for its texts, and builds only nodes and attributes.
+ * `a` is the tree's shape, which passed as a `b`, or the element built before `b`, whose nodes aren't kept.
+ */
 const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
   if (a._tag !== "Element" || b._tag !== "Element") {
     return a._tag === "Text" && b._tag === "Text"
   }
   if (
     a.tag !== b.tag || a.children.length !== b.children.length ||
-    a.props !== View.noFields || b.props !== View.noFields ||
-    a.mount !== undefined || b.mount !== undefined ||
-    a.owned?.length || b.owned?.length
+    b.props !== View.noFields || b.mount !== undefined || b.owned?.length
   ) return false
   if (a.attrs !== b.attrs) {
     let count = 0
