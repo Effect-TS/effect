@@ -163,43 +163,47 @@ export declare namespace Query {
    * @since 4.2.0
    */
   export type Any = Query<any, any, any> | Query<any, any, never>
-
-  /**
-   * The arguments of a query.
-   *
-   * @category utility types
-   * @since 4.2.0
-   */
-  export type Args<R> = R extends Query<infer Args, infer _A, infer _E> ? Args
-    : never
-
-  /**
-   * The success value of a query.
-   *
-   * @category utility types
-   * @since 4.2.0
-   */
-  export type Success<R> = R extends Query<infer _Args, infer A, infer _E> ? A
-    : never
-
-  /**
-   * The error of a query.
-   *
-   * @category utility types
-   * @since 4.2.0
-   */
-  export type Error<R> = R extends Query<infer _Args, infer _A, infer E> ? E
-    : never
-
-  /**
-   * The `AsyncResult` read by `peek` or emitted by `changes`. For infinite queries,
-   * the success value is a page array; components use `Component.InfiniteData<R>`.
-   *
-   * @category utility types
-   * @since 4.2.0
-   */
-  export type Result<R> = AsyncResult.AsyncResult<Success<R>, Error<R>>
 }
+
+/**
+ * The arguments of a query.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Args<R> = R extends Query<infer Args, infer _A, infer _E> ? Args
+  : never
+
+/**
+ * The success value of a query.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Success<R> = R extends Query<infer _Args, infer A, infer _E> ? A
+  : never
+
+/**
+ * The error of a query.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Error<R> = R extends Query<infer _Args, infer _A, infer E> ? E
+  : never
+
+/**
+ * The `AsyncResult` read by `peek` or emitted by `changes`. For infinite queries,
+ * the success value is a page array; components use `Component.InfiniteData<R>`.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Result<R> = AsyncResult.AsyncResult<Success<R>, Error<R>>
 
 /**
  * A query class, as returned by `Service`.
@@ -1495,7 +1499,7 @@ export const Tag = (name: string): Tag => ({ _tag: "Tag", name })
 export interface EntryTarget<R extends Query.Any = Query.Any> {
   readonly _tag: "Entry"
   readonly query: R
-  readonly args: Query.Args<R>
+  readonly args: Args<R>
 }
 
 /**
@@ -1527,16 +1531,16 @@ export type Patch<R extends Query.Any = Query.Any> =
   | {
     readonly _tag: "Patch"
     readonly query: R
-    readonly args: Query.Args<R>
-    readonly patch: (value: Query.Success<R>) => Query.Success<R>
+    readonly args: Args<R>
+    readonly patch: (value: Success<R>) => Success<R>
   }
   | {
     readonly _tag: "PatchAll"
     readonly query: R
     readonly patch: (
-      value: Query.Success<R>,
-      args: Query.Args<R>
-    ) => Query.Success<R>
+      value: Success<R>,
+      args: Args<R>
+    ) => Success<R>
   }
 
 /**
@@ -1550,8 +1554,8 @@ export type Patch<R extends Query.Any = Query.Any> =
 export interface Write<R extends Query.Any = Query.Any> {
   readonly _tag: "Set"
   readonly query: R
-  readonly args: Query.Args<R>
-  readonly value: Query.Success<R>
+  readonly args: Args<R>
+  readonly value: Success<R>
 }
 
 /**
@@ -1588,13 +1592,13 @@ export interface Write<R extends Query.Any = Query.Any> {
 export const applyPatches = <R extends Query.Any>(
   patches: ReadonlyArray<Patch>,
   query: R,
-  args: Query.Args<R>,
-  value: Query.Success<R>
-): Query.Success<R> => {
+  args: Args<R>,
+  value: Success<R>
+): Success<R> => {
   const def = defOf(query)
   const argsKey = def.argsKey(args)
   for (const patch of patches) {
-    value = applyPatch(patch, def.name, argsKey, args, value) as Query.Success<
+    value = applyPatch(patch, def.name, argsKey, args, value) as Success<
       R
     >
   }
@@ -1646,7 +1650,7 @@ export const invalidatesEntry = <R extends Query.Any>(
     readonly optimistic?: ReadonlyArray<Patch> | undefined
   },
   query: R,
-  args: Query.Args<R>
+  args: Args<R>
 ): boolean => {
   const def = defOf(query)
   return targetsHit(
@@ -5043,7 +5047,7 @@ interface LiveOps {
   ) => Effect.Effect<any, any>
 }
 
-const emptyStream = (def: QueryDef, logKey: string): Error =>
+const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
   new Error(
     "[Query] the stream of " + quote(def.name) + " at " + logKey +
       " ended before its first element"

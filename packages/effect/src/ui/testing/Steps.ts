@@ -216,7 +216,7 @@ type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 export type Given<C> = {
   readonly [K in keyof Component.Queries<C>]?: Component.Queries<C>[K] extends Component.QueryMany<infer R> ?
     ReadonlyArray<KeyedLoad<R>>
-    : Query.Query.Success<QueryOf<Component.Queries<C>[K]>>
+    : Query.Success<QueryOf<Component.Queries<C>[K]>>
 }
 
 // The `Query` a `queries` entry shows, for the steps that name a query.
@@ -234,14 +234,14 @@ type QueryOf<D> = D extends Component.QueryOne<infer R> ? R
  */
 export type KeyedLoad<R extends Query.Query.Any> =
   | {
-    readonly args: Query.Query.Args<R>
-    readonly value: Query.Query.Success<R>
+    readonly args: Query.Args<R>
+    readonly value: Query.Success<R>
     readonly waiting?: boolean | undefined
     readonly patched?: boolean | undefined
   }
   | {
-    readonly args: Query.Query.Args<R>
-    readonly error: Query.Query.Error<R>
+    readonly args: Query.Args<R>
+    readonly error: Query.Error<R>
     readonly waiting?: boolean | undefined
   }
 
@@ -515,7 +515,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loaded<N extends Component.SingleNames<Component.Queries<C>>>(
     name: N,
-    value: Query.Query.Success<QueryOf<Component.Queries<C>[N]>>,
+    value: Query.Success<QueryOf<Component.Queries<C>[N]>>,
     options?: {
       readonly waiting?: boolean | undefined
       readonly patched?: boolean | undefined
@@ -527,8 +527,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loaded<N extends Component.KeyedNames<Component.Queries<C>>>(
     name: N,
-    args: Query.Query.Args<QueryOf<Component.Queries<C>[N]>>,
-    value: Query.Query.Success<QueryOf<Component.Queries<C>[N]>>,
+    args: Query.Args<QueryOf<Component.Queries<C>[N]>>,
+    value: Query.Success<QueryOf<Component.Queries<C>[N]>>,
     options?: {
       readonly waiting?: boolean | undefined
       readonly patched?: boolean | undefined
@@ -542,14 +542,14 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loadFailed<N extends Component.SingleNames<Component.Queries<C>>>(
     name: N,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>,
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>,
     options?: { readonly waiting?: boolean | undefined }
   ): this
   /** Loads one key of a `queryMany` query with a typed failure, as `loadedMany` does with one entry. */
   loadFailed<N extends Component.KeyedNames<Component.Queries<C>>>(
     name: N,
-    args: Query.Query.Args<QueryOf<Component.Queries<C>[N]>>,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>,
+    args: Query.Args<QueryOf<Component.Queries<C>[N]>>,
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>,
     options?: { readonly waiting?: boolean | undefined }
   ): this
   /**
@@ -568,7 +568,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loadMoreFailed<N extends Component.InfiniteNames<Component.Queries<C>>>(
     name: N,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>
   ): this
   /**
    * Loads several keys of a `queryMany` query in one write, as the runtime
