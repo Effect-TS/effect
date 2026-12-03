@@ -3,7 +3,7 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag } from "./elements.ts"
+import { attributeName, isCustomTag, svgHtmlIntegrationPoint } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
@@ -17,8 +17,7 @@ export const SVG = "http://www.w3.org/2000/svg"
 /** @internal */
 export const inSvg = (parent: globalThis.Node | undefined): boolean => {
   if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
-  const name = (parent as globalThis.Element).localName
-  return name !== "foreignObject" && name !== "desc" && name !== "title"
+  return !svgHtmlIntegrationPoint((parent as globalThis.Element).localName)
 }
 
 // An element fits under `parent` if its namespace is the one `createElement` would give it there.

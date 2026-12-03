@@ -66,18 +66,12 @@ const MathText = 3
 const Annotation = 4
 
 /** The namespace the parser gives `tag` in `content`: `HtmlContent`, `SvgContent` or `MathContent`. */
-const namespaceOf = (content: number, tag: string): number =>
-  content === SvgContent || content === MathContent
-    ? content
-    : content === Annotation
-    ? tag === "svg" ? SvgContent : MathContent
-    : content === MathText && (tag === "mglyph" || tag === "malignmark")
-    ? MathContent
-    : tag === "svg"
-    ? SvgContent
-    : tag === "math"
-    ? MathContent
-    : HtmlContent
+const namespaceOf = (content: number, tag: string): number => {
+  if (content === SvgContent || content === MathContent) return content
+  if (content === Annotation) return tag === "svg" ? SvgContent : MathContent
+  if (content === MathText && (tag === "mglyph" || tag === "malignmark")) return MathContent
+  return tag === "svg" ? SvgContent : tag === "math" ? MathContent : HtmlContent
+}
 
 /** How the parser reads the children of a foreign element. */
 const foreignContent = (
@@ -86,7 +80,7 @@ const foreignContent = (
   attrs: Readonly<Record<string, string>>
 ): number => {
   if (namespace === SvgContent) {
-    return tag === "foreignObject" || tag === "desc" || tag === "title" ? HtmlContent : SvgContent
+    return elements.svgHtmlIntegrationPoint(tag) ? HtmlContent : SvgContent
   }
   switch (tag) {
     case "mi":
@@ -96,11 +90,10 @@ const foreignContent = (
     case "mtext":
       return MathText
     case "annotation-xml": {
-      let encoding: string | undefined
+      let encoding = ""
       for (const name in attrs) {
-        if (elements.attributeName(name, false) === "encoding") encoding = attrs[name]
+        if (elements.attributeName(name, false) === "encoding") encoding = elements.asciiLower(attrs[name]!)
       }
-      encoding = encoding === undefined ? undefined : elements.asciiLower(encoding)
       return encoding === "text/html" || encoding === "application/xhtml+xml" ? HtmlContent : Annotation
     }
   }
@@ -306,7 +299,7 @@ const write = (tape: ReadonlyArray<any>): string => {
   let selectValue: string | undefined
   /** How the parser reads the innermost open element's children. */
   let content = HtmlContent
-  /** The `depth` and previous `content` of each open element that changed `content`, in pairs. */
+  /** The `content` around each open element. */
   const contents: Array<number> = []
   for (let at = 0; at < tape.length;) {
     switch (tape[at++]) {
@@ -334,13 +327,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         const props: Readonly<Record<string, unknown>> = tape[at++]
         depth++
         bare = false
+        contents.push(content)
         if (skips) break
         const namespace = namespaceOf(content, tag)
-        const inner = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, tag, attrs)
-        if (inner !== content) {
-          contents.push(depth, content)
-          content = inner
-        }
+        content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, tag, attrs)
         const plain = plainAttributes(tag, attrs, props)
         // Most elements: foreign, or outside a select and closed by their closing tag.
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
@@ -403,10 +393,7 @@ const write = (tape: ReadonlyArray<any>): string => {
       }
       case Close: {
         const tag: string = tape[at++]
-        if (contents.length !== 0 && contents[contents.length - 2] === depth) {
-          content = contents.pop()!
-          contents.pop()
-        }
+        content = contents.pop()!
         const open = frame
         if (open === undefined || open.depth !== depth) {
           depth--
