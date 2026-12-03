@@ -792,9 +792,10 @@ export const VirtualList = Native.component({
         }))
     })
 
-    // Past every rendered row, native anchoring takes the next view, which a
-    // new window moves or deletes, and Android reads a recycled view at 0.
-    // This one spans the content from its start, so it stays in place.
+    // Past every rendered row, native anchors on the next view Fabric keeps:
+    // a footer that the new rows' sizes move, or the last row, which Android
+    // reads at 0 once recycled. This one spans the content from 0, so it
+    // stays put. With rows rendered to the end, a footer keeps the anchor.
     const extent = View.toNode(
       new Native.ViewElement<never, never, Native.ViewEvents, "view">("view")
         .key("virtual-list:extent")
@@ -806,7 +807,7 @@ export const VirtualList = Native.component({
         })
     )
     const after = spacer("after", plan.after)
-    const end = anchored ? [extent, after] : [after]
+    const end = anchored && plan.after > 0 ? [extent, after] : [after]
 
     const withSpacers = <Msg, R>(
       children: ReadonlyArray<View.Node<Msg, R>>,
