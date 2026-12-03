@@ -2,7 +2,7 @@
 
 Effect UI and Foldkit 0.x next to React, Vue, Svelte, Solid and vanilla JS on [krausest/js-framework-benchmark](https://github.com/krausest/js-framework-benchmark), the keyed table benchmark that most UI frameworks publish numbers for.
 
-The harness already has entries for Foldkit and the other frameworks. `effect-ui/` is the entry for Effect UI. It isn't in the harness, and it doesn't need `effect/ui` on npm: `run.sh` builds `packages/ui` from this checkout, packs it the way `pnpm publish` would, and installs the tarball. The version in the results is the commit.
+The harness already has entries for Foldkit and the other frameworks. `effect-ui/` is the entry for Effect UI. It isn't in the harness, and it doesn't need `effect/ui` on npm: `run.sh` builds `packages/effect` from this checkout, packs it the way `pnpm publish` would, and installs the tarball. The version in the results is the commit.
 
 ## Results
 
@@ -106,15 +106,15 @@ From the repository root, inside `nix develop`, with Chromium on `PATH` (or `$CH
 
 ```sh
 pnpm install
-packages/ui/benchmark/js-framework-benchmark/run.sh ../js-framework-benchmark
+packages/effect/benchmark/ui/js-framework-benchmark/run.sh ../js-framework-benchmark
 ```
 
-The argument is where the harness is cloned, outside this repository. `run.sh` clones the harness at the pinned revision with only the seven entries, installs it, builds and packs `effect/ui`, builds every entry, starts the harness's server on port 8080, checks that every entry is keyed and runs the benchmarks one framework at a time. A run takes about an hour. `REVERSE=1` runs the frameworks in reverse order, as the second run did. Arguments after the directory go to the harness, for example `--count 3 --benchmark 01_ 07_` for a quick check.
+The argument is where the harness is cloned, outside this repository. `run.sh` clones the harness at the pinned revision with only the seven entries, installs it, builds and packs `effect`, builds every entry, starts the harness's server on port 8080, checks that every entry is keyed and runs the benchmarks one framework at a time. A run takes about an hour. `FRAMEWORKS="vanillajs effect-ui"` runs a subset of the frameworks. `REVERSE=1` runs the frameworks in reverse order, as the second run did. Arguments after the directory go to the harness, for example `--count 3 --benchmark 01_ 07_` for a quick check.
 
 To summarize one or more runs:
 
 ```sh
-node packages/ui/benchmark/js-framework-benchmark/summarize.mjs <results dir>...
+node packages/effect/benchmark/ui/js-framework-benchmark/summarize.mjs <results dir>...
 ```
 
 ## Files

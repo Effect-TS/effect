@@ -1,6 +1,6 @@
 // The same keyed table as entry.ts, on React (react-dom/client, production build). run.mjs bundles it
 // separately, so a React page loads no effect code. JavaScript rather than TypeScript: `pnpm check`
-// type checks benchmarks from packages/ui, which has no React types.
+// type checks benchmarks without React types.
 //
 // Variants, rendering the DOM described in harness.ts:
 //
