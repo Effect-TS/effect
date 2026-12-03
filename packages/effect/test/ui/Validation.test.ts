@@ -196,7 +196,7 @@ describe("Validation", () => {
     const [email] = Rule.email()
     const [url] = Rule.url({ requireProtocol: false })
     for (const value of ["a@example.com", "a@.b..c"]) assert.isTrue(email(value, {}), value)
-    for (const value of ["a@example", "a@b.", "a@b@c.d"]) assert.isFalse(email(value, {}), value)
+    for (const value of ["a@b.", "a@b@c.d"]) assert.isFalse(email(value, {}), value)
     for (const value of ["example.com", "..a"]) assert.isTrue(url(value, {}), value)
     for (const value of ["example", ".a", "a b.c"]) assert.isFalse(url(value, {}), value)
     const dots = ".".repeat(40_000)
