@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { Component, MessageLog, UiSchema } from "effect/ui"
+import { Component, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
 import { defect } from "./utils/scoped.ts"
@@ -1197,6 +1197,38 @@ describe("a component that reads its own kind", () => {
       assert.deepStrictEqual(labels(), [
         "a outer 1",
         "b nested 0",
+        "c nested 0"
+      ])
+    })))
+
+  const Moves = Component.define({
+    name: "Moves",
+    model: Schema.Boolean,
+    message: Toggle
+  }).make({
+    init: () => false,
+    update: ($) => !$.model,
+    view: (h, moved) => {
+      const nest = (key: string, below?: View.Content<typeof Toggle.Type, any>) =>
+        Nest(h, {
+          key,
+          props: { open: true },
+          view: (n) => h.el("div", [h.el("span", `${key} ${n.nested ? "nested" : "outer"} ${n.below}`), below])
+        })
+      const middle = nest("b", nest("c"))
+      return nest("a", moved ? h.el("section", [middle]) : middle)
+    }
+  })
+
+  it.effect("reports to the one above after moving under another element", () =>
+    provideHost(Effect.gen(function*() {
+      const root = yield* TestHost.mount(Moves, {})
+      yield* TestHost.settle
+      root.send(Toggle.Toggled())
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.all(Locator.tag("span")).map(Locator.textOf), [
+        "a outer 2",
+        "b nested 1",
         "c nested 0"
       ])
     })))
