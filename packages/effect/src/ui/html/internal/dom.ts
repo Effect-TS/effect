@@ -862,6 +862,9 @@ export const makeHost = (
         element.getAttribute("style") === (previous ?? null)
       ) {
         if (value === undefined) element.removeAttribute(normalized)
+        // Writing `className` skips the name lookup `setAttribute` does, which is most of the cost of
+        // building an element with a class. An SVG element's `className` isn't a string.
+        else if (normalized === "class" && typeof element.className === "string") element.className = value
         else element.setAttribute(normalized, value)
         return
       }
@@ -978,27 +981,17 @@ export const makeHost = (
       // inserted nodes are new too, so `isConnected` is read once for them.
       if (!built && node.isConnected) {
         // A connected node moves, within its parent or to another: it keeps its state and focus.
-        if (parent.isConnected) {
-          // A form control named `moveBefore` shadows the method.
-          if (typeof parent.moveBefore === "function") {
-            parent.moveBefore(node, before)
-            return
-          }
-          const focused = activeIn(node)
-          parent.insertBefore(node, before)
-          // Do not override focus set by a blur handler.
-          if (
-            document.activeElement === document.body && node.contains(focused)
-          ) {
-            focused!.focus({ preventScroll: true })
-          }
-          return
+        // A form control named `moveBefore` shadows the method.
+        if (parent.isConnected && typeof parent.moveBefore === "function") {
+          return parent.moveBefore(node, before)
         }
-        // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
+        // Without `moveBefore` it loses focus, and takes it back once it is in, as does one moved
+        // into a new element, such as one wrapped around it.
         const focused = activeIn(node)
         if (node.contains(focused)) refocus = focused!
       }
       parent.insertBefore(node, before)
+      // Do not override focus set by a blur handler.
       if (refocus?.isConnected) {
         if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
         refocus = undefined
