@@ -163,11 +163,9 @@ export const PgPool = Context.Service<PgPool>("@effect/sql-pg/PgPool")
  * closes. Closing the scope shuts the pool down and releases every session.
  *
  * When tracing is enabled, each session attempt emits a root `sql.connect`
- * client span unless, when the attempt starts, an untraced checkout is in
- * progress and no traced checkout is counted. The pool makes this decision
- * after taking a transport permit; later checkouts do not change it. Startup
- * and background refills without pending checkouts use the pool's tracing
- * setting. With `SpanPropagationEnabled`, a statement that waited for a new
+ * client span, unless it starts while only checkouts with tracing disabled are
+ * waiting for a session. Checkouts that arrive later do not change the
+ * decision. Startup and background refills use the pool's tracing setting. With `SpanPropagationEnabled`, a statement that waited for a new
  * session gets a `db.connect` child span covering the part of the connect it
  * waited for, linked to that attempt span.
  *
