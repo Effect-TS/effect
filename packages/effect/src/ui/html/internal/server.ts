@@ -33,8 +33,8 @@ const voidTags: ReadonlySet<string> = new Set([
 /**
  * HTML elements whose content the HTML parser reads as text: escaped text
  * (`textarea`, `title`) or raw text. Markers or tags inside them would become
- * part of the text, so the server writes only their text. In SVG or MathML the
- * same tags hold markup like any other element.
+ * part of the text, so the server writes only their text. These rules do not
+ * apply to elements in the SVG or MathML namespace.
  *
  * @internal
  */
@@ -55,8 +55,7 @@ const escapedTextTags: ReadonlySet<string> = new Set(["textarea", "title"])
 /** Elements whose first newline the HTML parser drops. */
 const newlineTags: ReadonlySet<string> = new Set(["pre", "textarea", "listing"])
 
-// How the HTML parser reads an element's children, and so the namespace a child tag gets.
-/** `svg` starts SVG, `math` starts MathML, any other tag is HTML. */
+// Child parsing contexts can differ from the parent element's namespace at integration points.
 const HtmlContent = 0
 const SvgContent = 1
 const MathContent = 2
@@ -66,8 +65,8 @@ const MathText = 3
 const Annotation = 4
 
 /**
- * The namespace the parser gives an element in `content`: `HtmlContent`, `SvgContent` or `MathContent`.
- * `name` is the tag in ASCII lowercase, as the parser reads it.
+ * Resolve an element's namespace from its parent's child parsing context.
+ * `name` must be ASCII lowercase, matching the HTML parser's tag names.
  */
 const namespaceOf = (content: number, name: string): number => {
   if (content === SvgContent || content === MathContent) return content
@@ -76,7 +75,7 @@ const namespaceOf = (content: number, name: string): number => {
   return name === "svg" ? SvgContent : name === "math" ? MathContent : HtmlContent
 }
 
-/** How the parser reads the children of a foreign element, `name` being its tag in ASCII lowercase. */
+/** Child parsing context for an SVG or MathML element. `name` must be ASCII lowercase. */
 const foreignContent = (
   namespace: number,
   name: string,
@@ -302,7 +301,7 @@ const write = (tape: ReadonlyArray<any>): string => {
   let selectValue: string | undefined
   /** How the parser reads the innermost open element's children. */
   let content = HtmlContent
-  /** The `content` around each open element. */
+  /** Parent contexts to restore on close, including for elements skipped during writing. */
   const contents: Array<number> = []
   for (let at = 0; at < tape.length;) {
     switch (tape[at++]) {
@@ -336,7 +335,6 @@ const write = (tape: ReadonlyArray<any>): string => {
         const namespace = namespaceOf(content, name)
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const plain = plainAttributes(tag, attrs, props)
-        // Most elements: foreign, or outside a select and closed by their closing tag.
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
           out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props))}>`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
