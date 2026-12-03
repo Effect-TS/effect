@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { type Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { SortableList } from "effect/ui/kit"
-import { byId, container, press, tick } from "./utils/document.ts"
+import { activate, byId, container, key, layout, pointer, press, tick } from "./utils/document.ts"
 
 const Todo = Schema.Struct({ id: Schema.String, title: Schema.String })
 type Todo = typeof Todo.Type
@@ -28,68 +28,6 @@ const announce = (
   const title = todos.find((todo) => todo.id === announcement.id)?.title ??
     announcement.id
   return `${title} ${announcement._tag} ${announcement.position} of ${announcement.count}`
-}
-
-const key = (target: Element, key: string) => {
-  const event = new KeyboardEvent("keydown", {
-    key,
-    bubbles: true,
-    cancelable: true
-  })
-  target.dispatchEvent(event)
-  return event
-}
-
-const keyboardClick = (target: Element) =>
-  target.dispatchEvent(
-    new PointerEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      detail: 0,
-      pointerType: ""
-    })
-  )
-
-class Transfer {
-  dropEffect = "none"
-  effectAllowed = "uninitialized"
-  readonly strings = new Map<string, string>()
-  get types() {
-    return [...this.strings.keys()]
-  }
-  setData(type: string, value: string) {
-    this.strings.set(type.toLowerCase(), value)
-  }
-  getData(type: string) {
-    return this.strings.get(type.toLowerCase()) ?? ""
-  }
-}
-
-const drag = (
-  element: Element,
-  name: string,
-  transfer: Transfer,
-  at = { x: 0, y: 0 }
-) => {
-  const event = new MouseEvent(name, {
-    bubbles: true,
-    cancelable: true,
-    clientX: at.x,
-    clientY: at.y
-  })
-  Object.defineProperty(event, "dataTransfer", { value: transfer })
-  element.dispatchEvent(event)
-  return event.defaultPrevented
-}
-
-const box = (
-  element: Element,
-  left: number,
-  top: number,
-  width: number,
-  height: number
-) => {
-  element.getBoundingClientRect = () => ({ left, top, width, height }) as DOMRect
 }
 
 describe("SortableList in a document", { concurrent: false }, () => {
@@ -175,14 +113,14 @@ describe("SortableList in a document", { concurrent: false }, () => {
       handleA.focus()
       assert.strictEqual(document.activeElement?.id, "handle-a")
 
-      keyboardClick(handleA)
+      activate(handleA)
       yield* tick
       key(handleA, "ArrowDown")
       key(handleA, "ArrowDown")
       yield* tick
       assert.strictEqual(rowRenders, rendersAfterMount)
 
-      keyboardClick(handleA)
+      activate(handleA)
       yield* tick
 
       const order = Array.from(
@@ -200,7 +138,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
       // An idle handle leaves Escape to the enclosing element; a move's
       // Escape cancels the move instead.
       key(handleA, "Escape")
-      keyboardClick(handleA)
+      activate(handleA)
       yield* tick
       key(handleA, "Escape")
       yield* tick
@@ -211,7 +149,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
       )
     }).pipe(Effect.scoped))
 
-  it.effect("pick-then-place survives an iOS tap's focusout before click, cancels after an interrupted press, and pointer drag is scoped per list", () =>
+  it.effect("pick-then-place survives an iOS tap's focusout before click, cancels after an interrupted press, and pointer drags reorder within one list", () =>
     Effect.gen(function*() {
       const Message = UiSchema.TaggedEnum({
         ReorderedFirst: { from: Schema.Number, to: Schema.Number },
@@ -263,7 +201,6 @@ describe("SortableList in a document", { concurrent: false }, () => {
                 )
             })
           return h.div(
-            // Keys that differ only by case still get distinct drag types.
             renderList(
               "list",
               "first",
@@ -289,7 +226,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
       const handleA = byId("first-handle-a") as HTMLButtonElement
       const handleC = byId("first-handle-c") as HTMLButtonElement
       handleA.focus()
-      keyboardClick(handleA)
+      activate(handleA)
       yield* tick
 
       press(handleC, "touch")
@@ -323,7 +260,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
         ]
       ) {
         handleA.focus()
-        keyboardClick(handleA)
+        activate(handleA)
         yield* tick
         assert.strictEqual(handleA.getAttribute("aria-pressed"), "true")
         press(handleA, "touch")
@@ -340,28 +277,144 @@ describe("SortableList in a document", { concurrent: false }, () => {
         assert.strictEqual(handleA.getAttribute("aria-pressed"), "false")
       }
 
-      // Real pointer drag: list 2 rejects list 1's row; list 1 accepts and reorders.
-      const itemC = byId("first-c")
+      // Rows are 40px tall; the second list sits below the first.
+      const place = yield* layout
+      const stack = (id: string, ids: ReadonlyArray<string>, top: number) => {
+        place(byId(id), 100, top, 200, 40 * ids.length)
+        ids.forEach((row, at) => place(byId(`${id}-${row}`), 100, top + 40 * at, 200, 40))
+      }
+      stack("first", ["b", "c", "a"], 200)
+      stack("second", ["x", "y"], 400)
+
+      // A finger on a handle drags once it moves. Touch pointer events stay
+      // on the pressed handle, and the drop goes by row midpoints.
+      assert.strictEqual(handleA.style.getPropertyValue("touch-action"), "none")
+      const itemA = byId("first-a")
+      pointer(handleA, "pointerdown", 150, 300)
+      pointer(handleA, "pointermove", 150, 302)
+      yield* tick
+      assert.isFalse(itemA.hasAttribute("data-dragging"))
+      pointer(handleA, "pointermove", 150, 230)
+      yield* tick
+      assert.isTrue(itemA.hasAttribute("data-dragging"))
+      assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "before")
+      // Touch captured the pressed handle. The row taking capture moves it
+      // off the handle, and that loss bubbles through the row.
+      handleA.dispatchEvent(
+        new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "touch" })
+      )
+      yield* tick
+      assert.isTrue(itemA.hasAttribute("data-dragging"))
+      pointer(handleA, "pointerup", 150, 230)
+      // The click that ends the drag doesn't pick the row up.
+      handleA.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          detail: 1,
+          pointerType: "touch"
+        })
+      )
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      assert.isFalse(itemA.hasAttribute("data-dragging"))
+      assert.strictEqual(handleA.getAttribute("aria-pressed"), "false")
+
+      // A mouse drags from the row body. Another list doesn't take the row.
+      stack("first", ["b", "a", "c"], 200)
       const itemB = byId("first-b")
       const otherX = byId("second-x")
-      box(itemB, 0, 0, 200, 40)
-      box(otherX, 0, 100, 200, 40)
-
-      const transfer = new Transfer()
-      drag(itemC, "dragstart", transfer)
-      assert.strictEqual(
-        drag(otherX, "dragover", transfer, { x: 10, y: 110 }),
-        false
-      )
-      assert.strictEqual(
-        drag(itemB, "dragover", transfer, { x: 10, y: 5 }),
-        true
-      )
-      assert.strictEqual(drag(itemB, "drop", transfer, { x: 10, y: 5 }), true)
-      drag(itemC, "dragend", transfer)
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(otherX, "pointermove", 250, 420, "mouse")
       yield* tick
-
-      assert.deepStrictEqual(root.model()?.first, ["c", "b", "a"])
+      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      pointer(otherX, "pointerup", 250, 420, "mouse")
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
       assert.deepStrictEqual(root.model()?.second, ["x", "y"])
+
+      // A move with no button down means the document missed the release, so
+      // the drag cancels rather than dropping where it last landed.
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 310, "mouse")
+      yield* tick
+      assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "after")
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          isPrimary: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          buttons: 0,
+          clientX: 250,
+          clientY: 310
+        })
+      )
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // Escape cancels, and the release that follows doesn't pick the row up.
+      const handleB = byId("first-handle-b")
+      pointer(handleB, "pointerdown", 150, 220)
+      pointer(handleB, "pointermove", 150, 310)
+      yield* tick
+      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      handleB.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      )
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      pointer(handleB, "pointerup", 150, 310)
+      handleB.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          detail: 1,
+          pointerType: "touch"
+        })
+      )
+      yield* tick
+      assert.strictEqual(handleB.getAttribute("aria-pressed"), "false")
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // A release where something else covers the list, such as a footer
+      // below the list's scrolling column, cancels.
+      const footer = document.body.appendChild(document.createElement("footer"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => footer.remove()))
+      place(footer, 100, 300, 200, 60)
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(footer, "pointermove", 250, 310, "mouse")
+      yield* tick
+      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      assert.isFalse(byId("first-c").hasAttribute("data-drop-position"))
+      pointer(footer, "pointerup", 250, 310, "mouse")
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // A fresh press means the document missed the last release, so the
+      // drag it started is over and the new press's release drops nothing.
+      const itemC = byId("first-c")
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 290, "mouse")
+      yield* tick
+      assert.strictEqual(byId("first-a").getAttribute("data-drop-position"), "after")
+      pointer(itemC, "pointerdown", 250, 290, "mouse")
+      pointer(itemC, "pointerup", 250, 290, "mouse")
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // The row captures the pointer, so its release arrives from outside the
+      // document. Losing the capture cancels.
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 290, "mouse")
+      yield* tick
+      itemB.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "mouse" }))
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      pointer(itemB, "pointerup", 250, 290, "mouse")
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
     }).pipe(Effect.scoped))
 })

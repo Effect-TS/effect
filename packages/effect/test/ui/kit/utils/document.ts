@@ -138,6 +138,64 @@ export const focusVisibility = Effect.acquireRelease(
   ({ focus }) => Effect.sync(() => (window.HTMLElement.prototype.focus = focus))
 )
 
+/**
+ * Lays elements out for pointer hit tests, which happy-dom can't compute.
+ * `place` sets an element's box, and `elementsFromPoint` returns every
+ * placed element containing the point, later in the document first, as an
+ * unpositioned layout paints them.
+ */
+export const layout = Effect.acquireRelease(
+  Effect.sync(() => {
+    const placed = new Set<Element>()
+    const contains = (element: Element, x: number, y: number) => {
+      const { left, top, width, height } = element.getBoundingClientRect()
+      return x >= left && x < left + width && y >= top && y < top + height
+    }
+    document.elementsFromPoint = (x, y) =>
+      Array.from(placed).filter((element) => element.isConnected && contains(element, x, y)).sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1
+      )
+    return (
+      element: Element,
+      left: number,
+      top: number,
+      width: number,
+      height: number
+    ) => {
+      const rect = { left, top, width, height, x: left, y: top, right: left + width, bottom: top + height }
+      element.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect }) as DOMRect
+      placed.add(element)
+    }
+  }),
+  () =>
+    Effect.sync(() => {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    })
+)
+
+/** One pointer event of a drag, sent to `target` and bubbling. */
+export const pointer = (
+  target: Element,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  x: number,
+  y: number,
+  pointerType = "touch"
+) =>
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      isPrimary: true,
+      pointerId: 1,
+      pointerType,
+      button: type === "pointermove" ? -1 : 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y
+    })
+  )
+
 /** A primary-button `pointerdown`, which is what an outside press listens for. */
 export const press = (target: Element, pointerType = "mouse") =>
   target.dispatchEvent(
@@ -147,6 +205,24 @@ export const press = (target: Element, pointerType = "mouse") =>
       isPrimary: true,
       pointerType,
       button: 0
+    })
+  )
+
+/** A cancelable `keydown` of `key`, returned so a test can check it was handled. */
+export const key = (target: Element, key: string) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+  target.dispatchEvent(event)
+  return event
+}
+
+/** A `click` alone: from the keyboard by default, with `detail` 0. */
+export const activate = (target: Element, pointerType = "") =>
+  target.dispatchEvent(
+    new PointerEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: pointerType === "" ? 0 : 1,
+      pointerType
     })
   )
 
