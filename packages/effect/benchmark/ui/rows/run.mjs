@@ -1,6 +1,7 @@
 import { build } from "esbuild"
 import { execFileSync, execSync } from "node:child_process"
 import * as fs from "node:fs"
+import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { parseArgs } from "node:util"
 import { gzipSync } from "node:zlib"
@@ -24,7 +25,8 @@ if (args.base !== undefined && args.profile !== undefined) {
   throw new Error("--base and --profile can't be combined")
 }
 const isReact = (variant) => variant.startsWith("react-")
-// With --base, each effect/ui variant also runs as "<variant>@<ref>", from <ref>'s bundle.
+// With --base, each effect/ui variant also runs as "<variant>@<ref>": this benchmark against <ref>'s
+// effect.
 const variants = (args.profile?.split(":")[0] ?? args.variants).split(",")
   .flatMap((v) =>
     args.base === undefined || isReact(v) ? [v] : [v, v + "@" + args.base]
@@ -33,21 +35,9 @@ const nameOf = (variant) => variant.split("@")[0]
 // React is a dev dependency of effect, for this baseline only.
 const reactModules = path.join(process.cwd(), "packages/effect/node_modules")
 const bundles = {
-  effect: {
-    entry: path.join(import.meta.dirname, "entry.ts"),
-    out: path.join(process.cwd(), "scratchpad/rows.bundle.js")
-  },
-  base: {
-    entry: path.join(
-      process.cwd(),
-      "scratchpad/rows-base/packages/effect/benchmark/ui/rows/entry.ts"
-    ),
-    out: path.join(process.cwd(), "scratchpad/rows-base.bundle.js")
-  },
-  react: {
-    entry: path.join(import.meta.dirname, "react.mjs"),
-    out: path.join(process.cwd(), "scratchpad/rows-react.bundle.js")
-  }
+  effect: { name: "rows", entry: path.join(import.meta.dirname, "entry.ts") },
+  base: { name: "rows@" + args.base },
+  react: { name: "rows-react", entry: path.join(import.meta.dirname, "react.mjs") }
 }
 const bundleOf = (variant) =>
   isReact(variant)
@@ -56,10 +46,12 @@ const bundleOf = (variant) =>
     ? bundles.base
     : bundles.effect
 if (args.base !== undefined) {
-  // effect has no runtime dependencies, so the ref's own source and benchmark bundle without an install.
-  const dir = path.join(process.cwd(), "scratchpad/rows-base")
-  fs.rmSync(dir, { recursive: true, force: true })
-  fs.mkdirSync(dir, { recursive: true })
+  // <ref>'s package source with this checkout's entry.ts and harness.ts, so both sides run the same
+  // workload; esbuild fails if the entry uses an export <ref> lacks. effect has no runtime
+  // dependencies, so it bundles without an install. A directory per run, so that concurrent runs
+  // don't share one.
+  const dir = fs.mkdtempSync(path.join(tmpdir(), "effect-rows-base-"))
+  process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }))
   execFileSync("tar", ["-x", "-C", dir], {
     input: execFileSync("git", [
       "archive",
@@ -67,17 +59,23 @@ if (args.base !== undefined) {
       "tsconfig.base.json",
       "packages/effect/package.json",
       "packages/effect/tsconfig.json",
-      "packages/effect/src",
-      "packages/effect/benchmark/ui/rows"
+      "packages/effect/src"
     ], { maxBuffer: 1 << 30 })
   })
+  const rows = path.join(dir, "packages/effect/benchmark/ui/rows")
+  fs.mkdirSync(rows, { recursive: true })
+  for (const file of ["entry.ts", "harness.ts"]) {
+    fs.copyFileSync(path.join(import.meta.dirname, file), path.join(rows, file))
+  }
+  bundles.base.entry = path.join(rows, "entry.ts")
   console.log(
     "base " + args.base + " = " +
       execFileSync("git", ["rev-parse", "--short", args.base]).toString().trim()
   )
 }
+// Bundles stay in memory, so a page never loads one that another run rewrote.
 for (const bundle of new Set(variants.map(bundleOf))) {
-  await build({
+  const result = await build({
     entryPoints: [bundle.entry],
     bundle: true,
     minify: args.profile === undefined,
@@ -87,16 +85,17 @@ for (const bundle of new Set(variants.map(bundleOf))) {
     define: { "process.env.NODE_ENV": "\"production\"" },
     conditions: ["production"],
     nodePaths: bundle === bundles.react ? [reactModules] : [],
-    outfile: bundle.out,
+    write: false,
     logLevel: "error"
   })
+  bundle.code = result.outputFiles[0].text
 }
 if (args.profile === undefined) {
   // Every variant, the harness and server rendering, so compare a bundle only with the same bundle.
   for (const bundle of new Set(variants.map(bundleOf))) {
-    const code = fs.readFileSync(bundle.out)
+    const code = Buffer.from(bundle.code)
     console.log(
-      path.basename(bundle.out) + ": " + (code.length / 1000).toFixed(1) +
+      bundle.name + " bundle: " + (code.length / 1000).toFixed(1) +
         " kB, gzip " + (gzipSync(code).length / 1000).toFixed(1) + " kB"
     )
   }
@@ -145,7 +144,7 @@ const open = async (variant) => {
       body: "<!doctype html><html><body></body></html>"
     }))
   await page.goto("http://localhost/")
-  await page.addScriptTag({ path: bundleOf(variant).out })
+  await page.addScriptTag({ content: bundleOf(variant).code })
   return page
 }
 
@@ -204,6 +203,8 @@ if (args.profile !== undefined) {
     "scratchpad/rows-" + variant + "-" + op + ".cpuprofile"
   )
   fs.writeFileSync(file, JSON.stringify(profiles.at(-1)))
+  // The profile's line numbers are this bundle's.
+  fs.writeFileSync(file.replace(/cpuprofile$/, "bundle.js"), bundleOf(variant).code)
   const self = new Map()
   let total = 0
   for (const profile of profiles) {
