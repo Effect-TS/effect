@@ -14,6 +14,7 @@
     "bundle-compare": "bash scripts/bundle-compare.sh",
     "bundle-compare-selected": "bash scripts/bundle-compare-selected.sh",
     "bundle-size-ui": "node packages/effect/benchmark/ui/bundle-size/run.mjs",
+    "bench-ui": "node packages/effect/benchmark/ui/rows/run.mjs --variants lazy --time-only --rounds 3",
     "circular": "node scripts/circular.mjs",
     "test": "vitest",
     "test-cluster": "vitest run --project cluster-integration",

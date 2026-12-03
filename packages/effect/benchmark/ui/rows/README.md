@@ -5,11 +5,21 @@ The keyed-table benchmark (js-framework-benchmark's operations) for effect/ui, a
 Run from the repository root:
 
 ```sh
-node packages/ui/benchmark/rows/run.mjs [--rounds 5] [--ops create1k,swap] [--variants plain]
-  [--memory-only | --time-only | --ssr-only] [--profile plain:replace1k] [--chromium <path>]
+node packages/effect/benchmark/ui/rows/run.mjs [--rounds 5] [--ops create1k,swap] [--variants plain]
+  [--memory-only | --time-only | --ssr-only] [--base <ref>] [--profile plain:replace1k] [--chromium <path>]
 ```
 
-The browser is `--chromium`, else `$CHROMIUM`, else `chromium` on PATH, else the Chromium that the `playwright` dev dependency installed. `entry.ts` is bundled with esbuild (minified IIFE, es2023, production) straight from `packages/ui/src`, so it measures the working tree. The bundle goes to `scratchpad/rows.bundle.js`; delete it when done.
+The browser is `--chromium`, else `$CHROMIUM`, else `chromium` on PATH, else the Chromium that the `playwright` dev dependency installed. `entry.ts` is bundled with esbuild (minified IIFE, es2023, production) straight from `packages/effect/src`, so it measures the working tree without a build. The run prints each bundle's size; the bundle holds every variant and server rendering, so compare it only with the same bundle. Bundles go to `scratchpad/rows*.bundle.js`; delete them when done.
+
+## Quick check
+
+`pnpm bench-ui` times the nine operations on the `lazy` variant, which renders rows the way the js-framework-benchmark entry does, over 3 rounds. It takes about 50 seconds. Add `--base <ref>` to compare the working tree with a commit:
+
+```sh
+pnpm bench-ui --base HEAD
+```
+
+`--base` extracts `<ref>`'s `packages/effect/src` and this directory with `git archive` (effect has no runtime dependencies, so no install is needed), bundles them, and runs each effect/ui variant a second time as `<variant>@<ref>` in the same rotation, so both see the same machine load. Each variant's figure is followed by its median's change against its `@<ref>` twin. Running it doubles the time, to about 100 seconds. On an idle machine, comparing the same code with itself moved `create10k` and `clear1k` by up to 1%, the other 1,000-row operations by up to 10%, and `update10th`, `select`, `swap` and `remove`, which take a millisecond or two, by up to 18%. Repeat a run before trusting a smaller change, or raise `--rounds`.
 
 ## Variants
 
@@ -17,7 +27,7 @@ Variants render the same table (see `harness.ts`): effect/ui's `plain` (one comp
 
 ## Times
 
-Times, in milliseconds from the message (or click) to the first microtask after the change is in the DOM. Style, layout and paint are not included:
+Times, in milliseconds from the message (or click) to the first microtask after the change is in the DOM. Style, layout and paint are not included. Pages are cross-origin isolated, so `performance.now()` has 5 µs steps:
 
 | Operation    | What changes                      |
 | ------------ | --------------------------------- |
