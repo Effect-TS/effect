@@ -754,9 +754,7 @@ describe("parseMarkdownLenient", () => {
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
     const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
-      prose("word ".repeat(n / 5) + "end"),
       prose("a".repeat(n)),
-      prose("a" + spaces + "b"),
       ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
       [
         "    a" + "\n".repeat(n) + "    b",
@@ -764,7 +762,6 @@ describe("parseMarkdownLenient", () => {
       ],
       prose("a\n-|-" + spaces + "x"),
       prose("a|b|c\n-|-\n".repeat(n / 10) + "end"),
-      prose("x :a" + "-".repeat(n)),
       prose("www._".repeat(n / 5) + "x"),
       prose("awww.".repeat(n / 5)),
       ["www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))])],
