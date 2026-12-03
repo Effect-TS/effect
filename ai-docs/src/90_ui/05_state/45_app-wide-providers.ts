@@ -1,8 +1,8 @@
 /**
  * @title App-wide state with Component.withProviders
  *
- * Host owners the whole app reads on the root with
- * `Component.withProviders`, instead of wrapping the root's view in them.
+ * Share app-wide state by hosting headless owners on the root with
+ * `Component.withProviders`. Readers use `reads` and `$.send` as usual.
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -30,8 +30,8 @@ export const Sidebar = Component.define({
   update: { Toggled: ($) => $.evolve({ collapsed: (collapsed) => !collapsed }) }
 })
 
-// Readers don't change: they can't tell a hosted owner from one rendered
-// above them. A send re-renders only the components that read `Sidebar`.
+// Readers use the same API for hosted owners and owners rendered above them.
+// Toggling the sidebar changes its shared value and re-renders its readers.
 export const SidebarToggle = Html.component({
   name: "SidebarToggle",
   model: Schema.Null,
@@ -78,11 +78,10 @@ const Shell = Html.component({
   view: (h) => h.div(h.header(SidebarToggle(h, {}), h.h1("Notes")), SidebarNav(h, {}))
 })
 
-// List the providers once. The runtime runs the host's `init`, then starts
-// each provider in list order, then binds the host's reads and renders. What
-// the providers share leaves the host's requirements, so `App` requires
-// nothing; take `Sidebar` out of the list and mounting `App` fails to
-// type-check. A provider can read the ones listed before it, not after.
+// Providers start after the host's `init`, in list order, before the host
+// binds its reads. A provider can read the ones listed before it.
+// Hosting Sidebar satisfies Shell's shared-state requirement; without it,
+// mounting Shell fails to type-check.
 // Duplicate names and components without `shares` are type errors.
 //
 // When the root also provides Layers, put `withProviders` first, so the
@@ -91,10 +90,9 @@ const Shell = Html.component({
 // At runtime providers use the host's services in either order.
 export const App = Shell.pipe(Component.withProviders([Sidebar]))
 
-// A provider can take props from the host. List it with a function of the
-// host's props and Model that returns them, the parameters
-// `Component.provide`'s `key` takes. A provider with a required prop must be
-// listed this way: listed alone it is a type error.
+// Supply required or derived props with [Provider, (props, model) => providerProps].
+// The function receives the host's props and Model. Session requires a user,
+// so listing Session alone is a type error.
 export const Session = Component.define({
   name: "Session",
   props: Schema.Struct({ user: Schema.String }),
@@ -122,9 +120,10 @@ const SignedInShell = Html.component({
 })
 
 // The function runs at the host's `init`, after each of its updates and
-// when its props change. When it returns other props, `Session` keeps its
-// Model and only its readers re-render. A function that throws fails the
-// host. `withProviders(component, providers)` infers the parameters; in a
+// when its props change. `Session` keeps its Model when its props change;
+// a new user changes its shared value and re-renders its readers.
+// A function that throws fails the host.
+// `withProviders(component, providers)` infers the parameters; in a
 // pipe, annotate them: `(props: { readonly user: string }) => ...`.
 export const SignedInApp = Component.withProviders(SignedInShell, [
   Sidebar,
@@ -140,13 +139,13 @@ export const SignedInApp = Component.withProviders(SignedInShell, [
 //
 // The server renders providers and ships their Model in the page state, and
 // hydration adopts it. In the message log a provider has its own path,
-// `/App/Sidebar[%provider]`, so `Story.fromLog` and devtools treat it like
+// `/Shell/Sidebar[%provider]`, so `Story.fromLog` and devtools treat it like
 // any owner, and the host's children keep their paths.
 //
 // `collects` and `report` work as on any owner, but a hosted owner that
-// collects a report from every reader in the app is a performance trap. Keep
-// `collects` on owners of one subtree. A provider holds UI state: data from
-// the server belongs in a Query.
+// collects reports from every reader aggregates them across the app. Keep
+// `collects` on owners of one subtree to limit that work. Use a Query for
+// data from the server.
 
 // In an app: `SidebarToggle.scene.test.ts`. No provider runs in a Scene:
 // `shared` gives the reader a value, and `sent` acknowledges its send.

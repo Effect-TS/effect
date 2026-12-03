@@ -111,6 +111,6 @@ export const FormatToolbar = Html.component({
 // value)` gives the reader a value, and `s.sent(TooltipProvider, message)`
 // acknowledges each send.
 //
-// Don't wrap the root's view in an owner the whole app reads. Host it with
+// For app-wide state, host the owner on the root with
 // `Component.withProviders` (see "App-wide state with
 // Component.withProviders").

@@ -1,7 +1,6 @@
 /**
- * The providers a component hosts with `Component.withProviders`: each starts with the host, before the host binds its
- * own reads, runs the ordinary update loop at a path beside the host's children, and is drawn nowhere. Reached only
- * from `Component.withProviders`, so an app that hosts no provider doesn't bundle it.
+ * Starts headless providers before the host binds its reads.
+ * Imported only by `Component.withProviders` so other apps can omit this module.
  *
  * @internal
  */
@@ -31,7 +30,6 @@ const handled = { fallback: () => "" }
 
 const failed = {}
 
-// The props a provider takes now. A props function that throws fails the host.
 const propsOf = (host: Inst, props: Kernel.HostedProps): unknown => {
   try {
     return props(host.props, host.model)
@@ -85,7 +83,7 @@ export const first = function(this: Host, host: Inst): void {
   const hosts = this.hosts
   start(host, hosts)
   if (host.closed) return end(host)
-  ;(host.closers ??= []).push(() => end(host)) // A keyed provide swapped the host's services: its providers start again on the new ones, as its children do.
+  ;(host.closers ??= []).push(() => end(host)) // Restart providers when a keyed provide switches the host's services.
   ;(host.swaps ??= []).push(() => {
     end(host)
     start(host, hosts)
@@ -95,9 +93,8 @@ export const first = function(this: Host, host: Inst): void {
 }
 
 /**
- * A host's `~sync` when it gives a provider props: after its `init`, each update and each change of its own props,
- * the providers take the props its props and Model give them now, then the prototype's `~sync` runs. Behind a
- * keyed `Component.provide` the props wait for its Layer: a new key starts the providers again with them.
+ * Refreshes derived provider props before the host's ordinary sync hook.
+ * A keyed `Component.provide` delays this until its Layer is ready.
  *
  * @internal
  */

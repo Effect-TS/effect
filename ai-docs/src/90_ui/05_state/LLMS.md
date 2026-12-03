@@ -21,8 +21,8 @@ State that many components read has an owner in one of two places:
   Share an owner's state with its descendants with `shares`, `reads` and
   `$.send`.
 - **[App-wide state with Component.withProviders](./45_app-wide-providers.ts)**:
-  Host owners the whole app reads on the root with
-  `Component.withProviders`, instead of wrapping the root's view in them.
+  Share app-wide state by hosting headless owners on the root with
+  `Component.withProviders`. Readers use `reads` and `$.send` as usual.
 - **[Nested owners, optional reads and reports](./50_nested-owners-and-reports.ts)**:
   Owners that read their own kind, derived shares, optional readers and
   `collects` reports.

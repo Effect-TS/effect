@@ -5489,7 +5489,7 @@ export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends unknown
   ? Requiring<C, Remaining<Requirements<C>, Ps>>
   : never
 
-// A union of lists is one list or another: what each leaves, together.
+// Distribute over list unions so each alternative retains its requirements.
 type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown
   ? Exclude<R, ProvidedBy<Ps>> | HostedRequirements<Ps>
   : never
@@ -5558,7 +5558,6 @@ type HostedWith<HostProps, HostModel, P> = P extends unknown
 // would read the entry into it.
 type OptionalProps<P> = [RequiredProps<P>] extends [never] ? P : never
 
-// `true` for a member with a required prop.
 type RequiredProps<P> = P extends unknown ? {} extends Props<P> ? never : true : never
 
 type HostedEntry<HostProps, HostModel> =
@@ -5579,26 +5578,31 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
   : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
 
 /**
- * Hosts owners on a component, so every component under it can read and send to them without the view
- * wrapping its children in those owners.
+ * Returns a component that hosts the given shared-state owners. The host and its descendants can read
+ * their shared values and send them messages without rendering the owners in a view.
  *
  * **When to use**
  *
- * Use to share app-wide state, such as a theme, the session or a sidebar flag, from the root. For state one
- * subtree shares, render the owner in the view instead.
+ * Use to host app-wide state, such as a theme, session or sidebar flag, on the root. For state shared by one
+ * subtree, render the owner around that subtree.
  *
  * **Details**
  *
- * A provider is an ordinary headless owner, usually defined with `Component.define` and no `elements`, so one
- * definition works under any host. List it alone when its props are all optional. To give it props, list it with a
- * function of the host's props and Model that returns them, `[Session, (props, model) => ({ user: props.user })]`,
- * the parameters `Component.provide`'s `key` takes. The function runs at the host's `init`, after each update
- * and when the host's props change. When it returns other props, the provider keeps its Model and its readers
- * re-render. A provider with a required prop must be listed with a function. Each provider starts after the
- * host's `init`, in list order, and before the host renders. It lives as long as the host, runs its Commands and
- * Subscriptions with the host's services, and has its own path, `Sidebar[%provider]` under the host's, in the
- * message log, server state and history snapshots. The host's children keep their paths. A provider's message
- * re-renders only its readers, and the host can read its providers too.
+ * A provider is a headless component with `shares`. Define it with `Component.define` and no `elements`
+ * to use it under either an HTML or OpenTUI host. List it alone when its props are all optional.
+ * For required or derived props, use `[Session, (props, model) => ({ user: props.user })]`.
+ * The function receives the host's props and Model at initialization, after each update and when
+ * the host's props change. The provider keeps its Model when its props change.
+ *
+ * Providers start after the host's `init`, in list order, before the host binds its reads.
+ * A provider can read providers listed before it. Each provider lives as long as the host and runs
+ * its Commands and Subscriptions with the host's services. Changes to its shared value re-render
+ * its readers, including the host if it reads that value.
+ *
+ * Each provider has its own path, such as `Sidebar[%provider]` under the host, in the message log,
+ * server state and history snapshots. The host's children keep their paths. Hydration adopts the
+ * provider's server state. History restores its saved Model when it mounts, unless `restore: false`;
+ * Back and forward leave a provider unchanged while its host stays mounted.
  *
  * **Gotchas**
  *
@@ -5620,7 +5624,6 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
  *
  * const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
  *
- * // An ordinary owner, with no view of its own
  * const Sidebar = Component.define({
  *   name: "Sidebar",
  *   model: Schema.Struct({ collapsed: Schema.Boolean }),
@@ -5631,7 +5634,6 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
  *   update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed })
  * })
  *
- * // Any component under the host reads it and sends to it
  * const Toggle = Html.component({
  *   name: "Toggle",
  *   model: Schema.Null,
@@ -5651,7 +5653,6 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
  *   view: (h) => h.main(Toggle(h, {}))
  * })
  *
- * // No Sidebar in Shell's view: the root hosts it
  * const App = Shell.pipe(Component.withProviders([Sidebar]))
  *
  * BrowserHost.mount(App, {}, document.body)
@@ -5664,7 +5665,7 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
  * import { Component } from "effect/ui"
  * import { BrowserHost, Html } from "effect/ui/html"
  *
- * // A required prop: it can only be listed with a function that gives it
+ * // Required props must be supplied by a props function.
  * const Session = Component.define({
  *   name: "Session",
  *   props: Schema.Struct({ user: Schema.String }),
@@ -5687,7 +5688,7 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
  *   message: Schema.Never
  * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.main(Greeting(h, {})) })
  *
- * // Mounted with another user, Session shares the new one
+ * // Session shares the user supplied to Shell.
  * const App = Component.withProviders(Shell, [[Session, (props) => ({ user: props.user })]])
  *
  * BrowserHost.mount(App, { user: "ann" }, document.body)
@@ -5733,7 +5734,6 @@ export const withProviders: {
   return makeComponent(Object.getPrototypeOf(component), {
     ...component,
     hosts,
-    // Only a host that gives a provider props follows its own updates with theirs.
     "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
     "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
