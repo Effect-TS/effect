@@ -343,6 +343,11 @@ describe("Iterable", () => {
       break
     }
     assertTrue(closed)
+
+    const iterator = Iter.map([1, 2], (n) => n)[Symbol.iterator]()
+    iterator.next()
+    iterator.return?.()
+    assertTrue(iterator.next().done)
   })
 
   it("flatMap", () => {
