@@ -60,6 +60,10 @@ for f in "${frameworks[@]}"; do
       ;;
     foldkit)
       # The harness entry, moved to the latest Foldkit and the Effect release of the published results.
+      if ! git -C "$dir" diff --quiet HEAD -- frameworks/keyed/foldkit/package.json frameworks/keyed/foldkit/package-lock.json; then
+        echo "error: uncommitted changes in $entry/package.json or package-lock.json; commit or revert them before running" >&2
+        exit 1
+      fi
       foldkit_dirty=1
       (cd "$entry" && npm install --save-exact foldkit@0.171.0 effect@4.1.6 @effect/platform-browser@4.1.6)
       ;;
