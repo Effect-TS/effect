@@ -192,8 +192,9 @@ export declare namespace Query {
     : never
 
   /**
-   * The `AsyncResult` of a query: its success and error wrapped in
-   * `AsyncResult.AsyncResult`.
+   * The `AsyncResult` read by `peek` or emitted by `changes`. For an infinite
+   * query, its success value is the page array. Components expose those pages
+   * through `Component.InfiniteData<R>`.
    *
    * @category utility types
    * @since 4.2.0
