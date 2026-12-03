@@ -84,10 +84,9 @@ const Shell = Html.component({
 // mounting Shell fails to type-check.
 // Duplicate names and components without `shares` are type errors.
 //
-// The same list takes the root's Layers, in any position. Providers run on
-// the host's services, so a Layer in the list covers what the providers'
-// Commands and Subscriptions require:
-// `Component.provide(Shell, [Theme, Sidebar, layer])`.
+// Layers can appear anywhere in the list and supply services to all its providers.
+// Layers in the list cannot use each other's services. For example:
+// `Component.provide(Shell, [Sidebar, layer])`.
 export const App = Shell.pipe(Component.provide([Sidebar]))
 
 // Supply required or derived props with { provider, props: (props, model) => providerProps }.
