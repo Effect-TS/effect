@@ -973,10 +973,9 @@ export const makeHost = (
       // `dragend` brings `dragstart` with it.
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
-    insert(parent: Node, node, before, built) {
-      // A node built into a new element is new, so it has nothing to move or refocus. Most other
-      // inserted nodes are new too, so `isConnected` is read once for them.
-      if (!built && node.isConnected) {
+    insert(parent: Node, node, before) {
+      // Most inserted nodes are new, so `isConnected` is read once for them.
+      if (node.isConnected) {
         // A connected node moves, within its parent or to another: it keeps its state and focus.
         if (parent.isConnected) {
           // A form control named `moveBefore` shadows the method.
