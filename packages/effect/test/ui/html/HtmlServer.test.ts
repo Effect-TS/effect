@@ -354,11 +354,11 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       expect(rendered.html).toBe(
-        "<!--[/Animated--><div><svg><a><set attributename=\"href\"></set>" +
+        "<!--[/Animated--><div><svg><a><set attributeName=\"href\"></set>" +
           "<Animate attributename=\"href\"></Animate>" +
-          "<animateTransform attributename=\"href\"></animateTransform>" +
-          "<animate attributename=\"href\" values=\"/a;/b\"></animate>" +
-          "<set attributename=\"href\" to=\"/docs;note=1;javascript:\"></set></a></svg>" +
+          "<animateTransform attributeName=\"href\"></animateTransform>" +
+          "<animate attributeName=\"href\" values=\"/a;/b\"></animate>" +
+          "<set attributeName=\"href\" to=\"/docs;note=1;javascript:\"></set></a></svg>" +
           "<x-data attributename=\"href\" values=\"javascript:\"></x-data></div><!--]/Animated-->"
       )
       for (const hydrate of [false, true]) {
@@ -748,6 +748,65 @@ describe("HtmlServer", { concurrent: false }, () => {
         "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style></foreignObject></svg><MATH><mi><style>a < b</style></mi><style>a &lt; b</style></MATH></div><!--]/Foreign-->"
       )
     }))
+
+  it.effect("uses SVG namespace context for server attribute casing across SVG descendants and HTML integration points", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "SvgAttributeContext",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.div(
+            h.el("use").attrs({ "Data-Case": "first", "data-case": "last" }),
+            h.svg(
+              h.el("feGaussianBlur").attr("stdDeviation", "2"),
+              h.el("feTurbulence").attr("baseFrequency", "0.05").prop("scrollTop", 0),
+              h.el("foreignObject").attr("requiredExtensions", "http://example.com").children(
+                h.el("use").attrs({ "Data-Case": "first", "data-case": "last" }),
+                h.svg(
+                  h.el("feFuncR").attr("tableValues", "0 1")
+                )
+              )
+            )
+          )
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Page, {})
+      expect(rendered.html).toBe(
+        "<!--[/SvgAttributeContext--><div>" +
+          "<use data-case=\"last\"></use>" +
+          "<svg>" +
+          "<feGaussianBlur stdDeviation=\"2\"></feGaussianBlur>" +
+          "<feTurbulence baseFrequency=\"0.05\"></feTurbulence>" +
+          "<foreignObject requiredExtensions=\"http://example.com\">" +
+          "<use data-case=\"last\"></use>" +
+          "<svg><feFuncR tableValues=\"0 1\"></feFuncR></svg>" +
+          "</foreignObject>" +
+          "</svg></div><!--]/SvgAttributeContext-->"
+      )
+      for (const hydrate of [false, true]) {
+        const app = yield* container(hydrate ? rendered.html : "")
+        const before = app.firstElementChild
+        yield* (hydrate
+          ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+          : BrowserHost.mountEffect(Page, {}, app))
+        if (hydrate) expect(app.firstElementChild).toBe(before)
+        const root = app.firstElementChild!
+        expect(root.querySelector(":scope > use")!.getAttributeNames()).toEqual(["data-case"])
+        expect(root.querySelector(":scope > use")!.getAttribute("data-case")).toBe("last")
+        expect(root.querySelector("feGaussianBlur")!.getAttributeNames()).toEqual(["stdDeviation"])
+        expect(root.querySelector("feTurbulence")!.getAttributeNames()).toEqual(["baseFrequency"])
+        expect(root.querySelector("foreignObject")!.getAttributeNames()).toEqual(["requiredExtensions"])
+        // happy-dom parses children of SVG `foreignObject` in SVG, so only fresh mount tests their client HTML folding.
+        if (!hydrate) {
+          expect(root.querySelector("foreignObject > use")!.getAttributeNames()).toEqual(["data-case"])
+          expect(root.querySelector("foreignObject > use")!.getAttribute("data-case")).toBe("last")
+        }
+        expect(root.querySelector("feFuncR")!.getAttributeNames()).toEqual(["tableValues"])
+      }
+    }).pipe(Effect.scoped))
 
   it.effect("escapes text and a textarea's value, keeps a leading newline, and selects the option whose text is the select's value", () =>
     Effect.gen(function*() {
