@@ -139,4 +139,108 @@ describe("McpTest", () => {
         text: "McpReverseOperationError -32601 Method not found: roots/list"
       }])
     }))
+
+  it.effect("pauses and resumes a 2026-07-28 tool call that requires input", () =>
+    Effect.gen(function*() {
+      const Confirm = Toolkit.make(
+        Tool.make("Confirm", {
+          parameters: Schema.Struct({ pause: Schema.Boolean }),
+          success: Schema.String,
+          failure: McpSchema.InputRequired,
+          failureMode: "error",
+          dependencies: [McpSchema.McpRequestContext]
+        })
+      )
+      const registrations = McpServer.toolkit(Confirm).pipe(
+        Layer.provide(Confirm.toLayer({
+          Confirm: ({ pause }) =>
+            McpSchema.McpRequestContext.use((context) => {
+              if (!pause) {
+                return Effect.succeed("ok")
+              }
+              if (context.requestState === undefined || context.inputResponses?.roots === undefined) {
+                return Effect.fail(
+                  new McpSchema.InputRequired({
+                    inputRequests: { roots: { method: "roots/list" } },
+                    requestState: "step-1"
+                  })
+                )
+              }
+              return Effect.succeed(`resumed:${context.requestState}:${JSON.stringify(context.inputResponses.roots)}`)
+            })
+        }))
+      )
+      const client = yield* McpTest.makeClient(registrations, {
+        protocols: [McpProtocol.v2026_07_28],
+        clientCapabilities: new McpSchema.ClientCapabilities({ roots: {} })
+      })
+
+      assert.strictEqual(client.protocolVersion, "2026-07-28")
+      const completed = yield* client.callTool({ name: "Confirm", arguments: { pause: false } })
+      assert.deepStrictEqual(completed.content, [{ type: "text", text: "ok" }])
+
+      const paused = yield* Effect.flip(client.callTool({ name: "Confirm", arguments: { pause: true } }))
+      assert(paused instanceof McpSchema.InputRequired)
+      assert.strictEqual(paused.requestState, "step-1")
+      assert.deepStrictEqual(paused.inputRequests, { roots: { method: "roots/list" } })
+
+      const resumed = yield* client.callTool({
+        name: "Confirm",
+        arguments: { pause: true },
+        requestState: paused.requestState,
+        inputResponses: { roots: { roots: [{ uri: "file:///workspace" }] } }
+      })
+      assert.deepStrictEqual(resumed.content, [{
+        type: "text",
+        text: "resumed:step-1:{\"roots\":[{\"uri\":\"file:///workspace\"}]}"
+      }])
+    }))
+
+  it.effect("pauses and resumes a 2026-07-28 prompt that requires input", () =>
+    Effect.gen(function*() {
+      const client = yield* McpTest.makeClient(Layer.empty, {
+        protocols: [McpProtocol.v2026_07_28],
+        clientCapabilities: new McpSchema.ClientCapabilities({ roots: {} })
+      })
+      yield* client.server.addPrompt({
+        prompt: McpSchema.Prompt.make({ name: "ConfirmPrompt" }),
+        annotations: Context.empty(),
+        completions: {},
+        handle: () =>
+          McpSchema.McpRequestContext.useSync((context) =>
+            context.requestState === undefined || context.inputResponses?.roots === undefined
+              ? new McpSchema.InputRequired({
+                inputRequests: { roots: { method: "roots/list" } },
+                requestState: "prompt-step-1"
+              })
+              : new McpSchema.GetPromptResult({
+                messages: [{
+                  role: "user",
+                  content: {
+                    type: "text",
+                    text: `resumed:${context.requestState}:${JSON.stringify(context.inputResponses.roots)}`
+                  }
+                }]
+              })
+          )
+      })
+
+      const paused = yield* Effect.flip(client.getPrompt({ name: "ConfirmPrompt" }))
+      assert(paused instanceof McpSchema.InputRequired)
+      assert.strictEqual(paused.requestState, "prompt-step-1")
+      assert.deepStrictEqual(paused.inputRequests, { roots: { method: "roots/list" } })
+
+      const resumed = yield* client.getPrompt({
+        name: "ConfirmPrompt",
+        requestState: paused.requestState,
+        inputResponses: { roots: { roots: [{ uri: "file:///workspace" }] } }
+      })
+      assert.deepStrictEqual(resumed.messages, [{
+        role: "user",
+        content: {
+          type: "text",
+          text: "resumed:prompt-step-1:{\"roots\":[{\"uri\":\"file:///workspace\"}]}"
+        }
+      }])
+    }))
 })
