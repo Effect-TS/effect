@@ -23,6 +23,10 @@ describe("McpTest", () => {
     // Explicit type arguments fall back to every configured version.
     expect(McpTest.makeClient<typeof protocols>(Layer.empty, { protocols, protocolVersion: "2025-11-25" })).type
       .not.toBeAssignableTo<Effect.Effect<McpTest.Client<"2025-11-25">, any, any>>()
+    expect(McpTest.makeClient<typeof protocols>(Layer.empty, { protocols, protocolVersion: requested })).type
+      .toBeAssignableTo<Effect.Effect<McpTest.Client<"2026-07-28" | "2025-11-25">, any, any>>()
+    expect(McpTest.makeClient<typeof protocols>(Layer.empty, { protocols })).type
+      .toBeAssignableTo<Effect.Effect<McpTest.Client<"2026-07-28">, any, any>>()
     expect(McpTest.makeClient<typeof protocols, never, never, never, "2025-11-25">(Layer.empty, { protocols })).type
       .not.toBeAssignableTo<Effect.Effect<McpTest.Client<"2025-11-25">, any, any>>()
 

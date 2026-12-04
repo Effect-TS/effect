@@ -190,6 +190,16 @@ type InputContinuation<Version> = [Version] extends [McpProtocol.StatefulProtoco
  * @since 4.0.0
  */
 export const makeClient: {
+  // Without a version the client speaks the first adapter's version.
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion?: undefined }
+  ): MakeClientEffect<Protocols[0]["protocolVersion"], Protocols, RE, RR>
   <
     const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
     RA = never,
@@ -200,13 +210,13 @@ export const makeClient: {
     registrations: Layer.Layer<RA, RE, RR>,
     options: MakeClientOptions<Protocols> & { readonly protocolVersion: Version }
   ): MakeClientEffect<Version, Protocols, RE, RR>
-  // Without a version, or with a possibly undefined one, the client may speak the first adapter's version.
+  // A possibly undefined version may fall back to the first adapter's version.
   <
     const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
     RA = never,
     RE = never,
     RR = never,
-    const Version extends Protocols[number]["protocolVersion"] = Protocols[0]["protocolVersion"]
+    const Version extends Protocols[number]["protocolVersion"] = Protocols[number]["protocolVersion"]
   >(
     registrations: Layer.Layer<RA, RE, RR>,
     options: MakeClientOptions<Protocols> & { readonly protocolVersion?: Version | undefined }
