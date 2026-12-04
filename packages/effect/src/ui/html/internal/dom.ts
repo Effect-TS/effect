@@ -901,6 +901,7 @@ export const makeHost = (
         values.set(name, value)
       } else if (control) {
         let values = written.get(node)
+        const had = values?.has(name) === true
         const dialog = name === "open" && isDialog(node)
         const popover = name === "popoverOpen"
         if (value === undefined && !dialog && !popover) {
@@ -948,7 +949,14 @@ export const makeHost = (
           }
           values.set(name, value)
         }
-        if (element[name] !== value) writeControlled(element, name, value)
+        // A textarea's first controlled write sets its dirty value flag so
+        // removing server child text does not clear it, unless hydration is
+        // keeping a user edit (which shadows `value` as an own property).
+        if (
+          element[name] !== value ||
+          (!had && name === "value" && element.localName === "textarea" &&
+            element.firstChild !== null && !Object.hasOwn(element, name))
+        ) writeControlled(element, name, value)
         else if (name === "open") opens.set(node, value)
         if (name === "value" && !composing.has(node)) edits.delete(node)
         return
