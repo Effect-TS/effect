@@ -430,7 +430,10 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) => {
     filteredItems: Schema.optional(Schema.Array(item)),
     locale: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Number),
-    autoHighlight: Schema.optional(Schema.Boolean),
+    autoHighlight: Schema.optional(
+      Schema.Union([Schema.Boolean, Schema.Literal("always")])
+    ),
+    keepHighlight: Schema.optional(Schema.Boolean),
     highlightItemOnHover: Schema.optional(Schema.Boolean),
     loopFocus: Schema.optional(Schema.Boolean),
     openOnInputClick: Schema.optional(Schema.Boolean),
@@ -478,7 +481,10 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) => {
  *   out.
  * - `limit`: the most items drawn. All of them when left out.
  * - `autoHighlight`: typing highlights the first match, so Enter picks
- *   it. False when left out.
+ *   it. `"always"` also highlights the first item whenever the list shows.
+ *   False when left out.
+ * - `keepHighlight`: the highlight stays when the pointer leaves the
+ *   list. False when left out.
  * - `highlightItemOnHover`: the pointer highlights the item it's over.
  *   True when left out.
  * - `loopFocus`: the arrow keys go past the ends of the list and around.
