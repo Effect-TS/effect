@@ -21,6 +21,7 @@ import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
 import { attributeOf, inSvg, isRadio, radioGroup } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
+import { fieldStateOf } from "./internal/payload.ts"
 import * as url from "./internal/url.ts"
 
 const ELEMENT = 1
@@ -200,6 +201,20 @@ const keeping = (
   } finally {
     delete (node as any)[name]
   }
+}
+
+const lockTextarea = (field: HTMLTextAreaElement, value: string): void => {
+  const active = (field.getRootNode() as Document | ShadowRoot).activeElement === field
+  const state = active ? fieldStateOf(field) : undefined
+  if (state === undefined) {
+    field.value = value
+    return
+  }
+  const { scrollLeft, scrollTop } = field
+  field.value = value
+  field.setSelectionRange(state.start, state.end, state.direction)
+  field.scrollLeft = scrollLeft
+  field.scrollTop = scrollTop
 }
 
 interface Opened {
@@ -402,7 +417,16 @@ const between = (
   const writeProp = (node: Node, name: string, value: unknown): void => {
     if (edits.keeps(node, name, value)) {
       keeping(node, name, value, () => base.setProp(node, name, value))
-    } else base.setProp(node, name, value)
+    } else {
+      // Set the textarea's dirty value flag before `complete` prunes server child text.
+      const lock = name === "value" && typeof value === "string" &&
+        (node as Element).localName === "textarea" &&
+        node.firstChild !== null &&
+        edits.adopted.has(node) &&
+        (node as HTMLTextAreaElement).value === value
+      base.setProp(node, name, value)
+      if (lock) lockTextarea(node as HTMLTextAreaElement, value)
+    }
   }
 
   const complete = (
