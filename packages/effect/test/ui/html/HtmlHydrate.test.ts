@@ -953,7 +953,7 @@ describe("HtmlHydrate", () => {
             ),
             h.el("textarea").attr("name", "note").on(
               "input",
-              ({ value }) => UncontrolledMsg.Input({ field: "note", value })
+              (payload) => UncontrolledMsg.Input({ field: "note", value: (payload as { readonly value: string }).value })
             ).children("memo"),
             h.select.attr("name", "pick").on(
               "change",
@@ -1065,6 +1065,63 @@ describe("HtmlHydrate", () => {
           "Input note=",
           "Change pick="
         ])
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
+
+    it.effect("reports a Layer-backed child's uncontrolled input edit to a live parent handler", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const GatedField = Component.provide(
+          Html.component({
+            name: "GatedField",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.input.attr("name", "q")
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const Parent = Html.component({
+          name: "ParentForm",
+          model: Schema.Struct({ q: Schema.String }),
+          message: UncontrolledMsg
+        }).make({
+          init: () => ({ q: "" }),
+          update: (_, message) => {
+            seen.push(`${message._tag} ${message.field}=${message.value}`)
+            return { q: message.value }
+          },
+          view: (h) =>
+            h.el("form").on(
+              "input",
+              (payload) => UncontrolledMsg.Input({ field: "q", value: (payload as { readonly value: string }).value })
+            ).children(
+              GatedField(h, { key: "field" })
+            )
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Parent, {})
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        const input = named<HTMLInputElement>(app, "q")
+        input.value = "shoes"
+
+        const root = yield* HtmlHydrate.hydrateEffect(Parent, {}, app, rendered.state)
+        yield* tick
+        assert.deepStrictEqual(seen, [])
+        assert.strictEqual(input.value, "shoes")
+
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.strictEqual(input.value, "shoes")
+        assert.deepStrictEqual(root.model(), { q: "shoes" })
+        assert.deepStrictEqual(seen, ["Input q=shoes"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped

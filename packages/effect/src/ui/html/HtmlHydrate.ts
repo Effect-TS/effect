@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup } from "./internal/dom.ts"
+import { attributeOf, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -117,12 +117,29 @@ const controlOf = (node: Node): Element =>
     ? (node as Element).closest("select") ?? (node as Element)
     : node as Element
 
+const inputDefaultAttrs = ["min", "max", "step", "alpha", "colorspace", "multiple", "value", "type"] as const
+
+/** The value the browser derives from `field`'s server attributes (e.g. range midpoint, color `#000000`). */
+const inputDefault = (field: HTMLInputElement): string => {
+  const probe = field.ownerDocument.createElement("input")
+  for (const name of inputDefaultAttrs) {
+    const value = field.getAttribute(name)
+    if (value !== null) probe.setAttribute(name, value)
+  }
+  return probe.value
+}
+
 class Edits {
   readonly adopted = new WeakSet<Node>()
   readonly controlled = new WeakSet<Element>()
   readonly defaults = new WeakMap<Node, string>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
+  readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
+  readonly watch: (env: Kernel.Env) => void
+  constructor(watch: (env: Kernel.Env) => void) {
+    this.watch = watch
+  }
   take(node: Node, tag: string): void {
     if (
       tag !== "input" && tag !== "textarea" && tag !== "select" &&
@@ -136,12 +153,14 @@ class Edits {
   }
   changed(control: Element): boolean {
     switch (control.localName) {
-      case "input":
-      case "textarea": {
+      case "input": {
         const field = control as HTMLInputElement
-        return userProp(field) === "checked"
-          ? field.checked !== field.defaultChecked
-          : field.value !== (this.defaults.get(field) ?? field.defaultValue)
+        if (userProp(field) === "checked") return field.checked !== field.defaultChecked
+        return field.value !== field.defaultValue && field.value !== inputDefault(field)
+      }
+      case "textarea": {
+        const field = control as HTMLTextAreaElement
+        return field.value !== (this.defaults.get(field) ?? field.defaultValue)
       }
       case "select":
         return selectionChanged(control as HTMLSelectElement)
@@ -179,6 +198,43 @@ class Edits {
       !this.edited.has(control) &&
       this.wasChanged(control)
     ) this.edited.add(control)
+  }
+  defer(env: Kernel.Env, control: Element, inst: Kernel.Instance): void {
+    if (!this.adopted.has(control) || control.localName === "option") return
+    let pending = this.waiting.get(env)
+    if (pending === undefined) {
+      this.waiting.set(env, pending = new Map())
+      this.watch(env)
+    }
+    pending.set(control, inst)
+  }
+  flush(env: Kernel.Env): void {
+    const pending = this.waiting.get(env)
+    if (pending === undefined) return
+    this.waiting.delete(env)
+    if (env.cause !== undefined) return
+    for (const [control, inst] of pending) {
+      if (inst.closed || !control.isConnected) continue
+      const name = userProp(control)
+      if (name === undefined) continue
+      const values = written.get(control)
+      if (values?.has(name) === true) {
+        this.keeps(control, name, values.get(name))
+      } else if (control.localName === "select") {
+        let controlled = false
+        for (const option of (control as HTMLSelectElement).options) {
+          const optionValues = written.get(option)
+          if (optionValues?.has("selected") === true) {
+            controlled = true
+            this.keeps(option, "selected", optionValues.get("selected"))
+          }
+        }
+        if (!controlled) this.check(control, false)
+      } else {
+        this.check(control, false)
+      }
+    }
+    this.report()
   }
   report(): void {
     this.changedBefore.clear()
@@ -562,7 +618,8 @@ const between = (
             writeProp(node, props[index] as string, props[index + 1], waiting)
           }
         }
-        if (!waiting) edits.check(element)
+        if (waiting) edits.defer(inst.env, element, inst)
+        else edits.check(element)
       }
       if (
         (node as Element).localName === "form" &&
@@ -696,9 +753,9 @@ const between = (
 }
 
 /** @internal */
-export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
+export const adopt: hydrateRun.Adopt<Node> = (base, container, path, watch) => {
   const holds = new Map<Node, Held>()
-  const edits = new Edits()
+  const edits = new Edits(watch)
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
   const close = open === null ? null : closeOf(open, path)
@@ -743,66 +800,8 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
           edits
         )
     },
-    live(nodes) {
-      const childrenOf = (rec: Kernel.Rec): ReadonlyArray<Kernel.Rec> =>
-        rec.kids !== undefined
-          ? rec.kids
-          : rec.node === undefined && rec.inst.rendered !== undefined
-          ? [rec.inst.rendered]
-          : []
-      const checkOptions = (rec: Kernel.Rec, env: Kernel.Env): boolean => {
-        let controlled = false
-        for (const kid of childrenOf(rec)) {
-          if (kid.inst.closed || kid.inst.env !== env) continue
-          const node = kid.node as Node | undefined
-          if (node !== undefined && kid.v._tag === "Element" && (node as Element).localName === "option") {
-            if (Object.hasOwn(kid.v.props, "selected")) {
-              controlled = true
-              edits.keeps(node, "selected", kid.v.props.selected)
-            }
-          } else if (checkOptions(kid, env)) {
-            controlled = true
-          }
-        }
-        return controlled
-      }
-      const checkLive = (node: Node, rec: Kernel.Rec, env: Kernel.Env): void => {
-        const name = userProp(node)
-        if (name === undefined || !edits.adopted.has(node)) return
-        const props = (rec.v as View.Element<any, any>).props
-        if (Object.hasOwn(props, name)) {
-          edits.keeps(node, name, props[name])
-        } else if (name !== "selected") {
-          const element = node as Element
-          if (element.localName !== "select" || !checkOptions(rec, env)) {
-            edits.check(element, false)
-          }
-        }
-      }
-      const walkControls = (rec: Kernel.Rec, env: Kernel.Env): void => {
-        for (const kid of childrenOf(rec)) {
-          if (kid.inst.closed || kid.inst.env !== env) continue
-          if (kid.node !== undefined && kid.v._tag === "Element") {
-            const node = kid.node as Node
-            if (userProp(node) !== undefined) {
-              checkLive(node, kid, env)
-              continue
-            }
-          }
-          walkControls(kid, env)
-        }
-      }
-      for (const [node, rec] of nodes) {
-        const env = rec.inst.env
-        if (userProp(node) !== undefined) checkLive(node, rec, env)
-        else {
-          const handlers = (rec.v as View.Element<any, any>).handlers
-          if (handlers.input !== undefined || handlers.change !== undefined) {
-            walkControls(rec, env)
-          }
-        }
-      }
-      edits.report()
+    live(env) {
+      edits.flush(env)
     }
   }
 }
