@@ -1529,6 +1529,7 @@ class Tester {
       readonly replyTo?: ReplyTo
       readonly files?: ReadonlyArray<File>
       readonly actions?: ReadonlyArray<ChatUi.Action>
+      readonly key?: string
     },
     thread = this.thread
   ) {
@@ -1625,6 +1626,8 @@ class Tester {
           this.post({}),
           (target) => expect(chat.post(thread, { markdown: text, replyTo: { messageId: target.id } }), track)
         )
+      case "postKey":
+        return expect(chat.post(thread, { markdown: text, key: "conformance" }), track)
       case "startThread":
         return Effect.flatMap(this.post({}), (posted) => expect(chat.startThread(thread, posted.id)))
       case "getThread":
@@ -1868,6 +1871,19 @@ export const conformance = (options: {
       )
     }))
 
+  const limit = (
+    t: Tester,
+    name: "actionsPerMessage" | "actionDataLength" | "modalMetadataLength" | "modalFields" | "keyLength"
+  ) =>
+    Effect.flatMap(
+      t.check(
+        t.descriptor.limits[name] !== undefined,
+        "limits." + name + " on a descriptor with its capability",
+        () => "no limits." + name
+      ),
+      () => Effect.succeed(t.descriptor.limits[name]!)
+    )
+
   rule("post/replyTo", ["replyTo", "fetchMessage"], (t) =>
     Effect.gen(function*() {
       const target = yield* t.post({})
@@ -1877,6 +1893,47 @@ export const conformance = (options: {
         message.replyTo?.messageId === target.id,
         "replyTo " + target.id,
         () => "replyTo " + message.replyTo?.messageId
+      )
+    }))
+
+  rule("post/key", ["postKey", "fetchMessage"], (t) =>
+    Effect.gen(function*() {
+      const most = yield* limit(t, "keyLength")
+      const key = "conformance-key"
+      const plain = yield* t.post({})
+      const first = yield* t.post({ key })
+      const second = yield* t.post({ key })
+      yield* t.check(first.id !== second.id, "two distinct messages for one key", () => first.id)
+      const fetchedPlain = yield* t.call(t.chat.fetchMessage(t.thread, plain.id))
+      const fetchedFirst = yield* t.call(t.chat.fetchMessage(t.thread, first.id))
+      const fetchedSecond = yield* t.call(t.chat.fetchMessage(t.thread, second.id))
+      yield* t.check(
+        !("key" in fetchedPlain) && fetchedFirst.key === key && fetchedSecond.key === key,
+        "no key on unkeyed post and " + JSON.stringify(key) + " on both keyed posts",
+        () => JSON.stringify([fetchedPlain.key, fetchedFirst.key, fetchedSecond.key])
+      )
+      if (t.has("history")) {
+        const history = yield* t.collect(Stream.take(t.chat.history(t.thread, { direction: "backward" }), 20))
+        const inHistory = findIn(history, first.id)
+        yield* t.check(
+          inHistory?.key === key,
+          "key " + JSON.stringify(key) + " in history",
+          () => inHistory === undefined ? "missing from history" : "key " + JSON.stringify(inHistory.key)
+        )
+      }
+      if (t.has("edit")) {
+        yield* t.call(t.chat.edit(t.thread, first.id, { markdown: conformanceText(t.rule) + " edited" }))
+        const edited = yield* t.call(t.chat.fetchMessage(t.thread, first.id))
+        yield* t.check(
+          edited.key === key,
+          "key " + JSON.stringify(key) + " preserved across edit",
+          () => "key " + JSON.stringify(edited.key)
+        )
+      }
+      yield* t.expectReason(
+        "TooLarge",
+        t.chat.post(t.thread, { markdown: conformanceText(t.rule), key: "x".repeat(most + 1) }),
+        (posted) => t.track(posted)
       )
     }))
 
@@ -2193,16 +2250,6 @@ export const conformance = (options: {
     }))
 
   // --- buttons and modals ----------------------------------------------------
-
-  const limit = (t: Tester, name: "actionsPerMessage" | "actionDataLength" | "modalMetadataLength" | "modalFields") =>
-    Effect.flatMap(
-      t.check(
-        t.descriptor.limits[name] !== undefined,
-        "limits." + name + " on a descriptor with its capability",
-        () => "no limits." + name
-      ),
-      () => Effect.succeed(t.descriptor.limits[name]!)
-    )
 
   rule("actions/posts", ["buttons"], (t) =>
     Effect.gen(function*() {
@@ -2562,6 +2609,9 @@ export const conformance = (options: {
   for (const capability of allCapabilities) {
     if (capability === "modals" || capability === "modalErrors" || capability === "ephemeral") continue
     rule("unsupported/" + capability, [], (t) => t.probe(capability))
+  }
+  if (!("unsupported/postKey" in rules)) {
+    rule("unsupported/postKey", [], (t) => t.probe("postKey"))
   }
 
   const failNext = options.failNext

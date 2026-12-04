@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type Cause, Deferred, Duration, Effect, Fiber, Queue, Stream } from "effect"
+import { type Cause, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect"
 import { Chat, ChatAdapter, ChatError, ChatInteraction, ChatMarkdown, ChatTest } from "effect/chat"
 import type { ChatThread, ChatUi } from "effect/chat"
 import { TestClock } from "effect/testing"
@@ -314,6 +314,43 @@ describe("ChatMarkdown", () => {
         assert.notInclude(error.message, "Paragraph")
         assert.notInclude(JSON.stringify(error.toJSON()), "Paragraph")
       }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
+
+    it.effect("recovers an uncertain second part by key and continues remaining parts under it", () =>
+      Effect.gen(function*() {
+        const { test, thread } = yield* setup
+        const chat = yield* Chat.Chat
+        const input = paragraphs(3, 20)
+        let armed = false
+        const error = yield* Effect.flip(ChatMarkdown.post(thread, input, {
+          key: "reply-1",
+          onPart: () =>
+            armed ? Effect.void : Effect.andThen(
+              Effect.sync(() => void (armed = true)),
+              test.failNext("post", new ChatError.Transport({ retry: "uncertain" }), { landed: true })
+            )
+        }))
+        assert.strictEqual(error.cause._tag, "Chat")
+        assert.strictEqual(error.cause.error.retry, "uncertain")
+        assert.strictEqual(error.posted.length, 1)
+        assert.isDefined(error.uncertain)
+        assert.notStrictEqual(error.remaining, "")
+        const found = yield* chat.history(thread, {
+          direction: "forward",
+          from: error.posted.at(-1)!.messageId
+        }).pipe(
+          Stream.filter((message) => message.key === "reply-1"),
+          Stream.runHead
+        )
+        assert.isTrue(Option.isSome(found))
+        assert.strictEqual(found.value.text, error.uncertain)
+        yield* ChatMarkdown.post(thread, error.remaining, { key: "reply-1" })
+        const keyed = yield* chat.history(thread, { direction: "forward" }).pipe(
+          Stream.filter((message) => message.key === "reply-1"),
+          Stream.runCollect
+        )
+        assert.strictEqual(keyed.length, 3)
+        assert.strictEqual(keyed.map((message) => message.text).join(""), input)
+      }).pipe(Effect.provide(ChatTest.layer({ limits: { messageLength: 30 } }))))
   })
 
   describe("stream", () => {
@@ -412,6 +449,32 @@ describe("ChatMarkdown", () => {
         const result = yield* ChatMarkdown.stream(thread, Stream.make("one\n", "```ts\ncode"), { recipient: "U1" })
         assert.deepStrictEqual(result.parts.map((part) => part.transport), ["edit"])
         assert.deepStrictEqual(yield* texts(test, thread), ["one\n```ts\ncode\n```"])
+      }).pipe(Effect.provide(ChatTest.layer())))
+
+    it.effect("falls back to post-then-edit and stamps key when nativeStream refuses a keyed start", () =>
+      Effect.gen(function*() {
+        const { test, thread } = yield* setup
+        const chat = yield* Chat.Chat
+        yield* patchNative((native) => ({
+          start: (thread, options) =>
+            options.key !== undefined
+              ? Effect.fail(
+                new ChatError.ChatError({
+                  platform: test.platform,
+                  op: "nativeStream.start",
+                  reason: new ChatError.Unsupported({ capability: "nativeStream" })
+                })
+              )
+              : native.start(thread, options)
+        }))
+        const { end, send } = yield* feed(thread, { recipient: "U1", key: "stream-1" })
+        yield* send("one\n")
+        yield* send("two\n")
+        const result = yield* end
+        assert.deepStrictEqual(result.parts.map((part) => part.transport), ["edit"])
+        const message = yield* chat.fetchMessage(thread, result.parts[0].messageId)
+        assert.strictEqual(message.text, "one\ntwo\n")
+        assert.strictEqual(message.key, "stream-1")
       }).pipe(Effect.provide(ChatTest.layer())))
 
     it.effect("ends the reply stopped when an append comes back stopped", () =>
