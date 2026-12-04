@@ -814,11 +814,17 @@ const TrackVirtualList = Mount.makeStream(
             })
           }
           for (const element of ancestors) {
-            structureObserver?.observe(element, {
-              childList: true,
-              attributes: true,
-              attributeFilter: layoutAttributes
-            })
+            // The viewport's size reaches the ResizeObserver. Its attributes
+            // can change on every scroll, as a ScrollArea's inline style does,
+            // and a sync then would pull a list near its end back to it.
+            structureObserver?.observe(
+              element,
+              element === viewport ? { childList: true } : {
+                childList: true,
+                attributes: true,
+                attributeFilter: layoutAttributes
+              }
+            )
           }
         }
 
