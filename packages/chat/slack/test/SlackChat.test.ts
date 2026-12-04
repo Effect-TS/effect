@@ -522,7 +522,8 @@ describe("nativeStream", () => {
           minWriteInterval: Duration.zero
         }).pipe(
           SlackChat.withPostOptions({
-            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" }
+            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" },
+            blocks: []
           })
         )
         assert.strictEqual(withAuthor.parts[0].transport, "native")

@@ -223,6 +223,10 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   `Unknown` with detail `attach_failed_message_left` and a
  *   `SlackAttachFailed` as its cause. From the post on, the route can't be
  *   interrupted, and each call has a timeout.
+ * - Slack may refuse to delete a post sent with a custom `author`, so a
+ *   file post with one whose attach fails can end in
+ *   `attach_failed_message_left`, and the message is left for the caller
+ *   to remove.
  * - `edit` keeps a message's files, and `delete` removes the message and
  *   not its files: a user may have shared them on. Read the file ids with
  *   `fetchMessage` before deleting to remove them too.
@@ -618,6 +622,9 @@ export interface SlackPostOptions {
    *   can't change a sender, so an edit keeps the message's own.
    * - Such a post reads back as a `bot_message` with the app's `bot_id`,
    *   which the adapter and `normalize` with `botId` treat as `isSelf`.
+   * - Slack documents that `chat.delete` can't delete such a post. A file
+   *   post whose attach fails is then not rolled back: it fails `Unknown`
+   *   with detail `attach_failed_message_left`, and the message may stay.
    */
   readonly author?: {
     readonly name: string
@@ -637,8 +644,8 @@ export interface SlackPostOptions {
    *   an `edit` of a streamed reply's last part.
    * - `chat.update` replaces a message's blocks, so an edit without them
    *   removes them.
-   * - A native stream can't carry them: with `blocks` in scope a stream
-   *   posts and then edits.
+   * - A native stream can't carry them: with a non-empty `blocks` in
+   *   scope a stream posts and then edits.
    * - A message still needs Markdown or elements.
    */
   readonly blocks?: ReadonlyArray<object> | undefined

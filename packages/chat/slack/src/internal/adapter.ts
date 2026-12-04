@@ -626,7 +626,7 @@ export const make = (options: {
         return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "disabled" }))
       }
       // `chat.startStream` takes neither, so the reply posts and edits with them.
-      if (postOptions.metadata !== undefined || postOptions.blocks !== undefined) {
+      if (postOptions.metadata !== undefined || (postOptions.blocks?.length ?? 0) > 0) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "post_options" }))
       }
       const parts = yield* resolve(op, thread)
