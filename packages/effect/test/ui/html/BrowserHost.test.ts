@@ -1209,6 +1209,29 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual([...nine.slice(1).map(() => "B"), "A"])
       }).pipe(Effect.scoped))
 
+    it.effect("an element alike those before it but for an inherited attribute gets the attribute", () =>
+      Effect.gen(function*() {
+        const Rows = Html.component({
+          name: "InheritedAttribute",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.section(
+              nine.slice(1).map(() => h.div),
+              View.withFields(h.div, { elementAttrs: Object.create({ title: "last" }) }) as typeof h.div
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual([
+          ...nine.slice(1).map(() => ""),
+          "last"
+        ])
+      }).pipe(Effect.scoped))
+
     it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
       Effect.gen(function*() {
         if (customElements.get("x-marks-first") === undefined) {
