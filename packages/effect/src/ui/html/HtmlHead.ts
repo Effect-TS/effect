@@ -345,9 +345,8 @@ export const dir = (dir: "ltr" | "rtl"): Dir => ({ _tag: "Dir", dir })
  * isn't `Object.prototype` or `null` (a `Date`, `Map`, `Option` or class
  * instance), or an array holding `NaN`, `Infinity` or `undefined`, throws an
  * error naming its JSON path. In a `head` option that fails the instance.
- * The check runs in every build, not only in development: `effect` has no
- * development switch, and it shares the walk the canonical serialisation
- * makes anyway.
+ * The check also runs in production, since it shares the walk the canonical
+ * serialisation makes anyway.
  *
  * **Example** (Describing a person)
  *
