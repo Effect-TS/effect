@@ -272,23 +272,14 @@ export const follow = <U extends Router.Routes>(
   navigation: Navigation<U["Type"]>
 ): Stack<U["Type"]> => {
   const { index, route } = navigation
-  const kept: Array<Entry<U["Type"]>> = []
-  let at: Entry<U["Type"]> | undefined
-  let id = navigation.id
-  for (let i = 0; i < stack.length; i++) {
-    const entry = stack[i]!
-    const entryIndex = entry.index ?? i
-    if (entryIndex < index) kept.push(entry)
-    else if (entryIndex === index && at === undefined) at = entry
-    id = Math.max(id, entry.id + 1)
-  }
-  if (
-    at !== undefined && at.route._tag === route._tag &&
+  // Entries restored from before entries recorded their index use their position.
+  const at = stack.find((entry, i) => (entry.index ?? i) === index)
+  const same = at !== undefined && at.route._tag === route._tag &&
     routes.printPath(at.route) === routes.printPath(route)
-  ) {
-    id = at.id
-  }
-  return Arr.append(kept, { id, route, index })
+  const id = same
+    ? at.id
+    : Math.max(navigation.id, ...stack.map((entry) => entry.id + 1))
+  return Arr.append(stack.filter((entry, i) => (entry.index ?? i) < index), { id, route, index })
 }
 
 type Draw = (
