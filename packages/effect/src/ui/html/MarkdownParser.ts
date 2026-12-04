@@ -283,7 +283,7 @@ const parseFrontmatter = (
  * - Reference links, reference images, footnote references and links or images
  *   with disallowed URLs retain their source delimiters as text. Markdown
  *   inside their labels still parses. Disallowed autolinks become literal text.
- * - An invalid island becomes a paragraph containing its opening line, followed
+ * - An invalid block island becomes a paragraph containing its opening line, followed
  *   by its parsed blocks and, if present, a paragraph containing its closing line.
  * - Nesting beyond the shared 100-level limit produces a line diagnostic.
  *   Excess block markers and inline delimiters remain text; an inline island
