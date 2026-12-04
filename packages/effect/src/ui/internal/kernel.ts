@@ -1638,8 +1638,10 @@ const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
     a.tag !== b.tag || a.children.length !== b.children.length ||
     b.props !== View.noFields || b.mount !== undefined || b.owned?.length
   ) return false
-  // In write order: two names, such as `TITLE` and `title`, may set one attribute, and the later write wins.
-  const names = Object.keys(b.attrs)
+  // In write order, as `setAttrs` writes each enumerable one, inherited too: two names, such as `TITLE` and
+  // `title`, may set one attribute, and the later write wins.
+  const names: Array<string> = []
+  for (const name in b.attrs) names.push(name)
   let index = 0
   for (const name in a.attrs) {
     if (names[index++] !== name || a.attrs[name] !== b.attrs[name]) return false
