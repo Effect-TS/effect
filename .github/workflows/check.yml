@@ -361,18 +361,43 @@ jobs:
 
   # Every example scaffolded by create-effect-ui must install, type check, test,
   # lint and build as a standalone project, against this checkout's packages.
+  # One example per target (web, terminal, native) runs under the other
+  # package managers.
   scaffold:
-    name: Scaffold
+    name: Scaffold (${{ matrix.package-manager }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package-manager: pnpm
+            examples: ""
+            bun: ""
+          - package-manager: npm
+            examples: counter snake-tui native-macos
+            bun: ""
+          - package-manager: yarn
+            examples: counter snake-tui native-macos
+            bun: ""
+          - package-manager: bun
+            examples: counter snake-tui native-macos
+            bun: 1.4.5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
         uses: ./.github/actions/setup
+        with:
+          bun-version: ${{ matrix.bun }}
+      # Node 25 and later no longer ship Corepack.
+      - name: Install Yarn
+        if: ${{ matrix.package-manager == 'yarn' }}
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable yarn
+          corepack install --global yarn@stable
       - run: pnpm build
-      - name: Verify the examples with pnpm
-        run: node packages/ui/create/scripts/verify.ts
-      - name: Verify an example with npm
-        run: node packages/ui/create/scripts/verify.ts --package-manager npm counter
+      - name: Verify with ${{ matrix.package-manager }}
+        run: node packages/ui/create/scripts/verify.ts --package-manager ${{ matrix.package-manager }} ${{ matrix.examples }}

@@ -5,8 +5,10 @@
     { "path": "../../../packages/effect" },
     { "path": "../../../packages/ui/native" }
   ],
-  "include": ["test/**/*.ts", "vitest.config.ts"],
+  "include": ["../native/src/**/*.ts", "test/**/*.ts", "vitest.config.ts"],
   "compilerOptions": {
-    "types": ["node"]
+    // The screens are in ../native.
+    "rootDir": "..",
+    "types": ["node", "@effect/ui-native/assets"]
   }
 }
