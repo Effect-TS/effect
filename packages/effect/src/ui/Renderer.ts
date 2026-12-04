@@ -756,7 +756,10 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
  *   `update`.
  * - `after` runs once per `before`, after the flush that follows has
  *   committed: the host's `commit`, new mounts and `onCommit` Commands have
- *   run. A flush that writes nothing runs neither.
+ *   run. A render they queue gets a pair of its own. When one of them writes
+ *   to the host, `after` runs right before that write instead.
+ * - A flush that renders nothing runs neither. A render whose view is
+ *   unchanged still runs both, since `before` comes before the diff.
  * - A registration takes effect from the next `before`, so the render that
  *   started the registering mount is never observed. Closing the Scope stops
  *   both callbacks, including an `after` still due.
@@ -766,8 +769,9 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
  * **Gotchas**
  *
  * `before` must only read: sending a message or writing to the host from it
- * is unsupported. `after` may do both, and a render that follows starts a new
- * pair. Outside a mounted tree, this registers nothing.
+ * is unsupported. `after` may do both. A write from it first runs the other
+ * hooks' `after`, then starts a new pair. Outside a mounted tree, this
+ * registers nothing.
  *
  * **Example** (Animating moved rows)
  *

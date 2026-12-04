@@ -20,24 +20,36 @@ interface Hook {
 class Flushes implements Kernel.Flushes {
   // Replaced, never mutated, so a pair can keep the hooks it opened with.
   hooks: ReadonlyArray<Hook> = []
+  // The hooks of the pair a write opened, until the commit that follows.
   open: ReadonlyArray<Hook> | undefined = undefined
+  // The hooks of a committed pair, from `next` on, whose `after` is due.
+  due: ReadonlyArray<Hook> | undefined = undefined
+  next = 0
   readonly tree: Kernel.Tree
   constructor(tree: Kernel.Tree) {
     this.tree = tree
   }
   writing(): void {
     if (this.open !== undefined) return
+    // A write from an `after` or a `committed` callback ends the last pair
+    // first, so each hook gets its `after` before its next `before`.
+    this.flushed()
     const open = this.open = this.hooks
-    // A write outside a flush still gets the flush that ends its pair.
+    // A write outside a flush still gets the flush that commits it.
     Kernel.wake(this.tree)
     for (let index = 0; index < open.length; index++) call(open[index]!, "before")
   }
-  flushed(): void {
-    const open = this.open
-    // A write during the commit left a flush scheduled, which ends the pair.
-    if (open === undefined || this.tree.scheduled) return
+  committing(): void {
+    if (this.open === undefined) return
+    this.due = this.open
+    this.next = 0
     this.open = undefined
-    for (let index = 0; index < open.length; index++) call(open[index]!, "after")
+  }
+  flushed(): void {
+    const due = this.due
+    if (due === undefined) return
+    while (this.due === due && this.next < due.length) call(due[this.next++]!, "after")
+    if (this.due === due) this.due = undefined
   }
 }
 

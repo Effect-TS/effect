@@ -8423,5 +8423,125 @@ describe("Runtime", () => {
         provideHost
       )
     })
+
+    it.effect("Renderer.onFlush ends a pair at its commit when a committed callback queues another render", () => {
+      const events: Array<string> = []
+      const Watch = Mount.make("Watch", {}, (node) =>
+        Effect.gen(function*() {
+          const list = node as TestHost.TestElement
+          const rows = () => list.children.map((child) => Locator.textOf(child)).join(",")
+          yield* Renderer.onFlush({
+            before: () => {
+              events.push(`before:${rows()}`)
+            },
+            after: () => {
+              events.push(`after:${rows()}`)
+            }
+          })
+          return Component.noop
+        }))
+      const Add = UiSchema.TaggedEnum({ Add: { id: Schema.String } })
+      const AddD = Mount.make("AddD", {}, () => Effect.succeed(Add.Add({ id: "d" })))
+      const List = Component.define({
+        name: "List",
+        model: Schema.Array(Schema.String),
+        message: Add
+      }).make({
+        init: () => ["a", "b"],
+        update: ($, message) => [...$.model, message.id],
+        view: (h, ids) =>
+          h.el("ul").onMount(Watch()).children(
+            ids.map((id) =>
+              id === "c" ? h.el("li").key(id).onMount(AddD()).children(id) : h.el("li").key(id).children(id)
+            )
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(List, {})
+        yield* TestHost.settle
+        root.send(Add.Add({ id: "c" }))
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [
+          "before:a,b",
+          "after:a,b,c",
+          "before:a,b,c",
+          "after:a,b,c,d"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
+        ),
+        provideHost
+      )
+    })
+
+    it.effect("Renderer.onFlush gives every hook its after before a render from an after starts the next pair", () => {
+      const events: Array<string> = []
+      let send: (() => void) | undefined
+      const Watch = Mount.make("Watch", { args: { name: Schema.String } }, (_node, { name }) =>
+        Renderer.onFlush({
+          before: () => {
+            events.push(`${name}:before`)
+          },
+          after: () => {
+            events.push(`${name}:after`)
+            if (name !== "B") return
+            const next = send
+            send = undefined
+            next?.()
+          }
+        }).pipe(Effect.as(Component.noop)))
+      const ChildMsg = UiSchema.TaggedEnum({ Read: {} })
+      const Child = Component.define({
+        name: "Child",
+        props: Schema.Struct({ n: Schema.Number }),
+        model: Schema.Number,
+        message: ChildMsg
+      }).make({
+        init: () => -1,
+        update: ($) => $.props.n,
+        view: (h, seen) => h.el("button").on("click", ChildMsg.Read()).children(`${h.props.n}/${seen}`)
+      })
+      const ParentMsg = UiSchema.TaggedEnum({ Inc: {} })
+      const Parent = Component.define({
+        name: "Parent",
+        model: Schema.Number,
+        message: ParentMsg
+      }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          h.el("div").onMount(Watch({ name: "A" })).children(
+            h.el("span").onMount(Watch({ name: "B" })).children(`parent:${n}`),
+            Child(h, { key: "child", props: { n } })
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Parent, {})
+        yield* TestHost.settle
+        // B's first `after` renders the parent before the child's message, before A's `after`.
+        send = () => {
+          root.send(ParentMsg.Inc())
+          Locator.fire(root.get(Locator.tag("button")), "click")
+        }
+        root.send(ParentMsg.Inc())
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [
+          "B:before",
+          "A:before",
+          "B:after",
+          "A:after",
+          "B:before",
+          "A:before",
+          "B:after",
+          "A:after"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
+        ),
+        provideHost
+      )
+    })
   })
 })

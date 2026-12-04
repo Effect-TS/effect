@@ -289,13 +289,14 @@ export interface Slow {
 
 /**
  * Brackets the renderer's writes, for `Renderer.onFlush`. `writing` runs
- * before each write to the host and `flushed` at the end of each flush,
- * after the commit and its `committed` callbacks.
+ * before each write to the host, `committing` before each flush's commit,
+ * and `flushed` after the commit and its `committed` callbacks.
  *
  * @internal
  */
 export interface Flushes {
   readonly writing: () => void
+  readonly committing: () => void
   readonly flushed: () => void
 }
 
@@ -1011,6 +1012,7 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
   // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
   tree.committed = undefined
+  tree.flushes?.committing()
   tree.host.commit?.()
   if (committed !== undefined) {
     for (let index = 0; index < committed.length; index++) committed[index]!()
