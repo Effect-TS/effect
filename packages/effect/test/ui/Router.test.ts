@@ -1237,18 +1237,22 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
-  it.effect("does not load script URLs", () => {
+  it.effect("ignores script URLs, even while blocked", () => {
     const { history, layer } = setup()
     return run(
       layer,
       Effect.gen(function*() {
         const router = yield* Router.Router
-        yield* router.load("javascript:")
-        yield* router.navigate("javascript:")
-        yield* router.load(" Java\tScript:")
-        yield* router.retry({ _tag: "Load", href: "vbscript:" })
-        assert.deepStrictEqual(history.loaded(), [])
+        const heard: Array<Router.Attempt> = []
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* router.block("dirty", (attempt) => heard.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load(" Java\tScript:alert(1)")
+        yield* router.retry({ _tag: "Load", href: "vbscript:msgbox(1)" })
+        assert.deepStrictEqual(heard, [])
 
+        yield* Scope.close(scope, Exit.void)
+        yield* router.navigate("javascript:alert(1)")
         yield* router.navigate("https://example.com/")
         assert.deepStrictEqual(history.loaded(), ["https://example.com/"])
       })

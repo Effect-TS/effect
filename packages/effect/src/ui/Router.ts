@@ -218,7 +218,8 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes` starts with the current location, then emits each route change.
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
- * anything else is a full page load.
+ * anything else is a full page load. `navigate` and `load` ignore
+ * `javascript:` and `vbscript:` hrefs.
  *
  * A target with the same tag and printed route doesn't start a navigation or
  * advance `seq`. A push preserves undeclared search parameters and writes a
@@ -655,6 +656,7 @@ export class Forward extends Command.Service<Forward>()(
 
 /**
  * Loads an href with a full page load, such as an external URL.
+ * `javascript:` and `vbscript:` hrefs are ignored.
  *
  * @stability experimental
  * @category commands
@@ -2441,6 +2443,7 @@ const build = (
       replace: boolean,
       source: "href" | "route"
     ): Outcome => {
+      if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace })
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
@@ -2536,9 +2539,10 @@ const build = (
       if (target !== index) history.go(target - index)
       return "navigated"
     }
+    // Script URLs would run in the page, so they're ignored before a block hears them.
     const load = (href: string): Outcome => {
-      if (holds.length > 0) return stopped({ _tag: "Load", href })
       if (isScriptUrl(href)) return "navigated"
+      if (holds.length > 0) return stopped({ _tag: "Load", href })
       flush()
       history.load(href)
       return "navigated"
