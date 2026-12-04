@@ -250,7 +250,7 @@ const makeOpenEvents = () => {
       })),
       ...suites.reverse().map(({ event, ...started }): TestEvent.FileEvent => ({
         ...started,
-        event: { _tag: "SuiteEnded", id: event.id, labels: event.labels, timestamp }
+        event: { _tag: "SuiteEnded", id: event.id, labels: event.labels, annotations: {}, timestamp }
       }))
     ]
   }

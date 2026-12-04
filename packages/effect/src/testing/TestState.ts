@@ -56,7 +56,9 @@ export interface Test {
  * `"running"` until it ends, or `"failed"` when it failed as a whole
  * (`TestEvent.SuiteFailed`), with `failure` as the cause. A suite the run
  * did not select is `"excluded"`, and one still pending when its file ends
- * was `"skipped"`.
+ * was `"skipped"`. `annotations` are what was recorded on it once it ended,
+ * such as what its `shared` layer and `beforeAll` hooks logged, read with
+ * `TestAnnotation.decode` and `codecFor`.
  *
  * @stability unstable
  * @category models
@@ -67,6 +69,8 @@ export interface Suite {
   readonly labels: ReadonlyArray<string>
   readonly status: "pending" | "excluded" | "running" | "ended" | "failed" | "skipped"
   readonly failure: Cause.Cause<unknown> | undefined
+  readonly annotations: TestAnnotation.Encoded
+  readonly codecFor: RpcSerialization.CodecFor
   readonly startedAt: number | undefined
   readonly endedAt: number | undefined
 }
@@ -206,6 +210,8 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
             labels: node.labels,
             status,
             failure: undefined,
+            annotations: {},
+            codecFor,
             startedAt: undefined,
             endedAt: undefined
           }
@@ -221,6 +227,8 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
         labels: event.labels,
         status: "running",
         failure: undefined,
+        annotations: {},
+        codecFor,
         startedAt: event.timestamp,
         endedAt: undefined
       })
@@ -231,6 +239,8 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
         labels: event.labels,
         status: suite?.status === "failed" ? "failed" : "ended",
         failure: suite?.failure,
+        annotations: event.annotations,
+        codecFor,
         startedAt: suite?.startedAt,
         endedAt: event.timestamp
       })
@@ -243,6 +253,8 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
           labels: event.labels,
           status: "failed",
           failure: event.cause,
+          annotations: suite?.annotations ?? {},
+          codecFor,
           startedAt: suite?.startedAt,
           endedAt: suite?.endedAt
         }),

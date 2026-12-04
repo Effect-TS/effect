@@ -208,34 +208,36 @@ export default Test.root("TestExecutor")(function*() {
       assert.deepStrictEqual(timestamps, [...timestamps].sort((a, b) => a - b))
     })
 
-    yield* Test.test("a suite's layer of the live services runs the tests beneath and their hooks live")(
+    yield* Test.test(
+      "a layer of the live services runs the tests that see it live; hooks run live whatever they are on"
+    )(
       function*() {
         const times: Array<string> = []
         const now = (what: string) =>
           Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
         const summary = yield* TestExecutor.run(
-          Test.suite({ label: "s", layer: TestServices.live })([
+          Test.suite("s")([
             Test.beforeEach(now("hook")),
-            Test.test("sleeps")(Effect.sleep("10 millis")),
-            Test.test("reads the clock")(now("test"))
+            Test.test("on its test clock")(now("test")),
+            Test.test({ label: "live", layer: TestServices.live })(now("live test")),
+            Test.suite({ label: "live", layer: TestServices.live })([
+              Test.test("sleeps")(Effect.sleep("10 millis")),
+              Test.test("reads the clock")(now("test of a live suite"))
+            ])
           ])
         )
-        assert.strictEqual(summary.passed, 2)
-        assert.deepStrictEqual(times, ["hook true", "hook true", "test true"])
+        assert.strictEqual(summary.passed, 4)
+        assert.deepStrictEqual(times, [
+          "hook true",
+          "test false",
+          "hook true",
+          "live test true",
+          "hook true",
+          "hook true",
+          "test of a live suite true"
+        ])
       }
     )
-
-    yield* Test.test("a test's layer of the live services runs the test live, not its hooks")(function*() {
-      const times: Array<string> = []
-      const now = (what: string) =>
-        Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
-      const spec = Test.suite("s")([
-        Test.beforeEach(now("hook")),
-        Test.test({ label: "a", layer: TestServices.live })(now("test"))
-      ])
-      assert.strictEqual((yield* TestExecutor.run(spec)).passed, 1)
-      assert.deepStrictEqual(times, ["hook false", "test true"])
-    })
 
     yield* Test.test("a test opts back out with a layer of the test services")(function*() {
       const live = Effect.map(Clock.currentTimeMillis, (millis) => millis > 0)
@@ -614,22 +616,25 @@ export default Test.root("TestExecutor")(function*() {
       assert.deepStrictEqual(outputOf(ended), ["Info connecting"])
     })
 
-    yield* Test.test("a run can give its tests and hooks other services than the default")(function*() {
-      const logs = Test.test("a")(Effect.log("logged"))
-      const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
-      assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["Info logged"])
-      // with no loggers, nothing is captured
-      const silent = Logger.layer([])
-      const without = yield* Stream.runCollect(TestExecutor.stream(logs, { services: silent }))
-      assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
-      const hooked = Test.suite("s")([
-        Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database"))),
-        Test.test("a")(Effect.void)
-      ])
-      const failed = yield* Stream.runCollect(TestExecutor.stream(hooked, { services: silent }))
-      assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
-      assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
-    })
+    yield* Test.test("a run can give its tests other services than the default, which its hooks do not get")(
+      function*() {
+        const logs = Test.test("a")(Effect.log("logged"))
+        const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
+        assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["Info logged"])
+        // with no loggers, nothing is captured
+        const silent = Logger.layer([])
+        const without = yield* Stream.runCollect(TestExecutor.stream(logs, { services: silent }))
+        assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
+        const hooked = Test.suite("s")([
+          Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database"))),
+          Test.test("a")(Effect.void)
+        ])
+        // a hook logs to the logger of its suite, whatever the tests run with
+        const failed = yield* Stream.runCollect(TestExecutor.stream(hooked, { services: silent }))
+        assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
+        assert.deepStrictEqual(outputOf(endedOf(failed, "0")), ["Info connecting"])
+      }
+    )
 
     yield* Test.test("a test reads what it logged with TestLogger.entries")(function*() {
       const spec = Test.test("a")(function*() {

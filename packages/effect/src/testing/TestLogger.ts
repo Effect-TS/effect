@@ -1,7 +1,8 @@
 /**
  * A logger for tests, which keeps what a test logs instead of writing it out.
  * The logs are recorded on the test as its output (`TestAnnotation.output`),
- * and {@link entries} reads them.
+ * and {@link entries} reads them. A suite has one too, for what it runs
+ * itself: its `shared` layer, its hooks and its dynamic suites.
  *
  * **Example** (Checking what a test logged)
  *
@@ -52,16 +53,15 @@ const logEntry = ({ cause, fiber, logLevel, message }: Logger.Options<unknown>):
 const kept = new WeakMap<Logger.Logger<unknown, void>, Array<TestAnnotation.OutputEntry>>()
 
 /**
- * Replaces the loggers of what it is provided to with one that keeps every
- * log, recording each on the test or `beforeAll` hook that logs it as
- * `TestAnnotation.output` (its `TestAnnotation.CurrentRecorder`), also when
- * tests share the logger.
+ * Creates a logger that keeps every log, for {@link entries} to read, and
+ * records each as `TestAnnotation.output` on whatever logs it: a test, or a
+ * suite (its `TestAnnotation.CurrentRecorder`).
  *
  * @stability unstable
- * @category layers
+ * @category constructors
  * @since 4.1.8
  */
-export const layer: Layer.Layer<never> = Layer.effectContext(Effect.sync(() => {
+export const make: Effect.Effect<Logger.Logger<unknown, void>> = Effect.sync(() => {
   const entries: Array<TestAnnotation.OutputEntry> = []
   const logger = Logger.make<unknown, void>((options) => {
     const entry = logEntry(options)
@@ -69,12 +69,26 @@ export const layer: Layer.Layer<never> = Layer.effectContext(Effect.sync(() => {
     options.fiber.getRef(TestAnnotation.CurrentRecorder).record(TestAnnotation.output, [entry])
   })
   kept.set(logger, entries)
-  return Context.make(Logger.CurrentLoggers, new Set([logger]))
-}))
+  return logger
+})
+
+/**
+ * Replaces the loggers of what it is provided to with one that keeps every
+ * log ({@link make}), recording each on the test or the suite that logs it
+ * as `TestAnnotation.output`, also when tests share the logger.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layer: Layer.Layer<never> = Layer.effectContext(
+  Effect.map(make, (logger) => Context.make(Logger.CurrentLoggers, new Set([logger])))
+)
 
 /**
  * The logs the test logger among the current loggers has kept so far, oldest
- * first: those of the run of a test going on.
+ * first: in a test, those of its run going on; in a hook, those of what its
+ * suite ran itself.
  *
  * **Details**
  *

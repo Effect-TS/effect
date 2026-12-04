@@ -171,7 +171,8 @@ export const SuiteStarted = Schema.TaggedStruct("SuiteStarted", {
 export interface SuiteStarted extends Schema.Schema.Type<typeof SuiteStarted> {}
 
 /**
- * A group finished running, however it ended.
+ * A group finished running, however it ended, as it crosses a process
+ * boundary: with its annotations serialized ({@link PartialEvent}).
  *
  * @stability unstable
  * @category events
@@ -180,17 +181,28 @@ export interface SuiteStarted extends Schema.Schema.Type<typeof SuiteStarted> {}
 export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
+  annotations: TestAnnotation.Encoded,
   timestamp: Schema.Number
 })
 
 /**
- * A group finished running, however it ended.
+ * A group finished running, however it ended, with what was recorded on it:
+ * what the suite ran itself logged (`TestAnnotation.output`), its `shared`
+ * layer, its `beforeAll` and `afterAll` hooks and the dynamic suites in it.
+ *
+ * **Details**
+ *
+ * `A` is how its annotations are held, as for {@link TestStarted}.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export interface SuiteEnded extends Schema.Schema.Type<typeof SuiteEnded> {}
+export interface SuiteEnded<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof SuiteEnded>, "annotations">
+{
+  readonly annotations: A
+}
 
 /**
  * A suite failed as a whole, without running its tests: the specs of a run
@@ -276,8 +288,10 @@ export const TestEnded = Schema.TaggedStruct("TestEnded", {
  * **Details**
  *
  * - `A` is how its annotations are held, as for {@link TestStarted}.
- * - A test beneath a `beforeAll` hook that failed ends with that failure
- *   without running, so no {@link TestStarted} comes before it.
+ * - A test beneath a `beforeAll` hook or a `shared` layer that failed ends
+ *   with that failure without running, so no {@link TestStarted} comes
+ *   before it. What the hook or the layer logged is on its suite
+ *   ({@link SuiteEnded}).
  *
  * @stability unstable
  * @category events
@@ -299,7 +313,7 @@ export interface TestEnded<out A = TestAnnotation.AnnotationMap>
 export type Event<A = TestAnnotation.AnnotationMap> =
   | Discovered<A>
   | SuiteStarted
-  | SuiteEnded
+  | SuiteEnded<A>
   | SuiteFailed
   | TestStarted<A>
   | TestEnded<A>
@@ -345,6 +359,7 @@ export const serializeEvent = (
   switch (event._tag) {
     case "Discovered":
       return Effect.map(serializeNode(event.root, codecFor), (root) => ({ ...event, root }))
+    case "SuiteEnded":
     case "TestStarted":
     case "TestEnded":
       return Effect.map(

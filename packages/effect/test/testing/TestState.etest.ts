@@ -60,7 +60,7 @@ export default Test.root("TestState")(function*() {
         _tag: "FileEvent",
         job: 0,
         id: "a.ts",
-        event: { _tag: "SuiteEnded", id: "", labels: [], timestamp: 6 },
+        event: { _tag: "SuiteEnded", id: "", labels: [], annotations: { "effect/testing/Output": [] }, timestamp: 6 },
         codecFor
       },
       { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 7 }
@@ -68,6 +68,8 @@ export default Test.root("TestState")(function*() {
     assert.strictEqual(done.status, "passed")
     assert.strictEqual(done.endedAt, 7)
     assert.strictEqual(done.suites.get("")!.status, "ended")
+    assert.deepStrictEqual(done.suites.get("")!.annotations, { "effect/testing/Output": [] })
+    assert.strictEqual(done.suites.get("")!.codecFor, codecFor)
     assert.strictEqual(done.tests.get("1")!.status, "ignored")
   })
 

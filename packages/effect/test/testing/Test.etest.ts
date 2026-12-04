@@ -19,9 +19,9 @@ import {
   Test,
   TestAnnotation,
   TestClock,
-  TestConsole,
   type TestEvent,
   TestExecutor,
+  TestLogger,
   type TestResult,
   TestServices
 } from "effect/testing"
@@ -224,7 +224,7 @@ export default Test.root("Test")(function*() {
         Test.test("t")(Counter)
       ])
       assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
-      const hooked = Test.suite({ label: "s", layer: Layer.succeed(Counter, { id: 1 }) })([
+      const hooked = Test.suite({ label: "s", shared: Layer.succeed(Counter, { id: 1 }) })([
         Test.beforeEach(Counter),
         Test.test("t")(Effect.void)
       ])
@@ -464,20 +464,20 @@ export default Test.root("Test")(function*() {
   })
 
   yield* Test.suite("afterEach")(function*() {
-    yield* Test.test("checks what each test left behind, with its services, and fails it")(function*() {
-      const wrote = Effect.flatMap(
-        TestConsole.logLines,
-        (lines) => lines.length === 1 ? Effect.void : Effect.fail(`wrote ${lines.length} lines`)
+    yield* Test.test("checks what each test left behind in what the suite shares, and fails it")(function*() {
+      class Open extends Context.Service<Open, { count: number }>()("Open") {}
+      const balanced = Effect.flatMap(
+        Effect.service(Open),
+        (open) => open.count === 0 ? Effect.void : Effect.fail(`left ${open.count} open`)
       )
-      const results = yield* Effect.forEach(
-        [Effect.asVoid(Console.log("one")), Effect.void],
-        (body) =>
-          Effect.map(
-            endedOf(Test.suite([Test.afterEach(wrote), Test.test("t")(body)])),
-            (ended) => ended.result._tag
-          )
+      const { ended } = yield* runOf(
+        Test.suite({ label: "s", shared: Layer.sync(Open, () => ({ count: 0 })) })([
+          Test.afterEach(balanced),
+          Test.test("closes")(Effect.void),
+          Test.test("leaks")(Effect.map(Effect.service(Open), (open) => void open.count++))
+        ])
       )
-      assert.deepStrictEqual(results, ["Succeeded", "Failed"])
+      assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Failed"])
     })
 
     yield* Test.test("fails a test that failed with both failures")(function*() {
@@ -558,8 +558,8 @@ export default Test.root("Test")(function*() {
       assert.deepStrictEqual(log, ["before", "after", "before", "after"])
     })
 
-    yield* Test.test("see the layer of their suite")(function*() {
-      const spec = Test.suite({ label: "s", layer: Layer.succeed(Counter, { id: 3 }) })(function*() {
+    yield* Test.test("see the shared layer of their suite")(function*() {
+      const spec = Test.suite({ label: "s", shared: Layer.succeed(Counter, { id: 3 }) })(function*() {
         yield* Test.beforeEach(
           Effect.flatMap(Effect.service(Counter), ({ id }) => id === 3 ? Effect.void : Effect.fail(id))
         )
@@ -569,35 +569,110 @@ export default Test.root("Test")(function*() {
       assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
     })
 
-    yield* Test.test("see what the layer of their suite built for that run, and no other")(function*() {
-      let built = 0
-      const seen: Array<string> = []
-      const see = (what: string) => Effect.map(Effect.service(Counter), ({ id }) => seen.push(`${what} ${id}`))
-      const spec = Test.suite({ label: "s", layer: Layer.sync(Counter, () => ({ id: ++built })) })([
-        Test.beforeEach(see("before")),
-        Test.afterEach(see("after")),
-        Test.test("a")(see("a")),
-        Test.test("b")(see("b"))
-      ])
-      assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
-      assert.deepStrictEqual(seen, ["before 1", "a 1", "after 1", "before 2", "b 2", "after 2"])
-    })
-
-    yield* Test.test("beforeAll and afterAll see the shared layers only, never a layer")(function*() {
+    yield* Test.test("see the shared layers only, never a layer, which is the tests' alone")(function*() {
       const seen: Array<string> = []
       const see = (what: string) =>
         Effect.map(Effect.serviceOption(Counter), (counter) => seen.push(`${what} ${counter._tag}`))
       const counter = Layer.succeed(Counter, { id: 1 })
-      yield* TestExecutor.run(
-        Test.suite({ label: "layer", layer: counter })([Test.beforeAll(see("layer")), Test.test("t")(Effect.void)])
-      )
-      yield* TestExecutor.run(
-        Test.suite({ label: "shared", shared: counter })([
-          Test.aroundAll(see("shared before"), see("shared after")),
-          Test.test("t")(Effect.void)
+      const hooks = (label: string) => [
+        Test.aroundAll(see(`${label} beforeAll`), see(`${label} afterAll`)),
+        Test.aroundEach(see(`${label} beforeEach`), see(`${label} afterEach`)),
+        Test.test("t")(see(`${label} test`))
+      ]
+      yield* TestExecutor.run(Test.suite({ label: "layer", layer: counter })(hooks("layer")))
+      yield* TestExecutor.run(Test.suite({ label: "shared", shared: counter })(hooks("shared")))
+      assert.deepStrictEqual(seen, [
+        "layer beforeAll None",
+        "layer beforeEach None",
+        "layer test Some",
+        "layer afterEach None",
+        "layer afterAll None",
+        "shared beforeAll Some",
+        "shared beforeEach Some",
+        "shared test Some",
+        "shared afterEach Some",
+        "shared afterAll Some"
+      ])
+    })
+
+    yield* Test.test("run with what their suite runs with, not the test services of the run")(function*() {
+      const seen: Array<string> = []
+      const see = Effect.fnUntraced(function*(what: string) {
+        seen.push(`${what}: live clock ${(yield* Clock.currentTimeMillis) > 0}`)
+        return yield* Console.Console
+      })
+      let hookConsole: unknown
+      let testConsole: unknown
+      const spec = Test.suite("s")([
+        Test.beforeEach(Effect.map(see("beforeEach"), (console) => void (hookConsole = console))),
+        Test.afterEach(Effect.flatMap(see("afterEach"), () => TestClock.adjust("1 second"))),
+        Test.test("t")(Effect.map(see("test"), (console) => void (testConsole = console)))
+      ])
+      const failure = failureOf(yield* resultOf(spec))
+      assert.include(Cause.pretty(failure.cause), "TestClock")
+      assert.deepStrictEqual(seen, [
+        "beforeEach: live clock true",
+        "test: live clock false",
+        "afterEach: live clock true"
+      ])
+      assert.notStrictEqual(hookConsole, testConsole)
+    })
+
+    yield* Test.test("what an each-hook logs is recorded on the test, and what the suite runs itself on the suite")(
+      function*() {
+        const hookSaw: Array<ReadonlyArray<string>> = []
+        const spec = Test.suite({ label: "s", shared: Layer.effectDiscard(Effect.logInfo("shared built")) })([
+          Test.beforeAll(Effect.logInfo("beforeAll")),
+          Test.beforeEach(Effect.logInfo("beforeEach")),
+          Test.afterEach(function*() {
+            yield* Effect.logInfo("afterEach")
+            // the logs of the suite, not those of the test
+            hookSaw.push((yield* TestLogger.entries).map((entry) => entry.message))
+          }),
+          Test.afterAll(Effect.logInfo("afterAll")),
+          Test.test("t")(function*() {
+            yield* Effect.logInfo("test")
+            assert.deepStrictEqual((yield* TestLogger.entries).map((entry) => entry.message), ["test"])
+          })
         ])
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        const outputOf = (event: TestEvent.Event | undefined) =>
+          event !== undefined && (event._tag === "TestEnded" || event._tag === "SuiteEnded")
+            ? TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => entry.message)
+            : undefined
+        const test = events.find((event) => event._tag === "TestEnded")
+        assert.strictEqual((test as TestEvent.TestEnded).result._tag, "Succeeded")
+        assert.deepStrictEqual(outputOf(test), ["beforeEach", "test", "afterEach"])
+        assert.deepStrictEqual(outputOf(events.find((event) => event._tag === "SuiteEnded")), [
+          "shared built",
+          "beforeAll",
+          "afterAll"
+        ])
+        assert.deepStrictEqual(hookSaw, [["shared built", "beforeAll", "beforeEach", "afterEach"]])
+      }
+    )
+
+    yield* Test.test("what a failing setup logged is on its suite, and its cause on every test beneath")(function*() {
+      const spec = Test.suite("s")([
+        Test.beforeAll(Effect.andThen(Effect.logInfo("connecting"), Effect.fail("no database"))),
+        Test.test("a")(Effect.void),
+        Test.test("b")(Effect.void)
+      ])
+      const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+      const tests = events.flatMap((event) => event._tag === "TestEnded" ? [event] : [])
+      assert.deepStrictEqual(tests.map((event) => Cause.squash(failureOf(event.result).cause)), [
+        "no database",
+        "no database"
+      ])
+      assert.deepStrictEqual(tests.map((event) => TestAnnotation.get(event.annotations, TestAnnotation.output)), [
+        [],
+        []
+      ])
+      const suite = events.find((event) => event._tag === "SuiteEnded") as TestEvent.SuiteEnded
+      assert.deepStrictEqual(
+        TestAnnotation.get(suite.annotations, TestAnnotation.output).map((entry) => entry.message),
+        ["connecting"]
       )
-      assert.deepStrictEqual(seen, ["layer None", "shared before Some", "shared after Some"])
     })
 
     yield* Test.test("do not see the layer of a test, which only the test sees")(function*() {
@@ -673,7 +748,7 @@ export default Test.root("Test")(function*() {
       assert.strictEqual(summary.failed, 2)
     })
 
-    yield* Test.test("a suite's layer that fails to build fails that run, before its hooks")(function*() {
+    yield* Test.test("a suite's layer that fails to build fails that run, after its beforeEach hooks")(function*() {
       let built = 0
       let hooked = 0
       const flaky = Layer.effect(
@@ -687,10 +762,12 @@ export default Test.root("Test")(function*() {
       const ended = yield* endedOf(spec)
       assert.strictEqual(ended.result._tag, "Succeeded")
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.retried), 1)
-      assert.strictEqual(hooked, 1)
+      assert.strictEqual(hooked, 2)
     })
 
-    yield* Test.test("a suite's layer is released after its afterEach hooks, before those of the suite above")(
+    yield* Test.test(
+      "the layers of a run are built after its beforeEach hooks, and released before its afterEach hooks"
+    )(
       function*() {
         const log: Array<string> = []
         const note = (entry: string) => Effect.sync(() => void log.push(entry))
@@ -706,17 +783,17 @@ export default Test.root("Test")(function*() {
         assert.strictEqual((yield* TestExecutor.run(spec)).passed, 1)
         assert.deepStrictEqual(log, [
           "shared built",
-          "outer built",
           "outer before",
-          "inner built",
           "inner before",
+          "outer built",
+          "inner built",
           "own built",
           "body",
           "own released",
-          "inner after",
           "inner released",
-          "outer after",
           "outer released",
+          "inner after",
+          "outer after",
           "shared released"
         ])
       }
@@ -773,7 +850,6 @@ export default Test.root("Test")(function*() {
       const spec = Test.suite({ label: "outer", layer: counter(1) })([
         Test.test("the outer suite's")(expect(1)),
         Test.suite({ label: "inner", layer: counter(2) })([
-          Test.beforeEach(expect(2)),
           Test.test("the inner suite's")(expect(2)),
           Test.test({ label: "the test's", layer: counter(3) })(expect(3))
         ])

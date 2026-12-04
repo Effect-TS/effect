@@ -47,7 +47,7 @@ export default Test.root("TestEnvironment")(function*() {
     assert.deepStrictEqual(results, [TestResult.succeeded])
   })
 
-  yield* Test.test("what a suite runs once reads the env of its suite and above, not that of a test beneath")(
+  yield* Test.test("what a suite runs itself reads the env of its suite and above, not that of a test beneath")(
     function*() {
       const seen: Array<string> = []
       // the variable, as whatever runs this reads it
@@ -64,6 +64,7 @@ export default Test.root("TestEnvironment")(function*() {
         Test.suite({ label: "outer", env: { REGION: "eu" } })([
           Test.suite({ label: "s", env: { REGION: "us" }, shared: region })([
             Test.aroundAll(see("beforeAll"), see("afterAll")),
+            Test.aroundEach(see("beforeEach"), see("afterEach")),
             Test.test({ label: "t", env: { REGION: "test" } })(function*() {
               const { built, read } = yield* Region
               seen.push(`built: ${built}`, `called: ${yield* read}`)
@@ -80,9 +81,13 @@ export default Test.root("TestEnvironment")(function*() {
       assert.deepStrictEqual(results.map((result) => result._tag), ["Succeeded", "Succeeded", "Ignored"])
       assert.deepStrictEqual(seen, [
         "beforeAll: us",
+        "beforeEach: us",
         "built: us",
         "called: test",
+        "afterEach: us",
         "dynamic: dynamic",
+        "beforeEach: us",
+        "afterEach: us",
         "afterAll: us"
       ])
     }

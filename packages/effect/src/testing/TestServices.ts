@@ -2,8 +2,12 @@
  * The services tests run with. The runner builds them for every run of every
  * test, so tests that run at once never share a clock, a console or a random
  * generator; specs do not provide them. A layer of a spec that provides the
- * {@link live} ones runs what sees it on them instead: on a test, the test;
- * on a suite, its tests and their `beforeEach` and `afterEach` hooks.
+ * {@link live} ones runs the tests that see it on them instead.
+ *
+ * They are the tests' alone. What a suite runs itself, its `shared` layer,
+ * its hooks and its dynamic suites, runs with the live clock and random
+ * generator, the environment variables of the suite's settings, and a
+ * logger and a `TestConsole` of the suite.
  *
  * **Example** (A suite on the live clock)
  *

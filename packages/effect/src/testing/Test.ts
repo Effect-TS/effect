@@ -4,8 +4,9 @@
  * options (its settings, tags and layers) and as hooks, and `TestExecutor`
  * resolves what applies to each test, the nearest winning, and runs it.
  *
- * A `layer` is built for every run of every test beneath it, and a suite's
- * `shared` layer once, for everything beneath it ({@link Options}).
+ * A `layer` is built for every run of every test beneath it, for the tests
+ * alone, and a suite's `shared` layer once, for everything beneath it and
+ * for its hooks ({@link Options}).
  *
  * A test file's specs are its default export, its root suite ({@link root}),
  * which must provide every service they need.
@@ -74,7 +75,7 @@ export interface Config {
   readonly tags: ReadonlyArray<string>
   readonly layer: Layer.Layer<any, any, any> | undefined
   readonly shared: Layer.Layer<any, any, any> | undefined
-  readonly hooks: ReadonlyArray<Hook<any, any>>
+  readonly hooks: ReadonlyArray<Hook<any>>
 }
 
 /**
@@ -89,23 +90,25 @@ export interface Config {
  *   they have all run ({@link aroundAll}).
  *
  * A hook applies to every test of the suite whose list or block it is in,
- * wherever it is in it. An `Each` hook runs in every run of a test, so it sees
- * the layers of its suite and of those above it, never the layer of a test.
- * An `All` hook runs once, outside every run, so it sees their `shared`
- * layers only. `R` is what an `Each` hook needs and `S` what an `All` hook
- * needs. When `before` fails, the tests it is before fail without running;
- * when `after` fails, the test fails, or for `All` the suite.
+ * wherever it is in it. It is the suite's, not a test's: it runs with what
+ * the suite runs with, the live clock and random generator, the environment
+ * variables of the suite's settings and the `shared` layers of the suite and
+ * of those above it. It sees no `layer` and none of the test services of a
+ * run, which are the tests'. `S` is the services it needs, which only a
+ * `shared` layer provides. When `before` fails, the tests it is before fail
+ * without running; when `after` fails, the test fails, or for `All` the
+ * suite.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Hook<out R = never, out S = never> {
-  readonly [HookTypeId]: { readonly _R: Types.Covariant<R>; readonly _S: Types.Covariant<S> }
+export interface Hook<out S = never> {
+  readonly [HookTypeId]: { readonly _S: Types.Covariant<S> }
   readonly _tag: "Each" | "All"
   readonly before: Effect.Effect<unknown, unknown, any>
   readonly after: Effect.Effect<unknown, unknown, any>
-  [Symbol.iterator](): Iterator<Hook<R, S>, void>
+  [Symbol.iterator](): Iterator<Hook<S>, void>
 }
 
 /**
@@ -116,22 +119,13 @@ export interface Hook<out R = never, out S = never> {
  */
 export declare namespace Hook {
   /**
-   * The services a hook needs in every run of a test.
+   * The services a hook needs, which `shared` layers provide.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<H> = H extends Hook<infer R, infer _S> ? R : never
-
-  /**
-   * The services a hook needs once, outside every run.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type SharedServices<H> = H extends Hook<infer _R, infer S> ? S : never
+  export type Services<H> = H extends Hook<infer S> ? S : never
 }
 
 /**
@@ -141,7 +135,7 @@ export declare namespace Hook {
  * @category guards
  * @since 4.1.8
  */
-export const isHook = (u: unknown): u is Hook<unknown, unknown> => Predicate.hasProperty(u, HookTypeId)
+export const isHook = (u: unknown): u is Hook<unknown> => Predicate.hasProperty(u, HookTypeId)
 
 const emptyConfig: Config = {
   settings: {},
@@ -168,10 +162,10 @@ const emptyConfig: Config = {
  *   when it fails, the test fails.
  * - `concurrency`: how many children of a suite run at once.
  * - `tags`: tags of each test.
- * - `layer`: a layer that provides services to every test beneath. It is
- *   built for every run of every one of them, with the run's test services,
- *   and released when the run ends, so no two tests, and no two runs of a
- *   test, share what it builds.
+ * - `layer`: a layer that provides services to every test beneath, and to
+ *   the tests alone. It is built for every run of every one of them, with
+ *   the run's test services, and released when the test ends, so no two
+ *   tests, and no two runs of a test, share what it builds.
  *
  * A layer removes what it provides from the services the spec needs, and it
  * is built with the layers above it, so it can need what they provide. A
@@ -181,17 +175,16 @@ const emptyConfig: Config = {
  * holds another builds an instance of it, and one that needs a service uses
  * the one above.
  *
- * A suite's layer is built before the suite's `beforeEach` hooks run and
- * released after its `afterEach` hooks, so they see what it built for that
- * run. A test's own layer is built last, for the test alone: no hook sees it.
+ * The layers of a run are built once its `beforeEach` hooks have run, the
+ * outermost suite's first, and released before its `afterEach` hooks run: no
+ * hook sees a layer, and a layer sees what the hooks prepared in a `shared`
+ * one.
  *
  * Tests run with their test services unless a layer provides others: a layer
- * of `TestServices.live` runs what sees it on the live clock, console and
- * random generator.
+ * of `TestServices.live` runs the tests that see it on the live clock,
+ * console and random generator.
  *
- * - On a suite, `layer: TestServices.live`: the tests beneath and their
- *   `beforeEach` and `afterEach` hooks run live.
- * - On a test, `layer: TestServices.live`: the test runs live, its hooks not.
+ * - `layer: TestServices.live`, on a suite or a test: the tests run live.
  * - `Layer.provide(Db.layer, TestServices.live)`: only `Db` is built on the
  *   live clock.
  *
@@ -244,10 +237,18 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
  *   beneath all see the one instance.
  *
  * It is built outside every run of a test, so it is built with the live
- * clock, console and random generator and the `shared` layers above it,
- * never with a `layer`, which exists only in a run. On one suite, `layer` is
- * built with what `shared` provides. `beforeAll` and `afterAll` hooks and
- * dynamic suites run once too, and see `shared` layers only.
+ * clock and random generator, the environment variables of the suite's
+ * settings (`env`) and the `shared` layers above it, never with a `layer`,
+ * which exists only in a run. On one suite, `layer` is built with what
+ * `shared` provides. Hooks and dynamic suites are the suite's too, and see
+ * `shared` layers only.
+ *
+ * What a suite runs itself, its `shared` layer, its hooks and its dynamic
+ * suites, logs to a logger of the suite and writes to a `TestConsole` of the
+ * suite, which its hooks can read (`TestLogger.entries`,
+ * `TestConsole.logLines`). The logs are recorded on the suite
+ * (`TestEvent.SuiteEnded`), and those of a `beforeEach` or `afterEach` hook
+ * on the test it ran for.
  *
  * A service of a `shared` layer that reads the clock when it is called uses
  * the clock of the test calling it; what it does while it is built, such as
@@ -327,12 +328,11 @@ const optionsOf = (labelOrOptions: string | SuiteOptions<any, any> | undefined):
  *
  * **Details**
  *
- * `R` is the services needed in every run of its tests: by the tests, their
- * `beforeEach` and `afterEach` hooks and its layers, which a `layer` or a
- * `shared` layer above provides. `S` is the services needed once, outside
- * every run: by its `beforeAll` and `afterAll` hooks, dynamic suites and
- * `shared` layers, which only a `shared` layer above provides. Neither has a
- * `Scope`, which whoever runs a test provides to it.
+ * `R` is the services its tests need, they and its layers, which a `layer`
+ * or a `shared` layer above provides. `S` is the services its suites need
+ * themselves, for their hooks, dynamic suites and `shared` layers, which
+ * only a `shared` layer above provides. Neither has a `Scope`, which whoever
+ * runs a test provides to it.
  *
  * @stability unstable
  * @category models
@@ -489,7 +489,7 @@ const make = <T extends Spec.Any>(fields: Omit<T, keyof Spec.Proto<any, any>> & 
  * @category models
  * @since 4.1.8
  */
-export type Child<R = never, S = never> = Spec<R, S> | Hook<R, S>
+export type Child<R = never, S = never> = Spec<R, S> | Hook<S>
 
 /**
  * Companion namespace for {@link Child}.
@@ -508,22 +508,22 @@ export declare namespace Child {
   export type Any = Child<any, any>
 
   /**
-   * The services children need in every run of a test.
+   * The services the tests among children need.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<C> = Spec.Services<C> | Hook.Services<C>
+  export type Services<C> = Spec.Services<C>
 
   /**
-   * The services children need once, outside every run of a test.
+   * The services the suites and hooks among children need themselves.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type SharedServices<C> = Spec.SharedServices<C> | Hook.SharedServices<C>
+  export type SharedServices<C> = Spec.SharedServices<C> | Hook.Services<C>
 }
 
 type Children = ReadonlyArray<Child.Any> | (() => Generator<Child.Any, void, never>)
@@ -532,9 +532,9 @@ type Children = ReadonlyArray<Child.Any> | (() => Generator<Child.Any, void, nev
 const childrenOf = (
   caller: string,
   children: Children
-): { readonly specs: ReadonlyArray<Spec.Any>; readonly hooks: ReadonlyArray<Hook<any, any>> } => {
+): { readonly specs: ReadonlyArray<Spec.Any>; readonly hooks: ReadonlyArray<Hook<any>> } => {
   const specs: Array<Spec.Any> = []
-  const hooks: Array<Hook<any, any>> = []
+  const hooks: Array<Hook<any>> = []
   const add = (value: unknown) => {
     if (isSpec(value)) specs.push(value)
     else if (isHook(value)) hooks.push(value)
@@ -753,7 +753,7 @@ export interface Root extends Suite<never, never> {
 /**
  * What {@link root} takes after its options: a list or a block whose specs
  * and hooks need no services but those the layers of the options provide:
- * in every run of a test, those of `S` and `L`; once, those of `S` only.
+ * its tests, those of `S` and `L`; its suites and hooks, those of `S` only.
  *
  * @stability unstable
  * @category models
@@ -776,10 +776,10 @@ export interface RootBody<S extends Layer.Any = never, L extends Layer.Any = nev
  * A block runs once, when the file is loaded. Every spec and hook of the root
  * must have every service it needs provided, by its own layers or by the
  * layers of the root's options: one that still needs a service is a type
- * error. So is a `beforeAll` hook or a dynamic suite that needs a service
- * only a `layer` provides, as it runs once, outside every run of a test; a
- * `shared` layer of the root that needs any service; and a `layer` of the
- * root that needs one its `shared` layer does not provide. The runner reads
+ * error. So is a hook or a dynamic suite that needs a service only a
+ * `layer` provides, as a `layer` is the tests' alone; a `shared` layer of
+ * the root that needs any service; and a `layer` of the root that needs one
+ * its `shared` layer does not provide. The runner reads
  * a file's default export only (`TestLoader.fromModule`), so a file can
  * export anything else.
  *
@@ -1003,13 +1003,13 @@ const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
   Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<Effect.Effect<any, any, any>, unknown, never>)
 
 const HookProto = {
-  [HookTypeId]: { _R: identity, _S: identity },
-  [Symbol.iterator](this: Hook<unknown, unknown>) {
+  [HookTypeId]: { _S: identity },
+  [Symbol.iterator](this: Hook<unknown>) {
     return new SingleShotGen(this)
   }
 }
 
-const makeHook = <R, S>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hook<R, S> =>
+const makeHook = <S>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hook<S> =>
   Object.assign(Object.create(HookProto), { _tag, before: hookEffect(before), after: hookEffect(after) })
 
 /**
@@ -1019,15 +1019,17 @@ const makeHook = <R, S>(_tag: Hook["_tag"], before: HookBody, after: HookBody): 
  *
  * **Details**
  *
- * They run in every run of a test, with its test services and the layers of
- * the suite and those above it, as that run built them, never the test's own
- * layer, which only the test sees. When `before` fails, the test fails
+ * They run around every run of a test, outside it: with the live clock and
+ * random generator, the environment variables of the suite's settings and
+ * the `shared` layers of the suite and those above it, never a `layer` or
+ * the test services of the run, which are the test's. So they prepare and
+ * check what tests share: what `before` puts in a `shared` service, the
+ * layers of the run and the test see. When `before` fails, the test fails
  * without running; when `after` fails, the test fails, with the failure of
  * its body too when it failed. The hooks of the outermost suite run first,
- * after its layer is built, each suite's in the order they were given, and
- * the test's layer is built after them; `after` runs in the reverse order,
- * once the test's layer is released, and each suite's layer is released
- * after its hooks.
+ * each suite's in the order they were given, before the layers of the run
+ * are built; `after` runs in the reverse order, once they are released.
+ * What they log is recorded on the test.
  *
  * @stability unstable
  * @category hooks
@@ -1051,21 +1053,25 @@ export const beforeEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =
 /**
  * Runs `effect` after every run of each test of the suite it is in, however it ends
  * ({@link aroundEach}). When it fails, the test fails: it can check what the
- * test left behind.
+ * test left behind in what the suite shares.
  *
- * **Example** (Checking that no test logged a warning)
+ * **Example** (Checking that no test leaves a connection open)
  *
  * ```ts
- * import { Effect } from "effect"
- * import { Test, TestLogger } from "effect/testing"
+ * import { Context, Effect, Layer } from "effect"
+ * import { Test } from "effect/testing"
  *
- * Test.suite("quiet")(function*() {
+ * class Pool extends Context.Service<Pool, { readonly open: Effect.Effect<number> }>()("Pool") {
+ *   static readonly layer = Layer.succeed(Pool, { open: Effect.succeed(0) })
+ * }
+ *
+ * Test.suite({ label: "queries", shared: Pool.layer })(function*() {
  *   yield* Test.afterEach(function*() {
- *     const entries = yield* TestLogger.entries
- *     if (entries.some((entry) => entry.level === "Warn")) throw new Error("logged a warning")
+ *     const open = yield* Pool.use((pool) => pool.open)
+ *     if (open > 0) throw new Error(`left ${open} connections open`)
  *   })
  *
- *   yield* Test.test("adds")(Effect.void)
+ *   yield* Test.test("selects")(Effect.void)
  * })
  * ```
  *
@@ -1083,13 +1089,14 @@ export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * **Details**
  *
  * They run when the run reaches the suite and something beneath it is
- * selected, outside every run of a test, with the live clock, console and
- * random generator and the `shared` layers of the suite and those above it,
- * the same instances the tests get, so what `before` puts in one of their
- * services, the tests see. They see no `layer`, which is built in a run of a
- * test. When `before` fails, every test beneath fails without running; when
- * `after` fails, the suite fails. An outer suite's run first, and its
- * `after` last.
+ * selected, with the live clock and random generator, the environment
+ * variables of the suite's settings and the `shared` layers of the suite
+ * and those above it, the same instances the tests get, so what `before`
+ * puts in one of their services, the tests see. They see no `layer`, which
+ * is built in a run of a test. When `before` fails, every test beneath
+ * fails without running; when `after` fails, the suite fails. An outer
+ * suite's run first, and its `after` last. What they log is recorded on the
+ * suite.
  *
  * @stability unstable
  * @category hooks
@@ -1098,7 +1105,7 @@ export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
 export const aroundAll = <Before extends HookBody, After extends HookBody>(
   before: Before,
   after: After
-): Hook<never, HookServices<Before> | HookServices<After>> => makeHook("All", before, after)
+): Hook<HookServices<Before> | HookServices<After>> => makeHook("All", before, after)
 
 /**
  * Runs `effect` once before the tests of the suite it is in
@@ -1108,7 +1115,7 @@ export const aroundAll = <Before extends HookBody, After extends HookBody>(
  * @category hooks
  * @since 4.1.8
  */
-export const beforeAll = <H extends HookBody>(body: H): Hook<never, HookServices<H>> => aroundAll(body, Effect.void)
+export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(body, Effect.void)
 
 /**
  * Runs `effect` once after the tests of the suite it is in have all run
@@ -1118,4 +1125,4 @@ export const beforeAll = <H extends HookBody>(body: H): Hook<never, HookServices
  * @category hooks
  * @since 4.1.8
  */
-export const afterAll = <H extends HookBody>(body: H): Hook<never, HookServices<H>> => aroundAll(Effect.void, body)
+export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(Effect.void, body)

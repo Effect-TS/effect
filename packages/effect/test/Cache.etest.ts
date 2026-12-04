@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Cache, Config, Context, Data, Duration, Effect, Exit, Fiber, Layer, LogLevel, Option, Schema } from "effect"
+import { Cache, Config, Context, Data, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 
-import { Test, TestClock, TestLogger, TestServices } from "effect/testing"
+import { Test, TestClock, TestServices } from "effect/testing"
 
 class UserNotFound extends Data.TaggedError("UserNotFound")<{
   readonly id: number
@@ -66,13 +66,6 @@ export default Test.root({
   concurrency: "unbounded",
   timeout: "5 seconds"
 })(function*() {
-  // no test may log a warning or worse
-  yield* Test.afterEach(function*() {
-    const entries = yield* TestLogger.entries
-    const warning = entries.find((entry) => LogLevel.isGreaterThanOrEqualTo(entry.level as LogLevel.LogLevel, "Warn"))
-    if (warning !== undefined) return yield* Effect.fail(`logged: ${warning.message}`)
-  })
-
   yield* Test.suite("get")(function*() {
     yield* Test.test("looks a key up once, then answers from the cache")(function*() {
       const cache = yield* makeCache()

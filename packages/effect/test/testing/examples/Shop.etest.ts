@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Clock, Config, Context, Data, Effect, Exit, Layer, LogLevel, Option, Schema } from "effect"
+import { Clock, Config, Context, Data, Effect, Exit, Layer, Option, Schema } from "effect"
 
-import { Test, TestClock, TestLogger } from "effect/testing"
+import { Test, TestClock } from "effect/testing"
 
 // -----------------------------------------------------------------------------
 // The app: a shop whose `Orders` service checks carts out against a database,
@@ -248,26 +248,17 @@ export default Test.root({
   tags: ["shop"],
   timeout: "5 seconds"
 })(function*() {
-  // the catalog, once: it sees the database
+  // the catalog, once: hooks see what the suite shares, the database
   yield* Test.beforeAll(Database.use((db) => db.seed(catalog)))
 
   // the tests share the database, so each starts from the catalog's stock
   yield* Test.beforeEach(Database.use((db) => db.restock(catalog)))
 
-  // no test may log a warning or worse
+  // no test may oversell: hooks are the suite's, so it checks the database
+  // the tests share, not what a test's own app or fakes hold
   yield* Test.afterEach(function*() {
-    const entries = yield* TestLogger.entries
-    const warning = entries.find((entry) => LogLevel.isGreaterThanOrEqualTo(entry.level as LogLevel.LogLevel, "Warn"))
-    if (warning !== undefined) return yield* Effect.fail(`logged: ${warning.message}`)
-  })
-
-  // nor charge a customer without telling them: it sees the fakes of the run
-  yield* Test.afterEach(function*() {
-    const charges = yield* Ledger.use((ledger) => ledger.charges)
-    const confirmed = (yield* sentSubjects).filter((subject) => subject.includes("confirmed"))
-    if (charges.length !== confirmed.length) {
-      return yield* Effect.fail(`${charges.length} charges, ${confirmed.length} confirmations`)
-    }
+    const oversold = (yield* Database.use((db) => db.products)).find((product) => product.stock < 0)
+    if (oversold !== undefined) return yield* Effect.fail(`oversold ${oversold.sku}`)
   })
 
   yield* Test.suite("checkout")(function*() {

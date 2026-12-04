@@ -270,7 +270,8 @@ export const render = (
   )
 
 /**
- * Records the annotations of one test, or of a `beforeAll` hook, while it runs: the runner
+ * Records the annotations of one run of a test, or of what a suite runs
+ * itself, such as its `shared` layer and its `beforeAll` hooks: the runner
  * makes one for each ({@link makeRecorder}) and gives it to them as the
  * {@link CurrentRecorder}.
  *
@@ -309,8 +310,8 @@ export const makeRecorder = (): Recorder => {
 const discarding: Recorder = { record: () => {}, annotations: () => empty }
 
 /**
- * The {@link Recorder} of the test or `beforeAll` hook running. Outside the runner it
- * keeps nothing.
+ * The {@link Recorder} of the test running, or of the suite when it is the
+ * suite that runs something itself. Outside the runner it keeps nothing.
  *
  * @stability unstable
  * @category recording
@@ -434,14 +435,18 @@ export const OutputEntry = Schema.Struct({
 export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
 
 /**
- * The output captured while a test ran: every log, in order.
+ * The output captured while a test ran: every log, in order, those of its
+ * `beforeEach` and `afterEach` hooks included. A suite has one too: the logs
+ * of what it ran itself, its `shared` layer, its `beforeAll` and `afterAll`
+ * hooks and the dynamic suites in it (`TestEvent.SuiteEnded`).
  *
  * **Details**
  *
- * The `TestLogger` of the test services records it
- * (`TestServices.layer`). Logs are captured even when it runs on the live
- * clock (`TestServices.live`), unless the test replaces the loggers itself. What a test writes to the
- * `Console` is not output: its `TestConsole` keeps it, for the test to check.
+ * The `TestLogger` of the test services records it (`TestServices.layer`),
+ * and for a suite, a logger of the suite. Logs are captured even when a test
+ * runs on the live clock (`TestServices.live`), unless it replaces the
+ * loggers itself. What is written to the `Console` is not output: a
+ * `TestConsole` keeps it, for the test, or the hooks of the suite, to check.
  *
  * @stability unstable
  * @category built-ins
