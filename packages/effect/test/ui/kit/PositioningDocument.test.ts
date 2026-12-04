@@ -14,6 +14,8 @@ type Rect = {
 const rects = new Map<string, Rect>()
 const lines = new Map<string, ReadonlyArray<Rect>>()
 const resized = new Map<Element, () => void>()
+const observed = new Set<Element>()
+let delivering = false
 
 const edgesOf = ({ height, width, x, y }: Rect) => ({
   x,
@@ -38,13 +40,23 @@ const geometry = Effect.acquireRelease(
     ;(window as any).ResizeObserver = class {
       constructor(readonly callback: ResizeObserverCallback) {}
       observe(target: Element) {
-        resized.set(
-          target,
-          () => this.callback([{ target } as any], this as any)
-        )
+        observed.add(target)
+        resized.set(target, () => {
+          const previous = delivering
+          delivering = true
+          try {
+            this.callback([{ target } as any], this as any)
+          } finally {
+            delivering = previous
+          }
+        })
       }
-      unobserve() {}
-      disconnect() {}
+      unobserve(target: Element) {
+        observed.delete(target)
+      }
+      disconnect() {
+        observed.clear()
+      }
     }
     element.getBoundingClientRect = function(this: Element) {
       return edgesOf(rects.get(this.id) ?? { x: 0, y: 0, width: 0, height: 0 })
@@ -72,6 +84,7 @@ const geometry = Effect.acquireRelease(
       rects.clear()
       lines.clear()
       resized.clear()
+      observed.clear()
     }
   }),
   (restore) => Effect.sync(restore)
@@ -176,22 +189,86 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
 
-  it.effect("repositions after a popup resize on the next animation frame", () =>
+  it.effect("flips a height-capped popup on its own resize without a ResizeObserver loop", () =>
     Effect.gen(function*() {
-      const { node } = yield* track(false)
-      const original = window.requestAnimationFrame
-      const frames: Array<FrameRequestCallback> = []
-      window.requestAnimationFrame = (callback) => frames.push(callback)
-      yield* Effect.addFinalizer(() => Effect.sync(() => {
-        window.requestAnimationFrame = original
-      }))
+      const { node, placements } = yield* track(false)
+      const anchor = document.getElementById("anchor")!
+      Object.defineProperty(document.documentElement, "clientHeight", {
+        configurable: true,
+        value: 370
+      })
+      rects.set("anchor", { x: 100, y: 200, width: 80, height: 20 })
+      sized(node, 120, 40)
+      resized.get(anchor)!()
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+      assert.strictEqual(node.style.top, "220px")
 
-      sized(node, 100, 60)
+      // Simulate `max-height: var(--available-height)` resizing the popup when its cap grows.
+      const setProperty = node.style.setProperty.bind(node.style)
+      let desiredHeight = 40
+      let loopErrors = 0
+      node.style.setProperty = (name: string, value: string, priority?: string) => {
+        setProperty(name, value, priority)
+        if (name === "--available-height") {
+          const next = Math.min(desiredHeight, parseFloat(value))
+          if (next !== node.offsetHeight) {
+            sized(node, 120, next)
+            if (delivering && observed.has(node)) loopErrors++
+          }
+        }
+      }
+
+      const originalRaf = window.requestAnimationFrame
+      const originalCancel = window.cancelAnimationFrame
+      const frames = new Map<number, FrameRequestCallback>()
+      let nextFrame = 0
+      window.requestAnimationFrame = (callback) => {
+        frames.set(++nextFrame, callback)
+        return nextFrame
+      }
+      window.cancelAnimationFrame = (id) => {
+        frames.delete(id)
+      }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          window.requestAnimationFrame = originalRaf
+          window.cancelAnimationFrame = originalCancel
+        })
+      )
+
+      // Growing past the 150px below flips the popup above, raising its height cap to 200px.
+      desiredHeight = 180
+      sized(node, 120, 155)
       resized.get(node)!()
-      assert.strictEqual(node.style.left, "140px")
-      assert.lengthOf(frames, 1)
-      frames[0]!(0)
-      assert.strictEqual(node.style.left, "90px")
+      assert.strictEqual(loopErrors, 0)
+      assert.strictEqual(node.style.top, "20px")
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "top")
+
+      // Re-observing on the next frame settles after the initial callback without looping.
+      assert.strictEqual(frames.size, 1)
+      const [flush] = Array.from(frames.values())
+      frames.clear()
+      flush!(0)
+      assert.isTrue(observed.has(node))
+      resized.get(node)!()
+      assert.strictEqual(frames.size, 0)
+      assert.isTrue(observed.has(node))
+
+      // Subsequent popup and anchor resizes still reposition immediately.
+      desiredHeight = 40
+      sized(node, 120, 40)
+      resized.get(node)!()
+      assert.strictEqual(loopErrors, 0)
+      assert.strictEqual(node.style.top, "220px")
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+
+      rects.set("anchor", { x: 100, y: 200, width: 80, height: 40 })
+      resized.get(anchor)!()
+      assert.strictEqual(loopErrors, 0)
+      assert.strictEqual(node.style.top, "240px")
     }).pipe(Effect.scoped))
 
   it.effect("a rectangle given as the anchor takes the element's place", () =>
