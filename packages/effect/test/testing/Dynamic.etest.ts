@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Config, Context, Deferred, Effect, Layer, Option } from "effect"
-import { Test, TestAnnotation, TestExecutor, TestSettings } from "effect/testing"
-import { makeNotes, outcomes, outputOf, renderTree, runSpec, suiteOf, testOf } from "./support.ts"
+import { Test, TestAnnotation, type TestEvent, TestExecutor, TestReport, TestSettings } from "effect/testing"
+import { makeNotes, outcomes, outputOf, renderTree, trace } from "./support.ts"
 
 class Shared extends Context.Service<Shared, { readonly id: number }>()("Shared") {}
 class PerRun extends Context.Service<PerRun, { readonly id: number }>()("PerRun") {}
@@ -25,31 +25,33 @@ export default Test.root("Dynamic specs")(function*() {
 
     for (const [name, dynamic] of makers) {
       yield* Test.test(`a dynamic spec takes ${name} as its maker`)(function*() {
-        const run = yield* runSpec(Test.suite("root")([dynamic]))
-        assert.deepStrictEqual(outcomes(run), { "root › t": "Succeeded" })
+        const report = yield* Test.run(Test.suite("root")([dynamic]))
+        assert.deepStrictEqual(outcomes(report), { "root › t": "Succeeded" })
       })
     }
 
     yield* Test.test("a test it makes sits at its id, with the labels of the suites above and its own")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")([
           Test.test("sibling")(Effect.void),
           Test.dynamic(Effect.succeed(Test.test("made")(Effect.void)))
         ])
       )
-      assert.deepStrictEqual(testOf(run, "made").id, "1")
-      assert.deepStrictEqual(testOf(run, "made").labels, ["root", "made"])
+      assert.deepStrictEqual(report.tests.map((test) => [test.id, test.labels]), [
+        ["0", ["root", "sibling"]],
+        ["1", ["root", "made"]]
+      ])
     })
 
     yield* Test.test("a suite it makes sits at its id, its tests beneath, with the labels of the suites above")(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.dynamic(Effect.succeed(Test.suite("made")([Test.test("a")(Effect.void), Test.test("b")(Effect.void)])))
           ])
         )
-        assert.deepStrictEqual(suiteOf(run, "SuiteStarted", "0").labels, ["root", "made"])
-        assert.deepStrictEqual(run.tests.map((test) => [test.id, test.labels]), [
+        assert.deepStrictEqual(TestReport.suite(report, "0")?.labels, ["root", "made"])
+        assert.deepStrictEqual(report.tests.map((test) => [test.id, test.labels]), [
           ["0/0", ["root", "made", "a"]],
           ["0/1", ["root", "made", "b"]]
         ])
@@ -57,8 +59,8 @@ export default Test.root("Dynamic specs")(function*() {
     )
 
     yield* Test.test("what it makes is run in its place: a made test starts no suite of its own")(function*() {
-      const run = yield* runSpec(Test.suite("root")([Test.dynamic(Effect.succeed(Test.test("t")(Effect.void)))]))
-      assert.deepStrictEqual(run.trace, [
+      const report = yield* Test.run(Test.suite("root")([Test.dynamic(Effect.succeed(Test.test("t")(Effect.void)))]))
+      assert.deepStrictEqual(trace(report.events), [
         "Discovered",
         "SuiteStarted ",
         "Discovered",
@@ -85,9 +87,11 @@ export default Test.root("Dynamic specs")(function*() {
 
     for (const [name, dynamic, message] of notMade) {
       yield* Test.test(`making ${name} fails the suite it is in with a defect, and runs nothing`)(function*() {
-        const run = yield* runSpec(Test.suite("root")([dynamic]))
-        assert.deepStrictEqual(run.tests, [])
-        const defect = Cause.squash(suiteOf(run, "SuiteFailed", "").cause)
+        const report = yield* Test.run(Test.suite("root")([dynamic]))
+        assert.deepStrictEqual(report.tests, [])
+        const failure = TestReport.suite(report, "")?.failure
+        assert.isDefined(failure)
+        const defect = Cause.squash(failure)
         assert.strictEqual(defect instanceof Error ? defect.message : undefined, message)
       })
     }
@@ -100,10 +104,10 @@ export default Test.root("Dynamic specs")(function*() {
   yield* Test.suite("discovery")(function*() {
     yield* Test.test("the first Discovered holds a placeholder with its id and the labels of the suites above")(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([Test.dynamic(Effect.succeed(Test.suite("made")([Test.test("t")(Effect.void)])))])
         )
-        const first = run.events.find((event) => event._tag === "Discovered")
+        const first = report.events.find((event) => event._tag === "Discovered")
         assert.deepStrictEqual(first?.root._tag === "Suite" ? first.root.children : undefined, [
           { _tag: "Dynamic", id: "0", labels: ["root"], selected: true }
         ])
@@ -111,10 +115,10 @@ export default Test.root("Dynamic specs")(function*() {
     )
 
     yield* Test.test("a later Discovered replaces the placeholder with the node of what was made")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")([Test.dynamic(Effect.succeed(Test.suite("made")([Test.test("t")(Effect.void)])))])
       )
-      const discovered = run.events.filter((event) => event._tag === "Discovered")
+      const discovered = report.events.filter((event) => event._tag === "Discovered")
       assert.deepStrictEqual(discovered.map((event) => renderTree(event.root)), ["{ <0>}", "{0 0/0}"])
       assert.deepStrictEqual(discovered[1].root.labels, ["root", "made"])
     })
@@ -157,7 +161,7 @@ export default Test.root("Dynamic specs")(function*() {
 
     yield* Test.test("the maker sees the shared layers above, never a layer")(function*() {
       const seen: Record<string, boolean> = {}
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({
           label: "root",
           shared: Layer.succeed(Shared, { id: 1 }),
@@ -170,13 +174,13 @@ export default Test.root("Dynamic specs")(function*() {
           })
         ])
       )
-      assert.strictEqual(run.summary.passed, 1)
+      assert.strictEqual(report.summary.passed, 1)
       assert.deepStrictEqual(seen, { shared: true, layer: false })
     })
 
     yield* Test.test("the maker reads the env and the settings of the suite it is in")(function*() {
       let seen: ReadonlyArray<unknown> = []
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "outer", env: { OUTER: "1", BOTH: "outer" } })([
           Test.suite({ label: "inner", env: { BOTH: "inner" }, retries: 3 })([
             Test.dynamic(function*() {
@@ -190,12 +194,12 @@ export default Test.root("Dynamic specs")(function*() {
           ])
         ])
       )
-      assert.strictEqual(run.summary.passed, 1)
+      assert.strictEqual(report.summary.passed, 1)
       assert.deepStrictEqual(seen, ["1", "inner", 3])
     })
 
     yield* Test.test("what the maker logs is on the SuiteEnded of the suite it is in")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")([
           Test.beforeAll(Effect.log("beforeAll")),
           Test.dynamic(function*() {
@@ -204,9 +208,18 @@ export default Test.root("Dynamic specs")(function*() {
           })
         ])
       )
-      assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "")), ["Info beforeAll", "Info making"])
-      assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "0")), [])
-      assert.deepStrictEqual(outputOf(testOf(run, "t")), ["Info body"])
+      const root = TestReport.suite(report, "")
+      // the SuiteEnded itself, so that empty output also proves the made suite ended
+      const made = report.events.find((event): event is TestEvent.SuiteEnded =>
+        event._tag === "SuiteEnded" && event.id === "0"
+      )
+      const test = TestReport.test(report, ["root", "made", "t"])
+      assert.isDefined(root)
+      assert.isDefined(made)
+      assert.isDefined(test)
+      assert.deepStrictEqual(outputOf(root), ["Info beforeAll", "Info making"])
+      assert.deepStrictEqual(outputOf(made), [])
+      assert.deepStrictEqual(outputOf(test), ["Info body"])
     })
 
     yield* Test.test("what the maker acquired is released once what it made has run")(function*() {
@@ -228,7 +241,7 @@ export default Test.root("Dynamic specs")(function*() {
     yield* Test.test("what a made suite holds can be dynamic too, made with what the outer made suite shares")(
       function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.dynamic(function*() {
               yield* Effect.addFinalizer(() => note("outer:release"))
@@ -243,9 +256,10 @@ export default Test.root("Dynamic specs")(function*() {
             })
           ])
         )
-        assert.deepStrictEqual(testOf(run, "leaf").labels, ["root", "outer", "leaf"])
-        assert.strictEqual(testOf(run, "leaf").id, "0/0")
-        assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "0")), ["Info inner:make:7"])
+        assert.deepStrictEqual(report.tests.map((test) => [test.id, test.labels]), [["0/0", ["root", "outer", "leaf"]]])
+        const outer = TestReport.suite(report, "0")
+        assert.isDefined(outer)
+        assert.deepStrictEqual(outputOf(outer), ["Info inner:make:7"])
         assert.deepStrictEqual(notes, ["leaf", "inner:release", "outer:release"])
       }
     )
@@ -257,18 +271,17 @@ export default Test.root("Dynamic specs")(function*() {
 
   yield* Test.suite("timeouts")(function*() {
     yield* Test.test("making is bounded by the nearest timeout above, and fails the suite it is in")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "root", timeout: "25 millis" })([Test.dynamic(Effect.never)])
       )
-      assert.include(
-        Cause.pretty(suiteOf(run, "SuiteFailed", "").cause),
-        "Timeout of 25ms exceeded while making a dynamic spec"
-      )
+      const failure = TestReport.suite(report, "")?.failure
+      assert.isDefined(failure)
+      assert.include(Cause.pretty(failure), "Timeout of 25ms exceeded while making a dynamic spec")
     })
 
     yield* Test.test("releasing is bounded by the timeout again, and fails the suite it is in")(function*() {
       const gate = yield* Deferred.make<void>()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "root", timeout: "25 millis" })([
           Test.dynamic(function*() {
             yield* Effect.addFinalizer(() => Deferred.await(gate))
@@ -278,11 +291,10 @@ export default Test.root("Dynamic specs")(function*() {
       )
       yield* Deferred.succeed(gate, undefined)
 
-      assert.deepStrictEqual(outcomes(run), { "root › t": "Succeeded" })
-      assert.include(
-        Cause.pretty(suiteOf(run, "SuiteFailed", "").cause),
-        "Timeout of 25ms exceeded while releasing a dynamic spec"
-      )
+      assert.deepStrictEqual(outcomes(report), { "root › t": "Succeeded" })
+      const failure = TestReport.suite(report, "")?.failure
+      assert.isDefined(failure)
+      assert.include(Cause.pretty(failure), "Timeout of 25ms exceeded while releasing a dynamic spec")
     })
   })
 
@@ -293,12 +305,12 @@ export default Test.root("Dynamic specs")(function*() {
   yield* Test.suite("failures")(function*() {
     yield* Test.test("a failing maker fails the suite it is in, the dynamic spec's parent, with its cause")(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.suite("inner")([Test.dynamic(Effect.fail("maker boom"))])
           ])
         )
-        assert.deepStrictEqual(run.trace, [
+        assert.deepStrictEqual(trace(report.events), [
           "Discovered",
           "SuiteStarted ",
           "SuiteStarted 0",
@@ -306,14 +318,16 @@ export default Test.root("Dynamic specs")(function*() {
           "SuiteEnded 0",
           "SuiteEnded "
         ])
-        assert.deepStrictEqual(suiteOf(run, "SuiteFailed", "0").labels, ["root", "inner"])
-        assert.include(Cause.pretty(suiteOf(run, "SuiteFailed", "0").cause), "maker boom")
-        assert.strictEqual(run.summary.failed, 1)
+        assert.deepStrictEqual(TestReport.suite(report, "0")?.labels, ["root", "inner"])
+        const failure = TestReport.suite(report, "0")?.failure
+        assert.isDefined(failure)
+        assert.include(Cause.pretty(failure), "maker boom")
+        assert.strictEqual(report.summary.failed, 1)
       }
     )
 
     yield* Test.test("a failing release fails the suite it is in, after what it made has run")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")([
           Test.dynamic(function*() {
             yield* Effect.addFinalizer(() => Effect.die("release boom"))
@@ -321,8 +335,10 @@ export default Test.root("Dynamic specs")(function*() {
           })
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "root › t": "Succeeded" })
-      assert.include(Cause.pretty(suiteOf(run, "SuiteFailed", "").cause), "release boom")
+      assert.deepStrictEqual(outcomes(report), { "root › t": "Succeeded" })
+      const failure = TestReport.suite(report, "")?.failure
+      assert.isDefined(failure)
+      assert.include(Cause.pretty(failure), "release boom")
     })
 
     const setups: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
@@ -344,9 +360,11 @@ export default Test.root("Dynamic specs")(function*() {
     for (const [name, spec] of setups) {
       yield* Test.test(`when ${name} above failed, the maker does not run and the suite fails with that cause`)(
         function*() {
-          const run = yield* runSpec(spec)
-          assert.deepStrictEqual(run.tests, [])
-          assert.include(Cause.pretty(suiteOf(run, "SuiteFailed", "").cause), "setup boom")
+          const report = yield* Test.run(spec)
+          assert.deepStrictEqual(report.tests, [])
+          const failure = TestReport.suite(report, "")?.failure
+          assert.isDefined(failure)
+          assert.include(Cause.pretty(failure), "setup boom")
         }
       )
     }
@@ -365,7 +383,7 @@ export default Test.root("Dynamic specs")(function*() {
     for (const [name, ignore] of ignores) {
       yield* Test.test(`with ignore ${name} above, the maker does not run and the placeholder stays`)(function*() {
         let made = false
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.suite({ label: "skipped", ignore })([
               Test.dynamic(Effect.sync(() => {
@@ -376,8 +394,11 @@ export default Test.root("Dynamic specs")(function*() {
           ])
         )
         assert.isFalse(made)
-        assert.strictEqual(renderTree(run.root), "{ {0 <0/0>}}")
-        assert.deepStrictEqual(run.tests, [])
+        assert.deepStrictEqual(
+          report.events.flatMap((event) => event._tag === "Discovered" ? [renderTree(event.root)] : []),
+          ["{ {0 <0/0>}}"]
+        )
+        assert.deepStrictEqual(report.tests, [])
       })
     }
   })
@@ -402,7 +423,7 @@ export default Test.root("Dynamic specs")(function*() {
       yield* Test.test(label)(function*() {
         let made = false
         let released = false
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.test({ label: "sibling", tags: ["sib"] })(Effect.void),
             Test.dynamic(function*() {
@@ -418,7 +439,7 @@ export default Test.root("Dynamic specs")(function*() {
         )
         assert.strictEqual(made, isMade)
         assert.strictEqual(released, isMade)
-        assert.deepStrictEqual(run.tests.map((test) => test.id), ids)
+        assert.deepStrictEqual(report.tests.flatMap((test) => test.result === undefined ? [] : [test.id]), ids)
       })
     }
   })
@@ -430,7 +451,7 @@ export default Test.root("Dynamic specs")(function*() {
   yield* Test.suite("options")(function*() {
     yield* Test.test("the settings, env, tags and failing of the suites above apply to what it makes")(function*() {
       let attempts = 0
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "root", tags: ["outer"], retries: 2, failing: true, env: { A: "1" } })([
           Test.dynamic(Effect.succeed(
             Test.test({ label: "t", tags: ["own"] })(function*() {
@@ -442,8 +463,9 @@ export default Test.root("Dynamic specs")(function*() {
           ))
         ])
       )
-      const ended = testOf(run, "t")
-      assert.strictEqual(ended.result._tag, "Succeeded")
+      const ended = TestReport.test(report, ["root", "t"])
+      assert.isDefined(ended)
+      assert.strictEqual(ended.result?._tag, "Succeeded")
       assert.strictEqual(attempts, 1)
       assert.deepStrictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.tagged), ["outer", "own"])
     })
@@ -451,7 +473,7 @@ export default Test.root("Dynamic specs")(function*() {
     yield* Test.test("a layer above is built for every run of every test it makes")(function*() {
       let builds = 0
       const seen: Array<number> = []
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "root", layer: Layer.sync(PerRun, () => ({ id: ++builds })) })([
           Test.dynamic(Effect.succeed(
             Test.suite("made")([
@@ -461,14 +483,14 @@ export default Test.root("Dynamic specs")(function*() {
           ))
         ])
       )
-      assert.strictEqual(run.summary.passed, 2)
+      assert.strictEqual(report.summary.passed, 2)
       assert.deepStrictEqual(seen, [1, 2])
     })
 
     yield* Test.test("a shared layer above is the one instance the maker and the tests it makes see")(function*() {
       let builds = 0
       const seen: Array<number> = []
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "root", shared: Layer.sync(Shared, () => ({ id: ++builds })) })([
           Test.dynamic(function*() {
             seen.push((yield* Shared).id)
@@ -476,7 +498,7 @@ export default Test.root("Dynamic specs")(function*() {
           })
         ])
       )
-      assert.strictEqual(run.summary.passed, 1)
+      assert.strictEqual(report.summary.passed, 1)
       assert.strictEqual(builds, 1)
       assert.deepStrictEqual(seen, [1, 1])
     })

@@ -12,7 +12,7 @@
  *
  * const program = Effect.gen(function*() {
  *   const report = yield* Test.run(Test.suite("math")([Test.test("adds")(Effect.void)]))
- *   const adds = TestReport.test(report, "math › adds")
+ *   const adds = TestReport.test(report, ["math", "adds"])
  *   adds?.result?._tag // => "Succeeded"
  * })
  * ```
@@ -172,39 +172,68 @@ export const fromEvents = (events: Iterable<TestEvent.Event>): Report => {
   return { summary: TestExecutor.summarizeAll(all), root, tests, events: all }
 }
 
-// Whether `node` is the one `idOrLabels` names: by its id, or by its labels
-// joined with ` › `
-const isNamed = (node: Node, idOrLabels: string): boolean =>
-  node.id === idOrLabels || node.labels.join(" › ") === idOrLabels
-
 /**
- * The test of a report with this id, or with these labels joined with ` › `,
- * such as `"math › adds"`; `undefined` when there is none.
+ * Every node of a report's tree, each suite before its children, in the
+ * order of the tree.
+ *
+ * **Example** (The suites that failed)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test, TestReport } from "effect/testing"
+ *
+ * const program = Effect.gen(function*() {
+ *   const report = yield* Test.run(Test.suite("math")([Test.test("adds")(Effect.void)]))
+ *   const failed = Array.from(TestReport.walk(report)).filter((node) =>
+ *     node._tag === "Suite" && node.failure !== undefined
+ *   )
+ * })
+ * ```
  *
  * @stability unstable
  * @category getters
  * @since 4.1.8
  */
-export const test = (self: Report, idOrLabels: string): Test | undefined =>
+export const walk = (self: Report): Iterable<Node> => ({
+  *[Symbol.iterator]() {
+    const visit = function*(node: Node): Generator<Node> {
+      yield node
+      if (node._tag === "Suite") { for (const child of node.children) yield* visit(child) }
+    }
+    yield* visit(self.root)
+  }
+})
+
+// Whether `node` is the one `idOrLabels` names: a string is an id, and an
+// array the labels of the node, all of them, in order
+const isNamed = (node: Node, idOrLabels: string | ReadonlyArray<string>): boolean =>
+  typeof idOrLabels === "string"
+    ? node.id === idOrLabels
+    : node.labels.length === idOrLabels.length && node.labels.every((label, index) => label === idOrLabels[index])
+
+/**
+ * The test of a report with this id, such as `"0/1"`, or with these labels,
+ * all of them in order, such as `["math", "adds"]`; `undefined` when there is
+ * none.
+ *
+ * @stability unstable
+ * @category getters
+ * @since 4.1.8
+ */
+export const test = (self: Report, idOrLabels: string | ReadonlyArray<string>): Test | undefined =>
   self.tests.find((test) => isNamed(test, idOrLabels))
 
 /**
- * The suite of a report with this id, or with these labels joined with
- * ` › `; `undefined` when there is none. The root suite's id is `""`.
+ * The suite of a report with this id, or with these labels, all of them in
+ * order; `undefined` when there is none. The root suite's id is `""`.
  *
  * @stability unstable
  * @category getters
  * @since 4.1.8
  */
-export const suite = (self: Report, idOrLabels: string): Suite | undefined => {
-  const find = (node: Node): Suite | undefined => {
-    if (node._tag === "Test") return undefined
-    if (isNamed(node, idOrLabels)) return node
-    for (const child of node.children) {
-      const found = find(child)
-      if (found !== undefined) return found
-    }
-    return undefined
+export const suite = (self: Report, idOrLabels: string | ReadonlyArray<string>): Suite | undefined => {
+  for (const node of walk(self)) {
+    if (node._tag === "Suite" && isNamed(node, idOrLabels)) return node
   }
-  return find(self.root)
+  return undefined
 }

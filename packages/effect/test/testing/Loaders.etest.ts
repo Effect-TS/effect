@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { Test, TestLoader } from "effect/testing"
 import * as mathSpecsModule from "./fixtures/math-specs.ts"
-import { outcomes, runSpec } from "./support.ts"
+import { outcomes } from "./support.ts"
 
 const mathSpecsUrl = new URL("./fixtures/math-specs.ts", import.meta.url).href
 const noDefaultUrl = new URL("./fixtures/loaders/no-default.ts", import.meta.url).href
@@ -43,8 +43,8 @@ export default Test.root("Loaders")(function*() {
         extraSpec: Test.test("ignored")(Effect.fail("must not run")),
         helper: () => 42
       })
-      const run = yield* runSpec(synthetic)
-      assert.deepStrictEqual(outcomes(run), { "only › kept": "Succeeded" })
+      const report = yield* Test.run(synthetic)
+      assert.deepStrictEqual(outcomes(report), { "only › kept": "Succeeded" })
     })
 
     const invalidModules: ReadonlyArray<readonly [string, object]> = [
@@ -87,8 +87,8 @@ export default Test.root("Loaders")(function*() {
       const root = yield* importer.import(TestLoader.External.make({ url: mathSpecsUrl }))
       assert.isTrue(Test.isRoot(root))
 
-      const run = yield* runSpec(root)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(root)
+      assert.deepStrictEqual(outcomes(report), {
         "addition › adds": "Succeeded",
         "divides by zero": "Failed"
       })
@@ -145,14 +145,14 @@ export default Test.root("Loaders")(function*() {
       })
 
       const root = yield* importer.import(entry)
-      const run = yield* runSpec(root)
+      const report = yield* Test.run(root)
 
       assert.deepStrictEqual(importCalls, [
         { specifier: "effect", importer: "virtual:entry" },
         { specifier: "effect/testing", importer: "virtual:entry" },
         { specifier: "virtual:math", importer: "virtual:entry" }
       ])
-      assert.deepStrictEqual(outcomes(run), { "code › uses imported helper": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "code › uses imported helper": "Succeeded" })
     })
 
     yield* Test.test({
@@ -206,8 +206,8 @@ export default Test.root("Loaders")(function*() {
 
       const [first, second] = yield* Effect.all([importer.import(entry), importer.import(entry)])
       assert.strictEqual(first, second)
-      const run = yield* runSpec(first)
-      assert.deepStrictEqual(outcomes(run), { "once › shares one instance": "Succeeded" })
+      const report = yield* Test.run(first)
+      assert.deepStrictEqual(outcomes(report), { "once › shares one instance": "Succeeded" })
     })
 
     yield* Test.test({
@@ -252,8 +252,8 @@ export default Test.root("Loaders")(function*() {
       })
 
       const root = yield* importer.import(entry)
-      const run = yield* runSpec(root)
-      assert.deepStrictEqual(outcomes(run), { "cycle › reads mutual exports": "Succeeded" })
+      const report = yield* Test.run(root)
+      assert.deepStrictEqual(outcomes(report), { "cycle › reads mutual exports": "Succeeded" })
     })
 
     const missingLoaderError = new TestLoader.LoadError({

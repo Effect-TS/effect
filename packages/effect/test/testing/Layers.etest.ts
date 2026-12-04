@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Clock, Config, Console, Context, Deferred, Effect, Exit, Latch, Layer, Option, Schema } from "effect"
-import { Test, TestClock, TestConsole, TestLogger, TestRandom } from "effect/testing"
-import { failureText, makeNotes, outcomes, runSpec } from "./support.ts"
+import { Test, TestClock, TestConsole, TestLogger, TestRandom, TestReport } from "effect/testing"
+import { failureText, makeNotes, outcomes } from "./support.ts"
 
 class Instance extends Context.Service<Instance, { readonly id: number }>()("Instance") {
   static counting() {
@@ -109,10 +109,10 @@ export default Test.root("Layers")(function*() {
         const seen: Array<number> = []
         const read = Effect.map(Instance, (instance) => void seen.push(instance.id))
 
-        const run = yield* runSpec(row.build(counter.layer, read))
+        const report = yield* Test.run(row.build(counter.layer, read))
 
-        assert.strictEqual(run.summary.passed, 2)
-        assert.strictEqual(run.summary.failed, 0)
+        assert.strictEqual(report.summary.passed, 2)
+        assert.strictEqual(report.summary.failed, 0)
         assert.strictEqual(counter.builds(), 2)
         assert.deepStrictEqual(seen, [1, 2])
       })
@@ -148,9 +148,9 @@ export default Test.root("Layers")(function*() {
         const counter = Instance.counting()
         const seen: Array<number> = []
 
-        const run = yield* runSpec(row.build(counter.layer, seen))
+        const report = yield* Test.run(row.build(counter.layer, seen))
 
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
         assert.strictEqual(counter.builds(), 3)
         assert.deepStrictEqual(seen, [1, 2, 3])
       })
@@ -161,7 +161,7 @@ export default Test.root("Layers")(function*() {
       const seen: Array<number> = []
       let retried = false
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", shared: counter.layer })([
           Test.test({ label: "retried", retries: 1 })(function*() {
             seen.push((yield* Instance).id)
@@ -181,7 +181,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), {
+      assert.deepStrictEqual(outcomes(report), {
         "s › retried": "Succeeded",
         "s › repeated": "Succeeded",
         "s › nested › leaf": "Succeeded"
@@ -194,7 +194,7 @@ export default Test.root("Layers")(function*() {
       {
         name: "no test beneath is selected",
         run: (shared: Layer.Layer<Instance>) =>
-          runSpec(
+          Test.run(
             Test.suite("root")([
               Test.suite({ label: "s", shared })([Test.test("unselected")(Effect.void)]),
               Test.test({ label: "picked", tags: ["pick"] })(Effect.void)
@@ -205,7 +205,7 @@ export default Test.root("Layers")(function*() {
       {
         name: "its suite is ignored",
         run: (shared: Layer.Layer<Instance>) =>
-          runSpec(
+          Test.run(
             Test.suite({ label: "s", shared, ignore: true })([Test.test("t")(Effect.void)])
           )
       }
@@ -215,9 +215,9 @@ export default Test.root("Layers")(function*() {
       yield* Test.test(`a shared layer is not built when ${row.name}`)(function*() {
         const counter = Instance.counting()
 
-        const run = yield* row.run(counter.layer)
+        const report = yield* row.run(counter.layer)
 
-        assert.strictEqual(run.summary.failed, 0)
+        assert.strictEqual(report.summary.failed, 0)
         assert.strictEqual(counter.builds(), 0)
       })
     }
@@ -239,7 +239,7 @@ export default Test.root("Layers")(function*() {
         )
       )
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", layer: suiteLayer })([
           Test.beforeEach(note("beforeEach")),
           Test.afterEach(note("afterEach")),
@@ -247,7 +247,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
       assert.deepStrictEqual(notes, [
         "beforeEach",
         "suite-layer-build",
@@ -270,7 +270,7 @@ export default Test.root("Layers")(function*() {
           )
         )
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: sharedLayer })([
             Test.beforeAll(note("beforeAll")),
             Test.afterAll(note("afterAll")),
@@ -279,7 +279,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "s › first": "Succeeded", "s › second": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › first": "Succeeded", "s › second": "Succeeded" })
         assert.deepStrictEqual(notes, [
           "shared-build",
           "beforeAll",
@@ -321,7 +321,7 @@ export default Test.root("Layers")(function*() {
         let consoleLines: ReadonlyArray<unknown> = []
         let logMessages: ReadonlyArray<string> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({
             label: "outer",
             shared: sharedCounter.layer,
@@ -339,7 +339,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Succeeded" })
         assert.deepStrictEqual(observed, {
           sharedId: 1,
           outerId: 1,
@@ -372,7 +372,7 @@ export default Test.root("Layers")(function*() {
           })
         )
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "outer", layer: Secondary.counting().layer, env: { SUITE_ENV: "outer" }, seed: 7 })([
             Test.suite({ label: "inner", shared: sharedLayer, env: { SUITE_ENV: "inner" } })([
               Test.test({ label: "t", env: { SUITE_ENV: "test" } })(Effect.asVoid(Instance))
@@ -380,7 +380,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Succeeded" })
         assert.isAbove(clockAtBuild, 0)
         assert.isFalse(hasTestRandom)
         assert.strictEqual(envAtBuild, "inner")
@@ -393,7 +393,7 @@ export default Test.root("Layers")(function*() {
       const orders = Orders.counting()
       const pairs: Array<readonly [number, number]> = []
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", shared: db.layer, layer: orders.layer })([
           Test.test("first")(function*() {
             const currentOrders = yield* Orders
@@ -406,7 +406,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › first": "Succeeded", "s › second": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › first": "Succeeded", "s › second": "Succeeded" })
       assert.strictEqual(db.builds(), 1)
       assert.strictEqual(orders.builds(), 2)
       assert.deepStrictEqual(pairs, [[1, 1], [1, 2]])
@@ -417,7 +417,7 @@ export default Test.root("Layers")(function*() {
       const orders = Orders.counting()
       const seen: Array<readonly [number, number]> = []
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "outer", shared: db.layer })([
           Test.suite({ label: "inner", shared: orders.layer })([
             Test.test("first")(function*() {
@@ -432,7 +432,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), {
+      assert.deepStrictEqual(outcomes(report), {
         "outer › inner › first": "Succeeded",
         "outer › inner › second": "Succeeded"
       })
@@ -473,7 +473,7 @@ export default Test.root("Layers")(function*() {
           })
         )
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: db.layer })([
             Test.beforeAll(Effect.map(Database, (current) => void observed.beforeAll.push(current.id))),
             Test.beforeEach(Effect.map(Database, (current) => void observed.beforeEach.push(current.id))),
@@ -497,7 +497,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.strictEqual(run.summary.failed, 0)
+        assert.strictEqual(report.summary.failed, 0)
         assert.strictEqual(db.builds(), 1)
         assert.deepStrictEqual(observed, {
           beforeAll: [1],
@@ -528,7 +528,7 @@ export default Test.root("Layers")(function*() {
         })
       )
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", layer: Instance.counting().layer })([
           Test.beforeAll(check("beforeAll")),
           Test.beforeEach(check("beforeEach")),
@@ -545,7 +545,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.strictEqual(run.summary.failed, 0)
+      assert.strictEqual(report.summary.failed, 0)
       assert.deepStrictEqual(seen, {
         beforeAll: false,
         beforeEach: false,
@@ -573,7 +573,7 @@ export default Test.root("Layers")(function*() {
           })
         )
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "outer", layer: Label.layer("outer") })([
             Test.suite({ label: "middle", layer: middleLayer })([
               Test.suite({ label: "inner", layer: Layer.merge(Instance.counting().layer, Label.layer("inner")) })([
@@ -586,7 +586,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "outer › middle › inner › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "outer › middle › inner › t": "Succeeded" })
         assert.isFalse(sawLowerService)
         assert.strictEqual(labelSeenByMiddle, "outer")
         assert.strictEqual(labelSeenByTest, "inner")
@@ -607,7 +607,7 @@ export default Test.root("Layers")(function*() {
 
       let observed: Composite["Service"] | undefined
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "outer", shared: sharedCounter.layer })([
           Test.suite({ label: "inner", layer: midCounter.layer })([
             Test.test({ label: "t", layer: testLayer })(function*() {
@@ -617,7 +617,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Succeeded" })
       assert.deepStrictEqual(observed, { sharedId: 1, midId: 1 })
     })
 
@@ -637,7 +637,7 @@ export default Test.root("Layers")(function*() {
       let beforeAdjust = true
       let afterAdjust = false
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", layer: tickerLayer })([
           Test.test("t")(function*() {
             const { ticked } = yield* BackgroundTicker
@@ -648,7 +648,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
       assert.isFalse(beforeAdjust)
       assert.isTrue(afterAdjust)
     })
@@ -687,9 +687,9 @@ export default Test.root("Layers")(function*() {
             failedNotes.note("build").pipe(Effect.andThen(Effect.fail("layer boom")))
           )
 
-          const failedRun = yield* runSpec(row.build(failingLayer, failedNotes, 0))
-          assert.deepStrictEqual(outcomes(failedRun), { "s › t": "Failed" })
-          assert.include(failureText(failedRun, "t"), "layer boom")
+          const failedReport = yield* Test.run(row.build(failingLayer, failedNotes, 0))
+          assert.deepStrictEqual(outcomes(failedReport), { "s › t": "Failed" })
+          assert.include(failureText(TestReport.test(failedReport, ["s", "t"])), "layer boom")
           assert.deepStrictEqual(failedNotes.notes, ["beforeEach", "build", "afterEach"])
 
           const retryNotes = makeNotes()
@@ -704,8 +704,8 @@ export default Test.root("Layers")(function*() {
             })
           )
 
-          const retryRun = yield* runSpec(row.build(flakyLayer, retryNotes, 1))
-          assert.deepStrictEqual(outcomes(retryRun), { "s › t": "Succeeded" })
+          const retryReport = yield* Test.run(row.build(flakyLayer, retryNotes, 1))
+          assert.deepStrictEqual(outcomes(retryReport), { "s › t": "Succeeded" })
           assert.deepStrictEqual(retryNotes.notes, [
             "beforeEach",
             "build-1",
@@ -726,7 +726,7 @@ export default Test.root("Layers")(function*() {
         const { note, notes } = makeNotes()
         const failingShared: Layer.Layer<Instance, string> = Layer.effect(Instance, Effect.fail("shared boom"))
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: failingShared })([
             Test.beforeAll(note("beforeAll")),
             Test.beforeEach(note("beforeEach")),
@@ -739,14 +739,14 @@ export default Test.root("Layers")(function*() {
         )
 
         assert.deepStrictEqual(notes, [])
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "s › first": "Failed",
           "s › second": "Failed",
           "s › nested › third": "Failed"
         })
-        assert.include(failureText(run, "first"), "shared boom")
-        assert.include(failureText(run, "second"), "shared boom")
-        assert.include(failureText(run, "third"), "shared boom")
+        assert.include(failureText(TestReport.test(report, ["s", "first"])), "shared boom")
+        assert.include(failureText(TestReport.test(report, ["s", "second"])), "shared boom")
+        assert.include(failureText(TestReport.test(report, ["s", "nested", "third"])), "shared boom")
       }
     )
   })
@@ -792,9 +792,9 @@ export default Test.root("Layers")(function*() {
     for (const row of nearestLayerRows) {
       yield* Test.test(`the nearest layer wins: ${row.name}`)(function*() {
         let observed = ""
-        const run = yield* runSpec(row.spec(Effect.map(Label, (value) => void (observed = value))))
+        const report = yield* Test.run(row.spec(Effect.map(Label, (value) => void (observed = value))))
 
-        assert.strictEqual(run.summary.passed, 1)
+        assert.strictEqual(report.summary.passed, 1)
         assert.strictEqual(observed, row.expected)
       })
     }
@@ -833,9 +833,9 @@ export default Test.root("Layers")(function*() {
     for (const row of sharedVsLayerRows) {
       yield* Test.test(`shared vs layer precedence: ${row.name}`)(function*() {
         let observed = ""
-        const run = yield* runSpec(row.spec(Effect.map(Label, (value) => void (observed = value))))
+        const report = yield* Test.run(row.spec(Effect.map(Label, (value) => void (observed = value))))
 
-        assert.strictEqual(run.summary.passed, 1)
+        assert.strictEqual(report.summary.passed, 1)
         assert.strictEqual(observed, row.expected)
       })
     }
@@ -918,9 +918,9 @@ export default Test.root("Layers")(function*() {
         const app = Layer.provideMerge(orders.layer, db.layer)
         const seen: Array<number> = []
 
-        const run = yield* runSpec(row.build(db.layer, app, seen))
+        const report = yield* Test.run(row.build(db.layer, app, seen))
 
-        assert.strictEqual(run.summary.failed, 0)
+        assert.strictEqual(report.summary.failed, 0)
         assert.strictEqual(db.builds(), 1)
         assert.deepStrictEqual(seen, [...row.expected])
       })
@@ -1011,10 +1011,10 @@ export default Test.root("Layers")(function*() {
           const app = Layer.provideMerge(orders.layer, db.layer)
           const seen: Array<readonly [number, number]> = []
 
-          const run = yield* runSpec(row.build(db.layer, app, seen))
+          const report = yield* Test.run(row.build(db.layer, app, seen))
 
-          assert.strictEqual(run.summary.passed, 2)
-          assert.strictEqual(run.summary.failed, 0)
+          assert.strictEqual(report.summary.passed, 2)
+          assert.strictEqual(report.summary.failed, 0)
           assert.strictEqual(db.builds(), 2)
           assert.deepStrictEqual(seen, [[1, 1], [2, 2]])
         }
@@ -1026,7 +1026,7 @@ export default Test.root("Layers")(function*() {
       const perRun = Instance.counting()
       const seen: Array<number> = []
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", shared: shared.layer })([
           Test.test({ label: "first", repeats: 2 })(function*() {
             const instance = yield* Effect.provide(Instance, perRun.layer)
@@ -1039,7 +1039,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.strictEqual(run.summary.passed, 2)
+      assert.strictEqual(report.summary.passed, 2)
       assert.strictEqual(shared.builds(), 1)
       assert.strictEqual(perRun.builds(), 3)
       assert.deepStrictEqual(seen, [1, 2, 3])
@@ -1074,9 +1074,9 @@ export default Test.root("Layers")(function*() {
         const db = Database.counting()
         const seen: Array<readonly [number, number]> = []
 
-        const run = yield* runSpec(row.build(db.layer, seen))
+        const report = yield* Test.run(row.build(db.layer, seen))
 
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
         assert.strictEqual(db.builds(), 2)
         assert.deepStrictEqual(seen, [[1, 2]])
       })
@@ -1095,7 +1095,7 @@ export default Test.root("Layers")(function*() {
           | { readonly repoDriver: string; readonly dbDriver: string; readonly repoId: number }
           | undefined
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "sqlite", layer: Layer.provideMerge(repo.layer, db("sqlite")) })([
             Test.suite({ label: "again", layer: Layer.provideMerge(repo.layer, db("postgres")) })([
               Test.test("t")(function*() {
@@ -1114,7 +1114,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "sqlite › again › t": "Succeeded",
           "sqlite › fresh › t": "Succeeded"
         })
@@ -1128,9 +1128,9 @@ export default Test.root("Layers")(function*() {
       let hostId = 0
       const testIds: Array<number> = []
 
-      const run = yield* Effect.gen(function*() {
+      const report = yield* Effect.gen(function*() {
         hostId = (yield* Instance).id
-        return yield* runSpec(
+        return yield* Test.run(
           Test.suite({ label: "s", shared: counter.layer })([
             Test.test("shared")(Effect.map(Instance, (instance) => void testIds.push(instance.id))),
             Test.test({ label: "own", layer: counter.layer })(
@@ -1140,7 +1140,7 @@ export default Test.root("Layers")(function*() {
         )
       }).pipe(Effect.provide(counter.layer))
 
-      assert.deepStrictEqual(outcomes(run), { "s › shared": "Succeeded", "s › own": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › shared": "Succeeded", "s › own": "Succeeded" })
       assert.strictEqual(hostId, 1)
       assert.strictEqual(counter.builds(), 2)
       assert.deepStrictEqual(testIds, [2, 2])
@@ -1154,7 +1154,7 @@ export default Test.root("Layers")(function*() {
       const proceed = yield* Latch.make(false)
       const ids: Array<number> = []
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "concurrent", shared: counter.layer, concurrency: 2 })([
           Test.test("first")(function*() {
             ids.push((yield* Instance).id)
@@ -1169,7 +1169,7 @@ export default Test.root("Layers")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), {
+      assert.deepStrictEqual(outcomes(report), {
         "concurrent › first": "Succeeded",
         "concurrent › second": "Succeeded"
       })
@@ -1182,7 +1182,7 @@ export default Test.root("Layers")(function*() {
         const counter = Instance.counting()
         const sampleIds: Array<number> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "prop", layer: counter.layer })([
             Test.prop({ label: "samples share one instance", runs: 5 })(
               [Schema.Int],
@@ -1199,7 +1199,7 @@ export default Test.root("Layers")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "prop › samples share one instance": "Succeeded",
           "prop › next test gets a fresh instance": "Succeeded"
         })

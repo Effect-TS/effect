@@ -1,106 +1,72 @@
-// What the tests of `effect/testing` share: running specs with the executor
-// and reading what the run reported. Public API only.
+// What the tests of `effect/testing` share on top of `Test.run` and
+// `TestReport`: compact views of a report or of its events for one assertion
+// to compare. Public API only.
 import { assert } from "@effect/vitest"
 import { Cause, Effect } from "effect"
-import { type Test, TestAnnotation, type TestEvent, TestExecutor, type TestResult } from "effect/testing"
+import { TestAnnotation, type TestEvent, type TestReport, type TestResult } from "effect/testing"
 
 /**
- * What a run of specs reported.
+ * How each test of a report that ran ended, by its labels joined with ` › `;
+ * a test that did not run is left out.
+ *
+ * `TestReport` has no view from labels to result tags, which lets one
+ * assertion compare how a whole run ended.
  */
-export interface Run {
-  readonly summary: TestExecutor.Summary
-  readonly events: ReadonlyArray<TestEvent.Event>
-  /** every event as `Tag id`, a `TestEnded` with its result: `TestEnded 0/1 Failed` */
-  readonly trace: ReadonlyArray<string>
-  /** the tree as last discovered */
-  readonly root: TestEvent.Node
-  /** how each test ended, in the order they ended */
-  readonly tests: ReadonlyArray<TestEvent.TestEnded>
-}
-
-const describeEvent = (event: TestEvent.Event): string =>
-  event._tag === "Discovered"
-    ? "Discovered"
-    : event._tag === "TestEnded"
-    ? `${event._tag} ${event.id} ${event.result._tag}`
-    : `${event._tag} ${event.id}`
+export const outcomes = (report: TestReport.Report): Record<string, TestResult.Result["_tag"]> =>
+  Object.fromEntries(
+    report.tests.flatMap((test) => test.result === undefined ? [] : [[test.labels.join(" › "), test.result._tag]])
+  )
 
 /**
- * Runs specs with `TestExecutor.run` and collects what it reported.
+ * Every event as `Tag id`, a `TestEnded` with its result: `TestEnded 0/1 Failed`.
+ *
+ * A report holds the events as data only, so this is what lets one assertion
+ * compare the order a run went in.
  */
-export const runSpec = Effect.fnUntraced(function*(
-  spec: Test.Spec<never> | { readonly [name: string]: Test.Spec<never> },
-  options?: TestExecutor.RunOptions & TestExecutor.ServicesOptions
-) {
-  const events: Array<TestEvent.Event> = []
-  const summary = yield* TestExecutor.run(spec, {
-    ...options,
-    onEvent: (event) => Effect.sync(() => void events.push(event))
-  })
-  const discovered = events.filter((event) => event._tag === "Discovered")
-  const run: Run = {
-    summary,
-    events,
-    trace: events.map(describeEvent),
-    root: discovered[discovered.length - 1]?.root as TestEvent.Node,
-    tests: events.filter((event) => event._tag === "TestEnded")
-  }
-  return run
-})
+export const trace = (events: ReadonlyArray<TestEvent.Event>): ReadonlyArray<string> =>
+  events.map((event) =>
+    event._tag === "Discovered"
+      ? "Discovered"
+      : event._tag === "TestEnded"
+      ? `${event._tag} ${event.id} ${event.result._tag}`
+      : `${event._tag} ${event.id}`
+  )
 
 /**
- * How each test of a run ended, by its labels joined with ` › `.
+ * The failure of a result that has to be one, asserting that it is.
+ *
+ * `TestResult` has no getter that narrows a result to its failure.
  */
-export const outcomes = (run: Run): Record<string, TestResult.Result["_tag"]> =>
-  Object.fromEntries(run.tests.map((test) => [test.labels.join(" › "), test.result._tag]))
-
-/**
- * How the test with this id, or with this last label, ended.
- */
-export const testOf = (run: Run, idOrLabel: string): TestEvent.TestEnded => {
-  const test = run.tests.find((test) => test.id === idOrLabel || test.labels[test.labels.length - 1] === idOrLabel)
-  assert.isDefined(test, `no test "${idOrLabel}" ended`)
-  return test!
-}
-
-/**
- * The event of this tag for the suite with this id.
- */
-export const suiteOf = <Tag extends "SuiteStarted" | "SuiteEnded" | "SuiteFailed">(
-  run: Run,
-  tag: Tag,
-  id: string
-): Extract<TestEvent.Event, { readonly _tag: Tag }> => {
-  const event = run.events.find((event) => event._tag === tag && event.id === id)
-  assert.isDefined(event, `no ${tag} of the suite "${id}"`)
-  return event as Extract<TestEvent.Event, { readonly _tag: Tag }>
-}
-
-/**
- * The failure of a result that has to be one.
- */
-export const failureOf = (result: TestResult.Result): TestResult.Failure => {
-  assert.strictEqual(result._tag, "Failed")
+export const failureOf = (result: TestResult.Result | undefined): TestResult.Failure => {
+  assert.strictEqual(result?._tag, "Failed")
   return result as TestResult.Failure
 }
 
 /**
- * The cause a test failed with, rendered.
+ * The cause a test of a report failed with, rendered, asserting that it
+ * failed.
+ *
+ * Neither `TestReport` nor `TestResult` renders a failure as text.
  */
-export const failureText = (run: Run, idOrLabel: string): string =>
-  Cause.pretty(failureOf(testOf(run, idOrLabel).result).cause)
+export const failureText = (test: TestReport.Test | undefined): string => Cause.pretty(failureOf(test?.result).cause)
 
 /**
  * What a test or a suite logged, as `LEVEL message` lines.
+ *
+ * Output is one annotation among others (`TestAnnotation.output`), with no
+ * view of it as text.
  */
 export const outputOf = (
-  event: { readonly annotations: TestAnnotation.AnnotationMap }
+  node: { readonly annotations: TestAnnotation.AnnotationMap }
 ): ReadonlyArray<string> =>
-  TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => `${entry.level} ${entry.message}`)
+  TestAnnotation.get(node.annotations, TestAnnotation.output).map((entry) => `${entry.level} ${entry.message}`)
 
 /**
- * A discovered tree as text: `{id child child}`, a spec still to be made as
- * `<id>`, with what is not selected in parentheses.
+ * A discovered tree (`TestEvent.Discovered`) as text: `{id child child}`, a
+ * spec still to be made as `<id>`, with what is not selected in parentheses.
+ *
+ * `TestReport.Node` is the tree as it ran, without dynamic placeholders or
+ * selection, so discovery is read from the events, and this shows it whole.
  */
 export const renderTree = (node: TestEvent.Node<unknown>): string => {
   const text = node._tag === "Test"
@@ -112,7 +78,11 @@ export const renderTree = (node: TestEvent.Node<unknown>): string => {
 }
 
 /**
- * Every node of a discovered tree, parents first.
+ * Every node of a discovered tree (`TestEvent.Discovered`), parents first.
+ *
+ * `TestReport` flattens the tree as it ran into its tests, but not a
+ * discovered tree, whose `selected` flags and declared annotations some tests
+ * check.
  */
 export const nodesOf = <A>(node: TestEvent.Node<A>): ReadonlyArray<TestEvent.Node<A>> =>
   node._tag === "Suite" ? [node, ...node.children.flatMap(nodesOf)] : [node]
@@ -120,6 +90,8 @@ export const nodesOf = <A>(node: TestEvent.Node<A>): ReadonlyArray<TestEvent.Nod
 /**
  * A list of notes that hooks, layers and bodies add to, to assert on the
  * order things ran in.
+ *
+ * Nothing in a report says when a hook, a layer or a body ran.
  */
 export const makeNotes = () => {
   const notes: Array<string> = []

@@ -5,7 +5,6 @@ import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc, TestRunner } f
 import { Worker, WorkerRunner } from "effect/workers"
 import annotatedRoot, { queries } from "./fixtures/protocol/annotated-specs.ts"
 import { observedSettings } from "./fixtures/protocol/settings-specs.ts"
-import { runSpec } from "./support.ts"
 
 const mathSpecsUrl = new URL("./fixtures/math-specs.ts", import.meta.url).href
 const annotatedSpecsUrl = new URL("./fixtures/protocol/annotated-specs.ts", import.meta.url).href
@@ -183,7 +182,7 @@ export default Test.root("Protocol")(function*() {
 
       yield* Test.test("streamed events decode into the same results as an in-process run")(function*() {
         const client = yield* TestRpc.Client
-        const inProcess = yield* runSpec(annotatedRoot)
+        const inProcess = yield* Test.run(annotatedRoot)
         const remote = yield* Stream.runCollect(
           client.Run({ module: TestLoader.External.make({ url: annotatedSpecsUrl }) })
         )

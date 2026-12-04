@@ -1,27 +1,27 @@
 import { assert } from "@effect/vitest"
 import { Config, ConfigProvider, Duration, Effect, Layer, Option, Schema } from "effect"
-import { Test, TestAnnotation, TestEnvironment, TestSettings } from "effect/testing"
-import { failureText, outcomes, runSpec, testOf } from "./support.ts"
+import { Test, TestAnnotation, TestEnvironment, TestReport, TestSettings } from "effect/testing"
+import { failureText, outcomes } from "./support.ts"
 
 export default Test.root("Settings")(function*() {
   yield* Test.suite("run settings and overrides")(function*() {
     // J1
     yield* Test.test("a run's settings give every test its timeout")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", concurrency: 2 })([
           Test.test("a")(Effect.never),
           Test.test("b")(Effect.never)
         ]),
         { settings: { timeout: Duration.millis(30) } }
       )
-      assert.deepStrictEqual(outcomes(run), { "s › a": "Failed", "s › b": "Failed" })
-      assert.include(failureText(run, "a"), "Timeout of 30ms exceeded")
-      assert.include(failureText(run, "b"), "Timeout of 30ms exceeded")
+      assert.deepStrictEqual(outcomes(report), { "s › a": "Failed", "s › b": "Failed" })
+      assert.include(failureText(TestReport.test(report, ["s", "a"])), "Timeout of 30ms exceeded")
+      assert.include(failureText(TestReport.test(report, ["s", "b"])), "Timeout of 30ms exceeded")
     })
 
     yield* Test.test("a run's settings give every test its retries")(function*() {
       const attempts = { a: 0, b: 0 }
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.test("a")(function*() {
             attempts.a++
@@ -34,15 +34,21 @@ export default Test.root("Settings")(function*() {
         ]),
         { settings: { retries: 2 } }
       )
-      assert.deepStrictEqual(outcomes(run), { "s › a": "Succeeded", "s › b": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › a": "Succeeded", "s › b": "Succeeded" })
       assert.deepStrictEqual(attempts, { a: 3, b: 3 })
-      assert.strictEqual(TestAnnotation.get(testOf(run, "a").annotations, TestAnnotation.retried), 2)
-      assert.strictEqual(TestAnnotation.get(testOf(run, "b").annotations, TestAnnotation.retried), 2)
+      assert.strictEqual(
+        TestAnnotation.get(TestReport.test(report, ["s", "a"])!.annotations, TestAnnotation.retried),
+        2
+      )
+      assert.strictEqual(
+        TestAnnotation.get(TestReport.test(report, ["s", "b"])!.annotations, TestAnnotation.retried),
+        2
+      )
     })
 
     yield* Test.test("a run's settings give every test its repeats")(function*() {
       const runs = { a: 0, b: 0 }
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.test("a")(function*() {
             runs.a++
@@ -53,10 +59,16 @@ export default Test.root("Settings")(function*() {
         ]),
         { settings: { repeats: 3 } }
       )
-      assert.deepStrictEqual(outcomes(run), { "s › a": "Succeeded", "s › b": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › a": "Succeeded", "s › b": "Succeeded" })
       assert.deepStrictEqual(runs, { a: 3, b: 3 })
-      assert.strictEqual(TestAnnotation.get(testOf(run, "a").annotations, TestAnnotation.repeated), 2)
-      assert.strictEqual(TestAnnotation.get(testOf(run, "b").annotations, TestAnnotation.repeated), 2)
+      assert.strictEqual(
+        TestAnnotation.get(TestReport.test(report, ["s", "a"])!.annotations, TestAnnotation.repeated),
+        2
+      )
+      assert.strictEqual(
+        TestAnnotation.get(TestReport.test(report, ["s", "b"])!.annotations, TestAnnotation.repeated),
+        2
+      )
     })
 
     // J2
@@ -277,10 +289,10 @@ export default Test.root("Settings")(function*() {
     for (const row of rows) {
       yield* Test.test(`${row.name} reads the env of its suite and above, not that of a test beneath`)(function*() {
         let seen: { a: Option.Option<string>; b: Option.Option<string>; c: Option.Option<string> } | undefined
-        const run = yield* runSpec(row.makeSpec((value) => {
+        const report = yield* Test.run(row.makeSpec((value) => {
           seen = value
         }))
-        assert.strictEqual(run.summary.failed, 0)
+        assert.strictEqual(report.summary.failed, 0)
         assert.deepStrictEqual(seen, expected)
       })
     }
@@ -288,7 +300,7 @@ export default Test.root("Settings")(function*() {
     // Rulebook §5 & §6.6: an ignore Effect on a non-dynamic suite runs once per test with the env in place
     yield* Test.test("a suite's ignore Effect runs per test with the env in place for that test")(function*() {
       let seen: { a: Option.Option<string>; b: Option.Option<string>; c: Option.Option<string> } | undefined
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "outer", env: { A: "outer", B: "outer" } })([
           Test.suite({
             label: "inner",
@@ -304,7 +316,7 @@ export default Test.root("Settings")(function*() {
           ])
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Ignored" })
+      assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Ignored" })
       assert.deepStrictEqual(seen, { a: Option.some("outer"), b: Option.some("test"), c: Option.some("test") })
     })
   })

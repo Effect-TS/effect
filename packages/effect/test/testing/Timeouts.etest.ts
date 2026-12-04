@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option } from "effect"
-import { Test, TestClock, TestServices, TestSettings } from "effect/testing"
-import { failureOf, makeNotes, outcomes, runSpec, suiteOf, testOf } from "./support.ts"
+import { Test, TestClock, TestReport, TestServices, TestSettings } from "effect/testing"
+import { failureOf, makeNotes, outcomes } from "./support.ts"
 
 class Resource extends Context.Service<Resource, { readonly name: string }>()("Resource") {}
 
@@ -24,8 +24,8 @@ export default Test.root("Timeouts")(function*() {
         })
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
       assert.isDefined(observedTimeout)
       assert.isFalse(Duration.isFinite(observedTimeout!))
     })
@@ -34,9 +34,10 @@ export default Test.root("Timeouts")(function*() {
   yield* Test.suite("test runs")(function*() {
     const hangLayer = Layer.effect(Resource, Effect.never)
 
-    const rows: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
+    const rows: ReadonlyArray<readonly [string, ReadonlyArray<string>, Test.Spec<never>]> = [
       [
         "beforeEach",
+        ["s", "t"],
         Test.suite({ label: "s", timeout: "25 millis" })([
           Test.beforeEach(Effect.never),
           Test.test("t")(Effect.void)
@@ -44,24 +45,29 @@ export default Test.root("Timeouts")(function*() {
       ],
       [
         "a suite's layer",
+        ["s", "t"],
         Test.suite({ label: "s", timeout: "25 millis", layer: hangLayer })([
           Test.test("t")(Effect.void)
         ])
       ],
       [
         "the test's layer",
+        ["t"],
         Test.test({ label: "t", timeout: "25 millis", layer: hangLayer })(Effect.void)
       ],
       [
         "the body",
+        ["t"],
         Test.test({ label: "t", timeout: "25 millis" })(Effect.never)
       ]
     ]
 
-    for (const [where, spec] of rows) {
+    for (const [where, labels, spec] of rows) {
       yield* Test.test(`a run's timeout fails with Timeout of … exceeded when time goes in ${where}`)(function*() {
-        const run = yield* runSpec(spec)
-        const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "t").result).cause))
+        const report = yield* Test.run(spec)
+        const error = Option.getOrUndefined(
+          Cause.findErrorOption(failureOf(TestReport.test(report, labels)?.result).cause)
+        )
         assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
       })
     }
@@ -76,8 +82,10 @@ export default Test.root("Timeouts")(function*() {
         Test.test({ label: "t", layer: TestServices.live })(Effect.sleep("20 millis"))
       ])
 
-      const run = yield* runSpec(spec)
-      const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "t").result).cause))
+      const report = yield* Test.run(spec)
+      const error = Option.getOrUndefined(
+        Cause.findErrorOption(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
+      )
       assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 45ms exceeded")
     })
 
@@ -90,8 +98,8 @@ export default Test.root("Timeouts")(function*() {
         )
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), { "s › passes": "Succeeded" })
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), { "s › passes": "Succeeded" })
       assert.deepStrictEqual(notes, ["body", "after"])
     })
 
@@ -102,8 +110,8 @@ export default Test.root("Timeouts")(function*() {
         Test.test("times out")(Effect.never)
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), { "s › times out": "Failed" })
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), { "s › times out": "Failed" })
       assert.deepStrictEqual(notes, ["after"])
     })
 
@@ -129,8 +137,10 @@ export default Test.root("Timeouts")(function*() {
     for (const [where, makeSpec] of cleanupRows) {
       yield* Test.test(`a run fails with Timeout of … exceeded when ${where} hangs`)(function*() {
         const gate = yield* Deferred.make<void>()
-        const run = yield* runSpec(makeSpec(gate))
-        const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "t").result).cause))
+        const report = yield* Test.run(makeSpec(gate))
+        const error = Option.getOrUndefined(
+          Cause.findErrorOption(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
+        )
         yield* Deferred.succeed(gate, undefined)
         assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
       })
@@ -144,7 +154,7 @@ export default Test.root("Timeouts")(function*() {
         let clockInside = -1
         const start = yield* Clock.currentTimeMillis
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.test({ label: "t", timeout: "25 millis" })(function*() {
             clockInside = yield* Clock.currentTimeMillis
             yield* Effect.sleep("1 hour")
@@ -152,7 +162,9 @@ export default Test.root("Timeouts")(function*() {
         )
 
         const elapsed = (yield* Clock.currentTimeMillis) - start
-        const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "t").result).cause))
+        const error = Option.getOrUndefined(
+          Cause.findErrorOption(failureOf(TestReport.test(report, ["t"])?.result).cause)
+        )
         assert.strictEqual(clockInside, 0)
         assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
         assert.isAtLeast(elapsed, 15)
@@ -188,12 +200,14 @@ export default Test.root("Timeouts")(function*() {
     for (const [where, makeSpec] of setupRows) {
       yield* Test.test(`setup timeout fails with … exceeded while setting up when ${where} hangs`)(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(makeSpec(note))
+        const report = yield* Test.run(makeSpec(note))
         assert.deepStrictEqual(notes, [])
 
-        assert.deepStrictEqual(outcomes(run), { "s › a": "Failed", "s › b": "Failed" })
+        assert.deepStrictEqual(outcomes(report), { "s › a": "Failed", "s › b": "Failed" })
         for (const label of ["a", "b"]) {
-          const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, label).result).cause))
+          const error = Option.getOrUndefined(
+            Cause.findErrorOption(failureOf(TestReport.test(report, ["s", label])?.result).cause)
+          )
           assert.strictEqual(
             Cause.isTimeoutError(error) ? error.message : undefined,
             "Timeout of 25ms exceeded while setting up"
@@ -237,12 +251,14 @@ export default Test.root("Timeouts")(function*() {
       yield* Test.test(`cleanup timeout fails the suite with … exceeded while cleaning up when ${where} hangs`)(
         function*() {
           const gate = yield* Deferred.make<void>()
-          const run = yield* runSpec(makeSpec(gate))
+          const report = yield* Test.run(makeSpec(gate))
           yield* Deferred.succeed(gate, undefined)
 
-          assert.strictEqual(testOf(run, "t").result._tag, "Succeeded")
-          assert.strictEqual(run.summary.failed, 1)
-          const error = Option.getOrUndefined(Cause.findErrorOption(suiteOf(run, "SuiteFailed", "").cause))
+          assert.strictEqual(TestReport.test(report, ["s", "t"])?.result?._tag, "Succeeded")
+          assert.strictEqual(report.summary.failed, 1)
+          const failure = TestReport.suite(report, ["s"])?.failure
+          assert.isDefined(failure)
+          const error = Option.getOrUndefined(Cause.findErrorOption(failure))
           assert.strictEqual(
             Cause.isTimeoutError(error) ? error.message : undefined,
             "Timeout of 25ms exceeded while cleaning up"
@@ -266,12 +282,14 @@ export default Test.root("Timeouts")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), {
         "outer › inherits": "Succeeded",
         "outer › fast › short": "Failed"
       })
-      const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "short").result).cause))
+      const error = Option.getOrUndefined(
+        Cause.findErrorOption(failureOf(TestReport.test(report, ["outer", "fast", "short"])?.result).cause)
+      )
       assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 20ms exceeded")
     })
 
@@ -321,14 +339,15 @@ export default Test.root("Timeouts")(function*() {
         function*() {
           const gate = yield* Deferred.make<void>()
           const start = yield* Clock.currentTimeMillis
-          const run = yield* runSpec(makeSpec(gate))
+          const report = yield* Test.run(makeSpec(gate))
           const elapsed = (yield* Clock.currentTimeMillis) - start
           const gateDoneBeforeFinish = yield* Deferred.isDone(gate)
           yield* Deferred.succeed(gate, undefined)
 
           assert.isFalse(gateDoneBeforeFinish)
           assert.isBelow(elapsed, 500)
-          assert.strictEqual(testOf(run, "after").result._tag, "Succeeded")
+          // the test after the stuck one: `s › after` or `root › after`
+          assert.strictEqual(TestReport.test(report, "1")?.result?._tag, "Succeeded")
         }
       )
     }
@@ -340,8 +359,10 @@ export default Test.root("Timeouts")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec, { settings: { timeout: Duration.millis(500) } })
-      const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, "t").result).cause))
+      const report = yield* Test.run(spec, { settings: { timeout: Duration.millis(500) } })
+      const error = Option.getOrUndefined(
+        Cause.findErrorOption(failureOf(TestReport.test(report, ["outer", "inner", "t"])?.result).cause)
+      )
       assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
     })
 
@@ -350,8 +371,8 @@ export default Test.root("Timeouts")(function*() {
         Test.test({ label: "t", timeout: "200 millis", layer: TestServices.live })(Effect.sleep("40 millis"))
       ])
 
-      const run = yield* runSpec(spec, { settings: { timeout: Duration.millis(15) } })
-      assert.deepStrictEqual(outcomes(run), { "outer › t": "Succeeded" })
+      const report = yield* Test.run(spec, { settings: { timeout: Duration.millis(15) } })
+      assert.deepStrictEqual(outcomes(report), { "outer › t": "Succeeded" })
     })
   })
 })

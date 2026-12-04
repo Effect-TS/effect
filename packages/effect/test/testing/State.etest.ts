@@ -2,7 +2,6 @@ import { assert } from "@effect/vitest"
 import { Cause, Duration, Effect } from "effect"
 import { RpcSerialization } from "effect/rpc"
 import { Test, TestAnnotation, TestEvent, type TestExecutor, TestResult, TestState } from "effect/testing"
-import { runSpec } from "./support.ts"
 
 const codecFor = RpcSerialization.json.codecFor
 
@@ -21,8 +20,8 @@ const foldSpec = Effect.fnUntraced(function*(
   spec: Test.Spec<never>,
   options?: TestExecutor.RunOptions
 ) {
-  const run = yield* runSpec(spec, options)
-  const serialized = yield* Effect.forEach(run.events, (event) => TestEvent.serializeEvent(event, codecFor))
+  const report = yield* Test.run(spec, options)
+  const serialized = yield* Effect.forEach(report.events, (event) => TestEvent.serializeEvent(event, codecFor))
   const firstTimestamp = serialized[0]?.timestamp ?? 0
   const lastTimestamp = serialized[serialized.length - 1]?.timestamp ?? firstTimestamp
   const runEvents: Array<TestEvent.RunEvent> = [
@@ -252,7 +251,7 @@ export default Test.root("State")(function*() {
 
   yield* Test.suite("discovery and selection")(function*() {
     yield* Test.test("once discovered, selected tests are pending and unselected tests are excluded")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")(function*() {
           yield* Test.suite("kept")(function*() {
             yield* Test.test({ label: "pick me", tags: ["yes"] })(Effect.void)
@@ -263,7 +262,7 @@ export default Test.root("State")(function*() {
         { select: { tags: ["yes"] } }
       )
 
-      const discovered = yield* TestEvent.serializeEvent(run.events[0], codecFor)
+      const discovered = yield* TestEvent.serializeEvent(report.events[0], codecFor)
       const state = foldEvents([
         { _tag: "FileStarted", job: 0, id: "spec.etest.ts", timestamp: 1 },
         fileEvent(discovered, 0, "spec.etest.ts")

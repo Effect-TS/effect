@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Config, Context, Effect, Inspectable, Layer, Option, Schema } from "effect"
-import { Test, TestAnnotation } from "effect/testing"
-import { failureOf, failureText, makeNotes, nodesOf, outcomes, renderTree, runSpec, testOf } from "./support.ts"
+import { Test, TestAnnotation, TestReport } from "effect/testing"
+import { failureOf, failureText, makeNotes, nodesOf, outcomes, renderTree } from "./support.ts"
 
 class Ping extends Context.Service<Ping, string>()("Ping") {
   static readonly layer = Layer.succeed(Ping, "pong")
@@ -31,9 +31,9 @@ export default Test.root("Specs")(function*() {
 
       assert.deepStrictEqual(notes, [])
 
-      const run = yield* runSpec(spec)
-      assert.strictEqual(run.summary.passed, 4)
-      assert.strictEqual(run.summary.failed, 0)
+      const report = yield* Test.run(spec)
+      assert.strictEqual(report.summary.passed, 4)
+      assert.strictEqual(report.summary.failed, 0)
       assert.deepStrictEqual(
         new Set(notes),
         new Set([
@@ -195,9 +195,9 @@ export default Test.root("Specs")(function*() {
       for (const [name, build] of passing) {
         yield* Test.test(`runs ${name} body when it succeeds`)(function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(build(note("ran")))
+          const report = yield* Test.run(build(note("ran")))
           assert.deepStrictEqual(notes, ["ran"])
-          assert.deepStrictEqual(outcomes(run), { t: "Succeeded" })
+          assert.deepStrictEqual(outcomes(report), { t: "Succeeded" })
         })
       }
 
@@ -213,9 +213,9 @@ export default Test.root("Specs")(function*() {
 
       for (const [name, spec] of failing) {
         yield* Test.test(`fails the test when ${name} body fails`)(function*() {
-          const run = yield* runSpec(spec)
-          assert.deepStrictEqual(outcomes(run), { t: "Failed" })
-          assert.include(failureText(run, "t"), "boom")
+          const report = yield* Test.run(spec)
+          assert.deepStrictEqual(outcomes(report), { t: "Failed" })
+          assert.include(failureText(TestReport.test(report, ["t"])), "boom")
         })
       }
     })
@@ -225,12 +225,12 @@ export default Test.root("Specs")(function*() {
         assert.strictEqual(typeof Ping, "function")
         assert.isTrue(Effect.isEffect(Ping))
 
-        const run = yield* runSpec(Test.test({ label: "body", layer: Ping.layer })(Ping))
-        assert.deepStrictEqual(outcomes(run), { body: "Succeeded" })
+        const report = yield* Test.run(Test.test({ label: "body", layer: Ping.layer })(Ping))
+        assert.deepStrictEqual(outcomes(report), { body: "Succeeded" })
       })
 
       yield* Test.test("is taken as an Effect when given as a hook")(function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: Ping.layer })([
             Test.beforeAll(Ping),
             Test.beforeEach(Ping),
@@ -241,26 +241,26 @@ export default Test.root("Specs")(function*() {
             Test.test("t")(Effect.void)
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
-        assert.strictEqual(run.summary.failed, 0)
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
+        assert.strictEqual(report.summary.failed, 0)
       })
     })
 
     yield* Test.suite("Test.fn runs plain and async functions")(function*() {
       yield* Test.test("a plain function succeeds when it returns")(function*() {
         let ran = false
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.fn("plain")(() => {
             ran = true
           })
         )
         assert.isTrue(ran)
-        assert.deepStrictEqual(outcomes(run), { plain: "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { plain: "Succeeded" })
       })
 
       yield* Test.test("an async function waits for its promise before succeeding")(function*() {
         const seen: Array<string> = []
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.fn("async")(async () => {
             seen.push("start")
             await new Promise<void>((resolve) => setImmediate(resolve))
@@ -268,7 +268,7 @@ export default Test.root("Specs")(function*() {
           })
         )
         assert.deepStrictEqual(seen, ["start", "done"])
-        assert.deepStrictEqual(outcomes(run), { async: "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { async: "Succeeded" })
       })
 
       const failures: ReadonlyArray<readonly [string, Test.Spec<never>, string]> = [
@@ -291,21 +291,21 @@ export default Test.root("Specs")(function*() {
 
       for (const [name, spec, message] of failures) {
         yield* Test.test(`fails the test when ${name}`)(function*() {
-          const run = yield* runSpec(spec)
-          assert.strictEqual(run.summary.failed, 1)
-          assert.include(failureText(run, run.tests[0].id), message)
+          const report = yield* Test.run(spec)
+          assert.strictEqual(report.summary.failed, 1)
+          assert.include(failureText(report.tests[0]), message)
         })
       }
 
       yield* Test.test("the layer of its options is built around the function")(function*() {
         const { note, notes } = makeNotes()
         const fixture = Layer.effectDiscard(Effect.acquireRelease(note("built"), () => note("released")))
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.fn({ label: "with layer", layer: fixture })(() => {
             notes.push("body")
           })
         )
-        assert.deepStrictEqual(outcomes(run), { "with layer": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "with layer": "Succeeded" })
         assert.deepStrictEqual(notes, ["built", "body", "released"])
       })
     })
@@ -341,9 +341,9 @@ export default Test.root("Specs")(function*() {
 
       for (const [name, body, check] of cases) {
         yield* Test.test(`fails the test with ${name}`)(function*() {
-          const run = yield* runSpec(Test.test("t")(body))
-          assert.deepStrictEqual(outcomes(run), { t: "Failed" })
-          check(failureOf(testOf(run, "t").result).cause)
+          const report = yield* Test.run(Test.test("t")(body))
+          assert.deepStrictEqual(outcomes(report), { t: "Failed" })
+          check(failureOf(TestReport.test(report, ["t"])?.result).cause)
         })
       }
     })
@@ -374,10 +374,14 @@ export default Test.root("Specs")(function*() {
 
         assert.deepStrictEqual(Inspectable.toJson(asList), Inspectable.toJson(asBlock))
 
-        const listRun = yield* runSpec(asList)
-        const blockRun = yield* runSpec(asBlock)
-        assert.deepStrictEqual(listRun.root, blockRun.root)
-        assert.deepStrictEqual(outcomes(listRun), outcomes(blockRun))
+        const listReport = yield* Test.run(asList)
+        const blockReport = yield* Test.run(asBlock)
+        const listDiscovered = listReport.events.find((event) => event._tag === "Discovered")
+        const blockDiscovered = blockReport.events.find((event) => event._tag === "Discovered")
+        assert.isDefined(listDiscovered)
+        assert.isDefined(blockDiscovered)
+        assert.deepStrictEqual(listDiscovered.root, blockDiscovered.root)
+        assert.deepStrictEqual(outcomes(listReport), outcomes(blockReport))
       }
     )
 
@@ -390,8 +394,8 @@ export default Test.root("Specs")(function*() {
         })
 
         assert.strictEqual(builds, 1)
-        yield* runSpec(spec)
-        yield* runSpec(spec)
+        yield* Test.run(spec)
+        yield* Test.run(spec)
         assert.strictEqual(builds, 1)
       })
 
@@ -406,8 +410,8 @@ export default Test.root("Specs")(function*() {
           }
         })
 
-        const run = yield* runSpec(spec)
-        assert.deepStrictEqual(outcomes(run), {
+        const report = yield* Test.run(spec)
+        assert.deepStrictEqual(outcomes(report), {
           "items › item 1": "Succeeded",
           "items › item 2": "Succeeded",
           "items › item 3": "Succeeded"
@@ -528,9 +532,9 @@ export default Test.root("Specs")(function*() {
         yield* Test.test(`Test.root from ${name}`)(function*() {
           assert.strictEqual(root._tag, "Suite")
           assert.strictEqual(root.label, expectedLabel)
-          const run = yield* runSpec(root)
-          assert.deepStrictEqual(run.tests.map((test) => test.id), ["0", "1"])
-          assert.deepStrictEqual(run.tests.map((test) => test.labels), expectedLabels)
+          const report = yield* Test.run(root)
+          assert.deepStrictEqual(report.tests.map((test) => test.id), ["0", "1"])
+          assert.deepStrictEqual(report.tests.map((test) => test.labels), expectedLabels)
         })
       }
     })
@@ -541,13 +545,13 @@ export default Test.root("Specs")(function*() {
           yield* Test.test("direct")(Effect.void)
           yield* Test.suite("nested")([Test.test("deep")(Effect.void)])
         })
-        const run = yield* runSpec(root)
-        assert.deepStrictEqual(TestAnnotation.get(testOf(run, "direct").annotations, TestAnnotation.tagged), [
-          "from-root"
-        ])
-        assert.deepStrictEqual(TestAnnotation.get(testOf(run, "deep").annotations, TestAnnotation.tagged), [
-          "from-root"
-        ])
+        const report = yield* Test.run(root)
+        assert.deepStrictEqual(
+          report.tests.map((
+            test
+          ) => [test.labels.join(" › "), TestAnnotation.get(test.annotations, TestAnnotation.tagged)]),
+          [["file › direct", ["from-root"]], ["file › nested › deep", ["from-root"]]]
+        )
       })
 
       yield* Test.test("root retries and env apply to direct and nested tests")(function*() {
@@ -565,8 +569,8 @@ export default Test.root("Specs")(function*() {
             })
           ])
         })
-        const run = yield* runSpec(root)
-        assert.strictEqual(run.summary.passed, 2)
+        const report = yield* Test.run(root)
+        assert.strictEqual(report.summary.passed, 2)
         assert.strictEqual(attempts, 2)
         assert.deepStrictEqual(observed, ["yes", "yes"])
       })
@@ -583,8 +587,8 @@ export default Test.root("Specs")(function*() {
             })
           ])
         })
-        const run = yield* runSpec(root)
-        assert.strictEqual(run.summary.passed, 2)
+        const report = yield* Test.run(root)
+        assert.strictEqual(report.summary.passed, 2)
         assert.deepStrictEqual(observed, ["pong", "pong"])
       })
 
@@ -600,8 +604,8 @@ export default Test.root("Specs")(function*() {
             })
           ])
         })
-        const run = yield* runSpec(root)
-        assert.strictEqual(run.summary.passed, 2)
+        const report = yield* Test.run(root)
+        assert.strictEqual(report.summary.passed, 2)
         assert.deepStrictEqual(observed, ["pong", "pong"])
       })
     })
@@ -624,12 +628,16 @@ export default Test.root("Specs")(function*() {
         Test.afterAll(Effect.void)
       ])
 
-      const run = yield* runSpec(spec)
-      assert.strictEqual(renderTree(run.root), "{ 0 {1 1/0 1/1 1/2}}")
-      assert.strictEqual(testOf(run, "zero").id, "0")
-      assert.strictEqual(testOf(run, "a").id, "1/0")
-      assert.strictEqual(testOf(run, "b").id, "1/1")
-      assert.strictEqual(testOf(run, "c").id, "1/2")
+      const report = yield* Test.run(spec)
+      const discovered = report.events.find((event) => event._tag === "Discovered")
+      assert.isDefined(discovered)
+      assert.strictEqual(renderTree(discovered.root), "{ 0 {1 1/0 1/1 1/2}}")
+      assert.deepStrictEqual(report.tests.map((test) => [test.labels.join(" › "), test.id]), [
+        ["root › zero", "0"],
+        ["root › one › a", "1/0"],
+        ["root › one › b", "1/1"],
+        ["root › one › c", "1/2"]
+      ])
     })
 
     yield* Test.suite("a test keeps its id however it is selected")(function*() {
@@ -652,9 +660,11 @@ export default Test.root("Specs")(function*() {
 
       for (const [name, select] of selections) {
         yield* Test.test(`keeps id 1/1 when selected with ${name}`)(function*() {
-          const run = yield* runSpec(spec, select === undefined ? undefined : { select })
-          assert.strictEqual(testOf(run, "target").id, "1/1")
-          const targetNode = nodesOf(run.root).find(
+          const report = yield* Test.run(spec, select === undefined ? undefined : { select })
+          assert.strictEqual(TestReport.test(report, ["root", "group", "target"])?.id, "1/1")
+          const discovered = report.events.find((event) => event._tag === "Discovered")
+          assert.isDefined(discovered)
+          const targetNode = nodesOf(discovered.root).find(
             (node) => node._tag === "Test" && node.labels[node.labels.length - 1] === "target"
           )
           assert.strictEqual(targetNode?.id, "1/1")
@@ -675,9 +685,8 @@ export default Test.root("Specs")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(testOf(run, "top").labels, ["top"])
-      assert.deepStrictEqual(testOf(run, "leaf").labels, ["outer", "inner", "leaf"])
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(report.tests.map((test) => test.labels), [["top"], ["outer", "inner", "leaf"]])
     })
 
     yield* Test.suite("named specs")(function*() {
@@ -685,19 +694,21 @@ export default Test.root("Specs")(function*() {
       const beta = Test.test("solo")(Effect.void)
 
       yield* Test.test("specs given by name form one group with their names as ids")(function*() {
-        const run = yield* runSpec({ alpha, beta })
-        assert.strictEqual(renderTree(run.root), "{ {alpha alpha/0 alpha/1} beta}")
-        assert.strictEqual(testOf(run, "first").id, "alpha/0")
-        assert.strictEqual(testOf(run, "second").id, "alpha/1")
-        assert.strictEqual(testOf(run, "solo").id, "beta")
-        assert.deepStrictEqual(testOf(run, "first").labels, ["a", "first"])
-        assert.deepStrictEqual(testOf(run, "solo").labels, ["solo"])
+        const report = yield* Test.run({ alpha, beta })
+        const discovered = report.events.find((event) => event._tag === "Discovered")
+        assert.isDefined(discovered)
+        assert.strictEqual(renderTree(discovered.root), "{ {alpha alpha/0 alpha/1} beta}")
+        assert.deepStrictEqual(report.tests.map((test) => [test.id, test.labels]), [
+          ["alpha/0", ["a", "first"]],
+          ["alpha/1", ["a", "second"]],
+          ["beta", ["solo"]]
+        ])
       })
 
       yield* Test.test("reordering named specs keeps their ids")(function*() {
-        const run = yield* runSpec({ beta, alpha })
-        assert.strictEqual(testOf(run, "first").id, "alpha/0")
-        assert.strictEqual(testOf(run, "solo").id, "beta")
+        const report = yield* Test.run({ beta, alpha })
+        assert.strictEqual(TestReport.test(report, ["a", "first"])?.id, "alpha/0")
+        assert.strictEqual(TestReport.test(report, ["solo"])?.id, "beta")
       })
     })
   })

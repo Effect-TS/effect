@@ -1,7 +1,17 @@
 import { assert } from "@effect/vitest"
 import { Clock, Config, Console, Context, Deferred, Effect, Exit, Fiber, Layer, Random, References } from "effect"
-import { Test, TestAnnotation, TestClock, TestConsole, TestLogger, TestRandom, TestServices } from "effect/testing"
-import { outcomes, outputOf, runSpec, suiteOf, testOf } from "./support.ts"
+import {
+  Test,
+  TestAnnotation,
+  TestClock,
+  TestConsole,
+  type TestEvent,
+  TestLogger,
+  TestRandom,
+  TestReport,
+  TestServices
+} from "effect/testing"
+import { outcomes, outputOf } from "./support.ts"
 
 class LiveMarker extends Context.Service<LiveMarker, string>()("LiveMarker") {
   static readonly layer = Layer.succeed(LiveMarker, "live")
@@ -113,14 +123,14 @@ export default Test.root("Services")(function*() {
     for (const row of isolationRows) {
       yield* Test.test(`every run of every test gets its own ${row.name}`)(function*() {
         const firstOptions = "firstOptions" in row ? row.firstOptions : {}
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.test({ label: "first", ...firstOptions })(row.first),
             Test.test("second")(row.second)
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "s › first": "Succeeded", "s › second": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › first": "Succeeded", "s › second": "Succeeded" })
       })
     }
 
@@ -135,7 +145,7 @@ export default Test.root("Services")(function*() {
         let firstSeededDraw = 0
         let secondSeededDraw = 0
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.test({ label: "t", seed: 42, ...row.options })(function*() {
             attempt++
             assert.strictEqual(yield* Clock.currentTimeMillis, 0)
@@ -155,7 +165,7 @@ export default Test.root("Services")(function*() {
           })
         )
 
-        assert.deepStrictEqual(outcomes(run), { t: "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { t: "Succeeded" })
         assert.strictEqual(attempt, 2)
         assert.strictEqual(secondSeededDraw, firstSeededDraw)
       })
@@ -172,7 +182,7 @@ export default Test.root("Services")(function*() {
         let finalTime = -1
         let wokeAtEnd = false
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.test("clock")(function*() {
             initial = yield* Clock.currentTimeMillis
             yield* Effect.yieldNow
@@ -195,7 +205,7 @@ export default Test.root("Services")(function*() {
           })
         )
 
-        assert.deepStrictEqual(outcomes(run), { clock: "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { clock: "Succeeded" })
         assert.strictEqual(initial, 0)
         assert.strictEqual(afterYield, 0)
         assert.strictEqual(midpoint, 30 * 60 * 1000)
@@ -213,13 +223,13 @@ export default Test.root("Services")(function*() {
       }
       let frameInsideTest: References.StackFrame | undefined = hostFrame
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test("t")(function*() {
           frameInsideTest = yield* References.CurrentStackFrame
         })
       ).pipe(Effect.provideService(References.CurrentStackFrame, hostFrame))
 
-      assert.deepStrictEqual(outcomes(run), { t: "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { t: "Succeeded" })
       assert.isUndefined(frameInsideTest)
     })
   })
@@ -249,7 +259,7 @@ export default Test.root("Services")(function*() {
           let hasTestRandom = true
           let draw = -1
 
-          const run = yield* runSpec(row.build(Effect.gen(function*() {
+          const report = yield* Test.run(row.build(Effect.gen(function*() {
             before = yield* Clock.currentTimeMillis
             yield* Effect.sleep("5 millis")
             after = yield* Clock.currentTimeMillis
@@ -259,7 +269,7 @@ export default Test.root("Services")(function*() {
             draw = yield* Random.next
           })))
 
-          assert.strictEqual(run.summary.passed, 1)
+          assert.strictEqual(report.summary.passed, 1)
           assert.isAbove(before, 0)
           assert.isAtLeast(after, before)
           assert.isFalse(hasTestClock)
@@ -267,7 +277,7 @@ export default Test.root("Services")(function*() {
           assert.isFalse(hasTestRandom)
           assert.isAtLeast(draw, 0)
           assert.isBelow(draw, 1)
-          assert.isUndefined(TestAnnotation.get(testOf(run, "t").annotations, TestAnnotation.seed))
+          assert.isUndefined(TestAnnotation.get(report.tests[0].annotations, TestAnnotation.seed))
         }
       )
     }
@@ -281,7 +291,7 @@ export default Test.root("Services")(function*() {
         let fedInt = 0
         let testLogMessages: ReadonlyArray<string> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "live", layer: TestServices.live })([
             Test.test("inherits-live")(function*() {
               liveClockTime = yield* Clock.currentTimeMillis
@@ -300,7 +310,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "live › inherits-live": "Succeeded",
           "live › opts-back-in": "Succeeded"
         })
@@ -321,7 +331,7 @@ export default Test.root("Services")(function*() {
         let testClockBefore = -1
         let testClockAfter = -1
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.test({ label: "t", layer: Layer.provide(Db.layer, TestServices.live) })(function*() {
             dbBuiltAt = (yield* Db).builtAt
             testClockBefore = yield* Clock.currentTimeMillis
@@ -330,7 +340,7 @@ export default Test.root("Services")(function*() {
           })
         )
 
-        assert.deepStrictEqual(outcomes(run), { t: "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { t: "Succeeded" })
         assert.isAbove(dbBuiltAt, 0)
         assert.strictEqual(testClockBefore, 0)
         assert.strictEqual(testClockAfter, 10_000)
@@ -340,7 +350,7 @@ export default Test.root("Services")(function*() {
     yield* Test.test("a live test's logs are still captured as its output")(function*() {
       let entriesInBody: ReadonlyArray<string> = []
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test({ label: "live-logs", layer: TestServices.live })(function*() {
           yield* Effect.logInfo("live info")
           yield* Effect.logWarning("live warn")
@@ -348,9 +358,9 @@ export default Test.root("Services")(function*() {
         })
       )
 
-      assert.deepStrictEqual(outcomes(run), { "live-logs": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "live-logs": "Succeeded" })
       assert.deepStrictEqual(entriesInBody, ["Info live info", "Warn live warn"])
-      assert.deepStrictEqual(outputOf(testOf(run, "live-logs")), ["Info live info", "Warn live warn"])
+      assert.deepStrictEqual(outputOf(TestReport.test(report, ["live-logs"])!), ["Info live info", "Warn live warn"])
     })
 
     yield* Test.test({ label: "reading the TestConsole of a live test dies, saying why", layer: TestServices.live })(
@@ -373,7 +383,7 @@ export default Test.root("Services")(function*() {
         let secondBefore = -1
         let backgroundWoke = false
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: SharedClockService.layer })([
             Test.test("first")(function*() {
               const service = yield* SharedClockService
@@ -390,7 +400,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "s › first": "Succeeded", "s › second": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › first": "Succeeded", "s › second": "Succeeded" })
         assert.isAbove(builtAt, 0)
         assert.strictEqual(firstBefore, 0)
         assert.strictEqual(firstAfter, 5_000)
@@ -406,7 +416,7 @@ export default Test.root("Services")(function*() {
         const hookTimes: Array<number> = []
         const testTimes: Record<string, number> = {}
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: TestClock.layer() })([
             Test.beforeAll(TestClock.adjust("10 seconds")),
             Test.beforeEach(Effect.map(Clock.currentTimeMillis, (now) => void hookTimes.push(now))),
@@ -428,7 +438,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "s › first": "Succeeded",
           "s › second": "Succeeded",
           "s › own-clock": "Succeeded",
@@ -462,7 +472,7 @@ export default Test.root("Services")(function*() {
         )
 
         let testSeed = 0
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", seed: 42, shared: sharedLayer })([
             Test.beforeAll(record("beforeAll")),
             Test.beforeEach(record("beforeEach")),
@@ -478,7 +488,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "s › made": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › made": "Succeeded" })
         assert.strictEqual(testSeed, 42)
         assert.deepStrictEqual(observed, {
           shared: { hasTestRandom: false, drew: true },
@@ -488,7 +498,11 @@ export default Test.root("Services")(function*() {
           afterAll: { hasTestRandom: false, drew: true },
           dynamicMaker: { hasTestRandom: false, drew: true }
         })
-        assert.isUndefined(TestAnnotation.get(suiteOf(run, "SuiteEnded", "").annotations, TestAnnotation.seed))
+        const ended = report.events.find((event): event is TestEvent.SuiteEnded =>
+          event._tag === "SuiteEnded" && event.id === ""
+        )
+        assert.isDefined(ended)
+        assert.isUndefined(TestAnnotation.get(ended.annotations, TestAnnotation.seed))
       }
     )
 
@@ -501,7 +515,7 @@ export default Test.root("Services")(function*() {
       let outerEnv = ""
       let testEnv = ""
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", env: { OUTER_FLAG: "from-suite", OVERRIDE_FLAG: "suite" }, seed: 99 })([
           Test.test({
             label: "t",
@@ -521,7 +535,7 @@ export default Test.root("Services")(function*() {
         ])
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Ignored" })
+      assert.deepStrictEqual(outcomes(report), { "s › t": "Ignored" })
       assert.isAbove(clockTime, 0)
       assert.isFalse(hasTestClock)
       assert.isTrue(isLiveConsole)
@@ -544,7 +558,7 @@ export default Test.root("Services")(function*() {
         let consoleLines: ReadonlyArray<unknown> = []
         let logMessages: ReadonlyArray<string> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "dyn", env: { DYN_ENV: "from-dynamic" }, seed: 12 })([
             Test.dynamic(function*() {
               clockTime = yield* Clock.currentTimeMillis
@@ -562,7 +576,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "dyn › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "dyn › t": "Succeeded" })
         assert.isAbove(clockTime, 0)
         assert.isFalse(hasTestClock)
         assert.isFalse(hasTestRandom)
@@ -571,7 +585,7 @@ export default Test.root("Services")(function*() {
         assert.strictEqual(envValue, "from-dynamic")
         assert.deepStrictEqual(consoleLines, ["from-maker"])
         assert.deepStrictEqual(logMessages, ["maker-log"])
-        assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "")), ["Info maker-log"])
+        assert.deepStrictEqual(outputOf(TestReport.suite(report, ["dyn"])!), ["Info maker-log"])
       }
     )
   })
@@ -593,7 +607,7 @@ export default Test.root("Services")(function*() {
 
       const sharedLayer = Layer.effect(LiveMarker, read("shared").pipe(Effect.as("ok")))
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", shared: sharedLayer })([
           Test.beforeAll(read("beforeAll")),
           Test.beforeEach(read("beforeEach")),
@@ -608,7 +622,7 @@ export default Test.root("Services")(function*() {
         { services: customServices }
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded", "s › made": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded", "s › made": "Succeeded" })
       assert.deepStrictEqual(observed, {
         shared: "default",
         beforeAll: "default",

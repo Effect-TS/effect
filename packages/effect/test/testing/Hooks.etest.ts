@@ -1,7 +1,17 @@
 import { assert } from "@effect/vitest"
 import { Cause, Clock, Config, Console, Context, Effect, Exit, Layer, Option, Random } from "effect"
-import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor, TestLogger, TestRandom } from "effect/testing"
-import { failureText, makeNotes, outcomes, outputOf, runSpec, suiteOf, testOf } from "./support.ts"
+import {
+  Test,
+  TestAnnotation,
+  TestClock,
+  TestConsole,
+  type TestEvent,
+  TestExecutor,
+  TestLogger,
+  TestRandom,
+  TestReport
+} from "effect/testing"
+import { failureText, makeNotes, outcomes, outputOf } from "./support.ts"
 
 class OuterStore extends Context.Service<OuterStore, { readonly tag: string }>()("OuterStore") {
   static readonly layer = Layer.sync(OuterStore, () => ({ tag: "outer" }))
@@ -45,7 +55,7 @@ export default Test.root("Hooks")(function*() {
     yield* Test.test("beforeEach, afterEach and aroundEach run around every test of their suite and nested suites")(
       function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("outer")([
             Test.beforeEach(note("before")),
             Test.aroundEach(note("around-before"), note("around-after")),
@@ -54,7 +64,7 @@ export default Test.root("Hooks")(function*() {
             Test.suite("inner")([Test.test("nested")(note("nested"))])
           ])
         )
-        assert.deepStrictEqual(outcomes(run), {
+        assert.deepStrictEqual(outcomes(report), {
           "outer › direct": "Succeeded",
           "outer › inner › nested": "Succeeded"
         })
@@ -190,13 +200,13 @@ export default Test.root("Hooks")(function*() {
       for (const [name, makeHooks, expected] of hooks) {
         yield* Test.test(`${name} accepts an Effect and a generator function`)(function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(
+          const report = yield* Test.run(
             Test.suite("s")([
               ...makeHooks(note),
               Test.test("t")(note("body"))
             ])
           )
-          assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+          assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
           assert.deepStrictEqual(notes, expected)
         })
       }
@@ -232,8 +242,8 @@ export default Test.root("Hooks")(function*() {
       for (const [name, build] of forms) {
         yield* Test.test(`hooks declared after a test still apply to it in ${name}`)(function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(build(note))
-          assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+          const report = yield* Test.run(build(note))
+          assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
           assert.deepStrictEqual(notes, ["beforeAll", "beforeEach", "body", "afterEach", "afterAll"])
         })
       }
@@ -241,7 +251,7 @@ export default Test.root("Hooks")(function*() {
 
     yield* Test.test("before-hooks run outermost first in order given, and after-hooks in reverse")(function*() {
       const { note, notes } = makeNotes()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.aroundEach(note("a before"), note("a after")),
           Test.suite("inner")([
@@ -252,7 +262,7 @@ export default Test.root("Hooks")(function*() {
           Test.aroundEach(note("b before"), note("b after"))
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "s › inner › t": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "s › inner › t": "Succeeded" })
       assert.deepStrictEqual(notes, [
         "a before",
         "b before",
@@ -268,7 +278,7 @@ export default Test.root("Hooks")(function*() {
 
     yield* Test.test("outer suite beforeAll runs first and its afterAll runs last")(function*() {
       const { note, notes } = makeNotes()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("outer")([
           Test.aroundAll(note("outer-1 before"), note("outer-1 after")),
           Test.suite("inner")([
@@ -278,7 +288,7 @@ export default Test.root("Hooks")(function*() {
           Test.aroundAll(note("outer-2 before"), note("outer-2 after"))
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Succeeded" })
       assert.deepStrictEqual(notes, [
         "outer-1 before",
         "outer-2 before",
@@ -294,7 +304,7 @@ export default Test.root("Hooks")(function*() {
       yield* Test.test("each-hooks run on every retry while all-hooks run once")(function*() {
         const { note, notes } = makeNotes()
         let attempts = 0
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.beforeAll(note("beforeAll")),
             Test.afterAll(note("afterAll")),
@@ -307,7 +317,7 @@ export default Test.root("Hooks")(function*() {
             })
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › flaky": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › flaky": "Succeeded" })
         assert.deepStrictEqual(notes, [
           "beforeAll",
           "before",
@@ -326,7 +336,7 @@ export default Test.root("Hooks")(function*() {
       yield* Test.test("each-hooks run on every repeat while all-hooks run once")(function*() {
         const { note, notes } = makeNotes()
         let count = 0
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.beforeAll(note("beforeAll")),
             Test.afterAll(note("afterAll")),
@@ -338,7 +348,7 @@ export default Test.root("Hooks")(function*() {
             })
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › repeated": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › repeated": "Succeeded" })
         assert.deepStrictEqual(notes, [
           "beforeAll",
           "before",
@@ -361,7 +371,7 @@ export default Test.root("Hooks")(function*() {
       yield* Test.test("fails the test without running it, runs earlier after-hooks, and skips later hooks")(
         function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(
+          const report = yield* Test.run(
             Test.suite("outer")([
               Test.aroundEach(note("h1 before"), note("h1 after")),
               Test.aroundEach(Effect.andThen(note("h2 before"), Effect.fail("beforeEach boom")), note("h2 after")),
@@ -372,15 +382,15 @@ export default Test.root("Hooks")(function*() {
               ])
             ])
           )
-          assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Failed" })
-          assert.include(failureText(run, "t"), "beforeEach boom")
+          assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Failed" })
+          assert.include(failureText(TestReport.test(report, ["outer", "inner", "t"])), "beforeEach boom")
           assert.deepStrictEqual(notes, ["h1 before", "h2 before", "h1 after"])
         }
       )
 
       yield* Test.test("runs an outer suite's after-hook when an inner suite's beforeEach fails")(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("outer")([
             Test.aroundEach(note("outer before"), note("outer after")),
             Test.suite("inner")([
@@ -389,36 +399,36 @@ export default Test.root("Hooks")(function*() {
             ])
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "outer › inner › t": "Failed" })
-        assert.include(failureText(run, "t"), "inner boom")
+        assert.deepStrictEqual(outcomes(report), { "outer › inner › t": "Failed" })
+        assert.include(failureText(TestReport.test(report, ["outer", "inner", "t"])), "inner boom")
         assert.deepStrictEqual(notes, ["outer before", "inner before", "outer after"])
       })
     })
 
     yield* Test.suite("a failing afterEach")(function*() {
       yield* Test.test("fails a passing test")(function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.afterEach(Effect.fail("afterEach boom")),
             Test.test("t")(Effect.void)
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Failed" })
-        assert.include(failureText(run, "t"), "afterEach boom")
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Failed" })
+        assert.include(failureText(TestReport.test(report, ["s", "t"])), "afterEach boom")
       })
 
       yield* Test.test("combines its failure with the body's failure and still runs earlier after-hooks")(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.afterEach(Effect.andThen(note("outer-after"), Effect.fail("outer after boom"))),
             Test.afterEach(Effect.andThen(note("inner-after"), Effect.fail("inner after boom"))),
             Test.test("t")(Effect.fail("body boom"))
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Failed" })
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Failed" })
         assert.deepStrictEqual(notes, ["inner-after", "outer-after"])
-        const text = failureText(run, "t")
+        const text = failureText(TestReport.test(report, ["s", "t"]))
         assert.include(text, "body boom")
         assert.include(text, "inner after boom")
         assert.include(text, "outer after boom")
@@ -436,8 +446,8 @@ export default Test.root("Hooks")(function*() {
       for (const [kind, testCase] of endings) {
         yield* Test.test(`afterEach runs after ${kind}`)(function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(Test.suite("s")([Test.afterEach(note("after")), testCase]))
-          assert.deepStrictEqual(outcomes(run), { "s › t": "Failed" })
+          const report = yield* Test.run(Test.suite("s")([Test.afterEach(note("after")), testCase]))
+          assert.deepStrictEqual(outcomes(report), { "s › t": "Failed" })
           assert.deepStrictEqual(notes, ["after"])
         })
       }
@@ -447,7 +457,7 @@ export default Test.root("Hooks")(function*() {
       "a failing beforeAll fails every test beneath with its cause without running or starting them"
     )(function*() {
       const { note, notes } = makeNotes()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("outer")([
           Test.aroundAll(note("all1-before"), note("all1-after")),
           Test.aroundAll(Effect.andThen(note("all2-before"), Effect.fail("setup boom")), note("all2-after")),
@@ -460,57 +470,60 @@ export default Test.root("Hooks")(function*() {
           ])
         ])
       )
-      assert.deepStrictEqual(outcomes(run), {
+      assert.deepStrictEqual(outcomes(report), {
         "outer › direct": "Failed",
         "outer › inner › nested": "Failed"
       })
-      assert.include(failureText(run, "direct"), "setup boom")
-      assert.include(failureText(run, "nested"), "setup boom")
-      assert.deepStrictEqual(run.events.filter((event) => event._tag === "TestStarted"), [])
+      assert.include(failureText(TestReport.test(report, ["outer", "direct"])), "setup boom")
+      assert.include(failureText(TestReport.test(report, ["outer", "inner", "nested"])), "setup boom")
+      assert.deepStrictEqual(report.events.filter((event) => event._tag === "TestStarted"), [])
       assert.deepStrictEqual(notes, ["all1-before", "all2-before", "all1-after"])
     })
 
     yield* Test.test("a failing afterAll fails the suite after its tests, which keep their results")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.afterAll(Effect.fail("teardown boom")),
           Test.test("ok")(Effect.void),
           Test.test("bad")(Effect.fail("test boom"))
         ])
       )
-      assert.deepStrictEqual(outcomes(run), {
+      assert.deepStrictEqual(outcomes(report), {
         "s › ok": "Succeeded",
         "s › bad": "Failed"
       })
-      assert.strictEqual(run.summary.passed, 1)
-      assert.strictEqual(run.summary.failed, 2)
+      assert.strictEqual(report.summary.passed, 1)
+      assert.strictEqual(report.summary.failed, 2)
 
-      const suiteFailed = suiteOf(run, "SuiteFailed", "")
+      const suiteFailed = report.events.find((event): event is TestEvent.SuiteFailed =>
+        event._tag === "SuiteFailed" && event.id === ""
+      )
+      assert.isDefined(suiteFailed)
       assert.include(Cause.pretty(suiteFailed.cause), "teardown boom")
 
-      const failedIdx = run.events.indexOf(suiteFailed)
-      const lastTestEndedIdx = run.events.indexOf(testOf(run, "bad"))
-      const suiteEndedIdx = run.events.indexOf(suiteOf(run, "SuiteEnded", ""))
+      const failedIdx = report.events.indexOf(suiteFailed)
+      const lastTestEndedIdx = report.events.findIndex((event) => event._tag === "TestEnded" && event.id === "1")
+      const suiteEndedIdx = report.events.findIndex((event) => event._tag === "SuiteEnded" && event.id === "")
       assert.isAbove(failedIdx, lastTestEndedIdx)
       assert.isBelow(failedIdx, suiteEndedIdx)
     })
 
     yield* Test.test("afterAll runs when tests beneath failed")(function*() {
       const { note, notes } = makeNotes()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.afterAll(note("afterAll")),
           Test.test("fails")(Effect.fail("boom"))
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "s › fails": "Failed" })
+      assert.deepStrictEqual(outcomes(report), { "s › fails": "Failed" })
       assert.deepStrictEqual(notes, ["afterAll"])
     })
 
     yield* Test.suite("skipped and ignored specs")(function*() {
       yield* Test.test("beforeAll and afterAll do not run when no test beneath is selected")(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")([
             Test.suite("unselected")([
               Test.beforeAll(note("beforeAll")),
@@ -521,13 +534,13 @@ export default Test.root("Hooks")(function*() {
           ]),
           { select: { tags: ["b"] } }
         )
-        assert.deepStrictEqual(outcomes(run), { "root › kept": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "root › kept": "Succeeded" })
         assert.deepStrictEqual(notes, ["kept-body"])
       })
 
       yield* Test.test("beforeAll, afterAll and each-hooks do not run when the suite is ignored")(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", ignore: true })([
             Test.beforeAll(note("beforeAll")),
             Test.afterAll(note("afterAll")),
@@ -536,7 +549,7 @@ export default Test.root("Hooks")(function*() {
             Test.test("t")(note("body"))
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Ignored" })
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Ignored" })
         assert.deepStrictEqual(notes, [])
       })
 
@@ -548,14 +561,14 @@ export default Test.root("Hooks")(function*() {
       for (const [name, ignoredTest] of ignoredTests) {
         yield* Test.test(`each-hooks do not run for a test with ${name}`)(function*() {
           const { note, notes } = makeNotes()
-          const run = yield* runSpec(
+          const report = yield* Test.run(
             Test.suite("s")([
               Test.beforeEach(note("beforeEach")),
               Test.afterEach(note("afterEach")),
               ignoredTest
             ])
           )
-          assert.deepStrictEqual(outcomes(run), { "s › t": "Ignored" })
+          assert.deepStrictEqual(outcomes(report), { "s › t": "Ignored" })
           assert.deepStrictEqual(notes, [])
         })
       }
@@ -591,9 +604,9 @@ export default Test.root("Hooks")(function*() {
             })
           ])
 
-          const first = yield* runSpec(spec)
+          const first = yield* Test.run(spec)
           const firstTestDraws = testDraws
-          const second = yield* runSpec(spec)
+          const second = yield* Test.run(spec)
           const secondTestDraws = testDraws
 
           assert.strictEqual(first.summary.failed, 0)
@@ -606,7 +619,11 @@ export default Test.root("Hooks")(function*() {
           assert.isDefined(seedExit)
           assert.isTrue(Exit.isFailure(seedExit!))
           assert.notDeepEqual(draws[0], draws[1])
-          assert.isUndefined(TestAnnotation.get(suiteOf(first, "SuiteEnded", "").annotations, TestAnnotation.seed))
+          const ended = first.events.find((event): event is TestEvent.SuiteEnded =>
+            event._tag === "SuiteEnded" && event.id === ""
+          )
+          assert.isDefined(ended)
+          assert.isUndefined(TestAnnotation.get(ended.annotations, TestAnnotation.seed))
         })
       }
     })
@@ -627,7 +644,7 @@ export default Test.root("Hooks")(function*() {
             let innerSeen: EnvSnapshot | undefined
             let testSeen: EnvSnapshot | undefined
 
-            const run = yield* runSpec(
+            const report = yield* Test.run(
               Test.suite({ label: "outer", env: { FROM_OUTER: "outer", SHARED: "outer" } })([
                 makeHook(function*() {
                   outerSeen = yield* readEnv
@@ -643,7 +660,7 @@ export default Test.root("Hooks")(function*() {
               ])
             )
 
-            assert.strictEqual(run.summary.passed, 1)
+            assert.strictEqual(report.summary.passed, 1)
             assert.deepStrictEqual(outerSeen, {
               outer: Option.some("outer"),
               shared: Option.some("outer"),
@@ -676,7 +693,7 @@ export default Test.root("Hooks")(function*() {
           innerSeen.push(yield* InnerStore)
         })
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "outer", shared: OuterStore.layer })([
             Test.suite({ label: "inner", shared: InnerStore.layer })([
               Test.beforeAll(readStores),
@@ -689,7 +706,7 @@ export default Test.root("Hooks")(function*() {
           ])
         )
 
-        assert.strictEqual(run.summary.passed, 2)
+        assert.strictEqual(report.summary.passed, 2)
         assert.strictEqual(outerSeen.length, 8)
         assert.strictEqual(innerSeen.length, 8)
         for (const instance of outerSeen) assert.strictEqual(instance, outerSeen[0])
@@ -704,7 +721,7 @@ export default Test.root("Hooks")(function*() {
           let innerSaw: readonly [Option.Option<string>, Option.Option<string>] | undefined
           let testSaw: readonly [Option.Option<string>, Option.Option<string>] | undefined
 
-          const run = yield* runSpec(
+          const report = yield* Test.run(
             Test.suite({ label: "outer", layer: SuiteOnly.layer })([
               makeHook(function*() {
                 outerSaw = [yield* Effect.serviceOption(SuiteOnly), yield* Effect.serviceOption(TestOnly)]
@@ -720,7 +737,7 @@ export default Test.root("Hooks")(function*() {
             ])
           )
 
-          assert.strictEqual(run.summary.passed, 1)
+          assert.strictEqual(report.summary.passed, 1)
           assert.deepStrictEqual(outerSaw, [Option.none(), Option.none()])
           assert.deepStrictEqual(innerSaw, [Option.none(), Option.none()])
           assert.deepStrictEqual(testSaw, [Option.some("suite-layer"), Option.some("test-layer")])
@@ -734,7 +751,7 @@ export default Test.root("Hooks")(function*() {
         let afterAllLogs: ReadonlyArray<string> = []
         let testLogs: ReadonlyArray<string> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.beforeAll(Effect.logInfo("log-beforeAll")),
             Test.beforeEach(Effect.logInfo("log-beforeEach")),
@@ -751,12 +768,15 @@ export default Test.root("Hooks")(function*() {
           ])
         )
 
-        assert.strictEqual(run.summary.passed, 1)
+        assert.strictEqual(report.summary.passed, 1)
         assert.deepStrictEqual(testLogs, ["log-test"])
         assert.deepStrictEqual(afterEachLogs, ["log-beforeAll", "log-beforeEach"])
         assert.deepStrictEqual(afterAllLogs, ["log-beforeAll", "log-beforeEach"])
-        assert.deepStrictEqual(outputOf(testOf(run, "t")), ["Info log-test"])
-        assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "")), ["Info log-beforeAll", "Info log-beforeEach"])
+        assert.deepStrictEqual(outputOf(TestReport.test(report, ["s", "t"])!), ["Info log-test"])
+        assert.deepStrictEqual(outputOf(TestReport.suite(report, ["s"])!), [
+          "Info log-beforeAll",
+          "Info log-beforeEach"
+        ])
       })
 
       yield* Test.test("a hook uses its suite's TestConsole and does not see a test's console writes")(function*() {
@@ -764,7 +784,7 @@ export default Test.root("Hooks")(function*() {
         let afterAllConsole: ReadonlyArray<unknown> = []
         let testConsole: ReadonlyArray<unknown> = []
 
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.beforeAll(Console.log("con-beforeAll")),
             Test.beforeEach(Console.log("con-beforeEach")),
@@ -781,7 +801,7 @@ export default Test.root("Hooks")(function*() {
           ])
         )
 
-        assert.strictEqual(run.summary.passed, 1)
+        assert.strictEqual(report.summary.passed, 1)
         assert.deepStrictEqual(testConsole, ["con-test"])
         assert.deepStrictEqual(afterEachConsole, ["con-beforeAll", "con-beforeEach"])
         assert.deepStrictEqual(afterAllConsole, ["con-beforeAll", "con-beforeEach"])
@@ -791,7 +811,7 @@ export default Test.root("Hooks")(function*() {
     yield* Test.suite("sharing state through a shared service")(function*() {
       yield* Test.test("what beforeAll puts in a shared service is seen by every test")(function*() {
         const seen: Array<string> = []
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", shared: SharedBoard.layer })([
             Test.beforeAll(function*() {
               const board = yield* SharedBoard
@@ -806,7 +826,7 @@ export default Test.root("Hooks")(function*() {
           ])
         )
 
-        assert.strictEqual(run.summary.passed, 2)
+        assert.strictEqual(report.summary.passed, 2)
         assert.deepStrictEqual(seen, ["initialized", "initialized"])
       })
 
@@ -817,7 +837,7 @@ export default Test.root("Hooks")(function*() {
             readonly board: { readonly turn: number; readonly rows: ReadonlyArray<string> }
           }> = []
 
-          const run = yield* runSpec(
+          const report = yield* Test.run(
             Test.suite({ label: "s", shared: SharedBoard.layer, layer: RunSnapshot.layer })([
               Test.beforeEach(function*() {
                 const board = yield* SharedBoard
@@ -845,7 +865,7 @@ export default Test.root("Hooks")(function*() {
             ])
           )
 
-          assert.strictEqual(run.summary.passed, 2)
+          assert.strictEqual(report.summary.passed, 2)
           assert.deepStrictEqual(seen, [
             { snapshot: { turn: 1, rows: ["ready-1"] }, board: { turn: 1, rows: ["ready-1"] } },
             { snapshot: { turn: 2, rows: ["ready-2"] }, board: { turn: 2, rows: ["ready-2"] } }
@@ -857,14 +877,14 @@ export default Test.root("Hooks")(function*() {
     yield* Test.suite("resources acquired by hooks")(function*() {
       yield* Test.test("what an each-hook acquired is released after the afterEach hooks of the run")(function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("s")([
             Test.beforeEach(Effect.acquireRelease(note("acquire-before"), () => note("release-before"))),
             Test.afterEach(Effect.acquireRelease(note("afterEach"), () => note("release-after"))),
             Test.test("t")(note("body"))
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › t": "Succeeded" })
         assert.deepStrictEqual(notes, ["acquire-before", "body", "afterEach", "release-after", "release-before"])
       })
 

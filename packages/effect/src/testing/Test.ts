@@ -1142,7 +1142,7 @@ export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => 
  *     Test.test("divides")(Effect.fail("not a number"))
  *   ]))
  *   report.summary.failed // => 1
- *   TestReport.test(report, "math › divides")?.result?._tag // => "Failed"
+ *   TestReport.test(report, ["math", "divides"])?.result?._tag // => "Failed"
  * })
  * ```
  *

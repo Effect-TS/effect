@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Config, Context, Deferred, Duration, Effect, Layer, Option } from "effect"
-import { Test, TestAnnotation, TestSettings } from "effect/testing"
-import { makeNotes, nodesOf, outcomes, runSpec, testOf } from "./support.ts"
+import { Test, TestAnnotation, TestReport, TestSettings } from "effect/testing"
+import { makeNotes, nodesOf, outcomes } from "./support.ts"
 
 // A service a suite shares, which its tests need
 class Database extends Context.Service<Database, { readonly name: string }>()("test/Options/Database") {
@@ -106,8 +106,8 @@ export default Test.root("Options")(function*() {
           ])
         ])
 
-        const run = yield* runSpec(spec, { settings: row.run })
-        assert.strictEqual(run.summary.failed, 0)
+        const report = yield* Test.run(spec, { settings: row.run })
+        assert.strictEqual(report.summary.failed, 0)
         assert.deepStrictEqual(
           [seen["from-run"], seen["from-outer"], seen["from-inner"], seen["from-test"]],
           row.expected
@@ -129,10 +129,10 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec, {
+      const report = yield* Test.run(spec, {
         settings: { env: { A: "run", B: "run", C: "run", D: "run", F: "run", G: "run" } }
       })
-      assert.strictEqual(run.summary.failed, 0)
+      assert.strictEqual(report.summary.failed, 0)
       assert.deepStrictEqual(observed, {
         A: Option.some("run"),
         B: Option.some("outer"),
@@ -158,8 +158,8 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), {
         "outer › inherits-fail": "Succeeded",
         "outer › inherits-pass": "Failed",
         "outer › undoes-pass": "Succeeded",
@@ -182,8 +182,8 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), {
         "static › stays-ignored": "Ignored",
         "static › unignored": "Succeeded",
         "effectful › stays-ignored": "Ignored",
@@ -195,7 +195,7 @@ export default Test.root("Options")(function*() {
     yield* Test.test("a test that undoes its suite's ignore runs with the suite's shared layer and beforeAll hooks")(
       function*() {
         const { note, notes } = makeNotes()
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "s", ignore: true, shared: Database.layer })([
             Test.beforeAll(note("beforeAll")),
             Test.test({ label: "unignored", ignore: false })(function*() {
@@ -203,21 +203,21 @@ export default Test.root("Options")(function*() {
             })
           ])
         )
-        assert.deepStrictEqual(outcomes(run), { "s › unignored": "Succeeded" })
+        assert.deepStrictEqual(outcomes(report), { "s › unignored": "Succeeded" })
         assert.deepStrictEqual(notes, ["beforeAll", "body sees shared"])
       }
     )
 
     yield* Test.test("a suite whose tests are all ignored sets nothing up")(function*() {
       const { note, notes } = makeNotes()
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", ignore: true, shared: Database.layer })([
           Test.beforeAll(note("beforeAll")),
           Test.test("ignored")(Effect.void),
           Test.suite("inner")([Test.test("also ignored")(Effect.void)])
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "s › ignored": "Ignored", "s › inner › also ignored": "Ignored" })
+      assert.deepStrictEqual(outcomes(report), { "s › ignored": "Ignored", "s › inner › also ignored": "Ignored" })
       assert.deepStrictEqual(notes, [])
     })
 
@@ -238,8 +238,8 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.strictEqual(run.summary.failed, 0)
+      const report = yield* Test.run(spec)
+      assert.strictEqual(report.summary.failed, 0)
       assert.deepStrictEqual(notes, ["start-1", "end-1", "start-2", "end-2"])
     })
 
@@ -252,8 +252,8 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), {
         "outer › parallel › waiter": "Succeeded",
         "outer › parallel › signaler": "Succeeded"
       })
@@ -268,18 +268,22 @@ export default Test.root("Options")(function*() {
         ])
       ])
 
-      const run = yield* runSpec(spec)
+      const report = yield* Test.run(spec)
       const expected = ["outer", "shared", "inner", "leaf"]
 
-      const node = nodesOf(run.root).find((n) => n._tag === "Test")
+      const discovered = report.events.find((e) => e._tag === "Discovered")
+      assert.isDefined(discovered)
+      const node = nodesOf(discovered.root).find((n) => n._tag === "Test")
       assert.isDefined(node)
       assert.deepStrictEqual(TestAnnotation.get(node!.annotations, TestAnnotation.tagged), expected)
 
-      const started = run.events.find((e) => e._tag === "TestStarted")
+      const started = report.events.find((e) => e._tag === "TestStarted")
       assert.isDefined(started)
       assert.deepStrictEqual(TestAnnotation.get(started!.annotations, TestAnnotation.tagged), expected)
 
-      assert.deepStrictEqual(TestAnnotation.get(testOf(run, "leaf").annotations, TestAnnotation.tagged), expected)
+      const leaf = TestReport.test(report, ["outer", "inner", "leaf"])
+      assert.isDefined(leaf)
+      assert.deepStrictEqual(TestAnnotation.get(leaf.annotations, TestAnnotation.tagged), expected)
     })
   })
 
@@ -316,17 +320,24 @@ export default Test.root("Options")(function*() {
         })
       ])
 
-      const run = yield* runSpec(spec)
-      assert.strictEqual(run.summary.passed, 3)
+      const report = yield* Test.run(spec)
+      assert.strictEqual(report.summary.passed, 3)
       assert.deepStrictEqual(settingsByTest.before, TestSettings.defaults)
       assert.deepStrictEqual(settingsByTest.after, TestSettings.defaults)
       assert.strictEqual(settingsByTest.inside.retries, 3)
       assert.deepStrictEqual(envByTest.before, Option.none())
       assert.deepStrictEqual(envByTest.after, Option.none())
       assert.deepStrictEqual(envByTest.inside, Option.some("yes"))
-      assert.deepStrictEqual(TestAnnotation.get(testOf(run, "before").annotations, TestAnnotation.tagged), [])
-      assert.deepStrictEqual(TestAnnotation.get(testOf(run, "after").annotations, TestAnnotation.tagged), [])
-      assert.deepStrictEqual(TestAnnotation.get(testOf(run, "inside").annotations, TestAnnotation.tagged), ["scoped"])
+      const expectedTags = [
+        [["parent", "before"], []],
+        [["parent", "after"], []],
+        [["parent", "configured", "inside"], ["scoped"]]
+      ] as const
+      for (const [labels, tags] of expectedTags) {
+        const test = TestReport.test(report, labels)
+        assert.isDefined(test)
+        assert.deepStrictEqual(TestAnnotation.get(test.annotations, TestAnnotation.tagged), tags)
+      }
     })
 
     yield* Test.test("a suite's failing and ignore options do not leak to siblings")(function*() {
@@ -337,8 +348,8 @@ export default Test.root("Options")(function*() {
         Test.test("after")(Effect.void)
       ])
 
-      const run = yield* runSpec(spec)
-      assert.deepStrictEqual(outcomes(run), {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(outcomes(report), {
         "parent › before": "Succeeded",
         "parent › failing › expected-fail": "Succeeded",
         "parent › ignored › skipped": "Ignored",
@@ -385,8 +396,8 @@ export default Test.root("Options")(function*() {
         env: { A: "run", B: "run" }
       }
 
-      const run = yield* runSpec(spec, { settings: runSettings })
-      assert.strictEqual(run.summary.failed, 0)
+      const report = yield* Test.run(spec, { settings: runSettings })
+      assert.strictEqual(report.summary.failed, 0)
       assert.deepStrictEqual(observed.plain, { ...TestSettings.defaults, ...runSettings })
       assert.deepStrictEqual(observed.fromSuite, {
         ...TestSettings.defaults,
@@ -408,12 +419,12 @@ export default Test.root("Options")(function*() {
 
     yield* Test.test("a test without overrides runs with TestSettings.defaults")(function*() {
       let seen: TestSettings.Settings | undefined
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test("plain")(function*() {
           seen = yield* TestSettings.CurrentSettings
         })
       )
-      assert.strictEqual(run.summary.passed, 1)
+      assert.strictEqual(report.summary.passed, 1)
       assert.deepStrictEqual(seen, TestSettings.defaults)
     })
 
@@ -421,7 +432,7 @@ export default Test.root("Options")(function*() {
       let outside: TestSettings.Settings | undefined
       let insideUpdate: TestSettings.Settings | undefined
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "s", runs: 25, env: { KEY: "val" } })([
           Test.test({ label: "t", seed: 123 })(function*() {
             outside = yield* TestSettings.CurrentSettings
@@ -433,7 +444,7 @@ export default Test.root("Options")(function*() {
         ])
       )
 
-      assert.strictEqual(run.summary.passed, 1)
+      assert.strictEqual(report.summary.passed, 1)
       assert.strictEqual(outside?.runs, 25)
       assert.strictEqual(outside?.seed, 123)
       assert.deepStrictEqual(outside?.env, { KEY: "val" })
@@ -449,8 +460,10 @@ export default Test.root("Options")(function*() {
         ])
         const plain = Test.test("plain")(Effect.void)
 
-        const run = yield* runSpec({ grouped: spec, plain }, { settings: { runs: 50, seed: 9 } })
-        const testNodes = nodesOf(run.root).filter((node) => node._tag === "Test")
+        const report = yield* Test.run({ grouped: spec, plain }, { settings: { runs: 50, seed: 9 } })
+        const discovered = report.events.find((event) => event._tag === "Discovered")
+        assert.isDefined(discovered)
+        const testNodes = nodesOf(discovered.root).filter((node) => node._tag === "Test")
         const byLabel = Object.fromEntries(
           testNodes.map((node) => [node.labels[node.labels.length - 1], node.settings])
         )
@@ -484,7 +497,7 @@ export default Test.root("Options")(function*() {
       yield* Test.test(label)(function*() {
         let runs = 0
         let seenSetting: number | undefined
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.test({ label: "t", ...options })(function*() {
             runs++
             const settings = yield* TestSettings.CurrentSettings
@@ -494,21 +507,23 @@ export default Test.root("Options")(function*() {
         )
         assert.strictEqual(runs, expectedRuns)
         assert.strictEqual(seenSetting, expectedSetting)
-        assert.deepStrictEqual(outcomes(run), { t: succeeds ? "Succeeded" : "Failed" })
+        assert.deepStrictEqual(outcomes(report), { t: succeeds ? "Succeeded" : "Failed" })
       })
     }
 
     yield* Test.test("retries: Infinity runs a test until it passes")(function*() {
       let attempts = 0
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test({ label: "eventually", retries: Infinity })(function*() {
           attempts++
           if (attempts < 5) return yield* Effect.fail(`attempt ${attempts}`)
         })
       )
       assert.strictEqual(attempts, 5)
-      assert.deepStrictEqual(outcomes(run), { eventually: "Succeeded" })
-      assert.strictEqual(TestAnnotation.get(testOf(run, "eventually").annotations, TestAnnotation.retried), 4)
+      assert.deepStrictEqual(outcomes(report), { eventually: "Succeeded" })
+      const eventually = TestReport.test(report, ["eventually"])
+      assert.isDefined(eventually)
+      assert.strictEqual(TestAnnotation.get(eventually.annotations, TestAnnotation.retried), 4)
     })
   })
 })

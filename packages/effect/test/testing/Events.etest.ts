@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 import { Cause, Duration, Effect, Schema } from "effect"
 import { RpcSerialization } from "effect/rpc"
 import { Test, TestAnnotation, TestEvent, TestResult } from "effect/testing"
-import { nodesOf, renderTree, runSpec } from "./support.ts"
+import { nodesOf, renderTree, trace } from "./support.ts"
 
 const jsonCodec = RpcSerialization.json.codecFor
 
@@ -20,7 +20,7 @@ export default Test.root("Events")(function*() {
       "a run's first event is Discovered with the whole tree: ids, labels, selection, tags and settings"
     )(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite({ label: "math", tags: ["unit"], timeout: "2 seconds", env: { OUTER: "1", SHARED: "a" } })(
             function*() {
               yield* Test.suite({ label: "ops", retries: 2, env: { SHARED: "b" } })(function*() {
@@ -31,7 +31,7 @@ export default Test.root("Events")(function*() {
           )
         )
 
-        const first = run.events[0]
+        const first = report.events[0]
         assert.strictEqual(first._tag, "Discovered")
         if (first._tag !== "Discovered") return
 
@@ -69,7 +69,7 @@ export default Test.root("Events")(function*() {
 
     yield* Test.test("an unselected test has selected: false and a suite is selected when something beneath it is")(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")(function*() {
             yield* Test.suite("kept")(function*() {
               yield* Test.test({ label: "match", tags: ["pick"] })(Effect.void)
@@ -82,9 +82,11 @@ export default Test.root("Events")(function*() {
           { select: { tags: ["pick"] } }
         )
 
-        assert.strictEqual(renderTree(run.root), "{ {0 0/0 (0/1)} ({1 (1/0)})}")
+        const discovered = report.events.find((event) => event._tag === "Discovered")
+        assert.isDefined(discovered)
+        assert.strictEqual(renderTree(discovered.root), "{ {0 0/0 (0/1)} ({1 (1/0)})}")
         assert.deepStrictEqual(
-          run.tests.map((test) => test.id),
+          report.tests.flatMap((test) => test.result === undefined ? [] : [test.id]),
           ["0/0"]
         )
       }
@@ -92,14 +94,14 @@ export default Test.root("Events")(function*() {
 
     yield* Test.test("each dynamic spec made emits one more Discovered in the order the run reached them")(
       function*() {
-        const run = yield* runSpec(
+        const report = yield* Test.run(
           Test.suite("root")(function*() {
             yield* Test.dynamic(Effect.succeed(Test.suite("first")([Test.test("a")(Effect.void)])))
             yield* Test.dynamic(Effect.succeed(Test.test("second")(Effect.void)))
           })
         )
 
-        const discovered = run.events.filter((event) => event._tag === "Discovered")
+        const discovered = report.events.filter((event) => event._tag === "Discovered")
         assert.deepStrictEqual(
           discovered.map((event) => renderTree(event.root)),
           ["{ <0> <1>}", "{0 0/0}", "1"]
@@ -110,7 +112,7 @@ export default Test.root("Events")(function*() {
 
   yield* Test.suite("ordering and pre-run data")(function*() {
     yield* Test.test("suites start before and end after what they hold, and each test starts then ends")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("outer")(function*() {
           yield* Test.suite("inner")(function*() {
             yield* Test.test("passes")(Effect.void)
@@ -120,7 +122,7 @@ export default Test.root("Events")(function*() {
         })
       )
 
-      assert.deepStrictEqual(run.trace, [
+      assert.deepStrictEqual(trace(report.events), [
         "Discovered",
         "SuiteStarted ",
         "SuiteStarted 0",
@@ -142,14 +144,14 @@ export default Test.root("Events")(function*() {
         combine: (a, b) => a + b
       })
 
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite({ label: "outer", tags: ["suite-tag"] })(function*() {
           yield* Test.test({ label: "t", tags: ["test-tag"] })(TestAnnotation.record(custom, 7))
         })
       )
 
-      const started = run.events.find((event) => event._tag === "TestStarted")
-      const ended = run.events.find((event) => event._tag === "TestEnded")
+      const started = report.events.find((event) => event._tag === "TestStarted")
+      const ended = report.events.find((event) => event._tag === "TestEnded")
       assert.isDefined(started)
       assert.isDefined(ended)
       if (started?._tag !== "TestStarted" || ended?._tag !== "TestEnded") return

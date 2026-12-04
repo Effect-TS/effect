@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Effect, Exit, Random } from "effect"
-import { Test, TestAnnotation, TestRandom, TestServices } from "effect/testing"
-import { outcomes, runSpec, testOf } from "./support.ts"
+import { Test, TestAnnotation, TestRandom, TestReport, TestServices } from "effect/testing"
+import { outcomes } from "./support.ts"
 
 const drawSample = Effect.all([
   Random.nextInt,
@@ -15,7 +15,7 @@ export default Test.root("Random")(function*() {
     // K1
     yield* Test.test("each test draws from a seed of its own, recorded on it")(function*() {
       const seenSeeds: Record<string, number> = {}
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.test("a")(function*() {
             seenSeeds.a = yield* TestRandom.seed
@@ -27,8 +27,12 @@ export default Test.root("Random")(function*() {
           })
         ])
       )
-      const seedA = TestAnnotation.get(testOf(run, "a").annotations, TestAnnotation.seed)
-      const seedB = TestAnnotation.get(testOf(run, "b").annotations, TestAnnotation.seed)
+      const a = TestReport.test(report, ["s", "a"])
+      const b = TestReport.test(report, ["s", "b"])
+      assert.isDefined(a)
+      assert.isDefined(b)
+      const seedA = TestAnnotation.get(a.annotations, TestAnnotation.seed)
+      const seedB = TestAnnotation.get(b.annotations, TestAnnotation.seed)
       assert.strictEqual(seedA, seenSeeds.a)
       assert.strictEqual(seedB, seenSeeds.b)
       assert.isNumber(seedA)
@@ -39,27 +43,31 @@ export default Test.root("Random")(function*() {
     // K2
     yield* Test.test("the seed option replays the values a test drew")(function*() {
       let first: ReadonlyArray<unknown> = []
-      const run1 = yield* runSpec(
+      const run1 = yield* Test.run(
         Test.test("draws")(function*() {
           first = yield* drawSample
         })
       )
-      const recorded = TestAnnotation.get(testOf(run1, "draws").annotations, TestAnnotation.seed)
+      const draws1 = TestReport.test(run1, ["draws"])
+      assert.isDefined(draws1)
+      const recorded = TestAnnotation.get(draws1.annotations, TestAnnotation.seed)
       assert.isNumber(recorded)
 
       let second: ReadonlyArray<unknown> = []
-      const run2 = yield* runSpec(
+      const run2 = yield* Test.run(
         Test.test({ label: "draws", seed: recorded })(function*() {
           second = yield* drawSample
         })
       )
       assert.deepStrictEqual(second, first)
-      assert.strictEqual(TestAnnotation.get(testOf(run2, "draws").annotations, TestAnnotation.seed), recorded)
+      const draws2 = TestReport.test(run2, ["draws"])
+      assert.isDefined(draws2)
+      assert.strictEqual(TestAnnotation.get(draws2.annotations, TestAnnotation.seed), recorded)
     })
 
     // K3
     yield* Test.test("a test that draws nothing records no seed")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("s")([
           Test.test("silent")(Effect.void),
           Test.test({ label: "seeded-silent", seed: 42 })(function*() {
@@ -67,13 +75,17 @@ export default Test.root("Random")(function*() {
           })
         ])
       )
-      assert.isUndefined(TestAnnotation.get(testOf(run, "silent").annotations, TestAnnotation.seed))
-      assert.isUndefined(TestAnnotation.get(testOf(run, "seeded-silent").annotations, TestAnnotation.seed))
+      const silent = TestReport.test(report, ["s", "silent"])
+      const seededSilent = TestReport.test(report, ["s", "seeded-silent"])
+      assert.isDefined(silent?.result)
+      assert.isDefined(seededSilent?.result)
+      assert.isUndefined(TestAnnotation.get(silent.annotations, TestAnnotation.seed))
+      assert.isUndefined(TestAnnotation.get(seededSilent.annotations, TestAnnotation.seed))
     })
 
     // K4
     yield* Test.test("the seed nearest to a test wins")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.suite("root")([
           Test.test("from-run")(Random.nextInt),
           Test.suite({ label: "outer", seed: 100 })([
@@ -86,28 +98,37 @@ export default Test.root("Random")(function*() {
         ]),
         { settings: { seed: 50 } }
       )
-      assert.strictEqual(TestAnnotation.get(testOf(run, "from-run").annotations, TestAnnotation.seed), 50)
-      assert.strictEqual(TestAnnotation.get(testOf(run, "from-outer").annotations, TestAnnotation.seed), 100)
-      assert.strictEqual(TestAnnotation.get(testOf(run, "from-inner").annotations, TestAnnotation.seed), 200)
-      assert.strictEqual(TestAnnotation.get(testOf(run, "from-test").annotations, TestAnnotation.seed), 300)
+      assert.deepStrictEqual(
+        report.tests.map((
+          test
+        ) => [test.labels.join(" › "), TestAnnotation.get(test.annotations, TestAnnotation.seed)]),
+        [
+          ["root › from-run", 50],
+          ["root › outer › from-outer", 100],
+          ["root › outer › inner › from-inner", 200],
+          ["root › outer › inner › from-test", 300]
+        ]
+      )
     })
 
     // K7
     yield* Test.test("a live test draws from the live generator and records no seed")(function*() {
       let seedExit: Exit.Exit<number> | undefined
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test({ label: "live", seed: 42, layer: TestServices.live })(function*() {
           yield* drawSample
           seedExit = yield* Effect.exit(TestRandom.seed)
         })
       )
-      assert.deepStrictEqual(outcomes(run), { live: "Succeeded" })
+      assert.deepStrictEqual(outcomes(report), { live: "Succeeded" })
       assert.isDefined(seedExit)
       assert.isTrue(Exit.isFailure(seedExit!))
       if (Exit.isFailure(seedExit!)) {
         assert.include(Cause.pretty(seedExit.cause), "not a TestRandom")
       }
-      assert.isUndefined(TestAnnotation.get(testOf(run, "live").annotations, TestAnnotation.seed))
+      const live = TestReport.test(report, ["live"])
+      assert.isDefined(live)
+      assert.isUndefined(TestAnnotation.get(live.annotations, TestAnnotation.seed))
     })
 
     // K8
@@ -133,8 +154,8 @@ export default Test.root("Random")(function*() {
       for (const [kind, makeSpec] of rows) {
         yield* Test.test(`every attempt of a seeded test draws the same values across ${kind}`)(function*() {
           const drawn: Array<ReadonlyArray<unknown>> = []
-          const run = yield* runSpec(makeSpec(drawn))
-          assert.deepStrictEqual(outcomes(run), { t: "Succeeded" })
+          const report = yield* Test.run(makeSpec(drawn))
+          assert.deepStrictEqual(outcomes(report), { t: "Succeeded" })
           assert.strictEqual(drawn.length, 3)
           assert.deepStrictEqual(drawn[1], drawn[0])
           assert.deepStrictEqual(drawn[2], drawn[0])

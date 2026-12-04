@@ -1,8 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Effect, pipe, Schema } from "effect"
 import { RpcSerialization } from "effect/rpc"
-import { Test, TestAnnotation } from "effect/testing"
-import { runSpec, testOf } from "./support.ts"
+import { Test, TestAnnotation, TestReport } from "effect/testing"
 
 const queries = TestAnnotation.make("test/Queries", {
   schema: Schema.Number,
@@ -40,13 +39,15 @@ export default Test.root("Annotations")(function*() {
   yield* Test.suite("recording and maps")(function*() {
     // I11
     yield* Test.test("TestAnnotation.record in a test adds to its result and combines prior values")(function*() {
-      const run = yield* runSpec(
+      const report = yield* Test.run(
         Test.test("t")(function*() {
           yield* TestAnnotation.record(queries, 2)
           yield* TestAnnotation.record(queries, 3)
         })
       )
-      assert.strictEqual(TestAnnotation.get(testOf(run, "t").annotations, queries), 5)
+      const t = TestReport.test(report, ["t"])
+      assert.isDefined(t)
+      assert.strictEqual(TestAnnotation.get(t.annotations, queries), 5)
     })
 
     yield* Test.test("TestAnnotation.record outside a test is discarded")(function*() {

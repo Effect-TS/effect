@@ -49,17 +49,17 @@ export default Test.root("TestReport")(function*() {
         TestAnnotation.get(math.annotations, TestAnnotation.output).map((entry) => entry.message),
         ["setting up"]
       )
-      const nested = TestReport.suite(report, "math › nested")!
+      const nested = TestReport.suite(report, ["math", "nested"])!
       assert.strictEqual(Cause.squash(nested.failure!), "cleanup boom")
     })
 
     yield* Test.test("a test that did not run has no result, and the annotations it was declared with")(
       function*() {
         const report = yield* Test.run(spec, { select: { tags: ["slow"] } })
-        const adds = TestReport.test(report, "math › adds")!
+        const adds = TestReport.test(report, ["math", "adds"])!
         assert.isUndefined(adds.result)
         assert.isUndefined(adds.duration)
-        const tagged = TestReport.test(report, "math › nested › tagged")!
+        const tagged = TestReport.test(report, ["math", "nested", "tagged"])!
         assert.strictEqual(tagged.result?._tag, "Succeeded")
         assert.deepStrictEqual(TestAnnotation.get(tagged.annotations, TestAnnotation.tagged), ["slow"])
       }
@@ -75,7 +75,7 @@ export default Test.root("TestReport")(function*() {
         ])
       )
       assert.deepStrictEqual(report.tests.map((test) => test.labels.join(" › ")), ["s › made › t"])
-      assert.deepStrictEqual(TestReport.suite(report, "s › ignored")?.children, [])
+      assert.deepStrictEqual(TestReport.suite(report, ["s", "ignored"])?.children, [])
     })
 
     yield* Test.test("onEvent sees every event the report holds, as it happens")(function*() {
@@ -88,8 +88,9 @@ export default Test.root("TestReport")(function*() {
   yield* Test.suite("lookups")(function*() {
     const cases = [
       ["a test by its id", "0/1", "math › divides"],
-      ["a test by its labels", "file › math › divides", "math › divides"],
-      ["nothing by an unknown name", "math › subtracts", undefined]
+      ["a test by its labels", ["file", "math", "divides"], "math › divides"],
+      ["nothing by labels that are not all of a test's", ["math", "divides"], undefined],
+      ["nothing by an unknown id", "0/9", undefined]
     ] as const
     for (const [name, idOrLabels, expected] of cases) {
       yield* Test.test(`TestReport.test finds ${name}`)(function*() {
@@ -102,9 +103,26 @@ export default Test.root("TestReport")(function*() {
       const report = yield* Test.run(spec)
       assert.strictEqual(TestReport.suite(report, "")?.labels.join(" › "), "math")
       assert.strictEqual(TestReport.suite(report, "3")?.labels.join(" › "), "math › nested")
-      assert.isUndefined(TestReport.suite(report, "math › adds"))
+      assert.strictEqual(TestReport.suite(report, ["math", "nested"])?.id, "3")
+      assert.isUndefined(TestReport.suite(report, ["math", "adds"]))
     })
   })
+
+  yield* Test.test("TestReport.walk yields every node, each suite before its children, in the order of the tree")(
+    function*() {
+      const report = yield* Test.run(spec)
+      assert.deepStrictEqual(Array.from(TestReport.walk(report), (node) => `${node._tag} ${node.labels.join(" › ")}`), [
+        "Suite math",
+        "Test math › adds",
+        "Test math › divides",
+        "Test math › later",
+        "Suite math › nested",
+        "Test math › nested › tagged"
+      ])
+      // walked again from the start
+      assert.strictEqual(Array.from(TestReport.walk(report)).length, 6)
+    }
+  )
 
   yield* Test.test("TestReport.fromEvents builds the report Test.run returns from the events of a run")(function*() {
     const events = yield* Stream.runCollect(TestExecutor.stream(spec))
