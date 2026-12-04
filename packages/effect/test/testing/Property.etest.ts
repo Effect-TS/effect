@@ -1,0 +1,336 @@
+import { assert } from "@effect/vitest"
+import { Arbitrary, Cause, Config, Context, Effect, Layer, Option, Schema } from "effect"
+import { Test, TestAnnotation, TestProperty } from "effect/testing"
+import { failureOf, outcomes, type Run, runSpec, testOf } from "./support.ts"
+
+const boundedInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
+const wideInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10000 }))
+
+const checkErrorOf = (run: Run, idOrLabel: string): TestProperty.CheckError => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, idOrLabel).result).cause))
+  assert.instanceOf(error, TestProperty.CheckError)
+  return error as TestProperty.CheckError
+}
+
+class Multiplier extends Context.Service<Multiplier, number>()("test/Multiplier") {
+  static readonly layer = Layer.succeed(Multiplier, 2)
+}
+
+export default Test.root("Property")(function*() {
+  // L1
+  yield* Test.suite("passing properties")(function*() {
+    const rows: ReadonlyArray<readonly [string, (label: string) => Test.Spec<never>]> = [
+      [
+        "tuple of Schemas returning boolean",
+        (label) => Test.prop({ label, runs: 25 })([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+      ],
+      [
+        "record of Schemas returning nothing",
+        (label) =>
+          Test.prop({ label, runs: 25 })({ a: Schema.Int, b: Schema.Int }, ({ a, b }) => {
+            assert.strictEqual(a + b, b + a)
+          })
+      ],
+      [
+        "tuple of arbitraries returning an Effect of boolean",
+        (label) =>
+          Test.prop({ label, runs: 25 })(
+            [Arbitrary.schema(Schema.Int), Arbitrary.Constant(0)],
+            ([n, zero]) => Effect.succeed(n + zero === n)
+          )
+      ],
+      [
+        "record of Schema and arbitrary returning an Effect of void",
+        (label) =>
+          Test.prop({ label, runs: 25 })(
+            { n: Schema.Int, even: Arbitrary.map(Arbitrary.schema(boundedInt), (x) => x * 2) },
+            ({ even, n }) =>
+              Effect.sync(() => {
+                assert.strictEqual(even % 2, 0)
+                assert.strictEqual(n + even - even, n)
+              })
+          )
+      ],
+      [
+        "tuple of Schemas with generator function returning boolean",
+        (label) =>
+          Test.prop({ label, runs: 25 })([Schema.Int, Schema.Int], function*([a, b]) {
+            const sum = yield* Effect.succeed(a + b)
+            return sum === b + a
+          })
+      ],
+      [
+        "record of Schemas with generator function returning nothing",
+        (label) =>
+          Test.prop({ label, runs: 25 })({ a: Schema.Int, b: Schema.Int }, function*({ a, b }) {
+            const sum = yield* Effect.succeed(a + b)
+            assert.strictEqual(sum, b + a)
+          })
+      ]
+    ]
+
+    for (const [kind, makeProp] of rows) {
+      yield* makeProp(`a passing property holds for ${kind}`)
+    }
+  })
+
+  // L2
+  yield* Test.suite("failing properties")(function*() {
+    const rows: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
+      ["returned false", Test.prop({ label: "p", seed: 1, runs: 50 })([boundedInt], ([n]) => n < 5)],
+      [
+        "threw",
+        Test.prop({ label: "p", seed: 1, runs: 50 })([boundedInt], ([n]) => {
+          if (n >= 5) throw new Error("too big")
+        })
+      ],
+      [
+        "returned a failing Effect",
+        Test.prop({ label: "p", seed: 1, runs: 50 })(
+          [boundedInt],
+          ([n]) => n < 5 ? Effect.void : Effect.fail("too big")
+        )
+      ],
+      [
+        "generator failed",
+        Test.prop({ label: "p", seed: 1, runs: 50 })([boundedInt], function*([n]) {
+          if (n >= 5) return yield* Effect.fail("too big")
+        })
+      ],
+      [
+        "generator threw",
+        Test.prop({ label: "p", seed: 1, runs: 50 })([boundedInt], function*([n]) {
+          yield* Effect.void
+          if (n >= 5) throw new Error("too big")
+        })
+      ]
+    ]
+
+    for (const [kind, spec] of rows) {
+      yield* Test.test(`a property that ${kind} fails with CheckError holding its shrunk input`)(function*() {
+        const run = yield* runSpec(spec)
+        assert.deepStrictEqual(outcomes(run), { p: "Failed" })
+        const error = checkErrorOf(run, "p")
+        assert.strictEqual(error.result._tag, "Falsified")
+        if (error.result._tag === "Falsified") {
+          assert.deepStrictEqual(error.result.shrunkInput, [5])
+        }
+      })
+    }
+  })
+
+  // L3
+  yield* Test.suite("CheckError cause and replay")(function*() {
+    yield* Test.test("a CheckError of a property that threw has that error as cause and says how to replay it")(
+      function*() {
+        const boom = new Error("exploded")
+        const run = yield* runSpec(
+          Test.prop({ label: "throws", seed: 1, runs: 50 })([boundedInt], ([n]) => {
+            if (n >= 5) throw boom
+          })
+        )
+        const error = checkErrorOf(run, "throws")
+        assert.strictEqual(error.cause, boom)
+        assert.strictEqual(error.result._tag, "Falsified")
+        if (error.result._tag === "Falsified") {
+          assert.include(error.message, `Replay: ${error.result.replay}`)
+          const replayed = yield* Effect.flip(
+            TestProperty.check([boundedInt], ([n]) => {
+              if (n >= 5) throw boom
+            }, { replay: error.result.replay })
+          )
+          assert.strictEqual(replayed.result._tag, "Falsified")
+          if (replayed.result._tag === "Falsified") {
+            assert.deepStrictEqual(replayed.result.shrunkInput, error.result.shrunkInput)
+          }
+        }
+      }
+    )
+
+    yield* Test.test("a CheckError of a property that failed has that error as cause and says how to replay it")(
+      function*() {
+        const run = yield* runSpec(
+          Test.prop({ label: "fails", seed: 1, runs: 50 })(
+            [boundedInt],
+            ([n]) => n < 5 ? Effect.void : Effect.fail("bad value")
+          )
+        )
+        const error = checkErrorOf(run, "fails")
+        assert.strictEqual(error.cause, "bad value")
+        assert.strictEqual(error.result._tag, "Falsified")
+        if (error.result._tag === "Falsified") {
+          assert.include(error.message, `Replay: ${error.result.replay}`)
+        }
+      }
+    )
+
+    yield* Test.test("a CheckError of a property that returned false has no cause and says how to replay it")(
+      function*() {
+        const run = yield* runSpec(
+          Test.prop({ label: "false", seed: 1, runs: 50 })([boundedInt], ([n]) => n < 5)
+        )
+        const error = checkErrorOf(run, "false")
+        assert.isUndefined(error.cause)
+        assert.include(error.message, "It returned false")
+        assert.strictEqual(error.result._tag, "Falsified")
+        if (error.result._tag === "Falsified") {
+          assert.include(error.message, `Replay: ${error.result.replay}`)
+        }
+      }
+    )
+  })
+
+  // L4, L5, L6, L7, L8
+  yield* Test.suite("seeds and settings")(function*() {
+    // L4
+    yield* Test.test("the seed of the test replays the values a property drew")(function*() {
+      const first: Array<number> = []
+      const run1 = yield* runSpec(
+        Test.prop({ label: "p", runs: 20 })([Schema.Int], ([n]) => {
+          first.push(n)
+        })
+      )
+      const recorded = TestAnnotation.get(testOf(run1, "p").annotations, TestAnnotation.seed)
+      assert.isNumber(recorded)
+
+      const second: Array<number> = []
+      yield* runSpec(
+        Test.prop({ label: "p", runs: 20, seed: recorded })([Schema.Int], ([n]) => {
+          second.push(n)
+        })
+      )
+      assert.deepStrictEqual(second, first)
+      assert.strictEqual(second.length, 20)
+    })
+
+    // L5
+    yield* Test.test({
+      label: "TestProperty.check runs in any test using the test's settings by default",
+      runs: 12
+    })(function*() {
+      let seen = 0
+      yield* TestProperty.check([Schema.Int], () => {
+        seen++
+      })
+      assert.strictEqual(seen, 12)
+    })
+
+    yield* Test.test({
+      label: "TestProperty.check options win over the test's settings",
+      runs: 50,
+      shrinks: 50,
+      size: 20
+    })(function*() {
+      let seen = 0
+      yield* TestProperty.check([Schema.Int], () => {
+        seen++
+      }, { runs: 7 })
+      assert.strictEqual(seen, 7)
+
+      let maxLength = 0
+      yield* TestProperty.check([Schema.Array(Schema.Int)], ([xs]) => {
+        if (xs.length > maxLength) maxLength = xs.length
+      }, { size: 0, runs: 20, seed: 1 })
+      assert.strictEqual(maxLength, 0)
+
+      const error = yield* Effect.flip(
+        TestProperty.check([wideInt], ([n]) => n < 1, { maxShrinks: 0, seed: 1 })
+      )
+      assert.strictEqual(error.result._tag, "Falsified")
+      if (error.result._tag === "Falsified") {
+        assert.strictEqual(error.result.shrinks, 0)
+        assert.deepStrictEqual(error.result.shrunkInput, error.result.initialInput)
+      }
+    })
+
+    // L6
+    yield* Test.suite("runs")(function*() {
+      let count = 0
+      yield* Test.beforeEach(Effect.sync(() => void (count = 0)))
+      yield* Test.afterEach(Effect.sync(() => assert.strictEqual(count, 17)))
+
+      yield* Test.prop({ label: "runs controls how many values a property tries", runs: 17 })([Schema.Int], () => {
+        count++
+      })
+    })
+
+    yield* Test.prop({ label: "size: 0 keeps generated arrays empty", runs: 25, size: 0, seed: 1 })(
+      [Schema.Array(Schema.Int)],
+      ([xs]) => xs.length === 0
+    )
+
+    yield* Test.test({ label: "a larger size allows larger generated values", runs: 25, size: 20, seed: 1 })(
+      function*() {
+        let maxLength = 0
+        yield* TestProperty.check([Schema.Array(Schema.Int)], ([xs]) => {
+          if (xs.length > maxLength) maxLength = xs.length
+        })
+        assert.isAbove(maxLength, 0)
+      }
+    )
+
+    yield* Test.test("shrinks controls how far a failing value shrinks")(function*() {
+      const noShrinkRun = yield* runSpec(
+        Test.prop({ label: "p", seed: 1, runs: 50, shrinks: 0 })([wideInt], ([n]) => n < 1)
+      )
+      const fullShrinkRun = yield* runSpec(
+        Test.prop({ label: "p", seed: 1, runs: 50, shrinks: 100 })([wideInt], ([n]) => n < 1)
+      )
+      const noShrink = checkErrorOf(noShrinkRun, "p").result
+      const fullShrink = checkErrorOf(fullShrinkRun, "p").result
+      assert.strictEqual(noShrink._tag, "Falsified")
+      assert.strictEqual(fullShrink._tag, "Falsified")
+      if (noShrink._tag === "Falsified" && fullShrink._tag === "Falsified") {
+        assert.strictEqual(noShrink.shrinks, 0)
+        assert.deepStrictEqual(noShrink.shrunkInput, noShrink.initialInput)
+        assert.isAbove(fullShrink.shrinks, 0)
+        assert.deepStrictEqual(fullShrink.shrunkInput, [1])
+      }
+    })
+
+    // L7
+    yield* Test.prop({
+      label: "Test.prop accepts env and layer options",
+      env: { OFFSET: "10" },
+      layer: Multiplier.layer,
+      runs: 10
+    })([boundedInt], function*([n]) {
+      const offset = yield* Config.Number("OFFSET")
+      const mult = yield* Multiplier
+      assert.strictEqual(n * mult + offset, n * 2 + 10)
+    })
+
+    yield* Test.prop({ label: "Test.prop accepts failing: true", failing: true, runs: 5 })([boundedInt], () => false)
+
+    yield* Test.test("Test.prop accepts tags and ignore options")(function*() {
+      let ranIgnored = false
+      const run = yield* runSpec(
+        Test.suite("s")([
+          Test.prop({ label: "tagged", tags: ["prop"], runs: 5 })([boundedInt], () => true),
+          Test.prop({ label: "ignored", ignore: true, runs: 5 })([boundedInt], () => {
+            ranIgnored = true
+            return false
+          })
+        ])
+      )
+      assert.deepStrictEqual(outcomes(run), { "s › tagged": "Succeeded", "s › ignored": "Ignored" })
+      assert.isFalse(ranIgnored)
+      assert.deepStrictEqual(TestAnnotation.get(testOf(run, "tagged").annotations, TestAnnotation.tagged), ["prop"])
+    })
+
+    // L8
+    yield* Test.test("a property that fails for every value reports the first failure shrank after one run")(
+      function*() {
+        const run = yield* runSpec(
+          Test.prop({ label: "always-fails", seed: 1, runs: 50 })([boundedInt], () => false)
+        )
+        const error = checkErrorOf(run, "always-fails")
+        assert.strictEqual(error.result._tag, "Falsified")
+        if (error.result._tag === "Falsified") {
+          assert.strictEqual(error.result.runs, 1)
+          assert.deepStrictEqual(error.result.shrunkInput, [0])
+        }
+      }
+    )
+  })
+})
