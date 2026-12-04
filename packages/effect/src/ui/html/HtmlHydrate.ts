@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
+import { attributeOf, type DeliveryTracker, deliveryOf, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -137,8 +137,10 @@ class Edits {
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
   readonly watch: (env: Kernel.Env) => void
-  constructor(watch: (env: Kernel.Env) => void) {
+  readonly delivery: DeliveryTracker | undefined
+  constructor(watch: (env: Kernel.Env) => void, delivery: DeliveryTracker | undefined) {
     this.watch = watch
+    this.delivery = delivery
   }
   take(node: Node, tag: string): void {
     if (
@@ -207,34 +209,41 @@ class Edits {
       this.watch(env)
     }
     pending.set(control, inst)
+    this.delivery?.watch(control)
   }
   flush(env: Kernel.Env): void {
     const pending = this.waiting.get(env)
     if (pending === undefined) return
     this.waiting.delete(env)
-    if (env.cause !== undefined) return
-    for (const [control, inst] of pending) {
-      if (inst.closed || !control.isConnected) continue
-      const name = userProp(control)
-      if (name === undefined) continue
-      const values = written.get(control)
-      if (values?.has(name) === true) {
-        this.keeps(control, name, values.get(name))
-      } else if (control.localName === "select") {
-        let controlled = false
-        for (const option of (control as HTMLSelectElement).options) {
-          const optionValues = written.get(option)
-          if (optionValues?.has("selected") === true) {
-            controlled = true
-            this.keeps(option, "selected", optionValues.get("selected"))
+    try {
+      if (env.cause !== undefined) return
+      for (const [control, inst] of pending) {
+        if (inst.closed || !control.isConnected) continue
+        const name = userProp(control)
+        if (name === undefined) continue
+        const values = written.get(control)
+        if (values?.has(name) === true) {
+          this.keeps(control, name, values.get(name))
+        } else if (control.localName === "select") {
+          let controlled = false
+          for (const option of (control as HTMLSelectElement).options) {
+            const optionValues = written.get(option)
+            if (optionValues?.has("selected") === true) {
+              controlled = true
+              this.keeps(option, "selected", optionValues.get("selected"))
+            }
           }
+          if (!controlled) this.check(control, false)
+        } else {
+          this.check(control, false)
         }
-        if (!controlled) this.check(control, false)
-      } else {
-        this.check(control, false)
+      }
+      this.report()
+    } finally {
+      if (this.delivery !== undefined) {
+        for (const control of pending.keys()) this.delivery.unwatch(control)
       }
     }
-    this.report()
   }
   report(): void {
     this.changedBefore.clear()
@@ -243,11 +252,16 @@ class Edits {
     for (const control of controls) {
       const field = control as HTMLInputElement
       if (!field.isConnected || (isRadio(field) && !field.checked)) continue
-      field.dispatchEvent(new Event("input", { bubbles: true }))
+      if (this.delivery?.seen(field, "input") !== true) {
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      }
       // A focused text field gets no `change`: the browser fires it when focus leaves.
       const typing = field.localName === "textarea" ||
         (field.localName === "input" && changeOnBlur.has(field.type))
-      if (!typing || field.ownerDocument.activeElement !== field) {
+      if (
+        (!typing || field.ownerDocument.activeElement !== field) &&
+        this.delivery?.seen(field, "change") !== true
+      ) {
         field.dispatchEvent(new Event("change", { bubbles: true }))
       }
     }
@@ -755,7 +769,7 @@ const between = (
 /** @internal */
 export const adopt: hydrateRun.Adopt<Node> = (base, container, path, watch) => {
   const holds = new Map<Node, Held>()
-  const edits = new Edits(watch)
+  const edits = new Edits(watch, deliveryOf.get(base.setEvents))
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
   const close = open === null ? null : closeOf(open, path)

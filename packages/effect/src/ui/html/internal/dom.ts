@@ -140,6 +140,16 @@ type Recorded = Record<symbol, Kernel.Rec | undefined>
 /** @internal */
 export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
+/** @internal */
+export interface DeliveryTracker {
+  readonly watch: (node: globalThis.Node) => void
+  readonly unwatch: (node: globalThis.Node) => void
+  readonly seen: (node: globalThis.Node, type: string) => boolean
+}
+
+/** @internal */
+export const deliveryOf = new WeakMap<Kernel.Host<globalThis.Node>["setEvents"], DeliveryTracker>()
+
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
 interface HostOptions {
@@ -635,6 +645,34 @@ export const makeHost = (
     }
   }
 
+  const watched = new WeakSet<globalThis.Node>()
+  const delivered = new WeakMap<globalThis.Node, Map<string, readonly [globalThis.Node, unknown]>>()
+  const snapshotOf = (node: globalThis.Node): unknown => {
+    const element = node as HTMLInputElement
+    switch (element.localName) {
+      case "input":
+        return element.type === "checkbox" || element.type === "radio"
+          ? element.checked
+          : element.value
+      case "textarea":
+        return element.value
+      case "select":
+        return (node as HTMLSelectElement).multiple
+          ? Array.from((node as HTMLSelectElement).options, (option) => option.selected).join(",")
+          : element.value
+    }
+  }
+  const handlerOf = (target: globalThis.Node, type: string): globalThis.Node | undefined => {
+    for (
+      let node: globalThis.Node | null = target;
+      node !== null && node !== container;
+      node = node.parentNode ?? (node as ShadowRoot).host ?? null
+    ) {
+      if (elementOf(node)?.handlers[type] !== undefined) return node
+    }
+    return undefined
+  }
+
   const deliver = (
     event: Event,
     path: ReadonlyArray<Node>,
@@ -644,10 +682,22 @@ export const makeHost = (
     let node: Node
     const payload = () => payloadFor(node)
     const from = own ? Math.max(path.indexOf(event.target as Node), 0) : 0
+    const target = event.type === "input" || event.type === "change"
+      ? (path[0] ?? event.target as Node | null)
+      : null
+    const tracking = target !== null && watched.has(target)
+    const snapshot = tracking ? snapshotOf(target) : undefined
     for (let index = from; index < path.length; index++) {
       node = path[index]!
       if (node === container) break
-      if (dispatch(node, event.type, payload, event)) return true
+      if (dispatch(node, event.type, payload, event)) {
+        if (tracking) {
+          let map = delivered.get(target!)
+          if (map === undefined) delivered.set(target!, map = new Map())
+          map.set(event.type, [node, snapshot])
+        }
+        return true
+      }
       if (own) break
     }
     return false
@@ -818,7 +868,10 @@ export const makeHost = (
     transition.finished.catch(ignore)
   }
 
-  return {
+  const host: Kernel.Host<globalThis.Node> & {
+    readonly dispose: () => void
+    readonly pause: (on: boolean) => void
+  } = {
     createElement(tag, _props, parent) {
       if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
       const element = document.createElement(tag)
@@ -1105,4 +1158,16 @@ export const makeHost = (
       }
     }
   }
+  deliveryOf.set(host.setEvents, {
+    watch: (node) => watched.add(node),
+    unwatch: (node) => {
+      watched.delete(node)
+      delivered.delete(node)
+    },
+    seen: (node, type) => {
+      const entry = delivered.get(node)?.get(type)
+      return entry !== undefined && entry[0] === handlerOf(node, type) && entry[1] === snapshotOf(node)
+    }
+  })
+  return host
 }
