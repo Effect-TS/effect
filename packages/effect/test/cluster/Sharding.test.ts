@@ -3226,23 +3226,14 @@ describe.concurrent("Sharding active teardowns", () => {
       const layer = ReapStormEntity.toLayer(
         { Ping: () => Effect.void },
         { maxIdleTime: "10 seconds" }
-      ).pipe(
-        Layer.provideMerge(Sharding.layer),
-        Layer.provide(RunnerStorage.layerMemory),
-        Layer.provide(RunnerHealth.layerNoop),
-        Layer.provide(Runners.layerNoop),
-        Layer.provide(MessageStorage.layerMemory),
-        Layer.provide(ShardingConfig.layer({
-          shardsPerGroup: 1,
-          entityMaxIdleTime: "10 seconds",
-          entityTerminationTimeout: 0,
-          shardLockRefreshInterval: "365 days",
-          shardLockExpiration: "365 days",
-          entityMessagePollInterval: "365 days",
-          refreshAssignmentsInterval: "365 days",
-          runnerHealthCheckInterval: "365 days"
-        }))
-      )
+      ).pipe(Layer.provideMerge(UnregisteredSharding({
+        shardsPerGroup: 1,
+        shardLockRefreshInterval: "365 days",
+        shardLockExpiration: "365 days",
+        entityMessagePollInterval: "365 days",
+        refreshAssignmentsInterval: "365 days",
+        runnerHealthCheckInterval: "365 days"
+      })))
 
       yield* Effect.gen(function*() {
         yield* TestClock.adjust(1)

@@ -38,10 +38,8 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
         yield* latch.await
         yield* Effect.sleep(currentResolution)
         const now = clock.currentTimeMillisUnsafe()
-        let resident = false
         for (const { entities, maxIdleTime, servers } of registered) {
           for (const state of servers.values()) {
-            resident = true
             if (!isIdle(state, now, maxIdleTime)) continue
             // Recheck when the entry is detached, as a request may have arrived since.
             yield* Effect.forkChild(
@@ -52,8 +50,8 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
             )
           }
         }
-        // Nothing above yielded when no entity was seen, so a wake cannot be missed.
-        if (!resident) latch.closeUnsafe()
+        // Activations reopen the latch synchronously, so this check cannot miss one
+        if (registered.every(({ servers }) => servers.size === 0)) latch.closeUnsafe()
       }
     }).pipe(Effect.forkScoped)
 

@@ -1865,14 +1865,15 @@ export const makeStorageSql: (
       element
     )
 
-  yield* heldLatch.await.pipe(
-    Effect.andThen(refreshLocks.pipe(
-      Effect.tapCause(Effect.logWarning),
-      Effect.retry(Schedule.spaced(500)),
-      Effect.schedule(Schedule.fixed(lockRefreshInterval).pipe(
+  yield* refreshLocks.pipe(
+    Effect.tapCause(Effect.logWarning),
+    Effect.retry(Schedule.spaced(500)),
+    Effect.schedule(
+      Schedule.fixed(lockRefreshInterval).pipe(
         Schedule.while(() => heldLatch.isOpen())
-      ))
-    )),
+      )
+    ),
+    heldLatch.whenOpen,
     Effect.forever,
     Effect.annotateLogs({
       package: "@effect/sql",
