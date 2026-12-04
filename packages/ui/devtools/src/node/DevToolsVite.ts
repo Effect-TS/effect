@@ -121,7 +121,11 @@ export interface Plugin {
     options?: { readonly ssr?: boolean | undefined }
   ) => { readonly code: string; readonly map: null } | undefined
   readonly configureServer: (server: DevServer) => void
-  readonly transformIndexHtml: () => Promise<ReadonlyArray<HtmlTag>>
+  readonly closeBundle: (this: { readonly environment?: object | undefined }) => Promise<void> | undefined
+  readonly transformIndexHtml: (
+    html?: string,
+    context?: { readonly server?: DevServer | undefined }
+  ) => Promise<ReadonlyArray<HtmlTag>>
 }
 
 /**
@@ -164,8 +168,10 @@ export interface DevServer {
     }
   }
   readonly httpServer: {
-    readonly once: (event: "close", listener: () => void) => unknown
+    readonly listening?: boolean | undefined
+    readonly once: (event: "close" | "listening", listener: () => void) => unknown
   } | null
+  readonly environments?: { readonly client?: object | undefined } | undefined
   readonly middlewares: {
     readonly use: (
       handler: (
@@ -324,7 +330,10 @@ export const plugin = (options?: Options): Plugin => {
     : {}
   const workbench = options?.workbench
   let base = "/"
-  let bound = Promise.resolve(false)
+  const unbound = Promise.resolve(false)
+  const bindings = new WeakMap<DevServer["config"], Promise<boolean>>()
+  const cleanups = new WeakMap<object, () => Promise<void>>()
+  let bound = unbound
   let partial = false
   return {
     name: "effect-ui-devtools",
@@ -384,37 +393,64 @@ export const plugin = (options?: Options): Plugin => {
           }, next)
         })
       }
-      const { logger } = server.config
-      let settle: (ok: boolean) => void = () => {}
-      bound = new Promise((resolve) => settle = resolve)
-      const fiber = Layer.build(DevToolsServer.layer(options)).pipe(
-        Effect.andThen(Effect.sync(() => {
-          settle(true)
-          logger.info("Effect UI DevTools: " + url)
-          logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
-        })),
-        Effect.andThen(Effect.never),
-        Effect.scoped,
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            settle(false)
-            if (Cause.hasInterruptsOnly(cause)) return
-            logger.warn(
-              "Effect UI DevTools could not start on " + url + ": " +
-                reasonOf(Cause.squash(cause)) +
-                ". Give DevToolsVite.plugin another port."
-            )
-          })
-        ),
-        Effect.runFork
-      )
-      server.httpServer?.once("close", () => {
-        Effect.runFork(Fiber.interrupt(fiber))
+      const { config, httpServer } = server
+      const { logger } = config
+      bindings.set(config, unbound)
+      let closed = false
+      let stop: (() => Promise<void>) | undefined
+      let closing: Promise<void> | undefined
+      const start = () => {
+        if (closed) return
+        let settle: (ok: boolean) => void = () => {}
+        bound = new Promise((resolve) => settle = resolve)
+        bindings.set(config, bound)
+        const fiber = Layer.build(DevToolsServer.layer(options)).pipe(
+          Effect.andThen(Effect.sync(() => {
+            settle(true)
+            logger.info("Effect UI DevTools: " + url)
+            logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
+          })),
+          Effect.andThen(Effect.never),
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              settle(false)
+              if (Cause.hasInterruptsOnly(cause)) return
+              logger.warn(
+                "Effect UI DevTools could not start on " + url + ": " +
+                  reasonOf(Cause.squash(cause)) +
+                  ". Give DevToolsVite.plugin another port."
+              )
+            })
+          ),
+          Effect.runFork
+        )
+        stop = () => Effect.runPromise(Fiber.interrupt(fiber))
+      }
+      const close = () => {
+        closed = true
+        bindings.delete(config)
+        return closing ??= stop?.() ?? Promise.resolve()
+      }
+      const environment = server.environments?.client
+      if (environment !== undefined) cleanups.set(environment, close)
+      httpServer?.once("close", () => {
+        void close()
       })
+      // Vite configures the replacement before closing the previous server,
+      // but listens only after its close hooks have completed.
+      if (httpServer?.listening !== false) start()
+      else httpServer.once("listening", start)
     },
-    transformIndexHtml: async () => {
+    closeBundle() {
+      if (this.environment === undefined) return
+      const close = cleanups.get(this.environment)
+      cleanups.delete(this.environment)
+      return close?.()
+    },
+    transformIndexHtml: async (_html, context) => {
       const tags: Array<HtmlTag> = []
-      if (await bound) {
+      if (await (context?.server === undefined ? bound : bindings.get(context.server.config) ?? unbound)) {
         tags.push({
           tag: "meta",
           attrs: {
