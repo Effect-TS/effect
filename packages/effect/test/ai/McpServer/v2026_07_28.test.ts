@@ -942,7 +942,14 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const malformedSchemas: ReadonlyArray<Record<string, unknown>> = [
           { type: "object", properties: { bad: { type: "string", oneOf: [{ const: "a" }] } } },
           { type: "object", properties: { bad: { type: "string", oneOf: [{ const: 123, title: "A" }] } } },
-          { type: "object", properties: { bad: { type: "string", enum: ["a"], enumNames: [123] } } }
+          { type: "object", properties: { bad: { type: "string", enum: ["a"], enumNames: [123] } } },
+          { type: "object", properties: { bad: { type: "string", enum: ["a"], oneOf: [{ const: "a" }] } } },
+          {
+            type: "object",
+            properties: {
+              bad: { type: "array", items: { type: "string", enum: ["a"], anyOf: [{ const: 123, title: "A" }] } }
+            }
+          }
         ]
         let requestedSchema: Record<string, unknown> = validRequestedSchema
         const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>

@@ -276,6 +276,8 @@ export class ListRoots extends Rpc.make("roots/list", {
   payload: Schema.UndefinedOr(Previous.RequestMeta)
 }) {}
 
+const forbidden = Schema.optionalKey(Schema.Never)
+
 const openStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.StructWithRest(Schema.Struct(fields), [UnknownObject])
 
@@ -290,9 +292,10 @@ export const StringSchema = openStruct({
   maxLength: optional(Schema.Int),
   format: optional(Schema.Literals(["email", "uri", "date", "date-time"])),
   default: optional(Schema.String),
-  // Keep malformed enum definitions from falling through to the open string schema.
-  enum: Schema.optionalKey(Schema.Never),
-  oneOf: Schema.optionalKey(Schema.Never)
+  // Keep malformed enum definitions from falling through to sibling open schemas.
+  enum: forbidden,
+  enumNames: forbidden,
+  oneOf: forbidden
 })
 
 /**
@@ -330,7 +333,8 @@ export const UntitledSingleSelectEnumSchema = openStruct({
   title: optional(Schema.String),
   description: optional(Schema.String),
   enum: Schema.Array(Schema.String),
-  enumNames: Schema.optionalKey(Schema.Never),
+  enumNames: forbidden,
+  oneOf: forbidden,
   default: optional(Schema.String)
 })
 
@@ -342,6 +346,8 @@ export const TitledSingleSelectEnumSchema = openStruct({
   title: optional(Schema.String),
   description: optional(Schema.String),
   oneOf: Schema.Array(EnumOption),
+  enum: forbidden,
+  enumNames: forbidden,
   default: optional(Schema.String)
 })
 
@@ -364,7 +370,8 @@ export const UntitledMultiSelectEnumSchema = openStruct({
   maxItems: optional(Schema.Int),
   items: openStruct({
     type: Schema.Literal("string"),
-    enum: Schema.Array(Schema.String)
+    enum: Schema.Array(Schema.String),
+    anyOf: forbidden
   }),
   default: optional(Schema.Array(Schema.String))
 })
@@ -379,7 +386,8 @@ export const TitledMultiSelectEnumSchema = openStruct({
   minItems: optional(Schema.Int),
   maxItems: optional(Schema.Int),
   items: openStruct({
-    anyOf: Schema.Array(EnumOption)
+    anyOf: Schema.Array(EnumOption),
+    enum: forbidden
   }),
   default: optional(Schema.Array(Schema.String))
 })
@@ -401,6 +409,7 @@ export const LegacyTitledEnumSchema = openStruct({
   description: optional(Schema.String),
   enum: Schema.Array(Schema.String),
   enumNames: optional(Schema.Array(Schema.String)),
+  oneOf: forbidden,
   default: optional(Schema.String)
 })
 
