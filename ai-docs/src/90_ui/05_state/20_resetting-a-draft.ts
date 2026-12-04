@@ -8,12 +8,11 @@ import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 
-// New props re-render a child and keep its Model. `onPropsChange` turns
-// them into a message: it gets the new props and the previous ones, and
-// returns a message, or `undefined` to send none. Its `update` sees the new
-// `$.props` with the Model they found, and the first view after the change
-// shows the Model that `update` returns, so the input never shows a stale
-// draft. Mounting sends nothing: `init` reads the first props.
+// A draft should reset when the applied filter changes, while the input
+// keeps its node and focus. `onPropsChange` receives the new and previous
+// props and returns a message, or `undefined` to send none. The message
+// reaches `update` before the next render, so the view sees the new props
+// and updated Model together. On mount, `init` reads the initial props.
 //
 // Other ways to follow a prop:
 //
@@ -54,10 +53,7 @@ export const NoteFilter = Html.component({
   update: ($, message) =>
     NoteFilterMessage.match(message, {
       UpdatedDraft: ({ text }) => ({ draft: text }),
-      // The parent applies the filter, and the new props reset the draft to
-      // the text it already holds.
       SubmittedDraft: () => $.emit(NoteFilterEvents.Applied({ filter: $.model.draft })),
-      // The input keeps its node and focus.
       ChangedFilter: ({ filter }) => ({ draft: filter })
     }),
   view: (h, model) =>
@@ -80,7 +76,6 @@ const NotesMessage = UiSchema.TaggedEnum({
 
 const presets = ["#todo", "#meeting", "#idea"]
 
-// A preset changes the filter here, and `NoteFilter` follows it.
 export const Notes = Html.component({
   name: "Notes",
   props: Schema.Struct({ notes: Schema.Array(Schema.String) }),

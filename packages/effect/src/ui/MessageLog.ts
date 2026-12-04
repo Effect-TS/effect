@@ -147,8 +147,8 @@ export interface Issued {
  * reader's `onChange` for its provider's shared value: the name the reader's
  * `reads` lists the provider under, the provider's path, and the provider's entry
  * that last changed the value. `Collected` is a provider's `collects.onChange` for
- * a change in its readers' reports. `Props` is a component's `onPropsChange`
- * for new props, which the `PropsChanged` entry before it holds. `Mount` is an
+ * a change in its readers' reports. `Props` is a message from `onPropsChange`;
+ * the preceding `PropsChanged` entry records the new props. `Mount` is an
  * `onMount` result, pointing at its `MountStarted` entry and carrying the
  * mount's name and the args its element last rendered with. `Dispatch` is
  * a message sent from outside the tree, such as `TestHost`'s `root.send`.

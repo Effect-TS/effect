@@ -1787,8 +1787,8 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
       return false
     }
   }
-  // Delivered before the sync, so queries and Subscriptions key from the Model that answered the props. New
-  // props come from a render, a sync or `setProps`, so nothing above needs rendering first.
+  // Deliver before syncing so queries and Subscriptions use the updated Model.
+  // The caller supplies current props, so delivery can skip rendering ancestors.
   if ((message === undefined || !deliver(inst, message, propsSource)) && !inst.closed) {
     inst.component["~sync"]?.(inst)
   }
@@ -1797,7 +1797,7 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
 
 const propsSource = { _tag: "Props" } as const
 
-// Counts per outermost entry, so separate `setProps` calls don't add up. Past 100, each message changes the props again.
+// Limit feedback within one tree entry; independent `setProps` calls start fresh.
 const countProps = (inst: Instance): void => {
   const tree = inst.tree
   let sent = tree.propsSent
@@ -2233,7 +2233,7 @@ export const mount = (
   return {
     instance,
     send: (message, source) => send(instance, message, source),
-    // Entered, so the Commands an `onPropsChange` message issues start once the instance has synced.
+    // Defer Commands from `onPropsChange` until the instance has synced.
     setProps: (props) => enter(tree, () => applyProps(instance, props) && markDirty(instance)),
     close: () => {
       if (tree.closed) return

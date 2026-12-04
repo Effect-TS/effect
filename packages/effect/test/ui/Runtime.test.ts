@@ -3089,7 +3089,6 @@ describe("Runtime", () => {
 
         root.send({ value: "b" })
         yield* TestHost.settle
-        // Never drawn with the new props and the old Model.
         assert.deepStrictEqual(drawn, ["a a", "b a>b"])
         assert.deepStrictEqual(added().map((entry) => entry._tag), [
           "PropsChanged",

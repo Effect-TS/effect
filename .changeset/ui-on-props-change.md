@@ -3,4 +3,4 @@
 "@effect/ui-devtools": patch
 ---
 
-Add `onPropsChange` to `Component.define`, which sends a message when a mounted component gets new props, so its `update` can answer them before the next render.
+Add `Component.define`’s `onPropsChange` hook to turn prop changes into messages, so component authors can update the model before the next render without rebuilding the component.

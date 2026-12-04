@@ -2898,7 +2898,7 @@ export interface Definition<
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
-  /** The message for new props: the `onPropsChange` of `define`. */
+  /** The prop change hook supplied to `define`. */
   readonly onPropsChange: ((props: Props, previous: Props) => Msg | undefined) | undefined
   /** The children bound to each instance, from its Model, props and query results: the `children` of `define`. */
   readonly children: (($: Current<Model, Props, QueryResults<L>>) => Ch) | undefined
@@ -3423,7 +3423,7 @@ export declare namespace Definition {
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
-    /** The message for new props, or `undefined` when new props send none. */
+    /** The prop change hook, or `undefined` when none is configured. */
     readonly onPropsChange: ((props: any, previous: any) => unknown) | undefined
     /** The children bound to each instance, or `undefined` when it binds none. */
     readonly children?:
@@ -3734,10 +3734,10 @@ export interface DefineOptions<
   readonly message: Schema.Codec<Msg, any>
   readonly events?: Schema.Codec<Events, any> | undefined
   /**
-   * The message to send when a mounted instance gets new props, from the new props and the previous
-   * ones, or `undefined` to send none. Its `update` sees the new props with the Model they found,
-   * and the instance renders once, with the Model it returns. Queries, Subscriptions and bound
-   * children follow the props after it. Mounting sends none: `init` has the first props.
+   * Receives changed props and the previous props. Return a message to send to
+   * `update`, or `undefined` to send none. `update` reads the new props and the
+   * current Model before synchronization and rendering.
+   * The hook is skipped for equal props and on mount; `init` reads the initial props.
    */
   readonly onPropsChange?:
     | ((props: NoInfer<Props>, previous: NoInfer<Props>) => NoInfer<Msg> | undefined)
