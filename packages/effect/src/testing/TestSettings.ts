@@ -20,7 +20,13 @@ import * as Struct from "../Struct.ts"
  *
  * **Details**
  *
- * - `timeout`: the longest a single run of a test may take, in real time.
+ * - `timeout`: the longest a single run of a test may take, in real time:
+ *   its `beforeEach` hooks, its layers and its body together. Its
+ *   `afterEach` hooks then have as long again.
+ * - `setupTimeout`: the longest a suite may take to set up, in real time: to
+ *   build its `shared` layer and run its `beforeAll` hooks, or, for a
+ *   dynamic suite, to make its specs. Its `afterAll` hooks then have as long
+ *   again.
  * - `retries`: how many more times a test runs after it fails.
  * - `repeats`: how many times in a row a test has to pass.
  * - `runs`, `shrinks` and `size`: how many values a property check tries,
@@ -38,6 +44,7 @@ import * as Struct from "../Struct.ts"
  */
 export const Settings = Schema.Struct({
   timeout: Schema.DurationFromString,
+  setupTimeout: Schema.DurationFromString,
   retries: Schema.Number,
   repeats: Schema.Number,
   runs: Schema.Number,
@@ -68,6 +75,7 @@ export interface Settings extends Schema.Schema.Type<typeof Settings> {}
  */
 export const defaults: Settings = {
   timeout: Duration.infinity,
+  setupTimeout: Duration.infinity,
   retries: 0,
   repeats: 1,
   runs: 100,

@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Duration, Effect, Schema, Stream } from "effect"
+import { Cause, Duration, Effect, Layer, Schema, Stream } from "effect"
 
 import {
   Test,
@@ -41,6 +41,69 @@ export default Test.root("TestSettings")(function*() {
     assert.strictEqual(TestAnnotation.get(flaky.annotations, TestAnnotation.retried), 2)
     assert.strictEqual(repeats.result._tag, "Succeeded")
     assert.strictEqual(repeated, 3)
+  })
+
+  yield* Test.test("the timeout covers a run's beforeEach hooks, layers and body, and its afterEach hooks again")(
+    function*() {
+      const never = Layer.effectDiscard(Effect.never)
+      const ran: Array<string> = []
+      const note = (entry: string) => Effect.sync(() => void ran.push(entry))
+      const ended = yield* endedOf(
+        Test.suite({ label: "s", timeout: 20 })([
+          Test.suite("a hook before")([Test.beforeEach(Effect.never), Test.test("t")(note("body after a hook"))]),
+          Test.suite({ label: "a suite's layer", layer: never })([Test.test("t")(note("body after a layer"))]),
+          Test.test({ label: "a test's layer", layer: never })(note("body after its layer")),
+          Test.suite("a hook after")([
+            Test.afterEach(Effect.never),
+            Test.afterEach(note("the other afterEach")),
+            Test.test("t")(note("body"))
+          ]),
+          Test.test("the next test")(note("next"))
+        ]),
+        {}
+      )
+      const timeouts = ended.map((event) =>
+        event.result._tag === "Failed" && Cause.squash(event.result.cause) instanceof Cause.TimeoutError
+      )
+      assert.deepStrictEqual(timeouts, [true, true, true, true, false])
+      assert.strictEqual(ended[4].result._tag, "Succeeded")
+      assert.deepStrictEqual(ran, ["body", "the other afterEach", "next"])
+    }
+  )
+
+  yield* Test.test("the setup timeout covers what a suite runs itself, and fails what is beneath")(function*() {
+    const never = Layer.effectDiscard(Effect.never)
+    const events = yield* Stream.runCollect(TestExecutor.stream(
+      Test.suite({ label: "s", setupTimeout: 20, timeout: "1 minute" })([
+        Test.suite({ label: "a shared layer", shared: never })([Test.test("a")(Effect.void)]),
+        Test.suite("a beforeAll")([Test.beforeAll(Effect.never), Test.test("b")(Effect.void)]),
+        Test.suite("an afterAll")([Test.afterAll(Effect.never), Test.test("c")(Effect.void)]),
+        Test.dynamic("a dynamic suite")(Effect.never),
+        Test.suite({ label: "raised", setupTimeout: "1 minute", shared: Layer.effectDiscard(Effect.sleep(30)) })([
+          Test.test("d")(Effect.void)
+        ])
+      ])
+    ))
+    const outcomes = events.flatMap((event) =>
+      event._tag === "TestEnded"
+        ? [`test ${event.labels.at(-1)}: ${event.result._tag}`]
+        : event._tag === "SuiteFailed"
+        ? [`suite ${event.labels.at(-1)}: ${(Cause.squash(event.cause) as Error).message}`]
+        : []
+    )
+    assert.deepStrictEqual(outcomes, [
+      "test a: Failed",
+      "test b: Failed",
+      "test c: Succeeded",
+      "suite an afterAll: Setup timeout of 20ms exceeded",
+      "suite a dynamic suite: Setup timeout of 20ms exceeded",
+      "test d: Succeeded"
+    ])
+    const [a] = events.flatMap((event) => event._tag === "TestEnded" ? [event] : [])
+    assert.strictEqual(
+      (Cause.squash((a.result as TestResult.Failure).cause) as Error).message,
+      "Setup timeout of 20ms exceeded"
+    )
   })
 
   yield* Test.test("the aspect nearest to a test wins over its suite's and its run's")(function*() {

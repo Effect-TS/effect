@@ -387,40 +387,23 @@ const suiteContext = (
   layers: ReadonlyArray<Context.Context<never>>
 ): Context.Context<never> => Context.merge(Context.merge(run.live, environment), layersOf(layers))
 
-// Runs `main` and then `afters` in the reverse order, however `main` ended,
-// interrupted included, and fails with every failure among them
-const withAfters = <A>(
-  main: (afters: Array<Effect.Effect<unknown, unknown, any>>) => Effect.Effect<A, unknown, any>
-): Effect.Effect<A, unknown, any> =>
+// Runs `effect` on a fiber of its own, so that the fibers it forks with
+// `Effect.forkChild` end with it, for at most `timeout` on the live clock,
+// whatever clock `effect` runs with. The fiber is detached from the caller,
+// so a timeout can return without waiting for it to finish interrupting;
+// interrupting the caller interrupts it and waits for it.
+const attempt = <A>(
+  effect: Effect.Effect<A, unknown, any>,
+  timeout: Duration.Duration,
+  what = "Timeout"
+): Effect.Effect<Exit.Exit<A, unknown>, never, any> =>
   Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function*() {
-      const afters: Array<Effect.Effect<unknown, unknown, any>> = []
-      const exit = yield* Effect.exit(restore(main(afters)))
-      let cause: Cause.Cause<unknown> = Exit.isFailure(exit) ? exit.cause : Cause.empty
-      for (const after of afters.reverse()) {
-        const ended = yield* Effect.exit(after)
-        if (Exit.isFailure(ended)) cause = Cause.combine(cause, ended.cause)
-      }
-      return cause.reasons.length > 0 ? yield* Effect.failCause(cause) : (exit as Exit.Success<A>).value
-    })
-  )
-
-// One run of the body, on a fiber of its own so that the fibers it forks with
-// `Effect.forkChild` end with it. The fiber is detached from the caller, so a
-// timeout can return without waiting for the body to finish interrupting;
-// interrupting the caller interrupts the body and waits for it. The timeout
-// runs on the live clock: the body keeps the clock it was forked with.
-const attempt = (
-  body: Effect.Effect<void, unknown, any>,
-  timeout: Duration.Duration
-): Effect.Effect<Exit.Exit<void, unknown>, never, any> =>
-  Effect.uninterruptibleMask((restore) =>
-    Effect.flatMap(Effect.forkDetach(restore(body), { startImmediately: true }), (fiber) => {
+    Effect.flatMap(Effect.forkDetach(restore(effect), { startImmediately: true }), (fiber) => {
       // Interrupting this only stops the wait: the timeout uses that to return at once.
-      const awaitBody = restore(Fiber.await(fiber))
+      const awaitEffect = restore(Fiber.await(fiber))
       const result = !Duration.isFinite(timeout)
-        ? Effect.map(awaitBody, Option.some)
-        : Effect.provideService(Effect.timeoutOption(awaitBody, timeout), Clock.Clock, liveClock)
+        ? Effect.map(awaitEffect, Option.some)
+        : Effect.provideService(Effect.timeoutOption(awaitEffect, timeout), Clock.Clock, liveClock)
       return result.pipe(
         Effect.onInterrupt(() => Fiber.interrupt(fiber)),
         Effect.flatMap(Option.match({
@@ -428,21 +411,75 @@ const attempt = (
           onNone: () =>
             Effect.as(
               Effect.forkDetach(Fiber.interrupt(fiber)),
-              Exit.fail(new Cause.TimeoutError(`Timeout of ${Duration.format(timeout)} exceeded`))
+              Exit.fail(new Cause.TimeoutError(`${what} of ${Duration.format(timeout)} exceeded`))
             )
         }))
       )
     })
   )
 
+// Runs `afters` in the reverse order, each however the others ended, for at
+// most `timeout` together, and fails with every failure among them
+const runAfters = (
+  afters: Array<Effect.Effect<unknown, unknown, any>>,
+  timeout: Duration.Duration,
+  what?: string
+): Effect.Effect<Exit.Exit<void, unknown>, never, any> =>
+  attempt(
+    Effect.interruptible(Effect.gen(function*() {
+      let cause: Cause.Cause<unknown> = Cause.empty
+      for (const after of afters.reverse()) {
+        const ended = yield* Effect.exit(after)
+        if (Exit.isFailure(ended)) cause = Cause.combine(cause, ended.cause)
+      }
+      if (cause.reasons.length > 0) return yield* Effect.failCause(cause)
+    })),
+    timeout,
+    what
+  )
+
+// Runs `main` and then `afters` in the reverse order, however `main` ended,
+// interrupted included, for at most `timeout` together, and fails with every
+// failure among them
+const withAfters = <A>(
+  main: (afters: Array<Effect.Effect<unknown, unknown, any>>) => Effect.Effect<A, unknown, any>,
+  timeout: Duration.Duration
+): Effect.Effect<A, unknown, any> =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function*() {
+      const afters: Array<Effect.Effect<unknown, unknown, any>> = []
+      const exit = yield* Effect.exit(restore(main(afters)))
+      const ended = yield* runAfters(afters, timeout)
+      const cause = Cause.combine(
+        Exit.isFailure(exit) ? exit.cause : Cause.empty,
+        Exit.isFailure(ended) ? ended.cause : Cause.empty
+      )
+      return cause.reasons.length > 0 ? yield* Effect.failCause(cause) : (exit as Exit.Success<A>).value
+    })
+  )
+
+// What the `each` hooks of a run record with: it goes on the test, and they
+// read back only what they recorded themselves
+const hookRecorder = (recorder: TestAnnotation.Recorder): TestAnnotation.Recorder => {
+  const own = TestAnnotation.makeRecorder()
+  return {
+    record: (annotation, value) => {
+      own.record(annotation, value)
+      recorder.record(annotation, value)
+    },
+    annotations: own.annotations
+  }
+}
+
 // One run of a test. First the `before` of the `each` hooks of the suites
 // above it, the outermost first, each with what its suite runs with, its
 // `shared` layers and the settings of that suite, never what the test runs
 // with. Then, in a scope of its own, the test's services, the layers of the
 // suites above it, each built for this run with what is above it, and its
-// own, and its body within its timeout. Then, however it ended and once
-// those are released, the `after` of the hooks, and what the hooks acquired
-// is released.
+// own, and its body, on a fiber of its own. All of that within the test's
+// timeout. Then, however it ended and once the layers are released, the
+// `after` of the hooks, within the timeout again, and what the hooks
+// acquired is released.
 const runOnce = (
   testCase: Test.Case<any, any>,
   path: Path,
@@ -452,31 +489,40 @@ const runOnce = (
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
       const { environments, layers, run } = at
-      for (let index = 0; index < layers.length; index++) {
-        const hooks = path[index].hooks.filter((hook) => hook._tag === "Each")
-        if (hooks.length === 0) continue
-        const context = suiteContext(run, environments[index], layers.slice(0, index + 1))
-        const within = TestSettings.override(run.settings, overridesOf(path.slice(0, index + 1)))
-        const hooked = (effect: Effect.Effect<unknown, unknown, any>) =>
-          Effect.provideService(Effect.provide(effect, context), TestSettings.CurrentSettings, within)
-        for (const hook of hooks) {
-          yield* hooked(hook.before)
-          afters.push(hooked(hook.after))
-        }
-      }
-      const exit = yield* Effect.scoped(Effect.gen(function*() {
-        let context = yield* buildServices(run)
-        for (let index = 0; index < layers.length; index++) {
-          context = Context.merge(context, layers[index])
-          context = Context.merge(context, yield* buildLayer(path[index].layer, context))
-        }
-        context = Context.merge(context, yield* buildLayer(testCase.config.layer, context))
-        return yield* attempt(Effect.provide(testCase.body, context), settings.timeout)
-      }))
+      const recorder = hookRecorder(yield* Effect.service(TestAnnotation.CurrentRecorder))
+      const exit = yield* attempt(
+        Effect.gen(function*() {
+          for (let index = 0; index < layers.length; index++) {
+            const hooks = path[index].hooks.filter((hook) => hook._tag === "Each")
+            if (hooks.length === 0) continue
+            const context = suiteContext(run, environments[index], layers.slice(0, index + 1))
+            const within = TestSettings.override(run.settings, overridesOf(path.slice(0, index + 1)))
+            const hooked = (effect: Effect.Effect<unknown, unknown, any>) =>
+              Effect.provide(effect, context).pipe(
+                Effect.provideService(TestSettings.CurrentSettings, within),
+                Effect.provideService(TestAnnotation.CurrentRecorder, recorder)
+              )
+            for (const hook of hooks) {
+              yield* hooked(hook.before)
+              afters.push(hooked(hook.after))
+            }
+          }
+          const ended = yield* Effect.scoped(Effect.gen(function*() {
+            let context = yield* buildServices(run)
+            for (let index = 0; index < layers.length; index++) {
+              context = Context.merge(context, layers[index])
+              context = Context.merge(context, yield* buildLayer(path[index].layer, context))
+            }
+            context = Context.merge(context, yield* buildLayer(testCase.config.layer, context))
+            return yield* attempt(Effect.provide(testCase.body, context), Duration.infinity)
+          }))
+          if (Exit.isFailure(ended)) return yield* Effect.failCause(ended.cause)
+        }),
+        settings.timeout
+      )
       if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
       return TestResult.succeeded
-    })
-  )).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause))))
+    }), settings.timeout)).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause))))
 
 // Whether a test or dynamic suite is ignored: by the nearest `ignore` above
 // it or its own, which an `Effect` decides with the live services and the
@@ -661,8 +707,9 @@ const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<v
 }
 
 // Makes a dynamic suite's spec, with what the suite it is in runs with, the
-// `shared` layers above it and its own, in a scope that stays open until
-// what it made has run. What it logs is recorded on that suite.
+// `shared` layers above it and its own, within its setup timeout, in a scope
+// that stays open until what it made has run. What it logs is recorded on
+// that suite.
 const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
   // discovered with no children already
@@ -679,27 +726,30 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
     Effect.provideService(TestAnnotation.CurrentRecorder, at.recorder),
     Effect.provideService(TestSettings.CurrentSettings, settings)
   )
-  return Effect.scoped(Effect.matchCauseEffect(made, {
-    onFailure: (cause) => failDynamic(at, cause),
-    // what it made takes its place, at its id; an ignored one made nothing
-    onSuccess: (result) =>
-      result === undefined
-        ? run.emit({ _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } })
-        : run.emit({ _tag: "Discovered", root: discover(result.made, id, labels, path, run.selection) }).pipe(
-          Effect.andThen(
-            walkSelected(result.made, {
-              ...at,
-              layers: result.layers,
-              environments: [...at.environments, at.environment]
-            })
+  return Effect.scoped(Effect.flatMap(
+    attempt(made, settings.setupTimeout, "Setup timeout"),
+    Exit.match({
+      onFailure: (cause) => failDynamic(at, cause),
+      // what it made takes its place, at its id; an ignored one made nothing
+      onSuccess: (result) =>
+        result === undefined
+          ? run.emit({ _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } })
+          : run.emit({ _tag: "Discovered", root: discover(result.made, id, labels, path, run.selection) }).pipe(
+            Effect.andThen(
+              walkSelected(result.made, {
+                ...at,
+                layers: result.layers,
+                environments: [...at.environments, at.environment]
+              })
+            )
           )
-        )
-  }))
+    })
+  ))
 }
 
-// Sets a suite up around what `walk` runs beneath it, once: builds its
-// `shared` layer, with what the suite runs with and the `shared` layers
-// above,
+// Sets a suite up around what `walk` runs beneath it, once, within its setup
+// timeout: builds its `shared` layer, with what the suite runs with and the
+// `shared` layers above,
 // and runs the `before` of its `all` hooks with them, in a
 // scope that stays open until the `after` of its hooks has run. When either fails, the tests beneath fail
 // with its cause without running; when an `after` fails, the suite fails.
@@ -716,23 +766,23 @@ const setUp = (
     Effect.gen(function*() {
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
       let inner = at
-      const before = yield* Effect.exit(Effect.gen(function*() {
-        const shared = yield* buildLayer(config.shared, suiteContext(run, environment, above))
-        inner = { ...at, layers: [...above, shared] }
-        if (hooks.length === 0) return
-        const context = suiteContext(run, environment, inner.layers)
-        for (const hook of hooks) {
-          yield* Effect.provide(hook.before, context)
-          afters.push(Effect.provide(hook.after, context))
-        }
-      }))
+      const before = yield* attempt(
+        Effect.gen(function*() {
+          const shared = yield* buildLayer(config.shared, suiteContext(run, environment, above))
+          inner = { ...at, layers: [...above, shared] }
+          if (hooks.length === 0) return
+          const context = suiteContext(run, environment, inner.layers)
+          for (const hook of hooks) {
+            yield* Effect.provide(hook.before, context)
+            afters.push(Effect.provide(hook.after, context))
+          }
+        }),
+        settings.setupTimeout,
+        "Setup timeout"
+      )
       yield* Exit.isFailure(before) ? walk({ ...inner, setupFailure: before.cause }) : walk(inner)
-      let cause: Cause.Cause<unknown> = Cause.empty
-      for (const after of afters.reverse()) {
-        const ended = yield* Effect.exit(after)
-        if (Exit.isFailure(ended)) cause = Cause.combine(cause, ended.cause)
-      }
-      if (cause.reasons.length > 0) yield* run.emit({ _tag: "SuiteFailed", id, labels, cause })
+      const after = yield* runAfters(afters, settings.setupTimeout, "Setup timeout")
+      if (Exit.isFailure(after)) yield* run.emit({ _tag: "SuiteFailed", id, labels, cause: after.cause })
     }).pipe(
       Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
       Effect.provideService(TestSettings.CurrentSettings, settings)

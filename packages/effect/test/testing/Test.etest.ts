@@ -628,6 +628,9 @@ export default Test.root("Test")(function*() {
             yield* Effect.logInfo("afterEach")
             // the logs of the suite, not those of the test
             hookSaw.push((yield* TestLogger.entries).map((entry) => entry.message))
+            // and of what is recorded on the test, only what the hooks recorded
+            const recorded = (yield* TestAnnotation.CurrentRecorder).annotations()
+            hookSaw.push(TestAnnotation.get(recorded, TestAnnotation.output).map((entry) => entry.message))
           }),
           Test.afterAll(Effect.logInfo("afterAll")),
           Test.test("t")(function*() {
@@ -648,7 +651,10 @@ export default Test.root("Test")(function*() {
           "beforeAll",
           "afterAll"
         ])
-        assert.deepStrictEqual(hookSaw, [["shared built", "beforeAll", "beforeEach", "afterEach"]])
+        assert.deepStrictEqual(hookSaw, [
+          ["shared built", "beforeAll", "beforeEach", "afterEach"],
+          ["beforeEach", "afterEach"]
+        ])
       }
     )
 

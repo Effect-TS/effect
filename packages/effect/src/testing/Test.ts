@@ -153,8 +153,8 @@ const emptyConfig: Config = {
  *
  * **Details**
  *
- * - The settings of `TestSettings`, with `timeout` as a `Duration.Input`
- *   (`retries: Infinity` runs a test until it passes).
+ * - The settings of `TestSettings`, with `timeout` and `setupTimeout` as a
+ *   `Duration.Input` (`retries: Infinity` runs a test until it passes).
  * - `failing`: each test is expected to fail. It passes when it fails,
  *   timing out included, and fails when it passes.
  * - `ignore`: each test is ignored, or, given an `Effect`, ignored when it
@@ -200,6 +200,7 @@ const emptyConfig: Config = {
 export interface Options<L extends Layer.Any = never> {
   readonly label?: string | undefined
   readonly timeout?: Duration.Input | undefined
+  readonly setupTimeout?: Duration.Input | undefined
   readonly retries?: number | undefined
   readonly repeats?: number | undefined
   readonly runs?: number | undefined
@@ -294,6 +295,7 @@ export interface SuiteOptions<S extends Layer.Any = never, L extends Layer.Any =
 const overridesOf = (options: SuiteOptions<any, any>): TestSettings.Overrides => {
   const overrides: { -readonly [K in keyof TestSettings.Overrides]: TestSettings.Overrides[K] } = {}
   if (options.timeout !== undefined) overrides.timeout = Duration.fromInputUnsafe(options.timeout)
+  if (options.setupTimeout !== undefined) overrides.setupTimeout = Duration.fromInputUnsafe(options.setupTimeout)
   if (options.retries !== undefined) overrides.retries = Math.max(0, Math.floor(options.retries))
   if (options.repeats !== undefined) overrides.repeats = Math.max(1, Math.floor(options.repeats))
   if (options.runs !== undefined) overrides.runs = options.runs
