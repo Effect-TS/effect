@@ -190,33 +190,16 @@ describe("trackPosition in a document", { concurrent: false }, () => {
 
   it.effect("snaps left and top to whole device pixels", () =>
     Effect.gen(function*() {
-      const original = Object.getOwnPropertyDescriptor(
-        window,
-        "devicePixelRatio"
-      )
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          if (original === undefined) {
-            delete (window as { devicePixelRatio?: unknown }).devicePixelRatio
-          } else {
-            Object.defineProperty(window, "devicePixelRatio", original)
-          }
-        })
-      )
-      const setDpr = (value: number) =>
-        Object.defineProperty(window, "devicePixelRatio", {
-          configurable: true,
-          value
-        })
+      const view = window as { devicePixelRatio: number }
+      const original = view.devicePixelRatio
+      yield* Effect.addFinalizer(() => Effect.sync(() => (view.devicePixelRatio = original)))
       const at = { anchor: { x: 300.3, y: 200.6, width: 0, height: 0 } }
-      setDpr(1)
-      const one = yield* Effect.scoped(track(false, at))
-      assert.strictEqual(one.node.style.left, "300px")
-      assert.strictEqual(one.node.style.top, "201px")
-      setDpr(2)
-      const two = yield* Effect.scoped(track(false, at))
-      assert.strictEqual(two.node.style.left, "300.5px")
-      assert.strictEqual(two.node.style.top, "200.5px")
+      for (const [dpr, left, top] of [[1, "300px", "201px"], [2, "300.5px", "200.5px"]] as const) {
+        view.devicePixelRatio = dpr
+        const { node } = yield* Effect.scoped(track(false, at))
+        assert.strictEqual(node.style.left, left)
+        assert.strictEqual(node.style.top, top)
+      }
     }).pipe(Effect.scoped))
 
   it.effect("a scroll inside the positioner doesn't place it again, and one outside does", () =>
