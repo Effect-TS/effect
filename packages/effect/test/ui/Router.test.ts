@@ -1237,6 +1237,29 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("ignores script URLs, even while blocked", () => {
+    const { history, layer } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const heard: Array<Router.Attempt> = []
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* router.block("dirty", (attempt) => heard.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load(" Java\tScript:alert(1)")
+        yield* router.retry({ _tag: "Load", href: "vbscript:msgbox(1)" })
+        assert.deepStrictEqual(heard, [])
+
+        yield* Scope.close(scope, Exit.void)
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load("java script:notes")
+        yield* router.navigate("https://example.com/")
+        assert.deepStrictEqual(history.loaded(), ["java script:notes", "https://example.com/"])
+      })
+    )
+  })
+
   it.effect("settles with the head of the live tree when a title template fails its layout", () => {
     const { layer, settled } = setup()
     const Page = Component.define({
