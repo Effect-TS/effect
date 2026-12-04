@@ -276,23 +276,29 @@ export class ListRoots extends Rpc.make("roots/list", {
   payload: Schema.UndefinedOr(Previous.RequestMeta)
 }) {}
 
+const openStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Schema.StructWithRest(Schema.Struct(fields), [UnknownObject])
+
 /**
  * @internal
  */
-export const StringSchema = Schema.Struct({
+export const StringSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   minLength: optional(Schema.Int),
   maxLength: optional(Schema.Int),
   format: optional(Schema.Literals(["email", "uri", "date", "date-time"])),
-  default: optional(Schema.String)
+  default: optional(Schema.String),
+  // Keep malformed enum definitions from falling through to the open string schema.
+  enum: Schema.optionalKey(Schema.Never),
+  oneOf: Schema.optionalKey(Schema.Never)
 })
 
 /**
  * @internal
  */
-export const NumberSchema = Schema.Struct({
+export const NumberSchema = openStruct({
   type: Schema.Literals(["number", "integer"]),
   title: optional(Schema.String),
   description: optional(Schema.String),
@@ -304,14 +310,14 @@ export const NumberSchema = Schema.Struct({
 /**
  * @internal
  */
-export const BooleanSchema = Schema.Struct({
+export const BooleanSchema = openStruct({
   type: Schema.Literal("boolean"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   default: optional(Schema.Boolean)
 })
 
-const EnumOption = Schema.Struct({
+const EnumOption = openStruct({
   const: Schema.String,
   title: Schema.String
 })
@@ -319,18 +325,19 @@ const EnumOption = Schema.Struct({
 /**
  * @internal
  */
-export const UntitledSingleSelectEnumSchema = Schema.Struct({
+export const UntitledSingleSelectEnumSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   enum: Schema.Array(Schema.String),
+  enumNames: Schema.optionalKey(Schema.Never),
   default: optional(Schema.String)
 })
 
 /**
  * @internal
  */
-export const TitledSingleSelectEnumSchema = Schema.Struct({
+export const TitledSingleSelectEnumSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
@@ -349,13 +356,13 @@ export const SingleSelectEnumSchema = Schema.Union([
 /**
  * @internal
  */
-export const UntitledMultiSelectEnumSchema = Schema.Struct({
+export const UntitledMultiSelectEnumSchema = openStruct({
   type: Schema.Literal("array"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   minItems: optional(Schema.Int),
   maxItems: optional(Schema.Int),
-  items: Schema.Struct({
+  items: openStruct({
     type: Schema.Literal("string"),
     enum: Schema.Array(Schema.String)
   }),
@@ -365,13 +372,13 @@ export const UntitledMultiSelectEnumSchema = Schema.Struct({
 /**
  * @internal
  */
-export const TitledMultiSelectEnumSchema = Schema.Struct({
+export const TitledMultiSelectEnumSchema = openStruct({
   type: Schema.Literal("array"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   minItems: optional(Schema.Int),
   maxItems: optional(Schema.Int),
-  items: Schema.Struct({
+  items: openStruct({
     anyOf: Schema.Array(EnumOption)
   }),
   default: optional(Schema.Array(Schema.String))
@@ -388,7 +395,7 @@ export const MultiSelectEnumSchema = Schema.Union([
 /**
  * @internal
  */
-export const LegacyTitledEnumSchema = Schema.Struct({
+export const LegacyTitledEnumSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
@@ -419,7 +426,7 @@ export const PrimitiveSchemaDefinition = Schema.Union([
 /**
  * @internal
  */
-export const RequestedSchema = Schema.Struct({
+export const RequestedSchema = openStruct({
   $schema: optional(Schema.String),
   type: Schema.Literal("object"),
   properties: Schema.Record(Schema.String, PrimitiveSchemaDefinition),
