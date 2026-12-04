@@ -1,0 +1,166 @@
+// @vitest-environment happy-dom
+import { assert, describe, it } from "@effect/vitest"
+import { Context, Effect, Layer, Schema } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import {
+  HttpApi,
+  HttpApiClient,
+  HttpApiClientError,
+  HttpApiEndpoint,
+  HttpApiError,
+  HttpApiGroup,
+  HttpApiSchema
+} from "effect/http-api"
+import { AsyncResult } from "effect/reactivity"
+import { Command, type Query, UiHttpApi } from "effect/ui"
+import { Html, HtmlServer } from "effect/ui/html"
+import { ssr } from "effect/ui/html/testing"
+import { TestHost } from "effect/ui/testing"
+
+class TodoNotFound extends Schema.TaggedError<TodoNotFound>()("TodoNotFound", { id: Schema.String }, {
+  httpApiStatus: 404
+}) {}
+const Todo = Schema.Struct({ id: Schema.Int, title: Schema.String })
+
+const Api = HttpApi.make("Api").add(
+  HttpApiGroup.make("todos").add(
+    HttpApiEndpoint.get("get", "/todos/:id", {
+      params: { id: Schema.NumberFromString },
+      success: Todo,
+      error: [TodoNotFound, HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent]
+    }),
+    HttpApiEndpoint.post("create", "/todos", { payload: Schema.Struct({ title: Schema.String }), success: Todo })
+  ),
+  HttpApiGroup.make("root", { topLevel: true }).add(
+    HttpApiEndpoint.get("health", "/health", { success: Schema.String })
+  )
+)
+
+const json = (body: unknown, status: number) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+const responses: Record<string, () => Response> = {
+  "GET /v2/health": () => json("up", 200),
+  "GET /v2/todos/1": () => json({ id: 1, title: "one" }, 200),
+  "GET /v2/todos/2": () => json({ _tag: "TodoNotFound", id: "2" }, 404),
+  "GET /v2/todos/3": () => new Response(null, { status: 401 }),
+  "GET /v2/todos/4": () => new Response(null, { status: 403 }),
+  "GET /v2/todos/5": () => json({ id: "s3cret" }, 200),
+  "POST /v2/todos": () => json({ id: 9, title: "new" }, 200)
+}
+
+class TodosClient extends Context.Service<TodosClient, HttpApiClient.ForApi<typeof Api>>()("TodosClient") {
+  static readonly layer = Layer.effect(
+    TodosClient,
+    HttpApiClient.make(Api, { baseUrl: "http://todos.internal:8080/v2" })
+  ).pipe(Layer.provide(Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        responses[`${request.method} ${new URL(request.url).pathname}`]?.() ??
+          new Response("upstream stack: s3cret", { status: 502 })
+      ))
+    )
+  )))
+}
+
+class GetTodo extends UiHttpApi.QueryService<GetTodo>()("todos/GetTodo", {
+  api: Api,
+  client: TodosClient,
+  group: "todos",
+  endpoint: "get",
+  staleTime: Infinity
+}) {}
+
+class Health extends UiHttpApi.QueryService<Health>()("Health", {
+  api: Api,
+  client: TodosClient,
+  group: "root",
+  endpoint: "health",
+  staleTime: Infinity
+}) {}
+
+class CreateTodo extends UiHttpApi.CommandService<CreateTodo>()("todos/CreateTodo", {
+  api: Api,
+  client: TodosClient,
+  group: "todos",
+  endpoint: "create",
+  invalidates: () => [GetTodo]
+}) {}
+
+const show = (result: Query.Result<typeof GetTodo>) =>
+  AsyncResult.matchWithError(result, {
+    onInitial: () => "loading",
+    onError: (error) =>
+      error._tag === "TodoNotFound"
+        ? `missing ${error.id}`
+        : error instanceof HttpApiClientError.HttpApiClientError
+        ? error.message
+        : error._tag,
+    onDefect: () => "defect",
+    onSuccess: ({ value }) => value.title
+  })
+
+describe("UiHttpApi", () => {
+  it.effect("a server render ships failed queries without the host or body, and the browser renders them alike", () => {
+    const App = Html.component({
+      name: "App",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        health: { query: Health, args: () => ({}) },
+        todos: { queryMany: GetTodo, args: () => [1, 2, 3, 4, 5, 6].map((id) => ({ params: { id } })) }
+      }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.ul(
+          h.li(AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : "down"),
+          h.queries.todos.map(({ args, result }) => h.li.key(String(args.params.id)).children(show(result)))
+        )
+    })
+    return Effect.gen(function*() {
+      const rendered = yield* ssr(App, {})
+      const wire = HtmlServer.serializeState(rendered.state)
+      assert.notInclude(wire, "todos.internal")
+      assert.notInclude(wire, "s3cret")
+      const text = ["up", "one", "missing 2", "Unauthorized", "Forbidden", "SchemaError", "DecodeError (502)"].join("")
+      // The browser renders its decoded errors to the server's text, without fetching.
+      assert.deepStrictEqual(rendered.root.frames(), [text])
+      assert.deepStrictEqual(rendered.root.fetches(), [])
+    }).pipe(
+      Effect.provide(Layer.mergeAll(GetTodo.layer, Health.layer).pipe(Layer.provide(TodosClient.layer))),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("a Command defined from an endpoint runs through Command.match", () =>
+    Effect.gen(function*() {
+      const command = CreateTodo.make({ payload: { title: "new" } }).pipe(
+        Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
+      )
+      assert.strictEqual(yield* command.effect, "new")
+    }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer)))))
+
+  it("throws at definition for a missing endpoint, a streaming response or a payload without request", () => {
+    const Other = HttpApi.make("Other").add(
+      HttpApiGroup.make("files").add(
+        HttpApiEndpoint.get("events", "/events", { success: HttpApiSchema.StreamNdjson({ schema: Todo }) }),
+        HttpApiEndpoint.post("upload", "/upload", { payload: Schema.Struct({}).pipe(HttpApiSchema.asMultipart()) })
+      )
+    )
+    const define = (endpoint: string, group = "files") => () =>
+      UiHttpApi.QueryService<never>()("X", {
+        api: Other,
+        client: TodosClient,
+        group,
+        endpoint,
+        staleTime: 0
+      } as never)
+    assert.throws(define("events", "nope"), /Other has no group "nope"/)
+    assert.throws(define("nope"), /group "files" has no endpoint "nope"/)
+    assert.throws(define("events"), /files\.events has a streaming, Upgrade or WithHeaders response/)
+    assert.throws(define("upload"), /upload has a multipart or streaming payload: pass args and request/)
+  })
+})
