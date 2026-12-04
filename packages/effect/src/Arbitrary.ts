@@ -211,10 +211,24 @@ export type Replay = string
  *
  * **Details**
  *
- * `size` is the maximum local complexity scale. Checking starts with smaller values and grows to that size according
- * to completed runs; discarded attempts do not advance the progression. A single-run check uses the configured size.
- * Each unconstrained string, collection, or object property observes the current size independently. Recursive
- * branches instead consume one shared recursion allowance. Explicit Schema bounds and required members still apply.
+ * `size` is the largest size the runner requests for an attempt and defaults to 10. Each run has a starting size.
+ * With multiple runs, the first starts at zero and the last uses `size` exactly. Intermediate starting sizes
+ * are integers spaced approximately evenly between them.
+ * A single-run check uses `size` on every attempt.
+ *
+ * Until the first input is accepted, a multi-run check usually retries at zero. With a positive maximum, it tries
+ * size one after two rejections and a larger size again after every fourth rejection. That retry size doubles at
+ * rejections 4, 8, 16, 32, and so on, up to the configured maximum. For example, rejections 8 and 12 both lead
+ * to a retry at size four if the maximum allows it.
+ *
+ * After the first acceptance, each run tries its starting size first. If that attempt is rejected, all retries
+ * for that run use the larger of its starting size and the smallest size that has produced an accepted input
+ * so far. Rejections across all runs count toward the same `maxDiscards` limit.
+ *
+ * Separate strings, collections, and object properties may each use the requested size. A nested generator can use
+ * a larger size. For example, `Arbitrary.array` with `minLength: 2` gives its elements a size of at least two,
+ * even when the runner requests zero. Recursive branches share one recursion allowance. Explicit Schema bounds
+ * and required members still apply.
  *
  * `concurrency` is a positive safe integer, defaulting to `1`. It bounds the number of pending generated cases,
  * including evaluations that have completed ahead of an earlier case. Results are processed in generation order.
