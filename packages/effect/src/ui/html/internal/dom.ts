@@ -981,9 +981,8 @@ export const makeHost = (
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
     insert(parent: Node, node, before) {
-      // Most inserted nodes are new, so `isConnected` is read once for them.
+      // Check at insertion: a custom element can connect itself and take focus while it is built.
       if (node.isConnected) {
-        // A connected node moves, within its parent or to another: it keeps its state and focus.
         if (parent.isConnected) {
           // A form control named `moveBefore` shadows the method.
           if (typeof parent.moveBefore === "function") {
@@ -1000,7 +999,7 @@ export const makeHost = (
           }
           return
         }
-        // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
+        // Moving into a detached wrapper loses focus; restore it when the wrapper connects.
         const focused = activeIn(node)
         if (node.contains(focused)) refocus = focused!
       }
@@ -1013,7 +1012,6 @@ export const makeHost = (
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
       const focused = activeIn(node)
-      // A form control named `contains` can shadow the method, so it is only called with focus in this root.
       if (focused !== null && node.contains(focused)) refocus = focused
       parent.removeChild(node)
     },
