@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix CLI `orElse` and `orElseResult` params applying a default instead of reporting invalid input when the alternate param is absent.
+CLI `orElse` and `orElseResult` now report invalid primary input instead of using a default when the alternate parameter is absent.

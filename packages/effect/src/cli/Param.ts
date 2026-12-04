@@ -2206,8 +2206,7 @@ export const orElseResult: {
 // Parsing Utilities
 // =============================================================================
 
-// An absent alternate must not hide why the primary param failed, otherwise
-// a default could replace invalid input.
+// Preserve the primary validation error so an absent alternate cannot trigger a default.
 const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, error: CliError.CliError): ReturnType<Parse<A>> =>
   error._tag === "MissingOption" || error._tag === "MissingArgument"
     ? parse(args)
