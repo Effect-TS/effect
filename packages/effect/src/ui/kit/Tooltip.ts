@@ -237,8 +237,8 @@ export type TooltipAlign = typeof TooltipAlign.Type
  *   by default.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
  *   the element activates on, closes the tooltip, true by default. When
- *   false, the trigger has no click handler, so a click on it reaches a
- *   clickable ancestor, such as a table row.
+ *   `false`, the trigger registers no `click` or `mousedown` handler, leaving
+ *   clicks to the trigger element or its nearest clickable ancestor.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the
  *   tooltip open, and the positioner takes no pointer events.
  * - `describesTrigger`: makes the popup the trigger's accessible description
@@ -846,7 +846,7 @@ export const Tooltip = Html.component({
     const trigger = p.part(
       ["button", "a"],
       (b) => {
-        const built = onHover(
+        const hovered = onHover(
           b.attrs({
             "data-popup-open": flag(shown),
             "data-trigger-disabled": flag(p.props.disabled),
@@ -855,19 +855,18 @@ export const Tooltip = Html.component({
           TooltipMessage.EnteredTrigger(),
           TooltipMessage.LeftTrigger()
         )
-          .on("mousedown", TooltipMessage.PressedTrigger())
+        const interactive = p.props.closeOnClick === false
+          ? hovered
+          : hovered
+            .on("mousedown", TooltipMessage.PressedTrigger())
+            .on("click", TooltipMessage.ClickedTrigger())
+        return interactive
           .on(
             "focus",
             ({ focusVisible }: Html.FocusPayload) => TooltipMessage.FocusedTrigger({ visible: focusVisible })
           )
           .on("blur", TooltipMessage.BlurredTrigger())
           .attr("data-tooltip-trigger", triggerId)
-        // The host sends an event to the innermost element with a handler for
-        // it, so without closeOnClick the trigger takes no click: a click on it
-        // reaches the trigger's own handler or a clickable ancestor.
-        return p.props.closeOnClick === false
-          ? built
-          : built.on("click", TooltipMessage.ClickedTrigger())
       }
     )
     const style = Positioning.positionerStyle(tracked.positionMethod) +
