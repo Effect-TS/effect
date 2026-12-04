@@ -7,7 +7,7 @@ import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRu
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Schema, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Schema, Scope, String } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Rpc } from "effect/rpc"
@@ -71,7 +71,7 @@ const registration: EntityRegistration = {
   options: undefined,
   context: Context.make(SqlClient.SqlClient, appSql),
   durableObjectSqlClient: {
-    transformResultNames: (name) => name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase())
+    transformResultNames: String.snakeToCamel
   }
 }
 
@@ -83,7 +83,7 @@ const addressFor = (entityId: string) =>
   })
 
 let requestCount = 0
-const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${String(requestCount++).padStart(12, "0")}`
+const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${`${requestCount++}`.padStart(12, "0")}`
 
 const makeNotes = Effect.fnUntraced(function*(entityId: string) {
   const database = yield* Effect.acquireRelease(

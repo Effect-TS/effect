@@ -19,12 +19,13 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as SqlClient from "effect/sql/SqlClient"
 import { DurableObjectSqlClient } from "../CloudflareCluster.ts"
+import type { EntityRegistration } from "./entityRegistry.ts"
 
 /** @internal */
 export interface EntitySql {
   /** Builds the client for one handler build, closed with that build's scope. */
   readonly make: (
-    config: Omit<SqliteClient.SqliteClientConfig, "db" | "storage"> | undefined
+    config: EntityRegistration["durableObjectSqlClient"]
   ) => Effect.Effect<Context.Context<DurableObjectSqlClient>, never, Scope.Scope>
   /** Runs a mailbox write once no user transaction is open. */
   readonly guard: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>

@@ -1,8 +1,8 @@
 /** @internal */
-import type { SqliteClientConfig } from "@effect/sql-sqlite-do/SqliteClient"
 import type * as Entity from "effect/cluster/Entity"
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
+import type { LayerOptions } from "../CloudflareCluster.ts"
 import { makeRegistry } from "./registry.ts"
 
 export interface EntityRegistration {
@@ -18,7 +18,7 @@ export interface EntityRegistration {
   /** Interval of the keep-alive heartbeat alarm, in milliseconds. */
   readonly keepAliveHeartbeat: number
   /** Options for the entity's `DurableObjectSqlClient`. */
-  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
+  readonly durableObjectSqlClient?: LayerOptions["durableObjectSqlClient"]
 }
 
 const registry = makeRegistry<EntityRegistration>()

@@ -47,7 +47,6 @@
  * @since 4.1.3
  */
 import * as Cloudflare from "@alchemy.run/cloudflare"
-import type { SqliteClientConfig } from "@effect/sql-sqlite-do/SqliteClient"
 import type * as Entity from "effect/cluster/Entity"
 import type { Sharding } from "effect/cluster/Sharding"
 import type * as Duration from "effect/Duration"
@@ -55,6 +54,7 @@ import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import type { PersistedQueueFactory } from "effect/persistence/PersistedQueue"
 import type { WorkflowEngine } from "effect/workflow/WorkflowEngine"
+import type * as CloudflareCluster from "./CloudflareCluster.ts"
 import {
   type DurableObjectProgramState,
   makeClusterDurableQueueProgram,
@@ -125,7 +125,7 @@ export interface MakeOptions<ROut, E, RIn> {
    * Options for each entity's `DurableObjectSqlClient`, as in
    * `CloudflareCluster.LayerOptions`.
    */
-  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
+  readonly durableObjectSqlClient?: CloudflareCluster.LayerOptions["durableObjectSqlClient"]
   /**
    * Restricts all four cluster Durable Object bindings to a Cloudflare
    * jurisdiction (for example `"eu"`). Opting in does not migrate existing
