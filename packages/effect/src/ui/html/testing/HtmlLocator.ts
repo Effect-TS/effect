@@ -415,12 +415,11 @@ const buildIndex = <N>(root: N): Index<N> => {
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
     const collapsed = !isHiddenHere && isClosedDetails(reader, node)
-    const childHidden = isHiddenHere || collapsed
     const childSummary = collapsed ? firstSummary(reader, node) : undefined
     for (const child of reader.children(node)) {
       walk(
         child,
-        childHidden,
+        isHiddenHere || collapsed,
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -1017,12 +1016,9 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
       notShown(reader, at)
     ) return false
     if (i === 0 || !isClosedDetails(reader, at)) return true
-    for (let j = i - 1; j >= 0; j--) {
-      if (reader.isElement(path[j])) {
-        return firstSummary(reader, at) === path[j]
-      }
-    }
-    return false
+    // Everything before `at` in the path is inside it.
+    const summary = firstSummary(reader, at)
+    return summary !== undefined && path.includes(summary)
   })
 }
 
