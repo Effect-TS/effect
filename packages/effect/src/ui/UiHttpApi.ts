@@ -272,10 +272,11 @@ const argsOf = (endpoint: HttpApiEndpoint.Top): Schema.Struct<Schema.Struct.Fiel
 }
 
 const errorOf = (resolved: Resolved, clientError: Schema.Top | undefined): Schema.Top =>
+  // First, so a broad endpoint or client error Schema can't decode it into a plain object.
   Schema.Union([
+    HttpApiClientError.HttpApiClientError,
     ...resolved.error,
-    ...(clientError === undefined ? [] : [Schema.toType(clientError)]),
-    HttpApiClientError.HttpApiClientError
+    ...(clientError === undefined ? [] : [Schema.toType(clientError)])
   ])
 
 /** Builds a `Query.Service` or `Command.Service` class from the endpoint, with a `layer` that calls the client. */
@@ -288,6 +289,8 @@ const make = (service: (name: string, options: any) => any, name: string, option
   const Base = service(name, {
     ...rest,
     group: runGroup,
+    // The layer returns an Effect, even if a reused options object sets `stream`.
+    stream: false,
     args: rest.args ?? argsOf(resolved.endpoint),
     success: resolved.success,
     error: errorOf(resolved, clientError)

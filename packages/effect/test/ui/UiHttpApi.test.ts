@@ -144,6 +144,10 @@ describe("UiHttpApi", () => {
         Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
       )
       assert.strictEqual(yield* command.effect, "new")
+      // A reused options object can carry `stream` past the types.
+      const options = { api: Api, client: TodosClient, group: "todos", endpoint: "create", stream: true } as const
+      class Create extends UiHttpApi.CommandService<Create>()("Create", options) {}
+      assert.strictEqual(Create.make(args)._tag, "Effect")
     }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer)))))
 
   it("the error Schema encodes a transformed clientError to its type side", () => {
@@ -158,6 +162,15 @@ describe("UiHttpApi", () => {
       clientError: Schema.NumberFromString
     })
     assert.strictEqual(Schema.encodeUnknownSync(error)(1), 1)
+    // A broad clientError doesn't swallow HttpApiClientError on the JSON round trip.
+    const json = Schema.toCodecJson(
+      UiHttpApi.schemas({ api: Secret, group: "g", endpoint: "secret", clientError: Schema.Unknown }).error
+    )
+    const decoded = Schema.decodeUnknownSync(json)(
+      Schema.encodeUnknownSync(json)(new HttpApiClientError.HttpApiClientError({ kind: "DecodeError", status: 502 }))
+    )
+    assert.instanceOf(decoded, HttpApiClientError.HttpApiClientError)
+    assert.strictEqual(decoded.message, "DecodeError (502)")
   })
 
   it("throws at definition for a missing endpoint, a streaming response or a payload without request", () => {
