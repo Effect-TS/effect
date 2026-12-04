@@ -91,16 +91,18 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
         fallback
       )
 
+      // The one running `npm create` and the like comes first.
+      const detected = Template.detectPackageManager(process.env.npm_config_user_agent) ?? "pnpm"
       const packageManager = yield* choose(
-        Option.orElse(
-          input.packageManager,
-          () => Option.fromUndefinedOr(Template.detectPackageManager(process.env.npm_config_user_agent))
-        ),
+        input.packageManager,
         Prompt.Select({
           message: "Which package manager?",
-          choices: Template.packageManagers.map((value) => ({ title: value, value }))
+          choices: [detected, ...Template.packageManagers.filter((value) => value !== detected)].map((value) => ({
+            title: value,
+            value
+          }))
         }),
-        "pnpm"
+        detected
       )
 
       const files = Template.render(template, {

@@ -1,6 +1,6 @@
 # Native example for macOS
 
-The screens of `examples/ui/native`, run as a macOS app on [react-native-macos](https://github.com/microsoft/react-native-macos) 0.83.
+The Expo example's screens (`../native/src/`), run as a macOS app on [react-native-macos](https://github.com/microsoft/react-native-macos) 0.83.
 
 This example is separate from the Expo app because Expo has no macOS run target and the fork tracks React Native 0.83.
 

@@ -17,6 +17,23 @@ export interface Options {
 // The launch site reads files from other examples and is deployed from here.
 const excluded = new Set(["launch"])
 
+// native-macos runs the screens in ../native/src. Its project gets a copy in
+// src/, and its references to them point there.
+const borrowed: Record<string, { readonly example: string; readonly directory: string }> = {
+  "native-macos": { example: "native", directory: "src" }
+}
+
+// Lines only the repository needs, removed from the project. The build fails
+// when one no longer matches.
+const repositoryOnly: Record<string, Record<string, string>> = {
+  "native-macos": {
+    "metro.config.mjs": `    // The screens are in ../native, and pnpm links the workspace packages from
+    // the repository.
+    watchFolders: [Path.resolve(import.meta.dirname, "../../..")],
+`
+  }
+}
+
 const read = (file: string) => Fs.readFileSync(file, "utf8")
 
 // tsconfig.json and oxlintrc.json allow comments and trailing commas.
@@ -49,9 +66,8 @@ export const readTemplates = (options: Options): Array<Template> => {
   return templates
 }
 
-/** One example in examples/ui as a template. */
-export const readTemplate = (options: Options, name: string): Template => {
-  const directory = Path.join(options.root, "examples/ui", name)
+// The files git tracks in `directory`, or would.
+const readFiles = (directory: string) => {
   const files: Record<string, File> = {}
   const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "."], {
     cwd: directory,
@@ -60,6 +76,37 @@ export const readTemplate = (options: Options, name: string): Template => {
   for (const file of tracked.split("\0").filter((file) => file !== "")) {
     const bytes = Fs.readFileSync(Path.join(directory, file))
     files[file] = bytes.includes(0) ? { base64: bytes.toString("base64") } : bytes.toString("utf8")
+  }
+  return files
+}
+
+/** One example in examples/ui as a template. */
+export const readTemplate = (options: Options, name: string): Template => {
+  const directory = Path.join(options.root, "examples/ui", name)
+  const files = readFiles(directory)
+
+  const borrow = borrowed[name]
+  const relocate = (text: string) =>
+    borrow === undefined
+      ? text
+      : text.replaceAll(`../${borrow.example}/${borrow.directory}/`, `./${borrow.directory}/`)
+  for (const [file, content] of Object.entries(files)) {
+    if (typeof content === "string") files[file] = relocate(content)
+  }
+  for (const [file, lines] of Object.entries(repositoryOnly[name] ?? {})) {
+    const content = files[file]
+    if (typeof content !== "string" || !content.includes(lines)) {
+      throw new Error(`examples/ui/${name}/${file} no longer has the lines create-effect-ui removes:\n${lines}`)
+    }
+    files[file] = content.replace(lines, "")
+  }
+  if (borrow !== undefined) {
+    const from = Path.join(options.root, "examples/ui", borrow.example, borrow.directory)
+    for (const [file, content] of Object.entries(readFiles(from))) {
+      const target = `${borrow.directory}/${file}`
+      if (target in files) throw new Error(`examples/ui/${name}/${target} would be replaced by its copy from ${from}`)
+      files[target] = content
+    }
   }
 
   const manifest = JSON.parse(files["package.json"] as string)
@@ -79,6 +126,10 @@ export const readTemplate = (options: Options, name: string): Template => {
   for (const [script, command] of Object.entries<string>(manifest.scripts ?? {})) {
     if (script.startsWith("check-")) delete files[command.replace(/^node /, "")]
     else scripts[script] = command
+  }
+  if (target === "web") {
+    scripts.build ??= "vite build"
+    scripts.preview ??= "vite preview"
   }
   const tests = Object.keys(files).some((file) => /\.test\.tsx?$/.test(file))
   Object.assign(scripts, {
@@ -100,11 +151,13 @@ export const readTemplate = (options: Options, name: string): Template => {
   delete manifest.exports
   files["package.json"] = json({
     ...manifest,
+    // OpenTUI runs on Node's FFI.
+    ...(target === "terminal" ? { engines: { node: ">=26.4" } } : {}),
     scripts,
     dependencies: fromWorkspace(manifest.dependencies),
     devDependencies: sortKeys({ ...fromWorkspace(manifest.devDependencies), ...options.tools })
   })
-  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json")))
+  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json"), relocate))
 
   for (const [file, content] of Object.entries(sharedFiles(options.root, target))) {
     if (file in files) throw new Error(`examples/ui/${name}/${file} would be replaced by the shared ${file}`)
@@ -123,6 +176,12 @@ export const readTemplate = (options: Options, name: string): Template => {
 
 // Inside the repository an example can use packages it does not declare,
 // because pnpm hoists them to the root. A standalone project cannot.
+// Optional peers that an entry point loads.
+const optionalPeers: Record<string, ReadonlyArray<string>> = {
+  // A release build pre-bundles with Vite.
+  "@effect/ui-native/node": ["vite"]
+}
+
 const checkDependencies = (
   options: Options,
   name: string,
@@ -142,9 +201,19 @@ const checkDependencies = (
 
   for (const [file, content] of Object.entries(files)) {
     if (typeof content !== "string" || !/\.[cm]?[jt]sx?$/.test(file)) continue
-    if (/\.test\.tsx?$/.test(file)) need("vitest", file + " is a test")
+    if (/\.test\.tsx?$/.test(file)) {
+      need("vitest", file + " is a test")
+      need("vite", "vitest needs it as a peer")
+    }
     for (const [, specifier] of content.matchAll(/(?:\bfrom|\bimport\s*\(?|\brequire\()\s*"([^"\s]+)"/g)) {
-      if (!/^[.#]|:/.test(specifier!)) need(packageOf(specifier!), file + " imports it")
+      if (specifier!.startsWith(".")) {
+        if (Path.posix.join(Path.posix.dirname(file), specifier!).startsWith("..")) {
+          throw new Error(`examples/ui/${name}/${file} imports ${specifier}, which is outside the example`)
+        }
+      } else if (!/^#|:/.test(specifier!)) {
+        need(packageOf(specifier!), file + " imports it")
+        for (const peer of optionalPeers[specifier!] ?? []) need(peer, `${specifier} loads it`)
+      }
     }
   }
   const tsconfig = parseJsonc(files["tsconfig.json"] as string)
@@ -198,7 +267,7 @@ const buildOptions = [
 ]
 
 // Merges an example's tsconfig.json with the configs it extends.
-const flattenTsconfig = (root: string, file: string) => {
+const flattenTsconfig = (root: string, file: string, relocate: (pattern: string) => string) => {
   const chain: Array<{ readonly directory: string; readonly config: Record<string, any> }> = []
   for (let current: string | undefined = file; current !== undefined;) {
     const config = parseJsonc(read(current))
@@ -213,7 +282,8 @@ const flattenTsconfig = (root: string, file: string) => {
     if (config.include?.length) {
       include = config.include
         .map((pattern: string) =>
-          Path.relative(example, Path.resolve(directory, pattern.replace("${configDir}", example)))
+          relocate(Path.relative(example, Path.resolve(directory, pattern.replace("${configDir}", example))))
+            .replace(/^\.\//, "")
         )
         .filter((pattern: string) => !pattern.startsWith(".."))
     }
