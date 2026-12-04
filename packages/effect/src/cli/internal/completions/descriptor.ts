@@ -135,32 +135,71 @@ export const fromCommand = (
     repeatable: boolean,
     isLocal: boolean
   ): void => {
-    // Omit hidden flags from completion scripts so tab-completion in the
-    // shell does not advertise flags that are absent from --help.
-    if (single.hidden) return
-    if (!isLocal && seenForms.has(single.name)) return
-
-    const aliases = isLocal
-      ? single.aliases
-      : single.aliases.filter((alias) => !seenForms.has(alias))
-
     const rawNegation = single.primitiveType._tag !== "Boolean" || single.negation === false
       ? undefined
       : single.negation ?? `no-${single.name}`
-    const negation = !isLocal && rawNegation !== undefined && seenForms.has(rawNegation)
-      ? false
-      : single.negation
 
-    seenForms.add(single.name)
-    for (const alias of aliases) {
-      seenForms.add(alias)
+    if (isLocal) {
+      seenForms.add(single.name)
+      for (const alias of single.aliases) {
+        seenForms.add(alias)
+      }
+      if (rawNegation !== undefined) {
+        seenForms.add(rawNegation)
+      }
+      // Omit hidden flags from completion scripts after recording the spellings
+      // they occupy so globals do not advertise forms the parser consumes locally.
+      if (single.hidden) return
+      flags.push({
+        name: single.name,
+        aliases: single.aliases,
+        description: Option.getOrUndefined(single.description),
+        type: toFlagType(single),
+        optionalValue: single.optionalValue !== undefined,
+        repeatable,
+        negation: single.negation
+      })
+      return
     }
-    if (negation !== false && rawNegation !== undefined) {
-      seenForms.add(rawNegation)
+
+    const availablePositive: Array<string> = []
+    for (const form of [single.name, ...single.aliases]) {
+      if (seenForms.has(form)) continue
+      seenForms.add(form)
+      availablePositive.push(form)
     }
+    const availableNegation = rawNegation !== undefined && !seenForms.has(rawNegation)
+      ? rawNegation
+      : undefined
+    if (availableNegation !== undefined) {
+      seenForms.add(availableNegation)
+    }
+
+    if (single.hidden) return
+
+    if (availablePositive.length === 0) {
+      if (availableNegation === undefined) return
+      flags.push({
+        name: availableNegation,
+        aliases: [],
+        description: Option.isSome(single.description) ? `Disable ${single.name}` : undefined,
+        type: { _tag: "Boolean" },
+        optionalValue: false,
+        repeatable,
+        negation: false
+      })
+      return
+    }
+
+    const [name, ...aliases] = availablePositive
+    const negation = availableNegation === undefined
+      ? (rawNegation === undefined ? single.negation : false)
+      : name === single.name
+      ? single.negation
+      : availableNegation
 
     flags.push({
-      name: single.name,
+      name,
       aliases,
       description: Option.getOrUndefined(single.description),
       type: toFlagType(single),
@@ -228,6 +267,14 @@ export const fromCommand = (
     subcommands
   }
 }
+
+/**
+ * Formats a flag spelling with `-` for single-character names and `--` for
+ * longer names.
+ *
+ * @internal
+ */
+export const flagForm = (name: string): string => name.length === 1 ? `-${name}` : `--${name}`
 
 /**
  * Whether the flag reads its value from the next word.

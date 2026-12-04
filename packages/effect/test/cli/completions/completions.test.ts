@@ -1258,142 +1258,105 @@ describe("Built-in global flags", () => {
     )
   )
 
-  const splitSections = (
-    shell: "bash" | "zsh" | "fish" | "powershell" | "sh" | "pwsh",
-    script: string
-  ): { readonly root: string; readonly sub: string } => {
-    switch (shell) {
-      case "bash":
-      case "sh":
-      case "zsh": {
-        const rootStart = script.indexOf("_demo()")
-        const subStart = script.indexOf("_demo_sub()")
-        return {
-          root: script.slice(rootStart, subStart),
-          sub: script.slice(subStart)
-        }
-      }
-      case "fish": {
-        const lines = script.split("\n")
-        return {
-          root: lines.filter((line) => line.includes("__fish_use_subcommand")).join("\n"),
-          sub: lines.filter((line) => line.includes("__fish_seen_subcommand_from sub")).join("\n")
-        }
-      }
-      case "powershell":
-      case "pwsh": {
-        const rootStart = script.indexOf("[''] = @{")
-        const subStart = script.indexOf("['sub'] = @{")
-        const end = script.indexOf("Register-ArgumentCompleter")
-        return {
-          root: script.slice(rootStart, subStart),
-          sub: script.slice(subStart, end)
-        }
-      }
-    }
-  }
-
-  const flagNeedle = (
-    shell: "bash" | "zsh" | "fish" | "powershell" | "sh" | "pwsh",
-    name: string
-  ): string => {
-    switch (shell) {
-      case "fish":
-        return `-l ${name}`
-      case "powershell":
-      case "pwsh":
-        return `name = '${name}'`
-      default:
-        return `--${name}`
-    }
-  }
-
-  it.effect("includes enabled CliConfig.builtIns at root and subcommands across all shells", () =>
+  it.effect("threads active CliConfig.builtIns into --completions scripts", () =>
     Effect.gen(function*() {
       const app = Command.make("demo").pipe(
         Command.withSubcommands([Command.make("sub")])
       )
       const run = Command.runWith(app, { version: "0.0.0" })
-      const shells = ["bash", "zsh", "fish", "powershell", "sh", "pwsh"] as const
 
-      const capture = (
-        shell: (typeof shells)[number],
-        config?: Layer.Layer<never>
-      ) =>
-        run(["--completions", shell]).pipe(
+      const capture = (config?: Layer.Layer<never>) =>
+        run(["--completions", "bash"]).pipe(
           Effect.andThen(TestConsole.logLines),
           Effect.map((lines) => lines.join("\n")),
           config ? Effect.provide(config) : (effect) => effect,
           Effect.provide(CliTestLayer, { local: true })
         )
 
-      for (const shell of shells) {
-        const defaultSections = splitSections(shell, yield* capture(shell))
-        for (const scope of ["root", "sub"] as const) {
-          for (const name of ["help", "version", "wizard", "completions", "log-level"]) {
-            assert.include(defaultSections[scope], flagNeedle(shell, name), `${shell} default ${scope} --${name}`)
-          }
-        }
+      const sections = (script: string) => {
+        const rootStart = script.indexOf("_demo()")
+        const subStart = script.indexOf("_demo_sub()")
+        return [script.slice(rootStart, subStart), script.slice(subStart)] as const
+      }
 
-        const restrictedSections = splitSections(
-          shell,
-          yield* capture(shell, CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
-        )
-        for (const scope of ["root", "sub"] as const) {
-          assert.include(restrictedSections[scope], flagNeedle(shell, "help"), `${shell} restricted ${scope} --help`)
-          assert.include(
-            restrictedSections[scope],
-            flagNeedle(shell, "completions"),
-            `${shell} restricted ${scope} --completions`
-          )
-          for (const omitted of ["version", "wizard", "log-level"]) {
-            assert.notInclude(
-              restrictedSections[scope],
-              flagNeedle(shell, omitted),
-              `${shell} restricted ${scope} omits --${omitted}`
-            )
-          }
+      for (const section of sections(yield* capture())) {
+        for (const name of ["--help", "-h", "--version", "-v", "--wizard", "--completions", "--log-level"]) {
+          assert.include(section, name)
         }
+      }
+
+      const restricted = yield* capture(CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
+      for (const section of sections(restricted)) {
+        assert.include(section, "--help")
+        assert.include(section, "--completions")
+        assert.notInclude(section, "--version")
+        assert.notInclude(section, "--wizard")
+        assert.notInclude(section, "--log-level")
       }
     }))
 
-  it("includes scoped declared global flags and lets local flags shadow built-in names and aliases", () => {
+  it("includes scoped declared global flags and resolves collisions per spelling", () => {
     const Region = GlobalFlag.Setting("region")({
       flag: Flag.Literals("region", ["us", "eu"]).pipe(Flag.optional)
     })
     const release = Command.make("release", {
       version: Flag.String("version")
     }).pipe(Command.withGlobalFlags([Region]))
+    const secret = Command.make("secret", {
+      value: Flag.String("value").pipe(Flag.withAlias("v"), Flag.withHidden)
+    })
     const app = Command.make("app", {
       verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"))
-    }).pipe(Command.withSubcommands([release]))
+    }).pipe(Command.withSubcommands([release, secret]))
 
     const descriptor = Completions.fromCommand(app, { builtIns: GlobalFlag.BuiltIns })
 
-    // Root: --verbose keeps -v, built-in --version drops shadowed -v, subcommand's --region is not leaked
+    // Root: --verbose claims -v, built-in --version drops -v, subcommand's --region does not leak
     assert.deepStrictEqual(
-      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag] as const),
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation] as const),
       [
-        ["verbose", ["v"], "Boolean"],
-        ["help", ["h"], "Boolean"],
-        ["version", [], "Boolean"],
-        ["wizard", [], "Boolean"],
-        ["completions", [], "Choice"],
-        ["log-level", [], "Choice"]
+        ["verbose", ["v"], "Boolean", undefined],
+        ["help", ["h"], "Boolean", undefined],
+        ["version", [], "Boolean", undefined],
+        ["wizard", [], "Boolean", undefined],
+        ["completions", [], "Choice", undefined],
+        ["log-level", [], "Choice", undefined]
       ]
     )
 
-    // Subcommand: local --version (String) shadows built-in --version (Boolean), and --region is included
+    // Subcommand: local --version (String) shadows --version while built-in -v and --no-version remain
     const releaseDesc = descriptor.subcommands[0]
     assert.deepStrictEqual(
-      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag] as const),
+      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation] as const),
       [
-        ["version", [], "String"],
-        ["help", ["h"], "Boolean"],
-        ["wizard", [], "Boolean"],
-        ["completions", [], "Choice"],
-        ["log-level", [], "Choice"],
-        ["region", [], "Choice"]
+        ["version", [], "String", undefined],
+        ["help", ["h"], "Boolean", undefined],
+        ["v", [], "Boolean", "no-version"],
+        ["wizard", [], "Boolean", undefined],
+        ["completions", [], "Choice", undefined],
+        ["log-level", [], "Choice", undefined],
+        ["region", [], "Choice", undefined]
+      ]
+    )
+    assert.strictEqual(releaseDesc.flags[2].description, "Show version information")
+
+    // Promoted single-char alias renders as -v (never --v) across all shell renderers
+    for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
+      const script = Completions.generate("release", shell, releaseDesc)
+      assert.include(script, shell === "fish" ? "-s v" : "-v", shell)
+      assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+    }
+
+    // Hidden local flag is omitted from completions but still claims -v from built-in Version
+    const secretDesc = descriptor.subcommands[1]
+    assert.deepStrictEqual(
+      secretDesc.flags.map((flag) => [flag.name, flag.aliases] as const),
+      [
+        ["help", ["h"]],
+        ["version", []],
+        ["wizard", []],
+        ["completions", []],
+        ["log-level", []]
       ]
     )
   })

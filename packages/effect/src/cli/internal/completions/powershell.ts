@@ -8,7 +8,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { negatedName } from "./descriptor.ts"
+import { flagForm, negatedName } from "./descriptor.ts"
 
 /**
  * Encode non-ASCII and control characters as `[char]` code units. Windows
@@ -39,8 +39,8 @@ const psOptional = (s: string | undefined): string => s ? quotePs(s) : "$null"
 const sanitize = (s: string): string => s.replace(/[^a-zA-Z0-9_]/g, "_")
 
 const flagForms = (flag: Completions.FlagDescriptor): Array<string> => [
-  `--${flag.name}`,
-  ...flag.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
+  flagForm(flag.name),
+  ...flag.aliases.map(flagForm)
 ]
 
 const valueFields = (type: Completions.FlagType | Completions.ArgumentType): string =>
