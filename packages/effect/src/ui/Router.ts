@@ -2585,7 +2585,11 @@ const build = (
         }
         return
       }
-      if (Option.isNone(found) || printed === undefined) return
+      if (Option.isNone(found) || printed === undefined) {
+        if (target !== index) leave()
+        index = target
+        return
+      }
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
