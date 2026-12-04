@@ -223,15 +223,8 @@ export const makeClient: {
   ): MakeClientEffect<Version | Protocols[0]["protocolVersion"], Protocols, RE, RR>
 } = Effect.fnUntraced(function*(
   registrations: Layer.Layer<any, any, any>,
-  options: {
-    readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+  options: MakeClientOptions<Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>> & {
     readonly protocolVersion?: string | undefined
-    readonly name?: string | undefined
-    readonly version?: string | undefined
-    readonly instructions?: string | undefined
-    readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
-    readonly clientInfo?: McpSchema.Implementation | undefined
-    readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
   }
 ) {
   const selected = options.protocolVersion === undefined
