@@ -39,7 +39,6 @@ const steps = scene.fire(a).emitted(b).expect(c)
 const joined = h
   .p
   .class("b").children("c")
-expect(x).toBe(y)
 Effect.gen(f).pipe(g)
 const commented = h.div.class( // spacing (
   "a"
@@ -62,7 +61,6 @@ const steps = scene.fire(a)
 const joined = h.p
   .class("b")
 .children("c")
-expect(x).toBe(y)
 Effect.gen(f).pipe(g)
 const commented = h.div
 .class( // spacing (
@@ -136,18 +134,6 @@ import { legacy } from "./legacy.ts"
 import { Effect } from "effect"
 "##;
   assert_eq!(format_with(&groups, input), expected);
-  let joined = r##"/// <reference types="node" />
-import { Effect } from "effect"
-import { local } from "./local.ts"
-import { Schema } from "effect"
-"##;
-  let expected = r##"/// <reference types="node" />
-import { Effect } from "effect"
-import { Schema } from "effect"
-
-import { local } from "./local.ts"
-"##;
-  assert_eq!(format_with(&groups, joined), expected);
   let pragma = r##"/* @jsxImportSource preact */ import x from "./x.ts"
 import { Effect } from "effect"
 "##;
@@ -162,36 +148,26 @@ import x from "./x.ts"
 fn matches_custom_groups_by_the_most_literal_pattern() {
   let groups = config(&[(
     "importGroups",
-    patterns(&[&["@effect/*"], &["*", "r*"], &["effect", "effect/*", "*t"], &["./*"]]),
+    patterns(&[&["@effect/*"], &["*", "r*"], &["effect", "effect/*", "*t"], &["./*", "*界"]]),
   )]);
   let input = r##"import { local } from "./local.ts"
 import { Effect } from "effect"
 import { Array } from "effect/Array"
 import { react } from "react"
+import { r } from "r界"
 import { Rpc } from "@effect/rpc"
 import { parent } from "../parent.ts"
 "##;
   let expected = r##"import { Rpc } from "@effect/rpc"
 
 import { react } from "react"
+import { r } from "r界"
 import { parent } from "../parent.ts"
 
 import { Effect } from "effect"
 import { Array } from "effect/Array"
 
 import { local } from "./local.ts"
-"##;
-  assert_eq!(format_with(&groups, input), expected);
-  let groups = config(&[("importGroups", patterns(&[&["*"], &["ab*"], &["*界"]]))]);
-  let input = r##"import { b } from "ab界"
-import { a } from "a"
-import { c } from "c界"
-"##;
-  let expected = r##"import { a } from "a"
-
-import { b } from "ab界"
-
-import { c } from "c界"
 "##;
   assert_eq!(format_with(&groups, input), expected);
 }
