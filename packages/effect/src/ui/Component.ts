@@ -5300,6 +5300,8 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * **Gotchas**
  *
  * - Providers go in a list, even one: `provide(Shell, [Sidebar])`.
+ * - TypeScript rejects providers with events here, since nothing receives
+ *   them. Place them in a view with `onEmit`.
  * - List providers with the Layers they need. With separate calls in a pipe,
  *   provide the providers first, then the Layers. Reversing those calls leaves
  *   the providers' service requirements in the type, though the services are
@@ -5685,7 +5687,7 @@ type Providers<L> = L extends readonly [infer Head, ...infer Tail]
 type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
 
 /**
- * Checks that each provider has `shares` and a unique name. Invalid entries
+ * Checks that each provider has `shares`, no events and a unique name. Invalid entries
  * resolve to diagnostic messages; Layers are accepted.
  *
  * @stability experimental
@@ -5694,13 +5696,15 @@ type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
  */
 export type Hostable<Ps> = {
   readonly [K in keyof Ps]: [Ps[K]] extends [Layer.Any] ? unknown
-    : [NotProvider<Ps[K]>] extends [never] ? Unique<Ps, K>
-    : NotProvider<Ps[K]>
+    : [Unhostable<Ps[K]>] extends [never] ? Unique<Ps, K>
+    : Unhostable<Ps[K]>
 }
 
 // Checked per member, so an entry typed as a union fails when any of its providers would.
-type NotProvider<P> = P extends unknown ?
-  [Shared.Of<P>] extends [never] ? "A provider is a headless component with shares" : never
+type Unhostable<P> = P extends unknown ?
+  [Shared.Of<P>] extends [never] ? "A provider is a headless component with shares"
+  : [Events<P>] extends [never] ? never
+  : "A listed provider can't have events: place it in a view with onEmit"
   : never
 
 // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
@@ -5746,7 +5750,7 @@ type ProvideEntry<HostProps, HostModel> =
 type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
   : ReadonlyArray<Unplain<Ps[number]>>
 type Unplain<P> =
-  | NotProvider<P>
+  | Unhostable<P>
   | ([RequiredProps<P>] extends [never] ? never
     : "A provider's props are all optional, or it is listed as { provider, props }")
 
