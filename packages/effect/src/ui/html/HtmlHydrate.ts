@@ -119,6 +119,7 @@ const controlOf = (node: Node): Element =>
 
 class Edits {
   readonly adopted = new WeakSet<Node>()
+  readonly controlled = new WeakSet<Element>()
   readonly defaults = new WeakMap<Node, string>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
@@ -157,15 +158,27 @@ class Edits {
     }
     return changed
   }
-  keeps(node: Node, name: string, value: unknown): boolean {
+  keeps(node: Node, name: string, value: unknown, report = true): boolean {
     if (name !== userProp(node)) return false
     const control = controlOf(node)
+    if (!this.adopted.has(control)) return false
+    this.controlled.add(control)
+    if (!this.wasChanged(control)) return false
     if (
-      !this.edited.has(control) && this.adopted.has(control) &&
-      this.wasChanged(control) &&
-      (node as any)[name] !== (value === undefined ? emptyValue(name) : value)
+      !this.edited.has(control) &&
+      (node as any)[name] === (value === undefined ? emptyValue(name) : value)
+    ) return false
+    if (report) this.edited.add(control)
+    return true
+  }
+  check(control: Element, controlled = this.controlled.has(control)): void {
+    if (
+      this.adopted.has(control) &&
+      control.localName !== "option" &&
+      !controlled &&
+      !this.edited.has(control) &&
+      this.wasChanged(control)
     ) this.edited.add(control)
-    return this.edited.has(control)
   }
   report(): void {
     this.changedBefore.clear()
@@ -399,8 +412,8 @@ const between = (
     }
   }
 
-  const writeProp = (node: Node, name: string, value: unknown): void => {
-    if (edits.keeps(node, name, value)) {
+  const writeProp = (node: Node, name: string, value: unknown, waiting?: boolean): void => {
+    if (edits.keeps(node, name, value, waiting !== true)) {
       keeping(node, name, value, () => base.setProp(node, name, value))
     } else base.setProp(node, name, value)
   }
@@ -527,6 +540,8 @@ const between = (
     made(node, inst) {
       if (freshDepth > 0 && fresh.delete(node)) freshDepth--
       const entry = building(node)
+      const waiting = inst.tree.served?.(inst) !== undefined &&
+        inst.env.ctx === undefined && inst.env.cause === undefined
       // As on a mount, stale attributes go and properties are written before handlers.
       if (entry !== undefined) {
         entry.written = true
@@ -544,19 +559,16 @@ const between = (
         }
         if (props !== undefined) {
           for (let index = 0; index < props.length; index += 2) {
-            writeProp(node, props[index] as string, props[index + 1])
+            writeProp(node, props[index] as string, props[index + 1], waiting)
           }
         }
+        if (!waiting) edits.check(element)
       }
       if (
         (node as Element).localName === "form" &&
         (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
       ) {
-        const env = inst.env
-        if (
-          inst.tree.served?.(inst) !== undefined && env.ctx === undefined &&
-          env.cause === undefined
-        ) env.waiting.push(() => base.form?.(node))
+        if (waiting) inst.env.waiting.push(() => base.form?.(node))
         else base.form?.(node)
       }
     },
@@ -732,10 +744,63 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
         )
     },
     live(nodes) {
-      for (const [node, rec] of nodes) {
+      const childrenOf = (rec: Kernel.Rec): ReadonlyArray<Kernel.Rec> =>
+        rec.kids !== undefined
+          ? rec.kids
+          : rec.node === undefined && rec.inst.rendered !== undefined
+          ? [rec.inst.rendered]
+          : []
+      const checkOptions = (rec: Kernel.Rec, env: Kernel.Env): boolean => {
+        let controlled = false
+        for (const kid of childrenOf(rec)) {
+          if (kid.inst.closed || kid.inst.env !== env) continue
+          const node = kid.node as Node | undefined
+          if (node !== undefined && kid.v._tag === "Element" && (node as Element).localName === "option") {
+            if (Object.hasOwn(kid.v.props, "selected")) {
+              controlled = true
+              edits.keeps(node, "selected", kid.v.props.selected)
+            }
+          } else if (checkOptions(kid, env)) {
+            controlled = true
+          }
+        }
+        return controlled
+      }
+      const checkLive = (node: Node, rec: Kernel.Rec, env: Kernel.Env): void => {
         const name = userProp(node)
-        if (name === undefined || !edits.adopted.has(node)) continue
-        edits.keeps(node, name, (rec.v as View.Element<any, any>).props[name])
+        if (name === undefined || !edits.adopted.has(node)) return
+        const props = (rec.v as View.Element<any, any>).props
+        if (Object.hasOwn(props, name)) {
+          edits.keeps(node, name, props[name])
+        } else if (name !== "selected") {
+          const element = node as Element
+          if (element.localName !== "select" || !checkOptions(rec, env)) {
+            edits.check(element, false)
+          }
+        }
+      }
+      const walkControls = (rec: Kernel.Rec, env: Kernel.Env): void => {
+        for (const kid of childrenOf(rec)) {
+          if (kid.inst.closed || kid.inst.env !== env) continue
+          if (kid.node !== undefined && kid.v._tag === "Element") {
+            const node = kid.node as Node
+            if (userProp(node) !== undefined) {
+              checkLive(node, kid, env)
+              continue
+            }
+          }
+          walkControls(kid, env)
+        }
+      }
+      for (const [node, rec] of nodes) {
+        const env = rec.inst.env
+        if (userProp(node) !== undefined) checkLive(node, rec, env)
+        else {
+          const handlers = (rec.v as View.Element<any, any>).handlers
+          if (handlers.input !== undefined || handlers.change !== undefined) {
+            walkControls(rec, env)
+          }
+        }
       }
       edits.report()
     }
