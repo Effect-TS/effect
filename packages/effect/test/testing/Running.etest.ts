@@ -697,7 +697,7 @@ export default Test.root("Running")(function*() {
       assert.isFalse(secondRan)
     })
 
-    yield* Test.test("TestExecutor.summarize folds events into a summary, counting a failed suite as a failure")(
+    yield* Test.test("TestExecutor.summarizeAll folds events into a summary, counting a failed suite as a failure")(
       function*() {
         const spec = Test.suite("s")([
           Test.afterAll(Effect.fail("afterAll boom")),
@@ -707,7 +707,7 @@ export default Test.root("Running")(function*() {
         ])
 
         const run = yield* runSpec(spec)
-        const folded = run.events.reduce<TestExecutor.Summary>(TestExecutor.summarize, TestExecutor.emptySummary)
+        const folded = TestExecutor.summarizeAll(run.events)
 
         assert.deepStrictEqual(folded, run.summary)
         assert.deepStrictEqual([folded.passed, folded.failed, folded.ignored], [1, 2, 1])

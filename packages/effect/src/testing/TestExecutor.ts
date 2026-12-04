@@ -1132,6 +1132,20 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
 }
 
 /**
+ * The summary of a run's events, in any order: {@link summarize} folded over
+ * them from {@link emptySummary}.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export const summarizeAll = <A>(events: Iterable<TestEvent.Event<A>>): Summary<A> => {
+  let summary: Summary<A> = emptySummary
+  for (const event of events) summary = summarize(summary, event)
+  return summary
+}
+
+/**
  * Runs specs and returns their {@link Summary}.
  *
  * **Details**

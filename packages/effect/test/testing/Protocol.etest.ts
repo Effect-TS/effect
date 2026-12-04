@@ -193,10 +193,7 @@ export default Test.root("Protocol")(function*() {
           inProcess.events.map((event) => event._tag === "Discovered" ? "Discovered" : `${event._tag} ${event.id}`)
         )
 
-        const remoteSummary = remote.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
-          TestExecutor.summarize,
-          TestExecutor.emptySummary
-        )
+        const remoteSummary = TestExecutor.summarizeAll(remote)
         assert.strictEqual(remoteSummary.passed, inProcess.summary.passed)
         assert.strictEqual(remoteSummary.failed, inProcess.summary.failed)
         assert.strictEqual(remoteSummary.ignored, inProcess.summary.ignored)
