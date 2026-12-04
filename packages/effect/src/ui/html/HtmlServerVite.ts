@@ -617,10 +617,13 @@ const removeClientTemplate = async (
   file: string,
   source: string | Uint8Array
 ): Promise<void> => {
+  const expected = typeof source === "string"
+    ? Buffer.from(source)
+    : Buffer.from(source.buffer, source.byteOffset, source.byteLength)
+  if (!expected.includes("<!--app-html-->")) return
   const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
-  const expected = typeof source === "string" ? Buffer.from(source) : source
   if (written?.equals(expected)) {
     await fs.rm(file, { force: true })
   }

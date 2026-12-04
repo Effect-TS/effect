@@ -236,37 +236,71 @@ describe("HtmlServerVite.plugin", () => {
     "keeps an index.html replaced by another plugin",
     async () => {
       const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
-      const clientOutDir = path.join(dir, "client")
-      const serverOutDir = path.join(dir, "server")
-      const index = path.join(clientOutDir, "index.html")
-      const customFooter = "<footer>Custom home</footer>"
-      let customIndex = ""
       try {
-        const builder = await createBuilder(
+        const writeClient = path.join(dir, "write-client")
+        const writeServer = path.join(dir, "write-server")
+        const writeIndex = path.join(writeClient, "index.html")
+        const customFooter = "<footer>Custom home</footer>"
+        let customIndex = ""
+        const writeBuilder = await createBuilder(
           config({
-            build: { outDir: clientOutDir, emptyOutDir: true },
+            build: { outDir: writeClient, emptyOutDir: true },
             plugins: [
-              plugin({ entry: "/src/entry.dynamic-root.ts", serverOutDir }),
+              plugin({ entry: "/src/entry.dynamic-root.ts", serverOutDir: writeServer }),
               {
-                name: "custom-index",
+                name: "custom-index-write",
                 async writeBundle() {
                   if (this.environment.name === "client") {
-                    const template = await fs.readFile(index, "utf8")
+                    const template = await fs.readFile(writeIndex, "utf8")
                     customIndex = template.replace("</body>", `${customFooter}</body>`)
-                    await fs.writeFile(index, customIndex)
+                    await fs.writeFile(writeIndex, customIndex)
                   }
                 }
               }
             ]
           })
         )
-        await builder.buildApp()
+        await writeBuilder.buildApp()
 
         expect(customIndex).toContain(customFooter)
-        expect(await fs.readFile(index, "utf8")).toBe(customIndex)
+        expect(await fs.readFile(writeIndex, "utf8")).toBe(customIndex)
         expect(
-          await fs.readFile(path.join(clientOutDir, "people/1.html"), "utf8")
+          await fs.readFile(path.join(writeClient, "people/1.html"), "utf8")
         ).toContain("Bio of person 1")
+
+        const bundleClient = path.join(dir, "bundle-client")
+        const bundleServer = path.join(dir, "bundle-server")
+        const landing = "<!doctype html><html><body><h1>Landing</h1></body></html>"
+        const bundleBuilder = await createBuilder(
+          config({
+            build: { outDir: bundleClient, emptyOutDir: true },
+            plugins: [
+              {
+                name: "virtual-empty-prerender",
+                resolveId: (id) => id === "virtual:empty-prerender" ? "\0virtual:empty-prerender" : undefined,
+                load: (id) =>
+                  id === "\0virtual:empty-prerender"
+                    ? "export { default } from \"/src/entry.server.ts\"\nexport const prerender = []"
+                    : undefined
+              },
+              plugin({ entry: "virtual:empty-prerender", serverOutDir: bundleServer }),
+              {
+                name: "custom-index-generate",
+                enforce: "post",
+                generateBundle(_, bundle) {
+                  if (this.environment.name !== "client") return
+                  const asset = bundle["index.html"]
+                  if (asset?.type === "asset") {
+                    asset.source = landing
+                  }
+                }
+              }
+            ]
+          })
+        )
+        await bundleBuilder.buildApp()
+
+        expect(await fs.readFile(path.join(bundleClient, "index.html"), "utf8")).toBe(landing)
       } finally {
         await fs.rm(dir, { recursive: true, force: true })
       }
