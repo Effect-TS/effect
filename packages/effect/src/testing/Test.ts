@@ -952,8 +952,14 @@ export interface PropBody<L extends Layer.Any = never> {
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
     options?: Arbitrary.CheckOptions
-  ): Provided<NoInfer<R>, never, never, L>
+  ): Provided<Inferred<R>, never, never, L>
 }
+
+// `R` as inferred from the arguments only: a conditional type is not inferred
+// through, so the type a list of specs expects (`Spec<any, any>`) cannot make
+// `R` of a property that returns a boolean `any`. `NoInfer` would block that
+// too, but keep `Exclude` from distributing over `R`
+type Inferred<R> = [R] extends [infer Inferred] ? Inferred : never
 
 /**
  * Creates a test that checks a property with `TestProperty.check`, from its

@@ -56,14 +56,15 @@ describe("layer and shared", () => {
     )
     expect(onPropSingleEffect).type.toBe<Test.Spec<B, never>>()
 
-    // Finding: `PropBody`'s Effect overload returns `Provided<NoInfer<R>, ...>`, so `Exclude<NoInfer<A | C>, A>`
-    // does not distribute over the union and `A` is not discharged by `layer: layerAFromB`.
     const onPropUnionEffect = Test.prop({ label: "pu", layer: layerAFromB })(
       [Schema.Int],
       () => Effect.as(Effect.all([Effect.service(A), Effect.service(C)]), true)
     )
-    expect<Test.Spec.Services<typeof onPropUnionEffect>>().type.toBe<B | NoInfer<A | C>>()
-    expect<Test.Spec.SharedServices<typeof onPropUnionEffect>>().type.toBe<never>()
+    expect(onPropUnionEffect).type.toBe<Test.Spec<B | C, never>>()
+
+    // a property that returns a boolean needs nothing, even where a list expects any spec
+    const inList = Test.suite("list")([Test.prop("p")([Schema.Int], () => true)])
+    expect(inList).type.toBe<Test.Spec<never, never>>()
 
     const fullyProvided = Test.suite({ label: "full", layer: layerA })([
       Test.test("t")(Effect.service(A))

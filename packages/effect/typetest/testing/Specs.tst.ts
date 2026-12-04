@@ -1,4 +1,4 @@
-import { Arbitrary, Context, Effect, Layer, Schema, type Scope } from "effect"
+import { Arbitrary, Context, Effect, Layer, Schema } from "effect"
 import { Test, type TestAnnotation, TestClock, TestConsole, TestLogger, TestProperty, TestRandom } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -313,8 +313,6 @@ describe("Test.prop", () => {
     )
     expect(recordProp).type.toBe<Test.Spec<never, never>>()
 
-    // PropBody's Effect overload returns `Provided<NoInfer<R>, ...>`, so exact `toBe`
-    // sees `NoInfer<Alpha>`; mutual assignability proves equivalence to `Spec<Alpha, never>`.
     const effectProp = Test.prop("effect")(
       [Schema.Int],
       ([n]) => {
@@ -322,25 +320,20 @@ describe("Test.prop", () => {
         return Effect.as(Effect.service(Alpha), n === n)
       }
     )
-    expect(effectProp).type.toBeAssignableTo<Test.Spec<Alpha, never>>()
-    expect<Test.Spec<Alpha, never>>().type.toBeAssignableTo<typeof effectProp>()
-    expect<Test.Spec.SharedServices<typeof effectProp>>().type.toBe<never>()
+    expect(effectProp).type.toBe<Test.Spec<Alpha, never>>()
 
     const voidEffectProp = Test.prop("void effect")(
       [Schema.Int],
       () => Effect.asVoid(Effect.service(Beta))
     )
-    expect(voidEffectProp).type.toBeAssignableTo<Test.Spec<Beta, never>>()
-    expect<Test.Spec<Beta, never>>().type.toBeAssignableTo<typeof voidEffectProp>()
-    expect<Test.Spec.SharedServices<typeof voidEffectProp>>().type.toBe<never>()
+    expect(voidEffectProp).type.toBe<Test.Spec<Beta, never>>()
 
-    // Finding: `Provided<NoInfer<R>, ...>` prevents `Exclude<NoInfer<Alpha | Scope>, Scope>`
-    // from distributing over the union, so `Scope` leaks on Effect properties (generator properties strip it).
+    // a property's Scope is its test's, as for a generator property
     const scopedEffectProp = Test.prop("scoped effect")(
       [Schema.Int],
       () => Effect.as(Effect.acquireRelease(Effect.service(Alpha), () => Effect.void), true)
     )
-    expect<Test.Spec.Services<typeof scopedEffectProp>>().type.toBe<NoInfer<Alpha | Scope.Scope>>()
+    expect(scopedEffectProp).type.toBe<Test.Spec<Alpha, never>>()
 
     const genProp = Test.prop("gen")(
       { a: Schema.Int, b: Schema.String },
@@ -442,10 +435,7 @@ describe("options and test services", () => {
       [Schema.Int],
       () => Effect.as(Effect.service(Alpha), true)
     )
-    // Mutual assignability proves equivalence to `Test.Spec<Alpha, never>` through `NoInfer<Alpha>`.
-    expect(propEffectSpec).type.toBeAssignableTo<Test.Spec<Alpha, never>>()
-    expect<Test.Spec<Alpha, never>>().type.toBeAssignableTo<typeof propEffectSpec>()
-    expect<Test.Spec.SharedServices<typeof propEffectSpec>>().type.toBe<never>()
+    expect(propEffectSpec).type.toBe<Test.Spec<Alpha, never>>()
   })
 
   // U12
