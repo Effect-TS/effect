@@ -195,17 +195,15 @@ import { Effect } from "effect"
 const deactivateUsers = Effect.fn("deactivateUsers")(function*(before: Date) {
   const sql = yield* PgClient.PgClient
   const result = (yield* sql`UPDATE users SET active = false WHERE last_seen < ${before}`.raw) as PgConnection.Result
-  // result.command: "UPDATE"
-  // result.rowCount: 0 when nothing matched
   yield* Effect.annotateCurrentSpan("rows_affected", result.rowCount)
   return result.rowCount
 })
 ```
 
 - `.raw` resolves to `unknown`, so cast it to `PgConnection.Result`.
-- The statement's own span has ended by the time `.raw` returns, so record the
-  count on a span you own, as `Effect.fn` does above.
+- The statement's span ends before `.raw` returns. The example records the
+  count on the enclosing `deactivateUsers` span created by `Effect.fn`.
 - `.raw` skips the client's name transforms, so write database identifiers as
-  the example does. Passing `...statement.compile()` to `queryTextValues` keeps
-  name transforms and also returns `command` and `rowCount`, but it skips
+  the example does. `queryTextValues(...statement.compile())` preserves query
+  name transforms and returns `command` and `rowCount`, but skips
   `Statement.CurrentTransformer`.
