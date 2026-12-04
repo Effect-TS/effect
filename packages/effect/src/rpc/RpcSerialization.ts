@@ -588,11 +588,11 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
       if (error) return { jsonrpc: "2.0", id: null, error }
       return {
         jsonrpc: "2.0",
-        id: jsonRpcInternalError,
+        id: null,
         error: {
           _tag: "Defect",
-          code: 1,
-          message: "A defect occurred",
+          code: -32603,
+          message: "Internal error",
           data: response.defect
         }
       }
@@ -601,8 +601,6 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
       return {} as never
   }
 }
-
-const jsonRpcInternalError = -32603
 
 interface JsonRpcRequest {
   readonly jsonrpc: "2.0"
