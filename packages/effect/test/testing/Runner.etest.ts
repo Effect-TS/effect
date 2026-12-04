@@ -10,7 +10,6 @@ import {
   TestLoader,
   TestRpc,
   TestRunner,
-  TestServices,
   TestState
 } from "effect/testing"
 import { WorkerReceiveError } from "effect/workers/WorkerError"
@@ -380,9 +379,10 @@ export default Test.root("TestRunner")(function*() {
       }
     })
 
+    // a job's timeout runs on the live clock: this test keeps its TestClock, which never moves
     yield* Test.test({
       label: "a file that exceeds its job timeout fails and ends its started tests",
-      layer: Layer.mergeAll(TestServices.live, timeoutWorkers.layer)
+      layer: timeoutWorkers.layer
     })(function*() {
       const events: Array<TestEvent.RunEvent> = []
       const summary = yield* TestRunner.run([{ id: "slow.ts", timeout: "30 millis" }], {

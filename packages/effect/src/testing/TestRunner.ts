@@ -280,13 +280,14 @@ const runJob = (
     const worker = yield* pool.acquire(workers, loader, isolate)
     const run = worker.client.Run({ module, options: job.run })
     const timeout = job.timeout
+    // on the live clock, as every other timeout, whatever clock the run is given
     const timed = timeout === undefined ? run : Stream.timeoutOrElse(run, {
       duration: timeout,
       orElse: () =>
         Stream.fail(
           new Cause.TimeoutError(`${id} took longer than ${Duration.format(Duration.fromInputUnsafe(timeout))}`)
         )
-    })
+    }).pipe(Stream.provideService(Clock.Clock, liveClock))
     return timed.pipe(
       Stream.map((event): TestEvent.RunEvent => {
         const fileEvent: TestEvent.FileEvent = {
