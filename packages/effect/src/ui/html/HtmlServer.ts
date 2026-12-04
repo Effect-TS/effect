@@ -337,22 +337,17 @@ export const document = (
   rendered: Rendered<unknown>,
   options?: DocumentOptions
 ): string => {
-  const nonce = options?.nonce
   // The template may use either kind of quote around attribute values.
-  const escapedNonce = nonce === undefined || nonce === ""
-    ? undefined
-    : server.escapeAttribute(nonce).replaceAll("'", "&#39;")
+  const nonce = options?.nonce && server.escapeAttribute(options.nonce).replaceAll("'", "&#39;")
   const placeholder = options?.noncePlaceholder
-  let html = escapedNonce !== undefined && placeholder !== undefined && placeholder !== ""
-    ? template.replaceAll(placeholder, () => escapedNonce)
-    : template
+  let html = nonce && placeholder ? template.replaceAll(placeholder, () => nonce) : template
   if (!html.includes(appMarker)) {
     throw new Error(`The document template has no ${appMarker} marker`)
   }
   html = withAttributes(html, /<html(?=[\s/>])/i, rendered.htmlAttributes)
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
-  const nonceAttribute = escapedNonce === undefined ? "" : ` nonce="${escapedNonce}"`
+  const nonceAttribute = nonce ? ` nonce="${nonce}"` : ""
   html = insertBefore(
     html,
     "</body>",

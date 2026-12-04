@@ -189,9 +189,6 @@ export interface Plugin {
     config: unknown,
     env: { readonly isPreview?: boolean | undefined }
   ): object
-  configResolved(config: {
-    readonly html?: { readonly cspNonce?: string | undefined } | undefined
-  }): void
   resolveId(source: string): string | undefined
   load(this: LoadContext, id: string): Promise<string | undefined>
   configureServer(server: DevServer): () => void
@@ -200,6 +197,9 @@ export interface Plugin {
 }
 
 interface LoadContext {
+  readonly environment: {
+    readonly config: { readonly html?: { readonly cspNonce?: string | undefined } | undefined }
+  }
   addWatchFile(file: string): void
 }
 
@@ -309,7 +309,6 @@ const declaration = [
 export const plugin = (options: Options): Plugin => {
   const origin = options.origin ?? "http://localhost"
   let devServer: DevServer | undefined
-  let cspNonce: string | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
   let templateEmbedded = false
@@ -348,25 +347,15 @@ export const plugin = (options: Options): Plugin => {
         }
       }
     }),
-    configResolved(config) {
-      cspNonce = config.html?.cspNonce || undefined
-    },
     resolveId: (source) => source === documentId || source === serverId ? `\0${source}` : undefined,
     async load(id) {
       if (id === `\0${documentId}`) {
         return [
           `import { document as fill } from "effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
-          cspNonce === undefined
-            ? `export const document = (rendered, options) => fill(template, rendered, options)`
-            : [
-              `const noncePlaceholder = ${JSON.stringify(cspNonce)}`,
-              `export const document = (rendered, options) =>`,
-              `  fill(template, rendered, options === undefined ? undefined : {`,
-              `    ...options,`,
-              `    noncePlaceholder: options.noncePlaceholder ?? noncePlaceholder`,
-              `  })`
-            ].join("\n")
+          `const noncePlaceholder = ${JSON.stringify(this.environment.config.html?.cspNonce ?? "")}`,
+          `export const document = (rendered, options) =>`,
+          `  fill(template, rendered, { ...options, noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder })`
         ].join("\n")
       }
       if (id === `\0${serverId}`) {
