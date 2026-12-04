@@ -791,6 +791,40 @@ describe("Cache", () => {
             assert.strictEqual(yield* Cache.get(cache, "k"), 2)
           })
       )
+
+      it.effect("keeps a zero-TTL lookup joinable while its forked child is finalizing", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const finalizing = yield* Deferred.make<void>()
+          const gate = yield* Deferred.make<void>()
+          const cache = yield* Cache.make({
+            capacity: 10,
+            timeToLive: Duration.zero,
+            lookup: (_key: string) =>
+              Effect.gen(function*() {
+                const count = ++lookups
+                yield* Effect.never.pipe(
+                  Effect.onInterrupt(() =>
+                    Deferred.succeed(finalizing, undefined).pipe(
+                      Effect.andThen(Deferred.await(gate))
+                    )
+                  ),
+                  Effect.forkChild({ startImmediately: true })
+                )
+                return count
+              })
+          })
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.await(finalizing)
+          const second = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.succeed(gate, undefined)
+
+          assert.strictEqual(yield* Fiber.join(first), 1)
+          assert.strictEqual(yield* Fiber.join(second), 1)
+          assert.strictEqual(lookups, 1)
+          assert.isFalse(yield* Cache.has(cache, "k"))
+        }))
     })
 
     describe("getOption", () => {

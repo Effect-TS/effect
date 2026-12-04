@@ -465,34 +465,48 @@ const runLookup = <Key, A, E, R>(
     entry.fiber.evaluate(core.exitDie(error) as any)
     throw error
   }
+  const finalize = (exit: Exit.Exit<A, E>): void => {
+    // Release the key once the lookup can no longer be interrupted.
+    entry.onInterrupt = undefined
+    if (effect.exitHasInterrupts(exit)) {
+      removeEntry(self, key, entry)
+      return
+    }
+    let ttl: Duration.Duration
+    try {
+      ttl = self.timeToLive(exit, key)
+    } catch (defect) {
+      removeEntry(self, key, entry)
+      throw defect
+    }
+    if (Duration.isZero(ttl)) {
+      if (existing) MutableHashMap.remove(self.map, key)
+      else removeEntry(self, key, entry)
+      return
+    }
+    if (Duration.isFinite(ttl)) {
+      entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+    }
+    if (existing) {
+      MutableHashMap.set(self.map, key, entry)
+      checkCapacity(self)
+    }
+  }
   entry.fiber.evaluate(
-    effect.onExitPrimitive(valueEffect, (exit) => {
-      // Release the key once the lookup can no longer be interrupted.
-      entry.onInterrupt = undefined
-      if (effect.exitHasInterrupts(exit)) {
-        removeEntry(self, key, entry)
-        return
-      }
-      let ttl: Duration.Duration
-      try {
-        ttl = self.timeToLive(exit, key)
-      } catch (defect) {
-        removeEntry(self, key, entry)
-        throw defect
-      }
-      if (Duration.isZero(ttl)) {
-        if (existing) MutableHashMap.remove(self.map, key)
-        else removeEntry(self, key, entry)
-        return
-      }
-      if (Duration.isFinite(ttl)) {
-        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-      }
-      if (existing) {
-        MutableHashMap.set(self.map, key, entry)
-        checkCapacity(self)
-      }
-    }) as any
+    effect.onExitPrimitive(
+      valueEffect,
+      (exit) => {
+        // Match FiberImpl child shutdown: stay uninterruptible and wait for forked children before applying TTL.
+        entry.fiber.interruptible = false
+        const interruptChildren = effect.fiberMiddleware.interruptChildren?.(entry.fiber, effect.exitVoid)
+        if (interruptChildren !== undefined) {
+          return effect.flatMap(interruptChildren, () => effect.sync(() => finalize(exit)))
+        }
+        finalize(exit)
+        return undefined
+      },
+      true
+    ) as any
   )
   if (!existing) {
     checkCapacity(self)
