@@ -8,10 +8,10 @@ import type * as Subscription from "../Subscription.ts"
 import type * as Kernel from "./kernel.ts"
 
 /** @internal */
-export let loaded: ((inst: Kernel.Instance) => void) | undefined
+export let loaded: ((inst: Kernel.Instance, swapped?: boolean) => void) | undefined
 
 /** @internal */
-export const load = (sync: (inst: Kernel.Instance) => void): void => {
+export const load = (sync: (inst: Kernel.Instance, swapped?: boolean) => void): void => {
   loaded = sync
 }
 

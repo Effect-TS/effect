@@ -7755,6 +7755,88 @@ describe("Runtime", () => {
         assert.deepStrictEqual(events, ["build 1"])
         assert.strictEqual(root.text(), "gone")
       })))
+
+    it.effect("a key change evaluates a Subscription declaration once and starts its stream once against the replacement Layer", () =>
+      provideHost(Effect.gen(function*() {
+        let declared = 0
+        const started: Array<string> = []
+        const Watching = Component.define({
+          name: "Watching",
+          props: Schema.Struct({ room: Schema.String }),
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "a",
+          update: (_, room) => room,
+          subscriptions: ({ model, props }) => {
+            declared++
+            return [
+              Subscription.make(
+                "fixed",
+                Stream.unwrap(
+                  Greeter.useSync((greeter) =>
+                    Stream.fromEffect(
+                      Effect.sync(() => {
+                        started.push(`fixed:${props.room}/${model}@${greeter.room}`)
+                      })
+                    ).pipe(Stream.drain)
+                  )
+                )
+              ),
+              Subscription.make(
+                "room",
+                `${props.room}/${model}`,
+                (label) =>
+                  Stream.unwrap(
+                    Greeter.useSync((greeter) =>
+                      Stream.fromEffect(
+                        Effect.sync(() => {
+                          started.push(`room:${label}@${greeter.room}`)
+                        })
+                      ).pipe(Stream.drain)
+                    )
+                  )
+              )
+            ]
+          },
+          view: (h, room) => h.text(`${h.props.room}/${room}`)
+        })
+        const byProps = Component.provide(Watching, {
+          key: (props) => props.room,
+          layer: (room) => Layer.succeed(Greeter, { room })
+        })
+        const rootByProps = yield* TestHost.mount(byProps, { room: "a" })
+        yield* TestHost.settle
+        assert.strictEqual(declared, 1)
+        rootByProps.setProps({ room: "b" })
+        yield* TestHost.settle
+        assert.strictEqual(declared, 2)
+        assert.deepStrictEqual(started, [
+          "fixed:a/a@a",
+          "room:a/a@a",
+          "fixed:b/a@b",
+          "room:b/a@b"
+        ])
+
+        declared = 0
+        started.length = 0
+        const byModel = Component.provide(Watching, {
+          key: (_, model) => model,
+          layer: (room) => Layer.succeed(Greeter, { room })
+        })
+        const rootByModel = yield* TestHost.mount(byModel, { room: "a" })
+        yield* TestHost.settle
+        assert.strictEqual(declared, 1)
+        rootByModel.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(declared, 2)
+        assert.deepStrictEqual(started, [
+          "fixed:a/a@a",
+          "room:a/a@a",
+          "fixed:a/b@b",
+          "room:a/b@b"
+        ])
+      })))
   })
 
   it.effect("each provided Layer build is stamped with the flush it began in", () =>

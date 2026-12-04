@@ -143,7 +143,7 @@ export interface Runnable {
     | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
-    | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
+    | ((inst: Instance, next?: Next, seq?: number | undefined | void, swapped?: boolean) => void)
     | undefined
   readonly "~content"?: Function | undefined
   readonly "~owned"?:

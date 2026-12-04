@@ -30,6 +30,7 @@ const drawn = (inst: Kernel.Instance): boolean => {
 }
 
 const runningOf = new WeakMap<Kernel.Instance, Map<string, Running>>()
+const keptOf = new WeakMap<Kernel.Instance, ReadonlyArray<Subscription.Subscription<any, any>>>()
 
 const stop = (running: Running): void => {
   running.attached?.close()
@@ -37,8 +38,17 @@ const stop = (running: Running): void => {
 }
 
 /** @internal */
-export const sync = (inst: Kernel.Instance): void => {
+export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
   if (inst.closed || inst.tree.host.inert) return
+  if (swapped) {
+    const kept = keptOf.get(inst)
+    if (kept === undefined) return
+    keptOf.delete(inst)
+    const subscriptions = runningOf.get(inst)!
+    for (const subscription of kept) begin(inst, subscriptions, subscription)
+    return
+  }
+  keptOf.delete(inst)
   const server = inst.tree.host.server
   if (
     server !== undefined &&
@@ -110,7 +120,10 @@ export const sync = (inst: Kernel.Instance): void => {
       hold(inst, waits)
     })
     ;(inst.swaps ??= []).push((waits) => {
+      const keep = (inst.component as { readonly "~queries"?: unknown })["~queries"] === undefined && made.size > 0
+      const kept: Array<Subscription.Subscription<any, any>> | undefined = keep ? [] : undefined
       for (const [key, running] of made) {
+        kept?.push(running.latest)
         inst.tree.log?.(inst, {
           _tag: "SubscriptionStopped",
           key,
@@ -118,6 +131,7 @@ export const sync = (inst: Kernel.Instance): void => {
           deps: running.deps
         })
       }
+      if (kept !== undefined) keptOf.set(inst, kept)
       stopAll(made, waits)
     })
   }
@@ -143,18 +157,26 @@ export const sync = (inst: Kernel.Instance): void => {
       existing.attached?.update?.(subscription)
       continue
     }
-    const { deps, name } = subscription
-    const running: Running = {
-      name,
-      deps,
-      latest: subscription,
-      fiber: undefined,
-      attached: undefined
-    }
-    subscriptions.set(key, running)
-    log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
-    start(inst, subscriptions, key, running)
+    begin(inst, subscriptions, subscription)
   }
+}
+
+const begin = (
+  inst: Kernel.Instance,
+  subscriptions: Map<string, Running>,
+  subscription: Subscription.Subscription<any, any>
+): void => {
+  const { deps, key, name } = subscription
+  const running: Running = {
+    name,
+    deps,
+    latest: subscription,
+    fiber: undefined,
+    attached: undefined
+  }
+  subscriptions.set(key, running)
+  inst.tree.log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
+  start(inst, subscriptions, key, running)
 }
 
 const checked = new WeakSet<Kernel.Tree>()
