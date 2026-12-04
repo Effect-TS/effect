@@ -72,9 +72,8 @@ const useUnmountEffect = "Activity" in (React as object) ? React.useInsertionEff
  * **Gotchas**
  *
  * Option changes after the first render do not rebuild the registry. The
- * registry stays live while hidden under React `Activity`, and disposal is
- * delayed briefly on unmount and canceled if the provider remounts before the
- * timeout fires.
+ * registry stays live while hidden under React `Activity` and is disposed
+ * 500 ms after unmount.
  *
  * @see {@link RegistryContext} for the React context supplied by this provider
  *
