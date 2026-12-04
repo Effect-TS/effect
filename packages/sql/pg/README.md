@@ -205,6 +205,7 @@ const deactivateUsers = Effect.fn("deactivateUsers")(function*(before: Date) {
 - `.raw` resolves to `unknown`, so cast it to `PgConnection.Result`.
 - The statement's own span has ended by the time `.raw` returns, so record the
   count on a span you own, as `Effect.fn` does above.
-- `.raw` skips the client's name transforms. With `transformQueryNames`, pass
-  `...statement.compile()` to `queryTextValues` instead; its result also has
-  `command` and `rowCount`.
+- `.raw` skips the client's name transforms, so write database identifiers as
+  the example does. Passing `...statement.compile()` to `queryTextValues` keeps
+  name transforms and also returns `command` and `rowCount`, but it skips
+  `Statement.CurrentTransformer`.
