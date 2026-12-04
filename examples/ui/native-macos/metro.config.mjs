@@ -4,8 +4,7 @@ import * as Path from "node:path"
 
 export default NativeMetro.withEffectUi(
   mergeConfig(getDefaultConfig(import.meta.dirname), {
-    // The screens are in ../native, and pnpm links the workspace packages from
-    // the repository.
+    // pnpm links the workspace packages from the repository.
     watchFolders: [Path.resolve(import.meta.dirname, "../../..")],
     resolver: {
       // Resolve React Native from this app: the workspace version is newer

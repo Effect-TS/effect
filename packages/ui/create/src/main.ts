@@ -17,7 +17,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Stdio from "effect/Stdio"
 import * as Template from "./Template.ts"
 
-const defaultDirectory = "effect-ui-app"
 const defaultExample = "counter"
 
 // The command, offering `templates`.
@@ -25,7 +24,7 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
   const names = templates.map((template) => template.name)
   return Command.make("create-effect-ui", {
     directory: Argument.String("directory").pipe(
-      Argument.withDescription(`Where to create the project (default: ${defaultDirectory})`),
+      Argument.withDescription(`Where to create the project (default: ${Template.defaultName})`),
       Argument.optional
     ),
     example: Flag.Literals("example", names).pipe(
@@ -63,10 +62,10 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
       const directory = yield* choose(
         input.directory,
         // A `default` would be prefilled, and typing would add to it.
-        Prompt.String({ message: `Where should the project go? (${defaultDirectory})` }).pipe(
-          Prompt.map((answer) => answer.trim() || defaultDirectory)
+        Prompt.String({ message: `Where should the project go? (${Template.defaultName})` }).pipe(
+          Prompt.map((answer) => answer.trim() || Template.defaultName)
         ),
-        defaultDirectory
+        Template.defaultName
       )
       const root = path.resolve(directory)
       if (!input.force && (yield* fs.exists(root)) && (yield* fs.readDirectory(root)).length > 0) {
@@ -121,14 +120,13 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
       const install = `${packageManager} install`
       if (input.install) {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-        // In CI, Yarn refuses to create the lockfile that the first install has
-        // to write. Later installs keep the check.
-        const createLockfile = packageManager === "yarn" && !(yield* fs.exists(path.join(root, "yarn.lock")))
         // A shell finds `pnpm.cmd` and the like on Windows.
         const exitCode = yield* spawner.exitCode(ChildProcess.make(install, {
           cwd: root,
           shell: true,
-          ...(createLockfile ? { env: { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }, extendEnv: true } : {}),
+          // In CI, Yarn refuses to write the lockfile this first install creates
+          // or, with --force, updates. Later installs keep the check.
+          ...(packageManager === "yarn" ? { env: { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }, extendEnv: true } : {}),
           stdin: "inherit",
           stdout: "inherit",
           stderr: "inherit"
@@ -141,8 +139,9 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
         }
       }
 
+      const relative = path.relative(process.cwd(), root)
       const steps = [
-        ...(path.relative(process.cwd(), root) === "" ? [] : [`cd ${path.relative(process.cwd(), root)}`]),
+        ...(relative === "" ? [] : [`cd ${relative}`]),
         ...(input.install ? [] : [install]),
         Template.runScript(packageManager, template.start)
       ]
