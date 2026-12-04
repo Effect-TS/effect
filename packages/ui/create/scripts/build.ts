@@ -9,9 +9,8 @@ import { readTemplates } from "./templates.ts"
 const directory = Path.resolve(import.meta.dirname, "..")
 const manifest = JSON.parse(Fs.readFileSync(Path.join(directory, "package.json"), "utf8"))
 
-// The tools every project gets are dev dependencies here, so they install and
-// update with the repository's, at the versions its checks pass with. The
-// formatter's scripts/stack-chains.mjs parses with rolldown.
+// Dev dependencies here, so projects get the versions the repository's checks
+// pass with. scripts/stack-chains.mjs needs rolldown.
 const tools = Object.fromEntries(
   ["@effect/tsgo", "dprint", "oxlint", "oxlint-tsgolint", "rolldown", "typescript"].map((
     name
@@ -19,8 +18,8 @@ const tools = Object.fromEntries(
 )
 const templates = readTemplates({ root: Path.resolve(directory, "../../.."), version: manifest.version, tools })
 
-// Templates share files, such as the lint config, so each distinct content is
-// written once and the templates refer to it by index.
+// Each distinct file content, such as the shared lint config, is written once
+// and referenced by index.
 const contents: Array<File> = []
 const indexes = new Map<string, number>()
 const indexed = templates.map((template) => ({

@@ -8,8 +8,7 @@ prepare_react_native_project!
 
 target 'EffectUi-macOS' do
   platform :macos, '14.0'
-  # The installed CLI, whichever package manager installed it, resolves the
-  # macOS platform plugin from the JS package.
+  # The local CLI works with any package manager and resolves the macOS plugin.
   use_native_modules!([File.join(__dir__, '../node_modules/.bin/react-native'), 'config'])
 
   flags = get_default_flags()
