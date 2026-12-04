@@ -68,7 +68,9 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
       schema: Schema.String
     })
 
-    sleeps = 0
+    const expireLock = sql`UPDATE effect_queue SET acquired_at = '2000-01-01 00:00:00'`
+    const liveLocks = sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
+
     yield* TestClock.adjust("1 day")
     assert.strictEqual(sleeps, 0)
 
@@ -80,18 +82,15 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     )
     yield* taken.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
 
-    yield* sql`UPDATE effect_queue SET acquired_at = '2000-01-01 00:00:00'`
+    yield* expireLock
     slowNextRefresh = true
     yield* TestClock.adjust("30 seconds")
-    const refreshed = yield* sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
-    assert.strictEqual(refreshed.length, 1)
+    assert.strictEqual((yield* liveLocks).length, 1)
 
     // Preserves fixed 30s cadence when the previous refresh takes 8s to return
-    yield* sql`UPDATE effect_queue SET acquired_at = '2000-01-01 00:00:00'`
-    yield* TestClock.adjust("8 seconds")
-    yield* TestClock.adjust("22 seconds")
-    const refreshedAgain = yield* sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
-    assert.strictEqual(refreshedAgain.length, 1)
+    yield* expireLock
+    yield* TestClock.adjust("30 seconds")
+    assert.strictEqual((yield* liveLocks).length, 1)
 
     yield* release.open
     yield* Fiber.join(worker)
