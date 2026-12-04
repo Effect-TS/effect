@@ -3209,6 +3209,64 @@ describe.concurrent("Sharding active teardowns", () => {
       }
       assert.deepStrictEqual(failures, [])
     }), 20_000)
+
+  it.effect("does not schedule reaper sleeps while idle and resumes eviction when an entity activates", () =>
+    Effect.gen(function*() {
+      const clock = yield* Clock.Clock
+      let sleeps = 0
+      const countingClock: Clock.Clock = {
+        ...clock,
+        sleep: (duration) =>
+          Effect.suspend(() => {
+            sleeps++
+            return clock.sleep(duration)
+          })
+      }
+
+      const layer = ReapStormEntity.toLayer(
+        { Ping: () => Effect.void },
+        { maxIdleTime: "10 seconds" }
+      ).pipe(
+        Layer.provideMerge(Sharding.layer),
+        Layer.provide(RunnerStorage.layerMemory),
+        Layer.provide(RunnerHealth.layerNoop),
+        Layer.provide(Runners.layerNoop),
+        Layer.provide(MessageStorage.layerMemory),
+        Layer.provide(ShardingConfig.layer({
+          shardsPerGroup: 1,
+          entityMaxIdleTime: "10 seconds",
+          entityTerminationTimeout: 0,
+          shardLockRefreshInterval: "365 days",
+          shardLockExpiration: "365 days",
+          entityMessagePollInterval: "365 days",
+          refreshAssignmentsInterval: "365 days",
+          runnerHealthCheckInterval: "365 days"
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const sharding = yield* Sharding.Sharding
+        const makeClient = yield* ReapStormEntity.client
+
+        yield* makeClient("1").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+
+        sleeps = 0
+        yield* TestClock.adjust("1 day")
+        assert.strictEqual(sleeps, 0)
+
+        yield* makeClient("2").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(Clock.Clock, countingClock)
+      )
+    }))
 })
 
 const ReapStormEntity = Entity.make("ReapStormEntity", [
@@ -3239,8 +3297,8 @@ const ReaperProbeSharding = (gate: Deferred.Deferred<void>) =>
 const sendAsReaperWakes = Effect.fnUntraced(function*(budget: number) {
   const gate = yield* Deferred.make<void>()
   return yield* Effect.gen(function*() {
-    const reapAt = (yield* Clock.currentTimeMillis) + 5000
     yield* TestClock.adjust(1)
+    const reapAt = (yield* Clock.currentTimeMillis) + 5000
     const probe = (yield* ReaperProbe.client)("1")
     yield* probe.Ping()
     const held = yield* Effect.gen(function*() {

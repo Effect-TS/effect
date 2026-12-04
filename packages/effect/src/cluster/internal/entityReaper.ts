@@ -19,26 +19,29 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }> = []
-    const latch = yield* Latch.make()
+    // Open while an entity may be resident
+    const latch = Latch.makeUnsafe()
 
     const register = (options: {
       readonly maxIdleTime: number
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }) =>
-      Effect.suspend(() => {
+      Effect.sync(() => {
         currentResolution = Math.max(Math.min(currentResolution, options.maxIdleTime), 5000)
         registered.push(options)
-        return latch.open
       })
 
     const clock = yield* Clock
     yield* Effect.gen(function*() {
       while (true) {
+        yield* latch.await
         yield* Effect.sleep(currentResolution)
         const now = clock.currentTimeMillisUnsafe()
+        let resident = false
         for (const { entities, maxIdleTime, servers } of registered) {
           for (const state of servers.values()) {
+            resident = true
             if (!isIdle(state, now, maxIdleTime)) continue
             // Recheck when the entry is detached, as a request may have arrived since.
             yield* Effect.forkChild(
@@ -49,13 +52,12 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
             )
           }
         }
+        // Nothing above yielded when no entity was seen, so a wake cannot be missed.
+        if (!resident) latch.closeUnsafe()
       }
-    }).pipe(
-      latch.whenOpen,
-      Effect.forkScoped
-    )
+    }).pipe(Effect.forkScoped)
 
-    return { register } as const
+    return { register, wakeUnsafe: () => latch.openUnsafe() } as const
   })
 }) {
   static readonly layer: Layer.Layer<EntityReaper> = Layer.effect(this)(this.make)
