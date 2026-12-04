@@ -104,6 +104,25 @@ describe("Param", () => {
       assert.deepStrictEqual(parsed.flags["config-url"], ["https://example.com"])
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("reports the filter error for the selected alternative flag", () =>
+    Effect.gen(function*() {
+      const command = Command.make("app", {
+        port: Flag.Int("port").pipe(
+          Flag.orElse(() => Flag.Int("listen-port")),
+          Flag.filter((port) => port > 0, (port) => `Expected a positive port, got ${port}`)
+        )
+      })
+      const run = Command.runWith(command, { version: "1.0.0" })
+
+      for (const args of [["--port", "0", "--listen-port", "5"], ["--listen-port", "0"]]) {
+        const error = yield* Effect.flip(run(args))
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.lengthOf(error.errors, 1)
+        assert.instanceOf(error.errors[0], CliError.ValidationError)
+        assert.strictEqual(error.errors[0].message, "Expected a positive port, got 0")
+      }
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("registers and parses the alternate flag declared by orElseResult", () =>
     Effect.gen(function*() {
       const flag = Flag.String("config").pipe(

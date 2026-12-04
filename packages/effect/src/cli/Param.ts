@@ -1870,7 +1870,11 @@ export const filterMap: {
       if (Option.isSome(result)) {
         return result.value
       }
-      const single = getUnderlyingSingleOrThrow(self)
+      const singles = extractSingleParams(self)
+      if (singles.length !== 1) {
+        return yield* new CliError.ValidationError({ message: onNone(a) })
+      }
+      const single = singles[0]
       return yield* new CliError.InvalidValue({
         option: single.name,
         value: globalThis.String(a),
