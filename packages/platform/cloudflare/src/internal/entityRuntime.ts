@@ -80,7 +80,7 @@ interface ServerHandle {
 interface ServerRequest {
   readonly envelope: Envelope.Request.Any
   readonly discard: boolean
-  readonly respond: (reply: Reply.Reply<any>) => Effect.Effect<void>
+  readonly respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>
   readonly progress: {
     lastSentChunk: Option.Option<Reply.Chunk<any>>
     sequence: number
@@ -92,6 +92,7 @@ interface ServerRequest {
   started: boolean
   interrupted: boolean
   fork: boolean
+  uninterruptible: boolean
 }
 
 /** @internal */
@@ -138,7 +139,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
           sequence: progress.sequence++,
           values: response.values as any
         })
-        return request.respond(reply).pipe(
+        return request.respond(reply, request.uninterruptible).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               progress.lastSentChunk = Option.some(reply)
@@ -210,16 +211,21 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
-      // The server sees each handler's result before it takes a permit; a
-      // forked result is marked here so its request skips the entity permit.
+      // The server sees each handler's result before it takes a permit; wrapper
+      // flags are recorded here so the request skips the entity permit or the
+      // chunk acknowledgement timeout.
       const serverHandlers: Record<string, (payload: any, options: { readonly requestId: any }) => any> = {}
       for (const tag of Object.keys(handlers)) {
         const handler = handlers[tag]
         serverHandlers[tag] = (request, { requestId }) => {
           const result = handler(request)
-          if (Rpc.isWrapper(result as object) && (result as Rpc.Wrapper<unknown>).fork) {
+          if (Rpc.isWrapper(result as object)) {
+            const wrapper = result as Rpc.Wrapper<unknown>
             const pending = serverRequests.get(Number(requestId))
-            if (pending !== undefined) pending.fork = true
+            if (pending !== undefined) {
+              if (wrapper.fork) pending.fork = true
+              if (wrapper.uninterruptible) pending.uninterruptible = true
+            }
           }
           return result
         }
@@ -371,7 +377,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit = makeHandlerPermit(handlerSemaphore)
   ): Effect.Effect<void> =>
     Effect.uninterruptibleMask((restore) =>
@@ -387,7 +393,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit
   ) {
     const rpc = registration.entity.protocol.requests.get(envelope.tag) as Rpc.AnyWithProps | undefined
@@ -425,7 +431,8 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         finished: Deferred.makeUnsafe(),
         started: false,
         interrupted: false,
-        fork: false
+        fork: false,
+        uninterruptible: false
       }, permit)
     ).pipe(
       Effect.withSpan("CloudflareCluster.handler", {
@@ -956,7 +963,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       return Effect.succeed([])
     }
     const permit = makeHandlerPermit(entityRuntime.handlerSemaphore)
-    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>) {
+    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>, handlerUninterruptible = false) {
       const encoded = yield* encodeReplyFor(registration, rpc, reply)
       if (persisted) {
         yield* Effect.orDie(write(saveReply(sql, encoded)))
@@ -970,7 +977,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
         if (offered) {
-          const awaitAck = persisted || uninterruptible
+          const awaitAck = persisted || uninterruptible || handlerUninterruptible
             ? Deferred.await(acknowledged)
             : Effect.timeoutOrElse(Deferred.await(acknowledged), {
               duration: streamAckTimeout,

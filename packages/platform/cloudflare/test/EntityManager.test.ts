@@ -1027,4 +1027,55 @@ describe("EntityManager", () => {
       assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
       assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
     }))
+
+  it.effect("does not time out a non-persisted stream wrapped in Rpc.uninterruptible", () =>
+    Effect.gen(function*() {
+      let finalized = 0
+      const entity = Entity.make("UninterruptibleStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Rpc.uninterruptible(
+              Stream.make(1).pipe(
+                Stream.rechunk(1),
+                Stream.ensuring(Effect.sync(() => finalized++))
+              )
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("uninterruptible-stream", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
+
+      yield* TestClock.adjust("6 minutes")
+      yield* settle
+      assert.strictEqual(finalized, 0)
+
+      const next = yield* manager.acknowledge(requestId, chunk.id).pipe(
+        Effect.timeout("1 second"),
+        TestClock.withLive
+      )
+      assert.strictEqual(next.length, 1)
+      assert.strictEqual(JSON.parse(next[0])._tag, "WithExit")
+      assert.strictEqual(exitOf(next[0])._tag, "Success")
+      yield* settle
+      assert.strictEqual(finalized, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+    }))
 })
