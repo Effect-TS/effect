@@ -42,7 +42,13 @@ Pin a version from npm:
 
 `dprint config update` bumps the pinned version.
 
-Or install `@effect/dprint` as a dev dependency and leave the version out, so dprint loads it from `node_modules`:
+Or install both plugins as dev dependencies:
+
+```sh
+npm install --save-dev @effect/dprint @dprint/typescript
+```
+
+Then leave the versions out, so dprint loads both from `node_modules`:
 
 ```json
 {
