@@ -575,7 +575,11 @@ const makeFake = (options: {
     start: (thread, content) =>
       attempt(
         { op: "nativeStream.start", thread, markdown: content.markdown },
-        content.replyTo === undefined ? ["nativeStream"] : ["nativeStream", "replyTo"],
+        [
+          "nativeStream",
+          ...(content.replyTo === undefined ? [] : ["replyTo" as const]),
+          ...(content.key === undefined ? [] : ["postKey" as const])
+        ],
         Effect.gen(function*() {
           yield* findThread("nativeStream.start", thread)
           yield* checkKey(descriptor, "nativeStream.start", content.key)
@@ -649,9 +653,11 @@ const makeFake = (options: {
     ...(capabilities.has("nativeStream") ? { nativeStream } : {}),
     post: (thread, content) => {
       const files = content.files ?? []
+      // `attempt` refuses a missing capability before a queued fault, so a refused post leaves the fault queued.
       const needs: Array<Capability> = []
       if (files.length > 0) needs.push("files")
       if (content.replyTo !== undefined) needs.push("replyTo")
+      if (content.key !== undefined) needs.push("postKey")
       needs.push(...actionNeeds(content.actions))
       return attempt(
         { op: "post", thread, markdown: content.markdown, files: content.files },

@@ -111,6 +111,18 @@ describe("ChatTest", () => {
       assert.strictEqual(found.value.key, "outbox-1")
     }).pipe(Effect.provide(ChatTest.layer())))
 
+  it.effect("refuses a keyed post without postKey before a queued fault", () =>
+    Effect.gen(function*() {
+      const test = yield* ChatTest.ChatTest
+      const chat = yield* Chat.Chat
+      const thread = yield* test.makeThread()
+      yield* test.failNext("post", new ChatError.Transport({ retry: "uncertain" }))
+      const keyed = yield* Effect.flip(chat.post(thread, { markdown: "a", key: "k" }))
+      const plain = yield* Effect.flip(chat.post(thread, { markdown: "b" }))
+      assert.strictEqual(keyed.reason._tag, "Unsupported")
+      assert.strictEqual(plain.reason._tag, "Transport")
+    }).pipe(Effect.provide(ChatTest.layer({ capabilities: [] }))))
+
   describe("conformance with every capability", () => {
     for (const rule of ruleNames) {
       it.live(rule, () => runRule(rule))
