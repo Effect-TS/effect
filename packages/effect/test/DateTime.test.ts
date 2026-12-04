@@ -271,6 +271,22 @@ describe("DateTime", () => {
     })
   })
 
+  it("uses the DateTime zone when timeZone is undefined", () => {
+    const utc = DateTime.makeUnsafe("2024-06-15T12:34:00Z")
+    const values = [
+      utc,
+      DateTime.setZoneNamedUnsafe(utc, "Asia/Tokyo"),
+      DateTime.setZoneOffset(utc, (5 * 60 + 45) * 60_000)
+    ]
+    const options = { locale: "en-GB", hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const
+    const withUndefinedZone = Object.freeze({ ...options, timeZone: undefined })
+
+    deepStrictEqual(
+      values.map((value) => DateTime.format(value, withUndefinedZone)),
+      values.map(DateTime.format(options))
+    )
+  })
+
   describe.skipIf(isDeno)("format", () => {
     it.effect("full", () =>
       Effect.gen(function*() {
