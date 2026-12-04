@@ -207,7 +207,10 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     }
     const { handlers, server } = yield* Effect.gen(function*() {
       if (entitySql !== undefined) {
-        context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
+        context = Context.merge(
+          context,
+          yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
+        )
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
       // The server sees each handler's result before it takes a permit; a
