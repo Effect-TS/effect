@@ -5137,11 +5137,12 @@ const liveOps: LiveOps = {
       env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
       env.emit(entry)
     }
-    // Resumes the `get`s that joined while reconnecting.
-    const reconnected = (value: unknown): void => {
+    // Resumes the `get`s that joined while reconnecting, before any watcher can add a `get` for a successor.
+    const reconnected = (value: unknown): boolean => {
+      if (!fetch.reconnecting) return false
       fetch.reconnecting = undefined
       env.resumeAll(entry.waiters, Exit.succeed(value))
-      env.afterQuiet(entry)
+      return true
     }
     return Effect.provideService(
       Effect.andThen(
@@ -5154,10 +5155,9 @@ const liveOps: LiveOps = {
               env.save(entry, result)
               entry.result = result
               confirmHeld(entry)
-              const joined = fetch.reconnecting
-              fetch.reconnecting = undefined
+              const joined = reconnected(value)
               env.emit(entry)
-              if (joined) reconnected(value)
+              if (joined) env.afterQuiet(entry)
               return Effect.void
             }
             if (entry.fetch !== fetch) return Effect.void
@@ -5177,9 +5177,7 @@ const liveOps: LiveOps = {
             return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
           }
           // Ended while reconnecting: it completes after its last element.
-          if (entry.live === fetch && fetch.reconnecting) {
-            reconnected((entry.result as AsyncResult.Success<any, any>).value)
-          }
+          if (entry.live === fetch) reconnected((entry.result as AsyncResult.Success<any, any>).value)
           return Effect.void
         })
       ),

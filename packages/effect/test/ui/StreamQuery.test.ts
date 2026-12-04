@@ -285,6 +285,31 @@ describe("Stream queries", () => {
       yield* flush
       const exit = yield* Fiber.await(got)
       assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+
+      // A watcher that invalidates on the element ending the reconnect, and gets at once, waits for the replacement.
+      const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
+      const cache = Query.internals(yield* Query.Cache)
+      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
+      let refetched: Fiber.Fiber<Note, string> | undefined
+      const handle = cache.watch(Query.defOf(GetNote), { id: "3" }, fetcher, (result) => {
+        if (refetched !== undefined || !AsyncResult.isSuccess(result) || result.value.title !== "v2") return
+        Effect.runSyncWith(context)(GetNote.invalidate({ id: "3" }))
+        refetched = Effect.runForkWith(context)(GetNote.get({ id: "3" }))
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+      yield* flush
+      streams[3].emit("v1")
+      yield* flush
+      streams[3].reconnect()
+      const joined = yield* Effect.forkScoped(GetNote.get({ id: "3" }))
+      yield* flush
+      streams[3].emit("v2")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(joined)).title, "v2")
+      assert.isUndefined(refetched!.pollUnsafe())
+      streams[4].emit("v3")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
   })
 
