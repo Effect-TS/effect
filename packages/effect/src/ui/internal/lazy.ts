@@ -73,7 +73,6 @@ function loaded(
     }
     if (rec.inst !== owner || owner.closed) return
     Kernel.settle(owner, rec, at)
-    Kernel.wake(owner.tree)
   })
   watched.set(rec, unwatch)
   // A held child whose load failed shows the failure without reloading.

@@ -261,24 +261,25 @@ export const make = (
         unwait?.()
         const placeholder = rec.kids?.[0]!.node
         const range = adoption?.resume(placeholder)
-        if (rec.inst === owner && !owner.closed && !tree.closed) {
-          decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-          resumed.add(rec)
-          const outer = active
-          active = range
-          if (range !== undefined) use(host, range.host)
-          resuming = true
-          try {
-            Kernel.settle(owner, rec, at)
-          } finally {
-            resuming = false
-            active = outer
-            use(host, outer?.host ?? base)
-            decoded.delete(path)
+        Kernel.flush(tree, () => {
+          if (rec.inst === owner && !owner.closed && !tree.closed) {
+            decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
+            resumed.add(rec)
+            const outer = active
+            active = range
+            if (range !== undefined) use(host, range.host)
+            resuming = true
+            try {
+              Kernel.settle(owner, rec, at)
+            } finally {
+              resuming = false
+              active = outer
+              use(host, outer?.host ?? base)
+              decoded.delete(path)
+            }
           }
-        }
-        range?.done()
-        Kernel.flush(tree)
+          range?.done()
+        })
         held.delete(rec)
         finish()
       })
@@ -342,13 +343,14 @@ export const make = (
               unwait?.()
               decoded.set(path, Exit.isSuccess(done) ? done.value : undefined)
               resuming = true
-              try {
-                go()
-              } finally {
-                resuming = false
-                decoded.delete(path)
-              }
-              Kernel.flush(tree)
+              Kernel.flush(tree, () => {
+                try {
+                  go()
+                } finally {
+                  resuming = false
+                  decoded.delete(path)
+                }
+              })
               finish()
             })
           if (fiber !== undefined) fiber.addObserver(resume)

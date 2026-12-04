@@ -638,11 +638,11 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
+    if (parentNode != null) wake(tree)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
-      wake(tree)
     }
     if (at === undefined) inst.rendered = fallback
     else {
@@ -881,7 +881,9 @@ const applied = (
 export const wake = (tree: Tree): void => {
   if (tree.scheduled) return
   tree.scheduled = true
-  tree.schedule(() => flush(tree))
+  tree.schedule(() => {
+    if (tree.scheduled) flush(tree)
+  })
 }
 
 /** @internal */
@@ -940,16 +942,24 @@ const renderDirty = (inst: Instance): void => {
   if (log !== undefined) log(inst, rendered)
 }
 
-/** @internal */
-export const flush = (
-  tree: Tree,
-  from = tree.slow?.flush && tree.slow.now()
-): void => {
+const flushTimed = (tree: Tree, from: bigint | undefined): void => {
   tree.entered++
   try {
     flushNow(tree, from)
   } finally {
     leave(tree)
+  }
+}
+
+/** @internal */
+export const flush = (tree: Tree, work?: () => void): void => {
+  if (work === undefined) return flushTimed(tree, tree.slow?.flush && tree.slow.now())
+  if (tree.closed) return work()
+  tree.scheduled = true
+  try {
+    work()
+  } finally {
+    flushTimed(tree, tree.slow?.flush && tree.slow.now())
   }
 }
 
@@ -1507,6 +1517,8 @@ export const settle = (
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   const host = owner.tree.host
+  // Scheduled first, so mounts on the new nodes start once they are placed.
+  wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
   slot = at
@@ -2228,7 +2240,7 @@ export const mount = (
     instance.rendered = stand(instance, instance.failure!, container)
   }
   place(host, container, instance.rendered!, null)
-  flush(tree, from)
+  flushTimed(tree, from)
   if (options.unwired !== true) leave(tree)
   return {
     instance,
