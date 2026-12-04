@@ -1,7 +1,10 @@
 import { DevToolsServer, DevToolsVite } from "@effect/ui-devtools/node"
 import { assert, describe, it } from "@effect/vitest"
+import * as Fs from "node:fs/promises"
 import type * as Http from "node:http"
 import * as Net from "node:net"
+import * as Os from "node:os"
+import * as Path from "node:path"
 import { createServer, parseAst } from "vite"
 
 const source = `
@@ -45,6 +48,7 @@ describe("DevToolsVite", () => {
       plugin.configResolved({ base: "/app/" })
       plugin.configureServer({
         config: { logger: { info: () => {}, warn: () => {} } },
+        httpServer: null,
         middlewares: { use: (handler) => middlewares.push(handler) },
         transformIndexHtml: async (url, html) => {
           transformed.push(url)
@@ -89,22 +93,14 @@ describe("DevToolsVite", () => {
   })
 
   it("keeps the DevTools server running when Vite restarts", async () => {
-    const port = await new Promise<number>((resolve) => {
-      const probe = Net.createServer().listen(0, "127.0.0.1", () => {
-        const { port } = probe.address() as Net.AddressInfo
-        probe.close(() => resolve(port))
+    const freePort = () =>
+      new Promise<number>((resolve) => {
+        const probe = Net.createServer().listen(0, "127.0.0.1", () => {
+          const { port } = probe.address() as Net.AddressInfo
+          probe.close(() => resolve(port))
+        })
       })
-    })
-    const server = await createServer({
-      configFile: false,
-      logLevel: "silent",
-      server: { port: 0, watch: null },
-      // The plugin turns itself off under Vitest.
-      plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
-    })
-    try {
-      await server.listen()
-      await server.restart()
+    const assertMcp = async (port: number) => {
       const response = await fetch(DevToolsServer.url({ port }) + "/mcp", {
         method: "POST",
         headers: {
@@ -124,13 +120,54 @@ describe("DevToolsVite", () => {
       })
       assert.strictEqual(response.status, 200)
       await response.body?.cancel()
-    } finally {
-      await server.close()
     }
-    // The port is free once Vite has closed.
-    await new Promise<void>((resolve, reject) => {
-      const probe = Net.createServer().once("error", reject)
-      probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
-    })
+    const assertPortFree = (port: number) =>
+      new Promise<void>((resolve, reject) => {
+        const probe = Net.createServer().once("error", reject)
+        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
+      })
+
+    const dir = await Fs.mkdtemp(Path.join(Os.tmpdir(), "devtools-vite-"))
+    const configFile = Path.join(dir, "vite.config.mjs")
+    const configKey = Symbol.for("effect/ui/devtools/test-vite-config")
+    const configHost = globalThis as Record<PropertyKey, unknown>
+    await Fs.writeFile(
+      configFile,
+      `export default () => globalThis[Symbol.for("effect/ui/devtools/test-vite-config")]()\n`
+    )
+    try {
+      for (const middlewareMode of [false, true]) {
+        const port = await freePort()
+        let instances = 0
+        configHost[configKey] = () => {
+          instances++
+          return {
+            logLevel: "silent",
+            server: middlewareMode
+              ? { middlewareMode: true, watch: null, perEnvironmentStartEndDuringDev: true }
+              : { port: 0, watch: null, perEnvironmentStartEndDuringDev: true },
+            // The plugin turns itself off under Vitest.
+            plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
+          }
+        }
+        const server = await createServer({ configFile })
+        try {
+          if (!middlewareMode) await server.listen()
+          await server.environments.ssr.transformRequest("/@effect-ui/hot")
+          await server.restart()
+          await server.environments.ssr.transformRequest("/@effect-ui/hot")
+          assert.strictEqual(instances, 2)
+          const html = await server.transformIndexHtml("/", "<html><head></head></html>")
+          assert.include(html, DevToolsServer.url({ port }))
+          await assertMcp(port)
+        } finally {
+          await server.close()
+        }
+        await assertPortFree(port)
+      }
+    } finally {
+      delete configHost[configKey]
+      await Fs.rm(dir, { recursive: true, force: true })
+    }
   })
 })

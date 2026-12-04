@@ -1229,6 +1229,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
                   warn: (message) => warnings.push(message)
                 }
               },
+              httpServer: null,
               middlewares: { use: () => {} },
               transformIndexHtml: async (_, html) => html
             })
