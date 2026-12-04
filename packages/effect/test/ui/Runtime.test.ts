@@ -8293,4 +8293,135 @@ describe("Runtime", () => {
         ])
       })))
   })
+
+  describe("onFlush", () => {
+    it.effect("Renderer.onFlush runs before the first patch and after commit on a keyed row removal", () => {
+      const host = TestHost.makeHost()
+      const events: Array<string> = []
+      let trackCommit = false
+      const Watch = Mount.make("Watch", {}, (node) =>
+        Effect.gen(function*() {
+          const list = node as TestHost.TestElement
+          const rows = () => list.children.map((child) => Locator.textOf(child)).join(",")
+          yield* Renderer.onFlush({
+            before: () => {
+              events.push(`before:${rows()}`)
+            },
+            after: () => {
+              events.push(`after:${rows()}`)
+            }
+          })
+          return Component.noop
+        }))
+      const KeyedRow = Component.define({
+        name: "KeyedRow",
+        props: Schema.Struct({ id: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.el("li", h.props.id)
+      })
+      const Remove = UiSchema.TaggedEnum({ Remove: { id: Schema.String } })
+      const KeyedList = Component.define({
+        name: "KeyedList",
+        model: Schema.Array(Schema.String),
+        message: Remove
+      }).make({
+        init: () => ["a", "b", "c", "d", "e"],
+        update: ($, message) => $.model.filter((id) => id !== message.id),
+        view: (h, ids) =>
+          h.el("ul").onMount(Watch()).children(
+            ids.map((id) => KeyedRow(h, { key: id, props: { id } }))
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(KeyedList, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [])
+        trackCommit = true
+        root.send(Remove.Remove({ id: "a" }))
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [
+          "before:a,b,c,d,e",
+          "commit",
+          "after:b,c,d,e"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({
+            ...host,
+            runsMounts: true,
+            commit: () => {
+              if (trackCommit) events.push("commit")
+              host.commit?.()
+            }
+          })
+        ),
+        provideHost
+      )
+    })
+
+    it.effect("Renderer.onFlush runs before an early ancestor render triggered by a child message", () => {
+      const events: Array<string> = []
+      const Watch = Mount.make("Watch", {}, (node) =>
+        Effect.gen(function*() {
+          const box = node as TestHost.TestElement
+          const snapshot = () => box.children.map((child) => Locator.textOf(child)).join("|")
+          yield* Renderer.onFlush({
+            before: () => {
+              events.push(`before:${snapshot()}`)
+            },
+            after: () => {
+              events.push(`after:${snapshot()}`)
+            }
+          })
+          return Component.noop
+        }))
+      const ChildMsg = UiSchema.TaggedEnum({ Read: {} })
+      const Child = Component.define({
+        name: "Child",
+        props: Schema.Struct({ n: Schema.Number }),
+        model: Schema.Number,
+        message: ChildMsg
+      }).make({
+        init: () => -1,
+        update: ($) => $.props.n,
+        view: (h, seen) => h.el("button").on("click", ChildMsg.Read()).children(`${h.props.n}/${seen}`)
+      })
+      const ParentMsg = UiSchema.TaggedEnum({ Inc: {} })
+      const Parent = Component.define({
+        name: "Parent",
+        model: Schema.Number,
+        message: ParentMsg
+      }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          h.el("div").onMount(Watch()).children(
+            h.el("span", `parent:${n}`),
+            Child(h, { key: "child", props: { n } })
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Parent, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [])
+        root.send(ParentMsg.Inc())
+        Locator.fire(root.get(Locator.tag("button")), "click")
+        assert.deepStrictEqual(events, ["before:parent:0|0/-1"])
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [
+          "before:parent:0|0/-1",
+          "after:parent:1|1/1"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
+        ),
+        provideHost
+      )
+    })
+  })
 })
