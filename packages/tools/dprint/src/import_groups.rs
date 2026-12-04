@@ -15,12 +15,7 @@ pub fn run(program: &Program, source: &str, groups: &[Vec<String>], newline: &'s
     groups,
     newline,
   };
-  let mut boundary = program
-    .directives
-    .last()
-    .map(|directive| directive.span.end)
-    .or(program.hashbang.as_ref().map(|hashbang| hashbang.span.end))
-    .unwrap_or(0) as usize;
+  let mut boundary = program.directives.last().map_or(0, |directive| directive.span.end as usize);
   let mut imports = Vec::new();
   for statement in &program.body {
     // A run is consecutive imports that bind something.
@@ -51,9 +46,16 @@ struct Chunk {
 }
 
 impl Grouper<'_> {
+  /// The index of the first comment that starts at or after `offset`.
+  fn comments_from(&self, offset: usize) -> usize {
+    self.comments.partition_point(|comment| (comment.span.start as usize) < offset)
+  }
+
   fn comment_at(&self, offset: usize) -> Option<&Comment> {
-    let index = self.comments.binary_search_by_key(&(offset as u32), |comment| comment.span.start).ok()?;
-    Some(&self.comments[index])
+    self
+      .comments
+      .get(self.comments_from(offset))
+      .filter(|comment| comment.span.start as usize == offset)
   }
 
   /// The end of the line `offset` is on when only comments follow it there.
@@ -73,57 +75,37 @@ impl Grouper<'_> {
     self.source[..offset].rfind('\n').map_or(0, |index| index + 1)
   }
 
-  /// Whether `start..end` holds only whitespace and comments.
-  fn is_trivia(&self, mut start: usize, end: usize) -> bool {
-    while start < end {
-      if self.source.as_bytes()[start].is_ascii_whitespace() {
-        start += 1;
-      } else if let Some(comment) = self.comment_at(start) {
-        start = comment.span.end as usize;
-      } else {
-        return false;
-      }
-    }
-    true
-  }
-
   /// The group whose best pattern has the most literal characters, the earlier
   /// group on a tie.
   fn group(&self, specifier: &str) -> usize {
-    let mut best = (0, None);
+    let mut best: Option<(usize, usize)> = None;
     for (index, group) in self.groups.iter().enumerate() {
       for pattern in group {
         let literal = pattern.chars().filter(|&char| char != '*').count();
-        if best.1.is_none_or(|_| literal > best.0) && matches(pattern, specifier) {
-          best = (literal, Some(index));
+        if best.is_none_or(|(most, _)| literal > most) && matches(pattern, specifier) {
+          best = Some((literal, index));
         }
       }
     }
-    best.1.unwrap_or(0)
+    best.map_or(0, |(_, index)| index)
   }
 
   fn run(&self, imports: &[&ImportDeclaration], boundary: usize, edits: &mut Edits) {
-    let [first, ..] = imports else { return };
-    if imports.len() < 2 {
-      return;
-    }
+    let [first, _, ..] = imports else { return };
     let first_start = first.span.start as usize;
     let line_start = self.line_start(first_start);
     // Leave a run alone when an import shares a line with other code.
-    if line_start < boundary || !self.is_trivia(line_start, first_start) {
+    if line_start < boundary {
       return;
     }
     // `/// <reference>`, `// @ts-nocheck` and `// @ts-expect-error` look alike
     // and need opposite treatment, so an import under a line comment stays.
-    let pinned = self
-      .comments
-      .iter()
-      .rev()
-      .find(|comment| comment.span.end as usize <= first_start)
-      .is_some_and(|comment| {
-        let gap = &self.source[comment.span.end as usize..first_start];
-        comment.kind == CommentKind::Line && comment.span.start as usize >= boundary && gap.matches('\n').count() == 1 && gap.trim().is_empty()
-      });
+    let pinned = self.comments_from(first_start).checked_sub(1).is_some_and(|index| {
+      let comment = &self.comments[index];
+      comment.kind == CommentKind::Line
+        && comment.span.start as usize >= boundary
+        && self.source[comment.span.end as usize..first_start].matches('\n').count() == 1
+    });
 
     // A comment before the first import on its line, such as a JSX pragma,
     // stays at the top.
@@ -142,13 +124,9 @@ impl Grouper<'_> {
       } else {
         self
           .comments
-          .iter()
-          .find(|comment| comment.span.start as usize > previous_end)
+          .get(self.comments_from(previous_end))
           .map_or(import_start, |comment| (comment.span.start as usize).min(import_start))
       };
-      if leading < previous_end {
-        return;
-      }
       chunks.push(Chunk {
         start: self.line_start(leading).max(previous_end),
         end,

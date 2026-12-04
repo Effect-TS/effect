@@ -29,7 +29,8 @@ impl SyncPluginHandler<Configuration> for Handler {
   fn plugin_info(&mut self) -> PluginInfo {
     PluginInfo {
       name: "@effect/dprint".to_string(),
-      version: env!("EFFECT_DPRINT_VERSION").to_string(),
+      // Set by pnpm when it runs the package's build script.
+      version: env!("npm_package_version").to_string(),
       config_key: "effect".to_string(),
       help_url: "https://github.com/Effect-TS/effect/tree/main/packages/tools/dprint#readme".to_string(),
       config_schema_url: String::new(),

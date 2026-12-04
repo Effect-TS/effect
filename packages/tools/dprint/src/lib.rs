@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use dprint_core::configuration::{ConfigKeyMap, ConfigKeyValue, ConfigurationDiagnostic, get_unknown_property_diagnostics, get_value};
+use dprint_core::configuration::{
+  ConfigKeyMap, ConfigKeyValue, ConfigurationDiagnostic, NewLineKind, get_unknown_property_diagnostics, get_value, resolve_new_line_kind,
+};
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -21,15 +23,6 @@ pub struct Configuration {
   pub stack_chains: bool,
   /// Ordered groups of specifier patterns. Empty turns the pass off.
   pub import_groups: Vec<Vec<String>>,
-}
-
-impl Default for Configuration {
-  fn default() -> Self {
-    Self {
-      stack_chains: true,
-      import_groups: default_groups(),
-    }
-  }
 }
 
 fn default_groups() -> Vec<Vec<String>> {
@@ -96,11 +89,7 @@ pub fn format(allocator: &Allocator, path: &Path, source: &str, config: &Configu
   if !parsed.diagnostics.is_empty() {
     return None;
   }
-  let newline = if source.find('\n').is_some_and(|index| source[..index].ends_with('\r')) {
-    "\r\n"
-  } else {
-    "\n"
-  };
+  let newline = resolve_new_line_kind(source, NewLineKind::Auto);
   let mut edits = Edits::new();
   if !config.import_groups.is_empty() {
     import_groups::run(&parsed.program, source, &config.import_groups, newline, &mut edits);

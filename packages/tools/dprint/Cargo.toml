@@ -17,9 +17,6 @@ oxc_parser = { version = "0.161.0", default-features = false }
 oxc_span = "0.161.0"
 serde = { version = "1", features = ["derive"] }
 
-[build-dependencies]
-serde_json = "1"
-
 [profile.release]
 opt-level = "z"
 lto = true

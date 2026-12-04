@@ -78,7 +78,7 @@ const first = model.rows
 .filter(visible)[0]
 .render()
 "##;
-  assert_eq!(format_with(&Configuration::default(), input), expected);
+  assert_eq!(format_with(&config(&[]), input), expected);
 }
 
 #[test]

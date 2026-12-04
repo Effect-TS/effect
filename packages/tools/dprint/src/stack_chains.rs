@@ -50,20 +50,17 @@ struct Stacker<'s> {
   breaks: Vec<(usize, usize, usize, usize)>,
 }
 
-fn member_link<'x, 'a>(member: &'x MemberExpression<'a>) -> (Link<'x, 'a>, &'x Expression<'a>) {
+fn member_link<'x, 'a>(member: &'x MemberExpression<'a>) -> Link<'x, 'a> {
   let (property, computed) = match member {
     MemberExpression::StaticMemberExpression(node) => (node.property.span.start, false),
     MemberExpression::PrivateFieldExpression(node) => (node.field.span.start, false),
     MemberExpression::ComputedMemberExpression(node) => (node.expression.span().start, true),
   };
-  (
-    Link::Member {
-      object: member.object().span(),
-      property,
-      computed,
-    },
-    member.object(),
-  )
+  Link::Member {
+    object: member.object().span(),
+    property,
+    computed,
+  }
 }
 
 fn is_integer(text: &str) -> bool {
@@ -91,9 +88,8 @@ impl Stacker<'_> {
         _ => {
           let Some(member) = node.as_member_expression() else { break };
           self.inner.insert(member.span());
-          let (link, object) = member_link(member);
-          links.push(link);
-          node = object;
+          links.push(member_link(member));
+          node = member.object();
         }
       }
     }
@@ -232,8 +228,7 @@ impl<'a> Visit<'a> for Stacker<'_> {
   }
 
   fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
-    let (link, object) = member_link(member);
-    self.chain(member.span(), link, object);
+    self.chain(member.span(), member_link(member), member.object());
     walk::walk_member_expression(self, member);
   }
 }
