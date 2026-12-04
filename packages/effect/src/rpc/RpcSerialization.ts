@@ -301,8 +301,10 @@ export const jsonRpc = (options?: {
           return decodeJsonRpcRaw(decoded, batches, controlMessages, strict, parserOptions?.onDecodeError)
         },
         encode: (response) => {
-          const encoded = encodeJsonRpcResponse(response as any, batches, strict)
-          return encoded && JSON.stringify(encoded)
+          const frames = encodeJsonRpcFrames(response as any, batches, strict)
+          if (frames.length === 0) return undefined
+          // a single body holds every response
+          return JSON.stringify(frames.length === 1 ? frames[0] : frames.flat())
         }
       }
     }
@@ -319,7 +321,9 @@ export const jsonRpc = (options?: {
  *
  * Set `strict` to `true` for plain JSON-RPC 2.0 peers, such as MCP clients
  * and servers. Requests carry only `id`, `method` and `params`, and a
- * discarded call is sent as a notification without an `id`. A failure is
+ * discarded call is sent as a notification without an `id`. JSON-RPC
+ * requires `params` to be an object or array, so payloads must encode to one
+ * of those; a void payload leaves `params` out. A failure is
  * sent as `{ code, message, data }` from the first typed error with an
  * integer `code` and a string `message`, and any other failure as `-32603`
  * `Internal error`. Pings, acknowledgements, interrupts and stream chunks are
@@ -362,8 +366,9 @@ export const ndJsonRpc = (options?: {
           return messages
         },
         encode: (response) => {
-          const encoded = encodeJsonRpcResponse(response as any, batches, strict)
-          return encoded && parser.encode(encoded)
+          const frames = encodeJsonRpcFrames(response as any, batches, strict)
+          // one line per frame, so a batch response stays a single array
+          return frames.length === 0 ? undefined : parser.encode(frames)
         }
       })
     }
@@ -511,7 +516,8 @@ function encodeJsonRpcRaw(
   return encodeJsonRpcMessage(response, strict)
 }
 
-function encodeJsonRpcResponse(
+// Each frame is a single message or a completed batch.
+function encodeJsonRpcFrames(
   response:
     | RpcMessage.FromServerEncoded
     | RpcMessage.FromClientEncoded
@@ -521,36 +527,14 @@ function encodeJsonRpcResponse(
     readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
   }>,
   strict: boolean
-) {
-  if (Array.isArray(response) === false) {
-    return encodeJsonRpcRaw(response, batches, strict)
+): Array<JsonRpcMessage | Array<JsonRpcMessage>> {
+  const responses = Array.isArray(response) ? response : [response]
+  const frames: Array<JsonRpcMessage | Array<JsonRpcMessage>> = []
+  for (let i = 0; i < responses.length; i++) {
+    const frame = encodeJsonRpcRaw(responses[i], batches, strict)
+    if (frame !== undefined) frames.push(frame)
   }
-  if (response.length === 0) {
-    return undefined
-  }
-  const encoded: Array<JsonRpcMessage | Array<JsonRpcMessage>> = []
-  for (let i = 0; i < response.length; i++) {
-    const current = encodeJsonRpcRaw(response[i], batches, strict)
-    if (current !== undefined) {
-      encoded.push(current)
-    }
-  }
-  if (encoded.length === 0) {
-    return undefined
-  }
-  if (encoded.length === 1) {
-    return encoded[0]
-  }
-  const messages: Array<JsonRpcMessage> = []
-  for (let i = 0; i < encoded.length; i++) {
-    const current = encoded[i]
-    if (Array.isArray(current)) {
-      messages.push(...current)
-    } else {
-      messages.push(current)
-    }
-  }
-  return messages
+  return frames
 }
 
 // Strict mode writes only the members defined by JSON-RPC 2.0.

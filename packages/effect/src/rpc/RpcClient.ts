@@ -26,6 +26,7 @@ import * as HttpBody from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import { HttpClientErrorSchema } from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
+import * as HttpClientResponse from "../http/HttpClientResponse.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
@@ -990,10 +991,18 @@ const makeProtocolHttpUnbatched = (client: HttpClient.HttpClient) =>
     const serialization = yield* RpcSerialization.RpcSerialization
     const exchange = makeHttpExchange(client, serialization, writeResponse)
     return {
-      send: (clientId, request) =>
-        request._tag === "Request"
-          ? Effect.flatMap(exchange.send(clientId, [request]), (pending) => exchange.requestExit(request, pending))
-          : Effect.void,
+      send: (clientId, request) => {
+        if (request._tag !== "Request") return Effect.void
+        if (!exchange.isNotification(request)) {
+          return Effect.flatMap(exchange.send(clientId, [request]), (pending) => exchange.requestExit(request, pending))
+        }
+        const accepted = Deferred.makeUnsafe<void, RpcClientError>()
+        return exchange.send(clientId, [request], accepted).pipe(
+          Effect.onExit((exit) => Deferred.done(accepted, Exit.asVoid(exit))),
+          Effect.ignore,
+          Effect.andThen(exchange.acknowledge(clientId, request, accepted))
+        )
+      },
       supportsAck: false,
       supportsTransferables: false,
       codecFor: serialization.codecFor
@@ -1048,6 +1057,7 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
     interface Batch {
       readonly requests: Array<RequestEncoded>
       readonly full: Latch.Latch
+      readonly accepted: Deferred.Deferred<void, RpcClientError>
       readonly done: Deferred.Deferred<ReadonlySet<string> | undefined, RpcClientError>
     }
     const batches = new Map<number, Batch>()
@@ -1062,17 +1072,23 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       Effect.raceFirst(Effect.sleep(window), batch.full.await).pipe(
         Effect.andThen(Effect.suspend(() => {
           closeBatch(clientId, batch)
-          return withBatchSpan(exchange.send(clientId, batch.requests), batch.requests)
+          return withBatchSpan(exchange.send(clientId, batch.requests, batch.accepted), batch.requests)
         })),
         Effect.onExit((exit) => {
           closeBatch(clientId, batch)
+          Deferred.doneUnsafe(batch.accepted, Exit.asVoid(exit))
           return Deferred.done(batch.done, exit)
         })
       )
     const send = Effect.fnUntraced(function*(clientId: number, request: RequestEncoded) {
       let batch = batches.get(clientId)
       if (batch === undefined) {
-        batch = { requests: [request], full: Latch.makeUnsafe(), done: Deferred.makeUnsafe() }
+        batch = {
+          requests: [request],
+          full: Latch.makeUnsafe(),
+          accepted: Deferred.makeUnsafe(),
+          done: Deferred.makeUnsafe()
+        }
         batches.set(clientId, batch)
         let scope = scopes.get(clientId)
         if (scope === undefined) {
@@ -1086,6 +1102,10 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       if (batch.requests.length === maxSize) {
         closeBatch(clientId, batch)
         batch.full.openUnsafe()
+      }
+      // a notification does not wait for the replies to the rest of the batch
+      if (exchange.isNotification(request)) {
+        return yield* exchange.acknowledge(clientId, request, batch.accepted)
       }
       return yield* exchange.requestExit(request, yield* Deferred.await(batch.done))
     })
@@ -1129,7 +1149,8 @@ const makeHttpExchange = (
   // responses.
   const send = Effect.fnUntraced(function*(
     clientId: number,
-    requests: ReadonlyArray<RequestEncoded>
+    requests: ReadonlyArray<RequestEncoded>,
+    accepted?: Deferred.Deferred<void, RpcClientError>
   ) {
     const parser = serialization.makeUnsafe()
 
@@ -1139,15 +1160,16 @@ const makeHttpExchange = (
       HttpBody.uint8Array(encoded, serialization.contentType)
 
     const response = yield* client.post("", { body }).pipe(Effect.mapError(httpClientError))
+    if (accepted !== undefined) {
+      yield* Deferred.into(
+        Effect.asVoid(Effect.mapError(HttpClientResponse.filterStatusOk(response), httpClientError)),
+        accepted
+      )
+    }
 
     const pending = new Set<string>()
     for (let i = 0; i < requests.length; i++) {
-      const request = requests[i]
-      if (isNotification(request)) {
-        yield* writeResponse(clientId, discardAck(request.id))
-      } else {
-        pending.add(String(request.id))
-      }
+      pending.add(String(requests[i].id))
     }
     const onResponse = (response: FromServerEncoded) => {
       if (response._tag === "Exit") {
@@ -1161,8 +1183,6 @@ const makeHttpExchange = (
 
     if (!isFramed) {
       const text = yield* response.text.pipe(Effect.mapError(httpClientError))
-      // a notification-only exchange may be answered without a body
-      if (text.trim() === "") return undefined
       const responses = yield* Effect.try({
         try: () => parser.decode(text),
         catch: (cause) => protocolDefect("Error decoding HTTP response", cause)
@@ -1206,9 +1226,7 @@ const makeHttpExchange = (
     request: RequestEncoded,
     pending: ReadonlySet<string> | undefined
   ): Exit.Exit<void, RpcClientError> => {
-    if (isNotification(request)) {
-      return Exit.void
-    } else if (pending === undefined) {
+    if (pending === undefined) {
       return Exit.fail(protocolDefect("Received empty HTTP response from RPC server", request))
     } else if (pending.has(String(request.id))) {
       return Exit.fail(protocolDefect("HTTP response ended before RPC request completed", request))
@@ -1216,7 +1234,11 @@ const makeHttpExchange = (
     return Exit.void
   }
 
-  return { send, requestExit } as const
+  // A notification is delivered once the server accepts its HTTP request.
+  const acknowledge = (clientId: number, request: RequestEncoded, accepted: Deferred.Deferred<void, RpcClientError>) =>
+    Effect.andThen(Deferred.await(accepted), () => writeResponse(clientId, discardAck(request.id)))
+
+  return { send, requestExit, isNotification, acknowledge } as const
 }
 
 /**

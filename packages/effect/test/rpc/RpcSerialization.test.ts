@@ -718,6 +718,18 @@ describe("RpcSerialization", () => {
         }
       })
 
+      it(`${name} writes a batch response as one array`, () => {
+        const parser = serialization.makeUnsafe()
+        parser.decode(
+          JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "a" }, { jsonrpc: "2.0", id: 2, method: "b" }]) + delimiter
+        )
+        assert.isUndefined(parser.encode({ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: 1 } }))
+        assert.strictEqual(
+          parser.encode({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: 2 } }),
+          JSON.stringify([{ jsonrpc: "2.0", id: 1, result: 1 }, { jsonrpc: "2.0", id: 2, result: 2 }]) + delimiter
+        )
+      })
+
       it(`${name} ignores Effect-only protocol extensions when decoding`, () => {
         const parser = serialization.makeUnsafe()
         const decode = (message: unknown) => parser.decode(JSON.stringify(message) + delimiter)

@@ -1887,4 +1887,55 @@ describe("RpcClient", () => {
         params: { value: "batched" }
       })
     }))
+
+  it.effect("fails strict JSON-RPC notifications rejected over HTTP", () =>
+    Effect.gen(function*() {
+      const httpClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 503 })))
+      )
+      const client = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
+        Effect.provide(makeProtocolLayerWithClient(RpcSerialization.layerJsonRpc({ strict: true }), httpClient))
+      )
+      const error = yield* client.Notify({ value: "hi" }, { discard: true }).pipe(Effect.flip)
+      assert(error.reason._tag === "HttpError")
+      assert.strictEqual(error.reason.kind, "StatusCodeError")
+    }))
+
+  it.effect("completes batched strict JSON-RPC notifications before the batch body ends", () =>
+    Effect.gen(function*() {
+      let release!: () => void
+      const httpClient = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const ping = JSON.parse((request.body as any).body as string)
+            .find((message: any) => message.method === "Ping")
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              release = () => {
+                controller.enqueue(
+                  new TextEncoder().encode(JSON.stringify([{ jsonrpc: "2.0", id: ping.id, result: null }]))
+                )
+                controller.close()
+              }
+            }
+          })
+          return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }))
+        })
+      )
+      const client = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
+        Effect.provide(
+          RpcClient.layerProtocolHttp({
+            url: "http://localhost/rpc",
+            batch: { window: "10 millis", maxSize: 2 }
+          }).pipe(
+            Layer.provideMerge(RpcSerialization.layerJsonRpc({ strict: true })),
+            Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, httpClient))
+          )
+        )
+      )
+      const ping = yield* Effect.forkChild(client.Ping())
+      assert.isUndefined(yield* client.Notify({ value: "hi" }, { discard: true }))
+      assert.isUndefined(ping.pollUnsafe())
+      release()
+      assert.isUndefined(yield* Fiber.join(ping))
+    }))
 })
