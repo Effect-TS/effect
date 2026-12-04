@@ -778,11 +778,8 @@ export const Tooltip = Html.component({
     },
     // A mouse press stops a pending open. The click that follows, or the
     // native click a key fires, closes an open tooltip.
-    PressedTrigger: ($) =>
-      $.props.closeOnClick !== false
-        ? $.run(Command.interrupt(WaitBeforeOpening))
-        : $.model,
-    ClickedTrigger: ($) => $.props.closeOnClick !== false ? dismiss($, "dismiss") : $.model,
+    PressedTrigger: ($) => $.run(Command.interrupt(WaitBeforeOpening)),
+    ClickedTrigger: ($) => dismiss($, "dismiss"),
     PressedEscape: ($) => dismiss($, "dismiss"),
     PressedOutside: ($) => dismiss($),
     CompletedWaitBeforeOpening: ($) =>
@@ -846,7 +843,7 @@ export const Tooltip = Html.component({
     const trigger = p.part(
       ["button", "a"],
       (b) => {
-        const hovered = onHover(
+        const part = onHover(
           b.attrs({
             "data-popup-open": flag(shown),
             "data-trigger-disabled": flag(p.props.disabled),
@@ -855,18 +852,18 @@ export const Tooltip = Html.component({
           TooltipMessage.EnteredTrigger(),
           TooltipMessage.LeftTrigger()
         )
-        const interactive = p.props.closeOnClick === false
-          ? hovered
-          : hovered
-            .on("mousedown", TooltipMessage.PressedTrigger())
-            .on("click", TooltipMessage.ClickedTrigger())
-        return interactive
           .on(
             "focus",
             ({ focusVisible }: Html.FocusPayload) => TooltipMessage.FocusedTrigger({ visible: focusVisible })
           )
           .on("blur", TooltipMessage.BlurredTrigger())
           .attr("data-tooltip-trigger", triggerId)
+        // Without handlers, the host sends clicks to a clickable ancestor.
+        return p.props.closeOnClick === false
+          ? part
+          : part
+            .on("mousedown", TooltipMessage.PressedTrigger())
+            .on("click", TooltipMessage.ClickedTrigger())
       }
     )
     const style = Positioning.positionerStyle(tracked.positionMethod) +
