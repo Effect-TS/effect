@@ -107,6 +107,22 @@ describe("HtmlLocator", () => {
         .toHaveLength(5)
     })
 
+    it("excludes collapsed details content unless hidden is true", () => {
+      const closed = el(
+        "details",
+        {},
+        el("summary", {}, text("More"), el("button", {}, text("Help"))),
+        el("summary", {}, el("button", {}, text("Extra"))),
+        el("button", {}, text("Delete"))
+      )
+      const names = (tree: Locator.Node, options?: HtmlLocator.RoleOptions) =>
+        HtmlLocator.queryAllByRole(tree, "button", options).map((node) => HtmlLocator.nameOf(tree, node))
+      expect(names(closed)).toEqual(["Help"])
+      expect(names(closed, { hidden: true })).toEqual(["Help", "Extra", "Delete"])
+      expect(names({ ...closed, props: { open: true } })).toEqual(["Help", "Extra", "Delete"])
+      expect(names({ ...closed, attrs: { hidden: "" } })).toEqual([])
+    })
+
     it("expanded filters by explicit aria-expanded state and reports it in diagnostics", () => {
       const open = el("button", { "aria-expanded": "true" }, text("Details"))
       const closed = el("button", { "aria-expanded": "false" }, text("Details"))
