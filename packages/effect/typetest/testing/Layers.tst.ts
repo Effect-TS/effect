@@ -1,0 +1,269 @@
+import { Context, Effect, type Layer, Schema } from "effect"
+import { Test } from "effect/testing"
+import { describe, expect, it } from "tstyche"
+
+class A extends Context.Service<A, { readonly a: number }>()("A") {}
+class B extends Context.Service<B, { readonly b: number }>()("B") {}
+class C extends Context.Service<C, { readonly c: number }>()("C") {}
+class D extends Context.Service<D, { readonly d: number }>()("D") {}
+class E extends Context.Service<E, { readonly e: number }>()("E") {}
+class F extends Context.Service<F, { readonly f: number }>()("F") {}
+
+declare const layerA: Layer.Layer<A>
+declare const layerB: Layer.Layer<B>
+declare const layerAFromB: Layer.Layer<A, never, B>
+declare const layerAFromBFailing: Layer.Layer<A, string, B>
+declare const layerBFromA: Layer.Layer<B, never, A>
+declare const layerAFromE: Layer.Layer<A, never, E>
+declare const layerBFromAAndF: Layer.Layer<B, never, A | F>
+declare const layerCFromB: Layer.Layer<C, never, B>
+declare const layerDFromAAndC: Layer.Layer<D, never, A | C>
+
+describe("layer and shared", () => {
+  // U14
+  it("removes what a layer provides from R and adds what it needs", () => {
+    const onTest = Test.test({ label: "t", layer: layerAFromB })(
+      Effect.all([Effect.service(A), Effect.service(C)])
+    )
+    expect(onTest).type.toBe<Test.Spec<B | C, never>>()
+
+    const failingLayer = Test.test({ label: "t", layer: layerAFromBFailing })(Effect.service(A))
+    expect(failingLayer).type.toBe<Test.Spec<B, never>>()
+
+    const onSuite = Test.suite({ label: "s", layer: layerAFromB })([
+      Test.test("t")(Effect.all([Effect.service(A), Effect.service(C)]))
+    ])
+    expect(onSuite).type.toBe<Test.Spec<B | C, never>>()
+
+    const onDynamic = Test.dynamic({ label: "d", layer: layerAFromB })(
+      Effect.succeed(Test.test("t")(Effect.all([Effect.service(A), Effect.service(C)])))
+    )
+    expect(onDynamic).type.toBe<Test.Spec<B | C, never>>()
+
+    const onPropGen = Test.prop({ label: "pg", layer: layerAFromB })(
+      [Schema.Int],
+      function*() {
+        yield* Effect.service(A)
+        yield* Effect.service(C)
+        return true
+      }
+    )
+    expect(onPropGen).type.toBe<Test.Spec<B | C, never>>()
+
+    const onPropSingleEffect = Test.prop({ label: "ps", layer: layerAFromB })(
+      [Schema.Int],
+      () => Effect.as(Effect.service(A), true)
+    )
+    expect(onPropSingleEffect).type.toBe<Test.Spec<B, never>>()
+
+    // Finding: `PropBody`'s Effect overload returns `Provided<NoInfer<R>, ...>`, so `Exclude<NoInfer<A | C>, A>`
+    // does not distribute over the union and `A` is not discharged by `layer: layerAFromB`.
+    const onPropUnionEffect = Test.prop({ label: "pu", layer: layerAFromB })(
+      [Schema.Int],
+      () => Effect.as(Effect.all([Effect.service(A), Effect.service(C)]), true)
+    )
+    expect<Test.Spec.Services<typeof onPropUnionEffect>>().type.toBe<B | NoInfer<A | C>>()
+    expect<Test.Spec.SharedServices<typeof onPropUnionEffect>>().type.toBe<never>()
+
+    const fullyProvided = Test.suite({ label: "full", layer: layerA })([
+      Test.test("t")(Effect.service(A))
+    ])
+    expect(fullyProvided).type.toBe<Test.Spec<never, never>>()
+  })
+
+  // U15
+  it("provides a suite's layer to its tests only, leaving S untouched", () => {
+    const withHook = Test.suite({ label: "s", layer: layerA })([
+      Test.beforeEach(Effect.service(A)),
+      Test.test("t")(Effect.service(A))
+    ])
+    expect(withHook).type.toBe<Test.Spec<never, A>>()
+
+    const withDynamic = Test.suite({ label: "s", layer: layerA })([
+      Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A))))
+    ])
+    expect(withDynamic).type.toBe<Test.Spec<never, A>>()
+
+    const withNestedShared = Test.suite({ label: "outer", layer: layerA })([
+      Test.suite({ label: "inner", shared: layerBFromA })([
+        Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)]))
+      ])
+    ])
+    expect(withNestedShared).type.toBe<Test.Spec<never, A>>()
+
+    const onDynamicItself = Test.dynamic({ label: "d", layer: layerA })(
+      Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A)))
+    )
+    expect(onDynamicItself).type.toBe<Test.Spec<never, A>>()
+  })
+
+  // U16
+  it("provides a suite's shared layer to everything beneath and to its own layer", () => {
+    const suite = Test.suite({ label: "s", shared: layerA, layer: layerBFromA })(function*() {
+      yield* Test.beforeAll(Effect.service(A))
+      yield* Test.afterEach(Effect.service(A))
+      yield* Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)]))
+      yield* Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("dt")(Effect.service(B))))
+      yield* Test.suite({ label: "nested", shared: layerBFromA })([
+        Test.test("nt")(Effect.service(B))
+      ])
+    })
+    expect(suite).type.toBe<Test.Spec<never, never>>()
+
+    const dynamic = Test.dynamic({ label: "d", shared: layerA, layer: layerBFromA })(
+      Effect.map(Effect.service(A), () => Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)])))
+    )
+    expect(dynamic).type.toBe<Test.Spec<never, never>>()
+  })
+
+  // U17
+  it("adds shared layer needs to S, and layer needs not provided by shared to R", () => {
+    const sharedNeeds = Test.suite({ label: "s", shared: layerAFromB })([
+      Test.test("t")(Effect.service(A))
+    ])
+    expect(sharedNeeds).type.toBe<Test.Spec<never, B>>()
+
+    const layerNeeds = Test.suite({ label: "s", layer: layerCFromB })([
+      Test.test("t")(Effect.service(C))
+    ])
+    expect(layerNeeds).type.toBe<Test.Spec<B, never>>()
+
+    const both = Test.suite({ label: "s", shared: layerAFromB, layer: layerDFromAAndC })([
+      Test.test("t")(Effect.service(D))
+    ])
+    expect(both).type.toBe<Test.Spec<C, B>>()
+
+    const sharedAndLayerBothNeedB = Test.suite({ label: "s", shared: layerAFromB, layer: layerCFromB })([
+      Test.test("t")(Effect.service(C))
+    ])
+    expect(sharedAndLayerBothNeedB).type.toBe<Test.Spec<B, B>>()
+  })
+
+  // U18
+  it("forbids shared as an option of a test or a property test", () => {
+    expect<Test.TestOptions>().type.not.toHaveProperty("shared")
+    expect(Test.test).type.not.toBeCallableWith({ label: "t", shared: layerA })
+    expect(Test.fn).type.not.toBeCallableWith({ label: "t", shared: layerA })
+    expect(Test.prop).type.not.toBeCallableWith({ label: "p", shared: layerA })
+  })
+
+  // U19
+  it("scopes a test's layer to that test only and lets it depend on layers above", () => {
+    const testWithLayer = Test.test({ label: "t", layer: layerBFromA })(Effect.service(B))
+    expect(testWithLayer).type.toBe<Test.Spec<A, never>>()
+
+    const withSibling = Test.suite("s")([
+      testWithLayer,
+      Test.test("sibling")(Effect.service(B))
+    ])
+    expect(withSibling).type.toBe<Test.Spec<A | B, never>>()
+
+    const underSuiteLayer = Test.suite({ label: "s", layer: layerA })([testWithLayer])
+    expect(underSuiteLayer).type.toBe<Test.Spec<never, never>>()
+
+    const underSuiteShared = Test.suite({ label: "s", shared: layerA })([testWithLayer])
+    expect(underSuiteShared).type.toBe<Test.Spec<never, never>>()
+
+    const propWithLayer = Test.prop({ label: "p", layer: layerBFromA })(
+      [Schema.Int],
+      () => Effect.as(Effect.service(B), true)
+    )
+    expect(propWithLayer).type.toBe<Test.Spec<A, never>>()
+    expect(Test.suite({ label: "s", layer: layerA })([propWithLayer])).type.toBe<Test.Spec<never, never>>()
+  })
+})
+
+describe("formula of rulebook §7", () => {
+  // U20
+  it("discharges services provided by shared from both R and S", () => {
+    const spec = Test.suite({ label: "s", shared: layerA, layer: layerB })([
+      Test.beforeAll(Effect.service(A)),
+      Test.test("t")(Effect.service(A))
+    ])
+    expect(spec).type.toBe<Test.Spec<never, never>>()
+  })
+
+  it("discharges services provided by layer from R only, keeping them in S", () => {
+    const spec = Test.suite({ label: "s", shared: layerA, layer: layerB })([
+      Test.beforeAll(Effect.service(B)),
+      Test.test("t")(Effect.service(B))
+    ])
+    expect(spec).type.toBe<Test.Spec<never, B>>()
+  })
+
+  it("keeps services provided by neither shared nor layer in R and S", () => {
+    const spec = Test.suite({ label: "s", shared: layerA, layer: layerB })([
+      Test.beforeAll(Effect.service(D)),
+      Test.test("t")(Effect.service(C))
+    ])
+    expect(spec).type.toBe<Test.Spec<C, D>>()
+  })
+
+  it("discharges a layer's dependency when shared provides it and keeps it in R otherwise", () => {
+    const satisfiedByShared = Test.suite({ label: "s", shared: layerA, layer: layerBFromA })([
+      Test.test("t")(Effect.service(B))
+    ])
+    expect(satisfiedByShared).type.toBe<Test.Spec<never, never>>()
+
+    const notSatisfiedByShared = Test.suite({ label: "s", shared: layerA, layer: layerBFromAAndF })([
+      Test.test("t")(Effect.service(B))
+    ])
+    expect(notSatisfiedByShared).type.toBe<Test.Spec<F, never>>()
+  })
+
+  it("does not let layer satisfy what shared needs", () => {
+    const spec = Test.suite({ label: "s", shared: layerAFromB, layer: layerB })([
+      Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)]))
+    ])
+    expect(spec).type.toBe<Test.Spec<never, B>>()
+  })
+
+  it("holds for all channels together on list suites, block suites and dynamic suites", () => {
+    // Children need R = A | B | C, S = A | B | D.
+    // shared: Layer<A, never, E>, layer: Layer<B, never, A | F>.
+    // R' = Exclude<Exclude<A | B | C, B> | A | F, A> = C | F
+    // S' = Exclude<A | B | D, A> | E = B | D | E
+    const listSuite = Test.suite({ label: "list", shared: layerAFromE, layer: layerBFromAAndF })([
+      Test.beforeAll(Effect.all([Effect.service(A), Effect.service(B), Effect.service(D)])),
+      Test.test("t")(Effect.all([Effect.service(A), Effect.service(B), Effect.service(C)]))
+    ])
+    expect(listSuite).type.toBe<Test.Spec<C | F, B | D | E>>()
+
+    const blockSuite = Test.suite({ label: "block", shared: layerAFromE, layer: layerBFromAAndF })(function*() {
+      yield* Test.beforeAll(Effect.all([Effect.service(A), Effect.service(B), Effect.service(D)]))
+      yield* Test.test("t")(Effect.all([Effect.service(A), Effect.service(B), Effect.service(C)]))
+    })
+    expect(blockSuite).type.toBe<Test.Spec<C | F, B | D | E>>()
+
+    const dynamicSuite = Test.dynamic({ label: "dynamic", shared: layerAFromE, layer: layerBFromAAndF })(
+      Effect.map(
+        Effect.all([Effect.service(A), Effect.service(B), Effect.service(D)]),
+        () => Test.test("t")(Effect.all([Effect.service(A), Effect.service(B), Effect.service(C)]))
+      )
+    )
+    expect(dynamicSuite).type.toBe<Test.Spec<C | F, B | D | E>>()
+  })
+})
+
+describe("service extraction types", () => {
+  // U21
+  it("reads R and S with Spec.Services and Spec.SharedServices, and adds hooks with Child.SharedServices", () => {
+    expect<Test.Spec.Services<Test.Spec<A, B>>>().type.toBe<A>()
+    expect<Test.Spec.SharedServices<Test.Spec<A, B>>>().type.toBe<B>()
+
+    expect<Test.Spec.Services<Test.Case<A, B>>>().type.toBe<A>()
+    expect<Test.Spec.SharedServices<Test.Case<A, B>>>().type.toBe<B>()
+    expect<Test.Spec.Services<Test.Suite<A, B>>>().type.toBe<A>()
+    expect<Test.Spec.Services<Test.Dynamic<A, B>>>().type.toBe<A>()
+    expect<Test.Spec.SharedServices<Test.Suite<A, B>>>().type.toBe<B>()
+    expect<Test.Spec.SharedServices<Test.Dynamic<A, B>>>().type.toBe<B>()
+
+    expect<Test.Spec.Services<Test.Hook<C>>>().type.toBe<never>()
+    expect<Test.Spec.SharedServices<Test.Hook<C>>>().type.toBe<never>()
+    expect<Test.Hook.Services<Test.Hook<C>>>().type.toBe<C>()
+
+    expect<Test.Child.Services<Test.Spec<A, B> | Test.Hook<C>>>().type.toBe<A>()
+    expect<Test.Child.SharedServices<Test.Spec<A, B> | Test.Hook<C>>>().type.toBe<B | C>()
+    expect<Test.Child.SharedServices<Test.Hook<C>>>().type.toBe<C>()
+  })
+})
