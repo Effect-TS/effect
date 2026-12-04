@@ -2428,8 +2428,7 @@ export const extractSingleParams = <Kind extends ParamKind, A>(
 }
 
 /**
- * Reports a rejected value. A param backed by alternatives can't name the
- * selected flag or argument, so it reports only the message.
+ * Alternative parameters do not identify the selected flag or argument for error reporting.
  */
 const invalidValue = <Kind extends ParamKind, A>(
   self: Param<Kind, A>,

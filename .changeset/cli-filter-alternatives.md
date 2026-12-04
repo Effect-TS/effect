@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix a defect when `filter`, `filterMap`, `mapTryCatch`, or `withSchema` rejects a value from a flag or argument built with `orElse`. It now reports a `CliError.ValidationError` with the custom message.
+Report a `CliError.ValidationError` with the validation message instead of a defect when `filter`, `filterMap`, `mapTryCatch`, or `withSchema` rejects the selected value of flags or arguments combined with `orElse`.
