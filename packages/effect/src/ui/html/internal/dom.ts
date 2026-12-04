@@ -30,11 +30,14 @@ export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
 
 // A copy is the same as building only if building runs nothing but node writes: a custom element's
 // constructor and callbacks would run in another order, a form is registered as it is made, and an
-// audio or video loads its source as it is made, even unconnected, so the private copy would load it
-// once more. Read from the view, as a form's named controls shadow its DOM methods.
-const copies = (view: View.Node<any, any>): boolean =>
-  view._tag !== "Element" ||
-  !isCustomTag(view.tag) && !/^(?:form|audio|video)$/i.test(view.tag) && view.children.every(copies)
+// audio or video loads its source as it is made, even unconnected, so the copy would load it once more.
+// Read from the tag, as a form's named controls shadow its DOM methods.
+const copier: Kernel.Copier<globalThis.Node> = {
+  // A custom tag has a `-`.
+  copies: (tag) => !/-|^(?:form|audio|video)$/i.test(tag),
+  clone: (node) => node.cloneNode(true),
+  firstOf: (node) => node.firstChild!
+}
 
 /** @internal */
 export const attributeOf = (
@@ -834,8 +837,7 @@ export const makeHost = (
       return element
     },
     form,
-    clone: (node, view) => view && !copies(view) ? undefined : node.cloneNode(true),
-    firstOf: (node) => node.firstChild!,
+    copier,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
       ;(node as globalThis.Text).data = text
