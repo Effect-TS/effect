@@ -355,7 +355,10 @@ export const plugin = (options: Options): Plugin => {
           `const template = ${JSON.stringify(await template(this))}`,
           `const noncePlaceholder = ${JSON.stringify(this.environment.config.html?.cspNonce ?? "")}`,
           `export const document = (rendered, options) =>`,
-          `  fill(template, rendered, { ...options, noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder })`
+          `  fill(template, rendered, {`,
+          `    nonce: options?.nonce,`,
+          `    noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder`,
+          `  })`
         ].join("\n")
       }
       if (id === `\0${serverId}`) {
