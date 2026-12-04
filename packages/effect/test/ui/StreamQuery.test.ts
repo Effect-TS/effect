@@ -238,18 +238,26 @@ describe("Stream queries", () => {
       streams[0].emit("v1")
       yield* flush
       streams[0].reconnect()
-      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      // The second get, made as soon as the first resumes, reopens the ended stream instead of joining it.
+      const got = yield* Effect.forkScoped(Effect.gen(function*() {
+        const first = yield* GetNote.get({ id: "1" })
+        const second = yield* GetNote.get({ id: "1" })
+        return [first.title, second.title]
+      }))
       yield* flush
       streams[0].end()
       yield* flush
-      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1"])
-      assert.strictEqual((yield* Fiber.join(got)).title, "v1")
+      assert.strictEqual(streams.length, 2)
+      streams[1].emit("v2")
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1", "v1 waiting", "v2"])
+      assert.deepStrictEqual(yield* Fiber.join(got), ["v1", "v2"])
 
       const b = yield* watch(GetNote.changes({ id: "2" }))
-      streams[1].emit("v1")
+      streams[2].emit("v1")
       yield* flush
-      streams[1].reconnect()
-      streams[1].fail("down")
+      streams[2].reconnect()
+      streams[2].fail("down")
       yield* flush
       assert.deepStrictEqual(b.seen, ["v1", "v1 waiting", "Failure(down) previous"])
     }).pipe(provide)

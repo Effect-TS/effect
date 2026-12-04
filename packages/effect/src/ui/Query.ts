@@ -5175,10 +5175,17 @@ const liveOps: LiveOps = {
           if (entry.fetch === fetch) {
             return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
           }
-          // Ended while reconnecting: the `get`s that joined take the last value.
-          if (entry.live === fetch) {
-            env.resumeAll(entry.waiters, Exit.succeed((entry.result as AsyncResult.Success<any, any>).value))
-          }
+          if (entry.live !== fetch) return Effect.void
+          // Completion keeps the last value. The record leaves first, so a `get` made from here on reopens.
+          entry.live = undefined
+          const joined = Array.from(entry.waiters)
+          entry.waiters.clear()
+          env.afterFetch(entry, false, undefined)
+          // No element is left to confirm a patch: a watched entry reopens.
+          if (entry.patches.length > 0) env.invalidateEntry(entry)
+          // The `get`s that joined a reconnect take the last value.
+          const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
+          for (const waiter of joined) waiter.resume(exit)
           return Effect.void
         })
       ),
@@ -6023,16 +6030,9 @@ const buildCache = (
     exit: Exit.Exit<any, any>
   ): void => {
     if (disposed) return
-    if (entry.live === fetch) {
-      // Ended after its first element: completion keeps the last value, a failure settles as a fetch's does.
-      entry.live = undefined
-      if (exit._tag === "Success") {
-        afterFetch(entry, false, undefined)
-        // No element is left to confirm a patch: a watched entry reopens.
-        if (entry.patches.length > 0) invalidateEntry(entry)
-        return
-      }
-    } else if (entry.fetch !== fetch) return
+    // Failed after its first element: it settles as a fetch's failure does. Its completion is the stream body's.
+    if (entry.live === fetch) entry.live = undefined
+    else if (entry.fetch !== fetch) return
     entry.kept = false
     if (entry.def.list !== undefined) {
       return entry.def.list.ops.onWalkExit(cacheEnv(), entry, fetch, exit)
