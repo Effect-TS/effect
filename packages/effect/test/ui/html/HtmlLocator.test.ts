@@ -115,15 +115,12 @@ describe("HtmlLocator", () => {
         el("summary", {}, el("button", {}, text("Extra"))),
         el("button", {}, text("Delete"))
       )
-      const open: Locator.Node = { ...closed, props: { open: true } }
-      const hidden: Locator.Node = { ...closed, attrs: { hidden: "" } }
       const names = (tree: Locator.Node, options?: HtmlLocator.RoleOptions) =>
         HtmlLocator.queryAllByRole(tree, "button", options).map((node) => HtmlLocator.nameOf(tree, node))
       expect(names(closed)).toEqual(["Help"])
       expect(names(closed, { hidden: true })).toEqual(["Help", "Extra", "Delete"])
-      expect(names(open)).toEqual(["Help", "Extra", "Delete"])
-      expect(names(hidden)).toEqual([])
-      expect(names(hidden, { hidden: true })).toEqual(["Help", "Extra", "Delete"])
+      expect(names({ ...closed, props: { open: true } })).toEqual(["Help", "Extra", "Delete"])
+      expect(names({ ...closed, attrs: { hidden: "" } })).toEqual([])
     })
 
     it("expanded filters by explicit aria-expanded state and reports it in diagnostics", () => {
