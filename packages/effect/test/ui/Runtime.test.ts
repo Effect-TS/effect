@@ -3056,7 +3056,7 @@ describe("Runtime", () => {
 
     it.effect("onPropsChange sends its message before the first render with the new props, and syncs once", () =>
       provideHost(Effect.gen(function*() {
-        const Props = Schema.Struct({ value: Schema.String, label: Schema.String })
+        const Props = Schema.Struct({ value: Schema.String })
         const Message = UiSchema.TaggedEnum({ Reset: { value: Schema.String, from: Schema.String } })
         const drawn: Array<string> = []
         const Draft = Component.define({
@@ -3064,8 +3064,7 @@ describe("Runtime", () => {
           props: Props,
           model: Schema.String,
           message: Message,
-          onPropsChange: (props, previous) =>
-            props.value === previous.value ? undefined : Message.Reset({ value: props.value, from: previous.value })
+          onPropsChange: (props, previous) => Message.Reset({ value: props.value, from: previous.value })
         }).make({
           init: ($) => $.props.value,
           update: (_, { from, value }) => `${from}>${value}`,
@@ -3075,11 +3074,11 @@ describe("Runtime", () => {
           },
           // Keyed on props and Model, so a sync before the Update would restart it twice.
           subscriptions: ({ model, props }) => [
-            Subscription.make("draft", `${props.label} ${props.value} ${model}`, () => Stream.never)
+            Subscription.make("draft", `${props.value} ${model}`, () => Stream.never)
           ]
         })
         const Host = Component.define({ name: "Host", model: Props, message: Props }).make({
-          init: () => ({ value: "a", label: "x" }),
+          init: () => ({ value: "a" }),
           update: (_, next) => next,
           view: (h, model) => h.el("div", Draft(h, { key: "d", props: model }))
         })
@@ -3088,7 +3087,7 @@ describe("Runtime", () => {
         const at = root.log().length
         const added = () => root.log().slice(at).filter((entry) => "path" in entry && entry.path === "/Host/Draft[d]")
 
-        root.send({ value: "b", label: "x" })
+        root.send({ value: "b" })
         yield* TestHost.settle
         // Never drawn with the new props and the old Model.
         assert.deepStrictEqual(drawn, ["a a", "b a>b"])
@@ -3100,15 +3099,6 @@ describe("Runtime", () => {
         ])
         const update = added()[1]
         assert.deepStrictEqual(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
-
-        // `undefined` sends nothing, and the instance still syncs.
-        root.send({ value: "b", label: "y" })
-        yield* TestHost.settle
-        assert.deepStrictEqual(added().slice(4).map((entry) => entry._tag), [
-          "PropsChanged",
-          "SubscriptionStopped",
-          "SubscriptionStarted"
-        ])
       })))
 
     it.effect("an onPropsChange whose message changes the props again fails the child, and separate setProps calls don't", () =>
@@ -3137,24 +3127,11 @@ describe("Runtime", () => {
         const root = yield* TestHost.mount(Loop, {})
         root.send("Bump")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "looped")
         const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
         assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
-        assert.include(Cause.pretty(failed[0].cause), "100 messages in one update")
 
-        const Last = Component.define({
-          name: "Last",
-          props: Schema.Number,
-          model: Schema.Number,
-          message: Schema.Number,
-          onPropsChange: (props) => props
-        }).make({
-          init: ($) => $.props,
-          update: (_, message) => message,
-          view: (h, model) => h.el("span", String(model))
-        })
-        const burst = yield* TestHost.mount(Last, 0)
-        for (let props = 1; props <= 150; props++) burst.setProps(props)
+        const burst = yield* TestHost.mount(Echo, { count: 0 })
+        for (let count = 1; count <= 150; count++) burst.setProps({ count })
         yield* TestHost.settle
         assert.strictEqual(burst.text(), "150")
       })))

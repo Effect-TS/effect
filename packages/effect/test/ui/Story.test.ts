@@ -815,7 +815,6 @@ describe("Story", () => {
         assert.strictEqual(story.model, "a")
         story.props({ value: "b" })
         assert.strictEqual(story.model, "a>b")
-        // The runtime keeps the props an equal copy didn't replace.
         assert.strictEqual(seen[0], first)
       }))
 
