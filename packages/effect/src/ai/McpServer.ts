@@ -2805,7 +2805,7 @@ const mcpStdioSerialization = (
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
-    supportsControlMessages: false,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: (options) => {
       const frames = RpcSerialization.ndjson.makeUnsafe(options)
       const parser = serialization.makeUnsafe(options)
@@ -3198,7 +3198,7 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
-    supportsControlMessages: false,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
       return {

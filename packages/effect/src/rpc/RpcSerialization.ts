@@ -437,26 +437,16 @@ function decodeJsonRpcMessage(
         } as any :
         { _tag: tag } as any
     }
-    const isNotification = !Predicate.hasProperty(request, "id")
-    if (strict) {
-      return {
-        _tag: "Request",
-        id: request.id ?? "",
-        tag: request.method,
-        payload: request.params ?? null,
-        headers: [],
-        ...(isNotification ? { isNotification: true as const } : {})
-      }
-    }
+    // strict peers cannot set the Effect-only members
     return {
       _tag: "Request",
       id: request.id ?? "",
       tag: request.method,
       payload: request.params ?? null,
-      headers: request.headers ?? [],
-      ...(isNotification ? { isNotification: true as const } : {}),
-      ...(request.discard === true ? { discard: true as const } : {}),
-      ...(request.spanId ?
+      headers: (!strict && request.headers) || [],
+      ...(Predicate.hasProperty(request, "id") ? {} : { isNotification: true as const }),
+      ...(!strict && request.discard === true ? { discard: true as const } : {}),
+      ...(!strict && request.spanId ?
         {
           traceId: request.traceId,
           spanId: request.spanId!,
@@ -506,20 +496,19 @@ function encodeJsonRpcRaw(
   }>,
   strict: boolean
 ): JsonRpcMessage | Array<JsonRpcMessage> | undefined {
-  const encode = strict ? encodeJsonRpcMessageStrict : encodeJsonRpcMessage
   if (response._tag !== "Exit") {
-    return encode(response)
+    return encodeJsonRpcMessage(response, strict)
   }
   const batch = batches.get(response.requestId)
   if (batch) {
     batches.delete(response.requestId)
     batch.responses.set(response.requestId, response)
     if (batch.size === batch.responses.size) {
-      return Array.from(batch.responses.values(), (response) => encode(response)!)
+      return Array.from(batch.responses.values(), (response) => encodeJsonRpcMessage(response, strict)!)
     }
     return undefined
   }
-  return encode(response)
+  return encodeJsonRpcMessage(response, strict)
 }
 
 function encodeJsonRpcResponse(
@@ -564,9 +553,22 @@ function encodeJsonRpcResponse(
   return messages
 }
 
-function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded): JsonRpcMessage {
+// Strict mode writes only the members defined by JSON-RPC 2.0.
+function encodeJsonRpcMessage(
+  response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded,
+  strict: boolean
+): JsonRpcMessage | undefined {
   switch (response._tag) {
     case "Request":
+      if (strict) {
+        return {
+          jsonrpc: "2.0",
+          method: response.tag,
+          // params must be an object or array when present
+          ...(response.payload == null ? {} : { params: response.payload }),
+          ...(response.isNotification || response.discard ? {} : { id: response.id })
+        }
+      }
       return {
         jsonrpc: "2.0",
         method: response.tag,
@@ -584,13 +586,13 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
     case "Interrupt":
     case "Ack":
     case "Eof":
-      return {
+      return strict ? undefined : {
         jsonrpc: "2.0",
         method: `@effect/rpc/${response._tag}`,
         params: "requestId" in response ? { requestId: response.requestId } : undefined
       }
     case "Chunk":
-      return {
+      return strict ? undefined : {
         jsonrpc: "2.0",
         chunk: true,
         id: response.requestId,
@@ -605,26 +607,27 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
           result: response.exit.value ?? null
         } as any
       }
+      if (strict) {
+        return { jsonrpc: "2.0", id: response.requestId, error: toJsonRpcError(response.exit.cause) }
+      }
       const failure = response.exit.cause.find((failure) => failure._tag === "Fail")
       const error = failure?._tag === "Fail" ? failure.error : undefined
       return {
         jsonrpc: "2.0",
         id: response.requestId ?? undefined,
-        error: response.exit._tag === "Failure" ?
-          {
-            _tag: "Cause",
-            code: error && Predicate.hasProperty(error, "code") ? Number(error.code) : 0,
-            message: error && hasProperty(error, "message")
-              ? error.message
-              : JSON.stringify(response.exit.cause),
-            data: response.exit.cause
-          } :
-          undefined
+        error: {
+          _tag: "Cause",
+          code: error && Predicate.hasProperty(error, "code") ? Number(error.code) : 0,
+          message: error && hasProperty(error, "message")
+            ? error.message
+            : JSON.stringify(response.exit.cause),
+          data: response.exit.cause
+        }
       } as any
     }
     case "Defect": {
       const error = jsonRpcDecodeError(response.defect)
-      if (error) return { jsonrpc: "2.0", id: null, error }
+      if (error || strict) return { jsonrpc: "2.0", id: null, error: error ?? internalError }
       return {
         jsonrpc: "2.0",
         id: jsonRpcInternalError,
@@ -654,46 +657,26 @@ const jsonRpcDecodeError = (defect: unknown): JsonRpcError | undefined => {
 
 const internalError: JsonRpcError = { code: jsonRpcInternalError, message: "Internal error" }
 
-// Only the members defined by JSON-RPC 2.0 reach a strict peer.
-function encodeJsonRpcMessageStrict(
-  response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded
-): JsonRpcMessage | undefined {
-  switch (response._tag) {
-    case "Request":
+// The first typed error with an integer code and a string message, so causes
+// and defects never reach a strict peer.
+const toJsonRpcError = (
+  cause: Extract<RpcMessage.ExitEncoded<unknown, unknown>, { readonly _tag: "Failure" }>["cause"]
+): JsonRpcError => {
+  for (const failure of cause) {
+    if (failure._tag !== "Fail") continue
+    const e = failure.error
+    if (
+      hasProperty(e, "code") && Number.isInteger(e.code) && hasProperty(e, "message") &&
+      Predicate.isString(e.message)
+    ) {
       return {
-        jsonrpc: "2.0",
-        method: response.tag,
-        // params must be an object or array when present
-        ...(response.payload == null ? {} : { params: response.payload }),
-        ...(response.isNotification || response.discard ? {} : { id: response.id })
+        code: e.code as number,
+        message: e.message,
+        ...(hasProperty(e, "data") && e.data !== undefined ? { data: e.data } : {})
       }
-    case "Exit": {
-      if (response.exit._tag === "Success") {
-        return { jsonrpc: "2.0", id: response.requestId, result: response.exit.value ?? null }
-      }
-      let error = internalError
-      for (const failure of response.exit.cause) {
-        if (failure._tag !== "Fail") continue
-        const e = failure.error
-        if (
-          hasProperty(e, "code") && Number.isInteger(e.code) && hasProperty(e, "message") &&
-          Predicate.isString(e.message)
-        ) {
-          error = {
-            code: e.code as number,
-            message: e.message,
-            ...(hasProperty(e, "data") && e.data !== undefined ? { data: e.data } : {})
-          }
-          break
-        }
-      }
-      return { jsonrpc: "2.0", id: response.requestId, error }
     }
-    case "Defect":
-      return { jsonrpc: "2.0", id: null, error: jsonRpcDecodeError(response.defect) ?? internalError }
-    default:
-      return undefined
   }
+  return internalError
 }
 
 interface JsonRpcError {

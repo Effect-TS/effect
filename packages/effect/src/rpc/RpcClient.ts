@@ -664,7 +664,7 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
 ) {
   const scope = yield* Effect.scope
   const clientId = clientIdCounter++
-  const { codecFor, run, send, supportsAck, supportsControlMessages = true, supportsTransferables } = yield* Protocol
+  const { codecFor, run, send, supportsAck, supportsTransferables } = yield* Protocol
   const rpcSchemas = makeRpcSchemas(codecFor)
   const decodeDefect = Schema.decodeSync(codecFor(Schema.Defect()))
 
@@ -688,7 +688,7 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
   const { client, write } = yield* makeNoSerialization(group, {
     ...options,
     supportsAck,
-    onFromClient({ message }): Effect.Effect<void, RpcClientError> {
+    onFromClient({ message }) {
       switch (message._tag) {
         case "Request": {
           const rpc = group.requests.get(message.tag)! as any as Rpc.AnyWithProps
@@ -696,16 +696,13 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
 
           const fiber = Fiber.getCurrent()!
 
-          // a peer without acknowledgements gets a notification, which
-          // completes the call once it is sent
-          const isNotification = message.discard === true && !supportsControlMessages
           const entry: ClientEntry = {
             rpc,
             context: collector ? Context.add(fiber.context, Transferable.Collector, collector) : fiber.context,
             schemas: rpcSchemas(rpc),
             discard: message.discard === true
           }
-          if (!isNotification) entries.set(message.id, entry)
+          entries.set(message.id, entry)
 
           return entry.schemas.encodePayload(message.payload).pipe(
             Effect.provideContext(entry.context),
@@ -717,19 +714,12 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
                 entries.delete(message.id)
                 return Effect.interrupt
               }
-              const { discard, ...request } = message
-              const sent = send(clientId, {
-                ...request,
+              return send(clientId, {
+                ...message,
+                id: message.id,
                 payload,
-                headers: Object.entries(message.headers),
-                ...(isNotification ? { isNotification } : discard ? { discard } : {})
+                headers: Object.entries(message.headers)
               }, collector && collector.readUnsafe())
-              return isNotification
-                ? Effect.andThen(
-                  sent,
-                  () => write({ _tag: "Exit", clientId: 0, requestId: message.id, exit: Exit.void as any })
-                )
-                : sent
             }),
             // An interrupted request keeps its entry until the interrupt is sent.
             Effect.onError((cause) =>
@@ -959,15 +949,6 @@ export class Protocol extends Context.Service<Protocol, {
    * re-passed from the `RpcSerialization` backing this transport.
    */
   readonly codecFor: RpcSerialization.CodecFor
-  /**
-   * Whether the peer acknowledges discarded calls, re-passed from the
-   * `RpcSerialization` backing this transport. Defaults to `true`. When
-   * `false`, a discarded call is sent as a notification and completes once
-   * `send` succeeds.
-   *
-   * @since 4.2.1
-   */
-  readonly supportsControlMessages?: boolean | undefined
 }>()("effect/rpc/RpcClient/Protocol") {
   /**
    * Creates a client protocol service from the supplied RPC request runner.
@@ -1015,8 +996,7 @@ const makeProtocolHttpUnbatched = (client: HttpClient.HttpClient) =>
           : Effect.void,
       supportsAck: false,
       supportsTransferables: false,
-      codecFor: serialization.codecFor,
-      supportsControlMessages: serialization.supportsControlMessages
+      codecFor: serialization.codecFor
     }
   }))
 
@@ -1114,8 +1094,7 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       send: (clientId, request) => request._tag === "Request" ? send(clientId, request) : Effect.void,
       supportsAck: false,
       supportsTransferables: false,
-      codecFor: serialization.codecFor,
-      supportsControlMessages: serialization.supportsControlMessages
+      codecFor: serialization.codecFor
     }
   }))
 
@@ -1133,6 +1112,9 @@ const makeHttpExchange = (
   writeResponse: (clientId: number, response: FromServerEncoded) => Effect.Effect<void>
 ) => {
   const isFramed = serialization.includesFraming
+  // a peer without control messages never acknowledges a discarded call
+  const isNotification = (request: RequestEncoded) =>
+    request.discard === true && serialization.supportsControlMessages === false
   const httpClientError = (cause: any) =>
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
@@ -1160,7 +1142,12 @@ const makeHttpExchange = (
 
     const pending = new Set<string>()
     for (let i = 0; i < requests.length; i++) {
-      if (requests[i].isNotification !== true) pending.add(String(requests[i].id))
+      const request = requests[i]
+      if (isNotification(request)) {
+        yield* writeResponse(clientId, discardAck(request.id))
+      } else {
+        pending.add(String(request.id))
+      }
     }
     const onResponse = (response: FromServerEncoded) => {
       if (response._tag === "Exit") {
@@ -1219,7 +1206,7 @@ const makeHttpExchange = (
     request: RequestEncoded,
     pending: ReadonlySet<string> | undefined
   ): Exit.Exit<void, RpcClientError> => {
-    if (request.isNotification === true) {
+    if (isNotification(request)) {
       return Exit.void
     } else if (pending === undefined) {
       return Exit.fail(protocolDefect("Received empty HTTP response from RPC server", request))
@@ -1321,8 +1308,8 @@ export const makeProtocolSocket = (options?: {
     let parser = serialization.makeUnsafe()
 
     // Encode each ping with the current connection's parser.
+    // a peer without control messages never answers pings or acknowledgements
     const supportsControlMessages = serialization.supportsControlMessages !== false
-    // a peer without control messages never answers pings
     const pinger = supportsControlMessages
       ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
       : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
@@ -1467,16 +1454,25 @@ export const makeProtocolSocket = (options?: {
           return Effect.fail(currentError)
         }
         if (request._tag === "Interrupt") requestClientMap.delete(request.requestId)
-        if (request._tag !== "Request" || request.isNotification === true) return write(request)
+        if (request._tag !== "Request") return write(request)
+        if (request.discard === true && !supportsControlMessages) {
+          return Effect.andThen(write(request), () => writeResponse(clientId, discardAck(request.id)))
+        }
         requestClientMap.set(request.id, clientId)
         return Effect.onError(write(request), () => Effect.sync(() => requestClientMap.delete(request.id)))
       },
-      supportsAck: supportsControlMessages,
+      supportsAck: true,
       supportsTransferables: false,
-      codecFor: serialization.codecFor,
-      supportsControlMessages
+      codecFor: serialization.codecFor
     }
   }))
+
+// acknowledges a discarded call that was sent as a notification
+const discardAck = (requestId: string | number): FromServerEncoded => ({
+  _tag: "Exit",
+  requestId,
+  exit: { _tag: "Success", value: undefined }
+})
 
 const defaultRetryPolicy = Schedule.min([
   Schedule.exponential(500, 1.5),
