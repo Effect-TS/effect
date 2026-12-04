@@ -257,6 +257,17 @@ export default Test.root("TestExecutor")(function*() {
       assert.deepStrictEqual(seen, [true, false])
     })
 
+    yield* Test.test("a shared layer that provides a clock replaces that of every test beneath")(function*() {
+      const live = Effect.map(Clock.currentTimeMillis, (millis) => millis > 0)
+      const seen: Array<boolean> = []
+      const spec = Test.suite({ label: "s", shared: TestServices.live })([
+        Test.test("shares it")(Effect.map(live, (is) => seen.push(is))),
+        Test.test({ label: "has its own", layer: TestServices.layer })(Effect.map(live, (is) => seen.push(is)))
+      ])
+      assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+      assert.deepStrictEqual(seen, [true, false])
+    })
+
     yield* Test.test("a failing before-hook fails every test it is on, running none of them")(function*() {
       let ran = false
       const spec = Test.suite("s")([

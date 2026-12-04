@@ -259,8 +259,9 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
  * A service of a `shared` layer that reads the clock when it is called uses
  * the clock of the test calling it; what it does while it is built, such as
  * a fiber it forks, uses the live one. A `shared` layer that provides a
- * clock, a console or a random generator replaces those of every test
- * beneath, which then share it.
+ * clock, a console or a random generator replaces those of every test and
+ * hook beneath, which then share it; a `layer` of `TestServices.layer`
+ * gives the tests that see it their own again.
  *
  * **Example** (One database for a file, and a fresh app for every test)
  *
