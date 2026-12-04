@@ -19,8 +19,12 @@ import * as Template from "./Template.ts"
 
 const defaultExample = "counter"
 
-// The command, offering `templates`.
-const command = (templates: ReadonlyArray<Template.Template>) => {
+/**
+ * The command, offering `templates`.
+ *
+ * @stability unstable
+ */
+export const command = (templates: ReadonlyArray<Template.Template>) => {
   const names = templates.map((template) => template.name)
   return Command.make("create-effect-ui", {
     directory: Argument.String("directory").pipe(
@@ -120,13 +124,14 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
       const install = `${packageManager} install`
       if (input.install) {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        // In CI, Yarn refuses to create the lockfile that the first install has
+        // to write. An existing lockfile keeps the check.
+        const createLockfile = packageManager === "yarn" && !(yield* fs.exists(path.join(root, "yarn.lock")))
         // A shell finds `pnpm.cmd` and the like on Windows.
         const exitCode = yield* spawner.exitCode(ChildProcess.make(install, {
           cwd: root,
           shell: true,
-          // In CI, Yarn refuses to write the lockfile this first install creates
-          // or, with --force, updates. Later installs keep the check.
-          ...(packageManager === "yarn" ? { env: { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }, extendEnv: true } : {}),
+          ...(createLockfile ? { env: { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }, extendEnv: true } : {}),
           stdin: "inherit",
           stdout: "inherit",
           stderr: "inherit"
