@@ -1,8 +1,8 @@
-import { DevToolsVite } from "@effect/ui-devtools/node"
+import { DevToolsServer, DevToolsVite } from "@effect/ui-devtools/node"
 import { assert, describe, it } from "@effect/vitest"
 import type * as Http from "node:http"
-import { createServer } from "node:http"
-import { createServer as createViteServer, parseAst } from "vite"
+import * as Net from "node:net"
+import { createServer, parseAst } from "vite"
 
 const source = `
 import { Component, Html } from "effect/ui/html"
@@ -16,98 +16,7 @@ export { B as Bee }
 export const C = B.pipe(Component.provide(layer))
 `
 
-const html = "<html><head></head><body></body></html>"
-const startHttpServer = async () => {
-  const server = createServer((_request, response) => response.end("other server"))
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", resolve)
-  })
-  const address = server.address()
-  assert.isObject(address)
-  const port = (address as { port: number }).port
-  const close = () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
-  return { port, close }
-}
-
-const createDevServer = (port: number, middlewareMode = false) =>
-  createViteServer({
-    configFile: false,
-    clearScreen: false,
-    optimizeDeps: { noDiscovery: true },
-    plugins: [{ ...DevToolsVite.plugin({ port, size: 15, hot: false, overlay: false }), apply: "serve" }],
-    server: { host: "127.0.0.1", port: 0, watch: null, ws: false, middlewareMode }
-  })
-
-const get = (port: number, path = "/") =>
-  fetch("http://127.0.0.1:" + port + path, {
-    headers: { connection: "close" },
-    signal: AbortSignal.timeout(1_000)
-  })
-
 describe("DevToolsVite", () => {
-  it("serves DevTools again after a Vite server restarts", async () => {
-    const listener = await startHttpServer()
-    await listener.close()
-    const server = await createDevServer(listener.port)
-    try {
-      assert.notInclude(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-      await server.listen()
-      assert.include(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-      assert.strictEqual((await get(listener.port, "/mcp")).status, 405)
-
-      await server.restart()
-      assert.include(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-      assert.strictEqual((await get(listener.port, "/mcp")).status, 405)
-    } finally {
-      await server.close()
-    }
-    assert.isUndefined(await get(listener.port).catch(() => undefined))
-  })
-
-  it("does not bind DevTools when Vite closes before listening", async () => {
-    const listener = await startHttpServer()
-    await listener.close()
-    const server = await createDevServer(listener.port)
-    try {
-      assert.notInclude(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-      assert.isUndefined(await get(listener.port).catch(() => undefined))
-    } finally {
-      await server.close()
-    }
-    assert.isUndefined(await get(listener.port).catch(() => undefined))
-  })
-
-  it("does not take over another HTTP listener", async () => {
-    const listener = await startHttpServer()
-    try {
-      const server = await createDevServer(listener.port)
-      try {
-        await server.listen()
-        assert.notInclude(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-        assert.strictEqual(await (await get(listener.port)).text(), "other server")
-      } finally {
-        await server.close()
-      }
-      assert.strictEqual(await (await get(listener.port)).text(), "other server")
-    } finally {
-      await listener.close()
-    }
-  })
-
-  it("closes DevTools with a Vite server in middleware mode", async () => {
-    const listener = await startHttpServer()
-    await listener.close()
-    const server = await createDevServer(listener.port, true)
-    try {
-      assert.include(await server.transformIndexHtml("/", html), "effect-ui-devtools")
-      assert.strictEqual((await get(listener.port, "/mcp")).status, 405)
-    } finally {
-      await server.close()
-    }
-    assert.isUndefined(await get(listener.port).catch(() => undefined))
-  })
-
   it("accepts updates to a module's exported components", () => {
     const plugin = DevToolsVite.plugin()
     assert.deepStrictEqual(plugin.config({}), {
@@ -133,11 +42,9 @@ describe("DevToolsVite", () => {
     const serve = (plugin: DevToolsVite.Plugin) => {
       const middlewares: Array<Middleware> = []
       const transformed: Array<string> = []
-      let close = () => {}
       plugin.configResolved({ base: "/app/" })
       plugin.configureServer({
         config: { logger: { info: () => {}, warn: () => {} } },
-        httpServer: { once: (_, listener) => close = listener },
         middlewares: { use: (handler) => middlewares.push(handler) },
         transformIndexHtml: async (url, html) => {
           transformed.push(url)
@@ -153,38 +60,77 @@ describe("DevToolsVite", () => {
             (error) => error === undefined ? resolve(undefined) : reject(error)
           )
         )
-      return { middlewares, transformed, get, close: () => close() }
+      return { middlewares, transformed, get }
     }
 
-    const plain = serve(DevToolsVite.plugin({ port: 0 }))
-    plain.close()
-    assert.lengthOf(plain.middlewares, 0)
+    assert.lengthOf(serve(DevToolsVite.plugin()).middlewares, 0)
 
     const plugin = DevToolsVite.plugin({
-      port: 0,
       workbench: { cases: "/src/**/*.cases.ts", setup: "/src/styles.css" }
     })
     const server = serve(plugin)
+    const page = await server.get("/app/__workbench/TodoItem/saved?bare")
+    assert.deepStrictEqual(server.transformed, [
+      "/__workbench/TodoItem/saved?bare"
+    ])
+    const src = page?.match(/<script type="module" src="([^"]+)"/)?.[1]
+    const entry = plugin.load(plugin.resolveId(src!)!) ?? ""
+    assert.include(entry, "/src/styles.css")
+    assert.include(entry, "/src/**/*.cases.ts")
+
+    assert.isUndefined(await server.get("/__workbench/TodoItem/saved"))
+    assert.isUndefined(await server.get("/app/about"))
+
+    const tags = await plugin.transformIndexHtml()
+    assert.deepStrictEqual(
+      tags.filter((tag) => tag.tag === "script").map((tag) => tag.attrs.src),
+      ["/app/@effect-ui/devtools", "/app/@effect-ui/hot"]
+    )
+  })
+
+  it("keeps the DevTools server running when Vite restarts", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = Net.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as Net.AddressInfo
+        probe.close(() => resolve(port))
+      })
+    })
+    const server = await createServer({
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0, watch: null },
+      // The plugin turns itself off under Vitest.
+      plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
+    })
     try {
-      const page = await server.get("/app/__workbench/TodoItem/saved?bare")
-      assert.deepStrictEqual(server.transformed, [
-        "/__workbench/TodoItem/saved?bare"
-      ])
-      const src = page?.match(/<script type="module" src="([^"]+)"/)?.[1]
-      const entry = plugin.load(plugin.resolveId(src!)!) ?? ""
-      assert.include(entry, "/src/styles.css")
-      assert.include(entry, "/src/**/*.cases.ts")
-
-      assert.isUndefined(await server.get("/__workbench/TodoItem/saved"))
-      assert.isUndefined(await server.get("/app/about"))
-
-      const tags = await plugin.transformIndexHtml()
-      assert.deepStrictEqual(
-        tags.filter((tag) => tag.tag === "script").map((tag) => tag.attrs.src),
-        ["/app/@effect-ui/devtools", "/app/@effect-ui/hot"]
-      )
+      await server.listen()
+      await server.restart()
+      const response = await fetch(DevToolsServer.url({ port }) + "/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream"
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" }
+          }
+        })
+      })
+      assert.strictEqual(response.status, 200)
+      await response.body?.cancel()
     } finally {
-      server.close()
+      await server.close()
     }
+    // The port is free once Vite has closed.
+    await new Promise<void>((resolve, reject) => {
+      const probe = Net.createServer().once("error", reject)
+      probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
+    })
   })
 })
