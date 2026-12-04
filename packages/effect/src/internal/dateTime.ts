@@ -1289,14 +1289,6 @@ const intlTimeZone = (self: DateTime.TimeZone): string => {
   return offsetToString(self.offset)
 }
 
-const formatOptionsWithTimeZone = (timeZone: string, options: Intl.DateTimeFormatOptions | undefined) => {
-  const formatterOptions = { timeZone, ...options }
-  if (formatterOptions.timeZone === undefined) {
-    formatterOptions.timeZone = timeZone
-  }
-  return formatterOptions
-}
-
 /** @internal */
 export const format: {
   (
@@ -1322,13 +1314,18 @@ export const format: {
     }
     | undefined
 ): string => {
+  const timeZone = options?.timeZone
   try {
-    return new Intl.DateTimeFormat(
-      options?.locale,
-      formatOptionsWithTimeZone(self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone), options)
-    ).format(self.epochMilliseconds)
+    return new Intl.DateTimeFormat(options?.locale, {
+      ...options,
+      timeZone: timeZone ?? (self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone))
+    }).format(self.epochMilliseconds)
   } catch {
-    return new Intl.DateTimeFormat(options?.locale, formatOptionsWithTimeZone("UTC", options)).format(toDate(self))
+    // runtimes without fixed-offset support format the adjusted date in UTC
+    return new Intl.DateTimeFormat(options?.locale, {
+      ...options,
+      timeZone: timeZone ?? "UTC"
+    }).format(toDate(self))
   }
 })
 
