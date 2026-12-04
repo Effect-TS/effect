@@ -372,25 +372,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - package-manager: pnpm
-            examples: ""
-            bun: ""
-          - package-manager: npm
-            examples: counter snake-tui native-macos
-            bun: ""
-          - package-manager: yarn
-            examples: counter snake-tui native-macos
-            bun: ""
-          - package-manager: bun
-            examples: counter snake-tui native-macos
-            bun: 1.4.5
+        package-manager: [pnpm, npm, yarn, bun]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
         uses: ./.github/actions/setup
         with:
-          bun-version: ${{ matrix.bun }}
+          bun-version: ${{ matrix.package-manager == 'bun' && '1.4.5' || '' }}
       # Node 25 and later no longer ship Corepack.
       - name: Install Yarn
         if: ${{ matrix.package-manager == 'yarn' }}
@@ -400,4 +388,4 @@ jobs:
           corepack install --global yarn@stable
       - run: pnpm build
       - name: Verify with ${{ matrix.package-manager }}
-        run: node packages/ui/create/scripts/verify.ts --package-manager ${{ matrix.package-manager }} ${{ matrix.examples }}
+        run: node packages/ui/create/scripts/verify.ts --package-manager ${{ matrix.package-manager }} ${{ matrix.package-manager != 'pnpm' && 'counter snake-tui native-macos' || '' }}

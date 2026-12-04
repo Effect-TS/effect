@@ -1,5 +1,7 @@
 // Turns the examples in examples/ui into templates: standalone projects that
 // install from npm instead of linking workspace packages.
+import * as Jsonc from "effect/encoding/Jsonc"
+import * as Result from "effect/Result"
 import { execFileSync } from "node:child_process"
 import * as Fs from "node:fs"
 import * as Path from "node:path"
@@ -14,21 +16,11 @@ export interface Options {
   readonly tools: Readonly<Record<string, string>>
 }
 
-// The launch site reads files from other examples and is deployed from here.
-const excluded = new Set(["launch"])
-
-// native-macos runs the screens in ../native/src. Its project gets a copy in
-// src/, and its references to them point there.
-const borrowed: Record<string, { readonly example: string; readonly directory: string }> = {
-  "native-macos": { example: "native", directory: "src" }
-}
-
 // Lines only the repository needs, removed from the project. The build fails
 // when one no longer matches.
 const repositoryOnly: Record<string, Record<string, string>> = {
   "native-macos": {
-    "metro.config.mjs": `    // The screens are in ../native, and pnpm links the workspace packages from
-    // the repository.
+    "metro.config.mjs": `    // pnpm links the workspace packages from the repository.
     watchFolders: [Path.resolve(import.meta.dirname, "../../..")],
 `
   }
@@ -36,28 +28,37 @@ const repositoryOnly: Record<string, Record<string, string>> = {
 
 const read = (file: string) => Fs.readFileSync(file, "utf8")
 
-// tsconfig.json and oxlintrc.json allow comments and trailing commas.
-export const parseJsonc = (text: string) =>
-  JSON.parse(
-    text
-      .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match) => match.startsWith("\"") ? match : "")
-      .replace(/,(\s*[}\]])/g, "$1")
-  )
+/** The examples in examples/ui that become templates. */
+export const exampleNames = (root: string): Array<string> =>
+  Fs.readdirSync(Path.join(root, "examples/ui"), { withFileTypes: true })
+    // The launch site reads files from other examples and is deployed from here.
+    .filter((entry) => entry.isDirectory() && entry.name !== "launch")
+    .map((entry) => entry.name)
+
+// tsconfig.json and oxlintrc.json allow comments.
+const parseJsonc = (text: string): any => Result.getOrThrow(Jsonc.parse(text))
 
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n"
 
-const sortKeys = (record: Record<string, string>) =>
+const sortKeys = <A>(record: Record<string, A>) =>
   Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)))
 
 /** Every example in examples/ui as a template. */
 export const readTemplates = (options: Options): Array<Template> => {
-  const directory = Path.join(options.root, "examples/ui")
+  const context: Context = {
+    ...options,
+    workspace: workspacePackages(options.root),
+    shared: {
+      web: sharedFiles(options.root, "web"),
+      terminal: sharedFiles(options.root, "terminal"),
+      native: sharedFiles(options.root, "native")
+    }
+  }
   const templates: Array<Template> = []
   const errors: Array<string> = []
-  for (const entry of Fs.readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || excluded.has(entry.name)) continue
+  for (const name of exampleNames(options.root)) {
     try {
-      templates.push(readTemplate(options, entry.name))
+      templates.push(readTemplate(context, name))
     } catch (error) {
       errors.push(String((error as Error).message))
     }
@@ -80,33 +81,21 @@ const readFiles = (directory: string) => {
   return files
 }
 
-/** One example in examples/ui as a template. */
-export const readTemplate = (options: Options, name: string): Template => {
+interface Context extends Options {
+  readonly workspace: ReadonlyMap<string, WorkspacePackage>
+  readonly shared: Record<Target, Record<string, string>>
+}
+
+// One example in examples/ui as a template.
+const readTemplate = (options: Context, name: string): Template => {
   const directory = Path.join(options.root, "examples/ui", name)
   const files = readFiles(directory)
-
-  const borrow = borrowed[name]
-  const relocate = (text: string) =>
-    borrow === undefined
-      ? text
-      : text.replaceAll(`../${borrow.example}/${borrow.directory}/`, `./${borrow.directory}/`)
-  for (const [file, content] of Object.entries(files)) {
-    if (typeof content === "string") files[file] = relocate(content)
-  }
   for (const [file, lines] of Object.entries(repositoryOnly[name] ?? {})) {
     const content = files[file]
     if (typeof content !== "string" || !content.includes(lines)) {
       throw new Error(`examples/ui/${name}/${file} no longer has the lines create-effect-ui removes:\n${lines}`)
     }
     files[file] = content.replace(lines, "")
-  }
-  if (borrow !== undefined) {
-    const from = Path.join(options.root, "examples/ui", borrow.example, borrow.directory)
-    for (const [file, content] of Object.entries(readFiles(from))) {
-      const target = `${borrow.directory}/${file}`
-      if (target in files) throw new Error(`examples/ui/${name}/${target} would be replaced by its copy from ${from}`)
-      files[target] = content
-    }
   }
 
   const manifest = JSON.parse(files["package.json"] as string)
@@ -157,9 +146,9 @@ export const readTemplate = (options: Options, name: string): Template => {
     dependencies: fromWorkspace(manifest.dependencies),
     devDependencies: sortKeys({ ...fromWorkspace(manifest.devDependencies), ...options.tools })
   })
-  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json"), relocate))
+  files["tsconfig.json"] = json(flattenTsconfig(options.root, Path.join(directory, "tsconfig.json")))
 
-  for (const [file, content] of Object.entries(sharedFiles(options.root, target))) {
+  for (const [file, content] of Object.entries(options.shared[target])) {
     if (file in files) throw new Error(`examples/ui/${name}/${file} would be replaced by the shared ${file}`)
     files[file] = content
   }
@@ -170,7 +159,7 @@ export const readTemplate = (options: Options, name: string): Template => {
     description: manifest.description,
     target,
     start: "dev" in scripts ? "dev" : "start",
-    files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))
+    files: sortKeys(files)
   }
 }
 
@@ -183,7 +172,7 @@ const optionalPeers: Record<string, ReadonlyArray<string>> = {
 }
 
 const checkDependencies = (
-  options: Options,
+  options: Context,
   name: string,
   files: Record<string, File>,
   manifest: Record<string, Record<string, string>>
@@ -221,13 +210,12 @@ const checkDependencies = (
     need(types === "node" ? "@types/node" : packageOf(types), "tsconfig.json loads its types")
   }
 
-  const workspace = workspacePackages(options.root)
   for (const [dependency, range] of Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })) {
     if (!range.startsWith("workspace:")) continue
-    const peer = workspace.get(dependency)
+    const peer = options.workspace.get(dependency)
     if (peer === undefined) throw new Error(`examples/ui/${name} depends on ${dependency}, which is not published`)
     // Others are optional, or imported where the example needs them.
-    for (const [peerDependency, peerRange] of Object.entries(peer.peerDependencies ?? {})) {
+    for (const [peerDependency, peerRange] of Object.entries(peer.manifest.peerDependencies ?? {})) {
       if (peerRange.startsWith("workspace:")) need(peerDependency, dependency + " needs it as a peer")
     }
   }
@@ -240,16 +228,23 @@ const checkDependencies = (
   }
 }
 
-interface Manifest {
-  readonly private?: boolean
-  readonly peerDependencies?: Record<string, string>
+/** A published package in the repository. */
+export interface WorkspacePackage {
+  readonly directory: string
+  readonly manifest: {
+    readonly name: string
+    readonly private?: boolean
+    readonly dependencies?: Record<string, string>
+    readonly peerDependencies?: Record<string, string>
+  }
 }
 
-const workspacePackages = (root: string) => {
-  const packages = new Map<string, Manifest>()
+/** The published packages in the repository, by name. */
+export const workspacePackages = (root: string): Map<string, WorkspacePackage> => {
+  const packages = new Map<string, WorkspacePackage>()
   for (const file of Fs.globSync("packages/{*,*/*}/package.json", { cwd: root })) {
-    const manifest: Manifest & { readonly name: string } = JSON.parse(read(Path.join(root, file)))
-    if (!manifest.private) packages.set(manifest.name, manifest)
+    const manifest: WorkspacePackage["manifest"] = JSON.parse(read(Path.join(root, file)))
+    if (!manifest.private) packages.set(manifest.name, { directory: Path.join(root, Path.dirname(file)), manifest })
   }
   return packages
 }
@@ -267,7 +262,7 @@ const buildOptions = [
 ]
 
 // Merges an example's tsconfig.json with the configs it extends.
-const flattenTsconfig = (root: string, file: string, relocate: (pattern: string) => string) => {
+const flattenTsconfig = (root: string, file: string) => {
   const chain: Array<{ readonly directory: string; readonly config: Record<string, any> }> = []
   for (let current: string | undefined = file; current !== undefined;) {
     const config = parseJsonc(read(current))
@@ -282,8 +277,7 @@ const flattenTsconfig = (root: string, file: string, relocate: (pattern: string)
     if (config.include?.length) {
       include = config.include
         .map((pattern: string) =>
-          relocate(Path.relative(example, Path.resolve(directory, pattern.replace("${configDir}", example))))
-            .replace(/^\.\//, "")
+          Path.relative(example, Path.resolve(directory, pattern.replace("${configDir}", example)))
         )
         .filter((pattern: string) => !pattern.startsWith(".."))
     }
@@ -298,6 +292,8 @@ const flattenTsconfig = (root: string, file: string, relocate: (pattern: string)
 }
 
 const sharedFiles = (root: string, target: Target): Record<string, string> => {
+  // What builds, tests and installs write, and no tool reads.
+  const outputs = ["node_modules", "dist", "build", "coverage", ...nativeOutputs[target]]
   const base = parseJsonc(read(Path.join(root, "dprint.json")))
   const examples = parseJsonc(read(Path.join(root, "examples/dprint.json")))
   const dprint = {
@@ -314,7 +310,7 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
       associations: ["**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"]
     },
     typescript: base.typescript,
-    excludes: ["**/node_modules", "**/dist", "**/build", "**/coverage", "**/*.tsbuildinfo", ...nativeOutputs[target]],
+    excludes: [...outputs.map((output) => `**/${output}`), "**/*.tsbuildinfo"],
     plugins: [...examples.plugins, ...base.plugins]
   }
 
@@ -327,7 +323,7 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
     plugins: shared.plugins,
     categories: shared.categories,
     // Listed so that linting never walks node_modules, with or without a .gitignore.
-    ignorePatterns: ["**/node_modules", "**/dist", "**/build", "**/coverage", ...nativeOutputs[target]],
+    ignorePatterns: outputs.map((output) => `**/${output}`),
     rules: {
       ...Object.fromEntries(Object.entries(shared.rules).filter(([rule]) => !rule.startsWith("effect/"))),
       // An app logs, as the examples do.
@@ -348,9 +344,7 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
   }
 
   return {
-    ".gitignore":
-      ["node_modules/", "dist/", "build/", "coverage/", "*.tsbuildinfo", ".DS_Store", ...nativeOutputs[target]]
-        .join("\n") + "\n",
+    ".gitignore": [...outputs, "*.tsbuildinfo", ".DS_Store"].join("\n") + "\n",
     ".oxlintrc.json": json(oxlint),
     "AGENTS.md": agents,
     "dprint.json": json(dprint),
@@ -362,7 +356,7 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
 const nativeOutputs: Record<Target, ReadonlyArray<string>> = {
   web: [],
   terminal: [],
-  native: [".expo/", "android/", "ios/", "macos/Pods/", "macos/Podfile.lock"]
+  native: [".expo", "android", "ios", "macos/Pods", "macos/Podfile.lock"]
 }
 
 const agents = `# AGENTS.md
