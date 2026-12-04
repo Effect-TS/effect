@@ -38,14 +38,9 @@ export interface MessageContext {
 /** The metadata `event_type` that carries a post's key. */
 const keyEventType = "effect_chat_post"
 
-/** @internal */
-export interface KeyMetadata {
-  readonly event_type: string
-  readonly event_payload: { readonly key: string }
-}
-
-/** The metadata a keyed post is stamped with. @internal */
-export const keyMetadata = (key: string): KeyMetadata => ({ event_type: keyEventType, event_payload: { key } })
+/** The `chat.postMessage` fields that stamp a post's key, none without one. @internal */
+export const keyMetadata = (key: string | undefined) =>
+  key === undefined ? {} : { metadata: { event_type: keyEventType, event_payload: { key } } }
 
 /** The key the adapter stamped on a message, read when the read asked for `include_all_metadata`. */
 const keyOf = (message: JsonObject): string | undefined => {

@@ -398,7 +398,7 @@ export const make = (options: {
     actions: ReadonlyArray<Action>,
     notify: Escape.Notify,
     unfurl: boolean,
-    metadata: { readonly metadata?: Normalize.KeyMetadata }
+    key: string | undefined
   ) {
     if (
       files.length > descriptor.limits.filesPerMessage ||
@@ -432,7 +432,7 @@ export const make = (options: {
           channel,
           thread_ts: parts.threadTs,
           ...body,
-          ...metadata,
+          ...Normalize.keyMetadata(key),
           unfurl_links: unfurl,
           unfurl_media: unfurl
         }, { write: true }).pipe(Effect.flatMap(tsOf("post", true))),
@@ -478,8 +478,9 @@ export const make = (options: {
 
   // History
 
+  /** A page of a history read, with metadata so a post's key comes back. */
   const page = (op: string, method: string, body: Record<string, unknown>) => (cursor: string | undefined) =>
-    call(op, method, { ...body, cursor }).pipe(
+    call(op, method, { ...body, include_all_metadata: true, cursor }).pipe(
       Effect.map((answer) => [messages(answer), nextCursor(answer)] as const)
     )
 
@@ -508,7 +509,6 @@ export const make = (options: {
           channel: parts.channel,
           ts: threadTs,
           limit: pageSize,
-          include_all_metadata: true,
           ...bound
         })
         const stream = normalized(
@@ -527,12 +527,7 @@ export const make = (options: {
       const stream = normalized(
         Stream.paginate(
           undefined as string | undefined,
-          page("history", "conversations.history", {
-            channel: parts.channel,
-            limit: pageSize,
-            include_all_metadata: true,
-            ...bound
-          })
+          page("history", "conversations.history", { channel: parts.channel, limit: pageSize, ...bound })
         )
       ).pipe(Stream.filter((message) => message.thread.id === thread.id))
       return direction === "backward" ? stream : reversed(stream)
@@ -852,21 +847,20 @@ export const make = (options: {
       const parts = yield* resolve("post", thread)
       if (content.replyTo !== undefined) return yield* fail("post", new Unsupported({ capability: "replyTo" }))
       yield* checkKey(descriptor, "post", content.key)
-      const metadata = content.key === undefined ? {} : { metadata: Normalize.keyMetadata(content.key) }
       const actions = content.actions ?? []
       yield* checkActions("post", actions)
       const postOptions = yield* CurrentPostOptions
       const notify = postOptions.notify ?? {}
       const unfurl = postOptions.unfurl === true
       if (content.files !== undefined && content.files.length > 0) {
-        return yield* postFiles(thread, parts, content.markdown, content.files, actions, notify, unfurl, metadata)
+        return yield* postFiles(thread, parts, content.markdown, content.files, actions, notify, unfurl, content.key)
       }
       const body = yield* messageContent("post", Text.body(content.markdown, notify, Text.postBudget, actions))
       const ts = yield* call("post", "chat.postMessage", {
         channel: parts.channel,
         thread_ts: parts.threadTs,
         ...body,
-        ...metadata,
+        ...Normalize.keyMetadata(content.key),
         unfurl_links: unfurl,
         unfurl_media: unfurl
       }, { write: true }).pipe(Effect.flatMap(tsOf("post", true)))

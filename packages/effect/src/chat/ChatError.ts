@@ -31,8 +31,6 @@ import * as Schema from "../Schema.ts"
  *
  * - `retry`: nothing happened, safe to send again.
  * - `uncertain`: the write may or may not have landed. Adapters never retry it.
- *   A post sent with a `key` can be looked for in `history` by
- *   `ChatMessage.key`. Only a hit says anything: a miss leaves it uncertain.
  * - `denied`: sending again gives the same answer.
  *
  * @stability unstable

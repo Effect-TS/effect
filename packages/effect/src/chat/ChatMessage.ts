@@ -149,8 +149,7 @@ export type ReplyTo = typeof ReplyTo.Type
  *
  * - `text` is a different format from outbound Markdown and cannot be posted
  *   back as is.
- * - `key` is not secret: on Slack every app and member of the workspace can
- *   read it.
+ * - `key` is not secret: other apps on the platform may read it.
  *
  * @stability unstable
  * @category schemas
