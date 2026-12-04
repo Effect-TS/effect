@@ -57,7 +57,7 @@ const step = (project: string, command: string, args: ReadonlyArray<string>) => 
 }
 
 for (const example of examples) {
-  // Alone in its directory, so that nothing it reaches outside itself exists.
+  // Alone in its directory, so imports from outside it fail.
   const project = Path.join(Fs.mkdtempSync(Path.join(temporary, "project-")), example)
   execFileSync(process.execPath, [
     Path.join(directory, "dist/bin.js"),

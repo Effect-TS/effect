@@ -8,7 +8,6 @@ import * as Path from "node:path"
 import type { File, Target, Template } from "../src/Template.ts"
 
 export interface Options {
-  /** The repository root. */
   readonly root: string
   /** The version workspace dependencies are replaced with. */
   readonly version: string
@@ -43,7 +42,6 @@ const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n"
 const sortKeys = <A>(record: Record<string, A>) =>
   Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)))
 
-/** Every example in examples/ui as a template. */
 export const readTemplates = (options: Options): Array<Template> => {
   const context: Context = {
     ...options,
@@ -86,7 +84,6 @@ interface Context extends Options {
   readonly shared: Record<Target, Record<string, string>>
 }
 
-// One example in examples/ui as a template.
 const readTemplate = (options: Context, name: string): Template => {
   const directory = Path.join(options.root, "examples/ui", name)
   const files = readFiles(directory)
@@ -163,14 +160,14 @@ const readTemplate = (options: Context, name: string): Template => {
   }
 }
 
-// Inside the repository an example can use packages it does not declare,
-// because pnpm hoists them to the root. A standalone project cannot.
 // Optional peers that an entry point loads.
 const optionalPeers: Record<string, ReadonlyArray<string>> = {
   // A release build pre-bundles with Vite.
   "@effect/ui-native/node": ["vite"]
 }
 
+// pnpm hoists packages an example does not declare, which a standalone project
+// cannot import.
 const checkDependencies = (
   options: Context,
   name: string,
@@ -228,7 +225,6 @@ const checkDependencies = (
   }
 }
 
-/** A published package in the repository. */
 export interface WorkspacePackage {
   readonly directory: string
   readonly manifest: {
@@ -261,7 +257,6 @@ const buildOptions = [
   "stripInternal"
 ]
 
-// Merges an example's tsconfig.json with the configs it extends.
 const flattenTsconfig = (root: string, file: string) => {
   const chain: Array<{ readonly directory: string; readonly config: Record<string, any> }> = []
   for (let current: string | undefined = file; current !== undefined;) {
@@ -314,22 +309,20 @@ const sharedFiles = (root: string, target: Target): Record<string, string> => {
     plugins: [...examples.plugins, ...base.plugins]
   }
 
-  // The repository's rules, without its private `effect/` plugin, and the
-  // Effect rules of @effect/tsgo.
+  // The repository's rules, minus its private `effect/` plugin, plus @effect/tsgo's.
   const shared = parseJsonc(read(Path.join(root, "packages/tools/oxc/oxlintrc.json")))
   const oxlint = {
     $schema: "./node_modules/oxlint/configuration_schema.json",
     extends: ["./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
     plugins: shared.plugins,
     categories: shared.categories,
-    // Listed so that linting never walks node_modules, with or without a .gitignore.
+    // Skips node_modules even without a .gitignore.
     ignorePatterns: outputs.map((output) => `**/${output}`),
     rules: {
       ...Object.fromEntries(Object.entries(shared.rules).filter(([rule]) => !rule.startsWith("effect/"))),
       // An app logs, as the examples do.
       "eslint/no-console": "off",
-      // TypeScript already checks that a switch over a union returns in every
-      // case, which this rule reports as a missing return.
+      // Reports exhaustive switches as missing a return.
       "typescript/consistent-return": "off",
       // Effect UI's modules are unstable, so every import would be reported.
       "effecttsgo/experimental-api-usage": "off",

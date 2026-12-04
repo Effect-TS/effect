@@ -359,10 +359,9 @@ jobs:
       - name: Run browser checks
         run: pnpm check-browser
 
-  # Every example scaffolded by create-effect-ui must install, type check, test,
-  # lint and build as a standalone project, against this checkout's packages.
-  # One example per target (web, terminal, native) runs under the other
-  # package managers.
+  # Each example scaffolded by create-effect-ui must install, type check, test,
+  # lint and build on its own against this checkout's packages. The other
+  # package managers run one example per target.
   scaffold:
     name: Scaffold (${{ matrix.package-manager }})
     runs-on: ubuntu-latest

@@ -47,8 +47,8 @@ export const runScript = (packageManager: PackageManager, script: string): strin
     ? `${packageManager} ${script}`
     : `${packageManager} run ${script}`
 
-// pnpm fails an install that has unapproved build scripts. dprint's only copies
-// its binary, which the `dprint` command finds without it.
+// pnpm fails installs with unapproved build scripts. dprint's only copies its
+// binary, which it does not need.
 const pnpmWorkspace = `allowBuilds:
   dprint: false
 `
