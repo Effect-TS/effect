@@ -145,8 +145,8 @@ export default Test.root("Test.dynamic")(function*() {
     assert.strictEqual(renderNode((events[0] as TestEvent.Discovered).root), "{ 0 {1}}")
   })
 
-  yield* Test.test("the layer of its options gives it the services it makes its spec with")(function*() {
-    const spec = Test.dynamic({ label: "fixtures", layer: Layer.succeed(Fixtures, { names: ["one", "two"] }) })(
+  yield* Test.test("the shared layer of its options gives it the services it makes its spec with")(function*() {
+    const spec = Test.dynamic({ label: "fixtures", shared: Layer.succeed(Fixtures, { names: ["one", "two"] }) })(
       function*() {
         const { names } = yield* Fixtures
         return Test.suite(names.map((name) => Test.test(name)(Effect.void)))
@@ -154,6 +154,20 @@ export default Test.root("Test.dynamic")(function*() {
     )
     const summary = yield* TestExecutor.run(spec)
     assert.strictEqual(summary.passed, 2)
+  })
+
+  yield* Test.test("the layer of its options is built for every run of the tests it makes, not for it")(function*() {
+    let built = 0
+    const seen: Array<string> = []
+    const layer = Layer.sync(Fixtures, () => ({ names: [`built ${++built}`] }))
+    const read = Effect.map(Effect.service(Fixtures), ({ names }) => seen.push(names.join()))
+    const spec = Test.dynamic({ label: "fixtures", layer })(function*() {
+      seen.push(`maker sees it: ${(yield* Effect.serviceOption(Fixtures))._tag === "Some"}`)
+      return [Test.test("a")(read), Test.test("b")(read)]
+    })
+    const summary = yield* TestExecutor.run(spec)
+    assert.strictEqual(summary.passed, 2)
+    assert.deepStrictEqual(seen, ["maker sees it: false", "built 1", "built 2"])
   })
 
   yield* Test.test("what it makes takes its place, under both labels")(function*() {

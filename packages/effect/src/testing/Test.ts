@@ -4,6 +4,9 @@
  * options (its settings, tags and layers) and as hooks, and `TestExecutor`
  * resolves what applies to each test, the nearest winning, and runs it.
  *
+ * A `layer` is built for every run of every test beneath it, and a suite's
+ * `shared` layer once, for everything beneath it ({@link Options}).
+ *
  * A test file's specs are its default export, its root suite ({@link root}),
  * which must provide every service they need.
  *
@@ -51,7 +54,7 @@ const RootTypeId = "~effect/testing/Test/Root"
 
 /**
  * What a suite or a test says about the tests it holds: its settings, tags
- * and layer, from its options, and, for a suite, its hooks.
+ * and layers, from its options, and, for a suite, its hooks.
  *
  * **Details**
  *
@@ -70,7 +73,8 @@ export interface Config {
   readonly concurrency: Types.Concurrency | undefined
   readonly tags: ReadonlyArray<string>
   readonly layer: Layer.Layer<any, any, any> | undefined
-  readonly hooks: ReadonlyArray<Hook<any>>
+  readonly shared: Layer.Layer<any, any, any> | undefined
+  readonly hooks: ReadonlyArray<Hook<any, any>>
 }
 
 /**
@@ -85,21 +89,23 @@ export interface Config {
  *   they have all run ({@link aroundAll}).
  *
  * A hook applies to every test of the suite whose list or block it is in,
- * wherever it is in it. It sees the layers of that suite and of those above
- * it, never the layer of a test, so only they provide what it needs. When
- * `before` fails, the tests it is before fail without running; when `after`
- * fails, the test fails, or for `All` the suite.
+ * wherever it is in it. An `Each` hook runs in every run of a test, so it sees
+ * the layers of its suite and of those above it, never the layer of a test.
+ * An `All` hook runs once, outside every run, so it sees their `shared`
+ * layers only. `R` is what an `Each` hook needs and `S` what an `All` hook
+ * needs. When `before` fails, the tests it is before fail without running;
+ * when `after` fails, the test fails, or for `All` the suite.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Hook<out R = never> {
-  readonly [HookTypeId]: { readonly _R: Types.Covariant<R> }
+export interface Hook<out R = never, out S = never> {
+  readonly [HookTypeId]: { readonly _R: Types.Covariant<R>; readonly _S: Types.Covariant<S> }
   readonly _tag: "Each" | "All"
   readonly before: Effect.Effect<unknown, unknown, any>
   readonly after: Effect.Effect<unknown, unknown, any>
-  [Symbol.iterator](): Iterator<Hook<R>, void>
+  [Symbol.iterator](): Iterator<Hook<R, S>, void>
 }
 
 /**
@@ -110,13 +116,22 @@ export interface Hook<out R = never> {
  */
 export declare namespace Hook {
   /**
-   * The services a hook needs.
+   * The services a hook needs in every run of a test.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<H> = H extends Hook<infer R> ? R : never
+  export type Services<H> = H extends Hook<infer R, infer _S> ? R : never
+
+  /**
+   * The services a hook needs once, outside every run.
+   *
+   * @stability unstable
+   * @category utility types
+   * @since 4.1.8
+   */
+  export type SharedServices<H> = H extends Hook<infer _R, infer S> ? S : never
 }
 
 /**
@@ -126,7 +141,7 @@ export declare namespace Hook {
  * @category guards
  * @since 4.1.8
  */
-export const isHook = (u: unknown): u is Hook<unknown> => Predicate.hasProperty(u, HookTypeId)
+export const isHook = (u: unknown): u is Hook<unknown, unknown> => Predicate.hasProperty(u, HookTypeId)
 
 const emptyConfig: Config = {
   settings: {},
@@ -135,6 +150,7 @@ const emptyConfig: Config = {
   concurrency: undefined,
   tags: [],
   layer: undefined,
+  shared: undefined,
   hooks: []
 }
 
@@ -152,42 +168,37 @@ const emptyConfig: Config = {
  *   when it fails, the test fails.
  * - `concurrency`: how many children of a suite run at once.
  * - `tags`: tags of each test.
- * - `layer`: a layer that provides services to what is beneath, and lives
- *   as long as the suite or test it is on:
- *   - on a suite or a dynamic suite, it is built once, when the run reaches
- *     it, with the live clock, console and random generator, and released
- *     once everything beneath has run: its tests, each of their runs, and its
- *     hooks and dynamic suites share it;
- *   - on a test, it is built for each run of the test, with the run's test
- *     services, and only the test sees it.
+ * - `layer`: a layer that provides services to every test beneath. It is
+ *   built for every run of every one of them, with the run's test services,
+ *   and released when the run ends, so no two tests, and no two runs of a
+ *   test, share what it builds.
  *
  * A layer removes what it provides from the services the spec needs, and it
  * is built with the layers above it, so it can need what they provide. A
  * test sees its test services, the layers of the suites above it over them,
  * from the outermost, and its own layer over all of them: the nearest layer
- * that provides a service wins. A test that needs an instance of its own of
- * a service gets it from its own layer: give the layer to each test that
- * needs it.
+ * that provides a service wins. Every build is on its own: a layer that
+ * holds another builds an instance of it, and one that needs a service uses
+ * the one above.
  *
- * Tests run with their test services, and a suite's layer is built with the
- * live clock, console and random generator, unless a layer provides others:
- * a layer of `TestServices.live` runs what sees it on the live ones.
+ * A suite's layer is built before the suite's `beforeEach` hooks run and
+ * released after its `afterEach` hooks, so they see what it built for that
+ * run. A test's own layer is built last, for the test alone: no hook sees it.
  *
- * - On a suite, `layer: TestServices.live`: the tests beneath and their hooks
- *   run live.
+ * Tests run with their test services unless a layer provides others: a layer
+ * of `TestServices.live` runs what sees it on the live clock, console and
+ * random generator.
+ *
+ * - On a suite, `layer: TestServices.live`: the tests beneath and their
+ *   `beforeEach` and `afterEach` hooks run live.
  * - On a test, `layer: TestServices.live`: the test runs live, its hooks not.
- * - On a test, `Layer.provideMerge(Db.layer, TestServices.live)`: `Db` is
- *   built on the live clock, and the test runs live too.
- * - On a test, `Layer.provide(Db.layer, TestServices.live)`: only `Db` is
- *   built on the live clock.
- *
- * A suite's layer that provides a clock, a console or a random generator
- * replaces those of every test beneath, which then share it: provide one
- * that a suite's layer is built with by `Layer.provide`, not
- * `Layer.provideMerge`, to keep it to that layer.
+ * - `Layer.provide(Db.layer, TestServices.live)`: only `Db` is built on the
+ *   live clock.
  *
  * The nearest suite or test that sets a setting, `failing`, `ignore` or
  * `concurrency` wins; tags and layers add up, from the outermost.
+ *
+ * @see {@link SuiteOptions} for the `shared` layer of a suite
  *
  * @stability unstable
  * @category models
@@ -221,8 +232,65 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
   readonly label: string
 }
 
+/**
+ * {@link Options} of a suite, a root or a dynamic suite, which can share a
+ * layer among everything beneath it.
+ *
+ * **Details**
+ *
+ * - `shared`: a layer built once, when the run reaches the suite and a test
+ *   beneath is selected, and released once everything beneath has run. Its
+ *   tests, each of their runs, its hooks, its dynamic suites and the layers
+ *   beneath all see the one instance.
+ *
+ * It is built outside every run of a test, so it is built with the live
+ * clock, console and random generator and the `shared` layers above it,
+ * never with a `layer`, which exists only in a run. On one suite, `layer` is
+ * built with what `shared` provides. `beforeAll` and `afterAll` hooks and
+ * dynamic suites run once too, and see `shared` layers only.
+ *
+ * A service of a `shared` layer that reads the clock when it is called uses
+ * the clock of the test calling it; what it does while it is built, such as
+ * a fiber it forks, uses the live one. A `shared` layer that provides a
+ * clock, a console or a random generator replaces those of every test
+ * beneath, which then share it.
+ *
+ * **Example** (One database for a file, and a fresh app for every test)
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * class Database extends Context.Service<Database, { readonly rows: Array<string> }>()("Database") {
+ *   static readonly layer = Layer.sync(Database, () => ({ rows: [] }))
+ * }
+ *
+ * class Orders extends Context.Service<Orders, { readonly place: (name: string) => Effect.Effect<void> }>()("Orders") {
+ *   static readonly layer = Layer.effect(
+ *     Orders,
+ *     Effect.map(Effect.service(Database), (db) => ({
+ *       place: (name: string) => Effect.sync(() => void db.rows.push(name))
+ *     }))
+ *   )
+ * }
+ *
+ * export default Test.root({ label: "shop", shared: Database.layer, layer: Orders.layer })(function*() {
+ *   yield* Test.beforeEach(Database.use((db) => Effect.sync(() => void (db.rows.length = 0))))
+ *
+ *   yield* Test.test("places an order")(Orders.use((orders) => orders.place("mug")))
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface SuiteOptions<S extends Layer.Any = never, L extends Layer.Any = never> extends Options<L> {
+  readonly shared?: S | undefined
+}
+
 // The settings that `options` overrides
-const overridesOf = (options: Options<any>): TestSettings.Overrides => {
+const overridesOf = (options: SuiteOptions<any, any>): TestSettings.Overrides => {
   const overrides: { -readonly [K in keyof TestSettings.Overrides]: TestSettings.Overrides[K] } = {}
   if (options.timeout !== undefined) overrides.timeout = Duration.fromInputUnsafe(options.timeout)
   if (options.retries !== undefined) overrides.retries = Math.max(0, Math.floor(options.retries))
@@ -236,17 +304,18 @@ const overridesOf = (options: Options<any>): TestSettings.Overrides => {
 }
 
 // `config` with what `options` says applied, after what it says already
-const configure = (config: Config, options: Options<any>): Config => ({
+const configure = (config: Config, options: SuiteOptions<any, any>): Config => ({
   settings: TestSettings.override(config.settings, overridesOf(options)),
   failing: options.failing ?? config.failing,
   ignore: options.ignore ?? config.ignore,
   concurrency: options.concurrency ?? config.concurrency,
   tags: options.tags === undefined ? config.tags : [...config.tags, ...options.tags],
   layer: options.layer ?? config.layer,
+  shared: options.shared ?? config.shared,
   hooks: config.hooks
 })
 
-const optionsOf = (labelOrOptions: string | Options<any> | undefined): Options<any> =>
+const optionsOf = (labelOrOptions: string | SuiteOptions<any, any> | undefined): SuiteOptions<any, any> =>
   labelOrOptions === undefined ? {} : typeof labelOrOptions === "string" ? { label: labelOrOptions } : labelOrOptions
 
 // -----------------------------------------------------------------------------
@@ -258,15 +327,18 @@ const optionsOf = (labelOrOptions: string | Options<any> | undefined): Options<a
  *
  * **Details**
  *
- * `R` is the services its tests, hooks, dynamic suites and layers need,
- * which a layer above provides. It has no `Scope`, which whoever runs a test
- * provides to it.
+ * `R` is the services needed in every run of its tests: by the tests, their
+ * `beforeEach` and `afterEach` hooks and its layers, which a `layer` or a
+ * `shared` layer above provides. `S` is the services needed once, outside
+ * every run: by its `beforeAll` and `afterAll` hooks, dynamic suites and
+ * `shared` layers, which only a `shared` layer above provides. Neither has a
+ * `Scope`, which whoever runs a test provides to it.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export type Spec<R = never> = Suite<R> | Case<R> | Dynamic<R>
+export type Spec<R = never, S = never> = Suite<R, S> | Case<R, S> | Dynamic<R, S>
 
 /**
  * A group of specs, under a label when it has one.
@@ -275,7 +347,7 @@ export type Spec<R = never> = Suite<R> | Case<R> | Dynamic<R>
  * @category models
  * @since 4.1.8
  */
-export interface Suite<out R = never> extends Spec.Proto<R> {
+export interface Suite<out R = never, out S = never> extends Spec.Proto<R, S> {
   readonly _tag: "Suite"
   readonly label: string | undefined
   readonly children: ReadonlyArray<Spec.Any>
@@ -288,7 +360,7 @@ export interface Suite<out R = never> extends Spec.Proto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Case<out R = never> extends Spec.Proto<R> {
+export interface Case<out R = never, out S = never> extends Spec.Proto<R, S> {
   readonly _tag: "Case"
   readonly label: string
   readonly body: Effect.Effect<void, unknown, any>
@@ -303,7 +375,7 @@ export interface Case<out R = never> extends Spec.Proto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Dynamic<out R = never> extends Spec.Proto<R> {
+export interface Dynamic<out R = never, out S = never> extends Spec.Proto<R, S> {
   readonly _tag: "Dynamic"
   readonly label: string | undefined
   readonly make: Effect.Effect<Spec.Any, unknown, any>
@@ -325,20 +397,29 @@ export declare namespace Spec {
    * @category models
    * @since 4.1.8
    */
-  export interface Proto<out R> extends Pipeable.Pipeable, Inspectable.Inspectable {
-    readonly [TypeId]: { readonly _R: Types.Covariant<R> }
+  export interface Proto<out R, out S = never> extends Pipeable.Pipeable, Inspectable.Inspectable {
+    readonly [TypeId]: { readonly _R: Types.Covariant<R>; readonly _S: Types.Covariant<S> }
     readonly config: Config
-    [Symbol.iterator](): Iterator<Spec<R>, Spec<R>>
+    [Symbol.iterator](): Iterator<Spec<R, S>, Spec<R, S>>
   }
 
   /**
-   * The services a spec needs.
+   * The services a spec needs in every run of its tests.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<S> = S extends Proto<infer R> ? R : never
+  export type Services<T> = T extends Proto<infer R, infer _S> ? R : never
+
+  /**
+   * The services a spec needs once, outside every run of its tests.
+   *
+   * @stability unstable
+   * @category utility types
+   * @since 4.1.8
+   */
+  export type SharedServices<T> = T extends Proto<infer _R, infer S> ? S : never
 
   /**
    * A constraint matching any spec.
@@ -347,7 +428,7 @@ export declare namespace Spec {
    * @category utility types
    * @since 4.1.8
    */
-  export type Any = Spec<any>
+  export type Any = Spec<any, any>
 }
 
 /**
@@ -357,7 +438,7 @@ export declare namespace Spec {
  * @category guards
  * @since 4.1.8
  */
-export const isSpec = (u: unknown): u is Spec<unknown> => Predicate.hasProperty(u, TypeId)
+export const isSpec = (u: unknown): u is Spec<unknown, unknown> => Predicate.hasProperty(u, TypeId)
 
 const configJson = (config: Config) => ({
   settings: config.settings,
@@ -366,13 +447,14 @@ const configJson = (config: Config) => ({
   ...(config.concurrency === undefined ? {} : { concurrency: config.concurrency }),
   tags: config.tags,
   layer: config.layer !== undefined,
+  shared: config.shared !== undefined,
   hooks: config.hooks.map((hook) => hook._tag)
 })
 
 const SpecProto = {
   ...Pipeable.Prototype,
   ...Inspectable.BaseProto,
-  [TypeId]: { _R: identity },
+  [TypeId]: { _R: identity, _S: identity },
   [Symbol.iterator](this: Spec.Any) {
     return new SingleShotGen(this)
   },
@@ -393,7 +475,7 @@ const SpecProto = {
   }
 }
 
-const make = <S extends Spec.Any>(fields: Omit<S, keyof Spec.Proto<any>> & { readonly config: Config }): S =>
+const make = <T extends Spec.Any>(fields: Omit<T, keyof Spec.Proto<any, any>> & { readonly config: Config }): T =>
   Object.assign(Object.create(SpecProto), fields)
 
 // -----------------------------------------------------------------------------
@@ -407,7 +489,7 @@ const make = <S extends Spec.Any>(fields: Omit<S, keyof Spec.Proto<any>> & { rea
  * @category models
  * @since 4.1.8
  */
-export type Child<R = never> = Spec<R> | Hook<R>
+export type Child<R = never, S = never> = Spec<R, S> | Hook<R, S>
 
 /**
  * Companion namespace for {@link Child}.
@@ -423,16 +505,25 @@ export declare namespace Child {
    * @category utility types
    * @since 4.1.8
    */
-  export type Any = Child<any>
+  export type Any = Child<any, any>
 
   /**
-   * The services children need.
+   * The services children need in every run of a test.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
   export type Services<C> = Spec.Services<C> | Hook.Services<C>
+
+  /**
+   * The services children need once, outside every run of a test.
+   *
+   * @stability unstable
+   * @category utility types
+   * @since 4.1.8
+   */
+  export type SharedServices<C> = Spec.SharedServices<C> | Hook.SharedServices<C>
 }
 
 type Children = ReadonlyArray<Child.Any> | (() => Generator<Child.Any, void, never>)
@@ -441,9 +532,9 @@ type Children = ReadonlyArray<Child.Any> | (() => Generator<Child.Any, void, nev
 const childrenOf = (
   caller: string,
   children: Children
-): { readonly specs: ReadonlyArray<Spec.Any>; readonly hooks: ReadonlyArray<Hook<any>> } => {
+): { readonly specs: ReadonlyArray<Spec.Any>; readonly hooks: ReadonlyArray<Hook<any, any>> } => {
   const specs: Array<Spec.Any> = []
-  const hooks: Array<Hook<any>> = []
+  const hooks: Array<Hook<any, any>> = []
   const add = (value: unknown) => {
     if (isSpec(value)) specs.push(value)
     else if (isHook(value)) hooks.push(value)
@@ -466,9 +557,9 @@ const childrenOf = (
   return { specs, hooks }
 }
 
-const makeSuite = (options: Options<any>, children: Children, name = "Test.suite"): Suite<any> => {
+const makeSuite = (options: SuiteOptions<any, any>, children: Children, name = "Test.suite"): Suite<any, any> => {
   const { hooks, specs } = childrenOf(options.label === undefined ? name : `${name}("${options.label}")`, children)
-  return make<Suite<any>>({
+  return make<Suite<any, any>>({
     _tag: "Suite",
     label: options.label,
     children: specs,
@@ -485,9 +576,13 @@ type YieldedServices<Eff> = [Eff] extends [never] ? never
   : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R
   : never
 
-// A spec that needs `R`, but what the layer `L` of its options provides, and
-// what `L` needs
-type Provided<R, L extends Layer.Any> = Spec<Exclude<Exclude<R, Scope.Scope>, Layer.Success<L>> | Layer.Services<L>>
+// A spec whose tests need `R` in every run, and `S` once, under the layers of
+// its options: `L`, built in every run, provides for `R` only, and `SL`,
+// built once, for both. `L` is built with what `SL` provides.
+type Provided<R, S, SL extends Layer.Any, L extends Layer.Any> = Spec<
+  Exclude<Exclude<Exclude<R, Scope.Scope>, Layer.Success<L>> | Layer.Services<L>, Layer.Success<SL>>,
+  Exclude<Exclude<S, Scope.Scope>, Layer.Success<SL>> | Layer.Services<SL>
+>
 
 /**
  * The body a test of {@link test} takes: an `Effect` or a generator function.
@@ -498,9 +593,11 @@ type Provided<R, L extends Layer.Any> = Spec<Exclude<Exclude<R, Scope.Scope>, La
  * @since 4.1.8
  */
 export interface TestBody<L extends Layer.Any = never> {
-  <A, E, R>(body: Effect.Effect<A, E, R>): Provided<R, L>
+  <A, E, R>(body: Effect.Effect<A, E, R>): Provided<R, never, never, L>
   <Eff extends Effect.Effect<any, any, any>, AEff>(body: () => Generator<Eff, AEff, never>): Provided<
     YieldedServices<Eff>,
+    never,
+    never,
     L
   >
 }
@@ -534,7 +631,7 @@ export interface TestBody<L extends Layer.Any = never> {
 export const test = <L extends Layer.Any = never>(labelOrOptions: string | TestOptions<L>): TestBody<L> => {
   const options = optionsOf(labelOrOptions) as TestOptions<any>
   return ((body: Effect.Effect<unknown, unknown, any> | (() => Generator<any, unknown, never>)) =>
-    make<Case<any>>({
+    make<Case<any, any>>({
       _tag: "Case",
       label: options.label,
       body: Effect.asVoid(Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<any, unknown, never>)),
@@ -573,15 +670,19 @@ export const fn =
 
 /**
  * What a suite of {@link suite} takes: a list of specs and hooks, or a block.
- * `L` is the layer of its options.
+ * `S` is the `shared` layer of its options and `L` their `layer`.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface SuiteBody<L extends Layer.Any = never> {
-  <const C extends ReadonlyArray<Child.Any>>(children: C): Provided<Child.Services<C[number]>, L>
-  <Y extends Child.Any>(block: () => Generator<Y, void, never>): Provided<Child.Services<Y>, L>
+export interface SuiteBody<S extends Layer.Any = never, L extends Layer.Any = never> {
+  <const C extends ReadonlyArray<Child.Any>>(
+    children: C
+  ): Provided<Child.Services<C[number]>, Child.SharedServices<C[number]>, S, L>
+  <Y extends Child.Any>(
+    block: () => Generator<Y, void, never>
+  ): Provided<Child.Services<Y>, Child.SharedServices<Y>, S, L>
 }
 
 /**
@@ -626,13 +727,17 @@ export interface SuiteBody<L extends Layer.Any = never> {
  * @since 4.1.8
  */
 export const suite: {
-  <const C extends ReadonlyArray<Child.Any>>(children: C): Spec<Child.Services<C[number]>>
-  <Y extends Child.Any>(block: () => Generator<Y, void, never>): Spec<Child.Services<Y>>
-  <L extends Layer.Any = never>(labelOrOptions: string | Options<L>): SuiteBody<L>
-} = (arg: Children | string | Options<any>): any =>
+  <const C extends ReadonlyArray<Child.Any>>(
+    children: C
+  ): Spec<Child.Services<C[number]>, Child.SharedServices<C[number]>>
+  <Y extends Child.Any>(block: () => Generator<Y, void, never>): Spec<Child.Services<Y>, Child.SharedServices<Y>>
+  <S extends Layer.Any = never, L extends Layer.Any = never>(
+    labelOrOptions: string | SuiteOptions<S, L>
+  ): SuiteBody<S, L>
+} = (arg: Children | string | SuiteOptions<any, any>): any =>
   typeof arg === "function" || Array.isArray(arg)
     ? makeSuite({}, arg as Children)
-    : (children: Children) => makeSuite(optionsOf(arg as string | Options<any>), children)
+    : (children: Children) => makeSuite(optionsOf(arg as string | SuiteOptions<any, any>), children)
 
 /**
  * The root suite of a test file, as {@link root} makes it.
@@ -641,21 +746,24 @@ export const suite: {
  * @category models
  * @since 4.1.8
  */
-export interface Root extends Suite<never> {
+export interface Root extends Suite<never, never> {
   readonly [RootTypeId]: typeof RootTypeId
 }
 
 /**
  * What {@link root} takes after its options: a list or a block whose specs
- * and hooks need no services but those the layer `L` of the options provides.
+ * and hooks need no services but those the layers of the options provide:
+ * in every run of a test, those of `S` and `L`; once, those of `S` only.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface RootBody<L extends Layer.Any = never> {
-  <const C extends ReadonlyArray<Child<Layer.Success<L>>>>(children: C): Root
-  <Y extends Child<Layer.Success<L>>>(block: () => Generator<Y, void, never>): Root
+export interface RootBody<S extends Layer.Any = never, L extends Layer.Any = never> {
+  <const C extends ReadonlyArray<Child<Layer.Success<S> | Layer.Success<L>, Layer.Success<S>>>>(children: C): Root
+  <Y extends Child<Layer.Success<S> | Layer.Success<L>, Layer.Success<S>>>(
+    block: () => Generator<Y, void, never>
+  ): Root
 }
 
 /**
@@ -667,10 +775,13 @@ export interface RootBody<L extends Layer.Any = never> {
  *
  * A block runs once, when the file is loaded. Every spec and hook of the root
  * must have every service it needs provided, by its own layers or by the
- * layer of the root's options: one that still needs a service is a type
- * error, and so is a root layer that needs any. The runner reads a file's
- * default export only
- * (`TestLoader.fromModule`), so a file can export anything else.
+ * layers of the root's options: one that still needs a service is a type
+ * error. So is a `beforeAll` hook or a dynamic suite that needs a service
+ * only a `layer` provides, as it runs once, outside every run of a test; a
+ * `shared` layer of the root that needs any service; and a `layer` of the
+ * root that needs one its `shared` layer does not provide. The runner reads
+ * a file's default export only (`TestLoader.fromModule`), so a file can
+ * export anything else.
  *
  * **Example** (A test file)
  *
@@ -694,13 +805,16 @@ export interface RootBody<L extends Layer.Any = never> {
 export const root: {
   <const C extends ReadonlyArray<Child>>(children: C): Root
   <Y extends Child>(block: () => Generator<Y, void, never>): Root
-  <L extends Layer.Layer<any, any, never> = never>(labelOrOptions: string | Options<L>): RootBody<L>
-} = (arg: Children | string | Options<any>): any => {
-  const build = (options: Options<any>, children: Children): Root =>
+  <
+    S extends Layer.Layer<any, any, never> = never,
+    L extends Layer.Layer<any, any, Layer.Success<S>> = never
+  >(labelOrOptions: string | SuiteOptions<S, L>): RootBody<S, L>
+} = (arg: Children | string | SuiteOptions<any, any>): any => {
+  const build = (options: SuiteOptions<any, any>, children: Children): Root =>
     Object.assign(makeSuite(options, children, "Test.root"), { [RootTypeId]: RootTypeId }) as Root
   return typeof arg === "function" || Array.isArray(arg)
     ? build({}, arg as Children)
-    : (children: Children) => build(optionsOf(arg as string | Options<any>), children)
+    : (children: Children) => build(optionsOf(arg as string | SuiteOptions<any, any>), children)
 }
 
 /**
@@ -715,9 +829,14 @@ export const isRoot = (u: unknown): u is Root => Predicate.hasProperty(u, RootTy
 // What a dynamic spec makes: one spec, or an iterable of specs
 type Made = Spec.Any | Iterable<Spec.Any>
 
-// The services of what a dynamic spec makes
-type MadeServices<S> = S extends Spec.Any ? Spec.Services<S>
-  : S extends Iterable<infer X> ? Spec.Services<X>
+// The services of what a dynamic spec makes, needed in every run of a test
+type MadeServices<M> = M extends Spec.Any ? Spec.Services<M>
+  : M extends Iterable<infer X> ? Spec.Services<X>
+  : never
+
+// The services of what a dynamic spec makes, needed once
+type MadeSharedServices<M> = M extends Spec.Any ? Spec.SharedServices<M>
+  : M extends Iterable<infer X> ? Spec.SharedServices<X>
   : never
 
 type Maker =
@@ -726,21 +845,24 @@ type Maker =
 
 /**
  * What {@link dynamic} takes: an `Effect` or a generator function that makes
- * one spec or an iterable of specs. `L` is the layer of its options.
+ * one spec or an iterable of specs. `S` is the `shared` layer of its options
+ * and `L` their `layer`.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface DynamicBody<L extends Layer.Any = never> {
-  <M extends Made, E, R>(make: Effect.Effect<M, E, R>): Provided<R | MadeServices<M>, L>
+export interface DynamicBody<S extends Layer.Any = never, L extends Layer.Any = never> {
+  <M extends Made, E, R>(
+    make: Effect.Effect<M, E, R>
+  ): Provided<MadeServices<M>, R | MadeSharedServices<M>, S, L>
   <Eff extends Effect.Effect<any, any, any>, M extends Made>(
     make: () => Generator<Eff, M, never>
-  ): Provided<YieldedServices<Eff> | MadeServices<M>, L>
+  ): Provided<MadeServices<M>, YieldedServices<Eff> | MadeSharedServices<M>, S, L>
 }
 
-const makeDynamic = (options: Options<any>, maker: Maker): Dynamic<any> =>
-  make<Dynamic<any>>({
+const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any, any> =>
+  make<Dynamic<any, any>>({
     _tag: "Dynamic",
     label: options.label,
     make: Effect.map(
@@ -757,11 +879,13 @@ const makeDynamic = (options: Options<any>, maker: Maker): Dynamic<any> =>
  *
  * **Details**
  *
- * It runs once, with the live clock, console and random generator and the
- * layers of the suites above it and its own, which what it makes shares, in
- * a `Scope` that stays open until what it made has run. What it makes takes its place in
- * the tree, its tests are discovered then (`TestEvent.Discovered`), and the
- * configuration above it applies to them. When it fails, the suite fails.
+ * It runs once, outside every run of a test, with the live clock, console
+ * and random generator and the `shared` layers of the suites above it and
+ * its own, which what it makes shares, in a `Scope` that stays open until
+ * what it made has run. It sees no `layer`: its own is built for every run
+ * of the tests it makes. What it makes takes its place in the tree, its
+ * tests are discovered then (`TestEvent.Discovered`), and the configuration
+ * above it applies to them. When it fails, the suite fails.
  *
  * **Example** (A test for each fixture)
  *
@@ -784,15 +908,19 @@ const makeDynamic = (options: Options<any>, maker: Maker): Dynamic<any> =>
  * @since 4.1.8
  */
 export const dynamic: {
-  <M extends Made, E, R>(make: Effect.Effect<M, E, R>): Spec<Exclude<R, Scope.Scope> | MadeServices<M>>
+  <M extends Made, E, R>(
+    make: Effect.Effect<M, E, R>
+  ): Spec<MadeServices<M>, Exclude<R, Scope.Scope> | MadeSharedServices<M>>
   <Eff extends Effect.Effect<any, any, any>, M extends Made>(
     make: () => Generator<Eff, M, never>
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | MadeServices<M>>
-  <L extends Layer.Any = never>(labelOrOptions: string | Options<L>): DynamicBody<L>
-} = (arg: Maker | string | Options<any>): any =>
+  ): Spec<MadeServices<M>, Exclude<YieldedServices<Eff>, Scope.Scope> | MadeSharedServices<M>>
+  <S extends Layer.Any = never, L extends Layer.Any = never>(
+    labelOrOptions: string | SuiteOptions<S, L>
+  ): DynamicBody<S, L>
+} = (arg: Maker | string | SuiteOptions<any, any>): any =>
   typeof arg === "function" || Effect.isEffect(arg)
     ? makeDynamic({}, arg as Maker)
-    : (maker: Maker) => makeDynamic(optionsOf(arg as string | Options<any>), maker)
+    : (maker: Maker) => makeDynamic(optionsOf(arg as string | SuiteOptions<any, any>), maker)
 
 /**
  * What {@link prop} takes: the arbitraries and the property they draw values
@@ -807,12 +935,12 @@ export interface PropBody<L extends Layer.Any = never> {
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => Generator<Eff, boolean | void, never>,
     options?: Arbitrary.CheckOptions
-  ): Provided<YieldedServices<Eff>, L>
+  ): Provided<YieldedServices<Eff>, never, never, L>
   <const Arbs extends TestProperty.Arbitraries, E = never, R = never>(
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
     options?: Arbitrary.CheckOptions
-  ): Provided<NoInfer<R>, L>
+  ): Provided<NoInfer<R>, never, never, L>
 }
 
 /**
@@ -875,13 +1003,13 @@ const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
   Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<Effect.Effect<any, any, any>, unknown, never>)
 
 const HookProto = {
-  [HookTypeId]: { _R: identity },
-  [Symbol.iterator](this: Hook<unknown>) {
+  [HookTypeId]: { _R: identity, _S: identity },
+  [Symbol.iterator](this: Hook<unknown, unknown>) {
     return new SingleShotGen(this)
   }
 }
 
-const makeHook = <R>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hook<R> =>
+const makeHook = <R, S>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hook<R, S> =>
   Object.assign(Object.create(HookProto), { _tag, before: hookEffect(before), after: hookEffect(after) })
 
 /**
@@ -891,13 +1019,15 @@ const makeHook = <R>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hoo
  *
  * **Details**
  *
- * They run in the test's scope, with its test services and the layers of the
- * suite and those above it, never the test's own layer, which only the test
- * sees. When `before` fails, the test fails without running; when `after`
- * fails, the test fails, with the failure of its body too when it failed.
- * The hooks of the outermost suite run first, each suite's in the order
- * they were given, and the test's layer is built after them; `after` runs
- * in the reverse order, once the test's layer is released.
+ * They run in every run of a test, with its test services and the layers of
+ * the suite and those above it, as that run built them, never the test's own
+ * layer, which only the test sees. When `before` fails, the test fails
+ * without running; when `after` fails, the test fails, with the failure of
+ * its body too when it failed. The hooks of the outermost suite run first,
+ * after its layer is built, each suite's in the order they were given, and
+ * the test's layer is built after them; `after` runs in the reverse order,
+ * once the test's layer is released, and each suite's layer is released
+ * after its hooks.
  *
  * @stability unstable
  * @category hooks
@@ -953,11 +1083,13 @@ export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * **Details**
  *
  * They run when the run reaches the suite and something beneath it is
- * selected, with the live clock, console and random generator and the
- * layers of the suite and those above it, the same instances the tests get,
- * so what `before` puts in one of their services, the tests see. When
- * `before` fails, every test beneath fails without running; when `after` fails, the suite fails.
- * An outer suite's run first, and its `after` last.
+ * selected, outside every run of a test, with the live clock, console and
+ * random generator and the `shared` layers of the suite and those above it,
+ * the same instances the tests get, so what `before` puts in one of their
+ * services, the tests see. They see no `layer`, which is built in a run of a
+ * test. When `before` fails, every test beneath fails without running; when
+ * `after` fails, the suite fails. An outer suite's run first, and its
+ * `after` last.
  *
  * @stability unstable
  * @category hooks
@@ -966,7 +1098,7 @@ export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
 export const aroundAll = <Before extends HookBody, After extends HookBody>(
   before: Before,
   after: After
-): Hook<HookServices<Before> | HookServices<After>> => makeHook("All", before, after)
+): Hook<never, HookServices<Before> | HookServices<After>> => makeHook("All", before, after)
 
 /**
  * Runs `effect` once before the tests of the suite it is in
@@ -976,7 +1108,7 @@ export const aroundAll = <Before extends HookBody, After extends HookBody>(
  * @category hooks
  * @since 4.1.8
  */
-export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(body, Effect.void)
+export const beforeAll = <H extends HookBody>(body: H): Hook<never, HookServices<H>> => aroundAll(body, Effect.void)
 
 /**
  * Runs `effect` once after the tests of the suite it is in have all run
@@ -986,4 +1118,4 @@ export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * @category hooks
  * @since 4.1.8
  */
-export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(Effect.void, body)
+export const afterAll = <H extends HookBody>(body: H): Hook<never, HookServices<H>> => aroundAll(Effect.void, body)

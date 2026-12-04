@@ -456,7 +456,7 @@ export default Test.root("TestExecutor")(function*() {
       assert.strictEqual(ran, 0)
     })
 
-    yield* Test.test("they share the suite's layer with its tests, on the live clock")(function*() {
+    yield* Test.test("they share the suite's shared layer with its tests, on the live clock")(function*() {
       let built = 0
       const layer = Layer.sync(Store, () => {
         built++
@@ -467,7 +467,7 @@ export default Test.root("TestExecutor")(function*() {
         Effect.service(Store),
         ({ entries }) => entries.join() === "seeded" ? Effect.void : Effect.fail(entries)
       )
-      const spec = Test.suite({ label: "s", layer })([
+      const spec = Test.suite({ label: "s", shared: layer })([
         Test.beforeAll(function*() {
           millis = yield* Clock.currentTimeMillis
           ;(yield* Store).entries.push("seeded")
