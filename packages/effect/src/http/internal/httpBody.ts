@@ -24,6 +24,23 @@ export const updateContentLength = (headers: Headers.Headers, body: HttpBody.Htt
     : Headers.set(headers, "content-length", contentLength.toString())
 }
 
+const WebStreamKey = "~effect/http/HttpBody/WebStream"
+
+/**
+ * Attaches the Web stream that backs a stream body, so Web adapters can pass
+ * it through unchanged. Transformed bodies are new values without it.
+ *
+ * @internal
+ */
+export const withWebStream = (body: HttpBody.Stream, stream: ReadableStream<Uint8Array>): HttpBody.Stream =>
+  Object.defineProperty(body, WebStreamKey, { value: stream })
+
+/**
+ * @internal
+ */
+export const getWebStream = (body: HttpBody.HttpBody): ReadableStream<Uint8Array> | undefined =>
+  (body as any)[WebStreamKey]
+
 /**
  * @internal
  */

@@ -43,7 +43,6 @@ import * as Template from "./Template.ts"
 import * as UrlParams from "./UrlParams.ts"
 
 const TypeId = "~effect/http/HttpServerResponse"
-const webStreamSymbol = Symbol.for("effect/http/HttpServerResponse/webStream")
 
 /**
  * Server-side HTTP response model.
@@ -1069,12 +1068,13 @@ const mergeHeaders = (target: globalThis.Headers, headers: globalThis.Headers): 
  * **Details**
  *
  * Cookies are appended as `Set-Cookie` headers. Stream bodies are converted using
- * the supplied context, and are interrupted when `signal` aborts.
+ * the supplied context, and are interrupted when `signal` aborts. A stream body
+ * from `fromWeb` passes its original `ReadableStream` through instead.
  *
  * Bodies are omitted for statuses 204, 205, and 304, or when `withoutBody` is true
  * (for example, for HEAD responses). Statuses 204 and 205 also omit
- * `content-length`. Omitted raw `ReadableStream` bodies are cancelled without
- * awaiting completion, and cancellation errors are ignored.
+ * `content-length`. Omitted raw and `fromWeb` `ReadableStream` bodies are
+ * cancelled without awaiting completion, and cancellation errors are ignored.
  *
  * A raw `Response` is returned as-is unless its body or `content-length` must
  * be omitted, or outer headers or cookies must be merged. Copies leave the
@@ -1124,13 +1124,9 @@ export const toWeb = (
     return copy
   }
   if (withoutBody) {
-    if (body._tag === "Raw" && isReadableStream(body.body)) {
-      body.body.cancel().catch(constVoid)
-    } else if (body._tag === "Stream") {
-      const rawStream = (body as any)[webStreamSymbol]
-      if (isReadableStream(rawStream)) {
-        rawStream.cancel().catch(constVoid)
-      }
+    const stream = body._tag === "Raw" ? body.body : bodyInternal.getWebStream(body)
+    if (isReadableStream(stream)) {
+      stream.cancel().catch(constVoid)
     }
     if (omitsContentLength(response.status)) headers.delete("content-length")
     return new Response(undefined, {
@@ -1169,15 +1165,12 @@ export const toWeb = (
       })
     }
     case "Stream": {
-      const rawStream = (body as any)[webStreamSymbol]
       return new Response(
-        isReadableStream(rawStream)
-          ? rawStream
-          : Stream.toReadableStreamWith(
-            body.stream,
-            options?.context ?? Context.empty(),
-            { signal: options?.signal }
-          ),
+        bodyInternal.getWebStream(body) ?? Stream.toReadableStreamWith(
+          body.stream,
+          options?.context ?? Context.empty(),
+          { signal: options?.signal }
+        ),
         {
           status: response.status,
           statusText: response.statusText!,
@@ -1547,7 +1540,9 @@ const copyResponse = (
  * **Details**
  *
  * `Set-Cookie` headers are parsed into the response cookie collection and removed
- * from the header map. A present Web body is exposed as a stream body.
+ * from the header map. A present Web body is exposed as a stream body, and
+ * `toWeb` passes the original `ReadableStream` through while the body is not
+ * replaced.
  *
  * **Gotchas**
  *
@@ -1571,16 +1566,21 @@ export const fromWeb = (response: Response): HttpServerResponse => {
   })
   if (response.body) {
     const contentType = response.headers.get("content-type")
-    const body = Body.stream(
-      Stream.fromReadableStream({
-        evaluate: () => response.body!,
-        onError: (e) => e
-      }),
-      contentType ?? undefined,
-      bodyInternal.parseContentLength(response.headers.get("content-length"))
+    const stream = response.body
+    self = setBody(
+      self,
+      bodyInternal.withWebStream(
+        Body.stream(
+          Stream.fromReadableStream({
+            evaluate: () => stream,
+            onError: (e) => e
+          }),
+          contentType ?? undefined,
+          bodyInternal.parseContentLength(response.headers.get("content-length"))
+        ),
+        stream
+      )
     )
-    Object.defineProperty(body, webStreamSymbol, { value: response.body })
-    self = setBody(self, body)
   }
   return self
 }

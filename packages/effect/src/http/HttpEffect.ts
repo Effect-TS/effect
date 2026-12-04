@@ -30,6 +30,7 @@ import * as Request from "./HttpServerRequest.ts"
 import { isRespondable } from "./HttpServerRespondable.ts"
 import type { HttpServerResponse } from "./HttpServerResponse.ts"
 import * as Response from "./HttpServerResponse.ts"
+import * as bodyInternal from "./internal/httpBody.ts"
 import * as requestState from "./internal/requestState.ts"
 
 /**
@@ -304,7 +305,9 @@ export const scopeDisableClose = (scope: Scope.Scope): void => {
  * closes as soon as the body stream exits.
  *
  * Responses without a stream body are returned unchanged and the request scope
- * keeps its usual close.
+ * keeps its usual close. So is a `HttpServerResponse.fromWeb` body while the
+ * request scope has no finalizers, letting `HttpServerResponse.toWeb` pass its
+ * Web stream through.
  *
  * @stability unstable
  * @category resource management
@@ -318,7 +321,8 @@ export const scopeTransferToStream = (
   }
   const fiber = Fiber.getCurrent()!
   const scope = Context.getUnsafe(fiber.context, Scope.Scope) as Scope.Closeable
-  if (webStreamSymbol in response.body && scopeIsEmpty(scope)) {
+  // Without finalizers there is nothing to wait for, so a Web stream body can pass through unchanged.
+  if (scope.state._tag === "Empty" && bodyInternal.getWebStream(response.body) !== undefined) {
     return response
   }
   scopeDisableClose(scope)
@@ -338,13 +342,6 @@ export const scopeTransferToStream = (
 }
 
 const scopeEjected = Symbol.for("effect/http/HttpEffect/scopeEjected")
-const webStreamSymbol = Symbol.for("effect/http/HttpServerResponse/webStream")
-
-const scopeIsEmpty = (scope: Scope.Scope): boolean =>
-  scope.state._tag === "Empty" ||
-  (scope.state._tag === "Open" &&
-    scope.state.finalizer === undefined &&
-    (scope.state.finalizers === undefined || scope.state.finalizers.size === 0))
 
 // Close coordination for a request scope created by `toHandled`. A transferred
 // body and the request frame both have to finish before the scope closes.

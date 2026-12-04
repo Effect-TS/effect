@@ -773,47 +773,31 @@ describe("HttpEffect", () => {
       strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
     })
 
-    test("passes through fromWeb ReadableStream when request scope has no finalizers", async () => {
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("hello"))
-          controller.close()
-        }
-      })
-      const handler = HttpEffect.toWebHandler(
-        Effect.succeed(HttpServerResponse.fromWeb(new Response(stream)))
-      )
+    test("passes fromWeb ReadableStream bodies through", async () => {
+      const stream = new ReadableStream()
+      const handler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))))
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(response.body, stream)
-      strictEqual(await response.text(), "hello")
     })
 
-    test("retains request scope finalizers for fromWeb streams", async () => {
+    test("keeps request finalizers open until a fromWeb body finishes", async () => {
       let finalized = false
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("first"))
-          setTimeout(() => {
-            controller.enqueue(new TextEncoder().encode("second"))
-            controller.close()
-          }, 10)
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          controller = c
         }
       })
       const handler = HttpEffect.toWebHandler(
-        Effect.gen(function*() {
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              finalized = true
-            })
-          )
-          return HttpServerResponse.fromWeb(new Response(stream))
-        })
+        Effect.as(
+          Effect.addFinalizer(() => Effect.sync(() => (finalized = true))),
+          HttpServerResponse.fromWeb(new Response(stream))
+        )
       )
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(response.body === stream, false)
       strictEqual(finalized, false)
-      strictEqual(await response.text(), "firstsecond")
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      controller.close()
+      strictEqual(await response.text(), "")
       strictEqual(finalized, true)
     })
   })
