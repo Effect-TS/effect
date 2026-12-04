@@ -5178,13 +5178,13 @@ const liveOps: LiveOps = {
           if (entry.live !== fetch) return Effect.void
           // Completion keeps the last value. The record leaves first, so a `get` made from here on reopens.
           entry.live = undefined
+          // The `get`s that joined a reconnect take the value it ended on, whatever the watchers do next.
           const joined = Array.from(entry.waiters)
+          const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
           entry.waiters.clear()
           env.afterFetch(entry, false, undefined)
           // No element is left to confirm a patch: a watched entry reopens.
           if (entry.patches.length > 0) env.invalidateEntry(entry)
-          // The `get`s that joined a reconnect take the last value.
-          const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
           for (const waiter of joined) waiter.resume(exit)
           return Effect.void
         })
