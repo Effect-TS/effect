@@ -9,9 +9,9 @@ import { Context, Effect, Layer } from "effect"
 import { HttpApiClient } from "effect/http-api"
 
 export class Domains extends Context.Service<Domains, {
-  search(
+  readonly search: (
     search: DomainSearch
-  ): Effect.Effect<ReadonlyArray<Domain>, SearchUnavailable>
+  ) => Effect.Effect<ReadonlyArray<Domain>, SearchUnavailable>
 }>()("domains/Domains") {
   static readonly layerHttp = Layer.effect(
     Domains,

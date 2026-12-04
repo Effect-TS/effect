@@ -49,9 +49,9 @@ export const ListDemo = Native.component({
   name: "ListDemo",
   model: Schema.Struct({
     // Row numbers, so rows added before the first are negative.
-    rows: Schema.Array(Schema.Number),
+    rows: Schema.Array(Schema.Finite),
     keys: Schema.Array(Schema.String),
-    sticky: Schema.Array(Schema.Number),
+    sticky: Schema.Array(Schema.Finite),
     tall: Schema.Boolean,
     scrollTo: Schema.NullOr(Virtualizer.ScrollTo),
     seen: Schema.String
@@ -71,11 +71,11 @@ export const ListDemo = Native.component({
       }),
     Prepended: ({ model }) => ({
       ...model,
-      ...rowsOf(model.rows[0]! - 20, model.rows.length + 20)
+      ...rowsOf(model.rows[0] - 20, model.rows.length + 20)
     }),
     Appended: ({ model }) => ({
       ...model,
-      ...rowsOf(model.rows[0]!, model.rows.length + 20)
+      ...rowsOf(model.rows[0], model.rows.length + 20)
     }),
     Grew: ($) => $.evolve({ tall: (tall) => !tall }),
     Scrolled: ($, { seen }) => $.evolve({ seen: () => seen })
@@ -150,11 +150,11 @@ export const ListDemo = Native.component({
                   ),
                 list.list(h.scroll.style({ flex: 1 })).children(
                   list.items.map((index) => {
-                    const row = model.rows[index]!
+                    const row = model.rows[index]
                     const header = row % section === 0
                     return list.item({
                       element: h.view
-                        .key(keys[index]!)
+                        .key(keys[index])
                         .style(
                           header
                             ? {
