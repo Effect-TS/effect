@@ -93,7 +93,7 @@ impl Grouper<'_> {
     let mut best = (0, None);
     for (index, group) in self.groups.iter().enumerate() {
       for pattern in group {
-        let literal = pattern.len() - pattern.matches('*').count();
+        let literal = pattern.chars().filter(|&char| char != '*').count();
         if best.1.is_none_or(|_| literal > best.0) && matches(pattern, specifier) {
           best = (literal, Some(index));
         }
@@ -125,8 +125,14 @@ impl Grouper<'_> {
         comment.kind == CommentKind::Line && comment.span.start as usize >= boundary && gap.matches('\n').count() == 1 && gap.trim().is_empty()
       });
 
+    // A comment before the first import on its line, such as a JSX pragma,
+    // stays at the top.
+    let mut previous_end = if self.source[line_start..first_start].trim().is_empty() {
+      line_start
+    } else {
+      first_start
+    };
     let mut chunks = Vec::with_capacity(imports.len());
-    let mut previous_end = line_start;
     for import in imports {
       let import_start = import.span.start as usize;
       let Some(end) = self.line_end(import.span.end as usize) else { return };

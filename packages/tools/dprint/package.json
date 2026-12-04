@@ -32,7 +32,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "cargo build --release --locked --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/effect_dprint.wasm plugin.wasm",
+    "build": "cargo build --release --locked --target wasm32-unknown-unknown --target-dir target && node -e \"require('node:fs').copyFileSync('target/wasm32-unknown-unknown/release/effect_dprint.wasm', 'plugin.wasm')\"",
     "test": "cargo test --locked",
     "test-cli": "node test/cli.mjs"
   },

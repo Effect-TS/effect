@@ -124,7 +124,7 @@ const x = 1
 }
 
 #[test]
-fn keeps_an_import_under_a_line_comment_first() {
+fn keeps_headers_and_an_import_under_a_line_comment_first() {
   let groups = config(&[]);
   let input = r##"// @ts-expect-error
 import { legacy } from "./legacy.ts"
@@ -148,6 +148,14 @@ import { Schema } from "effect"
 import { local } from "./local.ts"
 "##;
   assert_eq!(format_with(&groups, joined), expected);
+  let pragma = r##"/* @jsxImportSource preact */ import x from "./x.ts"
+import { Effect } from "effect"
+"##;
+  let expected = r##"/* @jsxImportSource preact */ import { Effect } from "effect"
+
+import x from "./x.ts"
+"##;
+  assert_eq!(format_with(&groups, pragma), expected);
 }
 
 #[test]
@@ -172,6 +180,18 @@ import { Effect } from "effect"
 import { Array } from "effect/Array"
 
 import { local } from "./local.ts"
+"##;
+  assert_eq!(format_with(&groups, input), expected);
+  let groups = config(&[("importGroups", patterns(&[&["*"], &["ab*"], &["*界"]]))]);
+  let input = r##"import { b } from "ab界"
+import { a } from "a"
+import { c } from "c界"
+"##;
+  let expected = r##"import { a } from "a"
+
+import { b } from "ab界"
+
+import { c } from "c界"
 "##;
   assert_eq!(format_with(&groups, input), expected);
 }
