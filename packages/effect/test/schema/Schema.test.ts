@@ -10073,7 +10073,47 @@ pointed message
     })
   })
 
+  it("key decoding defaults only evaluate the default for an absent key", () => {
+    const field = Schema.UndefinedOr(Schema.String)
+    for (const withDefault of [Schema.withDecodingDefaultKey, Schema.withDecodingDefaultTypeKey]) {
+      let defaults = 0
+      const schema = Schema.Struct({
+        name: withDefault<typeof field>(Effect.sync(() => {
+          defaults++
+          return "guest"
+        }))(field)
+      })
+      const decode = Schema.decodeUnknownSync(schema)
+      const value = { name: undefined }
+      const encoded = Schema.encodeSync(schema)(value)
+
+      assertTrue(Object.hasOwn(encoded, "name"))
+      deepStrictEqual(encoded, value)
+      deepStrictEqual(decode(encoded), value)
+      deepStrictEqual(decode({ name: "Alice" }), { name: "Alice" })
+      strictEqual(defaults, 0)
+      deepStrictEqual(decode({}), { name: "guest" })
+      strictEqual(defaults, 1)
+    }
+  })
+
   describe("withDecodingDefaultKey", () => {
+    it("preserves an encoded undefined when the key is present", () => {
+      const schema = Schema.Struct({
+        name: Schema.OptionFromUndefinedOr(Schema.String).pipe(
+          Schema.withDecodingDefaultKey(Effect.succeed("guest"))
+        )
+      })
+      const decode = Schema.decodeUnknownSync(schema)
+      const value = { name: Option.none() }
+      const encoded = Schema.encodeSync(schema)(value)
+
+      deepStrictEqual(decode({}), { name: Option.some("guest") })
+      assertTrue(Object.hasOwn(encoded, "name"))
+      strictEqual(encoded.name, undefined)
+      deepStrictEqual(decode(encoded), value)
+    })
+
     it("keeps successful decoding defaults eager", () => {
       const schema = Schema.Struct({
         a: Schema.FiniteFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed("1")))
@@ -10306,6 +10346,24 @@ pointed message
   })
 
   describe("withDecodingDefaultTypeKey", () => {
+    it("preserves undefined when the inner schema decodes a present value to undefined", async () => {
+      const schema = Schema.Struct({
+        a: Schema.String.pipe(
+          Schema.decodeTo(Schema.UndefinedOr(Schema.String), {
+            decode: SchemaGetter.transform((value) => value === "" ? undefined : value),
+            encode: SchemaGetter.transform((value) => value?.toUpperCase() ?? "")
+          }),
+          Schema.withDecodingDefaultTypeKey(Effect.succeed("guest"))
+        )
+      })
+      const asserts = new TestSchema.Asserts(schema)
+
+      await asserts.decoding().succeed({}, { a: "guest" })
+      await asserts.decoding().succeed({ a: "" }, { a: undefined })
+      await asserts.encoding().succeed({ a: undefined }, { a: "" })
+      await asserts.encoding().succeed({ a: "guest" }, { a: "GUEST" })
+    })
+
     it("should return a decoding default value if the key is missing", async () => {
       const schema = Schema.Struct({
         a: Schema.FiniteFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(1)))
