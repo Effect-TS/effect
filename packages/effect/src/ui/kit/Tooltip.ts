@@ -235,9 +235,9 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `closeDelay`: milliseconds after the pointer leaves the trigger, the
  *   positioner and the triangle between them before the tooltip closes, 0
  *   by default.
- * - `keepOpenWhenFocused`: keyboard focus on the trigger keeps the tooltip
- *   open after the pointer leaves. True by default. With `false`, the
- *   pointer leaving closes it as if the trigger weren't focused.
+ * - `keepOpenWhenFocused`: keep the tooltip open while the trigger has
+ *   keyboard focus, true by default. Set to `false` to allow closing on
+ *   pointer exit after `closeDelay`.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
  *   the element activates on, closes the tooltip, true by default.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the

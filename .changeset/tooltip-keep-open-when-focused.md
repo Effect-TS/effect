@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `keepOpenWhenFocused` to the ui-kit `Tooltip`. Set it to `false` to close the tooltip when the pointer leaves while the trigger still has keyboard focus.
+Add `keepOpenWhenFocused` to `Tooltip`, defaulting to `true` so keyboard focus keeps the tooltip open after the pointer leaves. Set it to `false` to allow closing after `closeDelay` while the trigger remains focused.
