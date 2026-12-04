@@ -228,8 +228,7 @@ const mountPage = Effect.fnUntraced(
     sideOffset = 8,
     disableAnchorTracking = false,
     anchor?: string,
-    shadow?: ShadowRoot,
-    closeOnClick?: boolean
+    shadow?: ShadowRoot
   ) {
     yield* popovers
     yield* geometry
@@ -241,8 +240,7 @@ const mountPage = Effect.fnUntraced(
     const root = yield* BrowserHost.mountEffect(Page, {
       sideOffset,
       disableAnchorTracking,
-      anchor,
-      closeOnClick
+      anchor
     }, app)
     yield* tick
     return root
@@ -573,7 +571,14 @@ describe("Tooltip in a document", { concurrent: false }, () => {
 
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
-      const root = yield* mountPage(8, false, undefined, undefined, false)
+      const root = yield* mountPage()
+      // A click before the render flush still hits the previous handler, so
+      // `update` sees the new prop and must not close the tooltip.
+      root.setProps({ sideOffset: 8, disableAnchorTracking: false, closeOnClick: false })
+      click(byId("trigger"))
+      yield* tick
+      assert.isTrue(root.model()!.open)
+
       click(byId("trigger"))
       yield* tick
       assert.isTrue(root.model()!.open)
