@@ -10073,6 +10073,30 @@ pointed message
     })
   })
 
+  it("key decoding defaults only evaluate the default for an absent key", () => {
+    const field = Schema.UndefinedOr(Schema.String)
+    for (const withDefault of [Schema.withDecodingDefaultKey, Schema.withDecodingDefaultTypeKey]) {
+      let defaults = 0
+      const schema = Schema.Struct({
+        name: withDefault<typeof field>(Effect.sync(() => {
+          defaults++
+          return "guest"
+        }))(field)
+      })
+      const decode = Schema.decodeUnknownSync(schema)
+      const value = { name: undefined }
+      const encoded = Schema.encodeSync(schema)(value)
+
+      assertTrue(Object.hasOwn(encoded, "name"))
+      deepStrictEqual(encoded, value)
+      deepStrictEqual(decode(encoded), value)
+      deepStrictEqual(decode({ name: "Alice" }), { name: "Alice" })
+      strictEqual(defaults, 0)
+      deepStrictEqual(decode({}), { name: "guest" })
+      strictEqual(defaults, 1)
+    }
+  })
+
   describe("withDecodingDefaultKey", () => {
     it("preserves an encoded undefined when the key is present", () => {
       const schema = Schema.Struct({
@@ -10322,7 +10346,7 @@ pointed message
   })
 
   describe("withDecodingDefaultTypeKey", () => {
-    it("uses the default when the inner schema decodes a present value to undefined", async () => {
+    it("preserves undefined when the inner schema decodes a present value to undefined", async () => {
       const schema = Schema.Struct({
         a: Schema.String.pipe(
           Schema.decodeTo(Schema.UndefinedOr(Schema.String), {
@@ -10334,7 +10358,9 @@ pointed message
       })
       const asserts = new TestSchema.Asserts(schema)
 
-      await asserts.decoding().succeed({ a: "" }, { a: "guest" })
+      await asserts.decoding().succeed({}, { a: "guest" })
+      await asserts.decoding().succeed({ a: "" }, { a: undefined })
+      await asserts.encoding().succeed({ a: undefined }, { a: "" })
       await asserts.encoding().succeed({ a: "guest" }, { a: "GUEST" })
     })
 

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Schema.withDecodingDefaultKey` to preserve explicit `undefined` when the field's encoded schema accepts it.
+Fix `Schema.withDecodingDefaultKey` and `Schema.withDecodingDefaultTypeKey` to apply defaults only when the key is absent.
