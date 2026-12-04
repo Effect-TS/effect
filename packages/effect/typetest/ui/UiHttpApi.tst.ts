@@ -57,18 +57,6 @@ describe("QueryService", () => {
       >
     >()
     expect(GetTodo.layer).type.toBe<Layer.Layer<GetTodo, never, TodosClient>>()
-    expect(GetTodo.get).type.not.toBeCallableWith({ params: { id: "1" }, query: {} })
-  })
-
-  it("takes args with request in place of the derived args", () => {
-    class GetTodo extends UiHttpApi.QueryService<GetTodo>()("GetTodo", {
-      ...target,
-      endpoint: "get",
-      args: { id: Schema.Number },
-      request: ({ id }) => ({ params: { id }, query: {} }),
-      staleTime: 0
-    }) {}
-    expect(GetTodo.get).type.toBeCallableWith({ id: 1 })
   })
 
   it("rejects an unknown or streaming endpoint", () => {
@@ -84,7 +72,7 @@ describe("QueryService", () => {
     })
   })
 
-  it("requires args and request for a multipart payload", () => {
+  it("requires args and request for a multipart payload and replaces the derived args", () => {
     expect(UiHttpApi.QueryService<never>()).type.not.toBeCallableWith("X", {
       ...target,
       endpoint: "upload",
@@ -97,13 +85,17 @@ describe("QueryService", () => {
       request: undefined,
       staleTime: 0
     })
-    expect(UiHttpApi.QueryService<never>()).type.toBeCallableWith("X", {
+    class Upload extends UiHttpApi.QueryService<Upload>()("Upload", {
       ...target,
       endpoint: "upload",
-      args: {},
-      request: () => ({ payload: new FormData() }),
+      args: { name: Schema.String },
+      request: ({ name }) => {
+        expect(name).type.toBe<string>()
+        return { payload: new FormData() }
+      },
       staleTime: 0
-    })
+    }) {}
+    expect(Upload.get).type.toBeCallableWith({ name: "a" })
   })
 
   it("requires a clientError Schema that covers the middleware's client error", () => {

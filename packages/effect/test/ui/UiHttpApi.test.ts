@@ -81,14 +81,6 @@ class Health extends UiHttpApi.QueryService<Health>()("Health", {
   staleTime: Infinity
 }) {}
 
-class CreateTodo extends UiHttpApi.CommandService<CreateTodo>()("todos/CreateTodo", {
-  api: Api,
-  client: TodosClient,
-  group: "todos",
-  endpoint: "create",
-  invalidates: () => [GetTodo]
-}) {}
-
 const show = (result: Query.Result<typeof GetTodo>) =>
   AsyncResult.matchWithError(result, {
     onInitial: () => "loading",
@@ -136,21 +128,23 @@ describe("UiHttpApi", () => {
     )
   })
 
-  it.effect("a Command defined from an endpoint runs through Command.match and always decodes", () =>
-    Effect.gen(function*() {
+  it.effect("a Command defined from an endpoint runs through Command.match and always decodes", () => {
+    // A reused options object can carry `stream` past the types.
+    const options = { api: Api, client: TodosClient, group: "todos", endpoint: "create", stream: true } as const
+    class CreateTodo extends UiHttpApi.CommandService<CreateTodo>()("todos/CreateTodo", options) {}
+    return Effect.gen(function*() {
       // Extra properties pass structural typing, so a response mode must not reach the client.
       const args = { payload: { title: "new" }, responseMode: "response-only" as const }
-      const command = CreateTodo.make(args).pipe(
+      const raw = CreateTodo.make(args)
+      assert.strictEqual(raw._tag, "Effect")
+      const command = raw.pipe(
         Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
       )
       assert.strictEqual(yield* command.effect, "new")
-      // A reused options object can carry `stream` past the types.
-      const options = { api: Api, client: TodosClient, group: "todos", endpoint: "create", stream: true } as const
-      class Create extends UiHttpApi.CommandService<Create>()("Create", options) {}
-      assert.strictEqual(Create.make(args)._tag, "Effect")
-    }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer)))))
+    }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer))))
+  })
 
-  it("the error Schema encodes a transformed clientError to its type side", () => {
+  it("the error Schema encodes clientError to its type side and preserves HttpApiClientError", () => {
     class Auth extends HttpApiMiddleware.Service<Auth, { clientError: number }>()("Auth") {}
     const Secret = HttpApi.make("Secret").add(
       HttpApiGroup.make("g").add(HttpApiEndpoint.get("secret", "/secret", { success: Schema.String }).middleware(Auth))
