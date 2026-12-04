@@ -23,6 +23,7 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
+import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
@@ -41,6 +42,7 @@ import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
+import * as TestEnvironment from "./TestEnvironment.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import * as TestResult from "./TestResult.ts"
 import * as TestServices from "./TestServices.ts"
@@ -247,7 +249,9 @@ export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
  * The services each run of a test gets, built for it alone:
  * `TestServices.layer` by default. The `shared` layers of suites,
  * `beforeAll` and `afterAll` hooks and dynamic suites get none of them:
- * they run with the live clock, console and random generator.
+ * they run with the live clock, console and random generator, and read the
+ * environment variables of their suite's settings (its `env` option and
+ * those above it).
  *
  * **Details**
  *
@@ -272,6 +276,10 @@ const stamp = (event: Unstamped): TestEvent.Event =>
 // What every part of one run shares.
 interface RunState {
   readonly services: Layer.Layer<never>
+  // what runs once, outside every run of a test, runs with: the live clock,
+  // console and random generator, and the environment variables of its
+  // settings (`env`), which those of a test's run do not reach
+  readonly live: Context.Context<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   readonly settings: TestSettings.Settings
@@ -353,10 +361,10 @@ const liveServices: Context.Context<never> = Context.make(Clock.Clock, liveClock
 ) as Context.Context<never>
 
 // What a suite runs once with, its `shared` layer, its `all` hooks and its
-// dynamic suites: the live clock, console and random generator, and what the
-// `shared` layers provide
-const suiteContext = (layers: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
-  Context.merge(liveServices, layersOf(layers))
+// dynamic suites: the live clock, console and random generator, the
+// environment variables of its settings, and what the `shared` layers provide
+const suiteContext = (run: RunState, layers: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
+  Context.merge(run.live, layersOf(layers))
 
 // Runs `main` and then `afters` in the reverse order, however `main` ended,
 // interrupted included, and fails with every failure among them
@@ -449,12 +457,13 @@ const runOnce = (
   )).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause))))
 
 // Whether a test or dynamic suite is ignored: by the nearest `ignore` above
-// it or its own, which an `Effect` decides with the live services
-const isIgnored = (path: Path): Effect.Effect<boolean, TestResult.Failure> => {
+// it or its own, which an `Effect` decides with the live services and the
+// environment variables of the settings in place
+const isIgnored = (path: Path, run: RunState): Effect.Effect<boolean, TestResult.Failure> => {
   const ignore = nearest(path, (config) => config.ignore)
   return ignore === undefined || typeof ignore === "boolean"
     ? Effect.succeed(ignore === true)
-    : Effect.provide(ignore, liveServices).pipe(
+    : Effect.provide(ignore, run.live).pipe(
       Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause)))
     )
 }
@@ -485,7 +494,7 @@ const runAttempts = (
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
     const settings = TestSettings.override(run.settings, overridesOf(path))
-    const ignored = yield* isIgnored(path).pipe(Effect.provideService(TestSettings.CurrentSettings, settings))
+    const ignored = yield* isIgnored(path, run).pipe(Effect.provideService(TestSettings.CurrentSettings, settings))
     if (ignored) return TestResult.ignored
     const failing = nearest(path, (config) => config.failing) === true
     const retries = Math.max(0, Math.floor(settings.retries))
@@ -636,9 +645,9 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
   if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
   const settings = TestSettings.override(run.settings, overridesOf(path))
   const made = Effect.gen(function*() {
-    if (yield* isIgnored(path)) return undefined
-    const layers = [...at.layers, yield* buildLayer(spec.config.shared, suiteContext(at.layers))]
-    const made = yield* Effect.provide(spec.make, suiteContext(layers))
+    if (yield* isIgnored(path, run)) return undefined
+    const layers = [...at.layers, yield* buildLayer(spec.config.shared, suiteContext(run, at.layers))]
+    const made = yield* Effect.provide(spec.make, suiteContext(run, layers))
     return { made, layers }
   }).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, TestAnnotation.makeRecorder()),
@@ -677,9 +686,9 @@ const setUp = (
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
       let inner = at
       const before = yield* Effect.exit(Effect.gen(function*() {
-        inner = { ...at, layers: [...above, yield* buildLayer(config.shared, suiteContext(above))] }
+        inner = { ...at, layers: [...above, yield* buildLayer(config.shared, suiteContext(run, above))] }
         if (hooks.length === 0) return
-        const context = suiteContext(inner.layers)
+        const context = suiteContext(run, inner.layers)
         for (const hook of hooks) {
           yield* Effect.provide(hook.before, context)
           afters.push(Effect.provide(hook.after, context))
@@ -821,42 +830,45 @@ const walkSpecs = (
       { discard: true }
     )
   }
-  const run: RunState = {
-    services: options?.services ?? TestServices.layer,
-    selection: options?.select,
-    bail: options?.bail,
-    settings: TestSettings.override(TestSettings.defaults, options?.settings),
-    failures: 0,
-    emit: (event) =>
-      Effect.suspend(() => {
-        if (event._tag === "SuiteFailed" || (event._tag === "TestEnded" && event.result._tag === "Failed")) {
-          run.failures++
-        }
-        return emit(stamp(event))
-      })
-  }
-  const at: Position = {
-    id: "",
-    labels: [],
-    path: [],
-    layers: [],
-    concurrency: options?.concurrency ?? 1,
-    run,
-    setupFailure: undefined,
-    setupAnnotations: TestAnnotation.empty
-  }
-  // Specs get their own stack frames and layer memo map, not those of whatever
-  // hosts the run, such as an RPC handler: its stack frames would annotate every
-  // cause they create, and its memo map would hand their `Layer.build`s the
-  // host's own instances
-  const root = entries === undefined
-    ? discover(specs as Test.Spec.Any, "", [], [], run.selection)
-    : discoverGroup(entries, "", [], [], run.selection)
-  return run.emit({ _tag: "Discovered", root }).pipe(
-    Effect.andThen(entries === undefined ? walkSelected(specs as Test.Spec.Any, at) : walkGroup(entries, at)),
-    Effect.provideService(References.CurrentStackFrame, undefined),
-    Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
-  )
+  return Effect.flatMap(TestEnvironment.make, (environment) => {
+    const run: RunState = {
+      services: options?.services ?? TestServices.layer,
+      live: Context.add(liveServices, ConfigProvider.ConfigProvider, environment),
+      selection: options?.select,
+      bail: options?.bail,
+      settings: TestSettings.override(TestSettings.defaults, options?.settings),
+      failures: 0,
+      emit: (event) =>
+        Effect.suspend(() => {
+          if (event._tag === "SuiteFailed" || (event._tag === "TestEnded" && event.result._tag === "Failed")) {
+            run.failures++
+          }
+          return emit(stamp(event))
+        })
+    }
+    const at: Position = {
+      id: "",
+      labels: [],
+      path: [],
+      layers: [],
+      concurrency: options?.concurrency ?? 1,
+      run,
+      setupFailure: undefined,
+      setupAnnotations: TestAnnotation.empty
+    }
+    // Specs get their own stack frames and layer memo map, not those of whatever
+    // hosts the run, such as an RPC handler: its stack frames would annotate every
+    // cause they create, and its memo map would hand their `Layer.build`s the
+    // host's own instances
+    const root = entries === undefined
+      ? discover(specs as Test.Spec.Any, "", [], [], run.selection)
+      : discoverGroup(entries, "", [], [], run.selection)
+    return run.emit({ _tag: "Discovered", root }).pipe(
+      Effect.andThen(entries === undefined ? walkSelected(specs as Test.Spec.Any, at) : walkGroup(entries, at)),
+      Effect.provideService(References.CurrentStackFrame, undefined),
+      Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
+    )
+  })
 }
 
 /**
