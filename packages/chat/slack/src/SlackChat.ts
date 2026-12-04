@@ -100,9 +100,9 @@ export interface SlackUser {
  *
  * **Details**
  *
- * - `botUserId` and `botId` come from `auth.test`, read once. A failed
- *   read is tried again next time. `botId` is `undefined` when Slack
- *   gives none.
+ * - `botUserId` and `botId` share a cached `auth.test` response. Failed
+ *   reads are retried on the next access. `botId` is `undefined` when
+ *   the response omits `bot_id`.
  * - `user` calls `users.info` each time. Nothing is cached.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
@@ -214,8 +214,9 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   same blocks and `text`, so the `text` of a post with files is cut to the
  *   update budget of 3,800 bytes. A post with files and no Markdown carries
  *   the file names, joined by ", ", as its text, and keeps them.
- * - A post with files is all-or-nothing. A file Slack refuses at upload,
- *   one past `limits`, or an attach Slack refuses fails the post `denied`
+ * - If attaching files fails, the adapter attempts to delete the message.
+ *   A file Slack refuses at upload, one past `limits`, or an attach Slack
+ *   refuses fails the post `denied`
  *   with detail `file_refused`: a refused attach first deletes the message
  *   and then the files, best effort. A timed out attach is retried, for up
  *   to a minute in all, waits after a 429 included; past that it is rolled
@@ -223,10 +224,9 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   `Unknown` with detail `attach_failed_message_left` and a
  *   `SlackAttachFailed` as its cause. From the post on, the route can't be
  *   interrupted, and each call has a timeout.
- * - Slack may refuse to delete a post sent with a custom `author`, so a
- *   file post with one whose attach fails can end in
- *   `attach_failed_message_left`, and the message is left for the caller
- *   to remove.
+ *   Slack does not support `chat.delete` for posts with a custom `author`,
+ *   so an attachment failure can leave the message behind with
+ *   `attach_failed_message_left`.
  * - `edit` keeps a message's files, and `delete` removes the message and
  *   not its files: a user may have shared them on. Read the file ids with
  *   `fetchMessage` before deleting to remove them too.
@@ -236,8 +236,8 @@ export class SlackChat extends Context.Service<SlackChat, {
  * - `replyTo` is not supported.
  * - A message from another app or an incoming webhook (`bot_message`) has
  *   the `bot_id` as its author id. `getUser` on that id fails `NotFound`.
- *   The app's own post with a custom `author` is also a `bot_message`, and
- *   reads back as `isSelf` with the bot user as its author id.
+ *   A message without a `user` whose `bot_id` matches the app's known
+ *   `botId` reads back as `isSelf` with the bot user as its author id.
  * - `getUser`'s `raw` is the user from `users.info`, with its `team_id`.
  *   `SlackChat.user` is the same call with the team, guest and Slack
  *   Connect status as typed fields.
@@ -538,10 +538,10 @@ export const normalizeInteraction: (
  *   rendered from the blocks as Markdown, whole and with its newlines, as
  *   the stored `text` the adapter sent may be cut. Everyone else's `text`
  *   is Slack's field as stored.
- * - A `bot_message` whose `bot_id` is `context.botId` is the app's own
- *   post with a custom `author`: `isSelf`, with `botUserId` as its
- *   author id and the custom name as its author name. Pass
- *   `SlackChat.botId` so a handler does not answer its own posts.
+ * - A message without a `user` is `isSelf` when its `bot_id` matches
+ *   a defined `context.botId`. Its author id is then `botUserId`.
+ *   Pass the value of `yield* slack.botId` as `context.botId` so handlers
+ *   recognize the app's own custom-author posts.
  * - `agent_session_stopped` gives a `StopRequested`.
  * - `raw` is the envelope without its verification `token`.
  *
@@ -597,50 +597,51 @@ export interface SlackPostOptions {
    *
    * **Details**
    *
-   * - A native stream can't carry it, so with `metadata` in scope a stream
-   *   posts and then edits, and every part carries it from its first write.
-   * - An edit without it keeps the message's metadata.
-   * - Slack's refusal of a payload too large is `TooLarge`.
+   * - With `metadata` in scope, `ChatMarkdown.stream` uses posts and edits
+   *   instead of native streaming. Each part carries metadata from its first write.
+   * - An edit without `metadata` keeps the message's metadata.
+   * - Slack's `metadata_too_large` error becomes `TooLarge`.
    */
   readonly metadata?: {
     readonly eventType: string
     readonly payload: { readonly [key: string]: Schema.Json }
   } | undefined
   /**
-   * The name and avatar a post shows instead of the app's, sent as
-   * `username` and `icon_url`. Needs the `chat:write.customize` scope.
+   * Custom sender name and optional avatar, sent as `username` and
+   * `icon_url`. Requires the `chat:write.customize` scope.
    *
    * **Details**
    *
-   * - It applies to `post` and the start of a native stream. `chat.update`
-   *   can't change a sender, so an edit keeps the message's own.
-   * - Such a post reads back as a `bot_message` with the app's `bot_id`,
-   *   which the adapter and `normalize` with `botId` treat as `isSelf`.
-   * - Slack documents that `chat.delete` can't delete such a post. A file
-   *   post whose attach fails is then not rolled back: it fails `Unknown`
-   *   with detail `attach_failed_message_left`, and the message may stay.
+   * - Applies to `post` and native stream start. Edits keep the existing sender.
+   * - The adapter recognizes these posts by the app's `bot_id`. When calling
+   *   `normalize` directly, supply `botId` to mark them as `isSelf`.
+   * - Slack does not support `chat.delete` for these posts. If attaching files
+   *   fails and the message cannot be deleted, the post fails with `Unknown`,
+   *   detail `attach_failed_message_left`, and a `SlackAttachFailed` cause.
+   *   The message remains in Slack.
    */
   readonly author?: {
     readonly name: string
     readonly iconUrl?: string | undefined
   } | undefined
   /**
-   * Block Kit blocks of the app's own, sent after the `markdown` and
-   * `actions` blocks the adapter builds, on `post` and `edit`.
+   * Additional Block Kit blocks appended after the adapter's `markdown`
+   * and `actions` blocks on `post` and `edit`.
    *
    * **Details**
    *
-   * - A message of more than 50 blocks fails `TooLarge` with detail
-   *   `msg_blocks_too_many` before the call. Their size is left to Slack,
-   *   whose refusal is `TooLarge` with `msg_blocks_too_long`.
-   * - `descriptor.measure` does not count them, so a reply in parts leaves
-   *   no room for them. Scope them around the write that shows them, such as
-   *   an `edit` of a streamed reply's last part.
+   * - More than 50 blocks in total fails with `TooLarge`, detail
+   *   `msg_blocks_too_many`, before the write. Slack checks block size;
+   *   its `msg_blocks_too_long` error also becomes `TooLarge`.
+   * - `descriptor.measure` does not count these blocks, so splitting a reply
+   *   does not reserve space for them. Scope them to the write that needs them,
+   *   such as an `edit` of a streamed reply's last part.
    * - `chat.update` replaces a message's blocks, so an edit without them
    *   removes them.
-   * - A native stream can't carry them: with a non-empty `blocks` in
-   *   scope a stream posts and then edits.
-   * - A message still needs Markdown or elements.
+   * - With non-empty `blocks` in scope, `ChatMarkdown.stream` uses posts and
+   *   edits instead of native streaming.
+   * - Extra blocks alone do not make a message valid; include Markdown, actions,
+   *   or files.
    */
   readonly blocks?: ReadonlyArray<object> | undefined
 }

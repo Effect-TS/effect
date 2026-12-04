@@ -29,8 +29,8 @@ const tsPattern = /^\d+\.\d+$/
 export const timestamp = (ts: string): DateTime.Utc => DateTime.makeUnsafe(Math.floor(Number(ts) * 1000))
 
 /**
- * Who the app is, from `auth.test`: its bot user, and the `bot_id` its
- * posts with a custom `username` carry instead of a `user`.
+ * App identifiers from `auth.test`. Custom-author posts carry `bot_id`
+ * instead of `user`.
  *
  * @internal
  */
@@ -79,10 +79,10 @@ const attachments = (message: JsonObject): Array<ChatMessage.Attachment> => {
  *
  * - The address is the channel when `thread_ts` is missing or equal to
  *   `ts`, and the thread otherwise. It never depends on later replies.
- * - A `bot_message` has `bot_id` and no `user`: `author.id` is the
- *   `bot_id`, with `isBot` true. One with the app's own `bot_id`, a post
- *   with a custom `username`, is `isSelf` with the bot user as its id.
- * - A `username` names the author before the app's `bot_profile` does.
+ * - Without a `user`, a message's `bot_id` becomes `author.id`. If it
+ *   matches the app's known `botId`, `author.id` is the bot user id and
+ *   `isSelf` is true. Both cases set `isBot` to true.
+ * - `username` takes precedence over `bot_profile.name` for the author name.
  * - `text` is Slack's field as stored, except for a message the bot itself
  *   wrote that has a `rich_text` block. Its `text` is rendered from the
  *   blocks as Markdown, and its mentions are the mention elements outside

@@ -111,7 +111,6 @@ const fileCallTimeout = Duration.seconds(30)
  */
 const attachDeadline = Duration.minutes(1)
 
-/** Slack's cap on the blocks of one message. */
 const maxBlocks = 50
 
 /** Codes on `chat.startStream` that mean the feature is off for this thread. */
@@ -289,8 +288,7 @@ export const make = (options: {
    * The body of a post or an update: the Markdown as one `markdown` block,
    * and a `text` the adapter builds, cut to the call's budget. Slack decides
    * mentions from `text`, and builds one with every token intact when none
-   * is sent, so `markdown_text` is never used on these two calls. The
-   * scoped `blocks` go last and `metadata` beside them.
+   * is sent, so `markdown_text` is never used on these two calls.
    */
   const messageContent = Effect.fnUntraced(
     function*(op: string, body: Text.Body, postOptions: PostOptions) {
@@ -312,13 +310,11 @@ export const make = (options: {
     }
   )
 
-  /** The sender fields of `chat.postMessage` and `chat.startStream`. */
   const sender = (postOptions: PostOptions) => ({
     username: postOptions.author?.name,
     icon_url: postOptions.author?.iconUrl
   })
 
-  /** The fields `chat.postMessage` takes from the post options beside the body. */
   const postFields = (postOptions: PostOptions) => {
     const unfurl = postOptions.unfurl === true
     return { ...sender(postOptions), unfurl_links: unfurl, unfurl_media: unfurl }
@@ -628,7 +624,7 @@ export const make = (options: {
       if (postOptions.nativeStream === false) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "disabled" }))
       }
-      // `chat.startStream` takes neither, so the reply posts and edits with them.
+      // Let ChatMarkdown fall back to posts and edits to preserve metadata and blocks.
       if (postOptions.metadata !== undefined || (postOptions.blocks?.length ?? 0) > 0) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "post_options" }))
       }
@@ -794,7 +790,7 @@ export const make = (options: {
       })
     )
 
-  /** A `bot_message` author is a bot id, which `users.info` answers with `NotFound`. */
+  /** Another app's bot id cannot be looked up with `users.info`. */
   const getUser: ChatAdapter["getUser"] = Effect.fnUntraced(function*(id) {
     const { botUserId } = yield* options.identity
     const found = yield* user(id).pipe(Effect.mapError(Errors.withOp("getUser")))
