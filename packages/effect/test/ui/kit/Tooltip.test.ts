@@ -414,15 +414,13 @@ describe("Tooltip", () => {
 
   it.effect("keyboard focus holds it open after the pointer leaves unless keepOpenWhenFocused is false", () =>
     Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(Tooltip, { open: false }, standIn)
-      scene.focus(trigger)
-        .emitted({ _tag: "RequestedOpen" })
-        .props({ open: true })
+      const scene = yield* opened({ open: true })
       const leave = () =>
-        scene.mounted(tracking(scene), placed())
-          .fire(trigger, "pointerenter")
+        scene.fire(trigger, "pointerenter")
           .fire(trigger, "pointerleave")
           .mounted(tracking(scene), sent("LeftHoverArea"))
+
+      scene.focus(trigger)
       leave()
       assert.deepStrictEqual(scene.current.pending, [])
       assert.deepStrictEqual(scene.current.emitted, [])
