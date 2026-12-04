@@ -67,8 +67,9 @@ export const RegistryContext = React.createContext<AtomRegistry.AtomRegistry>(At
  * **Gotchas**
  *
  * Option changes after the first render do not rebuild the registry. When the
- * provider unmounts, registry disposal is delayed briefly and canceled if the
- * provider remounts before the timeout fires.
+ * provider unmounts, it disposes the registry after a short delay. Hiding the
+ * provider with React Activity does not dispose the registry; individual atoms
+ * remain subject to the registry's normal idle cleanup.
  *
  * @see {@link RegistryContext} for the React context supplied by this provider
  *
@@ -85,7 +86,7 @@ export const RegistryProvider = (options: {
 }) => {
   const ref = React.useRef<{
     readonly registry: AtomRegistry.AtomRegistry
-    timeout?: number | undefined
+    timeout?: ReturnType<typeof setTimeout> | undefined
   }>(null)
   if (ref.current === null) {
     ref.current = {
@@ -97,16 +98,18 @@ export const RegistryProvider = (options: {
       })
     }
   }
-  React.useEffect(() => {
-    if (ref.current?.timeout !== undefined) {
-      clearTimeout(ref.current.timeout)
+  const state = ref.current
+  // Activity disconnects passive and layout effects without unmounting the
+  // subtree. Use insertion cleanup to dispose only on removal.
+  React.useInsertionEffect(() => {
+    if (state.timeout !== undefined) {
+      clearTimeout(state.timeout)
+      state.timeout = undefined
     }
     return () => {
-      ref.current!.timeout = setTimeout(() => {
-        ref.current?.registry.dispose()
-        ref.current = null
-      }, 500) as any
+      // Leave time for the children's passive effect cleanup to finish.
+      state.timeout = setTimeout(() => state.registry.dispose(), 500)
     }
-  }, [ref])
-  return React.createElement(RegistryContext.Provider, { value: ref.current.registry }, options?.children)
+  }, [state])
+  return React.createElement(RegistryContext.Provider, { value: state.registry }, options?.children)
 }
