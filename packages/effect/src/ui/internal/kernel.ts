@@ -1715,7 +1715,8 @@ const createKids = (
   if (views.length === 0) return
   const host = inst.tree.host
   const kids: Array<Rec> = new Array(views.length)
-  const next = copy || views.length < 2 ? undefined : creator(inst, node, fill)
+  // Fewer children are rarely a list, and failed matches would cost more than copying saves.
+  const next = copy || views.length < 8 ? undefined : creator(inst, node, fill)
   if (copy) {
     for (let index = 0, kid = host.firstOf!(node); index < views.length; index++, kid = host.nextOf(kid)!) {
       kids[index] = create(inst, views[index]!, node, kid, fill)

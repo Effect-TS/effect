@@ -1060,6 +1060,10 @@ describe("BrowserHost", { concurrent: false }, () => {
       return app
     })
 
+    // Lists of fewer than 8 children aren't copied, so short ones are padded with rules.
+    const list = (h: Html.H<never>, ...views: Array<View.Content<never>>) =>
+      h.section(views, nine.slice(views.length).map(() => h.hr))
+
     /** Records explicit clones, excluding recursive calls for descendants in happy-dom. */
     const recordCopies = Effect.gen(function*() {
       const cloneNode = Node.prototype.cloneNode
@@ -1101,19 +1105,24 @@ describe("BrowserHost", { concurrent: false }, () => {
           const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
           return h.div(
             // `TITLE` and `title` set one attribute: the later write wins, in the place of the first.
-            h.section(
+            list(
+              h,
               h.div.attr("TITLE", "A").attr("title", "B").attr("lang", "en"),
               h.div.attr("lang", "en").attr("title", "B").attr("TITLE", "A")
             ),
-            h.section(h.div.attr("style", "color: red;"), h.div.attr("style", "margin: 1px;")),
-            h.section(
+            list(h, h.div.attr("style", "color: red;"), h.div.attr("style", "margin: 1px;")),
+            list(
+              h,
               h.div,
               View.withFields(h.div, { elementAttrs: Object.create({ title: "inherited" }) }) as typeof h.div
             ),
-            h.section(h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v")),
+            list(h, h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v")),
             // A blocked URL isn't written, so the link, and the row holding it, isn't copied.
-            h.section(hrefs.map(link)),
-            h.section(hrefs.map((href, index) => h.p(link(href, index), h.span)))
+            list(h, ...hrefs.map(link)),
+            list(
+              h,
+              ...hrefs.slice(0, 3).map((first) => h.p(nine.map((_, index) => link(index ? "/ok" : first, index))))
+            )
           )
         })
         expect(
@@ -1131,7 +1140,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           []
         ])
         const names = hrefs.map((href) => href === "/ok" ? ["href", "title"] : ["title"])
-        expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual([...names, ...names])
+        const row = (first: string) => nine.map((_, index) => index || first === "/ok" ? ["href", "title"] : ["title"])
+        expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual(
+          [...names, ...hrefs.slice(0, 3).flatMap(row)]
+        )
       }).pipe(Effect.scoped))
 
     it.effect("elements whose attributes share an enumerable getter each read it once, in write order, as they are built", () =>
@@ -1166,16 +1178,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         // Alternating inner tags stop inner copying; their values must still be recorded for the outer copy.
         const copied = yield* recordCopies
         const app = yield* mountView((h) =>
-          h.ul(nine.map((row) =>
+          h.ul(nine.map((row, index) =>
             h.li.attr("title", row).children(
-              h.ol(h.b.attr("data-at", row + "0"), h.i.attr("data-at", row), h.b.attr("data-at", row + "2")),
-              h.span.attr("data-at", row)
+              h.ol(nine.map((_, inner) => (inner % 2 ? h.i : h.b).attr("data-at", row))),
+              h.span.attr("data-at", nine[index % 2]!)
             )
           ))
         )
         expect(copied.length).toBeGreaterThan(0)
         expect([...app.querySelectorAll("[data-at]")].map((node) => node.getAttribute("data-at"))).toEqual(
-          nine.flatMap((row) => [row + "0", row, row + "2", row])
+          nine.flatMap((row, index) => [...nine.map(() => row), nine[index % 2]])
         )
         expect([...app.querySelectorAll("ul > li")].map((li) => li.getAttribute("title"))).toEqual(nine)
       }).pipe(Effect.scoped))
@@ -1185,7 +1197,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         const Inner = Html.component({ name: "Inner", model: Schema.Null, message: Schema.Never }).make({
           init: () => null,
           update: ($) => $.model,
-          view: (h) => h.section(h.span.attr("title", "B"), h.span.attr("title", "B"))
+          view: (h) => h.section(nine.map(() => h.span.attr("title", "B")))
         })
         const scope = yield* Scope.make()
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
@@ -1209,8 +1221,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         })
         const app = yield* mountView((h) =>
           h.div(
-            h.section(View.withFields(h.div, { elementAttrs: getter }) as typeof h.div, h.div.attr("title", "B")),
-            h.section(h.div.attr("id", "outer"), View.withFields(h.div, { elementAttrs: keys }) as typeof h.div)
+            list(h, View.withFields(h.div, { elementAttrs: getter }) as typeof h.div, h.div.attr("title", "B")),
+            list(h, h.div.attr("id", "outer"), View.withFields(h.div, { elementAttrs: keys }) as typeof h.div)
           )
         )
         expect([...app.querySelectorAll<HTMLElement>("section > div")].map((div) => [div.id, div.title])).toEqual([
@@ -1220,9 +1232,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           ["", "outer"]
         ])
         expect(inners.flatMap((inner) => [...inner.querySelectorAll("span")].map((span) => span.getAttribute("title"))))
-          .toEqual(
-            inners.flatMap(() => ["B", "B"])
-          )
+          .toEqual(inners.flatMap(() => nine.map(() => "B")))
       }).pipe(Effect.scoped))
 
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
