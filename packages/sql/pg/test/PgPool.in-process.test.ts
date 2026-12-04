@@ -1059,7 +1059,7 @@ describe("PgPool SCRAM credential isolation", () => {
     }
   }
 
-  it.effect("isolates cached SCRAM salted passwords per pool and skips caching for Effect passwords", () =>
+  it.effect("isolates cached SCRAM salted passwords per config and skips caching for Effect passwords", () =>
     Effect.scoped(Effect.gen(function*() {
       const stream = scramServer("secret")
 

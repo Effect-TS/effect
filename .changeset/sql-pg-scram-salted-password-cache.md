@@ -2,4 +2,4 @@
 "@effect/sql-pg": patch
 ---
 
-Cache the SCRAM-SHA-256 salted password per pool for static passwords, avoiding repeated PBKDF2 derivation across connections while keeping full per-connection proof and server verification.
+Reuse the SCRAM-SHA-256 salted password across connections opened from the same config with a static password, avoiding repeated PBKDF2 derivation while keeping full per-connection proof and server verification.

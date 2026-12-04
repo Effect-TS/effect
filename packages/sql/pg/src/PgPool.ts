@@ -19,12 +19,7 @@ import * as Semaphore from "effect/Semaphore"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { SpanPropagationEnabled } from "effect/sql/Statement"
 import * as Tracer from "effect/Tracer"
-import {
-  connectionInternals,
-  rootConnectSpan,
-  type ScramSaltedPasswordSlot,
-  scramSaltedPasswordSlot
-} from "./internal/connection.ts"
+import { connectionInternals, rootConnectSpan } from "./internal/connection.ts"
 import * as PgConnection from "./PgConnection.ts"
 
 const defaultMultiplexConcurrency = 32
@@ -241,17 +236,8 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // One permit per open transport. The pool replaces a retired session at
   // once, but the replacement only connects after the old transport closes.
   const transports = Semaphore.makeUnsafe(maxConnections)
-  const scramSlot: ScramSaltedPasswordSlot = { current: undefined }
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      scramSlot.current = undefined
-    })
-  )
   // Root attempts ignore inherited Effect and ambient OpenTelemetry parents.
-  const openConnection = PgConnection.make(options).pipe(
-    Effect.provideService(rootConnectSpan, true),
-    Effect.provideService(scramSaltedPasswordSlot, scramSlot)
-  )
+  const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
   const openUntraced = Effect.withTracerEnabled(openConnection, false)
 
   // Counts can overestimate pending checkouts, but must never miss a traced

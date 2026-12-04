@@ -35,13 +35,7 @@ import type { Duplex } from "node:stream"
 import * as Tls from "node:tls"
 import type { ConnectionOptions } from "node:tls"
 import { resolveConfig, type ResolvedConfig } from "./internal/config.ts"
-import {
-  type ConnectionInternals,
-  internalsKey,
-  rootConnectSpan,
-  type ScramSaltedPasswordSlot,
-  scramSaltedPasswordSlot
-} from "./internal/connection.ts"
+import { type ConnectionInternals, internalsKey, rootConnectSpan } from "./internal/connection.ts"
 import * as PasswordInternal from "./internal/password.ts"
 import { classifySqlState, validateChannelName } from "./internal/sqlError.ts"
 import * as PgAuth from "./PgAuth.ts"
@@ -392,11 +386,15 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
   Effect.flatMap(resolveConfig(options), (config) =>
     Effect.withFiber((fiber) => {
       const failure: ConnectFailure = {}
-      const scramSlot = Effect.isEffect(config.password) ? undefined : fiber.getRef(scramSaltedPasswordSlot)
       const attempt = Effect.acquireRelease(
         Effect.gen(function*() {
           const password = yield* PasswordInternal.resolve(config.password)
-          const session = yield* connect(config, password, failure, scramSlot)
+          const session = yield* connect(
+            config,
+            password,
+            failure,
+            Effect.isEffect(config.password) ? undefined : options
+          )
           return new PgConnectionImpl(options, config, session, options.types)
         }),
         (connection) => Effect.sync(() => connection.closeUnsafe()),
@@ -418,9 +416,8 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
             )
           }
         }),
-        // Let nested connections inherit their caller's span and stay isolated from this pool's SCRAM cache.
-        Effect.provideService(rootConnectSpan, false),
-        Effect.provideService(scramSaltedPasswordSlot, undefined)
+        // Let nested connections inherit their caller's span.
+        Effect.provideService(rootConnectSpan, false)
       )
       if (!fiber.cache.tracerEnabled) return attempt
 
@@ -2434,11 +2431,15 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
+// Keyed by the caller's config so a derived key never outlives the static
+// password it came from. Effect passwords are never cached.
+const scramCache = new WeakMap<Config, PgAuth.ScramSaltedPassword>()
+
 const connect = (
   config: ResolvedConfig,
   resolvedPassword: string | undefined,
   failure: ConnectFailure,
-  scramSlot: ScramSaltedPasswordSlot | undefined
+  scramCacheKey: Config | undefined
 ): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
@@ -2538,12 +2539,16 @@ const connect = (
           if (scram === undefined || scram._tag !== "ScramFirst") {
             return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
           }
-          const next = PgAuth.scramContinue(scram, message.data, scramSlot?.current)
+          const next = PgAuth.scramContinue(
+            scram,
+            message.data,
+            scramCacheKey && scramCache.get(scramCacheKey)
+          )
           if (EffectResult.isFailure(next)) {
             return failAuth(next.failure, "PgConnection: SCRAM authentication failed")
           }
-          if (scramSlot !== undefined) {
-            scramSlot.current = next.success.saltedPassword
+          if (scramCacheKey !== undefined) {
+            scramCache.set(scramCacheKey, next.success.saltedPassword)
           }
           scram = next.success.state
           socket.write(PgProtocol.encodeSASLResponse({ data: next.success.response }))

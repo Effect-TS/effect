@@ -282,8 +282,7 @@ const scramContinueUnsafe = (
 
   const saltedPassword: ScramSaltedPassword = cached !== undefined &&
       cached.salt === saltText &&
-      cached.iterations === iterations &&
-      cached.bytes.length === 32
+      cached.iterations === iterations
     ? cached
     : {
       salt: saltText,

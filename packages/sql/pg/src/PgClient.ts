@@ -26,7 +26,7 @@ import * as Tracer from "effect/Tracer"
 import type { Duplex } from "node:stream"
 import type { ConnectionOptions } from "node:tls"
 import { resolveConfig } from "./internal/config.ts"
-import { connectionInternals, type ScramSaltedPasswordSlot, scramSaltedPasswordSlot } from "./internal/connection.ts"
+import { connectionInternals } from "./internal/connection.ts"
 import { validateChannelName } from "./internal/sqlError.ts"
 import * as PgConnection from "./PgConnection.ts"
 import * as PgPool from "./PgPool.ts"
@@ -306,33 +306,18 @@ export const makeClient = <R = never>(
     readonly acquireForStream?: boolean | undefined
   }
 ): Effect.Effect<PgClient & Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity | R> =>
-  Effect.suspend(() => {
-    const scramSlot: ScramSaltedPasswordSlot | undefined = options.acquireForStream
-      ? { current: undefined }
-      : undefined
-    const openConnection = scramSlot !== undefined
-      ? Effect.provideService(PgConnection.make(options), scramSaltedPasswordSlot, scramSlot)
-      : PgConnection.make(options)
-    const registerClear = scramSlot !== undefined
-      ? Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          scramSlot.current = undefined
-        })
-      )
-      : Effect.void
-    return Effect.flatMap(Effect.andThen(registerClear, openConnection), (connection) =>
-      makeImpl({
-        acquirer: Effect.succeed(makeConnection(
-          connection,
-          options.acquireForStream ? openConnection : undefined
-        )),
-        transactionAcquirer: Effect.map(connection.pin, makeConnection),
-        listenAcquirer: options.acquireForStream ? openConnection : connection.pin,
-        config: options,
-        // The one session is leased for the client's lifetime.
-        poolStats: Effect.succeed({ idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
-      }))
-  })
+  Effect.flatMap(PgConnection.make(options), (connection) =>
+    makeImpl({
+      acquirer: Effect.succeed(makeConnection(
+        connection,
+        options.acquireForStream ? PgConnection.make(options) : undefined
+      )),
+      transactionAcquirer: Effect.map(connection.pin, makeConnection),
+      listenAcquirer: options.acquireForStream ? PgConnection.make(options) : connection.pin,
+      config: options,
+      // The one session is leased for the client's lifetime.
+      poolStats: Effect.succeed({ idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
+    }))
 
 /**
  * Builds the shared SQL facade around native connection acquirers.
