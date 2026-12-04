@@ -199,7 +199,6 @@ interface LoadContext {
 
 interface OutputFile {
   readonly fileName: string
-  readonly originalFileNames?: ReadonlyArray<string> | undefined
   readonly isEntry?: boolean
   readonly code?: string
   readonly source?: string | Uint8Array
@@ -246,7 +245,6 @@ interface Environment {
     readonly cacheDir: string
     readonly build: {
       readonly outDir: string
-      readonly write?: boolean | undefined
       readonly watch?: unknown
       readonly rolldownOptions?: {
         readonly output?:
@@ -527,39 +525,25 @@ export const plugin = (options: Options): Plugin => {
           }
         }
       }
-      const clientOutput = await builder.build(client)
+      const emitted = asBundles(await builder.build(client))[0]?.output.find((file) => file.fileName === "index.html")
+        ?.source
       templateFile = path.join(outDir, "index.html")
       templateEmbedded = false
       const bundles = asBundles(await builder.build(ssr))
-      // Remove the unfilled template only if it's still the file emitted by the
-      // client build, so a plugin-supplied `index.html` survives and a
-      // prerendered `/` writes it again.
-      if (
-        serverDirs !== undefined &&
-        templateEmbedded &&
-        client.config.build.write !== false &&
-        ssr.config.build.write !== false
-      ) {
-        const sourceTemplate = path.resolve(client.config.root, "index.html")
-        const templateAsset = asBundles(clientOutput)[0]?.output.find((file) =>
-          file.fileName === "index.html" &&
-          file.originalFileNames?.some((name) => path.resolve(client.config.root, name) === sourceTemplate)
-        )
-        if (templateAsset?.source !== undefined) {
-          await removeClientTemplate(templateFile, templateAsset.source)
-        }
-      }
       if (serverDirs !== undefined) {
-        await Promise.all(
-          bundles.map((bundle, index) => {
+        await Promise.all([
+          ...bundles.map((bundle, index) => {
             const bundleEntry = bundle.output.find((file) => file.isEntry)!
             return write(
               serverDirs[index] ?? serverDirs[0]!,
               bundleEntry.fileName.replace(/\.([cm]?)js$/, ".d.$1ts"),
               declaration
             )
-          })
-        )
+          }),
+          templateEmbedded && emitted !== undefined
+            ? removeTemplate(templateFile, emitted)
+            : undefined
+        ])
       }
       const output = bundles[0]!
       const entry = output.output.find((file) => file.isEntry)!
@@ -613,20 +597,16 @@ export const plugin = (options: Options): Plugin => {
   }
 }
 
-const removeClientTemplate = async (
-  file: string,
-  source: string | Uint8Array
-): Promise<void> => {
-  const expected = typeof source === "string"
-    ? Buffer.from(source)
-    : Buffer.from(source.buffer, source.byteOffset, source.byteLength)
-  if (!expected.includes("<!--app-html-->")) return
-  const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
-  if (written?.equals(expected)) {
-    await fs.rm(file, { force: true })
-  }
+/**
+ * Removes the unfilled template, so `handler` serves a root that isn't
+ * prerendered. Keeps an `index.html` that another plugin rewrote on disk or
+ * replaced with a finished page (no marker) in the bundle.
+ */
+const removeTemplate = async (file: string, emitted: string | Uint8Array): Promise<void> => {
+  const html = typeof emitted === "string" ? emitted : new TextDecoder().decode(emitted)
+  if (!html.includes("<!--app-html-->")) return
+  const written = await fs.readFile(file, "utf8").catch(() => undefined)
+  if (written === html) await fs.rm(file, { force: true })
 }
 
 const resolvedOutDirs = (environment: Environment): ReadonlyArray<string> => {
