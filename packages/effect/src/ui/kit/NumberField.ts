@@ -196,7 +196,7 @@
  * if (!/<input[^>]*type="number"[^>]*name="price"[^>]*value="1234.5"/.test(html)) throw new Error("no form value")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -246,7 +246,7 @@ import { isGecko, isIOS, isWebKit } from "./internal/platform.ts"
  * `notation: "compact"` shows a value such as `1.2K`, which can't be read
  * back, so its suffix can't be typed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -306,7 +306,7 @@ export const NumberFieldFormat = Schema.Struct({
 /**
  * How a `NumberField` writes its number.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -342,7 +342,7 @@ const Locale = Schema.Union([Schema.String, Schema.Array(Schema.String)])
  * - `form`: the id of the form that submits it, when the field isn't
  *   inside one.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -368,7 +368,7 @@ export const NumberFieldProps = Schema.Struct({
 /**
  * The props of a `NumberField`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -390,7 +390,7 @@ export type NumberFieldProps = typeof NumberFieldProps.Type
  * - `"scrub"`: a drag across a scrub area
  * - `"none"`: the browser filled the form value in
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -410,7 +410,7 @@ export const NumberFieldChangeReason = Schema.Literals([
 /**
  * Why a `NumberField` asks to change its value.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -421,7 +421,7 @@ export type NumberFieldChangeReason = typeof NumberFieldChangeReason.Type
  * with a value or without one, a key, the release of a button, a wheel
  * turn, or the release of a drag.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -438,7 +438,7 @@ export const NumberFieldCommitReason = Schema.Literals([
 /**
  * What ended the change a `NumberField` commits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -458,7 +458,7 @@ type Direction = typeof Direction.Type
  * - `Committed`: reports that the user is done changing the value, and `value`
  *   is the one they left.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -477,7 +477,7 @@ export const NumberFieldEvents = UiSchema.TaggedEnum({
 /**
  * What a `NumberField` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1366,7 +1366,7 @@ const stepperDefaults = {
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

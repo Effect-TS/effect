@@ -153,7 +153,7 @@ const NestDef = Component.define({
   model: Schema.Number,
   message: NestMessage,
   shares: { value: ({ model: picked }) => picked, receives: ["Picked"] },
-  reads: { parent: { owner: "self", optional: true } }
+  reads: { parent: { provider: "self", optional: true } }
 })
 
 const FlatDef = Component.define({

@@ -1,0 +1,42 @@
+{
+  "name": "@effect/dprint",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "A dprint plugin that stacks fluent method chains and groups imports for Effect code",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/tools/dprint"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "tags": [
+    "dprint",
+    "dprint-plugin",
+    "formatting",
+    "effect"
+  ],
+  "keywords": [
+    "dprint",
+    "dprint-plugin",
+    "formatting",
+    "effect"
+  ],
+  "files": [
+    "plugin.wasm"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "cargo build --release --locked --target wasm32-unknown-unknown --target-dir target && node -e \"require('node:fs').copyFileSync('target/wasm32-unknown-unknown/release/effect_dprint.wasm', 'plugin.wasm')\"",
+    "test": "cargo test --locked",
+    "test-cli": "node test/cli.mjs"
+  },
+  "devDependencies": {
+    "dprint": "^0.65.0"
+  }
+}

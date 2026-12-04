@@ -147,7 +147,7 @@
  * if (!/class="sr-only"[^>]* role="status"/.test(html)) throw new Error("the status isn't a live region")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -168,7 +168,7 @@ import * as ListNavigation from "./ListNavigation.ts"
  * - `orientation`: `"vertical"` by default, which moves with Down and Up and
  *   splits rows into top and bottom halves for a drag, or `"horizontal"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -181,7 +181,7 @@ export const SortableListProps = Schema.Struct({
 /**
  * The props of a `SortableList`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -192,7 +192,7 @@ export type SortableListProps = typeof SortableListProps.Type
  * splice it out at `from` and back in at `to`. Nothing is emitted when the
  * row lands where it started.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -203,7 +203,7 @@ export const SortableListEvents = UiSchema.TaggedEnum({
 /**
  * What a `SortableList` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -213,7 +213,7 @@ export type SortableListEvents = typeof SortableListEvents.Type
  * The row being moved: its `id`, its index `from`, and the index `to` it
  * would end up at.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -229,7 +229,7 @@ export interface SortableListMove {
  * `Cancelled` once the move ends. `position` is 1-based: where the row would
  * land while it moves, and where it is after.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -287,7 +287,7 @@ const engine = Sortable.make(
  * elements. A drop on another list cancels. The list follows the nearest
  * `DirectionProvider` or, without one, the list's CSS `direction`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -299,7 +299,7 @@ export const SortableList = Html.component({
   events: SortableListEvents,
   restore: false,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: Sortable.init,

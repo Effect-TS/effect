@@ -178,7 +178,7 @@
  * if (html.match(/role="grid"/g)?.length !== 2) throw new Error("not two grids")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as DateTime from "../../DateTime.ts"
@@ -230,7 +230,7 @@ import { rightToLeft, TrackDirection } from "./internal/direction.ts"
 /**
  * Short and long localized names for a day of the week in `Calendar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -262,7 +262,7 @@ export type CalendarWeekday = CalendarWeekdayName
  * - `readOnly`: allows focus, keyboard navigation and month requests while
  *   suppressing `Picked`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -274,7 +274,7 @@ export const CalendarProps = Schema.Struct({
 /**
  * The props of a `Calendar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export type CalendarProps = typeof CalendarProps.Type
  *   navigates with the keyboard outside the shown months. Carries the
  *   normalized first day of the requested first `month`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const CalendarEvents = UiSchema.TaggedEnum({
 /**
  * What a `Calendar` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -439,7 +439,7 @@ const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
  * History restore saves nothing of the calendar's transient focus state:
  * after Back, forward or a reload it starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -450,7 +450,7 @@ export const Calendar = Html.component({
   message: CalendarMessage,
   events: CalendarEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -562,7 +562,7 @@ export const Calendar = Html.component({
     const props = p.props
     const disabled = props.disabled === true
     const readOnly = props.readOnly === true
-    const rtl = rightToLeft(p.reads.provider, model.rtl)
+    const rtl = rightToLeft(p.reads.direction, model.rtl)
     // Keep the focused day mounted until focus moves to the root.
     const context = model.focused
       ? contextOf(props, model.shownMonth, model.shownMonths)
@@ -749,7 +749,7 @@ export const Calendar = Html.component({
       weekdays,
       root: p.part((b) => {
         const root = b.attrs({ tabindex: "-1", ...state }).ref(CalendarRootRef)
-        return p.reads.provider !== undefined ? root : root.onMount(
+        return p.reads.direction !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => CalendarMessage.FoundDirection({ rtl }))
           )

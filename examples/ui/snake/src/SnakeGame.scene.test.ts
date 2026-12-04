@@ -4,7 +4,11 @@ import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { SnakeGame } from "./SnakeGame.ts"
-import { GenerateApplePosition, SnakeGameMessage, type SnakeGameModel } from "./SnakeGameLogic.ts"
+import {
+  GenerateApplePosition,
+  SnakeGameMessage,
+  type SnakeGameModel
+} from "./SnakeGameLogic.ts"
 
 const baseModel: SnakeGameModel = {
   snake: Snake.create({ x: 10, y: 10 }),

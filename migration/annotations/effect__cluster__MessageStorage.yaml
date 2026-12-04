@@ -13,3 +13,6 @@
 "@effect/cluster/MessageStorage#Encoded":
   replacement: "effect/cluster/MessageStorage#Encoded"
   note: "Moved into core Effect; use the v4 Envelope.Encoded and Reply.Encoded aliases. Custom drivers now implement batched resetAddresses and requestsForAddress, and unprocessedMessages receives optional limit and address filters."
+"@effect/cluster/MessageStorage#noop":
+  replacement: "effect/cluster/MessageStorage#noop"
+  note: "Moved into core Effect. It is typed as MessageStorage[\"Service\"] instead of MessageStorage[\"Type\"]."

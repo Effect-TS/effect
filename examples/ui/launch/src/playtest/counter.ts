@@ -1,11 +1,11 @@
+import { Counter } from "#components/Counter"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
-import { Counter } from "../autocounter/Counter.ts"
 import { formatMs, type Frame, record, type Step } from "./trace.ts"
 
-// The locators of src/autocounter/Counter.play.test.ts.
+// The locators of src/components/Counter.play.test.ts.
 const count = HtmlLocator.role("status")
 const addOne = HtmlLocator.role("button", { name: "+1" })
 const reset = HtmlLocator.role("button", {
@@ -86,9 +86,7 @@ export const run: Effect.Effect<ReadonlyArray<Frame>> = record({
       {
         part: "command",
         label: "DelayReset",
-        value: pending.some((command) =>
-            command.name === "DelayReset"
-          )
+        value: pending.some((command) => command.name === "DelayReset")
           ? "Running"
           : "Not running"
       }

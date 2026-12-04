@@ -1,11 +1,12 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
-  "incremental": false,
+  "incremental": true,
   "includes": ["**/*.{ts,tsx,js,jsx,json,md}"],
   "indentWidth": 2,
   "lineWidth": 120,
   "newLineKind": "lf",
   "typescript": {
+    "associations": ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     "semiColons": "asi",
     "quoteStyle": "alwaysDouble",
     "trailingCommas": "never",

@@ -5,9 +5,9 @@
  * `Story.explore`.
  */
 import type { Note } from "#domain/Note"
+import { NoteEditor, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Story } from "effect/ui/testing"
-import { NoteEditor, NoteEditorMessage, SaveNote } from "../fixtures/notes/components/NoteEditor.ts"
 
 const note: Note = { id: "n1", title: "Shopping", body: "Milk" }
 const edited: Note = { ...note, body: "Oat milk" }

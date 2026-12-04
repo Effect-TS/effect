@@ -419,7 +419,7 @@ export const make = (
       inst.results = got.results
       if (got.collected !== undefined) {
         // Held until hydration ends, so readers that haven't adopted yet aren't missing from the reports.
-        inst.owning = { collected: got.collected, held: true }
+        inst.providing = { collected: got.collected, held: true }
         owners.push(inst)
       }
       return {

@@ -32,7 +32,7 @@
  * if (Typeahead.isTyping(cleared)) throw new Error("buffer should be cleared")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -46,7 +46,7 @@ const defaultDelay = 750
 /**
  * A labelled item for `step`. Disabled items are skipped.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -58,7 +58,7 @@ export interface Item {
 /**
  * The typeahead buffer stored in a component's Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -71,7 +71,7 @@ export const State = Schema.Struct({
 /**
  * The typeahead buffer stored in a component's Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export type State = typeof State.Type
  * The result of `step`: the next `State` to store in the Model, and `index`,
  * the index of the matched item in `items` or `-1` when nothing matched.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -93,7 +93,7 @@ export interface Step {
 /**
  * The subset of `Html.KeyPayload` that `isPrintable` inspects.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -105,7 +105,7 @@ export type KeyEvent = Pick<
 /**
  * The initial empty `State`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -146,7 +146,7 @@ const matchOf = (
  * `"Aaron"`). A space that fails to extend a match is kept in the buffer so
  * multi-word labels can still match; any other unmatched key clears it.
  *
- * @stability unstable
+ * @stability experimental
  * @category matching
  * @since 4.2.0
  */
@@ -183,7 +183,7 @@ export const step = (
 /**
  * Clears the buffered text so the next key starts a fresh search.
  *
- * @stability unstable
+ * @stability experimental
  * @category matching
  * @since 4.2.0
  */
@@ -197,7 +197,7 @@ export const reset = (state: State): State => state.typed === "" ? state : { ...
  * Use it to distinguish a Space pressed mid-word (part of typeahead) from a
  * standalone Space (which activates the highlighted item or opens a trigger).
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -208,7 +208,7 @@ export const isTyping = (state: State): boolean => state.typed !== ""
  * is not part of an IME composition and has no `Alt`, `Ctrl` or `Meta`
  * modifier.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -225,7 +225,7 @@ export const isPrintable = (event: KeyEvent): boolean =>
  * Waits `delay` milliseconds (750 ms when omitted). Each new
  * run interrupts the previous one in the same component instance.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -242,7 +242,7 @@ export const WaitReset: Command.Factory<
  * Creates a Command that sends `onComplete`'s message after `delay`
  * milliseconds (default: 750). Running it again restarts the timer.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */

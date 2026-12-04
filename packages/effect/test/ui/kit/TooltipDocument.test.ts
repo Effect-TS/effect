@@ -164,7 +164,8 @@ const geometry = Effect.acquireRelease(
 const Message = UiSchema.TaggedEnum({
   Closed: {},
   RequestedOpen: {},
-  Restyled: {}
+  Restyled: {},
+  ClickedRow: {}
 })
 
 const Page = Html.component({
@@ -172,16 +173,22 @@ const Page = Html.component({
   props: Schema.Struct({
     sideOffset: Schema.Number,
     disableAnchorTracking: Schema.Boolean,
-    anchor: Schema.optional(Schema.String)
+    anchor: Schema.optional(Schema.String),
+    closeOnClick: Schema.optional(Schema.Boolean)
   }),
-  model: Schema.Struct({ open: Schema.Boolean, tinted: Schema.Boolean }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    tinted: Schema.Boolean,
+    rowClicks: Schema.Number
+  }),
   message: Message
 }).make({
-  init: () => ({ open: true, tinted: false }),
+  init: () => ({ open: true, tinted: false, rowClicks: 0 }),
   update: {
     Closed: ($) => ({ ...$.model, open: false }),
     RequestedOpen: ($) => ({ ...$.model, open: true }),
-    Restyled: ($) => ({ ...$.model, tinted: !$.model.tinted })
+    Restyled: ($) => ({ ...$.model, tinted: !$.model.tinted }),
+    ClickedRow: ($) => ({ ...$.model, rowClicks: $.model.rowClicks + 1 })
   },
   view: (h, model) =>
     Tooltip(h, {
@@ -190,7 +197,8 @@ const Page = Html.component({
         side: "bottom",
         sideOffset: h.props.sideOffset,
         disableAnchorTracking: h.props.disableAnchorTracking,
-        anchor: h.props.anchor
+        anchor: h.props.anchor,
+        closeOnClick: h.props.closeOnClick
       },
       onEmit: (event) =>
         event._tag === "RequestedOpen"
@@ -198,7 +206,7 @@ const Page = Html.component({
           : Message.Closed(),
       view: (tooltip) =>
         h.div.attr("id", "clip").children(
-          h.div.attr("id", "layer").children(
+          h.div.attr("id", "layer").on("click", Message.ClickedRow()).children(
             tooltip.trigger(h.button.attr("id", "trigger")).children("B")
           ),
           tooltip.positioner(
@@ -216,7 +224,12 @@ const Page = Html.component({
 })
 
 const mountPage = Effect.fnUntraced(
-  function*(sideOffset = 8, disableAnchorTracking = false, anchor?: string) {
+  function*(
+    sideOffset = 8,
+    disableAnchorTracking = false,
+    anchor?: string,
+    closeOnClick?: boolean
+  ) {
     yield* popovers
     yield* geometry
     rects.set(
@@ -227,7 +240,8 @@ const mountPage = Effect.fnUntraced(
     const root = yield* BrowserHost.mountEffect(Page, {
       sideOffset,
       disableAnchorTracking,
-      anchor
+      anchor,
+      closeOnClick
     }, app)
     yield* tick
     return root
@@ -235,44 +249,6 @@ const mountPage = Effect.fnUntraced(
 )
 
 const style = (name: string) => byId("positioner").style.getPropertyValue(name)
-
-const RowMessage = UiSchema.TaggedEnum({
-  ClickedRow: {},
-  RequestedOpen: {},
-  RequestedClose: {}
-})
-
-// A clickable row around a tooltip trigger with no click handler of its own.
-const Row = Html.component({
-  name: "Row",
-  props: Schema.Struct({ closeOnClick: Schema.Boolean }),
-  model: Schema.Struct({ open: Schema.Boolean, rowClicks: Schema.Number }),
-  message: RowMessage
-}).make({
-  init: () => ({ open: false, rowClicks: 0 }),
-  update: {
-    ClickedRow: ($) => ({ ...$.model, rowClicks: $.model.rowClicks + 1 }),
-    RequestedOpen: ($) => ({ ...$.model, open: true }),
-    RequestedClose: ($) => ({ ...$.model, open: false })
-  },
-  view: (h, model) =>
-    h.div.attr("id", "row").on("click", RowMessage.ClickedRow()).children(
-      Tooltip(h, {
-        props: { open: model.open, closeOnClick: h.props.closeOnClick },
-        onEmit: (event) =>
-          event._tag === "RequestedOpen"
-            ? RowMessage.RequestedOpen()
-            : RowMessage.RequestedClose(),
-        view: (tooltip) =>
-          h.div.children(
-            tooltip.trigger(h.button.attr("id", "trigger")).children("file.md"),
-            tooltip.positioner(h.div.attr("id", "positioner")).children(
-              tooltip.popup(h.div.attr("id", "popup")).children("file.md")
-            )
-          )
-      })
-    )
-})
 
 describe("Tooltip in a document", { concurrent: false }, () => {
   it.effect("a diagonal move from a narrow trigger to a wider popup keeps it open, while leaving away closes it", () =>
@@ -554,23 +530,19 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.strictEqual(style("top"), "592px")
     }).pipe(Effect.scoped))
 
-  it.effect("without closeOnClick, a click on the trigger reaches a clickable ancestor", () =>
+  it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
-      yield* popovers
-      yield* geometry
-      const clicksWith = Effect.fnUntraced(function*(closeOnClick: boolean) {
-        const app = yield* container
-        const root = yield* BrowserHost.mountEffect(Row, { closeOnClick }, app)
-        yield* tick
-        click(byId("trigger"))
-        yield* tick
-        const clicks = root.model()!.rowClicks
-        app.remove()
-        return clicks
-      })
-      // With closeOnClick (the default) the trigger handles the click to close
-      // the tooltip, and the host does not send it on to the row.
-      assert.strictEqual(yield* clicksWith(true), 0)
-      assert.strictEqual(yield* clicksWith(false), 1)
+      const root = yield* mountPage(8, false, undefined, false)
+      click(byId("trigger"))
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(root.model()!.rowClicks, 1)
+
+      root.setProps({ sideOffset: 8, disableAnchorTracking: false })
+      yield* tick
+      click(byId("trigger"))
+      yield* tick
+      assert.isFalse(root.model()!.open)
+      assert.strictEqual(root.model()!.rowClicks, 1)
     }).pipe(Effect.scoped))
 })

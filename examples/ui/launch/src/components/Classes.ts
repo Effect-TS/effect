@@ -5,8 +5,6 @@ export const wide = [
   "[p+&]:mt-[1.1em]"
 ].join(" ")
 
-export const caption =
-  "mt-4 max-w-[68ch] text-sm text-muted-foreground"
+export const caption = "mt-4 max-w-[68ch] text-sm text-muted-foreground"
 
-export const srOnly =
-  "absolute size-px overflow-hidden [clip-path:inset(50%)]"
+export const srOnly = "absolute size-px overflow-hidden [clip-path:inset(50%)]"

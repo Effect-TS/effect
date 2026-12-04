@@ -190,6 +190,13 @@ describe("Query", () => {
     expect(GetUser.error).type.toBe<typeof NotFound>()
     expect(Count.args).type.toBe<Schema.String>()
   })
+
+  it("names a query's args and the AsyncResult from peek", () => {
+    expect<Query.Args<typeof GetUser>>().type.toBe<{ readonly id: string }>()
+    expect<Query.Result<typeof GetUser>>().type.toBe<
+      Effect.Success<ReturnType<typeof GetUser.peek>>
+    >()
+  })
 })
 
 const Page = Schema.Struct({
@@ -221,10 +228,10 @@ describe("InfiniteService", () => {
       typeof Page.Type
     >()
     expect<Query.InfiniteQuery.Item<typeof ListUsers>>().type.toBe<User>()
-    expect<Query.Query.Success<typeof ListUsers>>().type.toBe<
+    expect<Query.Success<typeof ListUsers>>().type.toBe<
       ReadonlyArray<typeof Page.Type>
     >()
-    expect<Query.Query.Error<typeof ListUsers>>().type.toBe<NotFound>()
+    expect<Query.Error<typeof ListUsers>>().type.toBe<NotFound>()
     expect(ListUsers.items([])).type.toBe<ReadonlyArray<User>>()
   })
 

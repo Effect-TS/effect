@@ -164,7 +164,7 @@
  * if (!/<div class="tip-positioner"[^>]* popover="manual"/.test(html)) throw new Error("the positioner isn't a popover")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -188,7 +188,7 @@ import * as Positioning from "./Positioning.ts"
 /**
  * The side of the trigger a tooltip shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -197,7 +197,7 @@ export const TooltipSide = Positioning.Side
 /**
  * The side of the trigger a tooltip shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -206,7 +206,7 @@ export type TooltipSide = typeof TooltipSide.Type
 /**
  * How a tooltip lines up with its trigger along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -215,7 +215,7 @@ export const TooltipAlign = Positioning.Align
 /**
  * How a tooltip lines up with its trigger along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -237,8 +237,8 @@ export type TooltipAlign = typeof TooltipAlign.Type
  *   by default.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
  *   the element activates on, closes the tooltip, true by default. When
- *   false, the trigger has no click handler, so a click on it reaches a
- *   clickable ancestor, such as a table row.
+ *   `false`, the trigger registers no `click` or `mousedown` handler, leaving
+ *   clicks to the trigger element or its nearest clickable ancestor.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the
  *   tooltip open, and the positioner takes no pointer events.
  * - `describesTrigger`: makes the popup the trigger's accessible description
@@ -273,7 +273,7 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `topLayer`: `false` draws the positioner in place, out of the top
  *   layer, as the module describes. `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export const TooltipProps = Schema.Struct({
 /**
  * The props of a `Tooltip`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -304,7 +304,7 @@ export type TooltipProps = typeof TooltipProps.Type
  * trigger, presses Escape or presses outside the tooltip. The consumer
  * decides whether to change `open`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ export const TooltipEvents = UiSchema.TaggedEnum({
 /**
  * What a `Tooltip` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -506,7 +506,7 @@ const left = (
  * - `timeout`: milliseconds after the last tooltip in the group closes
  *   during which hovering another opens it at once, 400 by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -517,7 +517,7 @@ export const TooltipProviderProps = Schema.Struct({
 /**
  * The props of a `TooltipProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -598,7 +598,7 @@ const WaitBeforeCooling = Command.make(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -691,7 +691,7 @@ export const TooltipProvider = Html.component({
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -704,8 +704,8 @@ export const Tooltip = Html.component({
   // A TooltipProvider above, if there is one. Each tooltip tells it its turn
   // while it shows, and hears when the shown tooltips change.
   reads: {
-    provider: {
-      owner: TooltipProvider,
+    group: {
+      provider: TooltipProvider,
       optional: true,
       report: (model, props) => (shownBy(props) ? model.turn : null),
       onChange: (value) =>
@@ -734,7 +734,7 @@ export const Tooltip = Html.component({
         return entered.run(Command.interrupt(WaitBeforeClosing))
       }
       // A provider's group is open, or closed less than `timeout` ago.
-      if ($.reads.provider?.instant === true) {
+      if ($.reads.group?.instant === true) {
         return entered.evolve({ instant: "delay" }).run(
           Command.interrupt(WaitBeforeOpening)
         ).emit(requestedOpen)
@@ -838,7 +838,7 @@ export const Tooltip = Html.component({
           "data-side": side,
           "data-align": align
         })
-    const group = p.reads.provider
+    const group = p.reads.group
     // Closed while another tooltip of the group shows: this one was replaced.
     const instantBy = !shown && group?.open === true ? "delay" : model.instant
     const instant = <B extends Attributed<B>>(builder: B): B =>
@@ -846,7 +846,7 @@ export const Tooltip = Html.component({
     const trigger = p.part(
       ["button", "a"],
       (b) => {
-        const built = onHover(
+        const hovered = onHover(
           b.attrs({
             "data-popup-open": flag(shown),
             "data-trigger-disabled": flag(p.props.disabled),
@@ -855,19 +855,18 @@ export const Tooltip = Html.component({
           TooltipMessage.EnteredTrigger(),
           TooltipMessage.LeftTrigger()
         )
-          .on("mousedown", TooltipMessage.PressedTrigger())
+        const interactive = p.props.closeOnClick === false
+          ? hovered
+          : hovered
+            .on("mousedown", TooltipMessage.PressedTrigger())
+            .on("click", TooltipMessage.ClickedTrigger())
+        return interactive
           .on(
             "focus",
             ({ focusVisible }: Html.FocusPayload) => TooltipMessage.FocusedTrigger({ visible: focusVisible })
           )
           .on("blur", TooltipMessage.BlurredTrigger())
           .attr("data-tooltip-trigger", triggerId)
-        // The host sends an event to the innermost element with a handler for
-        // it, so without closeOnClick the trigger takes no click: a click on it
-        // reaches the trigger's own handler or a clickable ancestor.
-        return p.props.closeOnClick === false
-          ? built
-          : built.on("click", TooltipMessage.ClickedTrigger())
       }
     )
     const style = Positioning.positionerStyle(tracked.positionMethod) +

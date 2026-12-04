@@ -5,12 +5,12 @@
  * services.
  */
 import { Note, NotesTag } from "#domain/Note"
+import { Notes } from "#notes/services/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Toaster, ToasterRelay, ToastProvider } from "effect/ui/kit"
 import { App } from "../fixtures/App.ts"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 import { AppRoute } from "../fixtures/routes.ts"
 
 // The shell is the new root. The toast list lives in the provider's own

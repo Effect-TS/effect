@@ -1,8 +1,8 @@
+import { DomainsApi } from "#domain/DomainsApi"
+import { Domains } from "#domains/services/Domains"
 import { Effect, Layer } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { DomainsApi } from "../api/DomainsApi.ts"
-import { Domains } from "../services/Domains.ts"
 
 const DomainsHandlers = HttpApiBuilder.group(
   DomainsApi,

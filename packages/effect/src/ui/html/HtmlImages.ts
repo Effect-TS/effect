@@ -1,7 +1,7 @@
 /**
  * The image loader, for loading an image the page doesn't show yet.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Context from "../../Context.ts"
@@ -11,7 +11,7 @@ import * as images from "./internal/images.ts"
 /**
  * An image to load, as the `<img>` attributes of the same names.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -35,7 +35,7 @@ export interface ImageSource {
  * a document an image stays loading. A test settles loads with `TestImages`
  * from `effect/ui/html/testing`.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -46,7 +46,7 @@ export interface Images {
 /**
  * The image loader. It defaults to one whose loads never settle.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */

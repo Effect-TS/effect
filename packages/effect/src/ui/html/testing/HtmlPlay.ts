@@ -67,7 +67,7 @@
  * }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -102,7 +102,7 @@ import * as TestHtmlHost from "./TestHtmlHost.ts"
  * The assertions `expect(locator)` offers in an `HtmlPlay`: the Play's,
  * plus checks on fields. The checks on fields want exactly one match.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -136,7 +136,7 @@ type PressDetails = Partial<
  * when no `Html.Host` is provided. With another `Html.Host`, `focus`, `blur`
  * and `toBeFocused` fail and `press` goes to the document.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -616,7 +616,7 @@ const htmlHost = (
  * HTML cursor over it. It takes what `Play.make` takes, and runs the same
  * end check when the scope closes.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -642,7 +642,7 @@ export const make = <
  * Mounts a `Case` on `TestHost`, sends its messages, settles, and returns
  * an `HtmlPlay` cursor over it, as `Play.fromCase` does.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

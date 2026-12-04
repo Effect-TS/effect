@@ -32,13 +32,16 @@ describe("runtimeperf registry", () => {
     }
   })
 
-  it("pairs every Arbitrary scenario across the native and fast-check implementations", () => {
+  it("pairs Arbitrary scenarios across implementations and measures bounded exhaustion only in Effect", () => {
     const { fixtures } = loadRegistry()
     const scenarios = Map.groupBy(
       fixtures.filter((fixture) => fixture.suite === "arbitrary"),
       (fixture) => fixture.scenario
     )
-    assert.equal(scenarios.size, 33)
+    const exhaustion = "arbitrary-filter-check-exhausted"
+    assert.deepEqual(scenarios.get(exhaustion)?.map((fixture) => fixture.implementation), ["effect"])
+    scenarios.delete(exhaustion)
+    assert.equal(scenarios.size, 34)
     for (const fixtures of scenarios.values()) {
       assert.deepEqual(fixtures.map((fixture) => fixture.implementation).sort(), ["effect", "fast-check-v4"])
       const metadata = (fixture) => ({
@@ -52,6 +55,23 @@ describe("runtimeperf registry", () => {
       })
       assert.deepEqual(metadata(fixtures[0]), metadata(fixtures[1]))
     }
+  })
+
+  it("keeps Arbitrary scaling diagnostics Effect-only", () => {
+    const { fixtures } = loadRegistry()
+    const diagnostics = fixtures.filter((fixture) => fixture.suite === "arbitrary-scaling")
+    assert.deepEqual(diagnostics.map((fixture) => fixture.name), [
+      "regexp-growing-sizes-native",
+      "regexp-unreachable-repeat-native",
+      "regexp-sparse-concat-native",
+      "regexp-concat-missing-length-native",
+      "regexp-concat-wide-gap-native",
+      "regexp-prefixed-repeat-native",
+      "regexp-repeat-after-larger-sample-native",
+      "record-sample-4-keys-native",
+      "record-sample-512-keys-native"
+    ])
+    assert.ok(diagnostics.every((fixture) => fixture.implementation === "effect"))
   })
 
   it("keeps the focused Schema diagnostics Effect-only", () => {

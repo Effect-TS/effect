@@ -23,9 +23,7 @@ export type Snippet = typeof Snippet.Type
 
 // A snippet's lines as plain text.
 export const textOf = (snippet: Snippet): ReadonlyArray<string> =>
-  snippet.lines.map((line) =>
-    line.map((token) => token.text).join("")
-  )
+  snippet.lines.map((line) => line.map((token) => token.text).join(""))
 
 const Files = Schema.Array(Snippet)
 
