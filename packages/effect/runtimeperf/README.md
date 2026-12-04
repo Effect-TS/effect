@@ -133,7 +133,9 @@ The `arbitrary` suite compares the native public API with direct fast-check v4 a
 measures derivation through the first recursive sample, steady-state recursive
 sampling, optional-Struct sampling, fixed-length string generation to exercise constraint pushdown,
 bounded Number generation, direct Uint8Array generation, a rare residual filter, a fixed-length unique array, and a
-mixed regular expression through cold derivation, warm generation, and shrinking. It also covers literal sampling as
+mixed regular expression through cold derivation, warm generation, and shrinking. The Effect-only `arbitrary-scaling` suite samples
+a nested repetition at every size from zero through 100, rebuilding the arbitrary for each measured operation so
+base/head comparisons perform the same exploration and include length-analysis costs. It also covers literal sampling as
 a runner baseline and the public `map`, `filter`, `filterMap`, and `all` combinators for tuples and records. The failure
 paths include a filtered failure with rejected shrink candidates, dependent `flatMap` sampling, shrinking, replay, a
 passing property, a failure that shrinks from `1000` to `1`, and replay of that failure. The

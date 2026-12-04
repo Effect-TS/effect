@@ -93,6 +93,26 @@ export const coldRegExpFirstSample = () => ({
   validate: validateRegExpValues(1)
 })
 
+export const regExpGrowingSizes = () => {
+  const pattern = /^[a-z]+(?:\.[a-z]+)*$/
+  const schema = Schema.String.check(Schema.isPattern(pattern))
+  return {
+    run: () => {
+      const arbitrary = Arbitrary.schema(schema)
+      const values: Array<string> = []
+      for (let size = 0; size <= 100; size++) {
+        values.push(Effect.runSync(Arbitrary.sampleEffect(arbitrary, { count: 1, size, seed: seed + size }))[0])
+      }
+      return values
+    },
+    validate: (values: ReadonlyArray<string>) => {
+      assert.equal(values.length, 101)
+      assert.ok(values.every((value, index) => pattern.test(value) && value.length <= Math.max(1, index)))
+      assert.ok(values.some((value) => value.length >= 90))
+    }
+  }
+}
+
 export const regExpSample64 = () => {
   const arbitrary = Arbitrary.schema(makeRegExpSchema())
   const program = Arbitrary.sampleEffect(arbitrary, { count: 64, maxDiscards: 0, seed, size: 48 })

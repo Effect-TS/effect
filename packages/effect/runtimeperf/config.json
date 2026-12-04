@@ -12,6 +12,36 @@
   },
   "suites": [
     {
+      "name": "arbitrary-scaling",
+      "fixtures": [
+        {
+          "file": "suites/arbitrary/fixtures/native.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "family": "arbitrary",
+            "astTags": [
+              "String"
+            ],
+            "path": "cold"
+          },
+          "cases": [
+            {
+              "name": "regexp-growing-sizes-native",
+              "export": "regExpGrowingSizes",
+              "scenario": "arbitrary-regexp-growing-sizes",
+              "operation": "derive-and-sample-growing-pattern",
+              "path": "cold",
+              "astTags": [
+                "String"
+              ],
+              "size": 100
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "protobuf",
       "fixtures": [
         {

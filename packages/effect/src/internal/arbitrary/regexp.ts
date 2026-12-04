@@ -539,82 +539,122 @@ class Parser {
   }
 }
 
-type Lengths = ReadonlyArray<boolean>
-type LengthCache = Map<Node, Lengths>
-
-function emptyLengths(limit: number): Array<boolean> {
-  return globalThis.Array(limit + 1).fill(false)
+interface Lengths {
+  // One bit per attainable UTF-16 length keeps cached repetition tables compact.
+  readonly words: Array<number>
+  // Earlier lengths are complete and never need to be recomputed when this limit grows.
+  limit: number
+  // Attainable bounds let concatenation skip lengths outside both input domains.
+  minimum: number
+  maximum: number
 }
 
-function concatenateLengths(left: Lengths, right: Lengths, limit: number): Array<boolean> {
-  const out = emptyLengths(limit)
-  for (let leftLength = 0; leftLength <= limit && leftLength < left.length; leftLength++) {
-    if (!left[leftLength]) continue
-    for (let rightLength = 0; rightLength + leftLength <= limit && rightLength < right.length; rightLength++) {
-      if (right[rightLength]) out[leftLength + rightLength] = true
+interface LengthCache {
+  readonly nodes: Map<Node, Lengths>
+  readonly sequences: Map<ReadonlyArray<Node>, ReadonlyArray<Lengths>>
+  readonly repetitions: Map<Node, Array<Lengths>>
+}
+
+function emptyLengths(): Lengths {
+  return { words: [], limit: -1, minimum: Infinity, maximum: -Infinity }
+}
+
+function hasLength(lengths: Lengths, length: number): boolean {
+  return ((lengths.words[length >>> 5] ?? 0) & (1 << (length & 31))) !== 0
+}
+
+function addLength(lengths: Lengths, length: number): void {
+  const index = length >>> 5
+  lengths.words[index] = (lengths.words[index] ?? 0) | (1 << (length & 31))
+  lengths.minimum = Math.min(lengths.minimum, length)
+  lengths.maximum = Math.max(lengths.maximum, length)
+}
+
+function mergeLengths(out: Lengths, source: Lengths): void {
+  out.minimum = Math.min(out.minimum, source.minimum)
+  out.maximum = Math.max(out.maximum, source.maximum)
+  for (let index = 0; index < source.words.length; index++) {
+    out.words[index] = (out.words[index] ?? 0) | (source.words[index] ?? 0)
+  }
+}
+
+function extendConcatenation(out: Lengths, left: Lengths, right: Lengths, limit: number): void {
+  const minimum = Math.max(out.limit + 1, left.minimum + right.minimum)
+  const maximum = Math.min(limit, left.maximum + right.maximum)
+  for (let length = minimum; length <= maximum; length++) {
+    const upper = Math.min(left.maximum, length - right.minimum)
+    for (let first = Math.max(left.minimum, length - right.maximum); first <= upper; first++) {
+      if (hasLength(left, first) && hasLength(right, length - first)) {
+        addLength(out, length)
+        break
+      }
     }
   }
-  return out
+  out.limit = limit
 }
 
-function repetitionLengths(node: Repetition, child: Lengths, limit: number): Array<boolean> {
-  const out = emptyLengths(limit)
-  const nullable = child[0] === true
+function repeatedLengths(node: Node, count: number, limit: number, cache: LengthCache): ReadonlyArray<Lengths> {
+  let rows = cache.repetitions.get(node)
+  if (rows === undefined) {
+    rows = [{ words: [1], limit: -1, minimum: 0, maximum: 0 }]
+    cache.repetitions.set(node, rows)
+  }
+  rows[0].limit = Math.max(rows[0].limit, limit)
+  const child = possibleLengths(node, limit, cache)
+  for (let index = 1; index <= count; index++) {
+    const row = rows[index] ??= emptyLengths()
+    if (row.limit < limit) extendConcatenation(row, child, rows[index - 1], limit)
+  }
+  return rows
+}
+
+function repetitionBounds(node: Repetition, child: Lengths, limit: number): readonly [number, number] {
   let smallestPositive = 1
-  while (smallestPositive <= limit && child[smallestPositive] !== true) smallestPositive++
+  while (smallestPositive <= limit && !hasLength(child, smallestPositive)) smallestPositive++
   const relevant = smallestPositive > limit ? 0 : Math.floor(limit / smallestPositive)
-  const minimum = nullable ? 0 : node.minimum
-  const maximum = Math.min(node.maximum ?? relevant, relevant)
-  if (minimum > maximum) return out
-  let current = emptyLengths(limit)
-  current[0] = true
-  for (let count = 0; count <= maximum; count++) {
-    if (count >= minimum) {
-      for (let length = 0; length <= limit; length++) if (current[length]) out[length] = true
-    }
-    if (count < maximum) current = concatenateLengths(current, child, limit)
-  }
-  return out
+  return [hasLength(child, 0) ? 0 : node.minimum, Math.min(node.maximum ?? relevant, relevant)]
 }
 
 function possibleLengths(node: Node, limit: number, cache: LengthCache): Lengths {
-  const cached = cache.get(node)
-  if (cached !== undefined && cached.length > limit) return cached
-  let out: Array<boolean>
+  let out = cache.nodes.get(node)
+  if (out === undefined) {
+    out = emptyLengths()
+    cache.nodes.set(node, out)
+  }
+  if (out.limit >= limit) return out
   switch (node._tag) {
     case "Literal": {
-      out = emptyLengths(limit)
-      if (node.value.length <= limit) out[node.value.length] = true
+      if (node.value.length <= limit) addLength(out, node.value.length)
       break
     }
     case "Character": {
-      out = emptyLengths(limit)
-      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 1) > 0) && limit >= 1) out[1] = true
-      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 2) > 0) && limit >= 2) out[2] = true
+      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 1) > 0) && limit >= 1) addLength(out, 1)
+      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 2) > 0) && limit >= 2) addLength(out, 2)
       break
     }
     case "Alternation": {
-      out = emptyLengths(limit)
       for (const child of node.nodes) {
         const lengths = possibleLengths(child, limit, cache)
-        for (let length = 0; length <= limit; length++) if (lengths[length]) out[length] = true
+        mergeLengths(out, lengths)
       }
       break
     }
     case "Concatenation": {
-      let current = emptyLengths(limit)
-      current[0] = true
-      for (const child of node.nodes) {
-        current = concatenateLengths(current, possibleLengths(child, limit, cache), limit)
-      }
-      out = current
+      out = sequenceSuffixLengths(node.nodes, limit, cache)[0]
+      cache.nodes.set(node, out)
       break
     }
-    case "Repetition":
-      out = repetitionLengths(node, possibleLengths(node.node, limit, cache), limit)
+    case "Repetition": {
+      const child = possibleLengths(node.node, limit, cache)
+      const [minimum, maximum] = repetitionBounds(node, child, limit)
+      const rows = repeatedLengths(node.node, maximum, limit, cache)
+      for (let count = minimum; count <= maximum; count++) {
+        mergeLengths(out, rows[count])
+      }
       break
+    }
   }
-  cache.set(node, out)
+  out.limit = limit
   return out
 }
 
@@ -623,27 +663,27 @@ function sequenceSuffixLengths(
   length: number,
   cache: LengthCache
 ): ReadonlyArray<Lengths> {
-  const out = new Array<Lengths>(nodes.length + 1)
-  const terminal = emptyLengths(length)
-  terminal[0] = true
-  out[nodes.length] = terminal
-  for (let index = nodes.length - 1; index >= 0; index--) {
-    out[index] = concatenateLengths(
-      possibleLengths(nodes[index], length, cache),
-      out[index + 1],
-      length
-    )
+  let rows = cache.sequences.get(nodes)
+  if (rows === undefined) {
+    rows = [...nodes.map(() => emptyLengths()), { words: [1], limit: -1, minimum: 0, maximum: 0 }]
+    cache.sequences.set(nodes, rows)
   }
-  return out
+  rows[nodes.length].limit = Math.max(rows[nodes.length].limit, length)
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    if (rows[index].limit < length) {
+      extendConcatenation(rows[index], possibleLengths(nodes[index], length, cache), rows[index + 1], length)
+    }
+  }
+  return rows
 }
 
 function generateSequence(
   nodes: ReadonlyArray<Node>,
   length: number,
   state: Model.GenerationState,
-  cache: LengthCache
+  cache: LengthCache,
+  suffixLengths = sequenceSuffixLengths(nodes, length, cache)
 ): string | undefined {
-  const suffixLengths = sequenceSuffixLengths(nodes, length, cache)
   let remaining = length
   let out = ""
   for (let index = 0; index < nodes.length; index++) {
@@ -652,7 +692,9 @@ function generateSequence(
     const tailLengths = suffixLengths[index + 1]
     const candidates: Array<number> = []
     for (let nodeLength = 0; nodeLength <= remaining; nodeLength++) {
-      if (nodeLengths[nodeLength] && tailLengths[remaining - nodeLength]) candidates.push(nodeLength)
+      if (hasLength(nodeLengths, nodeLength) && hasLength(tailLengths, remaining - nodeLength)) {
+        candidates.push(nodeLength)
+      }
     }
     if (candidates.length === 0) return undefined
     const nodeLength = candidates[Model.randomIndex(state, candidates.length)]
@@ -666,19 +708,11 @@ function generateSequence(
 
 function repetitionCounts(node: Repetition, length: number, cache: LengthCache): ReadonlyArray<number> {
   const child = possibleLengths(node.node, length, cache)
-  const nullable = child[0] === true
-  let smallestPositive = 1
-  while (smallestPositive <= length && child[smallestPositive] !== true) smallestPositive++
-  const relevant = smallestPositive > length ? 0 : Math.floor(length / smallestPositive)
-  const minimum = nullable ? 0 : node.minimum
-  const maximum = Math.min(node.maximum ?? relevant, relevant)
-  if (minimum > maximum) return []
+  const [minimum, maximum] = repetitionBounds(node, child, length)
+  const rows = repeatedLengths(node.node, maximum, length, cache)
   const counts: Array<number> = []
-  let current = emptyLengths(length)
-  current[0] = true
-  for (let count = 0; count <= maximum; count++) {
-    if (count >= minimum && current[length]) counts.push(count)
-    if (count < maximum) current = concatenateLengths(current, child, length)
+  for (let count = minimum; count <= maximum; count++) {
+    if (hasLength(rows[count], length)) counts.push(count)
   }
   return counts
 }
@@ -695,7 +729,7 @@ function generateExact(
     case "Character":
       return generateCharacter(node, length, state)
     case "Alternation": {
-      const candidates = node.nodes.filter((child) => possibleLengths(child, length, cache)[length])
+      const candidates = node.nodes.filter((child) => hasLength(possibleLengths(child, length, cache), length))
       return candidates.length === 0
         ? undefined
         : generateExact(candidates[Model.randomIndex(state, candidates.length)], length, state, cache)
@@ -706,13 +740,23 @@ function generateExact(
       const counts = repetitionCounts(node, length, cache)
       if (counts.length === 0) return undefined
       const count = counts[Model.randomIndex(state, counts.length)]
-      return generateSequence(globalThis.Array(count).fill(node.node), length, state, cache)
+      return generateSequence(
+        globalThis.Array(count).fill(node.node),
+        length,
+        state,
+        cache,
+        repeatedLengths(node.node, count, length, cache).slice(0, count + 1).reverse()
+      )
     }
   }
 }
 
-function canonicalSequence(nodes: ReadonlyArray<Node>, length: number, cache: LengthCache): string | undefined {
-  const suffixLengths = sequenceSuffixLengths(nodes, length, cache)
+function canonicalSequence(
+  nodes: ReadonlyArray<Node>,
+  length: number,
+  cache: LengthCache,
+  suffixLengths = sequenceSuffixLengths(nodes, length, cache)
+): string | undefined {
   let remaining = length
   let out = ""
   for (let index = 0; index < nodes.length; index++) {
@@ -720,7 +764,9 @@ function canonicalSequence(nodes: ReadonlyArray<Node>, length: number, cache: Le
     const nodeLengths = possibleLengths(node, remaining, cache)
     const tailLengths = suffixLengths[index + 1]
     let nodeLength = 0
-    while (nodeLength <= remaining && !(nodeLengths[nodeLength] && tailLengths[remaining - nodeLength])) nodeLength++
+    while (
+      nodeLength <= remaining && !(hasLength(nodeLengths, nodeLength) && hasLength(tailLengths, remaining - nodeLength))
+    ) nodeLength++
     if (nodeLength > remaining) return undefined
     const value = canonicalExact(node, nodeLength, cache)
     if (value === undefined) return undefined
@@ -737,7 +783,7 @@ function canonicalExact(node: Node, length: number, cache: LengthCache): string 
     case "Character":
       return canonicalCharacter(node, length)
     case "Alternation": {
-      const child = node.nodes.find((child) => possibleLengths(child, length, cache)[length])
+      const child = node.nodes.find((child) => hasLength(possibleLengths(child, length, cache), length))
       return child === undefined ? undefined : canonicalExact(child, length, cache)
     }
     case "Concatenation":
@@ -746,7 +792,12 @@ function canonicalExact(node: Node, length: number, cache: LengthCache): string 
       const count = repetitionCounts(node, length, cache)[0]
       return count === undefined
         ? undefined
-        : canonicalSequence(globalThis.Array(count).fill(node.node), length, cache)
+        : canonicalSequence(
+          globalThis.Array(count).fill(node.node),
+          length,
+          cache,
+          repeatedLengths(node.node, count, length, cache).slice(0, count + 1).reverse()
+        )
     }
   }
 }
@@ -761,7 +812,7 @@ function structuralShrinks(
   const lengths = possibleLengths(node, value.length, cache)
   const smaller: Array<number> = []
   for (let length = minimumLength; length < value.length; length++) {
-    if (lengths[length]) smaller.push(length)
+    if (hasLength(lengths, length)) smaller.push(length)
   }
   const candidates: Array<number> = []
   if (smaller.length > 0) {
@@ -837,14 +888,14 @@ export function compile(pattern: Pattern): Compiled | undefined {
   const node = addUnanchoredSurroundings(restricted, source, flags)
   const regExp = new globalThis.RegExp(source, flags)
   const minimum = minimumLength(node)
-  const cache: LengthCache = new Map()
+  const cache: LengthCache = { nodes: new Map(), sequences: new Map(), repetitions: new Map() }
   return {
     minimumLength: minimum,
     generate: (state, minimumLength, maximumLength) => {
       const lengths = possibleLengths(node, maximumLength, cache)
       const candidates: Array<number> = []
       for (let length = minimumLength; length <= maximumLength; length++) {
-        if (lengths[length]) candidates.push(length)
+        if (hasLength(lengths, length)) candidates.push(length)
       }
       if (candidates.length === 0) return undefined
       const offset = Model.randomLength(state, 0, candidates.length - 1)
