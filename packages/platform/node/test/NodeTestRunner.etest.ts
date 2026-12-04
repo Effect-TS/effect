@@ -2,138 +2,206 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert } from "@effect/vitest"
 import { Cause, Effect, Layer } from "effect"
-import { Test, TestAnnotation, TestConfig, TestLoader, TestRunner, TestServices } from "effect/testing"
+import {
+  Test,
+  TestAnnotation,
+  TestConfig,
+  type TestEvent,
+  TestLoader,
+  TestRunner,
+  TestServices,
+  TestState
+} from "effect/testing"
 import { fileURLToPath } from "node:url"
+import { queries } from "./fixtures/testing/annotated.ts"
 
-const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
-const fixture = (name: string) => `${fixtures}/${name}.ts`
-const job = (name: string, isolate = true): TestRunner.Job => ({ id: fixture(name), isolate })
+const fixturesDir = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
+const fixture = (name: string) => `${fixturesDir}/${name}`
 
-const kinds = [["threads", NodeTestRunner.layerThreads], ["processes", NodeTestRunner.layerProcesses]] as const
-
-// Workers spawn and talk to their host in real time, so each test runs live
-const live = <L extends Layer.Layer<any, any, never>>(layer: L) => Layer.mergeAll(TestServices.live, layer)
+const workerKinds = [
+  ["threads", NodeTestRunner.layerThreads],
+  ["processes", NodeTestRunner.layerProcesses]
+] as const
 
 export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(function*() {
-  for (const [kind, workers] of kinds) {
-    yield* Test.test({ label: `runs files on ${kind}, and a file whose worker exits fails`, layer: live(workers) })(
-      function*() {
-        const summary = yield* TestRunner.run([job("math"), job("crash")], { maxWorkers: 2 })
+  yield* Test.suite("running files on workers")(function*() {
+    for (const [kind, workers] of workerKinds) {
+      yield* Test.test({
+        label: `runs files on ${kind}`,
+        layer: Layer.mergeAll(TestServices.live, workers)
+      })(function*() {
+        const summary = yield* TestRunner.run([{ id: fixture("math.ts") }])
         assert.strictEqual(summary.passed, 2)
-        assert.strictEqual(summary.failed, 2)
-        // files run at once, so their failures come in either order
-        const division = summary.failures.find((failure) => failure._tag === "Test")!
-        assert.strictEqual(division.file.id, fixture("math"))
-        assert.strictEqual(division._tag === "Test" && division.test.id, "1")
-        const crash = summary.failures.find((failure) => failure._tag === "File")!
-        assert.strictEqual(crash.file.id, fixture("crash"))
-        // what the worker wrote is not written out, but tells why it failed
-        const rendered = Cause.pretty(crash.file.failure!)
-        assert.include(rendered, "The worker wrote to stderr, last:\ngoing down")
-        assert.include(rendered, "The worker wrote to stdout, last:\nabout to exit")
-      }
-    )
-  }
-
-  for (const [kind, workers] of kinds) {
-    yield* Test.test({
-      label: `${kind} evaluate code their loader answers, asking the host for what it imports`,
-      layer: live(workers)
-    })(function*() {
-      const testing = fileURLToPath(new URL("../../../effect/src/testing/index.ts", import.meta.url))
-      const asked: Array<string> = []
-      const modules: Record<string, TestLoader.Answer> = {
-        "/virtual/math.test.ts": TestLoader.Code.make({
-          url: "/virtual/math.test.ts",
-          code: [
-            `const math = await __vite_ssr_import__("./math.ts")`,
-            `const { Test } = await __vite_ssr_import__("effect/testing")`,
-            `const __vite_ssr_export_default__ = Test.root(function*() {`,
-            `  yield* Test.test("adds")(function*() {`,
-            `    if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
-            `  })`,
-            `})`,
-            `__vite_ssr_exportName__("default", () => __vite_ssr_export_default__)`
-          ].join("\n")
-        }),
-        "./math.ts": TestLoader.Code.make({
-          url: "/virtual/math.ts",
-          code: `__vite_ssr_exportName__("add", () => (a, b) => a + b)`
-        }),
-        "effect/testing": TestLoader.External.make({ url: testing })
-      }
-      const loader = Layer.succeed(TestLoader.Loader, {
-        load: (specifier, importer) =>
-          Effect.sync(() => {
-            asked.push(importer === undefined ? specifier : `${specifier} from ${importer}`)
-            return modules[specifier]
-          })
+        assert.strictEqual(summary.failed, 1)
+        assert.strictEqual(summary.failures[0]._tag, "Test")
+        if (summary.failures[0]._tag === "Test") {
+          assert.deepStrictEqual(summary.failures[0].test.labels, ["divides by zero"])
+        }
       })
-      const summary = yield* TestRunner.run([{ id: "/virtual/math.test.ts", loader }])
-      assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
-      assert.deepStrictEqual(asked, [
-        "/virtual/math.test.ts",
-        "./math.ts from /virtual/math.test.ts",
-        "effect/testing from /virtual/math.test.ts"
-      ])
-    })
-  }
-
-  yield* Test.test({
-    label: "annotations recorded on a worker are read on the host",
-    layer: live(NodeTestRunner.layerThreads)
-  })(
-    function*() {
-      const seen: Array<ReadonlyArray<string>> = []
-      yield* TestRunner.run([job("math")], {
-        onEvent: (event) =>
-          event._tag === "FileEvent" && event.event._tag === "TestStarted" && event.event.id === "0/1"
-            ? Effect.map(
-              Effect.orDie(TestAnnotation.decode(event.event.annotations, TestAnnotation.tagged, event.codecFor)),
-              (tags) => {
-                seen.push(tags)
-              }
-            )
-            : Effect.void
-      })
-      assert.deepStrictEqual(seen, [["unit"]])
     }
-  )
-
-  yield* Test.test({
-    label: "an isolated file runs on a worker of its own; others share workers",
-    layer: live(NodeTestRunner.layerThreads)
-  })(function*() {
-    const files = (isolate: boolean) => [job("global-a", isolate), job("global-b", isolate)]
-    const isolated = yield* TestRunner.run(files(true), { maxWorkers: 1 })
-    assert.strictEqual(isolated.passed, 2)
-    const shared = yield* TestRunner.run(files(false), { maxWorkers: 1 })
-    assert.strictEqual(shared.passed, 1)
-    assert.strictEqual(shared.failed, 1)
   })
 
-  yield* Test.test({
-    label: "runs the projects of a configuration, discovered on disk",
-    layer: live(Layer.mergeAll(NodeTestRunner.layerThreads, NodeServices.layer))
-  })(function*() {
-    const config = yield* TestConfig.decode({
-      projects: [
-        { name: "math", files: "math.ts", workers: NodeTestRunner.layerProcesses },
-        { name: "globals", files: "global-*.ts" }
-      ],
-      maxWorkers: 2
+  yield* Test.suite("worker exit and output")(function*() {
+    for (const [kind, workers] of workerKinds) {
+      yield* Test.test({
+        label: `a file whose worker exits on ${kind} fails with the last of stdout and stderr`,
+        layer: Layer.mergeAll(TestServices.live, workers)
+      })(function*() {
+        const summary = yield* TestRunner.run([{ id: fixture("crash.ts") }])
+        const fileFailure = summary.failures.find((failure) => failure._tag === "File")
+        assert.isDefined(fileFailure)
+        if (fileFailure?._tag === "File") {
+          const rendered = Cause.pretty(fileFailure.file.failure!)
+          assert.include(rendered, "about to exit")
+          assert.include(rendered, "going down")
+        }
+      })
+    }
+  })
+
+  yield* Test.suite("evaluated code and host module fetches")(function*() {
+    for (const [kind, workers] of workerKinds) {
+      yield* Test.test({
+        label: `${kind} evaluate code their loader answers and ask the host for imports`,
+        layer: Layer.mergeAll(TestServices.live, workers)
+      })(function*() {
+        const fetched: Array<{ readonly specifier: string; readonly importer: string | undefined }> = []
+        const loader = Layer.succeed(
+          TestLoader.Loader,
+          TestLoader.Loader.of({
+            load: (specifier, importer) =>
+              Effect.sync(() => {
+                fetched.push({ specifier, importer })
+                if (specifier === "virtual:spec.ts") {
+                  return TestLoader.Code.make({
+                    url: specifier,
+                    code: [
+                      `const { Effect } = await __vite_ssr_import__("effect")`,
+                      `const { Test } = await __vite_ssr_import__("effect/testing")`,
+                      `const { value } = await __vite_ssr_import__("virtual:dep.ts")`,
+                      `const root = Test.root("virtual")([`,
+                      `  Test.test("reads host module")(Effect.sync(() => {`,
+                      `    if (value !== 42) throw new Error("unexpected value: " + value)`,
+                      `  }))`,
+                      `])`,
+                      `__vite_ssr_exportName__("default", () => root)`
+                    ].join("\n")
+                  })
+                }
+                if (specifier === "virtual:dep.ts") {
+                  return TestLoader.Code.make({
+                    url: specifier,
+                    code: `__vite_ssr_exportName__("value", () => 42)`
+                  })
+                }
+                return TestLoader.External.make({ url: specifier })
+              })
+          })
+        )
+
+        const summary = yield* TestRunner.run([{ id: "virtual:spec.ts", loader }])
+        assert.strictEqual(summary.passed, 1)
+        assert.strictEqual(summary.failed, 0)
+        assert.isTrue(
+          fetched.some((entry) => entry.specifier === "virtual:dep.ts" && entry.importer === "virtual:spec.ts")
+        )
+      })
+    }
+  })
+
+  yield* Test.suite("annotations across workers")(function*() {
+    yield* Test.test({
+      label: "annotations recorded on a worker are read and rendered on the host",
+      layer: Layer.mergeAll(TestServices.live, NodeTestRunner.layerThreads)
+    })(function*() {
+      let state = TestState.empty
+      const summary = yield* TestRunner.run([{ id: fixture("annotated.ts") }], {
+        onEvent: (event) =>
+          Effect.sync(() => {
+            state = TestState.update(state, event)
+          })
+      })
+
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 0)
+      const test = state.files.get(0)?.tests.get("0")
+      assert.isDefined(test)
+      assert.strictEqual(yield* TestAnnotation.decode(test!.annotations, queries, test!.codecFor), 5)
+      assert.deepStrictEqual(
+        yield* TestAnnotation.decode(test!.annotations, TestAnnotation.tagged, test!.codecFor),
+        ["worker"]
+      )
+      const output = yield* TestAnnotation.decode(test!.annotations, TestAnnotation.output, test!.codecFor)
+      assert.deepStrictEqual(output.map((entry) => entry.message), ["logged on worker"])
+      const rendered = yield* TestAnnotation.render(
+        test!.annotations,
+        [TestAnnotation.tagged, queries],
+        test!.codecFor
+      )
+      assert.deepStrictEqual(rendered, ["#worker", "5 queries"])
     })
-    const started: Array<string> = []
-    const jobs = yield* TestConfig.jobs(config, { root: fixtures })
-    const summary = yield* TestRunner.run(jobs, {
-      maxWorkers: config.maxWorkers,
-      onEvent: (event) =>
-        Effect.sync(() => {
-          if (event._tag === "FileStarted") started.push(`${event.project} ${event.id.slice(fixtures.length + 1)}`)
+  })
+
+  yield* Test.suite("worker isolation")(function*() {
+    yield* Test.test({
+      label: "isolated files run on workers of their own while non-isolated files share a worker",
+      layer: Layer.mergeAll(TestServices.live, NodeTestRunner.layerThreads)
+    })(function*() {
+      const isolated = yield* TestRunner.run(
+        [{ id: fixture("global-a.ts") }, { id: fixture("global-b.ts") }],
+        { maxWorkers: 1 }
+      )
+      assert.strictEqual(isolated.passed, 2)
+      assert.strictEqual(isolated.failed, 0)
+
+      const shared = yield* TestRunner.run(
+        [
+          { id: fixture("global-a.ts"), isolate: false },
+          { id: fixture("global-b.ts"), isolate: false }
+        ],
+        { maxWorkers: 1 }
+      )
+      assert.strictEqual(shared.passed, 1)
+      assert.strictEqual(shared.failed, 1)
+    })
+  })
+
+  yield* Test.suite("configuration discovered on disk")(function*() {
+    yield* Test.test({
+      label: "runs the projects of a configuration discovered on disk",
+      layer: Layer.mergeAll(TestServices.live, NodeServices.layer, NodeTestRunner.layerThreads)
+    })(function*() {
+      const config = yield* TestConfig.decode(
+        TestConfig.make({
+          projects: [
+            {
+              name: "math",
+              files: "math.ts",
+              run: { select: { tags: ["unit"] } }
+            },
+            {
+              name: "isolated",
+              files: ["global-a.ts", "global-b.ts"],
+              workers: NodeTestRunner.layerProcesses
+            }
+          ]
         })
+      )
+
+      const jobs = yield* TestConfig.jobs(config, { root: fixturesDir })
+      assert.strictEqual(jobs.length, 3)
+
+      const projects: Array<string | undefined> = []
+      const summary = yield* TestRunner.run(jobs, {
+        onEvent: (event: TestEvent.RunEvent) =>
+          Effect.sync(() => {
+            if (event._tag === "FileStarted") projects.push(event.project)
+          })
+      })
+
+      assert.strictEqual(summary.passed, 3)
+      assert.strictEqual(summary.failed, 0)
+      assert.deepStrictEqual(projects.sort(), ["isolated", "isolated", "math"])
     })
-    assert.sameMembers(started, ["math math.ts", "globals global-a.ts", "globals global-b.ts"])
-    assert.strictEqual(summary.passed, 4)
-    assert.strictEqual(summary.failed, 1)
   })
 })

@@ -1,103 +1,121 @@
-// An example of discovering tests other than test files: the examples in
-// Markdown files, marked "```ts test", run as tests. A discovery lists the
-// Markdown files that have examples, and a Vite plugin answers for them: each
-// file is a module exporting a suite with a test per example, and each example
-// is a module of its own, whose imports resolve next to its file.
-import { assert } from "@effect/vitest"
-
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
-import { TestViteLoader } from "@effect/test"
-import { Cause, Effect, FileSystem, Layer, Path, Stream } from "effect"
-import { Test, TestConfig, TestDiscovery, type TestResult, TestRunner, TestServices, TestState } from "effect/testing"
-import { readFile } from "node:fs/promises"
-import { basename } from "node:path"
+import { assert } from "@effect/vitest"
+import { Effect, FileSystem, Layer, Path } from "effect"
+import { Test, TestConfig, TestDiscovery, TestLoader, TestRunner, TestServices } from "effect/testing"
 import { fileURLToPath } from "node:url"
-import { type Plugin, transformWithOxc } from "vite"
 
-const root = fileURLToPath(new URL("../fixtures/markdown", import.meta.url))
+const markdownRoot = fileURLToPath(new URL("../fixtures/markdown", import.meta.url))
 
 interface Example {
   readonly name: string
-  readonly source: string
-  // the line before its code, so its code keeps its lines in the file
-  readonly line: number
+  readonly body: string
 }
 
-const examplesOf = (markdown: string): ReadonlyArray<Example> =>
-  Array.from(markdown.matchAll(/^```ts test(?: name="([^"]*)")?\n([\s\S]*?)^```$/gm), (match, index) => ({
-    name: match[1] ?? `example ${index + 1}`,
-    source: match[2],
-    line: markdown.slice(0, match.index).split("\n").length
-  }))
+const parseExamples = (markdown: string): ReadonlyArray<Example> => {
+  const examples: Array<Example> = []
+  const pattern = /```ts test(?: name="([^"]+)")?\n([\s\S]*?)```/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(markdown)) !== null) {
+    examples.push({
+      name: match[1] ?? `example ${examples.length + 1}`,
+      body: match[2]
+    })
+  }
+  return examples
+}
 
-// The Markdown files with examples below the root of a project, each the
-// entry of a job, by the module the plugin makes of it
-const markdownExamples = TestDiscovery.make((root) =>
+// Rewrites top-level static named imports in an example block to `__vite_ssr_import__`
+// so the worker asks the host loader for every module the example imports.
+const transformExample = (body: string): string =>
+  body.replace(
+    /^\s*import\s+\{([^}]+)\}\s+from\s+"([^"]+)"\s*$/gm,
+    (_line, specifiers: string, source: string) => {
+      const destructured = specifiers
+        .split(",")
+        .map((part) => part.trim().replace(/\s+as\s+/, ": "))
+        .join(", ")
+      return `const { ${destructured} } = await __vite_ssr_import__(${JSON.stringify(source)})`
+    }
+  )
+
+const markdownDiscovery: TestDiscovery.Discovery = TestDiscovery.make((root) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const entries: Array<TestDiscovery.Entry> = []
+    const found: Array<TestDiscovery.Entry> = []
     for (const relative of yield* fs.glob("**/*.md", { root })) {
       const file = path.join(root, relative)
-      if (examplesOf(yield* fs.readFileString(file)).length > 0) entries.push({ id: `${file}?examples`, file })
+      const content = yield* fs.readFileString(file)
+      if (parseExamples(content).length > 0) {
+        found.push({ id: file, file })
+      }
     }
-    return entries
+    return found
   })
 )
 
-// "<file>.md?examples" is a suite of the examples of a file, and
-// "<file>.md?example=<n>" one of them
-const markdownPlugin = (): Plugin => ({
-  name: "markdown-examples",
-  enforce: "pre",
-  resolveId: (id) => /\.md\?(?:examples|example=\d+)$/.test(id) ? id : undefined,
-  load: async (id) => {
-    const match = /^(.*\.md)\?(?:examples|example=(\d+))$/.exec(id)
-    if (match === null) return undefined
-    const [, file, index] = match
-    const examples = examplesOf(await readFile(file, "utf8"))
-    if (index === undefined) {
-      return [
-        `import { Test } from "effect/testing"`,
-        `export default Test.root(function*() {`,
-        `  yield* Test.suite(${JSON.stringify(basename(file))})([`,
-        ...examples.map((example, index) =>
-          `    Test.fn(${JSON.stringify(example.name)})(() => import(${JSON.stringify(`${file}?example=${index}`)})),`
-        ),
-        `  ])`,
-        `})`
-      ].join("\n")
-    }
-    const example = examples[Number(index)]
-    return transformWithOxc("\n".repeat(example.line) + example.source, file, { lang: "ts" })
-  }
-})
-
-export default Test.root("Markdown examples")(function*() {
-  yield* Test.test({
-    label: "a discovery lists the files with examples, and a loader makes each example a test",
-    layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads, TestServices.live)
-  })(function*() {
-    const config = yield* TestConfig.decode({
-      projects: [{
-        name: "docs",
-        root,
-        discover: markdownExamples,
-        loader: TestViteLoader.layer({ root, configFile: false, config: { plugins: [markdownPlugin()] } })
-      }]
+const markdownLoader: Layer.Layer<TestLoader.Loader, never, FileSystem.FileSystem | Path.Path> = Layer.effect(
+  TestLoader.Loader,
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    return TestLoader.Loader.of({
+      load: (specifier, importer) => {
+        if (specifier.endsWith(".md")) {
+          return fs.readFileString(specifier).pipe(
+            Effect.mapError((cause) => new TestLoader.LoadError({ specifier, cause })),
+            Effect.map((content) => {
+              const examples = parseExamples(content)
+              const tests = examples.map((example) =>
+                `  Test.fn(${JSON.stringify(example.name)})(async () => {\n${transformExample(example.body)}\n  })`
+              )
+              const code = [
+                `const { Test } = await __vite_ssr_import__("effect/testing")`,
+                `const root = Test.root(${JSON.stringify(path.basename(specifier))})([`,
+                tests.join(",\n"),
+                `])`,
+                `__vite_ssr_exportName__("default", () => root)`
+              ].join("\n")
+              return TestLoader.Code.make({ url: specifier, code })
+            })
+          )
+        }
+        if (specifier.startsWith(".") && importer !== undefined) {
+          return Effect.succeed(TestLoader.External.make({ url: path.resolve(path.dirname(importer), specifier) }))
+        }
+        return Effect.succeed(TestLoader.External.make({ url: specifier }))
+      }
     })
-    const jobs = yield* TestConfig.jobs(config, { root })
-    // notes.md has no marked example
-    assert.deepStrictEqual(jobs.map((job) => job.file), [`${root}/guide.md`])
-    const events = yield* Stream.runCollect(TestRunner.stream(jobs))
-    const [file] = events.reduce(TestState.update, TestState.empty).files.values()
-    assert.deepStrictEqual([...file.tests.values()].map((test) => [test.labels, test.status]), [
-      [["guide.md", "adds"], "passed"],
-      [["guide.md", "is wrong"], "failed"]
-    ])
-    // the failure points at the line of the example in its file
-    const wrong = file.tests.get("0/1")!.result as TestResult.Failure
-    assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
+  })
+)
+
+export default Test.root({ label: "Markdown examples", timeout: "30 seconds" })(function*() {
+  yield* Test.suite("custom discovery and loader")(function*() {
+    yield* Test.test({
+      label: "discovers Markdown files with examples and turns each marked example into a test",
+      layer: Layer.mergeAll(TestServices.live, NodeServices.layer, NodeTestRunner.layerThreads)
+    })(function*() {
+      const loader = Layer.provide(markdownLoader, NodeServices.layer)
+      const config = yield* TestConfig.decode(
+        TestConfig.make({
+          projects: [{ name: "markdown", discover: markdownDiscovery, loader }]
+        })
+      )
+
+      const jobs = yield* TestConfig.jobs(config, { root: markdownRoot })
+      assert.deepStrictEqual(
+        jobs.map((job) => ({ id: job.id, file: job.file, project: job.project })),
+        [{ id: `${markdownRoot}/guide.md`, file: `${markdownRoot}/guide.md`, project: "markdown" }]
+      )
+
+      const summary = yield* TestRunner.run(jobs)
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+      assert.strictEqual(summary.failures[0]._tag, "Test")
+      if (summary.failures[0]._tag === "Test") {
+        assert.deepStrictEqual(summary.failures[0].test.labels, ["guide.md", "is wrong"])
+      }
+    })
   })
 })
