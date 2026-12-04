@@ -309,36 +309,13 @@ it.layer(TestHost.layer())("view", (it) => {
       )
     }))
 
-  it.effect("viewBlocks renders the blocks without a container", () =>
+  it.effect("viewBlocks renders one node per top-level block, keeping empty slots, without a container", () =>
     Effect.gen(function*() {
-      const document = parseMarkdown(lines("# Title", "", "Prose."))
+      yield* spyWarn
+      const document = parseMarkdown(lines("# Title", "", "::Missing", "", "Prose."))
       const html = yield* HtmlServer.renderToHtml(
         Html.component({
           name: "Blocks",
-          model: Schema.Struct({}),
-          message: Schema.Never
-        }).make({
-          init: () => ({}),
-          update: ($) => $.model,
-          view: (h) => h.article.children(Markdown.viewBlocks(h, document))
-        }),
-        {},
-        { budget: 0 }
-      )
-
-      assert.strictEqual(
-        withoutMarkers(html.html),
-        "<article><h1>Title</h1><p>Prose.</p></article>"
-      )
-    }))
-
-  it.effect("viewBlocks keeps top-level slots aligned when an island renders nothing", () =>
-    Effect.gen(function*() {
-      yield* spyWarn
-      const document = parseMarkdown(lines("::MissingSlot", "", "After."))
-      const html = yield* HtmlServer.renderToHtml(
-        Html.component({
-          name: "AlignedBlocks",
           model: Schema.Struct({}),
           message: Schema.Never
         }).make({
@@ -357,7 +334,7 @@ it.layer(TestHost.layer())("view", (it) => {
 
       assert.strictEqual(
         withoutMarkers(html.html),
-        "<article><section data-block=\"0\"></section><section data-block=\"1\"><p>After.</p></section></article>"
+        "<article><section data-block=\"0\"><h1>Title</h1></section><section data-block=\"1\"></section><section data-block=\"2\"><p>Prose.</p></section></article>"
       )
     }))
 })
