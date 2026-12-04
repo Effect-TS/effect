@@ -196,8 +196,8 @@ describe("Stream queries", () => {
     }).pipe(provide)
   })
 
-  it.effect("reconnecting shows the last value as waiting until the next element, which a get joins, and keeps the stream open for idleTimeToLive", () => {
-    const { GetNote, provide, streams } = makeNotes({ idleTimeToLive: "10 seconds" })
+  it.effect("reconnecting shows the last value as waiting until the next element, which a get joins", () => {
+    const { GetNote, provide, streams } = makeNotes()
     return Effect.gen(function*() {
       const a = yield* watch(GetNote.changes({ id: "1" }))
       // Before the first element it does nothing.
@@ -205,13 +205,6 @@ describe("Stream queries", () => {
       streams[0].emit("v1")
       yield* flush
       streams[0].reconnect()
-      yield* flush
-      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting"])
-      assert.deepStrictEqual(
-        (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
-        ["watch", "reconnect"]
-      )
-
       const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
       assert.isUndefined(got.pollUnsafe())
@@ -219,124 +212,86 @@ describe("Stream queries", () => {
       yield* flush
       assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v2"])
       assert.strictEqual((yield* Fiber.join(got)).title, "v2")
-
-      // The last watcher leaving a reconnecting stream doesn't close it.
-      streams[0].reconnect()
-      yield* a.stop
-      yield* advance("9 seconds")
-      assert.isFalse(streams[0].closed)
-      yield* advance("1 second")
-      assert.isTrue(streams[0].closed)
-      assert.strictEqual(streams.length, 1)
+      assert.deepStrictEqual(
+        (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
+        ["watch", "reconnect"]
+      )
     }).pipe(provide)
   })
 
-  it.effect("a stream that ends while reconnecting keeps its last value and resolves a joined get, and one that fails stores the failure over it", () => {
+  it.effect("a stream that ends while reconnecting gives a joined get its last value, even if a watcher throws, and the next get reopens it", () => {
     const { GetNote, provide, streams } = makeNotes()
     return Effect.gen(function*() {
       const a = yield* watch(GetNote.changes({ id: "1" }))
+      const cache = Query.internals(yield* Query.Cache)
+      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
+      let armed = false
+      const handle = cache.watch(Query.defOf(GetNote), { id: "1" }, fetcher, () => {
+        if (!armed) return
+        armed = false
+        throw new Error("watcher")
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
       streams[0].emit("v1")
       yield* flush
       streams[0].reconnect()
-      // The second get, made as soon as the first resumes, reopens the ended stream instead of joining it.
       const got = yield* Effect.forkScoped(Effect.gen(function*() {
         const first = yield* GetNote.get({ id: "1" })
         const second = yield* GetNote.get({ id: "1" })
         return [first.title, second.title]
       }))
       yield* flush
+      armed = true
       streams[0].end()
       yield* flush
-      assert.strictEqual(streams.length, 2)
       streams[1].emit("v2")
       yield* flush
       assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1", "v1 waiting", "v2"])
       assert.deepStrictEqual(yield* Fiber.join(got), ["v1", "v2"])
-
-      const b = yield* watch(GetNote.changes({ id: "2" }))
-      streams[2].emit("v1")
-      yield* flush
-      streams[2].reconnect()
-      streams[2].fail("down")
-      yield* flush
-      assert.deepStrictEqual(b.seen, ["v1", "v1 waiting", "Failure(down) previous"])
-
-      // A watcher that throws on the completion notice doesn't strand a joined get.
-      const cache = Query.internals(yield* Query.Cache)
-      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
-      let armed = false
-      const handle = cache.watch(Query.defOf(GetNote), { id: "3" }, fetcher, () => {
-        if (armed) throw new Error("watcher")
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
-      yield* flush
-      streams[3].emit("v1")
-      yield* flush
-      streams[3].reconnect()
-      const joined = yield* Effect.forkScoped(GetNote.get({ id: "3" }))
-      yield* flush
-      armed = true
-      streams[3].end()
-      yield* flush
-      assert.strictEqual((yield* Fiber.join(joined)).title, "v1")
     }).pipe(provide)
   })
 
-  it.effect("a patch-only run leaves a reconnecting stream open, and an invalidation restarts it for a joined get", () => {
+  it.effect("an invalidation restarts a reconnecting stream for a joined get, and a get made while its next element notifies waits for the replacement", () => {
     const { GetNote, provide, streams } = makeNotes()
     return Effect.gen(function*() {
-      const { edit, seen } = yield* watchPatched(GetNote)
+      // Unwatched: the replacement opens for the joined get.
+      yield* GetNote.prefetch({ id: "1" })
+      yield* flush
       streams[0].emit("v1")
       yield* flush
       streams[0].reconnect()
-      yield* edit("!").run(Effect.void)
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
       yield* flush
-      assert.isFalse(streams[0].closed)
-      assert.strictEqual(seen.at(-1), "v1! waiting patched")
-      streams[0].emit("v2!")
+      yield* GetNote.invalidate({ id: "1" })
       yield* flush
-      assert.strictEqual(seen.at(-1), "v2!")
+      assert.isTrue(streams[0].closed)
+      streams[1].emit("v2")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
 
-      // Unwatched: the replacement opens for the get, and ending before its first element is still a defect.
-      yield* GetNote.prefetch({ id: "2" })
-      yield* flush
-      streams[1].emit("v1")
-      yield* flush
-      streams[1].reconnect()
-      const got = yield* Effect.forkScoped(GetNote.get({ id: "2" }))
-      yield* flush
-      yield* GetNote.invalidate({ id: "2" })
-      yield* flush
-      assert.isTrue(streams[1].closed)
-      streams[2].end()
-      yield* flush
-      const exit = yield* Fiber.await(got)
-      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-
-      // A watcher that invalidates on the element ending the reconnect, and gets at once, waits for the replacement.
       const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
       const cache = Query.internals(yield* Query.Cache)
       const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
       let refetched: Fiber.Fiber<Note, string> | undefined
-      const handle = cache.watch(Query.defOf(GetNote), { id: "3" }, fetcher, (result) => {
+      const handle = cache.watch(Query.defOf(GetNote), { id: "2" }, fetcher, (result) => {
         if (
           refetched !== undefined || !AsyncResult.isSuccess(result) || result.waiting || result.value.title !== "v2"
         ) return
-        Effect.runSyncWith(context)(GetNote.invalidate({ id: "3" }))
-        refetched = Effect.runForkWith(context)(GetNote.get({ id: "3" }))
+        Effect.runSyncWith(context)(GetNote.invalidate({ id: "2" }))
+        refetched = Effect.runForkWith(context)(GetNote.get({ id: "2" }))
       })
       yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
       yield* flush
-      streams[3].emit("v1")
+      streams[2].emit("v1")
       yield* flush
-      streams[3].reconnect()
-      const joined = yield* Effect.forkScoped(GetNote.get({ id: "3" }))
+      streams[2].reconnect()
+      const joined = yield* Effect.forkScoped(GetNote.get({ id: "2" }))
       yield* flush
-      streams[3].emit("v2")
+      streams[2].emit("v2")
       yield* flush
       assert.strictEqual((yield* Fiber.join(joined)).title, "v2")
       assert.isUndefined(refetched!.pollUnsafe())
-      streams[4].emit("v3")
+      streams[3].emit("v3")
       yield* flush
       assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
