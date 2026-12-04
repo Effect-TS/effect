@@ -1517,9 +1517,10 @@ export const StreamService: <Self>() => <
  * @category utils
  * @since 4.2.0
  */
-export const reconnecting: Effect.Effect<void> = Effect.contextWith((context) =>
-  Effect.sync(Context.get(context, Reconnect))
-)
+export const reconnecting: Effect.Effect<void> = Effect.contextWith((context) => {
+  Context.get(context, Reconnect)()
+  return Effect.void
+})
 
 /**
  * A declared invalidation tag. A tag is a plain name, so two
@@ -5112,7 +5113,7 @@ interface LiveOps {
 
 /** Set by an open stream's fiber, so `reconnecting` finds its entry. */
 const Reconnect = Context.Reference<() => void>("effect/ui/Query/Reconnect", {
-  defaultValue: () => () => {}
+  defaultValue: () => constVoid
 })
 
 const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
@@ -5137,13 +5138,6 @@ const liveOps: LiveOps = {
       env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
       env.emit(entry)
     }
-    // Resumes the `get`s that joined while reconnecting, before any watcher can add a `get` for a successor.
-    const reconnected = (value: unknown): boolean => {
-      if (!fetch.reconnecting) return false
-      fetch.reconnecting = undefined
-      env.resumeAll(entry.waiters, Exit.succeed(value))
-      return true
-    }
     return Effect.provideService(
       Effect.andThen(
         Stream.runForEachArray(stream, (chunk) =>
@@ -5155,7 +5149,12 @@ const liveOps: LiveOps = {
               env.save(entry, result)
               entry.result = result
               confirmHeld(entry)
-              const joined = reconnected(value)
+              // The `get`s that joined a reconnect resume before any watcher can add one for a successor.
+              const joined = fetch.reconnecting
+              if (joined) {
+                fetch.reconnecting = undefined
+                env.resumeAll(entry.waiters, Exit.succeed(value))
+              }
               env.emit(entry)
               if (joined) env.afterQuiet(entry)
               return Effect.void
@@ -5176,8 +5175,10 @@ const liveOps: LiveOps = {
           if (entry.fetch === fetch) {
             return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
           }
-          // Ended while reconnecting: it completes after its last element.
-          if (entry.live === fetch) reconnected((entry.result as AsyncResult.Success<any, any>).value)
+          // Ended while reconnecting: the `get`s that joined take the last value.
+          if (entry.live === fetch) {
+            env.resumeAll(entry.waiters, Exit.succeed((entry.result as AsyncResult.Success<any, any>).value))
+          }
           return Effect.void
         })
       ),
@@ -6592,16 +6593,13 @@ const buildCache = (
     entry.deferred = undefined
     entry.deferredParent = undefined
     entry.deferredWatcher = undefined
-    // A live stream closes, and a watched entry opens another. One with `get`s waiting restarts for them.
-    if (entry.live !== undefined) {
-      if (entry.waiters.size > 0) return replaceFetch(entry, entry.live, parent)
-      dropFetch(entry)
-    }
+    // A live stream closes, and a watched entry, or one with `get`s waiting on a reconnect, opens another.
+    if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
       return replaceFetch(entry, entry.fetch, parent)
     }
-    if (entry.watchers.size > 0) {
+    if (entry.watchers.size > 0 || entry.waiters.size > 0) {
       const build = survivingBuild(entry)
       if (build !== undefined) {
         ensureFetch(entry, trigger, build, parent, deferredWatcher)
