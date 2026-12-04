@@ -627,20 +627,7 @@ export const ssr = <
       if (now() < deadline) yield* TestClock.setTime(deadline)
       return yield* stepUntil(() => adoptedDone, deadline)
     })
-    if (!(yield* adoptedOrFallback)) {
-      return yield* new SsrError({
-        problems: mounted.waiting().map((path) =>
-          `${path}: still waiting for its Layer to adopt when the budget was spent`
-        )
-      })
-    }
-    // `adopted` can resume before the flush that adopted the last instance commits; its nodes are claimed by now.
-    judge()
-    // The fold of the server's state as the client evaluates it: each instance at its adoption, a waiting
-    // one included, before any update such as an `onMount`'s.
-    const clientHead = server.htmlHead(mounted.adoptionHead())
-
-    // -- checks ---------------------------------------------------------------
+    const adoptedAll = yield* adoptedOrFallback
     for (const failure of rendered.failures) {
       if (failure.path === mounted.path) {
         problems.push(
@@ -654,6 +641,21 @@ export const ssr = <
         `${mounted.path}: the root failed on the client: ${Cause.pretty(crashed)}`
       )
     }
+    if (!adoptedAll) {
+      for (const path of mounted.waiting()) {
+        problems.push(
+          `${path}: still waiting for its Layer to adopt when the budget was spent`
+        )
+      }
+      return yield* new SsrError({ problems })
+    }
+    // `adopted` can resume before the flush that adopted the last instance commits; its nodes are claimed by now.
+    judge()
+    // The fold of the server's state as the client evaluates it: each instance at its adoption, a waiting
+    // one included, before any update such as an `onMount`'s.
+    const clientHead = server.htmlHead(mounted.adoptionHead())
+
+    // -- checks ---------------------------------------------------------------
     const adopted = adoptedEntries.map((entry) => entry.path)
     const shipped = hydrating.shipped()
     for (const path of Object.keys(state)) {
