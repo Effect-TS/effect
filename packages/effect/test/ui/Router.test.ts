@@ -1228,8 +1228,8 @@ describe("Router", { concurrent: false }, () => {
         assert.strictEqual(settled.length, 2)
         assert.strictEqual(root.model()?.route._tag, "Person")
 
-        // A search that doesn't decode is the catch-all route, not a page load.
-        assert.strictEqual(yield* router.navigate("/people/1?%"), "navigated")
+        // A malformed path escape is the catch-all route, not a page load.
+        assert.strictEqual(yield* router.navigate("/people/a%ZZ"), "navigated")
         yield* TestHost.settle
         assert.strictEqual(root.model()?.route._tag, "NotFound")
         assert.deepStrictEqual(history.loaded(), [])
