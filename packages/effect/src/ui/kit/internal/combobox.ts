@@ -1256,7 +1256,7 @@ const rtlOf = (
   dir: "ltr" | "rtl" | undefined,
   reads: Directed["reads"],
   css: boolean
-): boolean => dir !== undefined ? dir === "rtl" : rightToLeft(reads.provider, css)
+): boolean => dir !== undefined ? dir === "rtl" : rightToLeft(reads.direction, css)
 
 type Handlers<P, E> = {
   readonly [K in Message["_tag"]]: (
@@ -1439,7 +1439,7 @@ export const make = <P, E, V extends string = string>(
   ) => {
     const props = settingsOf(p.props)
     const chipsRtl = rtlOf(props.dir, p.reads, model.chipsRtl)
-    const css = props.dir === undefined && p.reads.provider === undefined
+    const css = props.dir === undefined && p.reads.direction === undefined
     const open = props.open
     const inline = props.inline === true
     const inPopup = props.inputInPopup === true

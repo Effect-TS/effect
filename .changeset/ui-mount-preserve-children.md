@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Remove only rendered children when emptying or replacing children of a UI element with a Mount, so DOM nodes managed by the Mount are preserved.
+Preserve DOM children owned by a `Mount` when clearing or fully replacing an element's rendered children during UI reconciliation.

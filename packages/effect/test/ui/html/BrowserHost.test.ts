@@ -1111,6 +1111,38 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(document.activeElement).toBe(other)
       }).pipe(Effect.scoped))
 
+    it.effect("a new element that moves itself into the document and takes focus while it is built keeps the focus", () =>
+      Effect.gen(function*() {
+        // Its attribute callback runs before the element it is built into is placed.
+        if (customElements.get("x-takes-focus") === undefined) {
+          customElements.define(
+            "x-takes-focus",
+            class extends HTMLElement {
+              static observedAttributes = ["data-go"]
+              attributeChangedCallback() {
+                this.tabIndex = 0
+                document.body.append(this)
+                this.focus()
+              }
+            }
+          )
+        }
+        const Page = Html.component({
+          name: "TakesFocus",
+          model: Schema.Null,
+          message: ListMessage
+        }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) => h.div(h.el("x-takes-focus").attr("data-go", ""))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Page, {}, app)
+        const element = app.querySelector("x-takes-focus")
+        expect(element?.parentElement?.parentElement).toBe(app)
+        expect(document.activeElement).toBe(element)
+      }).pipe(Effect.scoped))
+
     it.effect("a keyed reorder uses moveBefore when the parent supports it", () =>
       Effect.gen(function*() {
         const app = yield* container
@@ -1396,7 +1428,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
 
     it.effect(
-      "skips a subtree it gives again with no controlled properties, restores one that gains them, and lets the old one go",
+      "skips a subtree it gives again with no controlled properties from the first render, restores one that gains them, and lets the old one go",
       () =>
         Effect.gen(function*() {
           const RowDef = Html.component({
@@ -1429,8 +1461,9 @@ describe("BrowserHost", { concurrent: false }, () => {
             root.send(LazyMessage.Tick())
             return tick
           })
-          yield* next
+          // Not even the first render after the row is built looks at it again.
           reads = 0
+          yield* next
           yield* next
           assert.strictEqual(app.querySelector("p")!.textContent, "2")
           assert.strictEqual(reads, 0)
@@ -4263,37 +4296,33 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
-    it.effect("preserves Mount-managed DOM nodes when emptying or replacing rendered children", () =>
+    it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
       Effect.gen(function*() {
-        let adopted: HTMLElement | undefined
-        const AttachAside = Mount.make(
-          "AttachAside",
+        let mounted: HTMLElement | undefined
+        const Attach = Mount.make(
+          "Attach",
           { args: {} },
           (host: HTMLElement) =>
-            Effect.acquireRelease(
-              Effect.sync(() => {
-                adopted = document.createElement("aside")
-                adopted.textContent = "external"
-                host.prepend(adopted)
-                return Component.noop
-              }),
-              () => Effect.sync(() => adopted?.remove())
-            )
+            Effect.sync(() => {
+              mounted = document.createElement("aside")
+              host.appendChild(mounted)
+              return Component.noop
+            })
         )
-        const Mode = Schema.Literals(["two", "empty", "replaced"])
+        const Mode = Schema.Literals(["initial", "replaced", "empty"])
         const Box = Html.component({
           name: "Box",
           model: Mode,
           message: Mode
         }).make({
-          init: () => "two" as const,
+          init: () => "initial" as const,
           update: (_, next) => next,
           view: (h, mode) =>
-            h.div.onMount(AttachAside()).children(
-              mode === "two"
-                ? [h.span.key("a").children("a"), h.span.key("b").children("b")]
+            h.div.onMount(Attach()).children(
+              mode === "initial"
+                ? [h.span("a"), h.span("b")]
                 : mode === "replaced"
-                ? [h.p.key("c").children("c"), h.p.key("d").children("d")]
+                ? [h.p("c"), h.p("d")]
                 : []
             )
         })
@@ -4301,30 +4330,17 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Box, {}, app)
         yield* tick
         const host = app.querySelector("div")!
-        assert.isDefined(adopted)
-        assert.strictEqual(adopted!.parentNode, host)
-        assert.strictEqual(host.querySelectorAll("span").length, 2)
-
-        // Emptying rendered children (N -> 0) removes only rendered children.
-        root.send("empty")
-        yield* tick
-        assert.strictEqual(adopted!.parentNode, host)
-        assert.isTrue(adopted!.isConnected)
-        assert.strictEqual(host.querySelectorAll("span").length, 0)
-        assert.deepStrictEqual(Array.from(host.children), [adopted!])
-
-        // Repopulating then replacing all rendered children (N -> M) keeps the Mount node connected.
-        root.send("two")
-        yield* tick
-        assert.strictEqual(adopted!.parentNode, host)
-        assert.strictEqual(host.querySelectorAll("span").length, 2)
+        assert.strictEqual(mounted?.parentNode, host)
 
         root.send("replaced")
         yield* tick
-        assert.strictEqual(adopted!.parentNode, host)
-        assert.isTrue(adopted!.isConnected)
-        assert.strictEqual(host.querySelectorAll("span").length, 0)
-        assert.strictEqual(host.querySelectorAll("p").length, 2)
+        assert.strictEqual(mounted!.parentNode, host)
+        assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
+
+        root.send("empty")
+        yield* tick
+        assert.strictEqual(mounted!.parentNode, host)
+        assert.deepStrictEqual(Array.from(host.children), [mounted])
       }).pipe(Effect.scoped))
 
     const Field = Html.ref("Field", "input")

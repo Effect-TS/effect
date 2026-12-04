@@ -53,6 +53,22 @@
  * but in dev Vite sets `BASE_URL` to the URL's path, such as `"/static/"`,
  * and routes use that path as their base.
  *
+ * **Development mode**
+ *
+ * By default `effect/ui` fails views with mistakes, such as two siblings
+ * with one key, and runs the hot-reload runtime in the browser.
+ * `NODE_ENV=production` or the `production` import condition turns both
+ * off, but only the condition drops their code from a bundle. Vite and
+ * webpack set it for production client builds. Node, esbuild and Bun take
+ * `-C production` or `--conditions=production`. `wrangler deploy` sets
+ * `NODE_ENV` but not the condition; pass
+ * `WRANGLER_BUILD_CONDITIONS=workerd,worker,browser,production`, keeping
+ * Wrangler's three defaults.
+ *
+ * The server build leaves `effect` to Node by default, so start the built
+ * server with `NODE_ENV=production` to match the production client.
+ * `vite build` sets it for the prerender.
+ *
  * **Gotchas**
  *
  * Every prerendered page is filled from the root `index.html`. With a
@@ -122,7 +138,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as fs from "node:fs/promises"
@@ -136,7 +152,7 @@ import { pathToFileURL } from "node:url"
 /**
  * The options of `plugin`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -157,7 +173,7 @@ export interface Options {
  * The subset of a Vite plugin that `plugin` returns. It is assignable to
  * Vite's `Plugin` without importing `vite`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -269,7 +285,7 @@ const declaration = [
 /**
  * Creates the Vite plugin.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

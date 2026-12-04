@@ -21,7 +21,7 @@ const Sender = Html.component({
   name: "Sender",
   model: Schema.Struct({}),
   message: SenderMessage,
-  reads: { group: { owner: CheckboxGroup } }
+  reads: { group: { provider: CheckboxGroup } }
 }).make({
   init: () => ({}),
   update: {

@@ -1,3 +1,4 @@
+import { dev } from "#ui/dev"
 import * as Cause from "../../../Cause.ts"
 import * as Schema from "../../../Schema.ts"
 import * as Component from "../../Component.ts"
@@ -31,6 +32,7 @@ export const devTools = (
   log: MessageLog.MessageLog,
   controllables: BrowserHost.Controllables
 ): DevToolsHook | undefined => {
+  if (!dev) return undefined
   const view = container.ownerDocument.defaultView
   if (view === null || view !== globalThis.window) return undefined
   const hook = (view as unknown as Record<symbol, DevToolsHook | undefined>)[devToolsKey]
@@ -402,6 +404,7 @@ export const open = (
   container: globalThis.Element,
   key?: string | undefined
 ): runtime.HotSession | undefined => {
+  if (!dev) return undefined
   const view = container.ownerDocument.defaultView
   if (view === null || view !== globalThis.window) return undefined
   const path = rootPath(component, key)
@@ -523,6 +526,7 @@ const hostRoots = new Set<Kernel.Instance>()
 const hostSwap: WindowState["swapHook"] = (first, next, names) => swap(hostRoots, first, next, names)
 
 export const openHost = (): runtime.HotSession | undefined => {
+  if (!dev) return undefined
   let instance: Kernel.Instance | undefined
   const hooks = globalThis as unknown as Record<symbol, unknown>
   return {

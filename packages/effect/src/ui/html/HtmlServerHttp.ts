@@ -7,7 +7,7 @@
  * `effect/ui/html` then takes in none of the `effect/http` modules this
  * module needs, even when it uses a namespace such as `Html` as a value.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
@@ -112,7 +112,7 @@ import * as HtmlServer from "./HtmlServer.ts"
  *
  * @see {@link HtmlServer.renderToHtml} for services that belong to the request
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */

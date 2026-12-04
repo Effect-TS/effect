@@ -279,7 +279,7 @@ describe("Component queries", () => {
       name: "ReadsFirst",
       model: Schema.Struct({}),
       message: Schema.Never,
-      reads: { session: Session, maybe: { owner: Session, optional: true } },
+      reads: { session: Session, maybe: { provider: Session, optional: true } },
       queries: {
         name: {
           query: GetName,
@@ -303,7 +303,7 @@ describe("Component queries", () => {
           }
         }
       },
-      reads: { session: Session, maybe: { owner: Session, optional: true } }
+      reads: { session: Session, maybe: { provider: Session, optional: true } }
     })
   })
 

@@ -5,7 +5,7 @@
  * or reference it with
  * `/// <reference types="effect/ui/html/HtmlServerViteDocument" />`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 declare module "virtual:effect/ui/document" {

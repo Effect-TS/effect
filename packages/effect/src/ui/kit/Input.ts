@@ -68,7 +68,7 @@
  * if (!/<input class="name" name="name"/.test(html)) throw new Error("the input isn't a styled, named input")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
@@ -85,7 +85,7 @@ import { flag } from "./internal/attributes.ts"
  *   `data-disabled`, so the input is skipped by Tab, sends nothing and is
  *   left out of its form's submission.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -98,7 +98,7 @@ export interface InputProps {
  * An `<input>` builder: what `Input` accepts as `element`, from the
  * caller's `h.input`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -137,7 +137,7 @@ export type InputElement<Msg, R = never> = Html.VoidElement<
  * state. Without `onUpdate`, `Input` sets no handler, so the caller's
  * stays.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

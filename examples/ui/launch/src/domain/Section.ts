@@ -20,10 +20,9 @@ const text = (content: ReadonlyArray<Markdown.Inline>): string =>
 export const fromHeading = (heading: Markdown.Heading): Section => {
   const label = text(heading.content)
   return {
-    id: label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
-      /^-|-$/g,
-      ""
-    ),
+    id: label.toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, ""),
     label,
     isNested: heading.level > 2
   }

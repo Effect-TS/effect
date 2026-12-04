@@ -164,7 +164,7 @@
  * if (!/<div class="tip-positioner"[^>]* popover="manual"/.test(html)) throw new Error("the positioner isn't a popover")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -188,7 +188,7 @@ import * as Positioning from "./Positioning.ts"
 /**
  * The side of the trigger a tooltip shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -197,7 +197,7 @@ export const TooltipSide = Positioning.Side
 /**
  * The side of the trigger a tooltip shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -206,7 +206,7 @@ export type TooltipSide = typeof TooltipSide.Type
 /**
  * How a tooltip lines up with its trigger along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -215,7 +215,7 @@ export const TooltipAlign = Positioning.Align
 /**
  * How a tooltip lines up with its trigger along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -271,7 +271,7 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `topLayer`: `false` draws the positioner in place, out of the top
  *   layer, as the module describes. `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -289,7 +289,7 @@ export const TooltipProps = Schema.Struct({
 /**
  * The props of a `Tooltip`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -302,7 +302,7 @@ export type TooltipProps = typeof TooltipProps.Type
  * trigger, presses Escape or presses outside the tooltip. The consumer
  * decides whether to change `open`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -314,7 +314,7 @@ export const TooltipEvents = UiSchema.TaggedEnum({
 /**
  * What a `Tooltip` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -504,7 +504,7 @@ const left = (
  * - `timeout`: milliseconds after the last tooltip in the group closes
  *   during which hovering another opens it at once, 400 by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -515,7 +515,7 @@ export const TooltipProviderProps = Schema.Struct({
 /**
  * The props of a `TooltipProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -596,7 +596,7 @@ const WaitBeforeCooling = Command.make(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -689,7 +689,7 @@ export const TooltipProvider = Html.component({
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -702,8 +702,8 @@ export const Tooltip = Html.component({
   // A TooltipProvider above, if there is one. Each tooltip tells it its turn
   // while it shows, and hears when the shown tooltips change.
   reads: {
-    provider: {
-      owner: TooltipProvider,
+    group: {
+      provider: TooltipProvider,
       optional: true,
       report: (model, props) => (shownBy(props) ? model.turn : null),
       onChange: (value) =>
@@ -732,7 +732,7 @@ export const Tooltip = Html.component({
         return entered.run(Command.interrupt(WaitBeforeClosing))
       }
       // A provider's group is open, or closed less than `timeout` ago.
-      if ($.reads.provider?.instant === true) {
+      if ($.reads.group?.instant === true) {
         return entered.evolve({ instant: "delay" }).run(
           Command.interrupt(WaitBeforeOpening)
         ).emit(requestedOpen)
@@ -836,7 +836,7 @@ export const Tooltip = Html.component({
           "data-side": side,
           "data-align": align
         })
-    const group = p.reads.provider
+    const group = p.reads.group
     // Closed while another tooltip of the group shows: this one was replaced.
     const instantBy = !shown && group?.open === true ? "delay" : model.instant
     const instant = <B extends Attributed<B>>(builder: B): B =>

@@ -296,7 +296,7 @@ const storySlots = new WeakMap<
   Readonly<Record<string, View.Input<never, any>>>
 >()
 
-// The values `shared` gave, by owner definition: definitions, since `withView` copies components.
+// The values `shared` gave, by provider definition: definitions, since `withView` copies components.
 /** @internal */
 export const sharedGiven = new WeakMap<
   object,
@@ -304,29 +304,29 @@ export const sharedGiven = new WeakMap<
 >()
 
 // -- shared state -----------------------------------------------------------
-// The owners above a point in the story's view, nearest last: their values as the readers there see them.
-type Owners = ReadonlyMap<Component.SharedKey.Any, unknown>
-const noOwners: Owners = new Map()
+// The providers above a point in the story's view, nearest last: their values as the readers there see them.
+type Providers = ReadonlyMap<Component.SharedKey.Any, unknown>
+const noProviders: Providers = new Map()
 
-/** The owners the readers below `component` see: `owners`, and `component` nearest when it's an owner. */
-const ownersBelow = (
-  given: Owners | undefined,
-  owners: Owners,
+/** The providers the readers below `component` see: `providers`, and `component` nearest when it's a provider. */
+const providersBelow = (
+  given: Providers | undefined,
+  providers: Providers,
   component: { readonly definition: Component.Definition.Any },
   model: unknown,
   props: unknown,
   collected?: ReadonlyArray<unknown>
-): Owners => {
+): Providers => {
   const definition = component.definition
   return definition.shares === undefined
-    ? owners
-    : new Map(owners).set(
+    ? providers
+    : new Map(providers).set(
       sharedReads.keyOf(definition),
-      sharedReads.ownerValue(
+      sharedReads.providerValue(
         definition,
         model,
         props,
-        sharedLookup(given, owners),
+        sharedLookup(given, providers),
         collected
       )
     )
@@ -338,12 +338,12 @@ const ownersBelow = (
  *
  * @internal
  */
-export const rootShared = (given: Owners | undefined): Component.SharedLookup => sharedLookup(given, noOwners)
+export const rootShared = (given: Providers | undefined): Component.SharedLookup => sharedLookup(given, noProviders)
 
-// A reader's owner has no value in the story: a render that a `shared` step could still fix may miss it.
+// A reader's provider has no value in the story: a render that a `shared` step could still fix may miss it.
 class MissingShared extends Error {}
 
-// A later `shared` step may supply the missing owner.
+// A later `shared` step may supply the missing provider.
 const orMissing = <A, B>(f: () => A, orElse: B): A | B => {
   try {
     return f()
@@ -397,66 +397,66 @@ export const endKeptSharing = (story: State<any, any, any, any>): State<any, any
  */
 export const withShared = (
   story: State<any, any, any, any>,
-  entries: ReadonlyArray<readonly [Component.Shared.Owner, unknown]>,
+  entries: ReadonlyArray<readonly [Component.Shared.Provider, unknown]>,
   step: string
-): Owners | undefined => {
+): Providers | undefined => {
   const before = sharedGiven.get(story)
   if (entries.length === 0) return before
   const given = new Map(before)
-  for (const [owner, value] of entries) {
-    if (typeof owner === "function" && owner.definition.shares === undefined) {
+  for (const [provider, value] of entries) {
+    if (typeof provider === "function" && provider.definition.shares === undefined) {
       throw new Error(
-        `${step}: ${owner.definition.name} shares nothing: it has no shares`
+        `${step}: ${provider.definition.name} shares nothing: it has no shares`
       )
     }
-    given.set(sharedReads.keyOf(owner), value)
+    given.set(sharedReads.keyOf(provider), value)
   }
   return given
 }
 
 /**
- * What `owner` shares with no instance of it in the story: from `init` with no props, if it takes none.
+ * What `provider` shares with no instance of it in the story: from `init` with no props, if it takes none.
  * It stands above the story, so it reads only the given values.
  */
 const sharedDefault = (
-  owner: Component.Shared.Owner,
-  given: Owners | undefined
+  provider: Component.Shared.Provider,
+  given: Providers | undefined
 ): unknown => {
-  const name = sharedReads.keyOf(owner).name
+  const name = sharedReads.keyOf(provider).name
   const props = {}
-  if (typeof owner !== "function") {
+  if (typeof provider !== "function") {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name} by its key, so there is no owner to start and no default. Give it with .shared(key, value)`
+      `Scene: the scene reads the shared state of ${name} by its key, so there is no provider to start and no default. Give it with .shared(key, value)`
     )
   }
-  if (!Schema.is(owner.props)(props)) {
+  if (!Schema.is(provider.props)(props)) {
     throw new MissingShared(
       `Scene: the scene reads the shared state of ${name}, whose props aren't all optional, so it has no default. Give it with .shared(${name}, value)`
     )
   }
-  return sharedReads.ownerValue(
-    owner.definition,
-    owner.init(props).model,
+  return sharedReads.providerValue(
+    provider.definition,
+    provider.init(props).model,
     props,
     rootShared(given)
   )
 }
 
 /**
- * `h.reads` and `p.reads` in a story: a given value, else the nearest owner above, else `undefined`
+ * `h.reads` and `p.reads` in a story: a given value, else the nearest provider above, else `undefined`
  * for an optional read and the default for a required one.
  *
  * @internal
  */
 export const sharedLookup =
-  (given: Owners | undefined, owners: Owners): Component.SharedLookup => (owner, optional) => {
-    const key = sharedReads.keyOf(owner)
+  (given: Providers | undefined, providers: Providers): Component.SharedLookup => (provider, optional) => {
+    const key = sharedReads.keyOf(provider)
     if (given?.has(key)) return given.get(key)
-    if (owners.has(key)) return owners.get(key)
-    return optional === true ? undefined : sharedDefault(owner, given)
+    if (providers.has(key)) return providers.get(key)
+    return optional === true ? undefined : sharedDefault(provider, given)
   }
 
-/** What the story's component reads of `owner`: a given value, or the default of a required read. */
+/** What the story's component reads of `provider`: a given value, or the default of a required read. */
 const sharedBefore = (
   story: State<any, any, any, any>,
   read: sharedReads.Read
@@ -464,23 +464,23 @@ const sharedBefore = (
   const given = sharedGiven.get(story)
   if (given?.has(read.key)) return { value: given.get(read.key) }
   if (read.optional) return undefined
-  return orMissing(() => ({ value: sharedDefault(read.owner, given) }), undefined)
+  return orMissing(() => ({ value: sharedDefault(read.provider, given) }), undefined)
 }
 
 /**
- * The `onChange` messages a new value of `owner` sends: one for each entry of the story's component
+ * The `onChange` messages a new value of `provider` sends: one for each entry of the story's component
  * that reads it with an `onChange`, when the value it read before differs. A first value of an
- * optional owner sends nothing, since the runtime never sees an owner appear.
+ * optional provider sends nothing, since the runtime never sees a provider appear.
  *
  * @internal
  */
 export const sharedMessages = (
   story: State<any, any, any, any>,
-  owner: Component.Shared.Owner,
+  provider: Component.Shared.Provider,
   value: unknown
 ): ReadonlyArray<unknown> => {
   const messages: Array<unknown> = []
-  const key = sharedReads.keyOf(owner)
+  const key = sharedReads.keyOf(provider)
   for (const read of sharedReads.readsOf(story.component.definition)) {
     if (read.onChange === undefined || read.key !== key) continue
     const before = sharedBefore(story, read)
@@ -531,8 +531,8 @@ export const withReports = (
 }
 
 /**
- * What the story's component reports to each owner it reads, by the name `reads` lists it under. An
- * optional owner with no value given is absent, and gets no report.
+ * What the story's component reports to each provider it reads, by the name `reads` lists it under. An
+ * optional provider with no value given is absent, and gets no report.
  *
  * @internal
  */
@@ -556,7 +556,7 @@ export const reportsOf = (
   return out
 }
 
-/** A send to an owner the component reads as optional, with no value given for it, is dropped, as with no owner above. */
+/** A send to a provider the component reads as optional, with no value given for it, is dropped, as with no provider above. */
 const delivered = (
   story: State<any, any, any, any>,
   send: Component.Send
@@ -572,8 +572,8 @@ const expandRoot = <Msg>(
   name: string,
   given: ReadonlyMap<string, unknown> | undefined,
   filled: Readonly<Record<string, View.Input<never, any>>> | undefined,
-  shared: Owners | undefined,
-  root: Owners,
+  shared: Providers | undefined,
+  root: Providers,
   status: ReadonlyMap<string, SlotResult> | undefined,
   slotStatus: SlotResult | undefined
 ): View.Node<Msg, any> => {
@@ -591,21 +591,21 @@ const expandRoot = <Msg>(
     path: string,
     depth: number,
     own: boolean,
-    owners: Owners,
+    providers: Providers,
     reads: SlotResult | undefined
   ) => {
     const nodes = View.children([input])
     const paths = checkContentPaths(path, nodes)
     if (own) written.push(paths)
     const scope = (label: string) => checkContentPaths(label, nodes)
-    return nodes.map((child) => expand(child, path, depth, own, owners, scope, reads))
+    return nodes.map((child) => expand(child, path, depth, own, providers, scope, reads))
   }
   const expand = (
     node: View.Node<any, any>,
     path: string,
     depth: number,
     own: boolean,
-    owners: Owners,
+    providers: Providers,
     scope: (label: string) => ChildPaths,
     reads: SlotResult | undefined
   ): View.Node<any, any> => {
@@ -614,7 +614,7 @@ const expandRoot = <Msg>(
         return node
       case "Outlet": {
         // The story's component placing a slot: it shows what the story passed. Mounted under the slot,
-        // the content reads the owners above the story, not those around the outlet.
+        // the content reads the providers above the story, not those around the outlet.
         const input = filled?.[node.name]
         if (input === undefined) return node
         return {
@@ -635,7 +635,7 @@ const expandRoot = <Msg>(
       case "Element": {
         let changed = false
         const children = node.children.map((child) => {
-          const next = expand(child, path, depth, own, owners, scope, reads)
+          const next = expand(child, path, depth, own, providers, scope, reads)
           if (next !== child) changed = true
           return next
         })
@@ -660,7 +660,7 @@ const expandRoot = <Msg>(
           return standsFor(
             node,
             true,
-            expand(shown, path, depth, own, owners, scope, undefined)
+            expand(shown, path, depth, own, providers, scope, undefined)
           )
         }
         if (node.slots !== undefined) {
@@ -673,7 +673,7 @@ const expandRoot = <Msg>(
               childPath + "/" + slotSegment(slot),
               depth + 1,
               own,
-              owners,
+              providers,
               reads
             )
             shown.push(...placed)
@@ -692,18 +692,18 @@ const expandRoot = <Msg>(
           : component.init(node.props).model
         const parts = component.parts(model, node.props, {
           owner: { path: childPath, depth: depth + 1 },
-          shared: sharedLookup(shared, owners)
+          shared: sharedLookup(shared, providers)
         })
         const tree = View.toNode(childOf.expand(parts, node.view))
         const paths = checkChildPaths(childPath, tree)
         if (own) written.push(paths)
-        // An owner expanded here is the nearest one for the readers in its closure.
+        // A provider expanded here is the nearest one for the readers in its closure.
         const inner = expand(
           tree,
           childPath,
           depth + 1,
           own,
-          ownersBelow(shared, owners, component, model, node.props),
+          providersBelow(shared, providers, component, model, node.props),
           (label) => checkChildPaths(label, tree),
           reads
         )
@@ -850,7 +850,7 @@ export const update = <Props, Model, Msg, Events>(
   }
   // A defect in `view` fails the step that changed the Model, the query results, the props or what's pending.
   // An unchanged view is kept as expanded: expanding it again would rebuild slot content without the
-  // owners whose nodes the first expansion replaced.
+  // providers whose nodes the first expansion replaced.
   const view = fields.model === story.model && fields.results === story.results &&
       fields.props === story.props &&
       fields.pending === story.pending &&
@@ -883,9 +883,9 @@ export const expandedView = (
     fields.childModels,
     storySlots.get(fields.component),
     fields.shared,
-    ownersBelow(
+    providersBelow(
       fields.shared,
-      noOwners,
+      noProviders,
       fields.component,
       fields.model,
       fields.props,
@@ -924,7 +924,7 @@ export const viewOfFields = (
   )
 
 /**
- * Memoizes required shared defaults per owner across back-to-back renders.
+ * Memoizes required shared defaults per provider across back-to-back renders.
  *
  * @internal
  */
@@ -932,12 +932,12 @@ export const stableRootShared = (
   story: State<any, any, any, any>
 ): Component.SharedLookup => {
   const lookup = rootShared(sharedGiven.get(story))
-  const cached = new Map<Component.Shared.Owner, unknown>()
-  return (owner, optional) => {
-    if (optional === true) return lookup(owner, true)
-    if (cached.has(owner)) return cached.get(owner)
-    const value = lookup(owner, false)
-    cached.set(owner, value)
+  const cached = new Map<Component.Shared.Provider, unknown>()
+  return (provider, optional) => {
+    if (optional === true) return lookup(provider, true)
+    if (cached.has(provider)) return cached.get(provider)
+    const value = lookup(provider, false)
+    cached.set(provider, value)
     return value
   }
 }
@@ -945,11 +945,11 @@ export const stableRootShared = (
 const boundOf = componentQueries.boundOf
 
 /**
- * Resolves the story's shared values lazily, falling back to owner defaults.
+ * Resolves the story's shared values lazily, falling back to provider defaults.
  *
  * @internal
  */
-export const readsRecord = (component: Component.Any, given: Owners | undefined) =>
+export const readsRecord = (component: Component.Any, given: Providers | undefined) =>
   sharedReads.lazyRecord(component, rootShared(given))
 
 /** @internal */
@@ -2070,7 +2070,7 @@ const describeEvent = (
 ): string => show(story.component.events, event)
 
 const describeSend = (send: Component.Send): string =>
-  `${show(send.owner.receives, send.message)} to the owner ${sharedReads.keyOf(send.owner).name}`
+  `${show(send.owner.receives, send.message)} to the provider ${sharedReads.keyOf(send.owner).name}`
 
 /** Whether a Command's mode lets a message arrive while it runs: what such a mode is for. */
 const exempt = (entry: Pending<any>): boolean =>
@@ -2419,25 +2419,25 @@ export const acknowledgeEmitted = <Props, Model, Msg, Events>(
 }
 
 /**
- * Acknowledges the oldest unacknowledged send, after checking it went to `owner` with `message`, compared
- * with the owner's `receives` Schema.
+ * Acknowledges the oldest unacknowledged send, after checking it went to `provider` with `message`, compared
+ * with the provider's `receives` Schema.
  *
  * @internal
  */
 export const acknowledgeSent = <Props, Model, Msg, Events>(
   story: State<Props, Model, Msg, Events>,
-  owner: Component.Shared.Owner,
+  provider: Component.Shared.Provider,
   message: unknown,
   step: string
 ): State<Props, Model, Msg, Events> => {
   const oldest = story.sent[0]
-  const receives: Schema.Codec<unknown, unknown> = owner.receives
+  const receives: Schema.Codec<unknown, unknown> = provider.receives
   const matched = oldest !== undefined &&
-    sharedReads.keyOf(oldest.owner) === sharedReads.keyOf(owner) &&
+    sharedReads.keyOf(oldest.owner) === sharedReads.keyOf(provider) &&
     Schema.toEquivalence(receives)(oldest.message, message)
   if (!matched) {
     throw new Error(
-      `${step}: expected ${describeSend({ owner, message })}; unacknowledged: ${
+      `${step}: expected ${describeSend({ owner: provider, message })}; unacknowledged: ${
         story.sent.length === 0
           ? "nothing"
           : story.sent.map(describeSend).join(", ")
@@ -2520,8 +2520,8 @@ export const rootParts = <Props, Parts>(
   const resolve = (
     value: unknown,
     owner: View.Owner,
-    owners: Owners
-  ): readonly [unknown, View.Owner, Owners] => {
+    providers: Providers
+  ): readonly [unknown, View.Owner, Providers] => {
     while (childOf.isComposed(value)) {
       const child = value.child
       const owned = child.component as unknown as Component.Headless.Any
@@ -2535,16 +2535,16 @@ export const rootParts = <Props, Parts>(
       const [parts, inner, below] = resolve(
         owned.parts(ownedModel, child.props, {
           owner: at,
-          shared: sharedLookup(shared, owners)
+          shared: sharedLookup(shared, providers)
         }),
         at,
-        ownersBelow(shared, owners, owned, ownedModel, child.props)
+        providersBelow(shared, providers, owned, ownedModel, child.props)
       )
       value = value.parts(parts)
       owner = inner
-      owners = below
+      providers = below
     }
-    return [value, owner, owners]
+    return [value, owner, providers]
   }
   const owner: View.Owner = { path: "/" + component.definition.name, depth: 0 }
   const collected = collectedGiven.get(lookup)
@@ -2555,7 +2555,7 @@ export const rootParts = <Props, Parts>(
       collected
     }),
     owner,
-    ownersBelow(shared, noOwners, component, model, props, collected)
+    providersBelow(shared, noProviders, component, model, props, collected)
   )[0] as Parts
 }
 

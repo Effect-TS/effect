@@ -65,10 +65,9 @@ export const Scrubber = <M>(
               )
             ),
             Array.from({ length: options.cells }, (_, index) =>
-              h.span.key(String(index)).class(
-                "relative",
-                index > 0 && divider
-              ))
+              h.span
+                .key(String(index))
+                .class("relative", index > 0 && divider))
           ),
           // 22px wide to give the pointer something to grab, and taller
           // than the row, so it stands clear of it. Only the 6px bar in

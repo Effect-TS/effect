@@ -18,10 +18,14 @@ export const test = (title: string): Excerpt => (source) => {
     index > start && line.trim() !== "" && line.search(/\S/) <= indent
   )
   const closes = next >= 0 && lines[next].search(/\S/) === indent &&
-    lines[next].trimStart().startsWith("}")
+    lines[next]
+      .trimStart()
+      .startsWith("}")
   const end = next < 0 ? lines.length : closes ? next + 1 : next
-  return lines.slice(start, end).map((line) => line.slice(indent))
-    .join("\n").trimEnd()
+  return lines.slice(start, end)
+    .map((line) => line.slice(indent))
+    .join("\n")
+    .trimEnd()
 }
 
 /** A top-level `const` declaration, up to the blank line after it. */
@@ -67,18 +71,15 @@ const filterImport = (
       .exec(statement.replace(/\s+/g, " ").trim())
   if (named !== null) {
     const [, typeKeyword = "", rawSpecifiers = "", from = ""] = named
-    const kept = rawSpecifiers
-      .split(",")
+    const kept = rawSpecifiers.split(",")
       .map((item) => item.trim())
-      .filter((item) =>
-        item !== "" && isReferenced(body, localName(item))
-      )
+      .filter((item) => item !== "" && isReferenced(body, localName(item)))
     return kept.length === 0
       ? undefined
       : `import ${typeKeyword}{ ${kept.join(", ")} } from ${from}`
   }
-  const nsOrDefault =
-    /^import\s+(?:type\s+)?(?:\*\s+as\s+)?([\w$]+)\s+from\s+/.exec(
+  const nsOrDefault = /^import\s+(?:type\s+)?(?:\*\s+as\s+)?([\w$]+)\s+from\s+/
+    .exec(
       statement.trim()
     )
   if (nsOrDefault !== null) {
@@ -91,33 +92,32 @@ const filterImport = (
  * Prepends the file's leading `import` statements that the excerpt
  * actually references.
  */
-export const withImports =
-  (excerpt: Excerpt): Excerpt => (source) => {
-    const body = excerpt(source)
-    const lines = source.split("\n")
-    const statements: Array<string> = []
-    let index = 0
-    while (index < lines.length) {
-      const line = lines[index]!
-      if (
-        line.trim() === "" ||
-        /^\/\/ (?:@vitest|oxlint)/.test(line)
-      ) {
-        index++
-      } else if (/^import\b/.test(line)) {
-        const start = index
-        while (
-          index < lines.length && !/["'];?\s*$/.test(lines[index]!)
-        ) index++
-        statements.push(lines.slice(start, index + 1).join("\n"))
-        index++
-      } else {
-        break
-      }
+export const withImports = (excerpt: Excerpt): Excerpt => (source) => {
+  const body = excerpt(source)
+  const lines = source.split("\n")
+  const statements: Array<string> = []
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]!
+    if (
+      line.trim() === "" ||
+      /^\/\/ (?:@vitest|oxlint)/.test(line)
+    ) {
+      index++
+    } else if (/^import\b/.test(line)) {
+      const start = index
+      while (
+        index < lines.length && !/["'];?\s*$/.test(lines[index]!)
+      ) index++
+      statements.push(lines.slice(start, index + 1).join("\n"))
+      index++
+    } else {
+      break
     }
-    const kept = statements.flatMap((statement) => {
-      const filtered = filterImport(statement, body)
-      return filtered === undefined ? [] : [filtered]
-    })
-    return kept.length === 0 ? body : `${kept.join("\n")}\n\n${body}`
   }
+  const kept = statements.flatMap((statement) => {
+    const filtered = filterImport(statement, body)
+    return filtered === undefined ? [] : [filtered]
+  })
+  return kept.length === 0 ? body : `${kept.join("\n")}\n\n${body}`
+}

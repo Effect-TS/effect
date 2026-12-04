@@ -64,7 +64,7 @@
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Cause from "../../Cause.ts"
@@ -85,7 +85,7 @@ import type * as Shared from "./Steps.ts"
 /**
  * A mount's definition, or an issued mount to also match the args.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -95,7 +95,7 @@ export type MountTarget = Mount.Definition.Any | Mount.Any
  * The result argument of the `mounted` step: the definition's own result,
  * and none for a mount that ends with `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -112,7 +112,7 @@ export type MountedResult<D> = [Mount.Result<D>] extends [Component.Noop] ? []
  * `get`, `query` and `all` run locators over the current view, as
  * `TestHost`'s roots do.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -152,7 +152,7 @@ export interface Scene<
  * `locator` matches in the current view and returns the cursor. A failure
  * lists the view's elements.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -207,7 +207,7 @@ type AnyComponent =
  * view for one. A step shared by any component is written
  * `<S extends Scene.Steps.Any>(s: S): S`, which keeps the caller's type.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -234,9 +234,9 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
   all(locator: Locator.Locator): ReadonlyArray<Locator.Node>
 
   /**
-   * Gives an owner of shared state the reports of its readers, as the
+   * Gives a provider of shared state the reports of its readers, as the
    * runtime collects them once a render pass settles, in no promised order.
-   * The owner reads them as `collected`. When they differ from the last
+   * The provider reads them as `collected`. When they differ from the last
    * ones, starting from none, it renders again and `collects.onChange`'s
    * message, if it has one, is sent. Throws for a component whose `shares`
    * has no `collects`. A scene of a headless component only.
@@ -423,14 +423,14 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
 /**
  * Helper types for `Steps`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Steps {
   /**
    * A cursor over any component, for steps shared across components.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -454,7 +454,7 @@ type VocabularyOf<C> = C extends { readonly "~V"?: infer V } ? V : never
  * its own failure. `it.effect` from `@effect/vitest` provides the scope,
  * which closes at the end of the test.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -532,7 +532,7 @@ export const make: {
  * The cursor after `init`. Its steps follow the acknowledgement rule, but
  * nothing checks what's pending or unacknowledged at the end.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -556,7 +556,7 @@ export const start: {
  * The children declared in a view, optionally filtered by component or
  * feature service.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -576,7 +576,7 @@ export const children = <Msg>(
  * the view, closure or slot content that declared the child. It sees one fallback, so it can't check two shown at once, as the
  * runtime does.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */

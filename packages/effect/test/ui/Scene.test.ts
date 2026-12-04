@@ -903,7 +903,7 @@ describe("Scene", () => {
           model: GridModel,
           message: Schema.Literal("load"),
           reads: {
-            maybe: { owner: Light, optional: true },
+            maybe: { provider: Light, optional: true },
             light: Light,
             dark: Dark
           }

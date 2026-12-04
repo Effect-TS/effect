@@ -8,7 +8,7 @@ import { composedParent, isElement } from "./dom.ts"
 type Provider = { readonly direction: string } | undefined
 
 export interface Directed {
-  readonly reads: { readonly provider?: Provider }
+  readonly reads: { readonly direction?: Provider }
 }
 
 export const isRtl = (node: Element): boolean =>

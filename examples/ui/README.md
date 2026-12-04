@@ -54,4 +54,4 @@ pnpm vitest run --project examples/ui examples/ui/routing/
 
 ## Formatting
 
-The examples follow the repository's dprint configuration. `launch` has its own `dprint.json` with a 70-column line width, so the code it shows in the article fits its code windows.
+`examples/dprint.json` inherits the repository's dprint configuration with an 80-column line width across `examples/`. It also runs `scripts/stack-chains.mjs` over `examples/ui` TypeScript, except `*.test.ts(x)` files: when two or more method calls follow the start of a chain (such as `h.div`), each goes on its own line, so a view reads as a tree.

@@ -100,7 +100,7 @@
  * ))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
@@ -130,7 +130,7 @@ const replaceInterval = "200 millis"
 /**
  * The options of `layer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -179,7 +179,7 @@ export interface Options {
  * at once; the address bar gets the latest URL at the end of the interval, or
  * before a navigation, a link click, a form submission or `pagehide`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -198,7 +198,7 @@ export const layer = (options: Options): Layer.Layer<Router.Services> => make(op
  * the browser route without reporting an initial `RouteMismatch`. Client-only
  * hash roots are still checked.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */

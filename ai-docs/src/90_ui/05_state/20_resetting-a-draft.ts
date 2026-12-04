@@ -1,85 +1,105 @@
 /**
  * @title Resetting a draft when its value changes
  *
- * Keep a draft beside the value it follows, and react to a prop change, which
- * sends no message.
+ * Keep a draft beside the value it follows, and reset it with `onPropsChange`
+ * when a new value arrives in props.
  */
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 
-// A props change, from a parent or `root.setProps`, dispatches nothing: the
-// log records `PropsChanged` and the next `update` reads the new
-// `$.props`. To act on the change itself:
+// A draft should reset when the applied filter changes, while the input
+// keeps its node and focus. `onPropsChange` receives the new and previous
+// props and returns a message, or `undefined` to send none. The message
+// reaches `update` before the next render, so the view sees the new props
+// and updated Model together. On mount, `init` reads the initial props.
 //
-// - Start a fresh instance: re-key the child on the value.
-// - Restart work without resetting the Model: key a Subscription on the prop,
+// Other ways to follow a prop:
+//
+// - Start a fresh instance: re-key the child on the value. The child loses
+//   the rest of its Model, and its nodes and focus.
+// - Restart work and keep the Model: key a Subscription on the prop with
 //   `Subscription.make(name, deps, build)`.
-// - Work that needs a host node: pass the prop as a mount argument.
-//
-// So a child can't reset its draft when a `filter` prop changes. A keyed
-// Subscription that sends the current value looks like a fix, but it also
-// sends at mount, and its message can arrive after a view already ran with
-// the new prop and the old draft. Send the reset from whatever changes the
-// value instead:
-//
-// - The URL owns the value: list `Router.subscription` in the component that
-//   holds the draft and build the message from the route it passes.
-// - Code embedding a root calls `root.send` right after `root.setProps`.
-//   One render shows both.
-// - Otherwise lift the draft into the component whose `update` changes the
-//   value, as below.
 
 const NoteFilterMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { text: Schema.String },
   SubmittedDraft: {},
-  ClickedPreset: { filter: Schema.String }
+  ChangedFilter: { filter: Schema.String }
 })
 
 export const NoteFilterEvents = UiSchema.TaggedEnum({
   Applied: { filter: Schema.String }
 })
 
-const presets = ["#todo", "#meeting", "#idea"]
-
-// The applied filter and the text being typed live together, so a preset can
-// replace both in one `update`. An extracted text field would take the draft
-// as a controlled prop and emit edits back here.
+// The parent owns the applied filter, which a preset, a saved search or the
+// URL can change. The child owns only the text being typed.
 export const NoteFilter = Html.component({
   name: "NoteFilter",
-  model: Schema.Struct({ filter: Schema.String, draft: Schema.String }),
+  props: Schema.Struct({
+    filter: Schema.String,
+    matches: Schema.Number
+  }),
+  model: Schema.Struct({ draft: Schema.String }),
   message: NoteFilterMessage,
   events: NoteFilterEvents
 }).make({
-  init: () => ({ filter: "", draft: "" }),
+  init: ($) => ({ draft: $.props.filter }),
+  // Compare only the prop the draft follows: a new match count keeps what
+  // the user is typing.
+  onPropsChange: (props, previous) =>
+    props.filter === previous.filter
+      ? undefined
+      : NoteFilterMessage.ChangedFilter({ filter: props.filter }),
   update: ($, message) =>
     NoteFilterMessage.match(message, {
-      UpdatedDraft: ({ text }) => $.evolve({ draft: text }),
-      SubmittedDraft: () =>
-        $.evolve({ filter: $.model.draft }).emit(
-          NoteFilterEvents.Applied({ filter: $.model.draft })
-        ),
-      // Both change before the next view, so the input never shows a stale
-      // draft, and it keeps its node and focus.
-      ClickedPreset: ({ filter }) =>
-        $.set({ filter, draft: filter }).emit(
-          NoteFilterEvents.Applied({ filter })
-        )
+      UpdatedDraft: ({ text }) => ({ draft: text }),
+      SubmittedDraft: () => $.emit(NoteFilterEvents.Applied({ filter: $.model.draft })),
+      ChangedFilter: ({ filter }) => ({ draft: filter })
     }),
   view: (h, model) =>
     h.div.class("note-filter").children(
-      presets.map((preset) =>
-        h.button.key(preset)
-          .attrs({ type: "button", "aria-pressed": `${model.filter === preset}` })
-          .on("click", NoteFilterMessage.ClickedPreset({ filter: preset }))
-          .children(preset)
-      ),
       h.form.on("submit", NoteFilterMessage.SubmittedDraft()).children(
         h.input
           .attr("aria-label", "Filter notes")
           .value(model.draft)
           .on("input", ({ value }) => NoteFilterMessage.UpdatedDraft({ text: value })),
         h.button.attr("type", "submit").children("Apply")
-      )
+      ),
+      h.span(`${h.props.matches} matches`)
+    )
+})
+
+const NotesMessage = UiSchema.TaggedEnum({
+  ClickedPreset: { filter: Schema.String },
+  AppliedFilter: { filter: Schema.String }
+})
+
+const presets = ["#todo", "#meeting", "#idea"]
+
+export const Notes = Html.component({
+  name: "Notes",
+  props: Schema.Struct({ notes: Schema.Array(Schema.String) }),
+  model: Schema.Struct({ filter: Schema.String }),
+  message: NotesMessage
+}).make({
+  init: () => ({ filter: "" }),
+  update: (_, message) => ({ filter: message.filter }),
+  view: (h, model) =>
+    h.div(
+      presets.map((preset) =>
+        h.button.key(preset)
+          .attrs({ type: "button", "aria-pressed": `${model.filter === preset}` })
+          .on("click", NotesMessage.ClickedPreset({ filter: preset }))
+          .children(preset)
+      ),
+      NoteFilter(h, {
+        props: {
+          filter: model.filter,
+          matches: h.props.notes.filter((note) => note.includes(model.filter)).length
+        },
+        onEmit: {
+          Applied: ({ filter }) => NotesMessage.AppliedFilter({ filter })
+        }
+      })
     )
 })

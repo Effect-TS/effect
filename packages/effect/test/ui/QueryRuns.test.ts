@@ -85,7 +85,7 @@ const makeCount = (staleTime: Duration.Input = "30 seconds") => {
 
 // Watches the patched view, as a query field does, and records what it emits.
 const watchPatched = Effect.fnUntraced(
-  function*<R extends Query.Query.Any>(read: R, args: Query.Query.Args<R>) {
+  function*<R extends Query.Query.Any>(read: R, args: Query.Args<R>) {
     const cache = Query.internals(yield* Query.Cache)
     const fetcher = yield* (read as any) as Effect.Effect<
       (args: any) => Effect.Effect<any, any>

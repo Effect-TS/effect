@@ -17,7 +17,9 @@ export const GridDemo = Html.component({
         virtualList.list(h.ul.class("grid")).children(
           virtualList.items.map((index) =>
             virtualList.item({
-              element: h.li.class("card").key(String(index)),
+              element: h.li
+                .class("card")
+                .key(String(index)),
               index
             }).children(
               h.strong.children("Card " + index),

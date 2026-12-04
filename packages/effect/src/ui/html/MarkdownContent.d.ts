@@ -3,7 +3,7 @@
  * Add `"effect/ui/html/MarkdownContent"` to `compilerOptions.types`, or
  * reference it with `/// <reference types="effect/ui/html/MarkdownContent" />`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 declare module "*.md" {
