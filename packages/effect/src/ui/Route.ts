@@ -564,7 +564,7 @@ const printSearch = (search: unknown): string => {
 }
 
 const normaliseBase = (base: string): string => {
-  if (/^(\/?$|\.|\/\/|[a-z][\w+.-]*:)/i.test(base)) return ""
+  if (/^(\/?$|\.|\/[/\\]|\\|[a-z][\w+.-]*:)/i.test(base)) return ""
   if (base.startsWith("#")) return "#"
   return base.startsWith("/") ? base : `/${base}`
 }
@@ -607,8 +607,7 @@ const compareRank = (a: Entry, b: Entry): number => {
   return a.order - b.order
 }
 
-const encodePathSegment = (part: string): string =>
-  part === "." ? "%2E" : part === ".." ? "%2E%2E" : encodeURIComponent(part)
+const isDotOrEmpty = (part: string): boolean => part === "" || part === "." || part === ".."
 
 const matchShape = (
   segments: ReadonlyArray<Segment>,
@@ -635,7 +634,7 @@ const matchShape = (
     if (segment._tag === "Static") {
       if (part !== segment.value) return undefined
     } else {
-      if (part === "") return undefined
+      if (isDotOrEmpty(part)) return undefined
       params[segment.name] = part
     }
   }
@@ -810,13 +809,20 @@ const build = (
     const encodeSearch = Schema.encodeUnknownSync(searchCodec)
     pathPrinters[tag] = (value) => {
       const params = encodeParams(value.params ?? {}) as Record<string, string>
-      const path = segments.flatMap((segment) =>
-        segment._tag === "Static"
-          ? [segment.value]
-          : segment._tag === "Param"
-          ? [encodePathSegment(params[segment.name]!)]
-          : (params["*"] ?? "").split("/").filter((part) => part !== "").map(encodePathSegment)
-      ).filter((part) => part !== "").join("/")
+      const parts: Array<string> = []
+      for (const segment of segments) {
+        if (segment._tag === "Static") {
+          if (!isDotOrEmpty(segment.value)) parts.push(segment.value)
+        } else if (segment._tag === "Param") {
+          const part = params[segment.name]!
+          if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
+        } else {
+          for (const part of (params["*"] ?? "").split("/")) {
+            if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
+          }
+        }
+      }
+      const path = parts.join("/")
       const base = baseRef.value
       if (base === "#") return `#/${path}`
       if (path === "") return base || "/"
@@ -932,7 +938,7 @@ const build = (
         invalid: decodedSearch.value.invalid
       })
     }
-    return Option.none()
+    return fallback()
   }
 
   const result: Record<string, any> = Object.assign(union, {
