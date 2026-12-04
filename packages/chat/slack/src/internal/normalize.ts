@@ -35,6 +35,24 @@ export interface MessageContext {
   readonly botUserId: string
 }
 
+/** The metadata `event_type` that carries a post's key. */
+const keyEventType = "effect_chat_post"
+
+/** @internal */
+export interface KeyMetadata {
+  readonly event_type: string
+  readonly event_payload: { readonly key: string }
+}
+
+/** The metadata a keyed post is stamped with. @internal */
+export const keyMetadata = (key: string): KeyMetadata => ({ event_type: keyEventType, event_payload: { key } })
+
+/** The key the adapter stamped on a message, read when the read asked for `include_all_metadata`. */
+const keyOf = (message: JsonObject): string | undefined => {
+  const metadata = object(message, "metadata")
+  return string(metadata, "event_type") === keyEventType ? string(object(metadata, "event_payload"), "key") : undefined
+}
+
 const authorName = (message: JsonObject): string | undefined => {
   const profile = object(message, "user_profile")
   return string(profile, "display_name") ?? string(profile, "real_name") ?? string(profile, "name") ??
@@ -77,6 +95,8 @@ const attachments = (message: JsonObject): Array<ChatMessage.Attachment> => {
  *   code, at the offsets the renderer wrote. The adapter's own `text` is
  *   often cut, and the blocks hold the whole message. Slack's field stays on
  *   `raw`.
+ * - `key` is read from the adapter's metadata on the bot's own messages
+ *   only, so another app copying the metadata cannot fake one.
  *
  * @internal
  */
@@ -97,6 +117,7 @@ export const message = (raw: unknown, context: MessageContext): ChatMessage.Chat
     : undefined
   const text = rendered?.text ?? (typeof raw.text === "string" ? raw.text : "")
   const name = authorName(raw)
+  const key = isSelf ? keyOf(raw) : undefined
   return {
     id: ts,
     thread: thread({
@@ -112,6 +133,7 @@ export const message = (raw: unknown, context: MessageContext): ChatMessage.Chat
     },
     text,
     mentions: rendered === undefined ? Mentions.extract(text, raw.blocks, context.botUserId) : [...rendered.mentions],
+    ...(key === undefined ? {} : { key }),
     attachments: attachments(raw),
     timestamp: timestamp(ts),
     raw

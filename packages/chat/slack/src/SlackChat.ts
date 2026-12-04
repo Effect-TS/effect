@@ -228,6 +228,20 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   attach then deletes.
  * - A post with files in a Slack Connect channel is untested.
  * - `replyTo` is not supported.
+ * - A post's `key` goes in the message's metadata, as `event_type`
+ *   `effect_chat_post` with `{ key }` as its payload, on a post with files
+ *   too. Reads ask for `include_all_metadata`, which needs no scope beyond
+ *   `*:history`. `limits.keyLength` is 256. Every app and member of the
+ *   workspace can read the key. Slack drops metadata that fails a schema an
+ *   app manifest declares for that `event_type`, and posts the message
+ *   without it.
+ * - `chat.startStream` takes no metadata, so a keyed native start fails
+ *   `Unsupported` and `ChatMarkdown.stream` posts and then edits.
+ * - A thread reads oldest first, so a `backward` read of a thread collects
+ *   the whole thread before it emits. To find a keyed post, read `forward`
+ *   from a message known to precede it, capped with `Stream.take`. A
+ *   commercially distributed app outside the Marketplace may read one page
+ *   of 15 messages a minute.
  * - A message from another app or an incoming webhook (`bot_message`) has
  *   the `bot_id` as its author id. `getUser` on that id fails `NotFound`.
  * - `getUser`'s `raw` is the user from `users.info`, with its `team_id`.

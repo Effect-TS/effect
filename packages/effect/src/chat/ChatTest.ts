@@ -31,7 +31,7 @@ import * as Stream from "../Stream.ts"
 import * as Str from "../String.ts"
 import * as Chat from "./Chat.ts"
 import type { ChatAdapter, Descriptor, File, NativeStream, Posted } from "./ChatAdapter.ts"
-import { checkMessageLength, Registry, retrySafe } from "./ChatAdapter.ts"
+import { checkKey, checkMessageLength, Registry, retrySafe } from "./ChatAdapter.ts"
 import type { ChatErrorReason } from "./ChatError.ts"
 import {
   Capability,
@@ -260,6 +260,7 @@ interface StoredMessage {
   text: string
   mentions: ReadonlyArray<Mention>
   readonly replyTo?: ReplyTo | undefined
+  readonly key?: string | undefined
   readonly attachments: ReadonlyArray<{ readonly attachment: Attachment; readonly content: Uint8Array }>
   readonly timestamp: DateTime.Utc
   actions: ReadonlyArray<ChatUi.Action>
@@ -319,6 +320,7 @@ const makeFake = (options: {
       ...(hasActions ? { actionsPerMessage: 25, actionDataLength: 100 } : {}),
       ...(capabilities.has("modals") ? { modalMetadataLength: 100, modalFields: 5 } : {}),
       ...(capabilities.has("commands") ? { followUpAge: Duration.minutes(15) } : {}),
+      ...(capabilities.has("postKey") ? { keyLength: 256 } : {}),
       ...options.limits
     }
   }
@@ -355,6 +357,7 @@ const makeFake = (options: {
         ? message.replyTo
         : { ...message.replyTo, isSelf: message.replyTo.authorId === selfId }
     }),
+    ...(message.key === undefined ? {} : { key: message.key }),
     attachments: message.attachments.map((stored) => stored.attachment),
     timestamp: message.timestamp,
     raw: {
@@ -416,6 +419,7 @@ const makeFake = (options: {
   const postOwn = Effect.fnUntraced(function*(op: string, thread: ChatThread.ChatThread, message: {
     readonly text: string
     readonly replyTo: ReplyTo | undefined
+    readonly key: string | undefined
     readonly attachments: StoredMessage["attachments"]
     readonly actions: ReadonlyArray<ChatUi.Action>
   }) {
@@ -571,9 +575,14 @@ const makeFake = (options: {
     start: (thread, content) =>
       attempt(
         { op: "nativeStream.start", thread, markdown: content.markdown },
-        content.replyTo === undefined ? ["nativeStream"] : ["nativeStream", "replyTo"],
+        [
+          "nativeStream",
+          ...(content.replyTo === undefined ? [] : ["replyTo" as const]),
+          ...(content.key === undefined ? [] : ["postKey" as const])
+        ],
         Effect.gen(function*() {
           yield* findThread("nativeStream.start", thread)
+          yield* checkKey(descriptor, "nativeStream.start", content.key)
           yield* checkMessageLength(descriptor, "nativeStream.start", content.markdown)
           if (descriptor.measure(content.markdown) > streamLength()) {
             return yield* fail("nativeStream.start", new TooLarge({ subject: "text", detail: "msg_too_long" }))
@@ -581,6 +590,7 @@ const makeFake = (options: {
           const posted = yield* postOwn("nativeStream.start", thread, {
             text: Str.toWellFormed(content.markdown),
             replyTo: content.replyTo,
+            key: content.key,
             attachments: [],
             actions: []
           })
@@ -646,12 +656,14 @@ const makeFake = (options: {
       const needs: Array<Capability> = []
       if (files.length > 0) needs.push("files")
       if (content.replyTo !== undefined) needs.push("replyTo")
+      if (content.key !== undefined) needs.push("postKey")
       needs.push(...actionNeeds(content.actions))
       return attempt(
         { op: "post", thread, markdown: content.markdown, files: content.files },
         needs,
         Effect.gen(function*() {
           yield* findThread("post", thread)
+          yield* checkKey(descriptor, "post", content.key)
           yield* checkMessageLength(descriptor, "post", content.markdown, content.actions)
           yield* checkActions("post", content.actions ?? [])
           if (
@@ -663,6 +675,7 @@ const makeFake = (options: {
           return yield* postOwn("post", thread, {
             text: content.markdown,
             replyTo: content.replyTo,
+            key: content.key,
             attachments: storeFiles(files),
             actions: content.actions ?? []
           })
@@ -1014,6 +1027,7 @@ const makeFake = (options: {
  *   fields. Each limit is there only with its capability.
  * - `interact` gives a handler 3 seconds by default, on `Clock`.
  * - With `commands` on, `limits.followUpAge` is 15 minutes.
+ * - With `postKey` on, `limits.keyLength` is 256.
  * - Two layers merged with different platforms share one `Chat`, so routing
  *   can be tested. The `ChatTest` service in context is the last one merged.
  *
@@ -1094,7 +1108,8 @@ const sameReplyTo = (a: ReplyTo | undefined, b: ReplyTo | undefined): boolean =>
  * **Details**
  *
  * It compares `id`, `thread`, `author.id`, `author.isBot`, `author.isSelf`,
- * `text`, `mentions`, `replyTo`, `timestamp` and the attachment ids in order.
+ * `text`, `mentions`, `replyTo`, `key`, `timestamp` and the attachment ids in
+ * order.
  * `raw`, `author.name` and the optional attachment fields are left out.
  *
  * @stability unstable
@@ -1110,6 +1125,7 @@ export const sameMessage = (a: ChatMessage.ChatMessage, b: ChatMessage.ChatMessa
   a.text === b.text &&
   sameMentions(a.mentions, b.mentions) &&
   sameReplyTo(a.replyTo, b.replyTo) &&
+  a.key === b.key &&
   DateTime.Equivalence(a.timestamp, b.timestamp) &&
   a.attachments.length === b.attachments.length &&
   a.attachments.every((attachment, i) => attachment.id === b.attachments[i].id)
@@ -1199,6 +1215,12 @@ const checkMessageWith = Effect.fnUntraced(function*(rule: string, message: Chat
       () => "authorId " + authorId + ", isSelf " + isSelf
     )
   }
+  yield* check(
+    rule,
+    message.key === undefined || message.author.isSelf,
+    "a key only on the bot's own message",
+    () => "a key on " + message.author.id + "'s message"
+  )
   const decoded = yield* roundTrip(rule, MessageJson, message)
   yield* check(rule, sameMessage(message, decoded), "the same message after decoding", () => "a different message")
 })
@@ -1216,6 +1238,7 @@ const checkMessageWith = Effect.fnUntraced(function*(rule: string, message: Chat
  *   included.
  * - Every attachment has an id and no URL.
  * - `replyTo.isSelf` is set exactly when `replyTo.authorId` is.
+ * - `key` is set only on the bot's own messages.
  *
  * @stability unstable
  * @category testing
@@ -2609,9 +2632,6 @@ export const conformance = (options: {
   for (const capability of allCapabilities) {
     if (capability === "modals" || capability === "modalErrors" || capability === "ephemeral") continue
     rule("unsupported/" + capability, [], (t) => t.probe(capability))
-  }
-  if (!("unsupported/postKey" in rules)) {
-    rule("unsupported/postKey", [], (t) => t.probe("postKey"))
   }
 
   const failNext = options.failNext

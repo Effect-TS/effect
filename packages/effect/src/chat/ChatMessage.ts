@@ -140,12 +140,17 @@ export type ReplyTo = typeof ReplyTo.Type
  * - `text` is the platform's own content string, verbatim, with mention tokens
  *   and code fences in place. One exception: Slack renders the bot's own
  *   messages with `rich_text` blocks from those blocks as Markdown.
+ * - `key` is the `key` a post was sent with, on a platform with
+ *   `postKey`. It is set only on the bot's own messages, from the adapter's
+ *   own stamp, and an edit keeps it.
  * - `raw` is the platform's message payload, as a JSON value.
  *
  * **Gotchas**
  *
- * `text` is a different format from outbound Markdown and cannot be posted
- * back as is.
+ * - `text` is a different format from outbound Markdown and cannot be posted
+ *   back as is.
+ * - `key` is not secret: on Slack every app and member of the workspace can
+ *   read it.
  *
  * @stability unstable
  * @category schemas
@@ -159,6 +164,7 @@ export const ChatMessage = Schema.Struct({
   text: Schema.String,
   mentions: Schema.Array(Mention),
   replyTo: Schema.optionalKey(ReplyTo),
+  key: Schema.optionalKey(Schema.String),
   attachments: Schema.Array(Attachment),
   timestamp: Schema.DateTimeUtc,
   raw: Schema.Json

@@ -105,7 +105,7 @@ describe("ChatTest", () => {
         Stream.filter((message) => message.key === "outbox-1"),
         Stream.runHead
       )
-      assert.isTrue(Option.isSome(found))
+      assert(Option.isSome(found))
       assert.notStrictEqual(found.value.id, earlier.id)
       assert.strictEqual(found.value.text, "Confirmed.")
       assert.strictEqual(found.value.key, "outbox-1")

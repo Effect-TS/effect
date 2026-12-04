@@ -1,5 +1,6 @@
 import {
   type ChatAdapter,
+  checkKey,
   checkMessageLength,
   type Descriptor,
   type File,
@@ -183,6 +184,7 @@ export const make = (options: {
   })
 
   const post: ChatAdapter["post"] = Effect.fnUntraced(function*(thread, content) {
+    yield* checkKey(descriptor, "post", content.key)
     const replyTo = content.replyTo === undefined ? undefined : yield* messageId("post", content.replyTo.messageId)
     return yield* send("post", thread, { ...content, replyTo })
   })

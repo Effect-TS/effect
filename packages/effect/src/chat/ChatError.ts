@@ -31,6 +31,8 @@ import * as Schema from "../Schema.ts"
  *
  * - `retry`: nothing happened, safe to send again.
  * - `uncertain`: the write may or may not have landed. Adapters never retry it.
+ *   A post sent with a `key` can be looked for in `history` by
+ *   `ChatMessage.key`. Only a hit says anything: a miss leaves it uncertain.
  * - `denied`: sending again gives the same answer.
  *
  * @stability unstable
@@ -60,6 +62,8 @@ export type Retry = typeof Retry.Type
  * - `commands` is slash commands arriving, and `followUp` working.
  * - `ephemeral` is a command's answer that only the person who ran it sees.
  *   A platform with `commands` and without it refuses a private answer.
+ * - `postKey` is a caller's `key` on a post, stored with the message and
+ *   read back as `ChatMessage.key`.
  *
  * @stability unstable
  * @category schemas
@@ -73,6 +77,7 @@ export const Capability = Schema.Literals([
   "download",
   "files",
   "replyTo",
+  "postKey",
   "startThread",
   "getThread",
   "opener",

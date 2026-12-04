@@ -1,5 +1,6 @@
 import {
   type ChatAdapter,
+  checkKey,
   type Descriptor,
   type File,
   type Posted,
@@ -56,6 +57,7 @@ export const descriptor: Descriptor = {
     "history",
     "download",
     "files",
+    "postKey",
     "startThread",
     "getThread",
     "opener",
@@ -77,6 +79,7 @@ export const descriptor: Descriptor = {
     streamLength: Length.messageLength,
     streamAge: Duration.minutes(10),
     followUpAge: Duration.minutes(30),
+    keyLength: 256,
     ...Interactions.limits
   }
 }
@@ -305,7 +308,15 @@ export const make = (options: {
 
   /** One message by ts, in or out of a thread, as Slack stores it. */
   const fetchRaw = (op: string, channel: string, ts: string): Effect.Effect<Json, ChatError> =>
-    call(op, "conversations.replies", { channel, ts, latest: ts, oldest: ts, inclusive: true, limit: 2 }).pipe(
+    call(op, "conversations.replies", {
+      channel,
+      ts,
+      latest: ts,
+      oldest: ts,
+      inclusive: true,
+      limit: 2,
+      include_all_metadata: true
+    }).pipe(
       Effect.flatMap((answer) => {
         const found = messages(answer).find((message) => isObject(message) && message.ts === ts)
         return found === undefined ? fail(op, Errors.notFound("message_not_found")) : Effect.succeed(found)
@@ -386,7 +397,8 @@ export const make = (options: {
     files: ReadonlyArray<File>,
     actions: ReadonlyArray<Action>,
     notify: Escape.Notify,
-    unfurl: boolean
+    unfurl: boolean,
+    metadata: { readonly metadata?: Normalize.KeyMetadata }
   ) {
     if (
       files.length > descriptor.limits.filesPerMessage ||
@@ -420,6 +432,7 @@ export const make = (options: {
           channel,
           thread_ts: parts.threadTs,
           ...body,
+          ...metadata,
           unfurl_links: unfurl,
           unfurl_media: unfurl
         }, { write: true }).pipe(Effect.flatMap(tsOf("post", true))),
@@ -495,6 +508,7 @@ export const make = (options: {
           channel: parts.channel,
           ts: threadTs,
           limit: pageSize,
+          include_all_metadata: true,
           ...bound
         })
         const stream = normalized(
@@ -513,7 +527,12 @@ export const make = (options: {
       const stream = normalized(
         Stream.paginate(
           undefined as string | undefined,
-          page("history", "conversations.history", { channel: parts.channel, limit: pageSize, ...bound })
+          page("history", "conversations.history", {
+            channel: parts.channel,
+            limit: pageSize,
+            include_all_metadata: true,
+            ...bound
+          })
         )
       ).pipe(Stream.filter((message) => message.thread.id === thread.id))
       return direction === "backward" ? stream : reversed(stream)
@@ -604,6 +623,10 @@ export const make = (options: {
       const parts = yield* resolve(op, thread)
       if (parts.threadTs === undefined || start.recipient === undefined || start.replyTo !== undefined) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream" }))
+      }
+      // `chat.startStream` takes no metadata, and an uncertain start leaves no id to stamp later.
+      if (start.key !== undefined) {
+        return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "key" }))
       }
       const escaped = Escape.escapeStream(start.markdown, postOptions.notify ?? {}, { flush: true })
       // Slack blanks a message whose surrogate pair is split across two appends.
@@ -828,19 +851,22 @@ export const make = (options: {
     post: Effect.fnUntraced(function*(thread, content) {
       const parts = yield* resolve("post", thread)
       if (content.replyTo !== undefined) return yield* fail("post", new Unsupported({ capability: "replyTo" }))
+      yield* checkKey(descriptor, "post", content.key)
+      const metadata = content.key === undefined ? {} : { metadata: Normalize.keyMetadata(content.key) }
       const actions = content.actions ?? []
       yield* checkActions("post", actions)
       const postOptions = yield* CurrentPostOptions
       const notify = postOptions.notify ?? {}
       const unfurl = postOptions.unfurl === true
       if (content.files !== undefined && content.files.length > 0) {
-        return yield* postFiles(thread, parts, content.markdown, content.files, actions, notify, unfurl)
+        return yield* postFiles(thread, parts, content.markdown, content.files, actions, notify, unfurl, metadata)
       }
       const body = yield* messageContent("post", Text.body(content.markdown, notify, Text.postBudget, actions))
       const ts = yield* call("post", "chat.postMessage", {
         channel: parts.channel,
         thread_ts: parts.threadTs,
         ...body,
+        ...metadata,
         unfurl_links: unfurl,
         unfurl_media: unfurl
       }, { write: true }).pipe(Effect.flatMap(tsOf("post", true)))

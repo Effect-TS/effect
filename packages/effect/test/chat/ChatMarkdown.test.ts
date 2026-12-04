@@ -329,7 +329,7 @@ describe("ChatMarkdown", () => {
               test.failNext("post", new ChatError.Transport({ retry: "uncertain" }), { landed: true })
             )
         }))
-        assert.strictEqual(error.cause._tag, "Chat")
+        assert(error.cause._tag === "Chat")
         assert.strictEqual(error.cause.error.retry, "uncertain")
         assert.strictEqual(error.posted.length, 1)
         assert.isDefined(error.uncertain)
@@ -341,7 +341,7 @@ describe("ChatMarkdown", () => {
           Stream.filter((message) => message.key === "reply-1"),
           Stream.runHead
         )
-        assert.isTrue(Option.isSome(found))
+        assert(Option.isSome(found))
         assert.strictEqual(found.value.text, error.uncertain)
         yield* ChatMarkdown.post(thread, error.remaining, { key: "reply-1" })
         const keyed = yield* chat.history(thread, { direction: "forward" }).pipe(

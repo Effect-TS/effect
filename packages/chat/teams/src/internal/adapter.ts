@@ -1,5 +1,6 @@
 import {
   type ChatAdapter,
+  checkKey,
   checkMessageLength,
   type Descriptor,
   type Posted,
@@ -211,6 +212,7 @@ export const make = (options: Options): Made => {
       const parts = yield* address(op, thread)
       if (content.files !== undefined && content.files.length > 0) return yield* unsupported(op, "files")
       if (content.replyTo !== undefined) return yield* unsupported(op, "replyTo")
+      yield* checkKey(descriptor, op, content.key)
       const activity = yield* body(op, parts.conversationId, content)
       const answer = yield* connector.call("POST", activities(parts.conversationId), activity, { write: true, op })
       const id = yield* activityId(op, answer)
