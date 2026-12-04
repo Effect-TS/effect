@@ -947,6 +947,12 @@ describe("Menu in a document", { concurrent: false }, () => {
         yield* tick
         assert.isTrue(shown("share-positioner"))
         assert.strictEqual(document.activeElement, item("email"))
+        // Returning focus to the trigger while open and pressing the key again refocuses the first item.
+        share.focus()
+        keydown(share, key)
+        yield* tick
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
         keydown(item("email"), "ArrowLeft")
         yield* tick
       }

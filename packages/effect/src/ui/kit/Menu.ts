@@ -794,6 +794,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  focus: Schema.Number,
   typeahead: Typeahead.State,
   spaceDown: Schema.Boolean,
   placement: Schema.NullOr(Positioning.Placement),
@@ -1294,6 +1295,7 @@ const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
       keyboard: true,
       active: initialActive($.props, true),
       activeByKey: true,
+      focus: $.model.focus + 1,
       typeahead: Typeahead.reset($.model.typeahead),
       spaceDown: false
     }),
@@ -1404,6 +1406,7 @@ const TrackMenuArgs = {
   initialFocus: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
+  focus: Schema.Number,
   pressing: Schema.Boolean,
   finalFocus: Schema.Boolean,
   focusLeft: Schema.Boolean,
@@ -1978,9 +1981,8 @@ const watch = (
       if (previous.open && next.open && next.lock !== previous.lock) {
         cut(trigger())
       }
-      // An open menu switching to keyboard interaction moves focus into it.
-      const entered = next.openMethod === "keyboard" &&
-        previous.openMethod !== "keyboard"
+      // Explicit re-entry moves focus even when already in keyboard mode with the same active item.
+      const entered = next.focus !== previous.focus
       if (previous.open && !next.open) {
         closing()
       } else if (!previous.open && next.open) {
@@ -2652,6 +2654,7 @@ export const Menu = Html.component({
     stick: false,
     active: null,
     activeByKey: false,
+    focus: 0,
     typeahead: Typeahead.initial,
     spaceDown: false,
     placement: null,
@@ -3348,6 +3351,7 @@ export const Menu = Html.component({
             ? itemId(highlighted)
             : null,
           scroll: model.activeByKey,
+          focus: model.focus,
           pressing: model.pressing,
           finalFocus: props.finalFocus !== false,
           focusLeft: model.focusLeft,
