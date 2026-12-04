@@ -1,0 +1,25 @@
+[package]
+name = "effect-dprint"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dprint-core = { version = "0.80.2", default-features = false, features = ["wasm"] }
+oxc_allocator = "0.161.0"
+oxc_ast = "0.161.0"
+oxc_ast_visit = "0.161.0"
+oxc_parser = { version = "0.161.0", default-features = false }
+oxc_span = "0.161.0"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

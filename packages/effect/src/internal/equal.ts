@@ -40,6 +40,27 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
+/**
+ * DOM nodes and ranges compare and hash by reference: walking their properties
+ * traverses the document and can throw. `Node.prototype` owns `DOCUMENT_NODE`
+ * and `nodeType` in every realm. Browsers tag `AbstractRange.prototype` (the
+ * base of `Range` and `StaticRange`); happy-dom's `Range.prototype` instead owns
+ * `compareBoundaryPoints` and `startOffset`. Only own descriptors are read, so
+ * no getter runs.
+ *
+ * @internal
+ */
+export const isDomReference = (u: object): boolean => {
+  for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
+    if (
+      (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
+      Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" ||
+      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
+    ) return true
+  }
+  return false
+}
+
 /** @internal */
 export const objectKind = (u: object): number =>
   Array.isArray(u) ?

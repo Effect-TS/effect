@@ -12,6 +12,114 @@
   },
   "suites": [
     {
+      "name": "arbitrary-scaling",
+      "fixtures": [
+        {
+          "file": "suites/arbitrary/fixtures/native.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "family": "arbitrary",
+            "astTags": [
+              "String"
+            ],
+            "path": "cold"
+          },
+          "cases": [
+            {
+              "name": "regexp-growing-sizes-native",
+              "export": "regExpGrowingSizes",
+              "scenario": "arbitrary-regexp-growing-sizes",
+              "operation": "derive-and-sample-growing-pattern",
+              "path": "cold",
+              "astTags": [
+                "String"
+              ],
+              "size": 100
+            },
+            {
+              "name": "regexp-unreachable-repeat-native",
+              "export": "regExpUnreachableRepeat",
+              "scenario": "arbitrary-regexp-unreachable-repeat",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 16384
+            },
+            {
+              "name": "regexp-sparse-concat-native",
+              "export": "regExpSparseConcat",
+              "scenario": "arbitrary-regexp-sparse-concat",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-concat-missing-length-native",
+              "export": "regExpConcatMissingLength",
+              "scenario": "arbitrary-regexp-concat-missing-length",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-concat-wide-gap-native",
+              "export": "regExpConcatWideGap",
+              "scenario": "arbitrary-regexp-concat-wide-gap",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-prefixed-repeat-native",
+              "export": "regExpPrefixedRepeat",
+              "scenario": "arbitrary-regexp-prefixed-repeat",
+              "operation": "sample-pattern",
+              "family": "regexp-lengths",
+              "path": "valid",
+              "size": 257
+            },
+            {
+              "name": "regexp-repeat-after-larger-sample-native",
+              "export": "regExpRepeatAfterLargerSample",
+              "scenario": "arbitrary-regexp-repeat-after-larger-sample",
+              "operation": "sample-pattern",
+              "family": "regexp-lengths",
+              "path": "valid",
+              "size": 2047
+            },
+            {
+              "name": "record-sample-4-keys-native",
+              "export": "recordSample4Keys",
+              "scenario": "arbitrary-record-sample-4-keys",
+              "operation": "sample-record",
+              "family": "record-keys",
+              "path": "valid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Null"
+              ],
+              "size": 4
+            },
+            {
+              "name": "record-sample-512-keys-native",
+              "export": "recordSample512Keys",
+              "scenario": "arbitrary-record-sample-512-keys",
+              "operation": "sample-record",
+              "family": "record-keys",
+              "path": "valid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Null"
+              ],
+              "size": 512
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "protobuf",
       "fixtures": [
         {
@@ -630,6 +738,25 @@
               "size": 100
             },
             {
+              "name": "nonblank-check-pass-100-native",
+              "export": "nonblankCheckPass100",
+              "scenario": "arbitrary-nonblank-check-pass-100",
+              "operation": "check-filter",
+              "astTags": [
+                "String"
+              ],
+              "size": 100
+            },
+            {
+              "name": "filter-check-exhausted-native",
+              "export": "filterCheckExhausted",
+              "scenario": "arbitrary-filter-check-exhausted",
+              "operation": "check-filter",
+              "path": "failure",
+              "astTags": [],
+              "size": 1001
+            },
+            {
               "name": "test-schema-verify-generation-100-native",
               "export": "testSchemaVerifyGeneration100",
               "scenario": "test-schema-verify-generation-100",
@@ -888,6 +1015,13 @@
               "export": "checkPass100",
               "scenario": "arbitrary-check-pass-100",
               "operation": "check",
+              "size": 100
+            },
+            {
+              "name": "nonblank-check-pass-100-fast-check-v4",
+              "export": "nonblankCheckPass100",
+              "scenario": "arbitrary-nonblank-check-pass-100",
+              "operation": "check-filter",
               "size": 100
             },
             {

@@ -160,7 +160,7 @@
  * if (!/<input [^>]*name="code"[^>]* value="12"/.test(html)) throw new Error("the hidden input doesn't hold the code")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -189,7 +189,7 @@ const Code = Schema.Redacted(Schema.String)
  * Which characters a one-time code field accepts: digits, letters, both, or
  * anything that isn't whitespace.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -203,7 +203,7 @@ export const OTPFieldValidationType = Schema.Literals([
 /**
  * Which characters a one-time code field accepts.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -213,7 +213,7 @@ export type OTPFieldValidationType = typeof OTPFieldValidationType.Type
  * The virtual keyboard a one-time code field asks for, as the `inputmode`
  * attribute names them.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -231,7 +231,7 @@ export const OTPFieldInputMode = Schema.Literals([
 /**
  * The virtual keyboard a one-time code field asks for.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export type OTPFieldInputMode = typeof OTPFieldInputMode.Type
  * - `form`: the id of the form the field belongs to, when it isn't inside
  *   it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export const OTPFieldProps = Schema.Struct({
 /**
  * The props of an `OTPField`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -302,7 +302,7 @@ export type OTPFieldProps = typeof OTPFieldProps.Type
  * method or autofill, `"input-clear"` for emptying a slot, `"input-paste"`
  * for a paste, and `"keyboard"` for Backspace and Delete.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ export const OTPFieldUpdateReason = Schema.Literals([
 /**
  * How the user changed the code.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -326,7 +326,7 @@ export type OTPFieldUpdateReason = typeof OTPFieldUpdateReason.Type
  * How the user entered text: `"input-change"` for typing, an input method
  * or autofill, and `"input-paste"` for a paste.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -338,7 +338,7 @@ export const OTPFieldEntryReason = Schema.Literals([
 /**
  * How the user entered text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -367,7 +367,7 @@ export type OTPFieldEntryReason = typeof OTPFieldEntryReason.Type
  *
  * Every `value` is a `Redacted<string>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -380,7 +380,7 @@ export const OTPFieldEvents = UiSchema.TaggedEnum({
 /**
  * What an `OTPField` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -884,7 +884,7 @@ const checked = (
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -895,7 +895,7 @@ export const OTPField = Html.component({
   message: OTPFieldMessage,
   events: OTPFieldEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -959,7 +959,7 @@ export const OTPField = Html.component({
           Redacted.value(text),
           "input-paste"
         ),
-    PressedKey: ($, message) => pressKey($, message, rightToLeft($.reads.provider, $.model.rtl)),
+    PressedKey: ($, message) => pressKey($, message, rightToLeft($.reads.direction, $.model.rtl)),
     PressedSlot: (
       $,
       { index }
@@ -1213,7 +1213,7 @@ export const OTPField = Html.component({
       root: p.part((b) => {
         const root = state(b)
           .attrs({ role: "group", "data-filled": flag(filled) })
-        return (p.reads.provider !== undefined ? root : root.onMount(
+        return (p.reads.direction !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => OTPFieldMessage.FoundDirection({ rtl }))
           )

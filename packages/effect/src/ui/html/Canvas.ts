@@ -50,7 +50,7 @@
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -90,7 +90,7 @@ const sameByTag = <
 /**
  * A point in scene coordinates.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -99,7 +99,7 @@ export const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 /**
  * A point in scene coordinates.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -108,7 +108,7 @@ export interface Point extends Schema.Schema.Type<typeof Point> {}
 /**
  * A source rectangle in image pixels.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -122,7 +122,7 @@ export const Crop = Schema.Struct({
 /**
  * A source rectangle in image pixels.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -131,7 +131,7 @@ export interface Crop extends Schema.Schema.Type<typeof Crop> {}
 /**
  * How the ends of a stroked open path look.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export const LineCap = Schema.Literals(["butt", "round", "square"])
 /**
  * How two stroked segments of a path meet.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export const LineJoin = Schema.Literals(["miter", "round", "bevel"])
 /**
  * Where a `Text` sits across its `x`.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -164,7 +164,7 @@ export const TextAlign = Schema.Literals([
 /**
  * Where a `Text` sits across its `y`.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -190,7 +190,7 @@ const RectSchema = Schema.TaggedStruct("Rect", {
 /**
  * A rectangle, filled, stroked or both.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -200,7 +200,7 @@ export interface Rect extends Schema.Schema.Type<typeof RectSchema> {}
  * A rectangle's Schema, and its constructor, which doesn't validate:
  * `Canvas.Rect({ x: 0, y: 0, width: 600, height: 400, fill: "#000" })`.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -221,7 +221,7 @@ const CircleSchema = Schema.TaggedStruct("Circle", {
 /**
  * A circle around `x` and `y`, filled, stroked or both.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -230,7 +230,7 @@ export interface Circle extends Schema.Schema.Type<typeof CircleSchema> {}
 /**
  * A circle's Schema, and its constructor, which doesn't validate.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -247,7 +247,7 @@ export const Circle:
  * their control points before the end point, and `Close`, which draws back
  * to where the path started.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -274,7 +274,7 @@ export const PathCommand = UiSchema.TaggedEnum({
 /**
  * A step of a `Path`.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -292,7 +292,7 @@ const PathSchema = Schema.TaggedStruct("Path", {
 /**
  * A path drawn by its `commands`, filled, stroked or both.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -301,7 +301,7 @@ export interface Path extends Schema.Schema.Type<typeof PathSchema> {}
 /**
  * A path's Schema, and its constructor, which doesn't validate.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -326,7 +326,7 @@ const TextSchema = Schema.TaggedStruct("Text", {
  * One line of text at `x` and `y`, filled, stroked or both. `font` is
  * a CSS font, such as `"16px sans-serif"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -335,7 +335,7 @@ export interface Text extends Schema.Schema.Type<typeof TextSchema> {}
 /**
  * A text's Schema, and its constructor, which doesn't validate.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -360,7 +360,7 @@ const ImageSchema = Schema.TaggedStruct("Image", {
  * drawn with `smoothing` (`false` for crisp pixel art). Draws nothing until
  * loaded.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -369,7 +369,7 @@ export interface Image extends Schema.Schema.Type<typeof ImageSchema> {}
 /**
  * An image's Schema, and its constructor, which doesn't validate.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -385,7 +385,7 @@ export const Image:
  * radians, then sized by `scale`, and faded by `opacity`. A group in a
  * group adds its own on top.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -409,7 +409,7 @@ const GroupSchema = Schema.TaggedStruct("Group", {
 /**
  * A group's Schema, and its constructor, which doesn't validate.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -423,7 +423,7 @@ export const Group:
 /**
  * Anything a scene holds.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -432,7 +432,7 @@ export type Shape = Rect | Circle | Path | Text | Image | Group
 /**
  * The Schema of any shape.
  *
- * @stability unstable
+ * @stability experimental
  * @category shapes
  * @since 4.2.0
  */
@@ -450,7 +450,7 @@ export const Shape: Schema.Codec<Shape> = Schema.Union([
 /**
  * A 2D context `paint` draws on: a `<canvas>`'s or an `OffscreenCanvas`'s.
  *
- * @stability unstable
+ * @stability experimental
  * @category painting
  * @since 4.2.0
  */
@@ -461,7 +461,7 @@ export type Context2D =
 /**
  * A decoded image source `paint` can draw.
  *
- * @stability unstable
+ * @stability experimental
  * @category painting
  * @since 4.2.0
  */
@@ -645,7 +645,7 @@ const fillAndStroke = (context: Context2D, shape: Circle | Path) => {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category painting
  * @since 4.2.0
  */
@@ -665,7 +665,7 @@ export const paint = (
 /**
  * The pointer events a canvas reports.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -678,7 +678,7 @@ export const PointerEvent = Schema.Literals([
 /**
  * A pointer event a canvas reports.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -688,7 +688,7 @@ export type PointerEvent = typeof PointerEvent.Type
  * What `Paint` reports: the event, and its pointer payload with `x` and
  * `y` in scene coordinates.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -700,7 +700,7 @@ export interface Pointer extends Html.PointerPayload {
  * How many backing-store pixels a canvas has per scene unit: a number, or
  * `"auto"` for the screen's `devicePixelRatio`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -709,7 +709,7 @@ export const PixelRatio = Schema.Union([Schema.Number, Schema.Literal("auto")])
 /**
  * How many backing-store pixels a canvas has per scene unit.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -785,7 +785,7 @@ const draw = (
  * A test asserts on the args with `expectMount` and sends a `Pointer`
  * with `mounted`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -864,7 +864,7 @@ export const Paint = Mount.makeStream(
  * A `<canvas>` builder: what `view` takes from the caller's `h` and
  * returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -892,7 +892,7 @@ export type CanvasElement<Msg, R = never> = Html.Element<
  *   coordinates. A drag released outside the canvas still sends its
  *   `onPointerUp`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -939,7 +939,7 @@ const pointerEvents = PointerEvent.literals
  * }).style({ width: "100%" }).children("A chart of sales")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */

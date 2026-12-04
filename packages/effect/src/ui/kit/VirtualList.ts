@@ -201,7 +201,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -229,7 +229,7 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
  * from the top of the list, or the end of the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -238,7 +238,7 @@ export const VirtualListScrollTarget = Virtualizer.ScrollTarget
 /**
  * Where `scrollTo` goes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export type VirtualListScrollTarget = Virtualizer.ScrollTarget
  * leaves an item that is in full view where it is, and otherwise brings in its
  * nearest edge.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -258,7 +258,7 @@ export const VirtualListAlign = Virtualizer.Align
 /**
  * Where an item `scrollTo` goes to ends up in the viewport.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export type VirtualListAlign = Virtualizer.Align
  * A scroll request. The list scrolls once for each request that differs from
  * the last one it received, so change `id` to go to the same target again.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -277,7 +277,7 @@ export const VirtualListScrollTo = Virtualizer.ScrollTo
 /**
  * A scroll request.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export type VirtualListScrollTo = Virtualizer.ScrollTo
  * of an ancestor changes, so a shell that starts or stops scrolling takes or
  * gives back the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const VirtualListScrollContainer = Schema.Union([
 /**
  * The element that scrolls the list when no `viewport` part is applied.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -318,7 +318,7 @@ export type VirtualListScrollContainer = typeof VirtualListScrollContainer.Type
  * `overscan` 3 when omitted. `initialCount` is also what the server renders.
  * `layout: "absolute"` positions each item with a transform.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -347,7 +347,7 @@ export const VirtualListProps = Schema.Struct({
 /**
  * The props of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -376,7 +376,7 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * scroll has ended and the list has stayed still for 100ms, so a burst of
  * wheel ticks reports one start and one end.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -385,7 +385,7 @@ export const VirtualListEvents = Virtualizer.Events
 /**
  * The events of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1185,7 +1185,7 @@ const step = (
  * as tall as before when the page's scroll position comes back, and not the
  * focused item.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

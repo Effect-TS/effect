@@ -41,7 +41,7 @@
  * confirm // => { _tag: "Invalid", value: Redacted.make("hunter2"), empty: false, required: true, errors: ["Passwords must match"] }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Arr from "../Array.ts"
@@ -62,7 +62,7 @@ import * as Schema from "../Schema.ts"
  * used with `checklist` must handle an empty value, and return a label that
  * reads right whether or not the rule is met.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -80,7 +80,7 @@ export type RuleMessage<A> = string | ((value: A) => string)
  * `checklist` shows the message for every rule, met or not. See
  * {@link RuleMessage} for what that asks of a message function.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -152,7 +152,7 @@ const PERMISSIVE_URL = /^\S[^\s.]*\.\S+$/
  * Profile.validate(state).fields.age // => { _tag: "Invalid", value: "ten", empty: false, required: false, errors: ["ten is not a number"] }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category rules
  * @since 4.2.0
  */
@@ -240,7 +240,7 @@ export const Rule = {
  * After a tried submit every field shows its result, in every mode. Errors
  * from `reject` always show.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -254,7 +254,7 @@ export type Mode = "onChange" | "onBlur" | "onSubmit"
  * `errors: "first"`, the default, reports the first failing rule.
  * `errors: "all"` reports every failing rule, like Foldkit's `validateAll`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -267,7 +267,7 @@ export interface Options {
  * The value type of a field: its `value` Schema's `Type`, or `string` when the
  * field has no `value`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -288,7 +288,7 @@ export type FieldType<S> = [S] extends [Schema.Top] ? S["Type"] : string
  * - `isEmpty`: what counts as empty. Defaults to an empty string or array,
  *   unwrapping a `Redacted` first.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -308,7 +308,7 @@ export interface FieldOptions<S, Values> {
  * that were changed and left, `submitted` records a tried submit, and
  * `rejected` holds the server's errors by field. Nothing derived is stored.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -325,7 +325,7 @@ export interface State<Values> {
 /**
  * A field that isn't showing a result yet, or is optional and empty.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -339,7 +339,7 @@ export interface NotValidated<A> {
 /**
  * A field that passes its rules and waits on a check.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -353,7 +353,7 @@ export interface Validating<A> {
 /**
  * A field that passes its rules and its check.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -367,7 +367,7 @@ export interface Valid<A> {
 /**
  * A field with at least one error.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -388,7 +388,7 @@ export interface Invalid<A> {
  * to `value`) and `required`, which is `true` when an empty value would be
  * an error, for a `*` next to the label.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -426,7 +426,7 @@ export type Field<A> = NotValidated<A> | Validating<A> | Valid<A> | Invalid<A>
  * Signup.checklist(state, "password") // => [{ message: "At least 8 characters", met: false }, { message: "At least one number", met: true }]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -445,7 +445,7 @@ export interface ChecklistItem {
  * While it is `Initial` or waiting, the field is `Validating`. A `Success`
  * with errors makes it `Invalid`, and one with none leaves it `Valid`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -466,7 +466,7 @@ export type Checks<Values> = {
  * - `invalid`: some field is `Invalid`.
  * - `validating`: some field is `Validating`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -505,7 +505,7 @@ export interface Validated<Values> {
  * - `validate(state, checks?)`: derives a {@link Validated}. It is pure, so
  *   call it from `view`, `update` and tests.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -578,14 +578,14 @@ export interface Validation<Fields extends Validation.Fields> {
 /**
  * Types that make up a {@link Validation}.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Validation {
   /**
    * The Schema of each field's value.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -594,7 +594,7 @@ export declare namespace Validation {
   /**
    * The values of a form, as the controls hold them.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -605,7 +605,7 @@ export declare namespace Validation {
   /**
    * The values of a form, encoded.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -616,7 +616,7 @@ export declare namespace Validation {
   /**
    * The name of a field.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -634,7 +634,7 @@ export declare namespace Validation {
    * `K` is inferred from the field names on their own, so a field made only
    * of functions still has a value.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -644,7 +644,7 @@ export declare namespace Validation {
    * The value Schemas {@link make} infers from its fields: each field's
    * `value`, or `Schema.String`.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -766,7 +766,7 @@ const add = <A>(names: ReadonlyArray<A>, name: A): ReadonlyArray<A> => names.inc
  * Login.validate(form).invalid // => true
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

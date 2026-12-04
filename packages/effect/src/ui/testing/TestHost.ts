@@ -45,7 +45,7 @@
  * console.log(await Effect.runPromise(program)) // "1"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../../Cause.ts"
@@ -96,7 +96,7 @@ import * as TestQuery from "./TestQuery.ts"
  * no default actions, so it applies none of them; a `Story` reports
  * `defaultPrevented`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -122,7 +122,7 @@ export interface TestElement extends Locator.Firable {
 /**
  * A text node on the test host.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -136,7 +136,7 @@ export interface TestText extends Locator.Firable {
 /**
  * Any node on the test host.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -242,7 +242,7 @@ const detach = (node: TestNode) => {
  * its element lives: the instance's path, the element, and the mount the
  * view last rendered there.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -260,7 +260,7 @@ export interface TestMount extends Renderer.HostMount<TestNode> {
  * Makes a test host. `operations` lists what the renderer asked of it, which
  * `clearOperations` empties. `mounts` lists the live mounts it recorded.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -383,7 +383,7 @@ export const makeHost = (): Renderer.Host<TestNode> & {
 /**
  * The `TestHost` service: the host, the test scheduler and the log.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -427,7 +427,7 @@ export interface TestHost {
 /**
  * A tree registered with `TestHost`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -443,7 +443,7 @@ export interface Tree {
 /**
  * Work still in flight: a Command run, a fetch or a lazy component's load.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -456,7 +456,7 @@ export type Pending = PendingCommand | PendingFetch | PendingLoad
  * an earlier message of its group) or `stopping` (it was interrupted and its
  * fiber, cleanup included, hasn't exited).
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -471,7 +471,7 @@ export interface PendingCommand {
  * A fetch the cache holds: `running`, or `held` until a live patch's run
  * exits, with the trigger it started or will start with.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -489,7 +489,7 @@ export interface PendingFetch {
  * A `Component.lazy` module a slot waits for: the slot's path and the name
  * given to `lazy`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -503,7 +503,7 @@ export interface PendingLoad {
  * A drain woken by the clock ran out of budget. What was queued stays queued,
  * and the next `settle` runs it and fails on this problem.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -514,7 +514,7 @@ export class DrainExhausted extends Data.TaggedClass("DrainExhausted")<{
 /**
  * The `TestHost` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -538,7 +538,7 @@ export const TestHost: Context.Service<TestHost, TestHost> = Context.Service<
  * that passes under one of these and fails under another has found
  * behaviour that depends on when the render ran.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -588,7 +588,7 @@ const flushFrom = (value: string): Flush | undefined => {
  * beside it, as by `Layer.mergeAll`, runs its fibers on the default
  * scheduler, and `settle` can return before they do.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -741,7 +741,7 @@ export const layer = (options?: {
  * `Ssr.ssr` hands back this part only, since its client renders into a real
  * document.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -771,8 +771,8 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
    */
   readonly entry: <R extends Query.Query.Any>(
     read: R,
-    args: Query.Query.Args<R>
-  ) => TestQuery.Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined
+    args: Query.Args<R>
+  ) => TestQuery.Entry<Query.Success<R>, Query.Error<R>> | undefined
   /**
    * The head the tree's last fold computed, in the root vocabulary's form,
    * whether or not the host applies it. Name the form to read it, such as
@@ -786,7 +786,7 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
 /**
  * A tree mounted on `TestHost`, with lookups over its nodes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -820,7 +820,7 @@ export interface TestRoot<out Model, in Msg, out Events, in Props = never> exten
  * `props` may be an Effect, such as `Router.props(AppRoute)` under
  * `Router.memory`, run once before `init`, as with `Renderer.mount`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -963,7 +963,7 @@ export const register = (
 /**
  * A root mounted on the host crashed. `settle` fails with it.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -980,7 +980,7 @@ export class RootCrashed extends Data.TaggedError("RootCrashed")<{
  * A child that failed in `in`, under a parent that gave it neither
  * `onFailure` nor a `fallback` that renders.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -994,7 +994,7 @@ export interface ChildFailure {
  * Children failed, and nothing handled them or took them with
  * `expectFailure`. `settle` fails with it.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -1010,7 +1010,7 @@ export class ChildFailed extends Data.TaggedError("ChildFailed")<{
 /**
  * `settle` ran out of budget: something keeps scheduling work.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -1081,7 +1081,7 @@ export const nextMacrotask = Effect.callback<void>((resume) => {
  * an unhandled child failure with `ChildFailed` and a query problem with
  * `ProblemsError`, unless `expectFailure` or `expectProblem` took it.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
@@ -1166,7 +1166,7 @@ const describePending = (pending: Pending): string =>
  * starts true. Going from false to true, while online, refetches every
  * watched entry that is stale or whose interval elapsed.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -1179,7 +1179,7 @@ export const setVisible = (
  * starts true. Going from false to true, while visible, refetches every
  * watched entry that is stale or whose interval elapsed.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -1190,7 +1190,7 @@ export const setOnline = (
 /**
  * Returns the problems reported on this host that no `expectProblem` took.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -1210,7 +1210,7 @@ export const problems: Effect.Effect<
  *
  * Dies when no problem with that tag was reported.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -1241,7 +1241,7 @@ export const expectProblem = <Tag extends string>(tag: Tag): Effect.Effect<
  *
  * Dies when no child failed at `path`.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -1265,7 +1265,7 @@ const summary = (value: unknown): string => {
 /**
  * Formats log entries one per line, for test failures.
  *
- * @stability unstable
+ * @stability experimental
  * @category formatting
  * @since 4.2.0
  */
@@ -1303,7 +1303,7 @@ export const formatLog = (entries: ReadonlyArray<MessageLog.Entry>): string =>
  * // #9 /Parent/Child[child] Update Read (dom click)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category formatting
  * @since 4.2.0
  */
@@ -1354,6 +1354,8 @@ const formatEntry = (entry: MessageLog.Entry): string => {
         ? `shared ${source.name} from ${source.path}`
         : source._tag === "Collected"
         ? "collected"
+        : source._tag === "Props"
+        ? "props"
         : source._tag === "Mount"
         ? `mount ${source.name}`
         : "dispatch"
@@ -1413,7 +1415,7 @@ const formatEntry = (entry: MessageLog.Entry): string => {
 /**
  * A stand-in for a feature, from `stub`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1431,7 +1433,7 @@ export interface Stub<Self, Props, Events> {
  * with a `data-stub` attribute naming the feature, records the props it gets,
  * and emits what the test sends.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

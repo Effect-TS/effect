@@ -50,7 +50,7 @@
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
@@ -69,7 +69,7 @@ import { type ToastData, ToastProvider } from "./Toast.ts"
  * What a `Toaster` posts to a `ToastProvider`: `RequestedAdd`,
  * `RequestedUpdate` or `RequestedClose`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export type ToastRequest = Component.Shared.Receives<typeof ToastProvider>
  * server, wait in the Toaster. It keeps the newest 16, in order, and drops
  * the oldest.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -103,7 +103,7 @@ export class Toaster extends Context.Service<Toaster, {
   /**
    * A Toaster for the services below the component that provides it.
    *
-   * @stability unstable
+   * @stability experimental
    * @since 4.2.0
    */
   static readonly layer: Layer.Layer<Toaster> = Layer.effect(
@@ -131,7 +131,7 @@ const relayed = [
  * Passes the `Toaster`'s requests to the `ToastProvider` above it. Render
  * it once, inside the provider's closure. It draws nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

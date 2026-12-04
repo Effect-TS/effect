@@ -4,10 +4,10 @@
  * Run a `Command.Service` body through its Layer over an in-memory service.
  */
 import type { Note } from "#domain/Note"
+import { NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
+import { Notes } from "#notes/services/Notes"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { NoteEditorMessage, SaveNote } from "../fixtures/notes/components/NoteEditor.ts"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 // Stories and Scenes resolve Commands by hand, so they never run this code.
 // Test the body on its own: it is an ordinary Effect over the services its

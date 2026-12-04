@@ -31,53 +31,68 @@ export const SheetDemo = Html.component({
         align: "center" as const,
         id: model.jump
       }
-    return h.div.class("page").attr("dir", model.rtl ? "rtl" : "ltr").children(
-      h.div.class("toolbar").children(
-        h.button.attr("id", "direction").on(
-          "click",
-          SheetMessage.ToggledDirection()
-        ).children(model.rtl ? "Left to right" : "Right to left"),
-        h.button.attr("id", "jump").on("click", SheetMessage.ClickedJump())
-          .children("Jump to row 5,000, column 100")
-      ),
-      VirtualGrid(h, {
-        props: {
-          rows: {
-            count: 10_000,
-            size: 32,
-            firstPosition: 2,
-            scrollTo: jump(4999)
+    return h.div
+      .class("page")
+      .attr("dir", model.rtl ? "rtl" : "ltr")
+      .children(
+        h.div
+          .class("toolbar")
+          .children(
+            h.button
+              .attr("id", "direction")
+              .on("click", SheetMessage.ToggledDirection())
+              .children(model.rtl ? "Left to right" : "Right to left"),
+            h.button
+              .attr("id", "jump")
+              .on("click", SheetMessage.ClickedJump())
+              .children("Jump to row 5,000, column 100")
+          ),
+        VirtualGrid(h, {
+          props: {
+            rows: {
+              count: 10_000,
+              size: 32,
+              firstPosition: 2,
+              scrollTo: jump(4999)
+            },
+            columns: { count: 200, size: 96, overscan: 1, scrollTo: jump(99) }
           },
-          columns: { count: 200, size: 96, overscan: 1, scrollTo: jump(99) }
-        },
-        view: (grid) =>
-          grid.viewport(h.div.class("scroller")).children(
-            grid.grid(h.div.class("sheet")).children(
-              h.div.class("sheet-header").attr("role", "row").attr(
-                "aria-rowindex",
-                "1"
-              ).children(
-                grid.columns.map((column) =>
-                  grid.cell({
-                    element: h.div.class("sheet-cell").key(String(column))
-                      .attr("role", "columnheader"),
-                    index: column
-                  }).children(columnName(column))
-                )
-              ),
-              grid.body(h.div).children(
-                grid.rows.map((row) =>
-                  grid.row({
-                    element: h.div.class("sheet-row").key(String(row)),
-                    index: row
-                  }).children(
+          view: (grid) =>
+            grid.viewport(h.div.class("scroller")).children(
+              grid.grid(h.div.class("sheet")).children(
+                h.div
+                  .class("sheet-header")
+                  .attr("role", "row")
+                  .attr("aria-rowindex", "1")
+                  .children(
                     grid.columns.map((column) =>
                       grid.cell({
-                        element: h.div.class("sheet-cell").key(String(column)),
+                        element: h.div
+                          .class("sheet-cell")
+                          .key(String(column))
+                          .attr("role", "columnheader"),
                         index: column
-                      }).children(
-                        h.button.class("row-button").children(
-                          columnName(column) + (row + 1)
+                      }).children(columnName(column))
+                    )
+                  ),
+                grid.body(h.div).children(
+                  grid.rows.map((row) =>
+                    grid.row({
+                      element: h.div
+                        .class("sheet-row")
+                        .key(String(row)),
+                      index: row
+                    }).children(
+                      grid.columns.map((column) =>
+                        grid.cell({
+                          element: h.div
+                            .class("sheet-cell")
+                            .key(String(column)),
+                          index: column
+                        }).children(
+                          h.button
+                            .class("row-button")
+                            .children(columnName(column) + (row + 1))
                         )
                       )
                     )
@@ -85,8 +100,7 @@ export const SheetDemo = Html.component({
                 )
               )
             )
-          )
-      })
-    )
+        })
+      )
   }
 })

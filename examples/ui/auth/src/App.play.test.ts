@@ -1,4 +1,3 @@
-import type { Session } from "#domain/Session"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
@@ -7,8 +6,9 @@ import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { App, appProps } from "./App.ts"
-import { SessionStore } from "./auth/services/SessionStore.ts"
+import type { Session } from "./domain/Session.ts"
 import { AppRoute } from "./routes.ts"
+import { SessionStore } from "./session/SessionStore.ts"
 
 const alice: Session = {
   userId: "1",
@@ -25,7 +25,8 @@ const AppTest = (url: string) =>
 
 const storedSession = SessionStore.use((store) => store.get)
 
-const storeSession = (session: Session) => SessionStore.use((store) => store.set(session))
+const storeSession = (session: Session) =>
+  SessionStore.use((store) => store.set(session))
 
 const currentUrl = Effect.map(Router.Router, (router) => router.location().url)
 

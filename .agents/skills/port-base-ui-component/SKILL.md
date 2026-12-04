@@ -109,12 +109,12 @@ Work top to bottom. Put the notes from steps 1 to 3 in the PR description.
      renders it with `HtmlServer.renderToHtml` and throws unless the HTML
      shows one thing, such as the consumer's class next to the part's role,
      and a utility's example throws unless a result is the one expected.
-   - Add `@since`, `@category` and `@stability unstable` to every public
+   - Add `@since`, `@category` and `@stability experimental` to every public
      declaration, as the rest of the kit has.
    - Name the parts argument after the component in the JSDoc and the
      tests, as the "Call shape" section of the conventions says.
    - Add a changeset with the `changesets` skill. The kit is
-     `@stability unstable`, so a new component is `"effect": patch`.
+     `@stability experimental`, so a new component is `"effect": patch`.
    - Run each of these from the repository root, with `nix develop -c`:
      `pnpm lint-fix`, `pnpm check`,
      `pnpm test --run packages/effect/test/ui/kit/<Name>.test.ts` (and the

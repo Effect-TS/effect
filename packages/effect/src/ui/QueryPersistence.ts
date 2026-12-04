@@ -65,7 +65,7 @@
  * await Effect.runPromise(program) // => ["draft"]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Clock from "../Clock.ts"
@@ -85,7 +85,7 @@ import type * as Query from "./Query.ts"
  * A Success of a `persist` query failed to encode, or the store failed to
  * write it. The cache is unchanged, and the store keeps what it held.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ const failed = (query: string, part: "encode" | "write"): SaveFailed =>
  *
  * Throws on an invalid `maxAge`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */

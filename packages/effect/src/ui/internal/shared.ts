@@ -1,6 +1,6 @@
 /**
- * The entries of a reader's `reads` option, normalized: an owner alone is
- * short for `{ owner }`.
+ * The entries of a reader's `reads` option, normalized: a provider alone is
+ * short for `{ provider }`.
  *
  * @internal
  */
@@ -9,11 +9,10 @@ import type * as Component from "../Component.ts"
 
 /** @internal */
 export interface Read {
-  /** The local name `h.reads`, `p.reads` and `$.reads` read the owner under. */
+  /** The local name `h.reads`, `p.reads` and `$.reads` read the provider under. */
   readonly name: string
-  /** The owner component or key, as `reads` names it. */
-  readonly owner: Component.Shared.Owner
-  /** What the runtime matches the owner by. */
+  readonly provider: Component.Shared.Provider
+  /** What the runtime matches the provider by. */
   readonly key: Component.SharedKey.Any
   readonly optional: boolean
   readonly report:
@@ -27,14 +26,14 @@ export interface Read {
 }
 
 /**
- * What the runtime matches an owner by: the key it adopts, else its definition. A key is its own.
+ * What the runtime matches a provider by: the key it adopts, else its definition. A key is its own.
  *
  * @internal
  */
 export const keyOf = (
-  owner: Component.Shared.Owner | Component.Definition.Any
+  provider: Component.Shared.Provider | Component.Definition.Any
 ): Component.SharedKey.Any => {
-  const at = typeof owner === "function" ? owner.definition : owner
+  const at = typeof provider === "function" ? provider.definition : provider
   return (at as Partial<Component.Definition.Any>).sharedKey ?? at
 }
 
@@ -56,14 +55,16 @@ export const readsOf = (
   let reads = cache.get(declared)
   if (reads === undefined) {
     reads = Object.entries(declared).map(([name, entry]): Read => {
-      const long: Exclude<Component.SharedRead, Component.Shared.Owner> = "owner" in entry ? entry : { owner: entry }
-      const owner = long.owner === "self"
+      const long: Exclude<Component.SharedRead, Component.Shared.Provider> = "provider" in entry
+        ? entry
+        : { provider: entry }
+      const provider = long.provider === "self"
         ? self as unknown as Component.Headless.Any
-        : long.owner
+        : long.provider
       return {
         name,
-        owner,
-        key: keyOf(owner),
+        provider,
+        key: keyOf(provider),
         optional: long.optional === true,
         report: long.report as Read["report"],
         onChange: long.onChange as Read["onChange"]
@@ -82,7 +83,7 @@ const missing = (name: string, read: Read): never => {
 
 const valueOf = (name: string, read: Read, lookup: Component.SharedLookup | undefined): unknown =>
   lookup !== undefined
-    ? lookup(read.owner, read.optional)
+    ? lookup(read.provider, read.optional)
     : read.optional
     ? undefined
     : missing(name, read)
@@ -98,11 +99,7 @@ export const values = (
   return out
 }
 
-/**
- * An owner's reports before any reader has reported.
- *
- * @internal
- */
+/** @internal */
 export const noReports: ReadonlyArray<never> = []
 
 const reportSchemas = new WeakMap<object, Schema.Codec<any, any>>()
@@ -119,12 +116,8 @@ export const reportsSchemaOf = (
   return schema
 }
 
-/**
- * What an owner shares, reading the owners above it through `lookup` and its readers' reports as `collected`.
- *
- * @internal
- */
-export const ownerValue = (
+/** @internal */
+export const providerValue = (
   definition: Component.Definition.Any,
   model: unknown,
   props: unknown,
@@ -195,7 +188,7 @@ export const lazyRecord = (
 }
 
 /**
- * Compares shared values by identity; owners retain values while `sharedEqual` holds.
+ * Compares shared values by identity; providers retain values while `sharedEqual` holds.
  * Lazy records match only by record identity, without invoking their getters.
  *
  * @internal
@@ -208,8 +201,8 @@ export const sameRecord = (a: Component.SharedRecord, b: Component.SharedRecord)
 }
 
 /**
- * Throws for a definition whose `reads` gives one owner two `onChange`s: a reader gets one message per
- * round of an owner. Aliases of an owner with one `onChange` among them are fine. Throws too for an
+ * Throws for a definition whose `reads` gives one provider two `onChange`s: a reader gets one message per
+ * round of a provider. Aliases of a provider with one `onChange` among them are fine. Throws too for an
  * entry for `"self"` that isn't optional, or in a component that shares nothing.
  *
  * @internal
@@ -219,8 +212,8 @@ export const check = (definition: Component.Definition.Any): void => {
   if (declared === undefined) return
   const handled = new Map<Component.SharedKey.Any, string>()
   for (const [key, entry] of Object.entries(declared)) {
-    if (!("owner" in entry)) continue
-    if (entry.owner === "self") {
+    if (!("provider" in entry)) continue
+    if (entry.provider === "self") {
       if (definition.shares === undefined) {
         throw new Error(
           `${name} reads its own kind under ${key}, so it must share state: add shares`
@@ -233,13 +226,13 @@ export const check = (definition: Component.Definition.Any): void => {
       }
     }
     if (entry.onChange === undefined) continue
-    const owner = keyOf(entry.owner === "self" ? definition : entry.owner)
-    const before = handled.get(owner)
+    const provider = keyOf(entry.provider === "self" ? definition : entry.provider)
+    const before = handled.get(provider)
     if (before !== undefined) {
       throw new Error(
-        `${name} lists ${owner.name} under ${before} and ${key}, each with an onChange. A reader gets one message per change of an owner: keep one onChange.`
+        `${name} lists ${provider.name} under ${before} and ${key}, each with an onChange. A reader gets one message per change of a provider: keep one onChange.`
       )
     }
-    handled.set(owner, key)
+    handled.set(provider, key)
   }
 }

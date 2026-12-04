@@ -470,6 +470,33 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it("skips the development checks when NODE_ENV is production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    try {
+      // The development switch is read when effect/ui loads.
+      vi.resetModules()
+      const { Effect, Schema } = await import("effect")
+      const { Html, HtmlServer } = await import("effect/ui/html")
+      const List = Html.component({
+        name: "List",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.ul(h.li.key("a").children("a"), h.li.key("a").children("a"))
+      })
+      const rendered = await Effect.runPromise(HtmlServer.renderToHtml(List, {}))
+      assert.strictEqual(
+        rendered.html,
+        "<!--[/List--><ul><li>a</li><li>a</li></ul><!--]/List-->"
+      )
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
+
   describe("reports across hydration", () => {
     const Changed = UiSchema.TaggedEnum({ ChangedOn: { on: Schema.Boolean } })
     const Plain = Schema.Boolean
@@ -509,7 +536,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         props: Schema.Struct({ open: Schema.Boolean }),
         model: Schema.Null,
         message: Schema.Never,
-        reads: { group: { owner: Group, report: (_, props) => props.open } }
+        reads: { group: { provider: Group, report: (_, props) => props.open } }
       }).make({
         init: () => null,
         update: ($) => $.model,
@@ -2331,7 +2358,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         const Item = Component.define({
           ...leaf,
           name: "Item",
-          reads: { group: { owner: Group, report: () => true } }
+          reads: { group: { provider: Group, report: () => true } }
         })
           .make({ ...made, view: (h) => h.span("item") })
         const Asks = Component.define({

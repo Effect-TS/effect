@@ -8,9 +8,8 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Dialog, DialogEvents, DialogProps, Field, Input, Switch } from "effect/ui/kit"
 
-// These wrappers belong in the app's top-level `components/` folder, shared
-// by every feature. Typing `h` as `Html.H<M>` lets any component's view
-// call them with its own message type.
+// These wrappers belong in the app's `components/` folder. Typing `h` as
+// `Html.H<M>` lets any component's view call them with its own message type.
 
 // `Switch` keeps no state, so it is a plain view function: no instance, no
 // `key` and no `onEmit`. Its event is an `on<Event>` option that returns

@@ -116,7 +116,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
@@ -138,7 +138,7 @@ import { Dialog, type DialogEvents, DialogProps } from "./Dialog.ts"
  *
  * An alert dialog is always modal, so it always renders in the top layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export const AlertDialogProps = DialogProps.mapFields(
 /**
  * The props of an `AlertDialog`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -158,7 +158,7 @@ export type AlertDialogProps = typeof AlertDialogProps.Type
 /**
  * What an `AlertDialog`'s `view` gets: a `Dialog`'s parts and plain values.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -183,7 +183,7 @@ const alert = (node: View.ElementBuilder<any, any, any, any>) => node.attr("role
  * over the consumer's, whether the consumer set it on the builder it passes
  * in or chained it after the part.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

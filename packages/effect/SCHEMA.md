@@ -628,14 +628,18 @@ type Type = typeof schema.Type
 
 You can assign default values to fields during decoding using:
 
-| API                                 | Encoded side              | Default value type |
-| ----------------------------------- | ------------------------- | ------------------ |
-| `Schema.withDecodingDefaultKey`     | key absent                | `Encoded`          |
-| `Schema.withDecodingDefault`        | key absent or `undefined` | `Encoded`          |
-| `Schema.withDecodingDefaultTypeKey` | key absent                | `Type`             |
-| `Schema.withDecodingDefaultType`    | key absent or `undefined` | `Type`             |
+| API                                 | Default trigger           | Checked         | Default value type |
+| ----------------------------------- | ------------------------- | --------------- | ------------------ |
+| `Schema.withDecodingDefaultKey`     | key absent                | Before decoding | `Encoded`          |
+| `Schema.withDecodingDefault`        | key absent or `undefined` | Before decoding | `Encoded`          |
+| `Schema.withDecodingDefaultTypeKey` | key absent                | After decoding  | `Type`             |
+| `Schema.withDecodingDefaultType`    | key absent or `undefined` | After decoding  | `Type`             |
 
-The "Key" variants use `optionalKey` (the key may be absent but not `undefined`), while the non-"Key" variants use `optional` (the key may be absent **or** `undefined`).
+The "Key" variants use `optionalKey` and apply the default only when the key is absent at the stage shown above. A present value follows the field's normal decoding, including `undefined` when the field's encoded schema accepts it.
+
+`withDecodingDefaultTypeKey` checks whether the key is still missing after the field's decoding transformations. If those transformations produce a present value, including `undefined`, the default is not applied, even if the input key was missing.
+
+The non-"Key" variants use `optional` and also apply the default to `undefined`: before decoding for `withDecodingDefault`, and after decoding for `withDecodingDefaultType`.
 
 The "Type" variants accept a default specified as a `Type` (decoded) value, which is useful when the schema has a transformation and you want to provide the default in the decoded representation.
 

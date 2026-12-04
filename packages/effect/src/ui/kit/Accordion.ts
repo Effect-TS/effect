@@ -115,7 +115,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -129,7 +129,7 @@ import { buildOwn, carries, find, rewrite, setTokensOn } from "./internal/tree.t
 /**
  * The axis an accordion's items are laid out along.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -138,7 +138,7 @@ export const AccordionOrientation = Schema.Literals(["vertical", "horizontal"])
 /**
  * The axis an accordion's items are laid out along.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -161,7 +161,7 @@ export type AccordionOrientation = typeof AccordionOrientation.Type
  * - `orientation`: written as `data-orientation` on every part, for styling.
  *   `"vertical"` by default. It doesn't change the keyboard.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -177,7 +177,7 @@ export const AccordionProps = Schema.Struct({
 /**
  * The props of an `Accordion`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ export type AccordionProps = typeof AccordionProps.Type
  *   pass it back as the `value` prop. A disabled accordion or item emits
  *   nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -208,7 +208,7 @@ export const AccordionEvents = UiSchema.TaggedEnum({
 /**
  * What an `Accordion` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -287,7 +287,7 @@ const numbered = <N extends View.Node<any, any>>(node: N): N => {
  * `AccordionItem` inside reads it, and an item asks it to open or close
  * with a `ToggledItem` message.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -354,7 +354,7 @@ export const Accordion = Html.component({
  *   `false` once that animation ends, and the panel closes and the item emits
  *   `Settled`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -370,7 +370,7 @@ export const AccordionItemProps = Schema.Struct({
 /**
  * The props of an `AccordionItem`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -387,7 +387,7 @@ export type AccordionItemProps = typeof AccordionItemProps.Type
  * - `Settled`: the transitions and animations of the panel's open or close
  *   finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -399,7 +399,7 @@ export const AccordionItemEvents = UiSchema.TaggedEnum({
 /**
  * What an `AccordionItem` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -441,7 +441,7 @@ const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const
  * On the server and on a host that doesn't run mounts, a panel that opens
  * stays at `data-starting-style`, and one that closes stays in the page.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

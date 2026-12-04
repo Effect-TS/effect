@@ -31,7 +31,7 @@
  * console.log(Locator.get(tree, piped) === button) // true
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -49,7 +49,7 @@ import { matcher, own } from "../internal/attrs.ts"
  * `TestHost` tree both have them, and a vocabulary's readers, such as
  * `HtmlLocator.value`, read them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -64,7 +64,7 @@ export interface Node {
 /**
  * Finds elements under a root, in document order.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -76,7 +76,7 @@ export interface Locator extends Pipeable {
 /**
  * The text of a node and everything under it.
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -93,7 +93,7 @@ export const textOf = (node: Node): string => {
 /**
  * Every element under `root`, `root` included, in document order.
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -148,7 +148,7 @@ const LocatorProto = {
  * A locator from its description and the function that finds its elements
  * under a root, in document order.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -169,7 +169,7 @@ const where = (description: string, keep: (node: Node) => boolean): Locator =>
  * The innermost elements whose text contains `text`, or equals it with
  * `{ exact: true }`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -196,7 +196,7 @@ export const text = (
  * A string matches the whole value, so `attr("class", "row")` skips
  * `class="row selected"`; use `className` for that. A prefix is `/^prefix/`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -218,7 +218,7 @@ export const attr = (name: string, value?: string | RegExp): Locator => {
  * Elements whose `class` has the token `name`, split on ASCII whitespace as
  * in CSS.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -234,7 +234,7 @@ export const className = (name: string): Locator =>
  * Elements whose `data-testid` attribute, or React Native `testID` prop,
  * equals `id`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -247,7 +247,7 @@ export const testId = (id: string): Locator =>
 /**
  * Elements with the tag `tag`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -258,7 +258,7 @@ export const tag = (tag: string): Locator => where(`<${tag}>`, (node) => node.ta
  * The container comes first in both forms: `button.pipe(Locator.inside(form))`
  * is `Locator.inside(form, button)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -282,7 +282,7 @@ export const inside: {
  * Elements every locator finds. `self.pipe(Locator.and(that))` is
  * `Locator.and(self, that)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
@@ -306,7 +306,7 @@ export const and: {
  * `not(text("Save"))` also finds the ancestors of the innermost match, since
  * `text` finds only that one.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
@@ -319,7 +319,7 @@ export const not = (locator: Locator): Locator =>
 /**
  * Every match, in document order.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -331,7 +331,7 @@ export const all = <N extends Node>(
 /**
  * The one match, or `undefined`. Throws when there are several.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -351,7 +351,7 @@ export const query = <N extends Node>(
 /**
  * The one match. Throws when there's none or several.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -366,7 +366,7 @@ export const get = <N extends Node>(root: N, locator: Locator): N => {
 /**
  * A node that can receive events, as `TestHost`'s nodes can.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -384,7 +384,7 @@ export interface Firable extends Node {
  * `input`. A scene's view value has no host, so scene tests use the
  * `fire` and `click` steps of `Scene.Steps` instead.
  *
- * @stability unstable
+ * @stability experimental
  * @category events
  * @since 4.2.0
  */
