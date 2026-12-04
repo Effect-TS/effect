@@ -199,10 +199,18 @@ interface LoadContext {
 
 interface OutputFile {
   readonly fileName: string
+  readonly originalFileNames?: ReadonlyArray<string> | undefined
   readonly isEntry?: boolean
   readonly code?: string
   readonly source?: string | Uint8Array
 }
+
+interface Bundle {
+  readonly output: ReadonlyArray<OutputFile>
+}
+
+const asBundles = (result: unknown): ReadonlyArray<Bundle> =>
+  (Array.isArray(result) ? result : [result]) as ReadonlyArray<Bundle>
 
 interface DevServer {
   readonly config: {
@@ -238,6 +246,7 @@ interface Environment {
     readonly cacheDir: string
     readonly build: {
       readonly outDir: string
+      readonly write?: boolean | undefined
       readonly watch?: unknown
       readonly rolldownOptions?: {
         readonly output?:
@@ -518,18 +527,28 @@ export const plugin = (options: Options): Plugin => {
           }
         }
       }
-      await builder.build(client)
+      const clientOutput = await builder.build(client)
       templateFile = path.join(outDir, "index.html")
       templateEmbedded = false
-      const rawOutput = await builder.build(ssr)
-      // The unfilled template would answer `/` before `handler`. A
+      const bundles = asBundles(await builder.build(ssr))
+      // Remove the unfilled template only if it's still the file emitted by the
+      // client build, so a plugin-supplied `index.html` survives and a
       // prerendered `/` writes it again.
-      if (serverDirs !== undefined && templateEmbedded) {
-        await fs.rm(templateFile, { force: true })
+      if (
+        serverDirs !== undefined &&
+        templateEmbedded &&
+        client.config.build.write !== false &&
+        ssr.config.build.write !== false
+      ) {
+        const sourceTemplate = path.resolve(client.config.root, "index.html")
+        const templateAsset = asBundles(clientOutput)[0]?.output.find((file) =>
+          file.fileName === "index.html" &&
+          file.originalFileNames?.some((name) => path.resolve(client.config.root, name) === sourceTemplate)
+        )
+        if (templateAsset?.source !== undefined) {
+          await removeClientTemplate(templateFile, templateAsset.source)
+        }
       }
-      const bundles = (Array.isArray(rawOutput) ? rawOutput : [rawOutput]) as ReadonlyArray<
-        { readonly output: ReadonlyArray<OutputFile> }
-      >
       if (serverDirs !== undefined) {
         await Promise.all(
           bundles.map((bundle, index) => {
@@ -591,6 +610,19 @@ export const plugin = (options: Options): Plugin => {
     async buildEnd() {
       await closers.get(this.environment)?.()
     }
+  }
+}
+
+const removeClientTemplate = async (
+  file: string,
+  source: string | Uint8Array
+): Promise<void> => {
+  const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  const expected = typeof source === "string" ? Buffer.from(source) : source
+  if (written?.equals(expected)) {
+    await fs.rm(file, { force: true })
   }
 }
 
