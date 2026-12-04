@@ -834,9 +834,8 @@ export const makeHost = (
     },
     form,
     copies: (tag) => !uncopied.test(tag),
-    // A custom parent can write to the nodes it has had inserted, so they aren't copied either. (A node
-    // isn't always inserted yet: `test` takes `undefined` as "undefined".)
-    clone: (node) => uncopied.test(node.parentNode?.nodeName as string) ? undefined : node.cloneNode(true),
+    // A custom parent can write to the nodes it has had inserted, so they aren't copied either.
+    cloner: (parent) => uncopied.test(parent.nodeName) ? undefined : (node) => node.cloneNode(true),
     firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
