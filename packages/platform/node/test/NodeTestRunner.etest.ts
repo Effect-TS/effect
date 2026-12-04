@@ -23,12 +23,12 @@ const workerKinds = [
   ["processes", NodeTestRunner.layerProcesses]
 ] as const
 
-export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(function*() {
+export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds", layer: TestServices.live })(function*() {
   yield* Test.suite("running files on workers")(function*() {
     for (const [kind, workers] of workerKinds) {
       yield* Test.test({
         label: `runs files on ${kind}`,
-        layer: Layer.mergeAll(TestServices.live, workers)
+        layer: workers
       })(function*() {
         const summary = yield* TestRunner.run([{ id: fixture("math.ts") }])
         assert.strictEqual(summary.passed, 2)
@@ -45,7 +45,7 @@ export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(fun
     for (const [kind, workers] of workerKinds) {
       yield* Test.test({
         label: `a file whose worker exits on ${kind} fails with the last of stdout and stderr`,
-        layer: Layer.mergeAll(TestServices.live, workers)
+        layer: workers
       })(function*() {
         const summary = yield* TestRunner.run([{ id: fixture("crash.ts") }])
         const fileFailure = summary.failures.find((failure) => failure._tag === "File")
@@ -63,7 +63,7 @@ export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(fun
     for (const [kind, workers] of workerKinds) {
       yield* Test.test({
         label: `${kind} evaluate code their loader answers and ask the host for imports`,
-        layer: Layer.mergeAll(TestServices.live, workers)
+        layer: workers
       })(function*() {
         const fetched: Array<{ readonly specifier: string; readonly importer: string | undefined }> = []
         const loader = Layer.succeed(
@@ -112,7 +112,7 @@ export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(fun
   yield* Test.suite("annotations across workers")(function*() {
     yield* Test.test({
       label: "annotations recorded on a worker are read and rendered on the host",
-      layer: Layer.mergeAll(TestServices.live, NodeTestRunner.layerThreads)
+      layer: NodeTestRunner.layerThreads
     })(function*() {
       let state = TestState.empty
       const summary = yield* TestRunner.run([{ id: fixture("annotated.ts") }], {
@@ -145,7 +145,7 @@ export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(fun
   yield* Test.suite("worker isolation")(function*() {
     yield* Test.test({
       label: "isolated files run on workers of their own while non-isolated files share a worker",
-      layer: Layer.mergeAll(TestServices.live, NodeTestRunner.layerThreads)
+      layer: NodeTestRunner.layerThreads
     })(function*() {
       const isolated = yield* TestRunner.run(
         [{ id: fixture("global-a.ts") }, { id: fixture("global-b.ts") }],
@@ -169,7 +169,7 @@ export default Test.root({ label: "NodeTestRunner", timeout: "30 seconds" })(fun
   yield* Test.suite("configuration discovered on disk")(function*() {
     yield* Test.test({
       label: "runs the projects of a configuration discovered on disk",
-      layer: Layer.mergeAll(TestServices.live, NodeServices.layer, NodeTestRunner.layerThreads)
+      layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)
     })(function*() {
       const config = yield* TestConfig.decode(
         TestConfig.make({

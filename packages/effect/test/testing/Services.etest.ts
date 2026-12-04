@@ -225,8 +225,6 @@ export default Test.root("Services")(function*() {
   })
 
   yield* Test.suite("live services")(function*() {
-    // Test.suite currently rejects a layer with `never` output (such as plain
-    // `TestServices.live`), so the suite case merges it with a marker service.
     const livePlacementRows = [
       {
         name: "on a test",
@@ -235,9 +233,7 @@ export default Test.root("Services")(function*() {
       {
         name: "on a suite",
         build: (body: Effect.Effect<void>) =>
-          Test.suite({ label: "s", layer: Layer.merge(TestServices.live, LiveMarker.layer) })([
-            Test.test("t")(body)
-          ])
+          Test.suite({ label: "s", layer: TestServices.live })([Test.test("t")(body)])
       }
     ] as const
 
@@ -286,7 +282,7 @@ export default Test.root("Services")(function*() {
         let testLogMessages: ReadonlyArray<string> = []
 
         const run = yield* runSpec(
-          Test.suite({ label: "live", layer: Layer.merge(TestServices.live, LiveMarker.layer) })([
+          Test.suite({ label: "live", layer: TestServices.live })([
             Test.test("inherits-live")(function*() {
               liveClockTime = yield* Clock.currentTimeMillis
             }),

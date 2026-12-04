@@ -1,5 +1,5 @@
 import { Context, Effect, type Layer, Schema } from "effect"
-import { Test } from "effect/testing"
+import { Test, TestServices } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
 class A extends Context.Service<A, { readonly a: number }>()("A") {}
@@ -266,5 +266,20 @@ describe("service extraction types", () => {
     expect<Test.Child.Services<Test.Spec<A, B> | Test.Hook<C>>>().type.toBe<A>()
     expect<Test.Child.SharedServices<Test.Spec<A, B> | Test.Hook<C>>>().type.toBe<B | C>()
     expect<Test.Child.SharedServices<Test.Hook<C>>>().type.toBe<C>()
+  })
+
+  it("accepts a layer that provides nothing, such as the live services, on every spec", () => {
+    expect(Test.test({ label: "t", layer: TestServices.live })(Effect.void)).type.toBe<Test.Spec<never, never>>()
+    expect(Test.suite({ label: "s", layer: TestServices.live })([Test.test("t")(Effect.void)])).type.toBe<
+      Test.Spec<never, never>
+    >()
+    expect(Test.dynamic({ label: "d", layer: TestServices.live })(Effect.succeed(Test.test("t")(Effect.void)))).type
+      .toBe<Test.Spec<never, never>>()
+    expect(Test.root({ label: "r", layer: TestServices.live })([Test.test("t")(Effect.void)])).type.toBe<Test.Root>()
+    expect(
+      Test.root({ label: "r", shared: layerA, layer: TestServices.live })(function*() {
+        yield* Test.test("t")(Effect.service(A))
+      })
+    ).type.toBe<Test.Root>()
   })
 })

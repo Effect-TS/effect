@@ -90,11 +90,11 @@ const markdownLoader: Layer.Layer<TestLoader.Loader, never, FileSystem.FileSyste
   })
 )
 
-export default Test.root({ label: "Markdown examples", timeout: "30 seconds" })(function*() {
+export default Test.root({ label: "Markdown examples", timeout: "30 seconds", layer: TestServices.live })(function*() {
   yield* Test.suite("custom discovery and loader")(function*() {
     yield* Test.test({
       label: "discovers Markdown files with examples and turns each marked example into a test",
-      layer: Layer.mergeAll(TestServices.live, NodeServices.layer, NodeTestRunner.layerThreads)
+      layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)
     })(function*() {
       const loader = Layer.provide(markdownLoader, NodeServices.layer)
       const config = yield* TestConfig.decode(

@@ -813,8 +813,8 @@ export const root: {
   <const C extends ReadonlyArray<Child>>(children: C): Root
   <Y extends Child>(block: () => Generator<Y, void, never>): Root
   <
-    S extends Layer.Layer<any, any, never> = never,
-    L extends Layer.Layer<any, any, Layer.Success<S>> = never
+    S extends Layer.Layer<never, any, never> = never,
+    L extends Layer.Layer<never, any, Layer.Success<S>> = never
   >(labelOrOptions: string | SuiteOptions<S, L>): RootBody<S, L>
 } = (arg: Children | string | SuiteOptions<any, any>): any => {
   const build = (options: SuiteOptions<any, any>, children: Children): Root =>

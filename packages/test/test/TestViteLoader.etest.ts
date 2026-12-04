@@ -1,7 +1,7 @@
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { TestViteLoader } from "@effect/test"
 import { assert } from "@effect/vitest"
-import { Layer } from "effect"
+
 import { Test, TestRunner, TestServices } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
@@ -13,12 +13,12 @@ const workerKinds = [
   ["processes", NodeTestRunner.layerProcesses]
 ] as const
 
-export default Test.root({ label: "TestViteLoader", timeout: "30 seconds" })(function*() {
+export default Test.root({ label: "TestViteLoader", timeout: "30 seconds", layer: TestServices.live })(function*() {
   yield* Test.suite("loading through Vite")(function*() {
     for (const [kind, workers] of workerKinds) {
       yield* Test.test({
         label: `loads test files with Vite's plugins and transforms on ${kind}`,
-        layer: Layer.mergeAll(TestServices.live, workers)
+        layer: workers
       })(function*() {
         const loader = TestViteLoader.layer({ root: viteRoot })
         const summary = yield* TestRunner.run([{ id: greetingSpec, loader }])
@@ -29,7 +29,7 @@ export default Test.root({ label: "TestViteLoader", timeout: "30 seconds" })(fun
 
     yield* Test.test({
       label: "without TestViteLoader the same file does not load",
-      layer: Layer.mergeAll(TestServices.live, NodeTestRunner.layerThreads)
+      layer: NodeTestRunner.layerThreads
     })(function*() {
       const summary = yield* TestRunner.run([{ id: greetingSpec }])
       assert.strictEqual(summary.passed, 0)
