@@ -287,10 +287,33 @@ export interface Slow {
   readonly flush?: ((from: bigint, held?: boolean) => void) | undefined
 }
 
+/**
+ * Brackets the renderer's writes, for `Renderer.onFlush`. `writing` runs
+ * before each write to the host and `flushed` at the end of each flush,
+ * after the commit and its `committed` callbacks.
+ *
+ * @internal
+ */
+export interface Flushes {
+  readonly writing: () => void
+  readonly flushed: () => void
+}
+
+/**
+ * The tree of the root a fiber runs under, for `Renderer.onFlush`.
+ *
+ * @internal
+ */
+export const CurrentTree = Context.Reference<Tree | undefined>(
+  "effect/ui/internal/CurrentTree",
+  { defaultValue: () => undefined }
+)
+
 /** @internal */
 export interface Tree {
   readonly host: Host
   readonly slow?: Slow | undefined
+  flushes?: Flushes | undefined
   readonly report: (
     path: string,
     where: FailedIn,
@@ -640,6 +663,7 @@ export const fail = (
     const parentNode = host.parentOf(first)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
+      tree.flushes?.writing()
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
       wake(tree)
@@ -935,6 +959,7 @@ const byPathLength = (a: Instance, b: Instance): number => b.path.length - a.pat
 const renderDirty = (inst: Instance): void => {
   const log = inst.tree.log
   inst.tree.drew = true
+  inst.tree.flushes?.writing()
   if (log !== undefined) log(inst, rendering)
   render(inst)
   if (log !== undefined) log(inst, rendered)
@@ -990,6 +1015,7 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
   if (committed !== undefined) {
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
+  tree.flushes?.flushed()
   if (from !== undefined) tree.slow!.flush!(from)
   if (dev) checkRemounts(tree)
 }
@@ -1302,6 +1328,7 @@ const render = (inst: Instance): void => {
  */
 export const clear = (inst: Instance): void => {
   if (inst.rendered !== undefined) {
+    inst.tree.flushes?.writing()
     const lost = dev ? lostIn(inst.tree) : 0
     inst.rendered = patch(authorOf(inst), inst.rendered, emptyText)
     if (dev) noteCleared(inst.tree, lost)
@@ -1507,6 +1534,7 @@ export const settle = (
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   const host = owner.tree.host
+  owner.tree.flushes?.writing()
   const old = rec.kids![0]!
   const outer = slot
   slot = at
@@ -2212,8 +2240,11 @@ export const mount = (
     starts: []
   }
   tree.transitions = host.transitions?.(tree)
-  const ctx: Context.Context<any> = options.context ??
-    (Context.empty() as Context.Context<any>)
+  const ctx: Context.Context<any> = Context.add(
+    options.context ?? (Context.empty() as Context.Context<any>),
+    CurrentTree,
+    tree
+  )
   const env: Env = { ctx, cause: undefined, waiting: [] }
   const instance = new Instance(
     tree,

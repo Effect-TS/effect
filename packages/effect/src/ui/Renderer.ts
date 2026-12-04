@@ -33,6 +33,7 @@ import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Component from "./Component.ts"
+import * as flushes from "./internal/flushes.ts"
 import type * as Kernel from "./internal/kernel.ts"
 import * as owners from "./internal/owners.ts"
 import * as runtime from "./internal/runtime.ts"
@@ -737,6 +738,72 @@ export const slowPhases = (options: {
 
 const budgetOf = (input: Duration.Input | undefined): number | undefined =>
   input === undefined ? undefined : Duration.toMillis(input)
+
+/**
+ * Registers callbacks around each render of the current tree, for as long as
+ * the Scope stays open.
+ *
+ * **When to use**
+ *
+ * Use to read layout before and after the renderer moves nodes, as a FLIP
+ * animation or a scroll anchor does, including nodes that no view re-rendered.
+ *
+ * **Details**
+ *
+ * - `before` runs right before the renderer's first write to the host since
+ *   the last commit, so the host still shows what that commit left. It covers
+ *   every write, including the dirty ancestors a message renders before its
+ *   `update`.
+ * - `after` runs once per `before`, after the flush that follows has
+ *   committed: the host's `commit`, new mounts and `onCommit` Commands have
+ *   run. A flush that writes nothing runs neither.
+ * - A registration takes effect from the next `before`, so the render that
+ *   started the registering mount is never observed. Closing the Scope stops
+ *   both callbacks, including an `after` still due.
+ * - Both run synchronously. An error either throws is logged with
+ *   `Effect.logError`.
+ *
+ * **Gotchas**
+ *
+ * `before` must only read: sending a message or writing to the host from it
+ * is unsupported. `after` may do both, and a render that follows starts a new
+ * pair. Outside a mounted tree, this registers nothing.
+ *
+ * **Example** (Animating moved rows)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Component, Mount, Renderer } from "effect/ui"
+ *
+ * const AnimateLayout = Mount.make("AnimateLayout", {}, (list: HTMLElement) =>
+ *   Effect.gen(function*() {
+ *     const rects = new Map<Element, DOMRect>()
+ *     yield* Renderer.onFlush({
+ *       before: () => {
+ *         for (const row of list.children) rects.set(row, row.getBoundingClientRect())
+ *       },
+ *       after: () => {
+ *         for (const [row, from] of rects) {
+ *           const to = row.getBoundingClientRect()
+ *           if (row.isConnected && from.top !== to.top) {
+ *             row.animate([{ translate: `0 ${from.top - to.top}px` }, { translate: "0" }], 200)
+ *           }
+ *         }
+ *         rects.clear()
+ *       }
+ *     })
+ *     return Component.noop
+ *   }))
+ * ```
+ *
+ * @stability experimental
+ * @category resource management
+ * @since 4.2.1
+ */
+export const onFlush: (options: {
+  readonly before?: (() => void) | undefined
+  readonly after?: (() => void) | undefined
+}) => Effect.Effect<void, never, Scope.Scope> = flushes.onFlush
 
 /**
  * A mounted tree.
