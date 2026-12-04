@@ -155,12 +155,10 @@ The regular-expression fixtures validate the same language, and both fixed-seed 
 lengths and every alternative family. Their exact distributions remain implementation-defined, so cross-library
 timings are diagnostic while base/head comparisons protect the cost of each implementation's established behavior.
 
-An impossible Schema filter is deliberately not a cross-engine timing case.
-The native runner reports bounded exhaustion, while a direct fast-check arbitrary
-built with `Arbitrary.filter` does not return from generation
-when no value can satisfy the predicate. Native exhaustion remains covered by
-the Arbitrary tests instead of placing a permanently blocking fixture in the
-performance harness.
+Both engines check 100 strings using a filter that rejects empty and whitespace-only strings.
+The native runner starts at size zero, so it must recover from the initial rejection to finish.
+A second, Effect-only case rejects every input and verifies that the check stops after 1,001 discards
+with a discard limit of 1,000. A fast-check arbitrary with an always-false filter retries indefinitely.
 
 Zod parsing cases import `zod/v4` and call `safeParse` with `{ jitless: true }`;
 its Standard Schema and codec cases use their native APIs. Valibot uses the

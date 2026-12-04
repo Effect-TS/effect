@@ -630,6 +630,25 @@
               "size": 100
             },
             {
+              "name": "nonblank-check-pass-100-native",
+              "export": "nonblankCheckPass100",
+              "scenario": "arbitrary-nonblank-check-pass-100",
+              "operation": "check-filter",
+              "astTags": [
+                "String"
+              ],
+              "size": 100
+            },
+            {
+              "name": "filter-check-exhausted-native",
+              "export": "filterCheckExhausted",
+              "scenario": "arbitrary-filter-check-exhausted",
+              "operation": "check-filter",
+              "path": "failure",
+              "astTags": [],
+              "size": 1001
+            },
+            {
               "name": "test-schema-verify-generation-100-native",
               "export": "testSchemaVerifyGeneration100",
               "scenario": "test-schema-verify-generation-100",
@@ -888,6 +907,13 @@
               "export": "checkPass100",
               "scenario": "arbitrary-check-pass-100",
               "operation": "check",
+              "size": 100
+            },
+            {
+              "name": "nonblank-check-pass-100-fast-check-v4",
+              "export": "nonblankCheckPass100",
+              "scenario": "arbitrary-nonblank-check-pass-100",
+              "operation": "check-filter",
               "size": 100
             },
             {

@@ -32,13 +32,16 @@ describe("runtimeperf registry", () => {
     }
   })
 
-  it("pairs every Arbitrary scenario across the native and fast-check implementations", () => {
+  it("pairs Arbitrary scenarios across implementations and measures bounded exhaustion only in Effect", () => {
     const { fixtures } = loadRegistry()
     const scenarios = Map.groupBy(
       fixtures.filter((fixture) => fixture.suite === "arbitrary"),
       (fixture) => fixture.scenario
     )
-    assert.equal(scenarios.size, 33)
+    const exhaustion = "arbitrary-filter-check-exhausted"
+    assert.deepEqual(scenarios.get(exhaustion)?.map((fixture) => fixture.implementation), ["effect"])
+    scenarios.delete(exhaustion)
+    assert.equal(scenarios.size, 34)
     for (const fixtures of scenarios.values()) {
       assert.deepEqual(fixtures.map((fixture) => fixture.implementation).sort(), ["effect", "fast-check-v4"])
       const metadata = (fixture) => ({

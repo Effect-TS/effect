@@ -391,6 +391,30 @@ export const checkPass100 = () => {
   }
 }
 
+export const nonblankCheckPass100 = () => {
+  const nonblank = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0))
+  const program = Arbitrary.checkEffect(Arbitrary.schema(nonblank), () => true, { runs: 100, seed: 1 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<string, never>) => {
+      assert.equal(result._tag, "Passed")
+      assert.equal(result.runs, 100)
+      assert.ok(result.discards > 0)
+    }
+  }
+}
+
+export const filterCheckExhausted = () => {
+  const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+  const program = Arbitrary.checkEffect(arbitrary, () => true, { runs: 2, seed: 1, size: 512, maxDiscards: 1_000 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<null, never>) => {
+      assert.deepEqual(result, { _tag: "Exhausted", runs: 0, discards: 1_001, seed: 1, diagnostics: [] })
+    }
+  }
+}
+
 export const arrayCheckPass100 = () => {
   const arbitrary = Arbitrary.schema(Schema.Array(Schema.Int))
   const program = Arbitrary.checkEffect(arbitrary, () => true, { runs: 100, seed, size: 50 })
