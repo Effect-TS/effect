@@ -100,8 +100,9 @@ export interface SlackUser {
  *
  * **Details**
  *
- * - `botUserId` comes from `auth.test`, read once. A failed read is tried
- *   again next time.
+ * - `botUserId` and `botId` come from `auth.test`, read once. A failed
+ *   read is tried again next time. `botId` fails `missing_bot_id` when
+ *   the token has no bot.
  * - `user` calls `users.info` each time. Nothing is cached.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
@@ -163,6 +164,7 @@ export interface SlackUser {
 export class SlackChat extends Context.Service<SlackChat, {
   readonly teamId: string
   readonly botUserId: Effect.Effect<string, ChatError>
+  readonly botId: Effect.Effect<string, ChatError>
   readonly user: (id: string) => Effect.Effect<SlackUser, ChatError>
   readonly interaction: (payload: unknown, options?: {
     /** The handler's share of Slack's 3 seconds. Default 2.5 seconds. */
@@ -230,6 +232,8 @@ export class SlackChat extends Context.Service<SlackChat, {
  * - `replyTo` is not supported.
  * - A message from another app or an incoming webhook (`bot_message`) has
  *   the `bot_id` as its author id. `getUser` on that id fails `NotFound`.
+ *   The app's own post with a custom `author` is also a `bot_message`, and
+ *   reads back as `isSelf` with the bot user as its author id.
  * - `getUser`'s `raw` is the user from `users.info`, with its `team_id`.
  *   `SlackChat.user` is the same call with the team, guest and Slack
  *   Connect status as typed fields.
@@ -279,8 +283,8 @@ export const layer = (options: {
       const api = yield* SlackWebApi
       const http = yield* HttpClient.HttpClient
       const registry = yield* Registry
-      let cached: string | undefined
-      const botUserId: Effect.Effect<string, ChatError> = Effect.suspend(() => {
+      let cached: Normalize.Identity | undefined
+      const identity: Effect.Effect<Normalize.Identity, ChatError> = Effect.suspend(() => {
         if (cached !== undefined) return Effect.succeed(cached)
         return api.call("auth.test", {}).pipe(
           Effect.mapError(Errors.withOp("botUserId")),
@@ -289,22 +293,27 @@ export const layer = (options: {
             if (id === undefined) {
               return Effect.fail(Errors.chatError("botUserId", Errors.invalidResponse(false, "missing_user_id")))
             }
-            cached = id
-            return Effect.succeed(id)
+            cached = { botUserId: id, botId: Json.string(answer, "bot_id") }
+            return Effect.succeed(cached)
           })
         )
       })
+      const botUserId = Effect.map(identity, (found) => found.botUserId)
+      const botId = Effect.flatMap(identity, (found) =>
+        found.botId === undefined
+          ? Effect.fail(Errors.chatError("botId", Errors.invalidResponse(false, "missing_bot_id")))
+          : Effect.succeed(found.botId))
       const { adapter, answer, user } = Adapter.make({
         api,
         http,
         botToken: options.botToken,
         teamId: options.teamId,
-        botUserId,
+        identity,
         attachFailed: (fields) => new SlackAttachFailed(fields)
       })
       yield* registry.register(adapter)
       const interaction = Interactions.make({ api, teamId: options.teamId, answer })
-      return SlackChat.of({ teamId: options.teamId, botUserId, user, interaction })
+      return SlackChat.of({ teamId: options.teamId, botUserId, botId, user, interaction })
     })
   ).pipe(Layer.provideMerge(WebApi.layer({ botToken: options.botToken })))
 
@@ -418,7 +427,10 @@ export const layerWebhook = (options: {
       verify,
       appId: options.appId,
       teamId: slack.teamId,
-      botUserId: slack.botUserId,
+      identity: Effect.all({
+        botUserId: slack.botUserId,
+        botId: Effect.orElseSucceed(slack.botId, () => undefined)
+      }),
       handle: handler.handle,
       deadline: options.deadline ?? Duration.millis(2500),
       maxBodySize: ByteSize.bytes(options.maxBodyBytes ?? Webhook.defaultMaxBodyBytes)
@@ -528,6 +540,10 @@ export const normalizeInteraction: (
  *   rendered from the blocks as Markdown, whole and with its newlines, as
  *   the stored `text` the adapter sent may be cut. Everyone else's `text`
  *   is Slack's field as stored.
+ * - A `bot_message` whose `bot_id` is `context.botId` is the app's own
+ *   post with a custom `author`: `isSelf`, with `botUserId` as its
+ *   author id and the custom name as its author name. Pass
+ *   `SlackChat.botId` so a handler does not answer its own posts.
  * - `agent_session_stopped` gives a `StopRequested`.
  * - `raw` is the envelope without its verification `token`.
  *
@@ -537,7 +553,11 @@ export const normalizeInteraction: (
  */
 export const normalize: (
   envelope: unknown,
-  context: { readonly teamId: string; readonly botUserId: string }
+  context: {
+    readonly teamId: string
+    readonly botUserId: string
+    readonly botId?: string | undefined
+  }
 ) => ReadonlyArray<ChatEvent> = Normalize.normalize
 
 /**
@@ -573,6 +593,55 @@ export interface SlackPostOptions {
   readonly recipientTeamId?: string | undefined
   /** The agent session status at a normal end of a native stream. Default `active`. */
   readonly sessionStatusAtEnd?: "active" | "processing" | "suspended" | "closed" | undefined
+  /**
+   * Message metadata, sent as `metadata: { event_type, event_payload }` on
+   * `post` and `edit`.
+   *
+   * **Details**
+   *
+   * - A native stream can't carry it, so with `metadata` in scope a stream
+   *   posts and then edits, and every part carries it from its first write.
+   * - An edit without it keeps the message's metadata.
+   * - Slack's refusal of a payload too large is `TooLarge`.
+   */
+  readonly metadata?: {
+    readonly eventType: string
+    readonly payload: { readonly [key: string]: Schema.Json }
+  } | undefined
+  /**
+   * The name and avatar a post shows instead of the app's, sent as
+   * `username` and `icon_url`. Needs the `chat:write.customize` scope.
+   *
+   * **Details**
+   *
+   * - It applies to `post` and the start of a native stream. `chat.update`
+   *   can't change a sender, so an edit keeps the message's own.
+   * - Such a post reads back as a `bot_message` with the app's `bot_id`,
+   *   which the adapter and `normalize` with `botId` treat as `isSelf`.
+   */
+  readonly author?: {
+    readonly name: string
+    readonly iconUrl?: string | undefined
+  } | undefined
+  /**
+   * Block Kit blocks of the app's own, sent after the `markdown` and
+   * `actions` blocks the adapter builds, on `post` and `edit`.
+   *
+   * **Details**
+   *
+   * - A message of more than 50 blocks fails `TooLarge` with detail
+   *   `msg_blocks_too_many` before the call. Their size is left to Slack,
+   *   whose refusal is `TooLarge` with `msg_blocks_too_long`.
+   * - `descriptor.measure` does not count them, so a reply in parts leaves
+   *   no room for them. Scope them around the write that shows them, such as
+   *   an `edit` of a streamed reply's last part.
+   * - `chat.update` replaces a message's blocks, so an edit without them
+   *   removes them.
+   * - A native stream can't carry them: with `blocks` in scope a stream
+   *   posts and then edits.
+   * - A message still needs Markdown or elements.
+   */
+  readonly blocks?: ReadonlyArray<object> | undefined
 }
 
 /**
