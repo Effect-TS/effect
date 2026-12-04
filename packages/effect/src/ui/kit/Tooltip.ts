@@ -778,8 +778,11 @@ export const Tooltip = Html.component({
     },
     // A mouse press stops a pending open. The click that follows, or the
     // native click a key fires, closes an open tooltip.
-    PressedTrigger: ($) => $.run(Command.interrupt(WaitBeforeOpening)),
-    ClickedTrigger: ($) => dismiss($, "dismiss"),
+    PressedTrigger: ($) =>
+      $.props.closeOnClick !== false
+        ? $.run(Command.interrupt(WaitBeforeOpening))
+        : $.model,
+    ClickedTrigger: ($) => $.props.closeOnClick !== false ? dismiss($, "dismiss") : $.model,
     PressedEscape: ($) => dismiss($, "dismiss"),
     PressedOutside: ($) => dismiss($),
     CompletedWaitBeforeOpening: ($) =>
