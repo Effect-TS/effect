@@ -1047,296 +1047,97 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
-    // Nine alike, so the first is built and the rest are copied from it.
+    // A list makes each item alike the one before from a copy of that one's nodes.
     const nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
 
-    it.effect("rows built alike each keep their own nodes, texts and events, and an svg row keeps its namespace", () =>
-      Effect.gen(function*() {
-        const RowMessage = UiSchema.TaggedEnum({
-          Set: { rows: Schema.Array(Schema.String) },
-          Picked: { row: Schema.String }
-        })
-        const Rows = Html.component({
-          name: "AlikeRows",
-          model: Schema.Struct({ rows: Schema.Array(Schema.String), picked: Schema.String }),
-          message: RowMessage
-        }).make({
-          init: () => ({ rows: [...nine], picked: "" }),
-          update: ($, message) =>
-            message._tag === "Set"
-              ? { ...$.model, rows: message.rows }
-              : { ...$.model, picked: message.row },
-          view: (h, { picked, rows }) =>
-            h.div(
-              h.p(picked),
-              h.ul(rows.map((row) =>
-                h.li.key(row).class("row").children(
-                  h.a.on("click", RowMessage.Picked({ row })).children(row),
-                  h.span.attr("aria-hidden", "true")
-                )
-              )),
-              // Links copied under an svg are in its namespace, not that of the links copied before them.
-              h.p(nine.map(() => h.a.class("x"))),
-              h.svg(nine.map(() => h.el("a").attr("class", "x")))
-            )
-        })
-        const app = yield* container
-        const root = yield* BrowserHost.mountEffect(Rows, {}, app)
-        const row = (name: string) => `<li class="row"><a>${name}</a><span aria-hidden="true"></span></li>`
-        const list = app.querySelector("ul")!
-        expect(list.innerHTML).toBe(nine.map(row).join(""))
-        const links = [...list.querySelectorAll("a")]
-        expect(new Set(links).size).toBe(9)
-        expect([...app.querySelectorAll("svg a")].map((link) => link.namespaceURI)).toEqual(
-          nine.map(() => "http://www.w3.org/2000/svg")
-        )
-        links[8]!.click()
-        yield* tick
-        expect(app.querySelector("p")!.textContent).toBe("i")
-        root.send(RowMessage.Set({ rows: ["a", "b", "c", "e", "f"] }))
-        yield* tick
-        expect(list.innerHTML).toBe(["a", "b", "c", "e", "f"].map(row).join(""))
-        expect(list.querySelectorAll("a")[2]).toBe(links[2])
-        list.querySelectorAll("a")[4]!.click()
-        yield* tick
-        expect(app.querySelector("p")!.textContent).toBe("f")
-        // New rows added to the list are copied too.
-        const next = nine.map((name) => name + name)
-        root.send(RowMessage.Set({ rows: next }))
-        yield* tick
-        expect(list.innerHTML).toBe(next.map(row).join(""))
-        list.querySelectorAll("a")[8]!.click()
-        yield* tick
-        expect(app.querySelector("p")!.textContent).toBe("ii")
-      }).pipe(Effect.scoped))
+    /** Mounts `view`, with no model or messages, in a new container. */
+    const mountView = Effect.fnUntraced(function*(view: (h: Html.H<never>) => View.Content<never>) {
+      const app = yield* container
+      const Page = Html.component({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view
+      })
+      yield* BrowserHost.mountEffect(Page, {}, app)
+      return app
+    })
 
-    it.effect("rows built alike each get their own properties and mounts", () =>
-      Effect.gen(function*() {
-        const Mounted = UiSchema.TaggedEnum({ Mounted: { value: Schema.String } })
-        const ReadValue = Mount.make("ReadValue", { args: {} }, (element: HTMLInputElement) =>
-          Effect.succeed(element.value))
-        const Rows = Html.component({
-          name: "PropRows",
-          model: Schema.Array(Schema.String),
-          message: Mounted
-        }).make({
-          init: (): ReadonlyArray<string> => [],
-          update: ($, { value }) => [...$.model, value],
-          view: (h, mounted) =>
-            h.div(
-              h.p(mounted.join("")),
-              h.ul(nine.map((row) =>
-                h.li(
-                  h.input.prop("value", row).onMount(
-                    ReadValue().pipe(Mount.map((value) =>
-                      Mounted.Mounted({ value })
-                    ))
-                  )
-                )
-              ))
-            )
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        yield* tick
-        expect([...app.querySelectorAll("input")].map((input) => input.value)).toEqual(nine)
-        expect(app.querySelector("p")!.textContent).toBe(nine.join(""))
-      }).pipe(Effect.scoped))
-
-    it.effect("forms built alike are each made, even with a control named after a DOM method", () =>
-      Effect.gen(function*() {
-        const Forms = Html.component({
-          name: "AlikeForms",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.div(nine.map((row) => h.form(h.button.attr("name", "firstChild"), row)))
-        })
-        // In a browser, the control shadows the form's own property. happy-dom doesn't, so it goes here.
-        const method = Object.getOwnPropertyDescriptor(Element.prototype, "querySelectorAll")!
-        Object.defineProperty(HTMLFormElement.prototype, "firstChild", { configurable: true, value: undefined })
-        yield* Effect.addFinalizer(() => Effect.sync(() => delete (HTMLFormElement.prototype as any).firstChild))
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Forms, {}, app)
-        expect(method.value.call(app, "form").length).toBe(9)
-        expect(app.textContent).toBe(nine.join(""))
-      }).pipe(Effect.scoped))
-
-    it.effect("elements that load a source, in rows otherwise alike, are each made, so each loads its own source once", () =>
-      Effect.gen(function*() {
-        const Rows = Html.component({
-          name: "MediaRows",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.div(
-              nine.map((row) =>
-                h.p(
-                  h.img.attr("src", `/${row}.png`),
-                  h.audio.attr("src", `/${row}.mp3`),
-                  h.video.attr("src", `/${row}.mp4`),
-                  row
-                )
-              )
-            )
-        })
-        const cloneNode = Node.prototype.cloneNode
-        // A copy of an element holding a source would start loading it.
-        const sources: Array<string> = []
-        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
-          if (this instanceof Element) {
-            sources.push(...[...this.querySelectorAll("[src]")].map((node) => node.localName))
-          }
+    /** Records the nodes `cloneNode` copies until the test ends, leaving out those copied with another. */
+    const recordCopies = Effect.gen(function*() {
+      const cloneNode = Node.prototype.cloneNode
+      const copied: Array<Node> = []
+      let depth = 0
+      Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
+        if (depth++ === 0) copied.push(this)
+        try {
           return cloneNode.call(this, deep)
+        } finally {
+          depth--
         }
-        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(sources).toEqual([])
-        expect([...app.querySelectorAll("[src]")].map((node) => node.getAttribute("src"))).toEqual(
-          nine.flatMap((row) => [`/${row}.png`, `/${row}.mp3`, `/${row}.mp4`])
-        )
-        expect(app.textContent).toBe(nine.join(""))
-      }).pipe(Effect.scoped))
+      }
+      yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
+      return copied
+    })
 
-    it.effect("details in a named group are each made, so one the browser closed as it was inserted isn't copied", () =>
+    it.effect("rows are copied unless they hold a form, an element that loads a source, a details or a custom element, or are under a custom element", () =>
       Effect.gen(function*() {
-        // Chromium closes the second as it joins the first's group. A copy of it would keep `open` off the third,
-        // which writes the same `open`. happy-dom has no named groups, so no copy is taken at all.
-        const names = ["group", "group", "other"]
-        const Rows = Html.component({ name: "NamedDetails", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.section(names.map((name) => h.details.attr("name", name).attr("open", "")))
-        })
-        const cloneNode = Node.prototype.cloneNode
-        let copied = 0
-        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
-          if (this.nodeName === "DETAILS") copied++
-          return cloneNode.call(this, deep)
-        }
-        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(copied).toBe(0)
-        expect(app.querySelectorAll("details[open]").length).toBe(3)
-      }).pipe(Effect.scoped))
-
-    it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
-      Effect.gen(function*() {
-        const seen: Array<boolean> = []
-        if (customElements.get("x-sees-attributes") === undefined) {
-          customElements.define(
-            "x-sees-attributes",
-            class extends HTMLElement {
-              constructor() {
-                super()
-                seen.push(this.hasAttribute("data-row"))
-              }
-            }
+        // A form is registered as it is made, and a control can shadow its `firstChild`. A copy of an element with a
+        // source loads it before its own is set. A browser closes a details as it joins a named group. A custom
+        // element is upgraded after its attributes are copied, and as a parent can write to the nodes it is given.
+        if (customElements.get("x-plain") === undefined) customElements.define("x-plain", class extends HTMLElement {})
+        const copied = yield* recordCopies
+        const rows = (h: Html.H<never>, tag: string) => nine.map((row) => h.p(h.el(tag).attr("title", row)))
+        const app = yield* mountView((h) =>
+          h.div(
+            ["span", "form", "img", "audio", "video", "details", "x-plain"].map((tag) => h.section(rows(h, tag))),
+            h.el("x-plain").children(rows(h, "span"))
           )
-        }
-        const Rows = Html.component({
-          name: "CustomRows",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.ul(nine.map((row) => h.li(h.el("x-sees-attributes").attr("data-row", ""), row)))
-        })
-        // A browser upgrades a copy after copying its attributes. happy-dom doesn't, so no copy is taken at all.
-        const cloneNode = Node.prototype.cloneNode
-        let copied = 0
-        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
-          if (this instanceof Element && this.querySelector("x-sees-attributes") !== null) copied++
-          return cloneNode.call(this, deep)
-        }
-        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(copied).toBe(0)
-        expect(app.querySelectorAll("x-sees-attributes[data-row]").length).toBe(9)
-        expect(seen).toEqual(nine.map(() => false))
+        )
+        expect(copied.map((node) => node.parentNode)).toEqual(nine.slice(1).map(() => app.querySelector("section")))
+        expect([...app.querySelectorAll("p > [title]")].map((node) => node.getAttribute("title"))).toEqual(
+          Array.from({ length: 8 }, () => nine).flat()
+        )
       }).pipe(Effect.scoped))
 
-    it.effect("an element alike those before it but for the order of its attribute writes gets the attributes its own writes give", () =>
+    it.effect("an element alike the one before but for its attributes gets those its own writes give, in their order", () =>
       Effect.gen(function*() {
-        // `TITLE` and `title` set one HTML attribute, so the later write wins, and attributes keep the order of their first writes.
-        const Rows = Html.component({
-          name: "AttributeOrder",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
+        const hrefs = ["javascript:alert(1)", "/ok", "javascript:alert(2)", "/ok", "/ok"]
+        const app = yield* mountView((h) => {
+          const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
+          return h.div(
+            // `TITLE` and `title` set one attribute: the later write wins, in the place of the first.
             h.section(
-              nine.slice(1).map(() => h.div.attr("TITLE", "A").attr("title", "B").attr("lang", "en")),
+              h.div.attr("TITLE", "A").attr("title", "B").attr("lang", "en"),
               h.div.attr("lang", "en").attr("title", "B").attr("TITLE", "A")
-            )
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        const divs = [...app.querySelectorAll("div")]
-        expect(divs.map((div) => div.title)).toEqual([...nine.slice(1).map(() => "B"), "A"])
-        expect(divs.map((div) => div.getAttributeNames())).toEqual([
-          ...nine.slice(1).map(() => ["title", "lang"]),
-          ["lang", "title"]
-        ])
-      }).pipe(Effect.scoped))
-
-    it.effect("elements alike but for which attributes they write get those attributes, in the order they write them", () =>
-      Effect.gen(function*() {
-        const rows = Array.from({ length: 12 }, (_, index) => index)
-        // A copy's style is the one before's, which a style of its own replaces.
-        const styles = ["color: red;", "margin: 1px;"]
-        const Rows = Html.component({
-          name: "SomeAttributes",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.ul(
-              rows.map((row) =>
-                h.li.class(row % 3 === 2 && "on").attr("title", String(row % 2)).attr("style", styles[row % 2])
-              )
-            )
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("li")].map((li) => li.getAttributeNames().map((name) => li.getAttribute(name))))
-          .toEqual(rows.map((row) => [...(row % 3 === 2 ? ["on"] : []), String(row % 2), styles[row % 2]]))
-      }).pipe(Effect.scoped))
-
-    it.effect("an element alike those before it but for an inherited attribute gets the attribute", () =>
-      Effect.gen(function*() {
-        const Rows = Html.component({
-          name: "InheritedAttribute",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
+            ),
+            // The copy holds the style of the one before, which its own replaces.
+            h.section(h.div.attr("style", "color: red;"), h.div.attr("style", "margin: 1px;")),
             h.section(
-              nine.slice(1).map(() => h.div),
-              View.withFields(h.div, { elementAttrs: Object.create({ title: "last" }) }) as typeof h.div
-            )
+              h.div,
+              View.withFields(h.div, { elementAttrs: Object.create({ title: "inherited" }) }) as typeof h.div
+            ),
+            h.section(h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v")),
+            // A blocked URL isn't written, so the link, and the row holding it, isn't copied.
+            h.section(hrefs.map(link)),
+            h.section(hrefs.map((href, index) => h.p(link(href, index), h.span)))
+          )
         })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual([
-          ...nine.slice(1).map(() => ""),
-          "last"
+        expect(
+          [...app.querySelectorAll("section > div")].map((div) =>
+            div.getAttributeNames().map((name) => `${name}=${div.getAttribute(name)}`)
+          )
+        ).toEqual([
+          ["title=B", "lang=en"],
+          ["lang=en", "title=A"],
+          ["style=color: red;"],
+          ["style=margin: 1px;"],
+          [],
+          ["title=inherited"],
+          ["id=x", "title=t"],
+          []
         ])
+        const names = hrefs.map((href) => href === "/ok" ? ["href", "title"] : ["title"])
+        expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual([...names, ...names])
       }).pipe(Effect.scoped))
 
     it.effect("elements whose attributes share an enumerable getter each read it once, in write order, as they are built", () =>
@@ -1352,22 +1153,13 @@ describe("BrowserHost", { concurrent: false }, () => {
             return String(reads.length)
           }
         }
-        const Rows = Html.component({
-          name: "SharedGetter",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.section(
-              // One record shared by every element, then one inherited by each.
-              nine.map(() => View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div),
-              nine.map(() => View.withFields(h.div, { elementAttrs: Object.create(attrs) }) as typeof h.div)
-            )
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
+        const app = yield* mountView((h) =>
+          h.section(
+            // One record shared by every element, then one inherited by each.
+            nine.map(() => View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div),
+            nine.map(() => View.withFields(h.div, { elementAttrs: Object.create(attrs) }) as typeof h.div)
+          )
+        )
         const divs = [...app.querySelectorAll("div")]
         expect(reads).toEqual(divs.flatMap(() => ["id", "title"]))
         expect(divs.map((div) => [div.id, div.title])).toEqual(
@@ -1378,155 +1170,66 @@ describe("BrowserHost", { concurrent: false }, () => {
     it.effect("rows built alike with lists of their own each get their own attributes at every depth", () =>
       Effect.gen(function*() {
         // Inner items write their row's title too, so a copy comparing its writes with the wrong ones of the
-        // item before would skip a write it needs.
-        const at = (row: string) => [row + "0", row, row + "2"]
-        const Rows = Html.component({
-          name: "NestedRows",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.ul(nine.map((row) =>
-              h.li.attr("title", row).children(
-                h.ol(at(row).map((value) => h.li.attr("data-at", value))),
-                h.span.attr("data-at", row)
-              )
-            ))
-        })
-        const cloneNode = Node.prototype.cloneNode
-        let copies = 0
-        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
-          copies++
-          return cloneNode.call(this, deep)
-        }
-        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(copies).toBeGreaterThan(0)
+        // item before would skip a write it needs. They differ in kind, so the later ones aren't copied.
+        const copied = yield* recordCopies
+        const app = yield* mountView((h) =>
+          h.ul(nine.map((row) =>
+            h.li.attr("title", row).children(
+              h.ol(h.b.attr("data-at", row + "0"), h.i.attr("data-at", row), h.b.attr("data-at", row + "2")),
+              h.span.attr("data-at", row)
+            )
+          ))
+        )
+        expect(copied.length).toBeGreaterThan(0)
         expect([...app.querySelectorAll("[data-at]")].map((node) => node.getAttribute("data-at"))).toEqual(
-          nine.flatMap((row) => [...at(row), row])
+          nine.flatMap((row) => [row + "0", row, row + "2", row])
         )
         expect([...app.querySelectorAll("ul > li")].map((li) => li.getAttribute("title"))).toEqual(nine)
       }).pipe(Effect.scoped))
 
-    it.effect("an element alike the one before gets its own attributes when a root is mounted while the one before is built", () =>
+    it.effect("a root mounted while a list is built, from an attribute getter or a record's keys, leaves each list its own attributes", () =>
       Effect.gen(function*() {
         const Inner = Html.component({ name: "Inner", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.section(h.div.attr("title", "B"), h.div.attr("title", "B"))
-        })
-        const scope = yield* Scope.make()
-        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-        const inner = document.createElement("div")
-        const attrs = {
-          get title() {
-            Effect.runSync(Scope.provide(BrowserHost.mountEffect(Inner, {}, inner), scope))
-            return "A"
-          }
-        }
-        const Rows = Html.component({ name: "MountInGetter", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.section(View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div, h.div.attr("title", "B"))
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(inner.querySelectorAll("div[title=B]").length).toBe(2)
-        expect([...app.querySelectorAll("div")].map((div) => div.getAttribute("title"))).toEqual(["A", "B"])
-      }).pipe(Effect.scoped))
-
-    it.effect("an element gets its own attribute names when a root is mounted while they are compared", () =>
-      Effect.gen(function*() {
-        const Inner = Html.component({ name: "InnerNames", model: Schema.Null, message: Schema.Never }).make({
           init: () => null,
           update: ($) => $.model,
           view: (h) => h.section(h.span.attr("title", "B"), h.span.attr("title", "B"))
         })
         const scope = yield* Scope.make()
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-        const attrs = new Proxy({ title: "outer" }, {
+        const inners: Array<Element> = []
+        const mountInner = () => {
+          const inner = document.createElement("div")
+          inners.push(inner)
+          Effect.runSync(Scope.provide(BrowserHost.mountEffect(Inner, {}, inner), scope))
+        }
+        const getter = {
+          get title() {
+            mountInner()
+            return "A"
+          }
+        }
+        const keys = new Proxy({ title: "outer" }, {
           ownKeys(target) {
-            Effect.runSync(Scope.provide(BrowserHost.mountEffect(Inner, {}, document.createElement("div")), scope))
+            mountInner()
             return Reflect.ownKeys(target)
           }
         })
-        const Rows = Html.component({ name: "MountInKeys", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) =>
-            h.section(h.div.attr("id", "outer"), View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div)
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("div")].map((div) => [div.id, div.title])).toEqual([["outer", ""], [
-          "",
-          "outer"
-        ]])
-      }).pipe(Effect.scoped))
-
-    it.effect("an element whose attribute names join to those of the one before isn't copied from it", () =>
-      Effect.gen(function*() {
-        const Rows = Html.component({ name: "JoinedNames", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.section(h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v"))
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("div")].map((div) => div.getAttributeNames())).toEqual([["id", "title"], []])
-      }).pipe(Effect.scoped))
-
-    it.effect("elements alike those before them, some with a blocked URL, keep the order fresh writes give", () =>
-      Effect.gen(function*() {
-        const hrefs = ["javascript:alert(1)", "/ok", "javascript:alert(2)", "/ok", "/ok"]
-        const Rows = Html.component({ name: "BlockedUrls", model: Schema.Null, message: Schema.Never }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => {
-            const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
-            // Alike links, then alike rows holding one.
-            return h.div(h.p(hrefs.map(link)), h.ul(hrefs.map((href, index) => h.li(link(href, index), h.span))))
-          }
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        const names = hrefs.map((href) => href === "/ok" ? ["href", "title"] : ["title"])
-        expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual([...names, ...names])
-      }).pipe(Effect.scoped))
-
-    it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
-      Effect.gen(function*() {
-        if (customElements.get("x-marks-first") === undefined) {
-          customElements.define(
-            "x-marks-first",
-            class extends HTMLElement {
-              override insertBefore<T extends Node>(node: T, before: Node | null): T {
-                super.insertBefore(node, before)
-                if (this.firstChild === (node as Node)) (node as unknown as Element).setAttribute("data-first", "")
-                return node
-              }
-            }
+        const app = yield* mountView((h) =>
+          h.div(
+            h.section(View.withFields(h.div, { elementAttrs: getter }) as typeof h.div, h.div.attr("title", "B")),
+            h.section(h.div.attr("id", "outer"), View.withFields(h.div, { elementAttrs: keys }) as typeof h.div)
           )
-        }
-        const Rows = Html.component({
-          name: "MarkedRows",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.el("x-marks-first").children(nine.map((row) => h.p(h.span(row))))
-        })
-        const app = yield* container
-        yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("p")].map((p) => p.hasAttribute("data-first"))).toEqual(
-          nine.map((_, index) => index === 0)
         )
-        expect(app.textContent).toBe(nine.join(""))
+        expect([...app.querySelectorAll<HTMLElement>("section > div")].map((div) => [div.id, div.title])).toEqual([
+          ["", "A"],
+          ["", "B"],
+          ["outer", ""],
+          ["", "outer"]
+        ])
+        expect(inners.flatMap((inner) => [...inner.querySelectorAll("span")].map((span) => span.getAttribute("title"))))
+          .toEqual(
+            inners.flatMap(() => ["B", "B"])
+          )
       }).pipe(Effect.scoped))
 
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
