@@ -4397,6 +4397,60 @@ describe("BrowserHost", { concurrent: false }, () => {
         Effect.provide(HtmlScheduler.layer({ budget: 0 }))
       ))
 
+    it.effect("a mount in a lazy child or a failed child's fallback starts once its element is in the document", () =>
+      Effect.gen(function*() {
+        const connected: Array<readonly [string, boolean]> = []
+        const Connected = Mount.make(
+          "Connected",
+          { args: { at: Schema.String } },
+          (element: HTMLElement, { at }) =>
+            Effect.sync(() => {
+              connected.push([at, element.isConnected])
+              return Component.noop
+            })
+        )
+        const Loaded = Html.component({
+          name: "Loaded",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.p.onMount(Connected({ at: "lazy child" }))
+        })
+        const LazyLoaded = Component.lazy("LazyLoaded", () => Promise.resolve(Loaded))
+        const Failing = Html.component({
+          name: "Failing",
+          model: Schema.Null,
+          message: Schema.Literal("fail")
+        }).make({
+          init: () => null,
+          update: () => {
+            throw new Error("boom")
+          },
+          view: (h) => h.button.on("click", "fail")
+        })
+        const Page = Html.component({
+          name: "Page",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.div(
+              LazyLoaded(h, {}),
+              Failing(h, { fallback: () => h.p.onMount(Connected({ at: "fallback" })) })
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Page, {}, app)
+        yield* tick
+        app.querySelector("button")!.click()
+        yield* tick
+        assert.deepStrictEqual(connected, [["lazy child", true], ["fallback", true]])
+      }).pipe(Effect.scoped))
+
     const Code = Html.ref("Code", "input")
     const Loose = Html.ref("Loose", "input")
     const EntryMessage = UiSchema.TaggedEnum({

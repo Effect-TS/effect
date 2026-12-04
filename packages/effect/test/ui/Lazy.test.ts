@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, type MessageLog, UiSchema } from "effect/ui"
+import { Command, Component, type MessageLog, Renderer, UiSchema } from "effect/ui"
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
@@ -179,6 +179,38 @@ describe("Component.lazy", () => {
       assert.strictEqual(root.text(), "app:page:a")
       assert.strictEqual(sibling.text(), "app:page:a")
       assert.strictEqual(loads, 4)
+    })))
+
+  it.effect("a Command the loaded component's init runs finds its refs", () =>
+    provideHost(Effect.gen(function*() {
+      const Field = Renderer.ref("Field")
+      const Look = Command.make(
+        "Look",
+        { args: {} },
+        () => Effect.map(Effect.flatMap(Renderer.Refs, (refs) => refs.lookup(Field)), Option.isSome)
+      )
+      const Form = Component.define({
+        name: "Form",
+        model: Schema.Boolean,
+        message: Schema.Boolean
+      }).make({
+        init: ($) => $.set(false).run(Look.make()),
+        update: (_, found) => found,
+        view: (h, found) => h.el("form", h.el("input").ref(Field), `found:${found}`)
+      })
+      const LazyForm = Component.lazy("LazyForm", () => later(Form))
+      const App = Component.define({
+        name: "App",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.el("main", LazyForm(h, {}))
+      })
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "found:true")
     })))
 
   it.effect("stops waiting for a load once its slot is removed", () =>

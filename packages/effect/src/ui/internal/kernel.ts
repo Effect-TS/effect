@@ -638,11 +638,12 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
+    // Woken first, so the fallback's mounts wait for it to be placed.
+    if (parentNode != null) wake(tree)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
-      wake(tree)
     }
     if (at === undefined) inst.rendered = fallback
     else {
@@ -1506,6 +1507,8 @@ export const settle = (
   at: string | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
+  // Woken first, so mounts and ref lookups wait for the nodes built here to be placed.
+  wake(owner.tree)
   const host = owner.tree.host
   const old = rec.kids![0]!
   const outer = slot
