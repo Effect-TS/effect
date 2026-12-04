@@ -13,10 +13,14 @@
       default = pkgs.mkShell {
         packages = with pkgs; [
           bun
+          cargo
           deno
+          lld
           nodejs_latest
           pnpm
           python3
+          rustc
+          rustfmt
         ];
       };
     });
