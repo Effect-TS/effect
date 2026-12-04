@@ -71,6 +71,17 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
 const dotSegment = /^(?:\.|%2e){1,2}$/i
 // oxlint-disable-next-line no-control-regex
 const unsafePath = /[\u0000-\u001f\\]/
+// oxlint-disable-next-line no-control-regex
+const unsafeSegment = /[\u0000-\u001f\\?#]/
+
+/**
+ * Whether a raw path segment is non-empty, not a dot segment, and free of
+ * control characters, backslashes, or query/fragment delimiters.
+ *
+ * @internal
+ */
+export const isSafePathSegment = (segment: string): boolean =>
+  segment !== "" && !dotSegment.test(segment) && !unsafeSegment.test(segment)
 
 const isSafeLocalPath = (path: string): boolean => {
   if (!path.startsWith("/") || path.startsWith("//") || unsafePath.test(path)) {
