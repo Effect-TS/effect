@@ -119,6 +119,7 @@ export const searchSample = (
       })
     })
 
-export class SearchUnavailable
-  extends Schema.TaggedError<SearchUnavailable>()("SearchUnavailable", {})
-{}
+export class SearchUnavailable extends Schema.TaggedError<
+  SearchUnavailable,
+  { readonly brand: unique symbol }
+>()("SearchUnavailable", {}) {}

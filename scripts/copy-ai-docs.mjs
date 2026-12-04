@@ -5,6 +5,9 @@ import * as Path from "node:path"
 const source = "LLMS.md"
 const aiDocsSource = "ai-docs"
 const packageFiles = ["AGENTS.md", "CLAUDE.md", "ai-docs/**/*"]
+// Commands with no API to document. The projects they create install effect,
+// which ships the docs.
+const commands = new Set(["create-effect-ui"])
 
 const includeAiDocs = (source) => {
   const [root] = Path.relative(aiDocsSource, source).split(Path.sep)
@@ -13,7 +16,7 @@ const includeAiDocs = (source) => {
 
 for (const packageJsonPath of Glob.globSync("packages/{*,*/*}/package.json")) {
   const packageJson = JSON.parse(Fs.readFileSync(packageJsonPath, "utf8"))
-  if (packageJson.private) {
+  if (packageJson.private || commands.has(packageJson.name)) {
     continue
   }
 

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "VirtualList and VirtualGrid, one page per feature",
   "scripts": {
     "dev": "vite",
     "check-history": "node check-history.mjs"
