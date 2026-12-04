@@ -349,7 +349,7 @@ export const plugin = (options: Options): Plugin => {
       }
     }),
     configResolved(config) {
-      cspNonce = config.html?.cspNonce
+      cspNonce = config.html?.cspNonce || undefined
     },
     resolveId: (source) => source === documentId || source === serverId ? `\0${source}` : undefined,
     async load(id) {
@@ -357,8 +357,16 @@ export const plugin = (options: Options): Plugin => {
         return [
           `import { document as fill } from "effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
-          `const noncePlaceholder = ${JSON.stringify(cspNonce)}`,
-          `export const document = (rendered, options) => fill(template, rendered, options && { noncePlaceholder, ...options })`
+          cspNonce === undefined
+            ? `export const document = (rendered, options) => fill(template, rendered, options)`
+            : [
+              `const noncePlaceholder = ${JSON.stringify(cspNonce)}`,
+              `export const document = (rendered, options) =>`,
+              `  fill(template, rendered, options === undefined ? undefined : {`,
+              `    ...options,`,
+              `    noncePlaceholder: options.noncePlaceholder ?? noncePlaceholder`,
+              `  })`
+            ].join("\n")
         ].join("\n")
       }
       if (id === `\0${serverId}`) {
