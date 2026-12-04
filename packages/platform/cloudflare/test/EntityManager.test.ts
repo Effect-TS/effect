@@ -1159,21 +1159,22 @@ describe("EntityManager", () => {
       assert.strictEqual(finalizers, 1)
     }))
 
+  const preservedWatchRpc = Rpc.make("Watch", {
+    success: RpcSchema.Stream(Schema.Number, Schema.Never)
+  })
   for (
     const variant of [
-      { name: "persisted", annotate: (rpc: any) => rpc.annotate(ClusterSchema.Persisted, true) },
-      { name: "Uninterruptible", annotate: (rpc: any) => rpc.annotate(ClusterSchema.Uninterruptible, true) },
-      { name: "server-uninterruptible", annotate: (rpc: any) => rpc.annotate(ClusterSchema.Uninterruptible, "server") },
-      { name: "client-uninterruptible", annotate: (rpc: any) => rpc.annotate(ClusterSchema.Uninterruptible, "client") }
+      { name: "persisted", rpc: preservedWatchRpc.annotate(ClusterSchema.Persisted, true) },
+      { name: "Uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, true) },
+      { name: "server-uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, "server") },
+      { name: "client-uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, "client") }
     ] as const
   ) {
     it.effect(`does not time out a ${variant.name} stream waiting for acknowledgement`, () =>
       Effect.gen(function*() {
         let finalizers = 0
         const entity = Entity.make(`PreservedStream-${variant.name}`, [
-          variant.annotate(Rpc.make("Watch", {
-            success: RpcSchema.Stream(Schema.Number, Schema.Never)
-          }))
+          variant.rpc
         ])
         const handlers: EntityRegistration = {
           entity,
