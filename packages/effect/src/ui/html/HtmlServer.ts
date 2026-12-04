@@ -87,7 +87,7 @@ import * as server from "./internal/server.ts"
  * after the server run, for app code that sets the status (a 404 for a
  * missing record), or `undefined` if the root failed. `failures` lists reported
  * failures, including the root's (see `Renderer.ServerFailure`). `head` holds the
- * `<title>`, meta, link and JSON-LD tags, and `htmlAttributes` and
+ * `<title>`, meta, link, style and JSON-LD tags, and `htmlAttributes` and
  * `bodyAttributes` the attributes for `<html ${htmlAttributes}>` and
  * `<body ${bodyAttributes}>`. All of them are escaped.
  *
@@ -119,7 +119,25 @@ export const Static: Context.Reference<boolean> = Context.Reference<boolean>(
   { defaultValue: () => false }
 )
 
-/** Element operations on the server, where there are no elements to reach. */
+/**
+ * The CSP nonce `renderToHtml` puts on the head's `<style>` tags when
+ * `options.nonce` is omitted. Defaults to `undefined`, for no nonce.
+ *
+ * **When to use**
+ *
+ * Use when the render takes no per-request options, as with
+ * `HtmlServerHttp.layerHttp`. Provide it per request from the middleware
+ * that sets the `Content-Security-Policy` header.
+ *
+ * @stability experimental
+ * @category references
+ * @since 4.2.0
+ */
+export const Nonce: Context.Reference<string | undefined> = Context.Reference<string | undefined>(
+  "effect/ui/html/HtmlServer/Nonce",
+  { defaultValue: () => undefined }
+)
+
 /**
  * Renders a component tree to HTML, with the state the client adopts.
  *
@@ -156,6 +174,9 @@ export const Static: Context.Reference<boolean> = Context.Reference<boolean>(
  * `Router.subscription` then delivers the Router's route without reporting
  * `RouteMismatch`. When `options.static` is omitted, it reads `Static`.
  * The default is `false`, for per-request HTML whose entries hydrate fresh.
+ *
+ * `nonce` is the request's CSP nonce, put on every `HtmlHead.style` tag in
+ * `head` and left out when empty. When it's omitted, it reads `Nonce`.
  *
  * Use distinct `key` options when rendering the same root component more than
  * once in one document. Each key sets the root's path to `/<name>[<key>]`
@@ -202,6 +223,7 @@ export const renderToHtml = <
     readonly key?: string | undefined
     readonly static?: boolean | undefined
     readonly includeProps?: boolean | undefined
+    readonly nonce?: string | undefined
   }
 ): Effect.Effect<Rendered<Model>, never, Exclude<R | RP, Html.Host>> =>
   Effect.contextWith((context: Context.Context<never>) => {
@@ -224,7 +246,7 @@ export const renderToHtml = <
           state: rendered.state,
           model: rendered.model,
           failures: rendered.failures,
-          head: server.headTags(head),
+          head: server.headTags(head, options?.nonce ?? Context.get(context, Nonce)),
           htmlAttributes: server.attributes(server.htmlOwned(head)),
           bodyAttributes: server.attributes(server.bodyOwned(head))
         }

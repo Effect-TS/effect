@@ -41,6 +41,7 @@ const literal = (
   title: "App",
   meta: entries,
   links: [],
+  styles: [],
   jsonLd: [],
   html: { lang: "en", dir: undefined, class: [], data: {} },
   body: { class: ["dark"], data: {} }
@@ -122,6 +123,7 @@ describe("BrowserHost head", {
       title: undefined,
       meta: [],
       links: [],
+      styles: [],
       jsonLd: [],
       html: { lang: undefined, dir: undefined, class: [], data: {} },
       body: { class: [], data: {} }

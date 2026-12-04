@@ -213,7 +213,9 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     })
     let count = 0
     const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
-      Effect.suspend(() => Effect.provideService(httpEffect, HtmlServer.Nonce, `req-${++count}`))
+      Effect.suspend(() =>
+        Effect.provideService(httpEffect, HtmlServer.Nonce, `req-${++count}`)
+      )
     ).layer
     const styledPages = layerHttp(Styled, { routes: HomeRoute, document }).pipe(
       Layer.provide(NonceMiddleware)
