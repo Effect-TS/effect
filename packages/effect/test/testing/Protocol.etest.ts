@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Duration, Effect, Layer, Option, Queue, Stream } from "effect"
 import { RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
-import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc } from "effect/testing"
+import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
 import { Worker, WorkerRunner } from "effect/workers"
 import annotatedRoot, { queries } from "./fixtures/protocol/annotated-specs.ts"
 import { observedSettings } from "./fixtures/protocol/settings-specs.ts"
@@ -389,6 +389,57 @@ export default Test.root("Protocol")(function*() {
 
       assert.instanceOf(error, TestLoader.LoadError)
       assert.strictEqual(error.specifier, "virtual:missing")
+    })
+  })
+
+  yield* Test.suite({ label: "workers in this process", layer: TestRpc.layerWorkersInProcess })(function*() {
+    const testing = new URL("../../src/testing/index.ts", import.meta.url).href
+    const asked: Array<string> = []
+    const modules: Record<string, TestLoader.Answer> = {
+      "/virtual/math.test.ts": TestLoader.Code.make({
+        url: "/virtual/math.test.ts",
+        code: [
+          `const math = await __vite_ssr_import__("./math.ts")`,
+          `const { Test } = await __vite_ssr_import__("effect/testing")`,
+          `const __vite_ssr_export_default__ = Test.root("virtual")([`,
+          `  Test.test("adds")(function*() {`,
+          `    if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
+          `  })`,
+          `])`,
+          `__vite_ssr_exportName__("default", () => __vite_ssr_export_default__)`
+        ].join("\n")
+      }),
+      "./math.ts": TestLoader.Code.make({
+        url: "/virtual/math.ts",
+        code: `__vite_ssr_exportName__("add", () => (a, b) => a + b)`
+      }),
+      "effect/testing": TestLoader.External.make({ url: testing })
+    }
+    const loader = Layer.succeed(TestLoader.Loader, {
+      load: (specifier, importer) =>
+        Effect.sync(() => {
+          asked.push(importer === undefined ? specifier : `${specifier} from ${importer}`)
+          return modules[specifier]
+        })
+    })
+
+    yield* Test.test("they evaluate the code their loader answers, asking the host for what it imports")(function*() {
+      const summary = yield* TestRunner.run([{ id: "/virtual/math.test.ts", loader }])
+      assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
+      assert.deepStrictEqual(asked, [
+        "/virtual/math.test.ts",
+        "./math.ts from /virtual/math.test.ts",
+        "effect/testing from /virtual/math.test.ts"
+      ])
+    })
+
+    yield* Test.test("a file they cannot load fails, and the others run")(function*() {
+      const summary = yield* TestRunner.run([{ id: mathSpecsUrl }, { id: missingUrl }])
+      assert.strictEqual(summary.passed, 1)
+      assert.deepStrictEqual(summary.failures.map((failure) => [failure._tag, failure.file.id]), [
+        ["Test", mathSpecsUrl],
+        ["File", missingUrl]
+      ])
     })
   })
 })

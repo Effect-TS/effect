@@ -383,8 +383,9 @@ export default Test.root({ label: "The test API", timeout: "10 seconds" })(funct
 
   // ---------------------------------------------------------------------------
   // 11. Files: the runner reads a file's default export, and a configuration
-  //     says which files to run. `TestRunner.run(jobs)` runs them on workers
-  //     (`NodeTestRunner.layerThreads`, `layerProcesses`).
+  //     says which files to run. `TestRunner.run(jobs)` runs them on the
+  //     workers provided (`TestRunner.Workers`), such as those in this process
+  //     (`TestRpc.layerWorkersInProcess`).
   // ---------------------------------------------------------------------------
 
   yield* Test.suite("11. files")(function*() {

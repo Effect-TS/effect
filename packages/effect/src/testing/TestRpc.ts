@@ -3,7 +3,8 @@
  * {@link WorkerRpcs}, whose `Run` runs a test file as a stream of events, and
  * the host serves {@link HostRpcs}, whose `FetchModule` answers for the modules
  * evaluated code imports. {@link layerWorker} and {@link layerClientWorker} are
- * the two sides of a worker's channel.
+ * the two sides of a worker's channel, and {@link layerWorkersInProcess} runs
+ * both in this process.
  *
  * @stability unstable
  * @since 4.1.8
@@ -32,6 +33,7 @@ import * as WorkerRunner from "../workers/WorkerRunner.ts"
 import * as TestEvent from "./TestEvent.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
+import * as TestRunner from "./TestRunner.ts"
 
 /**
  * The requests a worker serves, sent by its host: `Run` runs a test file, as
@@ -141,6 +143,8 @@ const workerCodecFor = Schema.toCodecJson as RpcSerialization.CodecFor
 
 type Message = FromClientEncoded | FromServerEncoded
 
+type Channel = Effect.Success<ReturnType<typeof makeChannel>>
+
 // The two protocols of one side of a worker channel: a client for the requests
 // it makes and a server for the requests it serves, over `send`, with what the
 // channel receives passed to `receive`
@@ -225,25 +229,44 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
       ),
       Effect.forkScoped
     )
-    const client = yield* RpcClient.make(HostRpcs).pipe(Effect.provideService(RpcClient.Protocol, channel.client))
-    // the host's loader, asked over the channel
-    const loader = TestLoader.Loader.of({
-      load: (specifier, importer) =>
-        client.FetchModule({ specifier, importer }).pipe(
-          Effect.mapError((cause) =>
-            cause instanceof TestLoader.LoadError ? cause : new TestLoader.LoadError({ specifier, cause })
-          )
-        )
-    })
-    yield* Layer.build(
-      layerServer.pipe(
-        Layer.provide(TestLoader.layerImport),
-        Layer.provide(Layer.succeed(TestLoader.Loader, loader)),
-        Layer.provide(Layer.succeed(RpcServer.Protocol, channel.server))
-      )
-    )
+    yield* serveWorker(channel)
   })
 )
+
+// The worker's end of a channel: serves `WorkerRpcs`, with files got by
+// `TestLoader.layerImport`, which asks the host for what code imports
+const serveWorker = Effect.fnUntraced(function*(channel: Channel) {
+  const client = yield* RpcClient.make(HostRpcs).pipe(Effect.provideService(RpcClient.Protocol, channel.client))
+  // the host's loader, asked over the channel
+  const loader = TestLoader.Loader.of({
+    load: (specifier, importer) =>
+      client.FetchModule({ specifier, importer }).pipe(
+        Effect.mapError((cause) =>
+          cause instanceof TestLoader.LoadError ? cause : new TestLoader.LoadError({ specifier, cause })
+        )
+      )
+  })
+  yield* Layer.build(
+    layerServer.pipe(
+      Layer.provide(TestLoader.layerImport),
+      Layer.provide(Layer.succeed(TestLoader.Loader, loader)),
+      Layer.provide(Layer.succeed(RpcServer.Protocol, channel.server))
+    )
+  )
+})
+
+// The host's end of a channel: answers the worker's `HostRpcs` with `loader`,
+// and is the client of its `WorkerRpcs`
+const connectHost = Effect.fnUntraced(function*(channel: Channel, loader: TestLoader.Loader["Service"]) {
+  yield* RpcServer.make(HostRpcs).pipe(
+    Effect.provideService(RpcServer.Protocol, channel.server),
+    Effect.provide(HostRpcs.toLayer(HostRpcs.of({
+      FetchModule: ({ importer, specifier }) => loader.load(specifier, importer)
+    }))),
+    Effect.forkScoped
+  )
+  return yield* makeClient.pipe(Effect.provideService(RpcClient.Protocol, channel.client))
+})
 
 /**
  * A host's client for {@link WorkerRpcs}. `Run` streams the events of a file as
@@ -312,13 +335,36 @@ export const layerClientWorker = (
         Effect.interruptible,
         Effect.forkScoped
       )
-      yield* RpcServer.make(HostRpcs).pipe(
-        Effect.provideService(RpcServer.Protocol, channel.server),
-        Effect.provide(HostRpcs.toLayer(HostRpcs.of({
-          FetchModule: ({ importer, specifier }) => loader.load(specifier, importer)
-        }))),
-        Effect.forkScoped
-      )
-      return yield* makeClient.pipe(Effect.provideService(RpcClient.Protocol, channel.client))
+      return yield* connectHost(channel, loader)
     })
   )
+
+/**
+ * Workers that run in this process (`TestRunner.Workers`): each is a
+ * {@link layerWorker} on the other end of an in-memory channel, which copies
+ * what crosses it as a worker channel does (`structuredClone`), so a run goes
+ * through the same protocol as on worker threads. Their files load in this
+ * process too, so isolated jobs share its modules and globals.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerWorkersInProcess: Layer.Layer<TestRunner.Workers> = Layer.succeed(
+  TestRunner.Workers,
+  TestRunner.Workers.of({
+    capacity: "unbounded",
+    spawn: Effect.fnUntraced(function*(loader) {
+      const ends: { host?: Channel; worker?: Channel } = {}
+      // what one end sends, the other receives, copied, after the sender goes on
+      const sendTo = (end: "host" | "worker") => (message: Message) =>
+        Effect.andThen(Effect.yieldNow, Effect.suspend(() => ends[end]!.receive(structuredClone(message))))
+      const host = yield* makeChannel(sendTo("worker"))
+      const worker = yield* makeChannel(sendTo("host"))
+      ends.host = host
+      ends.worker = worker
+      yield* serveWorker(worker)
+      return yield* connectHost(host, loader)
+    })
+  })
+)

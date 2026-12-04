@@ -9,12 +9,17 @@
 // the runner being right. The canaries are checked by plain code: the files run
 // are those a plain glob finds, each of them started and ended, no selected test
 // was left unrun, and a fixture with a failing test fails.
+//
+// The files run on workers in this process (`TestRpc.layerWorkersInProcess`).
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { Cause, Effect, Layer, PathFilter } from "effect"
-import { TestConfig, TestRunner, type TestState } from "effect/testing"
+import { TestConfig, TestRpc, TestRunner, type TestState } from "effect/testing"
 import { globSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+
+// Stack traces of the modules the workers evaluate point into their sources,
+// through the source maps their loader inlines, such as Vite's
+process.setSourceMapsEnabled(true)
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
 const pattern = "packages/**/test/**/*.etest.ts"
@@ -86,6 +91,6 @@ const program = Effect.gen(function*() {
 })
 
 const passed = await Effect.runPromise(
-  program.pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)))
+  program.pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, TestRpc.layerWorkersInProcess)))
 )
 process.exitCode = passed ? 0 : 1

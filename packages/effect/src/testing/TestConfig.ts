@@ -9,7 +9,7 @@
  * import { type Layer, PathFilter } from "effect"
  * import { TestConfig, type TestRunner } from "effect/testing"
  *
- * // such as NodeTestRunner.layerProcesses
+ * // workers of a platform, such as child processes
  * declare const processes: Layer.Layer<TestRunner.Workers>
  *
  * export default TestConfig.make({

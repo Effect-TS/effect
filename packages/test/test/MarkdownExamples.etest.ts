@@ -1,8 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path } from "effect"
-import { Test, TestConfig, TestDiscovery, TestLoader, TestRunner, TestServices } from "effect/testing"
+import { Test, TestConfig, TestDiscovery, TestLoader, TestRpc, TestRunner, TestServices } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const markdownRoot = fileURLToPath(new URL("../fixtures/markdown", import.meta.url))
@@ -94,7 +93,7 @@ export default Test.root({ label: "Markdown examples", timeout: "30 seconds", la
   yield* Test.suite("custom discovery and loader")(function*() {
     yield* Test.test({
       label: "discovers Markdown files with examples and turns each marked example into a test",
-      layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)
+      layer: Layer.mergeAll(NodeServices.layer, TestRpc.layerWorkersInProcess)
     })(function*() {
       const loader = Layer.provide(markdownLoader, NodeServices.layer)
       const config = yield* TestConfig.decode(

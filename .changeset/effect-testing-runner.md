@@ -1,6 +1,5 @@
 ---
 "effect": patch
-"@effect/platform-node": patch
 ---
 
 Add a test runner to `effect/testing`, built from library modules:
@@ -19,8 +18,8 @@ Add a test runner to `effect/testing`, built from library modules:
 - `TestExecutor`: executes specs in one process, as a stream of events, with selection, bail, and retries and repeats that run each attempt afresh.
 - `TestLoader`: the `Loader` service, on the host, which answers how a worker gets a module: imported natively (`External`) or evaluated from code (`Code`, in the format of Vite's module runner). On a worker, an `Importer` gets each test file as its loader answered, and a file's specs are its default export, its root suite (`fromModule`).
 - `TestDiscovery`: discovers what a project runs, before the run: files a `PathFilter` selects (`files`), or anything an `Effect` lists (`make`), each the entry its loader loads.
-- `TestRpc`: the RPC protocol between a test host and its workers, both ways over one worker channel: the host's `Run` carries its loader's answer for the test file, and a worker evaluating `Code` asks the host for each module it imports (`FetchModule`).
+- `TestRpc`: the RPC protocol between a test host and its workers, both ways over one worker channel: the host's `Run` carries its loader's answer for the test file, and a worker evaluating `Code` asks the host for each module it imports (`FetchModule`). `layerWorkersInProcess` runs workers in the same process, over the same protocol.
 - `TestRunner`: runs jobs on workers, each naming the layers of the `Workers` it runs on and of the loader that gets its module, and whether it is isolated; the layers of a run share one memo map; per-job timeouts and bail across jobs.
 - `TestConfig`: projects that discover what they run (`files` or `discover`) and say what it needs (workers and loader layers, isolation, run options and settings, timeout), discovered as jobs with `TestConfig.jobs`; and the annotations reporters show (`annotations`).
 
-Add `NodeTestRunner` to `@effect/platform-node`, whose `layerThreads` and `layerProcesses` spawn test workers as worker threads or child processes, and `Predicate.isIterator`.
+Add `Predicate.isIterator`.
