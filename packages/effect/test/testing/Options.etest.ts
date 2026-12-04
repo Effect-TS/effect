@@ -192,24 +192,33 @@ export default Test.root("Options")(function*() {
       })
     })
 
-    // Known failure (SUITE.md, Findings 1): a suite with `ignore: true` is not set up, so a
-    // test beneath that undoes the ignore runs without the suite's `shared` layer and its
-    // `beforeAll` hooks, and a service the types say it has is missing.
-    yield* Test.test({
-      label: "a test that undoes its suite's ignore runs with the suite's shared layer and beforeAll hooks",
-      failing: true
-    })(function*() {
+    yield* Test.test("a test that undoes its suite's ignore runs with the suite's shared layer and beforeAll hooks")(
+      function*() {
+        const { note, notes } = makeNotes()
+        const run = yield* runSpec(
+          Test.suite({ label: "s", ignore: true, shared: Database.layer })([
+            Test.beforeAll(note("beforeAll")),
+            Test.test({ label: "unignored", ignore: false })(function*() {
+              yield* note(`body sees ${(yield* Database).name}`)
+            })
+          ])
+        )
+        assert.deepStrictEqual(outcomes(run), { "s › unignored": "Succeeded" })
+        assert.deepStrictEqual(notes, ["beforeAll", "body sees shared"])
+      }
+    )
+
+    yield* Test.test("a suite whose tests are all ignored sets nothing up")(function*() {
       const { note, notes } = makeNotes()
       const run = yield* runSpec(
         Test.suite({ label: "s", ignore: true, shared: Database.layer })([
           Test.beforeAll(note("beforeAll")),
-          Test.test({ label: "unignored", ignore: false })(function*() {
-            yield* note(`body sees ${(yield* Database).name}`)
-          })
+          Test.test("ignored")(Effect.void),
+          Test.suite("inner")([Test.test("also ignored")(Effect.void)])
         ])
       )
-      assert.deepStrictEqual(outcomes(run), { "s › unignored": "Succeeded" })
-      assert.deepStrictEqual(notes, ["beforeAll", "body sees shared"])
+      assert.deepStrictEqual(outcomes(run), { "s › ignored": "Ignored", "s › inner › also ignored": "Ignored" })
+      assert.deepStrictEqual(notes, [])
     })
 
     yield* Test.test("an inner suite with concurrency 1 undoes its outer suite's concurrency")(function*() {

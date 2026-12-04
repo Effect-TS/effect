@@ -579,6 +579,16 @@ const runOnce = (
       acquired.abandon
     ))).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause))))
 
+// Whether everything beneath a suite is ignored now (`isIgnoredNow`): then it
+// sets nothing up. A test or dynamic suite that undoes the suite's `ignore`
+// needs its setup.
+const isAllIgnoredNow = (spec: Test.Spec.Any, above: Path): boolean => {
+  const path = [...above, spec.config]
+  return spec._tag === "Suite"
+    ? spec.children.every((child) => isAllIgnoredNow(child, path))
+    : isIgnoredNow(path)
+}
+
 // Whether a test or dynamic suite is ignored: by the nearest `ignore` above
 // it or its own, which an `Effect` decides with the live services and the
 // environment variables of the settings in place
@@ -918,7 +928,7 @@ const walkSuite = (
   const hooks = spec.config.hooks.filter((hook) => hook._tag === "All")
   const entries = spec.children.map((child, index) => [String(index), child] as const)
   const setsUp = (hooks.length > 0 || spec.config.shared !== undefined) && at.setupFailure === undefined &&
-    !isIgnoredNow(inner.path)
+    !isAllIgnoredNow(spec, at.path)
   return walkGroup(entries, inner, (walk) => {
     const walked = setsUp ? setUp(spec.config, hooks, inner, walk) : walk(inner)
     return after === undefined ? walked : Effect.andThen(walked, after)
