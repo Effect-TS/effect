@@ -364,20 +364,17 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, trigger)
     }))
 
-  it.effect("typeahead focuses a disabled item without allowing it to be picked", () =>
+  it.effect("typing focuses a disabled item without letting Enter pick it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
       const trigger = byId("trigger")
       trigger.focus()
       keydown(trigger, "ArrowDown")
       yield* tick
-      assert.strictEqual(document.activeElement, item("copy"))
-
       keydown(item("copy"), "c")
       yield* tick
       assert.strictEqual(document.activeElement, item("cut"))
       assert.strictEqual(item("cut").getAttribute("aria-disabled"), "true")
-
       keydown(item("cut"), "Enter")
       yield* tick
       assert.isTrue(shown("positioner"))

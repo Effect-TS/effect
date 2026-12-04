@@ -1129,7 +1129,13 @@ const typeKey = (model: MenuModel, $: MenuUpdate, key: string) => {
   const from = model.active === null
     ? -1
     : items.findIndex((item) => item.value === model.active)
-  const { index, state } = Typeahead.step(model.typeahead, key, items, from, { includeDisabled: true })
+  // Disabled menu items stay focusable, so typeahead matches them too.
+  const { index, state } = Typeahead.step(
+    model.typeahead,
+    key,
+    items.map(({ label }) => ({ label })),
+    from
+  )
   const item = items[index]
   const moved = item === undefined
     ? {}

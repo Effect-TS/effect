@@ -118,8 +118,7 @@ export const initial: State = {
 const matchOf = (
   items: ReadonlyArray<Item>,
   text: string,
-  start: number,
-  includeDisabled: boolean
+  start: number
 ): number => {
   if (items.length === 0) return -1
   const lower = text.toLowerCase()
@@ -127,7 +126,7 @@ const matchOf = (
   for (let offset = 0; offset < items.length; offset++) {
     const index = (from + offset) % items.length
     const item = items[index]!
-    if ((includeDisabled || available(item)) && item.label.toLowerCase().startsWith(lower)) {
+    if (available(item) && item.label.toLowerCase().startsWith(lower)) {
       return index
     }
   }
@@ -141,10 +140,9 @@ const matchOf = (
  *
  * **Details**
  *
- * Matching is case-insensitive and skips disabled items unless
- * `options.includeDisabled` is true. Pressing the same
+ * Matching is case-insensitive and skips disabled items. Pressing the same
  * single letter repeatedly cycles through items starting with that letter,
- * unless a matching item's label begins with that letter doubled (such as
+ * unless an enabled item's label begins with that letter doubled (such as
  * `"Aaron"`). A space that fails to extend a match is kept in the buffer so
  * multi-word labels can still match; any other unmatched key clears it.
  *
@@ -156,21 +154,19 @@ export const step = (
   state: State,
   key: string,
   items: ReadonlyArray<Item>,
-  from = -1,
-  options?: { readonly includeDisabled?: boolean }
+  from = -1
 ): Step => {
-  const includeDisabled = options?.includeDisabled ?? false
   let typed = state.typed
   let typedFrom = typed === "" ? from : state.typedFrom
   if (
     typed.toLowerCase() === key.toLowerCase() &&
-    matchOf(items, typed + key, 0, includeDisabled) === -1
+    matchOf(items, typed + key, 0) === -1
   ) {
     typed = ""
     typedFrom = state.matched
   }
   typed += key
-  const index = matchOf(items, typed, typedFrom + 1, includeDisabled)
+  const index = matchOf(items, typed, typedFrom + 1)
   if (index !== -1) {
     return { state: { typed, typedFrom, matched: index }, index }
   }
