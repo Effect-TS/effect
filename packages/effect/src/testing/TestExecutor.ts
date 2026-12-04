@@ -381,6 +381,18 @@ const liveServices: Context.Context<never> = Context.make(Clock.Clock, liveClock
 // What a suite holds when the run reaches it, before its `shared` layer is
 // built: a logger and a console of its own, and a memo map that reads the
 // one above
+// A memo map that reads what `shared` built, then what `run` built: what a
+// layer of a run builds is memoized in a fork of it
+const readBoth = (shared: Layer.MemoMap, run: Layer.MemoMap): Layer.MemoMap => {
+  const memoMap: Layer.MemoMap = {
+    "~effect/Layer/MemoMap": "~effect/Layer/MemoMap",
+    get: (layer, scope) => shared.get(layer, scope) ?? run.get(layer, scope),
+    getOrElseMemoize: (layer, scope, build) =>
+      Effect.suspend(() => memoMap.get(layer, scope) ?? run.getOrElseMemoize(layer, scope, build))
+  }
+  return memoMap
+}
+
 const makeSuiteState = (above: Layer.MemoMap): Effect.Effect<SuiteState> =>
   Effect.map(
     Effect.all([TestLogger.make, TestConsole.make]),
@@ -539,18 +551,22 @@ const runOnce = (
                 }
               }
               const ended = yield* Effect.scoped(Effect.gen(function*() {
-                // every layer of the run is built on its own, into a memo map that
-                // reads what the `shared` layers at and above it built, and so is
-                // what the body builds
-                const own = (memoMap: Layer.MemoMap) => Layer.forkMemoMapUnsafe(memoMap)
+                // every layer of the run is built into a memo map of its own, which
+                // reads what the `shared` layers at and above it built and what the
+                // layers of the run above it built, as the body's does
+                let memoMap: Layer.MemoMap | undefined
+                const next = (shared: Layer.MemoMap) =>
+                  memoMap = Layer.forkMemoMapUnsafe(memoMap === undefined ? shared : readBoth(shared, memoMap))
                 let context = yield* buildServices(run)
                 for (let index = 0; index < suites.length; index++) {
                   context = Context.merge(context, suites[index].shared)
-                  const built = yield* buildLayer(path[index].layer, context, own(suites[index].memoMap))
-                  context = Context.merge(context, built)
+                  const layer = path[index].layer
+                  if (layer === undefined) continue
+                  context = Context.merge(context, yield* buildLayer(layer, context, next(suites[index].memoMap)))
                 }
-                const built = yield* buildLayer(testCase.config.layer, context, own(at.suite.memoMap))
-                context = Context.add(Context.merge(context, built), Layer.CurrentMemoMap, at.suite.memoMap)
+                const own = next(at.suite.memoMap)
+                const built = yield* buildLayer(testCase.config.layer, context, own)
+                context = Context.add(Context.merge(context, built), Layer.CurrentMemoMap, own)
                 return yield* attempt(Effect.provide(testCase.body, context), Duration.infinity)
               }))
               if (Exit.isFailure(ended)) return yield* Effect.failCause(ended.cause)

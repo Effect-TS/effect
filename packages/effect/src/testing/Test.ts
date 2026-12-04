@@ -173,12 +173,13 @@ const emptyConfig: Config = {
  * from the outermost, and its own layer over all of them: the nearest layer
  * that provides a service wins.
  *
- * Every run builds its layers again, and nothing one of them built is
- * reused by another, but for what a `shared` layer above built: a layer
- * that is, or holds, a layer a `shared` layer above it built gets that
- * instance, as it would in an application, whether it needs the service or
- * holds its layer. So does a layer the test builds itself
- * (`Effect.provide`). `Layer.fresh` builds one of its own instead.
+ * Every run builds its layers again, as nested `Effect.provide` calls
+ * would: a layer that is, or holds, a layer already built above it gets
+ * that instance, as it would in an application, whether a `shared` layer
+ * of its suite or of a suite above built it, or a `layer` above it in the
+ * same run. So does a layer the test builds itself (`Effect.provide`).
+ * `Layer.fresh` builds one of its own instead. Nothing a run built is
+ * reused by another.
  *
  * The layers of a run are built once its `beforeEach` hooks have run, the
  * outermost suite's first, and released before its `afterEach` hooks run: no

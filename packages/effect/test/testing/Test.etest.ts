@@ -796,23 +796,66 @@ export default Test.root("Test")(function*() {
       }
     )
 
-    yield* Test.test("nothing but what a shared layer built is reused: every run builds its layers again")(
+    yield* Test.test(
+      "a layer a layer above it built in its run is that instance too, and no other run's, as nested provides"
+    )(
       function*() {
-        class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
-        class Repo extends Context.Service<Repo, { readonly db: string }>()("Repo") {}
-        const db = (name: string) => Layer.succeed(Db, { name })
-        const repo = Layer.effect(Repo, Effect.map(Effect.service(Db), ({ name }) => ({ db: name })))
+        class Payments extends Context.Service<Payments, { readonly id: number }>()("Payments") {}
+        class Db extends Context.Service<Db, { readonly id: number }>()("Db") {}
+        class Orders extends Context.Service<Orders, { readonly payments: number; readonly db: number }>()("Orders") {}
+        let fakes = 0
+        let dbs = 0
+        const fake = Layer.sync(Payments, () => ({ id: ++fakes }))
+        const db = Layer.sync(Db, () => ({ id: ++dbs }))
+        const orders = Layer.effect(
+          Orders,
+          Effect.gen(function*() {
+            return { payments: (yield* Payments).id, db: (yield* Db).id }
+          })
+        )
+        // as an application has it: orders with their payments and database
+        const app = Layer.provideMerge(orders, Layer.merge(fake, db))
         const seen: Array<string> = []
-        const see = (what: string) => Effect.map(Effect.service(Repo), (repo) => seen.push(`${what}: ${repo.db}`))
-        // the same layer again in a suite beneath, over another database
-        const spec = Test.suite({ label: "sqlite", layer: Layer.provideMerge(repo, db("sqlite")) })([
-          Test.test("a")(see("a")),
-          Test.suite({ label: "postgres", layer: Layer.provideMerge(repo, db("postgres")) })([Test.test("b")(see("b"))])
+        const see = Effect.fnUntraced(function*(what: string) {
+          const orders = yield* Orders
+          seen.push(
+            `${what}: orders on payments ${orders.payments} and db ${orders.db}, payments ${(yield* Payments).id}`
+          )
+        })
+        // payments for every run, and beneath them one database for a suite
+        const spec = Test.suite({ label: "s", layer: fake })([
+          Test.suite({ label: "db", shared: db })([
+            Test.test({ label: "a test's layer", layer: app })(see("a")),
+            Test.test("built by the test")(Effect.provide(see("b"), app)),
+            Test.test({ label: "fresh", layer: Layer.fresh(app) })(see("c"))
+          ])
         ])
-        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
-        assert.deepStrictEqual(seen, ["a: sqlite", "b: postgres"])
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 3)
+        assert.deepStrictEqual(seen, [
+          "a: orders on payments 1 and db 1, payments 1",
+          "b: orders on payments 2 and db 1, payments 2",
+          "c: orders on payments 4 and db 2, payments 4"
+        ])
       }
     )
+
+    yield* Test.test("the same layer given again beneath is the instance above, unless it is fresh")(function*() {
+      class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
+      class Repo extends Context.Service<Repo, { readonly db: string }>()("Repo") {}
+      const db = (name: string) => Layer.succeed(Db, { name })
+      const repo = Layer.effect(Repo, Effect.map(Effect.service(Db), ({ name }) => ({ db: name })))
+      const seen: Array<string> = []
+      const see = (what: string) => Effect.map(Effect.service(Repo), (repo) => seen.push(`${what}: ${repo.db}`))
+      const spec = Test.suite({ label: "sqlite", layer: Layer.provideMerge(repo, db("sqlite")) })([
+        Test.test("a")(see("a")),
+        Test.suite({ label: "again", layer: Layer.provideMerge(repo, db("postgres")) })([Test.test("b")(see("b"))]),
+        Test.suite({ label: "fresh", layer: Layer.provideMerge(Layer.fresh(repo), db("postgres")) })([
+          Test.test("c")(see("c"))
+        ])
+      ])
+      assert.strictEqual((yield* TestExecutor.run(spec)).passed, 3)
+      assert.deepStrictEqual(seen, ["a: sqlite", "b: sqlite", "c: postgres"])
+    })
 
     yield* Test.test("a suite's shared layer that fails to build fails every test beneath")(function*() {
       const spec = Test.suite({ label: "s", shared: Layer.effect(Counter, Effect.fail("no counter")) })([
@@ -962,7 +1005,8 @@ export default Test.root("Test")(function*() {
           Test.test("a")(report("a")),
           Test.suite({ label: "pg", layer: db("postgres") })([
             Test.test("b")(report("b")),
-            Test.test({ label: "c", layer: repo })(report("c"))
+            // given again as it is, it would be the repository built above
+            Test.test({ label: "c", layer: Layer.fresh(repo) })(report("c"))
           ])
         ])
       ])
