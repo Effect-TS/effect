@@ -55,13 +55,20 @@ const failures: Array<string> = []
 const step = (project: string, command: string, args: ReadonlyArray<string>) => {
   console.log(`\n## ${Path.basename(project)}: ${command} ${args.join(" ")}`)
   // A shell finds `pnpm.cmd` and the like on Windows.
-  const result = spawnSync([command, ...args].join(" "), { cwd: project, stdio: "inherit", shell: true })
+  const result = spawnSync([command, ...args].join(" "), {
+    cwd: project,
+    stdio: "inherit",
+    shell: true,
+    // Yarn would refuse to write the lockfile in CI.
+    env: { ...process.env, YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }
+  })
   if (result.status !== 0) failures.push(`${Path.basename(project)}: ${command} ${args.join(" ")}`)
   return result.status === 0
 }
 
 for (const example of examples) {
-  const project = Path.join(temporary, example)
+  // Alone in its directory, so that nothing it reaches outside itself exists.
+  const project = Path.join(Fs.mkdtempSync(Path.join(temporary, "project-")), example)
   execFileSync(process.execPath, [
     Path.join(directory, "dist/bin.js"),
     project,
@@ -98,7 +105,12 @@ for (const example of examples) {
   writeJson(file, manifest)
 
   if (!step(project, packageManager, ["install"])) continue
-  for (const script of ["typecheck", "test", "lint", "build"]) {
+  // Every web app builds. The macOS app bundles its JavaScript, as a Release build does.
+  const required = ["typecheck", "lint", ...(Fs.existsSync(Path.join(project, "index.html")) ? ["build"] : [])]
+  for (const script of required) {
+    if (!(script in manifest.scripts)) failures.push(`${example}: no ${script} script`)
+  }
+  for (const script of ["typecheck", "test", "lint", "build", "bundle"]) {
     if (script in manifest.scripts) step(project, packageManager, ["run", script])
   }
   // A new project starts with no warnings either.

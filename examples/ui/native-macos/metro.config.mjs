@@ -2,14 +2,14 @@ import { NativeMetro } from "@effect/ui-native/node"
 import { getDefaultConfig, mergeConfig } from "@react-native/metro-config"
 import * as Path from "node:path"
 
-const root = Path.resolve(import.meta.dirname, "../../..")
-
-// Resolve React Native from this app: the workspace version is newer
-// than react-native-macos supports.
 export default NativeMetro.withEffectUi(
   mergeConfig(getDefaultConfig(import.meta.dirname), {
-    watchFolders: [root],
+    // The screens are in ../native, and pnpm links the workspace packages from
+    // the repository.
+    watchFolders: [Path.resolve(import.meta.dirname, "../../..")],
     resolver: {
+      // Resolve React Native from this app: the workspace version is newer
+      // than react-native-macos supports.
       nodeModulesPaths: [Path.join(import.meta.dirname, "node_modules")]
     }
   }),

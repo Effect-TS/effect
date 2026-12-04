@@ -17,6 +17,7 @@
   "devDependencies": {
     "@effect/vitest": "workspace:*",
     "@types/node": "^26.6.11",
+    "vite": "^8.4.0",
     "vitest": "^5.1.2"
   }
 }

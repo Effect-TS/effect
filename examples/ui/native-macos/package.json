@@ -28,6 +28,7 @@
     "@types/node": "^26.6.11",
     "flow-remove-types": "^2.343.0",
     "sucrase": "^3.35.1",
+    "vite": "^8.4.0",
     "vitest": "^5.1.2"
   }
 }
