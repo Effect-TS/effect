@@ -1129,7 +1129,7 @@ const typeKey = (model: MenuModel, $: MenuUpdate, key: string) => {
   const from = model.active === null
     ? -1
     : items.findIndex((item) => item.value === model.active)
-  // Disabled menu items stay focusable, so typeahead matches them too.
+  // Omit disabled flags to include disabled matches.
   const { index, state } = Typeahead.step(
     model.typeahead,
     key,

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Let `Menu` typeahead focus disabled items, matching arrow-key navigation; disabled items still cannot be picked.
+`Menu` typeahead now focuses disabled items, just like arrow-key navigation. Disabled items still cannot be picked.
