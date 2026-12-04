@@ -234,7 +234,8 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   `*:history`. `limits.keyLength` is 256. Every app and member of the
  *   workspace can read the key. Slack drops metadata that fails a schema an
  *   app manifest declares for that `event_type`, and posts the message
- *   without it.
+ *   without it. After a post with files fails `uncertain`, a key hit
+ *   confirms the message, not that its files are attached.
  * - `chat.startStream` takes no metadata, so a keyed native start fails
  *   `Unsupported` and `ChatMarkdown.stream` posts and then edits.
  * - A thread reads oldest first, so a `backward` read of a thread collects

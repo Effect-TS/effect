@@ -50,7 +50,10 @@ export const keyMetadata = (key: string): KeyMetadata => ({ event_type: keyEvent
 /** The key the adapter stamped on a message, read when the read asked for `include_all_metadata`. */
 const keyOf = (message: JsonObject): string | undefined => {
   const metadata = object(message, "metadata")
-  return string(metadata, "event_type") === keyEventType ? string(object(metadata, "event_payload"), "key") : undefined
+  if (string(metadata, "event_type") !== keyEventType) return undefined
+  // `string` drops an empty string, which is a valid key.
+  const key = object(metadata, "event_payload")?.key
+  return typeof key === "string" ? key : undefined
 }
 
 const authorName = (message: JsonObject): string | undefined => {

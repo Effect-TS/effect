@@ -1922,26 +1922,31 @@ export const conformance = (options: {
   rule("post/key", ["postKey", "fetchMessage"], (t) =>
     Effect.gen(function*() {
       const most = yield* limit(t, "keyLength")
-      const key = "conformance-key"
+      // The empty key and the longest one: both are keys, and neither may be lost.
+      const key = ""
+      const longest = "k".repeat(most)
       const plain = yield* t.post({})
       const first = yield* t.post({ key })
       const second = yield* t.post({ key })
+      const third = yield* t.post({ key: longest })
       yield* t.check(first.id !== second.id, "two distinct messages for one key", () => first.id)
-      const fetchedPlain = yield* t.call(t.chat.fetchMessage(t.thread, plain.id))
-      const fetchedFirst = yield* t.call(t.chat.fetchMessage(t.thread, first.id))
-      const fetchedSecond = yield* t.call(t.chat.fetchMessage(t.thread, second.id))
+      const fetched = yield* Effect.forEach([plain, first, second, third], (posted) =>
+        t.call(t.chat.fetchMessage(t.thread, posted.id)))
       yield* t.check(
-        !("key" in fetchedPlain) && fetchedFirst.key === key && fetchedSecond.key === key,
-        "no key on unkeyed post and " + JSON.stringify(key) + " on both keyed posts",
-        () => JSON.stringify([fetchedPlain.key, fetchedFirst.key, fetchedSecond.key])
+        !("key" in fetched[0]) && fetched[1].key === key && fetched[2].key === key && fetched[3].key === longest,
+        "no key on the unkeyed post, \"\" on two posts and the longest key on the last",
+        () =>
+          JSON.stringify(fetched.map((message) => message.key))
       )
       if (t.has("history")) {
-        const history = yield* t.collect(Stream.take(t.chat.history(t.thread, { direction: "backward" }), 20))
-        const inHistory = findIn(history, first.id)
+        // The read a caller recovers an uncertain post with: forward from a message before it.
+        const history = yield* t.collect(
+          Stream.take(t.chat.history(t.thread, { direction: "forward", from: plain.id }), 3)
+        )
         yield* t.check(
-          inHistory?.key === key,
-          "key " + JSON.stringify(key) + " in history",
-          () => inHistory === undefined ? "missing from history" : "key " + JSON.stringify(inHistory.key)
+          history.map((message) => message.key).join(",") === [key, key, longest].join(","),
+          "the three keyed posts in order, forward from the unkeyed one",
+          () => JSON.stringify(history.map((message) => message.key))
         )
       }
       if (t.has("edit")) {

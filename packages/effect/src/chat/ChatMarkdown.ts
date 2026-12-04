@@ -157,9 +157,14 @@ export class ChatMarkdownError<E = never> extends Data.TaggedError("ChatMarkdown
  *   neither lose an id nor post the message twice. It has to be quick.
  * - `key` goes on every message the call creates, with no part index, so a
  *   `forward` `history` read finds the keyed messages in `Result.parts`
- *   order. After an `uncertain` failure, a keyed message after the last of
- *   `posted` is the uncertain part, and posting `remaining` under the same
- *   key carries on the sequence.
+ *   order. When the write that failed `uncertain` was a `post` or
+ *   `nativeStream.start` (`cause.error.op`), a keyed message after the
+ *   last of `posted`, or after a message known to precede the reply when
+ *   `posted` is empty, is the uncertain part. When it was an `edit`, the
+ *   message is already the last of `posted`: fetch it by id. Either way, a
+ *   miss leaves the write uncertain. Text sent to carry on starts with
+ *   `remainingFence` and a newline when it is set, then `remaining`, under
+ *   the same key.
  *
  * @stability unstable
  * @category models
