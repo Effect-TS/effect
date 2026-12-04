@@ -240,6 +240,9 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     }
     return active
   }
+  const clearStale = (root: TestHost.TestElement) => {
+    if (activeRoot === root) activeElement()
+  }
   const commit = (root: TestHost.TestElement, adopt: boolean) => {
     const now = showingDialogs(root)
     if (adopt) {
@@ -248,12 +251,12 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
           shown.set(dialog, { root, modal, previous: undefined })
         }
       }
-      activeElement()
+      clearStale(root)
       prune(root)
       return
     }
-    // Defer newly-opening modals so closing dialogs and earlier modals in
-    // document order see the tree before later modals make it inert.
+    // Defer newly-opening modals so closing dialogs, newly-opening non-modals,
+    // and earlier modals see the tree before later modals make it inert.
     const deferred: Array<TestHost.TestElement> = []
     for (const [dialog, modal] of now) {
       if (modal && shown.get(dialog)?.modal !== true) {
@@ -274,18 +277,28 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
           move(record.previous, from)
         }
       }
-      activeElement()
-      for (const [dialog, modal] of now) {
-        if (shown.has(dialog)) continue
-        const from = activeElement()
+      clearStale(root)
+      const open = (dialog: TestHost.TestElement, modal: boolean) => {
+        if (shown.has(dialog)) return
+        const from = activeRoot === root
+          ? activeElement()
+          : active !== undefined && canFocus(active)
+          ? active
+          : undefined
         if (modal) dialog.props.open = "modal"
         shown.set(dialog, { root, modal, previous: from })
         move(dialogTarget(dialog), from)
       }
+      for (const [dialog, modal] of now) {
+        if (!modal) open(dialog, false)
+      }
+      for (const [dialog, modal] of now) {
+        if (modal) open(dialog, true)
+      }
     } finally {
       for (const dialog of deferred) dialog.props.open = "modal"
     }
-    activeElement()
+    clearStale(root)
     prune(root)
   }
   const ensure = (
@@ -305,7 +318,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     commit(root, adopt)
     return entry
   }
-  const watch = (root: TestHost.TestElement): (() => void) => {
+  const watch = (root: TestHost.TestElement): () => void => {
     const entry = ensure(root, false, true)
     if (entry === undefined) return () => {}
     let released = false

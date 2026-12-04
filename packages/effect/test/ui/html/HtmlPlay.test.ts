@@ -346,6 +346,8 @@ describe("HtmlPlay", () => {
               )
           )
       })
+      // An earlier play sharing TestHost and TestHtmlHost must not clear this play's opener on commit.
+      yield* HtmlPlay.make(Shortcuts, {})
       const p = yield* HtmlPlay.make(Rename, {})
       const rename = HtmlLocator.role("button", { name: "Rename" })
       const name = HtmlLocator.label("Name")
@@ -368,7 +370,10 @@ describe("HtmlPlay", () => {
         "rename:focus",
         "rename:focusin"
       ])
-    }).pipe(play))
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
+    ))
 
   it.effect("dialog focus follows autofocus, fallback, stacking, non-modal close, removal, open-at-mount, and TestHost.mount adoption", () =>
     Effect.gen(function*() {
@@ -402,13 +407,13 @@ describe("HtmlPlay", () => {
             h.dialog.attr("aria-label", "Empty").modal(model.mode === "empty").children(
               h.p("No controls")
             ),
-            h.dialog.attr("aria-label", "Outer").modal(model.mode === "stacked").children(
+            h.dialog.attr("aria-label", "Outer").modal(model.mode === "stacked" || model.mode === "both").children(
               h.button.on("click", "inner:open").children("Open inner")
             ),
             h.dialog.attr("aria-label", "Inner").modal(model.inner).children(
               h.button.on("click", "inner:close").children("Close inner")
             ),
-            h.dialog.attr("aria-label", "Modeless").open(model.mode === "nonmodal").children(
+            h.dialog.attr("aria-label", "Modeless").open(model.mode === "nonmodal" || model.mode === "both").children(
               h.input.attr("aria-label", "Query")
             ),
             model.mode === "removed"
@@ -463,6 +468,15 @@ describe("HtmlPlay", () => {
       yield* p.expect(HtmlLocator.label("Query")).toBeFocused()
       yield* p.click(outside)
       yield* p.expect(outside).toBeFocused()
+
+      // Opening a modal and a later non-modal together runs non-modal first, as BrowserHost does.
+      yield* p.focus(opener)
+      p.root.send("both")
+      yield* p.expect(openInner).toBeFocused()
+      p.root.send("nonmodal")
+      yield* p.expect(HtmlLocator.label("Query")).toBeFocused()
+      p.root.send("closed")
+      yield* p.expect(opener).toBeFocused()
 
       // Removing an open dialog restores focus to the opener, matching BrowserHost closing before removal.
       yield* p.focus(opener)
