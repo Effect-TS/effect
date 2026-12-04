@@ -179,7 +179,7 @@ export const checkDeclarer = (inst: Instance, view: View.Outlet): void => {
 interface Flush {
   readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
   readonly mounted: Array<Instance>
-  sent?: Map<Instance, number>
+  readonly sent: Map<Instance, number>
 }
 
 const flushes = new WeakMap<Tree, Flush>()
@@ -187,7 +187,7 @@ const flushes = new WeakMap<Tree, Flush>()
 const flushOf = (tree: Tree): Flush => {
   let flush = flushes.get(tree)
   if (flush === undefined) {
-    flushes.set(tree, flush = { lost: [], mounted: [] })
+    flushes.set(tree, flush = { lost: [], mounted: [], sent: new Map() })
   }
   return flush
 }
@@ -216,7 +216,7 @@ export const noteMounted = (inst: Instance): void => {
 
 /** Counts a message `onPropsChange` sent: one that changes the props again loops. */
 export const checkPropsSent = (inst: Instance): void => {
-  const sent = flushOf(inst.tree).sent ??= new Map()
+  const sent = flushOf(inst.tree).sent
   const count = (sent.get(inst) ?? 0) + 1
   sent.set(inst, count)
   if (count > 100) {

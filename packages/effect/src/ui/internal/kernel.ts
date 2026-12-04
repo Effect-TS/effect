@@ -1776,28 +1776,22 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
   inst.props = props
   inst.tree.log?.(inst, { _tag: "PropsChanged", props })
   const onPropsChange = inst.component.definition.onPropsChange
-  if (onPropsChange === undefined) inst.component["~sync"]?.(inst)
-  else propsChanged(inst, onPropsChange, previous)
-  return !inst.closed
-}
-
-// Sends before the sync, so queries and Subscriptions key from the Model that answered the props. New props
-// come from a render, a sync or `setProps`, so nothing above needs rendering first.
-const propsChanged = (
-  inst: Instance,
-  onPropsChange: (props: unknown, previous: unknown) => unknown,
-  previous: unknown
-): void => {
   let message: unknown
-  try {
-    message = onPropsChange(inst.props, previous)
-    if (dev && message !== undefined) checkPropsSent(inst)
-  } catch (error) {
-    return fail(inst, "props", Cause.die(error))
+  if (onPropsChange !== undefined) {
+    try {
+      message = onPropsChange(props, previous)
+      if (dev && message !== undefined) checkPropsSent(inst)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+      return false
+    }
   }
-  if (!(message !== undefined && deliver(inst, message, propsSource)) && !inst.closed) {
+  // Delivered before the sync, so queries and Subscriptions key from the Model that answered the props. New
+  // props come from a render, a sync or `setProps`, so nothing above needs rendering first.
+  if ((message === undefined || !deliver(inst, message, propsSource)) && !inst.closed) {
     inst.component["~sync"]?.(inst)
   }
+  return !inst.closed
 }
 
 const propsSource = { _tag: "Props" } as const

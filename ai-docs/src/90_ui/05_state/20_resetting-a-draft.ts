@@ -56,7 +56,7 @@ export const NoteFilter = Html.component({
       UpdatedDraft: ({ text }) => ({ draft: text }),
       // The parent applies the filter, and the new props reset the draft to
       // the text it already holds.
-      SubmittedDraft: () => $.set($.model).emit(NoteFilterEvents.Applied({ filter: $.model.draft })),
+      SubmittedDraft: () => $.emit(NoteFilterEvents.Applied({ filter: $.model.draft })),
       // The input keeps its node and focus.
       ChangedFilter: ({ filter }) => ({ draft: filter })
     }),

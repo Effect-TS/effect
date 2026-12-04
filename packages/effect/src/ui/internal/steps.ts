@@ -193,10 +193,9 @@ export abstract class Cursor {
   props(next: unknown): this {
     const previous = this.state.props
     const props = typeof next === "function" ? next(previous) : next
-    const onPropsChange = this.state.component.definition.onPropsChange
-    const message = onPropsChange !== undefined && !propsEqual(previous, props)
-      ? onPropsChange(props, previous)
-      : undefined
+    const message = propsEqual(previous, props)
+      ? undefined
+      : this.state.component.definition.onPropsChange?.(props, previous)
     return this.act(
       "props",
       message === undefined ? "acting" : "message",
