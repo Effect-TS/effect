@@ -300,6 +300,7 @@ const measure = (panel: HTMLElement): Size => {
 const TrackPanelArgs = {
   open: Schema.Boolean,
   mounted: Schema.Boolean,
+  sized: Schema.Boolean,
   started: Schema.Boolean,
   holdExit: Schema.Boolean,
   hiddenUntilFound: Schema.Boolean
@@ -332,12 +333,6 @@ const TrackPanel = Mount.makeStream(
           if (current.open && !current.started) {
             send(CollapsibleMessage.RenderedFirstFrame())
           }
-        })
-      }
-      const closed = () => {
-        send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        twoFrames(() => {
-          if (!current.open) send(CollapsibleMessage.RenderedSize())
         })
       }
 
@@ -378,7 +373,16 @@ const TrackPanel = Mount.makeStream(
         current = next
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
-        else if (previous.open && !next.open) closed()
+        else if (previous.open && !next.open) {
+          send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
+        }
+        // The ending style waits for the measured size to reach the page, or a
+        // height transition would start from `auto`.
+        if (!next.open && next.sized && (previous.open || !previous.sized)) {
+          twoFrames(() => {
+            if (!current.open) send(CollapsibleMessage.RenderedSize())
+          })
+        }
         transition.follow(previous, next)
       }
 
@@ -592,6 +596,7 @@ export const Collapsible = Html.component({
           TrackPanel({
             open,
             mounted: model.ending,
+            sized: model.size !== null,
             started: model.started,
             holdExit: props.holdExit === true,
             hiddenUntilFound
