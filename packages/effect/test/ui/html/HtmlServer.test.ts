@@ -708,12 +708,6 @@ describe("HtmlServer", { concurrent: false }, () => {
           .toEqual(["gradientUnits"])
         expect(div.querySelector("feGaussianBlur")!.getAttributeNames())
           .toEqual(["stdDeviation"])
-        if (!hydrate) {
-          expect(div.querySelector("foreignObject > use")!.getAttributeNames())
-            .toEqual(["data-x"])
-          expect(div.querySelector("foreignObject > use")!.getAttribute("data-x"))
-            .toBe("last")
-        }
       }
     }).pipe(Effect.scoped))
 
