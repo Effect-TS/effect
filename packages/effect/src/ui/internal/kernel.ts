@@ -1506,6 +1506,8 @@ export const settle = (
   at: string | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
+  // Schedule a flush before building so beforeCommit mounts wait until after placement.
+  wake(owner.tree)
   const host = owner.tree.host
   const old = rec.kids![0]!
   const outer = slot
