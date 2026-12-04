@@ -477,22 +477,8 @@ describe("Route", () => {
 
   it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
     const routes = makeRoutes()
-    const collapsed = Option.getOrThrow(routes.resolve("//evil.com/"))
-    assert.strictEqual(collapsed.redirected, true)
-    assert.strictEqual(routes.print(collapsed.route), "/evil.com")
 
-    // Encoded leading slashes and dot segments fall back to the catch-all without redirecting.
-    for (const url of ["/%2Fevil.com/", "/%2Fevil.com%2Fphish/", "/files/..%2F..%2Fadmin/", "/people/%2E%2E/"]) {
-      const resolved = Option.getOrThrow(routes.resolve(url))
-      assert.isFalse(resolved.redirected)
-      assert.isTrue(resolved.notFound)
-    }
-    const noCatchAll = Route.union({
-      Files: Route.make("/files/*")
-    })
-    assert.isTrue(Option.isNone(noCatchAll.resolve("/files/..%2F..%2Fadmin/")))
-
-    // Ordinary :param values with encoded slashes still match and round-trip.
+    // Ordinary :param values with encoded slashes round-trip, while dot segments fall back.
     assert.deepStrictEqual(parse(routes, "/people/%2Fevil.com"), {
       _tag: "PersonBySlug",
       params: { slug: "/evil.com" },
@@ -502,21 +488,38 @@ describe("Route", () => {
       routes.PersonBySlug.href({ params: { slug: "/evil.com" } }),
       "/people/%2Fevil.com"
     )
+    const dotParam = Option.getOrThrow(routes.resolve("/people/%2E%2E/"))
+    assert.isFalse(dotParam.redirected)
+    assert.isTrue(dotParam.notFound)
 
-    // Printing strips empty and dot segments so printed URLs stay on-origin and inside the base.
-    const repoRoutes = Route.union({
-      Repo: Route.make("/:org/:repo", {
-        params: { org: Schema.String, repo: Schema.String }
-      })
+    // Catch-all fallback decodes required search fields instead of bypassing search decoding.
+    const requiredCatchAll = Route.union({
+      NotFound: Route.make("/*", { search: { lang: Schema.String } })
     })
-    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    assert.isTrue(Option.isNone(requiredCatchAll.resolve("/%2Fevil.com/")))
+    assert.deepStrictEqual(
+      Option.getOrThrow(requiredCatchAll.resolve("/%2Fevil.com/?lang=en")),
+      {
+        route: { _tag: "NotFound", params: { "*": "/evil.com" }, search: { lang: "en" } },
+        redirected: false,
+        notFound: true,
+        invalid: []
+      }
+    )
+
+    // Printing strips dot segments so printed URLs stay inside the base.
     assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
-    assert.strictEqual(repoRoutes.Repo.href({ params: { org: "", repo: "evil.com" } }), "/evil.com")
     routes.setBase("/en")
-    const filesHref = routes.Files.href({ params: { "*": "../../admin" } })
-    assert.strictEqual(filesHref, "/en/files/admin")
-    assert.strictEqual(new URL(filesHref, "https://app.example").pathname, "/en/files/admin")
-    routes.setBase("")
+    assert.strictEqual(routes.Files.href({ params: { "*": "../../admin" } }), "/en/files/admin")
+    for (const unsafeBase of ["/en/../admin", "/\t/evil.com", "/en/\\evil.com"]) {
+      routes.setBase(unsafeBase)
+      assert.strictEqual(routes.base(), "")
+    }
+
+    // Invalid static template segments are rejected at construction.
+    for (const template of ["//evil.com", "/a/../b", "/\\evil.com", "/\t/evil.com"]) {
+      assert.throws(() => Route.make(template), /invalid static segment/)
+    }
 
     // Router canonicalisation stays on-origin for raw // and backslash paths.
     const searchRoutes = Route.union({

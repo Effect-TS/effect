@@ -81,7 +81,7 @@ import * as Option from "../Option.ts"
 import * as Schema from "../Schema.ts"
 import type * as Command from "./Command.ts"
 import { setters } from "./internal/base.ts"
-import { decodeComponent, decodeSearchComponent, encodeSearchComponent } from "./internal/url.ts"
+import { decodeComponent, decodeSearchComponent, encodeSearchComponent, isSafePathSegment } from "./internal/url.ts"
 
 /**
  * Marks a route definition.
@@ -421,6 +421,11 @@ const parseTemplate = (path: string): ReadonlyArray<Segment> => {
       }
       return { _tag: "Param", name: part.slice(1) }
     }
+    if (!isSafePathSegment(part)) {
+      throw new Error(
+        `Route template "${path}": invalid static segment "${part}"`
+      )
+    }
     return { _tag: "Static", value: part }
   })
 }
@@ -566,7 +571,9 @@ const printSearch = (search: unknown): string => {
 const normaliseBase = (base: string): string => {
   if (/^(\/?$|\.|\/[/\\]|\\|[a-z][\w+.-]*:)/i.test(base)) return ""
   if (base.startsWith("#")) return "#"
-  return base.startsWith("/") ? base : `/${base}`
+  const normalised = base.startsWith("/") ? base : `/${base}`
+  const body = (normalised.endsWith("/") ? normalised.slice(0, -1) : normalised).slice(1)
+  return body !== "" && body.split("/").every(isSafePathSegment) ? normalised : ""
 }
 
 const prefixOf = (base: string): string => base.endsWith("/") ? base.slice(0, -1) : base
@@ -771,7 +778,7 @@ const build = (
   const entries: Array<Entry> = []
   const pathPrinters: Record<string, (route: any) => string> = {}
   const searchPrinters: Record<string, (route: any) => string> = {}
-  let notFound: string | undefined
+  let notFound: NonNullable<Entry["route"]> | undefined
   let order = 0
   for (const [tag, route] of Object.entries(routes)) {
     const paramFields = paramFieldsOf(route)
@@ -780,7 +787,6 @@ const build = (
       search: fieldsSchema(route.search)
     }
     const segments = parseTemplate(route.path)
-    if (route.path === "/*" && notFound === undefined) notFound = tag
     const paramsCodec = Schema.toCodecStringTree(
       Schema.Struct(paramFields)
     ) as unknown as Schema.Codec<
@@ -794,15 +800,17 @@ const build = (
       unknown
     >
     const searchFields = Object.entries(route.search).map(([key, field]) => searchFieldOf(key, field))
+    const entryRoute: NonNullable<Entry["route"]> = {
+      tag,
+      decodeParams: Schema.decodeUnknownOption(paramsCodec),
+      decodeSearch: (search, malformed) => decodeSearch(searchFields, search, malformed)
+    }
+    if (route.path === "/*" && notFound === undefined) notFound = entryRoute
     entries.push({
       segments,
       rank: rankOf(segments),
       order: order++,
-      route: {
-        tag,
-        decodeParams: Schema.decodeUnknownOption(paramsCodec),
-        decodeSearch: (search, malformed) => decodeSearch(searchFields, search, malformed)
-      },
+      route: entryRoute,
       redirect: undefined
     })
     const encodeParams = Schema.encodeUnknownSync(paramsCodec)
@@ -812,7 +820,7 @@ const build = (
       const parts: Array<string> = []
       for (const segment of segments) {
         if (segment._tag === "Static") {
-          if (!isDotOrEmpty(segment.value)) parts.push(segment.value)
+          parts.push(segment.value)
         } else if (segment._tag === "Param") {
           const part = params[segment.name]!
           if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
@@ -895,21 +903,25 @@ const build = (
         input.push(decoded ?? part)
       }
     }
-    const fallback = (): Option.Option<Resolved<any>> =>
-      notFound === undefined ? Option.none() : Option.some({
-        route: union.make(
-          {
-            _tag: notFound,
-            params: { "*": input.join("/") },
-            search: {}
-          } as any
-        ),
+    const { malformed, search } = parseSearch(searchString)
+    const fallback = (): Option.Option<Resolved<any>> => {
+      if (notFound === undefined) return Option.none()
+      const params = notFound.decodeParams({ "*": input.join("/") })
+      if (Option.isNone(params)) return Option.none()
+      const decodedSearch = notFound.decodeSearch(search, malformed)
+      if (Option.isNone(decodedSearch)) return Option.none()
+      return Option.some({
+        route: {
+          _tag: notFound.tag,
+          params: params.value,
+          search: decodedSearch.value.value
+        },
         redirected: false,
         notFound: true,
         invalid: []
       })
+    }
     if (malformedPath) return fallback()
-    const { malformed, search } = parseSearch(searchString)
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -918,7 +930,7 @@ const build = (
         return Option.some({
           route,
           redirected: true,
-          notFound: route._tag === notFound,
+          notFound: route._tag === notFound?.tag,
           invalid: []
         })
       }
@@ -926,7 +938,7 @@ const build = (
       const params = route.decodeParams(raw)
       if (Option.isNone(params)) continue
       const decodedSearch = route.decodeSearch(search, malformed)
-      if (Option.isNone(decodedSearch)) return fallback()
+      if (Option.isNone(decodedSearch)) return route === notFound ? Option.none() : fallback()
       return Option.some({
         route: {
           _tag: route.tag,
@@ -934,7 +946,7 @@ const build = (
           search: decodedSearch.value.value
         },
         redirected: collapsed || trimmed !== path || (trimmed === "/" && !atBase),
-        notFound: route.tag === notFound,
+        notFound: route === notFound,
         invalid: decodedSearch.value.invalid
       })
     }
@@ -943,7 +955,7 @@ const build = (
 
   const result: Record<string, any> = Object.assign(union, {
     routes,
-    catchAll: notFound,
+    catchAll: notFound?.tag,
     resolve,
     parse: (url: string) => Option.map(resolve(url), (resolved) => resolved.route),
     print: (route: { readonly _tag: string }) =>
