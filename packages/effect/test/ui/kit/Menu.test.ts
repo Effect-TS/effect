@@ -642,7 +642,7 @@ describe("Menu", () => {
       scene.fire(clear, "click", pointer("mouse")).expectNone()
     }))
 
-  it.effect("typing moves to the next item starting with the typed text, skipping disabled ones, until it resets", () =>
+  it.effect("typing moves to the next item starting with the typed text, disabled ones included, until it resets", () =>
     Effect.gen(function*() {
       const scene = yield* open()
       const type = (k: string, expected: string) => {
@@ -658,7 +658,7 @@ describe("Menu", () => {
       type("c", "copy")
       yield* elapse(scene, "Typeahead.waitReset", 500)
       type("d", "docs")
-      type("d", "docs")
+      type("d", "delete")
       yield* elapse(scene, "Typeahead.waitReset", 500)
       type("c", "copy")
       type("u", "cut")
