@@ -1168,6 +1168,17 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(ul.firstElementChild).toBe(a)
       }).pipe(Effect.scoped))
 
+    it.effect("a row is removed from an unfocused shadow root when a form control shadows its contains", () =>
+      Effect.gen(function*() {
+        const shadow = (yield* container).attachShadow({ mode: "open" })
+        const root = yield* BrowserHost.mountEffect(Lists, {}, shadow as unknown as Element)
+        const ul = shadow.querySelector("ul")!
+        Object.assign(ul.lastElementChild!, { contains: document.createElement("input") })
+        root.send(ListMessage.Set({ rows: ["a", "b"] }))
+        yield* tick
+        expect(ul.textContent).toBe("ab")
+      }).pipe(Effect.scoped))
+
     it.effect("a custom element's class is set as an attribute, whatever its className does", () =>
       Effect.gen(function*() {
         const seen: Array<string | null> = []

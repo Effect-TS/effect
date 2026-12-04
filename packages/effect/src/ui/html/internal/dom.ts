@@ -1005,9 +1005,9 @@ export const makeHost = (
     },
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
-      // `contains(null)` is false.
       const focused = activeIn(node)
-      if (node.contains(focused)) refocus = focused!
+      // A form control named `contains` can shadow the method, so it is only called with focus in this root.
+      if (focused !== null && node.contains(focused)) refocus = focused
       parent.removeChild(node)
     },
     clear(parent) {
