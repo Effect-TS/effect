@@ -249,9 +249,9 @@ export const serializeState = (state: Renderer.State): string =>
 /**
  * Content Security Policy (CSP) options for {@link document}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
- * @since 4.3.0
+ * @since 4.2.0
  */
 export interface DocumentOptions {
   /** The per-response nonce used in the response's CSP header. An empty value is treated as omitted. */
@@ -335,7 +335,7 @@ export const document = (
   html = insertBefore(
     html,
     "</body>",
-    `<script${nonceAttribute} type="application/json" id="state">${serializeState(rendered.state)}</script>`
+    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>`
   )
   // Last, so no search above runs over the app's markup.
   return html.replace(appMarker, () => rendered.html)

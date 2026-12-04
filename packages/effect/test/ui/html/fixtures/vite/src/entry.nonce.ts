@@ -6,7 +6,11 @@ import { App, AppRoute, People } from "../../routed.ts"
 
 export default HttpRouter.add("GET", "*", ({ source }) =>
   Effect.gen(function*() {
-    const nonce = source instanceof Request ? source.headers.get("x-nonce") ?? undefined : undefined
+    const headers = source instanceof Request ? source.headers : undefined
+    const nonce = headers?.get("x-nonce") ?? undefined
+    const noncePlaceholder = headers?.get("x-nonce-placeholder") ?? undefined
     const rendered = yield* HtmlServer.renderToHtml(App, { route: AppRoute.Home() })
-    return HttpServerResponse.text(document(rendered, { nonce }), { contentType: "text/html; charset=utf-8" })
+    return HttpServerResponse.text(document(rendered, { nonce, noncePlaceholder }), {
+      contentType: "text/html; charset=utf-8"
+    })
   }).pipe(Effect.provide(People.layer)))

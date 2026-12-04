@@ -344,7 +344,7 @@ describe("HtmlServerVite.plugin", () => {
       expect(page.match(/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc=")[^>]*>/)?.[0])
         .toContain(`nonce="${nonce}"`)
       expect(page.match(/<link\b(?=[^>]*\brel="stylesheet")[^>]*>/)?.[0]).toContain(`nonce="${nonce}"`)
-      expect(page).toContain(`<script nonce="${nonce}" type="application/json" id="state">`)
+      expect(page).toContain(`<script type="application/json" id="state" nonce="${nonce}">`)
       expect(page).not.toContain(placeholder)
     }
 
@@ -359,7 +359,9 @@ describe("HtmlServerVite.plugin", () => {
       try {
         await server.listen()
         const get = async (nonce: string) => {
-          const response = await fetch(server.resolvedUrls!.local[0]!, { headers: { "x-nonce": nonce } })
+          const response = await fetch(server.resolvedUrls!.local[0]!, {
+            headers: { connection: "close", "x-nonce": nonce }
+          })
           expect(response.status).toBe(200)
           return response.text()
         }
@@ -388,6 +390,12 @@ describe("HtmlServerVite.plugin", () => {
         const response = await built.handler(new Request("http://localhost/", { headers: { "x-nonce": "prod-1" } }))
         expect(response.status).toBe(200)
         expectNonce(await response.text(), "prod-1")
+
+        const omitted = await built.handler(new Request("http://localhost/"))
+        expect(omitted.status).toBe(200)
+        const omittedHtml = await omitted.text()
+        expect(omittedHtml).toContain("<script type=\"application/json\" id=\"state\">")
+        expect(omittedHtml).toContain(placeholder)
       } finally {
         await built.dispose()
       }

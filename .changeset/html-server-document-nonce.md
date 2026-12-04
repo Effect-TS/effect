@@ -1,5 +1,5 @@
 ---
-"effect": minor
+"effect": patch
 ---
 
-Add Content Security Policy nonces to `HtmlServer.document`. Pass the per-response nonce in `DocumentOptions` to set it on the hydration state script and replace a placeholder in the static HTML template. `virtual:effect/ui/document` uses Vite's `html.cspNonce` as its default placeholder.
+Add optional CSP `nonce` and `noncePlaceholder` support to `HtmlServer.document`, with `virtual:effect/ui/document` defaulting `noncePlaceholder` to Vite's `html.cspNonce`.
