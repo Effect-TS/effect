@@ -293,7 +293,7 @@ export const make = (options: {
    * scoped `blocks` go last and `metadata` beside them.
    */
   const messageContent = Effect.fnUntraced(
-    function*(op: string, body: Text.Body, postOptions: PostOptions = {}) {
+    function*(op: string, body: Text.Body, postOptions: PostOptions) {
       yield* checkSent(op, body.sent)
       if (body.text === "" && !Text.hasActions(body)) return yield* fail(op, Errors.invalidRequest("no_text"))
       const blocks = postOptions.blocks === undefined ? body.blocks : [...body.blocks, ...postOptions.blocks]
@@ -317,6 +317,12 @@ export const make = (options: {
     username: postOptions.author?.name,
     icon_url: postOptions.author?.iconUrl
   })
+
+  /** The fields `chat.postMessage` takes from the post options beside the body. */
+  const postFields = (postOptions: PostOptions) => {
+    const unfurl = postOptions.unfurl === true
+    return { ...sender(postOptions), unfurl_links: unfurl, unfurl_media: unfurl }
+  }
 
   const messages = (answer: Json): ReadonlyArray<Json> =>
     isObject(answer) && Array.isArray(answer.messages) ? answer.messages : []
@@ -409,7 +415,6 @@ export const make = (options: {
     postOptions: PostOptions
   ) {
     const notify = postOptions.notify ?? {}
-    const unfurl = postOptions.unfurl === true
     if (
       files.length > descriptor.limits.filesPerMessage ||
       files.some((file) => file.content.length > descriptor.limits.uploadBytes)
@@ -443,9 +448,7 @@ export const make = (options: {
           channel,
           thread_ts: parts.threadTs,
           ...body,
-          ...sender(postOptions),
-          unfurl_links: unfurl,
-          unfurl_media: unfurl
+          ...postFields(postOptions)
         }, { write: true }).pipe(Effect.flatMap(tsOf("post", true))),
         Errors.transport(true, "timeout")
       ).pipe(Effect.tapError(() => removeFiles))
@@ -811,7 +814,7 @@ export const make = (options: {
   ) {
     const actions = content.actions ?? []
     yield* checkActions(op, actions)
-    const body = yield* messageContent(op, Text.body(content.markdown, {}, Text.postBudget, actions))
+    const body = yield* messageContent(op, Text.body(content.markdown, {}, Text.postBudget, actions), {})
     return { response_type: responseType(visibility), ...body, unfurl_links: false, unfurl_media: false }
   })
 
@@ -868,14 +871,11 @@ export const make = (options: {
         Text.body(content.markdown, postOptions.notify ?? {}, Text.postBudget, actions),
         postOptions
       )
-      const unfurl = postOptions.unfurl === true
       const ts = yield* call("post", "chat.postMessage", {
         channel: parts.channel,
         thread_ts: parts.threadTs,
         ...body,
-        ...sender(postOptions),
-        unfurl_links: unfurl,
-        unfurl_media: unfurl
+        ...postFields(postOptions)
       }, { write: true }).pipe(Effect.flatMap(tsOf("post", true)))
       return { id: ts, thread, timestamp: Normalize.timestamp(ts) }
     }),

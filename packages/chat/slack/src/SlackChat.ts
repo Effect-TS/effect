@@ -101,8 +101,8 @@ export interface SlackUser {
  * **Details**
  *
  * - `botUserId` and `botId` come from `auth.test`, read once. A failed
- *   read is tried again next time. `botId` fails `missing_bot_id` when
- *   the token has no bot.
+ *   read is tried again next time. `botId` is `undefined` when Slack
+ *   gives none.
  * - `user` calls `users.info` each time. Nothing is cached.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
@@ -164,7 +164,7 @@ export interface SlackUser {
 export class SlackChat extends Context.Service<SlackChat, {
   readonly teamId: string
   readonly botUserId: Effect.Effect<string, ChatError>
-  readonly botId: Effect.Effect<string, ChatError>
+  readonly botId: Effect.Effect<string | undefined, ChatError>
   readonly user: (id: string) => Effect.Effect<SlackUser, ChatError>
   readonly interaction: (payload: unknown, options?: {
     /** The handler's share of Slack's 3 seconds. Default 2.5 seconds. */
@@ -303,10 +303,7 @@ export const layer = (options: {
         )
       })
       const botUserId = Effect.map(identity, (found) => found.botUserId)
-      const botId = Effect.flatMap(identity, (found) =>
-        found.botId === undefined
-          ? Effect.fail(Errors.chatError("botId", Errors.invalidResponse(false, "missing_bot_id")))
-          : Effect.succeed(found.botId))
+      const botId = Effect.map(identity, (found) => found.botId)
       const { adapter, answer, user } = Adapter.make({
         api,
         http,
@@ -431,10 +428,7 @@ export const layerWebhook = (options: {
       verify,
       appId: options.appId,
       teamId: slack.teamId,
-      identity: Effect.all({
-        botUserId: slack.botUserId,
-        botId: Effect.orElseSucceed(slack.botId, () => undefined)
-      }),
+      identity: Effect.all({ botUserId: slack.botUserId, botId: slack.botId }),
       handle: handler.handle,
       deadline: options.deadline ?? Duration.millis(2500),
       maxBodySize: ByteSize.bytes(options.maxBodyBytes ?? Webhook.defaultMaxBodyBytes)

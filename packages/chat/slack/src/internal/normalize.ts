@@ -177,7 +177,7 @@ export const normalize = (
       if (event.type === "app_mention" && event.edited !== undefined) return []
       const channel = string(event, "channel")
       if (channel === undefined) return []
-      const normalized = message(event, { team, channel, botUserId: context.botUserId, botId: context.botId })
+      const normalized = message(event, { ...context, team, channel })
       if (normalized === undefined) return []
       return [{
         _tag: "MessageCreated",
