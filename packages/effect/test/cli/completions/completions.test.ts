@@ -1,11 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Argument, Command, Flag } from "effect/cli"
+import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
 import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -1240,4 +1243,158 @@ describe("Repeatable flags", () => {
     assert.include(completions, "--tag")
     assert.notInclude(completions, "--label")
   }, 20_000)
+})
+
+describe("Built-in global flags", () => {
+  const CliTestLayer = Layer.mergeAll(
+    TestConsole.layer,
+    FileSystem.layerNoop({}),
+    Path.layer,
+    TestTerminal.layer(),
+    Stdio.layerTest({}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+    )
+  )
+
+  const splitSections = (
+    shell: "bash" | "zsh" | "fish" | "powershell" | "sh" | "pwsh",
+    script: string
+  ): { readonly root: string; readonly sub: string } => {
+    switch (shell) {
+      case "bash":
+      case "sh":
+      case "zsh": {
+        const rootStart = script.indexOf("_demo()")
+        const subStart = script.indexOf("_demo_sub()")
+        return {
+          root: script.slice(rootStart, subStart),
+          sub: script.slice(subStart)
+        }
+      }
+      case "fish": {
+        const lines = script.split("\n")
+        return {
+          root: lines.filter((line) => line.includes("__fish_use_subcommand")).join("\n"),
+          sub: lines.filter((line) => line.includes("__fish_seen_subcommand_from sub")).join("\n")
+        }
+      }
+      case "powershell":
+      case "pwsh": {
+        const rootStart = script.indexOf("[''] = @{")
+        const subStart = script.indexOf("['sub'] = @{")
+        const end = script.indexOf("Register-ArgumentCompleter")
+        return {
+          root: script.slice(rootStart, subStart),
+          sub: script.slice(subStart, end)
+        }
+      }
+    }
+  }
+
+  const flagNeedle = (
+    shell: "bash" | "zsh" | "fish" | "powershell" | "sh" | "pwsh",
+    name: string
+  ): string => {
+    switch (shell) {
+      case "fish":
+        return `-l ${name}`
+      case "powershell":
+      case "pwsh":
+        return `name = '${name}'`
+      default:
+        return `--${name}`
+    }
+  }
+
+  it.effect("includes enabled CliConfig.builtIns at root and subcommands across all shells", () =>
+    Effect.gen(function*() {
+      const app = Command.make("demo").pipe(
+        Command.withSubcommands([Command.make("sub")])
+      )
+      const run = Command.runWith(app, { version: "0.0.0" })
+      const shells = ["bash", "zsh", "fish", "powershell", "sh", "pwsh"] as const
+
+      const capture = (
+        shell: (typeof shells)[number],
+        config?: Layer.Layer<never>
+      ) =>
+        run(["--completions", shell]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.join("\n")),
+          config ? Effect.provide(config) : (effect) => effect,
+          Effect.provide(CliTestLayer, { local: true })
+        )
+
+      for (const shell of shells) {
+        const defaultSections = splitSections(shell, yield* capture(shell))
+        for (const scope of ["root", "sub"] as const) {
+          for (const name of ["help", "version", "wizard", "completions", "log-level"]) {
+            assert.include(defaultSections[scope], flagNeedle(shell, name), `${shell} default ${scope} --${name}`)
+          }
+        }
+
+        const restrictedSections = splitSections(
+          shell,
+          yield* capture(shell, CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
+        )
+        for (const scope of ["root", "sub"] as const) {
+          assert.include(restrictedSections[scope], flagNeedle(shell, "help"), `${shell} restricted ${scope} --help`)
+          assert.include(
+            restrictedSections[scope],
+            flagNeedle(shell, "completions"),
+            `${shell} restricted ${scope} --completions`
+          )
+          for (const omitted of ["version", "wizard", "log-level"]) {
+            assert.notInclude(
+              restrictedSections[scope],
+              flagNeedle(shell, omitted),
+              `${shell} restricted ${scope} omits --${omitted}`
+            )
+          }
+        }
+      }
+    }))
+
+  it("includes scoped declared global flags and lets local flags shadow built-in names and aliases", () => {
+    const Region = GlobalFlag.Setting("region")({
+      flag: Flag.Literals("region", ["us", "eu"]).pipe(Flag.optional)
+    })
+    const release = Command.make("release", {
+      version: Flag.String("version")
+    }).pipe(Command.withGlobalFlags([Region]))
+    const app = Command.make("app", {
+      verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"))
+    }).pipe(Command.withSubcommands([release]))
+
+    const descriptor = Completions.fromCommand(app, { builtIns: GlobalFlag.BuiltIns })
+
+    // Root: --verbose keeps -v, built-in --version drops shadowed -v, subcommand's --region is not leaked
+    assert.deepStrictEqual(
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag] as const),
+      [
+        ["verbose", ["v"], "Boolean"],
+        ["help", ["h"], "Boolean"],
+        ["version", [], "Boolean"],
+        ["wizard", [], "Boolean"],
+        ["completions", [], "Choice"],
+        ["log-level", [], "Choice"]
+      ]
+    )
+
+    // Subcommand: local --version (String) shadows built-in --version (Boolean), and --region is included
+    const releaseDesc = descriptor.subcommands[0]
+    assert.deepStrictEqual(
+      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag] as const),
+      [
+        ["version", [], "String"],
+        ["help", ["h"], "Boolean"],
+        ["wizard", [], "Boolean"],
+        ["completions", [], "Choice"],
+        ["log-level", [], "Choice"],
+        ["region", [], "Choice"]
+      ]
+    )
+  })
 })

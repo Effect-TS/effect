@@ -7,6 +7,7 @@
 import * as Option from "../../../Option.ts"
 import type { Command } from "../../Command.ts"
 import type * as Completions from "../../Completions.ts"
+import type * as GlobalFlag from "../../GlobalFlag.ts"
 import * as Param from "../../Param.ts"
 import * as Primitive from "../../Primitive.ts"
 import { toImpl } from "../command.ts"
@@ -101,35 +102,89 @@ const repeatableSingles = (
   }
 }
 
+const dedupeGlobalFlags = (
+  flags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
+): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
+  const seen = new Set<GlobalFlag.GlobalFlag<any>>()
+  const deduped: Array<GlobalFlag.GlobalFlag<any>> = []
+  for (const flag of flags) {
+    if (seen.has(flag)) continue
+    seen.add(flag)
+    deduped.push(flag)
+  }
+  return deduped
+}
+
 /**
  * @internal
  */
 export const fromCommand = (
   cmd: Command.Any,
-  inheritedFlags: ReadonlyArray<Param.AnyFlag> = []
+  inheritedFlags: ReadonlyArray<Param.AnyFlag> = [],
+  globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>> = []
 ): Completions.CommandDescriptor => {
   const impl = toImpl(cmd)
   const config = impl.config
+  const activeGlobalFlags = dedupeGlobalFlags([...globalFlags, ...impl.globalFlags])
 
   const flags: Array<Completions.FlagDescriptor> = []
-  const seen = new Set<string>()
-  // Match help's precedence: local flags first, then ancestors root to leaf.
-  for (const [index, flag] of [...config.flags, ...inheritedFlags].entries()) {
+  const seenForms = new Set<string>()
+
+  const addFlag = (
+    single: Param.Single<"flag", unknown>,
+    repeatable: boolean,
+    isLocal: boolean
+  ): void => {
+    // Omit hidden flags from completion scripts so tab-completion in the
+    // shell does not advertise flags that are absent from --help.
+    if (single.hidden) return
+    if (!isLocal && seenForms.has(single.name)) return
+
+    const aliases = isLocal
+      ? single.aliases
+      : single.aliases.filter((alias) => !seenForms.has(alias))
+
+    const rawNegation = single.primitiveType._tag !== "Boolean" || single.negation === false
+      ? undefined
+      : single.negation ?? `no-${single.name}`
+    const negation = !isLocal && rawNegation !== undefined && seenForms.has(rawNegation)
+      ? false
+      : single.negation
+
+    seenForms.add(single.name)
+    for (const alias of aliases) {
+      seenForms.add(alias)
+    }
+    if (negation !== false && rawNegation !== undefined) {
+      seenForms.add(rawNegation)
+    }
+
+    flags.push({
+      name: single.name,
+      aliases,
+      description: Option.getOrUndefined(single.description),
+      type: toFlagType(single),
+      optionalValue: single.optionalValue !== undefined,
+      repeatable,
+      negation
+    })
+  }
+
+  // Match help's precedence: local flags first, then ancestors root to leaf,
+  // then active global flags (built-ins ahead of declarations).
+  for (const flag of config.flags) {
     for (const [single, repeatable] of repeatableSingles(flag)) {
-      // Omit hidden flags from completion scripts so tab-completion in the
-      // shell does not advertise flags that are absent from --help.
-      if (single.hidden) continue
-      if (index >= config.flags.length && seen.has(single.name)) continue
-      seen.add(single.name)
-      flags.push({
-        name: single.name,
-        aliases: single.aliases,
-        description: Option.getOrUndefined(single.description),
-        type: toFlagType(single),
-        optionalValue: single.optionalValue !== undefined,
-        repeatable,
-        negation: single.negation
-      })
+      addFlag(single, repeatable, true)
+    }
+  }
+  for (const flag of inheritedFlags) {
+    for (const [single, repeatable] of repeatableSingles(flag)) {
+      addFlag(single, repeatable, false)
+    }
+  }
+  for (const globalFlag of activeGlobalFlags) {
+    for (const [single, repeatable] of repeatableSingles(globalFlag.flag)) {
+      addFlag(single, repeatable, false)
     }
   }
 
@@ -157,7 +212,7 @@ export const fromCommand = (
       // Omit unlisted subcommands from completion scripts so tab-completion in
       // the shell does not advertise commands that are absent from --help.
       if (subcommand.unlisted) continue
-      const descriptor = fromCommand(subcommand, sharedFlags)
+      const descriptor = fromCommand(subcommand, sharedFlags, activeGlobalFlags)
       subcommands.push(descriptor)
       if (subcommand.alias && subcommand.alias !== subcommand.name) {
         subcommands.push({ ...descriptor, name: subcommand.alias })
