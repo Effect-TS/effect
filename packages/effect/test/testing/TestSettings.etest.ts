@@ -43,9 +43,12 @@ export default Test.root("TestSettings")(function*() {
     assert.strictEqual(repeated, 3)
   })
 
-  yield* Test.test("the timeout covers a run's beforeEach hooks, layers and body, and its afterEach hooks again")(
+  yield* Test.test(
+    "the timeout covers a run's beforeEach hooks, layers and body, and its afterEach hooks and releases again"
+  )(
     function*() {
       const never = Layer.effectDiscard(Effect.never)
+      const hangs = Effect.acquireRelease(Effect.void, () => Effect.never)
       const ran: Array<string> = []
       const note = (entry: string) => Effect.sync(() => void ran.push(entry))
       const ended = yield* endedOf(
@@ -58,6 +61,7 @@ export default Test.root("TestSettings")(function*() {
             Test.afterEach(note("the other afterEach")),
             Test.test("t")(note("body"))
           ]),
+          Test.suite("what a hook acquired")([Test.beforeEach(hangs), Test.test("t")(note("body before a release"))]),
           Test.test("the next test")(note("next"))
         ]),
         {}
@@ -65,22 +69,34 @@ export default Test.root("TestSettings")(function*() {
       const timeouts = ended.map((event) =>
         event.result._tag === "Failed" && Cause.squash(event.result.cause) instanceof Cause.TimeoutError
       )
-      assert.deepStrictEqual(timeouts, [true, true, true, true, false])
-      assert.strictEqual(ended[4].result._tag, "Succeeded")
-      assert.deepStrictEqual(ran, ["body", "the other afterEach", "next"])
+      assert.deepStrictEqual(timeouts, [true, true, true, true, true, false])
+      assert.strictEqual(ended[5].result._tag, "Succeeded")
+      assert.deepStrictEqual(ran, ["body", "the other afterEach", "body before a release", "next"])
     }
   )
 
-  yield* Test.test("the setup timeout covers what a suite runs itself, and fails what is beneath")(function*() {
+  yield* Test.test("the timeout covers the setup and the cleanup of a suite, each on its own")(function*() {
     const never = Layer.effectDiscard(Effect.never)
+    const hangs = Effect.acquireRelease(Effect.void, () => Effect.never)
+    const ran: Array<string> = []
+    const note = (entry: string) => Effect.sync(() => void ran.push(entry))
     const events = yield* Stream.runCollect(TestExecutor.stream(
-      Test.suite({ label: "s", setupTimeout: 20, timeout: "1 minute" })([
+      Test.suite({ label: "s", timeout: 20 })([
         Test.suite({ label: "a shared layer", shared: never })([Test.test("a")(Effect.void)]),
         Test.suite("a beforeAll")([Test.beforeAll(Effect.never), Test.test("b")(Effect.void)]),
-        Test.suite("an afterAll")([Test.afterAll(Effect.never), Test.test("c")(Effect.void)]),
-        Test.dynamic("a dynamic suite")(Effect.never),
-        Test.suite({ label: "raised", setupTimeout: "1 minute", shared: Layer.effectDiscard(Effect.sleep(30)) })([
+        Test.suite("an afterAll")([
+          Test.afterAll(note("the other afterAll")),
+          Test.afterAll(Effect.never),
+          Test.test("c")(Effect.void)
+        ]),
+        Test.suite({ label: "a release", shared: Layer.effectDiscard(hangs) })([
+          Test.afterAll(note("afterAll before the release")),
           Test.test("d")(Effect.void)
+        ]),
+        Test.dynamic("a dynamic suite")(Effect.never),
+        // a nearer timeout is the suite's own too, and the one of its tests
+        Test.suite({ label: "raised", timeout: "1 minute", shared: Layer.effectDiscard(Effect.sleep(30)) })([
+          Test.test("e")(Effect.void)
         ])
       ])
     ))
@@ -95,14 +111,17 @@ export default Test.root("TestSettings")(function*() {
       "test a: Failed",
       "test b: Failed",
       "test c: Succeeded",
-      "suite an afterAll: Setup timeout of 20ms exceeded",
-      "suite a dynamic suite: Setup timeout of 20ms exceeded",
-      "test d: Succeeded"
+      "suite an afterAll: Timeout of 20ms exceeded while cleaning up",
+      "test d: Succeeded",
+      "suite a release: Timeout of 20ms exceeded while cleaning up",
+      "suite a dynamic suite: Timeout of 20ms exceeded while setting up",
+      "test e: Succeeded"
     ])
+    assert.deepStrictEqual(ran, ["afterAll before the release"])
     const [a] = events.flatMap((event) => event._tag === "TestEnded" ? [event] : [])
     assert.strictEqual(
       (Cause.squash((a.result as TestResult.Failure).cause) as Error).message,
-      "Setup timeout of 20ms exceeded"
+      "Timeout of 20ms exceeded while setting up"
     )
   })
 

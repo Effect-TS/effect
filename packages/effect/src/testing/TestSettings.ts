@@ -20,13 +20,14 @@ import * as Struct from "../Struct.ts"
  *
  * **Details**
  *
- * - `timeout`: the longest a single run of a test may take, in real time:
- *   its `beforeEach` hooks, its layers and its body together. Its
- *   `afterEach` hooks then have as long again.
- * - `setupTimeout`: the longest a suite may take to set up, in real time: to
- *   build its `shared` layer and run its `beforeAll` hooks, or, for a
- *   dynamic suite, to make its specs. Its `afterAll` hooks then have as long
- *   again.
+ * - `timeout`: the longest each of these may take, in real time. A single
+ *   run of a test: its `beforeEach` hooks, its layers and its body together;
+ *   its `afterEach` hooks, and releasing what the hooks acquired, then have
+ *   as long again. The setup of a suite: building its `shared` layer and
+ *   running its `beforeAll` hooks, or, for a dynamic suite, making its
+ *   specs. The cleanup of a suite: running its `afterAll` hooks and
+ *   releasing what its setup acquired, its `shared` layer included. What
+ *   is still releasing when a timeout ends goes on in the background.
  * - `retries`: how many more times a test runs after it fails.
  * - `repeats`: how many times in a row a test has to pass.
  * - `runs`, `shrinks` and `size`: how many values a property check tries,
@@ -44,7 +45,6 @@ import * as Struct from "../Struct.ts"
  */
 export const Settings = Schema.Struct({
   timeout: Schema.DurationFromString,
-  setupTimeout: Schema.DurationFromString,
   retries: Schema.Number,
   repeats: Schema.Number,
   runs: Schema.Number,
@@ -75,7 +75,6 @@ export interface Settings extends Schema.Schema.Type<typeof Settings> {}
  */
 export const defaults: Settings = {
   timeout: Duration.infinity,
-  setupTimeout: Duration.infinity,
   retries: 0,
   repeats: 1,
   runs: 100,
