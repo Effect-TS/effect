@@ -468,7 +468,7 @@ export default Test.root("Services")(function*() {
             Test.beforeEach(record("beforeEach")),
             Test.afterEach(record("afterEach")),
             Test.afterAll(record("afterAll")),
-            Test.dynamic("dyn")(function*() {
+            Test.dynamic(function*() {
               yield* record("dynamicMaker")
               return Test.test("made")(function*() {
                 testSeed = yield* TestRandom.seed
@@ -478,7 +478,7 @@ export default Test.root("Services")(function*() {
           ])
         )
 
-        assert.deepStrictEqual(outcomes(run), { "s › dyn › made": "Succeeded" })
+        assert.deepStrictEqual(outcomes(run), { "s › made": "Succeeded" })
         assert.strictEqual(testSeed, 42)
         assert.deepStrictEqual(observed, {
           shared: { hasTestRandom: false, drew: true },
@@ -545,19 +545,21 @@ export default Test.root("Services")(function*() {
         let logMessages: ReadonlyArray<string> = []
 
         const run = yield* runSpec(
-          Test.dynamic({ label: "dyn", env: { DYN_ENV: "from-dynamic" }, seed: 12 })(function*() {
-            clockTime = yield* Clock.currentTimeMillis
-            yield* Effect.sleep("5 millis")
-            hasTestClock = Exit.isSuccess(yield* Effect.exit(TestClock.adjust(0)))
-            hasTestRandom = Exit.isSuccess(yield* Effect.exit(TestRandom.seed))
-            draw = yield* Random.next
-            envValue = yield* Config.String("DYN_ENV")
-            yield* Console.log("from-maker")
-            consoleLines = yield* TestConsole.logLines
-            yield* Effect.logInfo("maker-log")
-            logMessages = (yield* TestLogger.entries).map((entry) => entry.message)
-            return Test.test("t")(Effect.void)
-          })
+          Test.suite({ label: "dyn", env: { DYN_ENV: "from-dynamic" }, seed: 12 })([
+            Test.dynamic(function*() {
+              clockTime = yield* Clock.currentTimeMillis
+              yield* Effect.sleep("5 millis")
+              hasTestClock = Exit.isSuccess(yield* Effect.exit(TestClock.adjust(0)))
+              hasTestRandom = Exit.isSuccess(yield* Effect.exit(TestRandom.seed))
+              draw = yield* Random.next
+              envValue = yield* Config.String("DYN_ENV")
+              yield* Console.log("from-maker")
+              consoleLines = yield* TestConsole.logLines
+              yield* Effect.logInfo("maker-log")
+              logMessages = (yield* TestLogger.entries).map((entry) => entry.message)
+              return Test.test("t")(Effect.void)
+            })
+          ])
         )
 
         assert.deepStrictEqual(outcomes(run), { "dyn › t": "Succeeded" })
@@ -598,7 +600,7 @@ export default Test.root("Services")(function*() {
           Test.afterEach(read("afterEach")),
           Test.afterAll(read("afterAll")),
           Test.test("t")(read("test")),
-          Test.dynamic("dyn")(function*() {
+          Test.dynamic(function*() {
             yield* read("dynamicMaker")
             return Test.test("made")(read("dynamicTest"))
           })
@@ -606,7 +608,7 @@ export default Test.root("Services")(function*() {
         { services: customServices }
       )
 
-      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded", "s › dyn › made": "Succeeded" })
+      assert.deepStrictEqual(outcomes(run), { "s › t": "Succeeded", "s › made": "Succeeded" })
       assert.deepStrictEqual(observed, {
         shared: "default",
         beforeAll: "default",

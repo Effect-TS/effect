@@ -26,7 +26,7 @@ export default Test.root("Specs")(function*() {
         Test.fn("fn")(() => {
           notes.push("fn")
         }),
-        Test.dynamic("dyn")(Effect.as(note("dynamic"), [Test.test("made")(note("made"))]))
+        Test.dynamic(Effect.as(note("dynamic"), Test.test("made")(note("made"))))
       ])
 
       assert.deepStrictEqual(notes, [])
@@ -55,7 +55,7 @@ export default Test.root("Specs")(function*() {
     yield* Test.suite("spec nodes and data")(function*() {
       const first = Test.test({ label: "first", retries: 2, tags: ["unit"], failing: true })(Effect.void)
       const second = Test.test("second")(Effect.void)
-      const lazy = Test.dynamic({ label: "lazy", ignore: Effect.succeed(false) })(Effect.succeed([second]))
+      const lazy = Test.dynamic(Effect.succeed(second))
       const group = Test.suite({
         label: "group",
         concurrency: 2,
@@ -84,10 +84,10 @@ export default Test.root("Specs")(function*() {
         assert.strictEqual(group.config.hooks.length, 2)
       })
 
-      yield* Test.test("Test.dynamic makes a Dynamic with its label and configuration")(function*() {
+      yield* Test.test("Test.dynamic makes a Dynamic with no label and no configuration of its own")(function*() {
         if (lazy._tag !== "Dynamic") return assert.fail(`expected Dynamic, got ${lazy._tag}`)
-        assert.strictEqual(lazy.label, "lazy")
-        assert.isTrue(Effect.isEffect(lazy.config.ignore))
+        assert.isFalse("label" in lazy)
+        assert.deepStrictEqual(Inspectable.toJson(lazy), Inspectable.toJson(Test.dynamic(Effect.succeed(first))))
       })
 
       yield* Test.test("specs render as data via toJSON without their bodies or makers")(function*() {
@@ -117,19 +117,7 @@ export default Test.root("Specs")(function*() {
                 hooks: []
               }
             },
-            {
-              _id: "Spec",
-              _tag: "Dynamic",
-              label: "lazy",
-              config: {
-                settings: {},
-                ignore: "Effect",
-                tags: [],
-                layer: false,
-                shared: false,
-                hooks: []
-              }
-            }
+            { _id: "Spec", _tag: "Dynamic" }
           ]
         })
         const serialized = JSON.stringify(group)
@@ -156,11 +144,6 @@ export default Test.root("Specs")(function*() {
           "Test.root",
           Test.root("r")([Test.test("t")(Effect.void)]),
           Test.root({ label: "r" })([Test.test("t")(Effect.void)])
-        ],
-        [
-          "Test.dynamic",
-          Test.dynamic("d")(Effect.succeed([])),
-          Test.dynamic({ label: "d" })(Effect.succeed([]))
         ]
       ]
 
@@ -178,7 +161,7 @@ export default Test.root("Specs")(function*() {
         ["Test.suite", Test.suite([]), false, true, false],
         ["Test.test", Test.test("t")(Effect.void), false, true, false],
         ["Test.fn", Test.fn("t")(() => {}), false, true, false],
-        ["Test.dynamic", Test.dynamic(Effect.succeed([])), false, true, false],
+        ["Test.dynamic", Test.dynamic(Effect.succeed(Test.suite([]))), false, true, false],
         ["Test.beforeEach", Test.beforeEach(Effect.void), false, false, true],
         ["Test.aroundAll", Test.aroundAll(Effect.void, Effect.void), false, false, true],
         ["an Effect", Effect.void, false, false, false],

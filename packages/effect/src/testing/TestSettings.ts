@@ -24,8 +24,8 @@ import * as Struct from "../Struct.ts"
  *   run of a test: its `beforeEach` hooks, its layers and its body together;
  *   its `afterEach` hooks, and releasing what the hooks acquired, then have
  *   as long again. The setup of a suite: building its `shared` layer and
- *   running its `beforeAll` hooks, or, for a dynamic suite, making its
- *   specs. The cleanup of a suite: running its `afterAll` hooks and
+ *   running its `beforeAll` hooks. Making a dynamic spec, and releasing
+ *   what it acquired, have the timeout of the suite it is in. The cleanup of a suite: running its `afterAll` hooks and
  *   releasing what its setup acquired, its `shared` layer included. What
  *   is still releasing when a timeout ends goes on in the background.
  * - `retries`: how many more times a test runs after it fails.

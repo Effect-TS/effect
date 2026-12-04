@@ -87,9 +87,11 @@ export default Test.root("Layers")(function*() {
           Test.suite({ label: "s", layer })([Test.test("a")(read), Test.test("b")(read)])
       },
       {
-        name: "a dynamic suite",
+        name: "a suite around a dynamic spec",
         build: (layer: Layer.Layer<Instance>, read: Effect.Effect<void, never, Instance>) =>
-          Test.dynamic({ label: "d", layer })(Effect.succeed([Test.test("a")(read), Test.test("b")(read)]))
+          Test.suite({ label: "s", layer })([
+            Test.dynamic(Effect.succeed(Test.suite("d")([Test.test("a")(read), Test.test("b")(read)])))
+          ])
       },
       {
         name: "the test itself",
@@ -486,7 +488,7 @@ export default Test.root("Layers")(function*() {
             Test.suite({ label: "with-shared", shared: nestedShared })([
               Test.test("t")(Effect.asVoid(Label))
             ]),
-            Test.dynamic("dyn")(function*() {
+            Test.dynamic(function*() {
               observed.dynamicMaker.push((yield* Database).id)
               return Test.test("made")(
                 Effect.map(Database, (current) => void observed.dynamicTest.push(current.id))
@@ -536,7 +538,7 @@ export default Test.root("Layers")(function*() {
           Test.suite({ label: "nested", shared: nestedShared })([
             Test.test("t")(Effect.asVoid(Secondary))
           ]),
-          Test.dynamic("dyn")(function*() {
+          Test.dynamic(function*() {
             yield* check("dynamicMaker")
             return Test.test("made")(check("dynamicTest"))
           })
@@ -899,7 +901,7 @@ export default Test.root("Layers")(function*() {
         name: "when a dynamic maker provides it itself",
         build: (db: Layer.Layer<Database>, app: Layer.Layer<Orders | Database>, seen: Array<number>) =>
           Test.suite({ label: "outer", shared: db })([
-            Test.dynamic("dyn")(function*() {
+            Test.dynamic(function*() {
               const orders = yield* Effect.provide(Orders, app)
               seen.push(orders.dbId)
               return Test.test("t")(Effect.map(Database, (database) => void seen.push(database.id)))

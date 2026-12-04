@@ -171,29 +171,31 @@ export default Test.root("Output")(function*() {
       }
     )
 
-    // I6 (dynamic suite)
-    yield* Test.test("a dynamic suite's output includes its shared layer and maker, reported once on SuiteEnded")(
+    // I6 (dynamic spec)
+    yield* Test.test("what makes a dynamic spec logs on the suite it is in, next to that suite's shared layer")(
       function*() {
         const shared = Layer.effectDiscard(
           Effect.acquireRelease(
-            Effect.logInfo("dyn-shared-acquire"),
-            () => Effect.logInfo("dyn-shared-release")
+            Effect.logInfo("shared-acquire"),
+            () => Effect.logInfo("shared-release")
           )
         )
         const run = yield* runSpec(
-          Test.dynamic({ label: "dyn", shared })(function*() {
-            yield* Effect.logInfo("making")
-            yield* Effect.addFinalizer(() => Effect.logInfo("maker-release"))
-            return [Test.test("t")(Effect.logInfo("body"))]
-          })
+          Test.suite({ label: "s", shared })([
+            Test.dynamic(function*() {
+              yield* Effect.logInfo("making")
+              yield* Effect.addFinalizer(() => Effect.logInfo("maker-release"))
+              return Test.suite("made")([Test.test("t")(Effect.logInfo("body"))])
+            })
+          ])
         )
-        assert.strictEqual(run.events.filter((event) => event._tag === "SuiteEnded" && event.id === "").length, 1)
         assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "")), [
-          "Info dyn-shared-acquire",
+          "Info shared-acquire",
           "Info making",
           "Info maker-release",
-          "Info dyn-shared-release"
+          "Info shared-release"
         ])
+        assert.deepStrictEqual(outputOf(suiteOf(run, "SuiteEnded", "0")), [])
         assert.deepStrictEqual(outputOf(testOf(run, "t")), ["Info body"])
       }
     )

@@ -162,8 +162,9 @@ export default Test.root("Timeouts")(function*() {
   })
 
   yield* Test.suite("suite setup and cleanup")(function*() {
+    // what makes a dynamic spec times out as Dynamic.etest.ts shows
     const setupRows: ReadonlyArray<
-      readonly [string, (note: (text: string) => Effect.Effect<void>) => Test.Spec<never>, "tests" | "suite"]
+      readonly [string, (note: (text: string) => Effect.Effect<void>) => Test.Spec<never>]
     > = [
       [
         "a shared layer",
@@ -171,8 +172,7 @@ export default Test.root("Timeouts")(function*() {
           Test.suite({ label: "s", timeout: "25 millis", shared: Layer.effect(Resource, Effect.never) })([
             Test.test("a")(note("a")),
             Test.test("b")(note("b"))
-          ]),
-        "tests"
+          ])
       ],
       [
         "a beforeAll hook",
@@ -181,33 +181,19 @@ export default Test.root("Timeouts")(function*() {
             Test.beforeAll(Effect.never),
             Test.test("a")(note("a")),
             Test.test("b")(note("b"))
-          ]),
-        "tests"
-      ],
-      [
-        "a dynamic maker",
-        () => Test.dynamic({ label: "d", timeout: "25 millis" })(Effect.never),
-        "suite"
+          ])
       ]
     ]
 
-    for (const [where, makeSpec, mode] of setupRows) {
+    for (const [where, makeSpec] of setupRows) {
       yield* Test.test(`setup timeout fails with … exceeded while setting up when ${where} hangs`)(function*() {
         const { note, notes } = makeNotes()
         const run = yield* runSpec(makeSpec(note))
         assert.deepStrictEqual(notes, [])
 
-        if (mode === "tests") {
-          assert.deepStrictEqual(outcomes(run), { "s › a": "Failed", "s › b": "Failed" })
-          for (const label of ["a", "b"]) {
-            const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, label).result).cause))
-            assert.strictEqual(
-              Cause.isTimeoutError(error) ? error.message : undefined,
-              "Timeout of 25ms exceeded while setting up"
-            )
-          }
-        } else {
-          const error = Option.getOrUndefined(Cause.findErrorOption(suiteOf(run, "SuiteFailed", "").cause))
+        assert.deepStrictEqual(outcomes(run), { "s › a": "Failed", "s › b": "Failed" })
+        for (const label of ["a", "b"]) {
+          const error = Option.getOrUndefined(Cause.findErrorOption(failureOf(testOf(run, label).result).cause))
           assert.strictEqual(
             Cause.isTimeoutError(error) ? error.message : undefined,
             "Timeout of 25ms exceeded while setting up"
@@ -244,14 +230,6 @@ export default Test.root("Timeouts")(function*() {
             Test.beforeAll(Effect.addFinalizer(() => Deferred.await(gate))),
             Test.test("t")(Effect.void)
           ])
-      ],
-      [
-        "a dynamic suite's release",
-        (gate) =>
-          Test.dynamic({ label: "d", timeout: "25 millis" })(function*() {
-            yield* Effect.addFinalizer(() => Deferred.await(gate))
-            return Test.test("t")(Effect.void)
-          })
       ]
     ]
 

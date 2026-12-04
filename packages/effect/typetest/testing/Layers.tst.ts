@@ -35,10 +35,14 @@ describe("layer and shared", () => {
     ])
     expect(onSuite).type.toBe<Test.Spec<B | C, never>>()
 
-    const onDynamic = Test.dynamic({ label: "d", layer: layerAFromB })(
-      Effect.succeed(Test.test("t")(Effect.all([Effect.service(A), Effect.service(C)])))
+    const onMadeSuite = Test.dynamic(
+      Effect.succeed(
+        Test.suite({ label: "d", layer: layerAFromB })([
+          Test.test("t")(Effect.all([Effect.service(A), Effect.service(C)]))
+        ])
+      )
     )
-    expect(onDynamic).type.toBe<Test.Spec<B | C, never>>()
+    expect(onMadeSuite).type.toBe<Test.Spec<B | C, never>>()
 
     const onPropGen = Test.prop({ label: "pg", layer: layerAFromB })(
       [Schema.Int],
@@ -81,7 +85,7 @@ describe("layer and shared", () => {
     expect(withHook).type.toBe<Test.Spec<never, A>>()
 
     const withDynamic = Test.suite({ label: "s", layer: layerA })([
-      Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A))))
+      Test.dynamic(Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A))))
     ])
     expect(withDynamic).type.toBe<Test.Spec<never, A>>()
 
@@ -92,10 +96,13 @@ describe("layer and shared", () => {
     ])
     expect(withNestedShared).type.toBe<Test.Spec<never, A>>()
 
-    const onDynamicItself = Test.dynamic({ label: "d", layer: layerA })(
-      Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A)))
+    const onMadeSuite = Test.dynamic(
+      Effect.map(
+        Effect.service(A),
+        () => Test.suite({ label: "d", layer: layerA })([Test.test("t")(Effect.service(A))])
+      )
     )
-    expect(onDynamicItself).type.toBe<Test.Spec<never, A>>()
+    expect(onMadeSuite).type.toBe<Test.Spec<never, A>>()
   })
 
   // U16
@@ -104,17 +111,21 @@ describe("layer and shared", () => {
       yield* Test.beforeAll(Effect.service(A))
       yield* Test.afterEach(Effect.service(A))
       yield* Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)]))
-      yield* Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("dt")(Effect.service(B))))
+      yield* Test.dynamic(Effect.map(Effect.service(A), () => Test.test("dt")(Effect.service(B))))
       yield* Test.suite({ label: "nested", shared: layerBFromA })([
         Test.test("nt")(Effect.service(B))
       ])
     })
     expect(suite).type.toBe<Test.Spec<never, never>>()
 
-    const dynamic = Test.dynamic({ label: "d", shared: layerA, layer: layerBFromA })(
-      Effect.map(Effect.service(A), () => Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)])))
+    const madeSuite = Test.dynamic(
+      Effect.succeed(
+        Test.suite({ label: "d", shared: layerA, layer: layerBFromA })([
+          Test.test("t")(Effect.all([Effect.service(A), Effect.service(B)]))
+        ])
+      )
     )
-    expect(dynamic).type.toBe<Test.Spec<never, never>>()
+    expect(madeSuite).type.toBe<Test.Spec<never, never>>()
   })
 
   // U17
@@ -219,7 +230,7 @@ describe("formula of rulebook §7", () => {
     expect(spec).type.toBe<Test.Spec<never, B>>()
   })
 
-  it("holds for all channels together on list suites, block suites and dynamic suites", () => {
+  it("holds for all channels together on list suites, block suites and suites around a dynamic spec", () => {
     // Children need R = A | B | C, S = A | B | D.
     // shared: Layer<A, never, E>, layer: Layer<B, never, A | F>.
     // R' = Exclude<Exclude<A | B | C, B> | A | F, A> = C | F
@@ -236,13 +247,15 @@ describe("formula of rulebook §7", () => {
     })
     expect(blockSuite).type.toBe<Test.Spec<C | F, B | D | E>>()
 
-    const dynamicSuite = Test.dynamic({ label: "dynamic", shared: layerAFromE, layer: layerBFromAAndF })(
-      Effect.map(
-        Effect.all([Effect.service(A), Effect.service(B), Effect.service(D)]),
-        () => Test.test("t")(Effect.all([Effect.service(A), Effect.service(B), Effect.service(C)]))
+    const aroundDynamic = Test.suite({ label: "dynamic", shared: layerAFromE, layer: layerBFromAAndF })([
+      Test.dynamic(
+        Effect.map(
+          Effect.all([Effect.service(A), Effect.service(B), Effect.service(D)]),
+          () => Test.test("t")(Effect.all([Effect.service(A), Effect.service(B), Effect.service(C)]))
+        )
       )
-    )
-    expect(dynamicSuite).type.toBe<Test.Spec<C | F, B | D | E>>()
+    ])
+    expect(aroundDynamic).type.toBe<Test.Spec<C | F, B | D | E>>()
   })
 })
 
@@ -274,7 +287,7 @@ describe("service extraction types", () => {
     expect(Test.suite({ label: "s", layer: TestServices.live })([Test.test("t")(Effect.void)])).type.toBe<
       Test.Spec<never, never>
     >()
-    expect(Test.dynamic({ label: "d", layer: TestServices.live })(Effect.succeed(Test.test("t")(Effect.void)))).type
+    expect(Test.dynamic(Effect.succeed(Test.test({ label: "t", layer: TestServices.live })(Effect.void)))).type
       .toBe<Test.Spec<never, never>>()
     expect(Test.root({ label: "r", layer: TestServices.live })([Test.test("t")(Effect.void)])).type.toBe<Test.Root>()
     expect(

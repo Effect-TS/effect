@@ -232,14 +232,14 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
 }
 
 /**
- * {@link Options} of a suite, a root or a dynamic suite, which can share a
- * layer among everything beneath it.
+ * {@link Options} of a suite or a root, which can share a layer among
+ * everything beneath it.
  *
  * **Details**
  *
  * - `shared`: a layer built once, when the run reaches the suite and a test
  *   beneath is selected, and released once everything beneath has run. Its
- *   tests, each of their runs, its hooks, its dynamic suites and the layers
+ *   tests, each of their runs, its hooks, its dynamic specs and the layers
  *   beneath all see the one instance.
  *
  * It is built outside every run of a test, so it is built with the live
@@ -247,10 +247,10 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
  * settings (`env`) and the `shared` layers above it, never with a `layer`,
  * which exists only in a run. On one suite, `layer` is built with what
  * `shared` provides. Hooks are the suite's too, and see `shared` layers
- * only, as does what makes a dynamic suite.
+ * only, as does what makes a dynamic spec.
  *
- * What a suite runs itself, its `shared` layer, its hooks and, for a dynamic
- * suite, what makes it, logs to a logger of the suite and writes to a
+ * What a suite runs itself, its `shared` layer, its hooks and what makes its
+ * dynamic specs, logs to a logger of the suite and writes to a
  * `TestConsole` of the suite, which its hooks can read (`TestLogger.entries`,
  * `TestConsole.logLines`). The logs are recorded on the suite
  * (`TestEvent.SuiteEnded`), those of its `beforeEach` and `afterEach` hooks
@@ -337,7 +337,7 @@ const optionsOf = (labelOrOptions: string | SuiteOptions<any, any> | undefined):
  *
  * `R` is the services its tests need, they and its layers, which a `layer`
  * or a `shared` layer above provides. `S` is the services its suites need
- * themselves, for their hooks, dynamic suites and `shared` layers, which
+ * themselves, for their hooks, dynamic specs and `shared` layers, which
  * only a `shared` layer above provides. Neither has a `Scope`, which whoever
  * runs a test provides to it.
  *
@@ -374,9 +374,9 @@ export interface Case<out R = never, out S = never> extends Spec.Proto<R, S> {
 }
 
 /**
- * A suite made when the run reaches it, by an `Effect` that runs once, in a
- * `Scope` that stays open until what it made has run. The suite it makes
- * takes its place in the tree, under its label when it has one.
+ * A spec made when the run reaches it, by an `Effect` that runs once, in a
+ * `Scope` that stays open until what it made has run: a suite or a test,
+ * which takes its place in the tree.
  *
  * @stability unstable
  * @category models
@@ -384,8 +384,7 @@ export interface Case<out R = never, out S = never> extends Spec.Proto<R, S> {
  */
 export interface Dynamic<out R = never, out S = never> extends Spec.Proto<R, S> {
   readonly _tag: "Dynamic"
-  readonly label: string | undefined
-  readonly make: Effect.Effect<Suite<any, any>, unknown, any>
+  readonly make: Effect.Effect<Suite<any, any> | Case<any, any>, unknown, any>
 }
 
 /**
@@ -476,8 +475,9 @@ const SpecProto = {
           children: this.children.map((child) => Inspectable.toJson(child))
         }
       case "Case":
-      case "Dynamic":
         return { _id: "Spec", _tag: this._tag, label: this.label, config: configJson(this.config) }
+      case "Dynamic":
+        return { _id: "Spec", _tag: this._tag }
     }
   }
 }
@@ -706,7 +706,7 @@ export interface SuiteBody<S extends Layer.Any = never, L extends Layer.Any = ne
  * yields them. It runs once, when the suite is
  * built, so the suite is known then, as a list is: values its tests share are
  * its locals, and loops yield a test for each input. It cannot yield an
- * `Effect`: a suite that needs one to make its tests is {@link dynamic}.
+ * `Effect`: a suite that needs one to make its tests is made by {@link dynamic}.
  *
  * **Example** (A suite as a list, and as a block)
  *
@@ -785,7 +785,7 @@ export interface RootBody<S extends Layer.Any = never, L extends Layer.Any = nev
  * A block runs once, when the file is loaded. Every spec and hook of the root
  * must have every service it needs provided, by its own layers or by the
  * layers of the root's options: one that still needs a service is a type
- * error. So is a hook or a dynamic suite that needs a service only a
+ * error. So is a hook or a dynamic spec that needs a service only a
  * `layer` provides, as a `layer` is the tests' alone; a `shared` layer of
  * the root that needs any service; and a `layer` of the root that needs one
  * its `shared` layer does not provide. The runner reads
@@ -835,71 +835,32 @@ export const root: {
  */
 export const isRoot = (u: unknown): u is Root => Predicate.hasProperty(u, RootTypeId)
 
-// What a dynamic spec makes: one spec, or an iterable of specs
-type Made = Spec.Any | Iterable<Spec.Any>
-
-// The services of what a dynamic spec makes, needed in every run of a test
-type MadeServices<M> = M extends Spec.Any ? Spec.Services<M>
-  : M extends Iterable<infer X> ? Spec.Services<X>
-  : never
-
-// The services of what a dynamic spec makes, needed once
-type MadeSharedServices<M> = M extends Spec.Any ? Spec.SharedServices<M>
-  : M extends Iterable<infer X> ? Spec.SharedServices<X>
-  : never
+// What a dynamic spec makes: a suite or a test. Its type is any spec, as the
+// constructors return `Spec`; one that makes a dynamic spec fails when it runs
+type Made = Spec.Any
 
 type Maker =
   | Effect.Effect<Made, unknown, any>
   | (() => Generator<Effect.Effect<any, any, any>, Made, never>)
 
-/**
- * What {@link dynamic} takes: an `Effect` or a generator function that makes
- * one spec or an iterable of specs. `S` is the `shared` layer of its options
- * and `L` their `layer`.
- *
- * @stability unstable
- * @category models
- * @since 4.1.8
- */
-export interface DynamicBody<S extends Layer.Any = never, L extends Layer.Any = never> {
-  <M extends Made, E, R>(
-    make: Effect.Effect<M, E, R>
-  ): Provided<MadeServices<M>, R | MadeSharedServices<M>, S, L>
-  <Eff extends Effect.Effect<any, any, any>, M extends Made>(
-    make: () => Generator<Eff, M, never>
-  ): Provided<MadeServices<M>, YieldedServices<Eff> | MadeSharedServices<M>, S, L>
-}
-
-const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any, any> =>
-  make<Dynamic<any, any>>({
-    _tag: "Dynamic",
-    label: options.label,
-    make: Effect.map(
-      Effect.isEffect(maker) ? maker : Effect.gen(maker),
-      // a suite it made is the suite; anything else is what the suite holds
-      (made): Suite<any, any> =>
-        isSpec(made) ? made._tag === "Suite" ? made : makeSuite({}, [made]) : makeSuite({}, Array.from(made))
-    ),
-    config: configure(emptyConfig, options)
-  })
+const notMade = (made: unknown) =>
+  new Error(
+    `Test.dynamic made ${isSpec(made) ? `a ${made._tag}` : typeof made}, but a dynamic spec makes a suite or a test`
+  )
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
- * reaches it, under a label and with options when given them first: a
- * suite, or one spec or an iterable of specs, which form one.
+ * reaches it: a suite or a test, which takes its place in the tree.
  *
  * **Details**
  *
- * It runs once, outside every run of a test, with the live clock, console
- * and random generator and the `shared` layers of the suites above it and
- * its own, which what it makes shares, in a `Scope` that stays open until
- * what it made has run. It sees no `layer`: its own is built for every run
- * of the tests it makes. It is a suite, which starts and ends
- * (`TestEvent.SuiteStarted`) whatever it makes: the suite it makes takes its
- * place in the tree, its tests are discovered then
- * (`TestEvent.Discovered`), and the configuration above it applies to them.
- * What it logs, and what its `shared` layer logs, is recorded on it. When it
- * fails, the suite fails.
+ * It has no label and no options of its own: what it makes has them, and the
+ * options of the suites above apply to it. It runs once, as work of the
+ * suite it is in: with the live clock, console and random generator, the
+ * `shared` layers above it, and the suite's logger, so what it logs is the
+ * suite's (`TestEvent.SuiteEnded`), within the suite's `timeout`. What it
+ * acquires is released once what it made has run. When it fails, as when it
+ * makes another dynamic spec, the suite it is in fails.
  *
  * **Example** (A test for each fixture)
  *
@@ -910,9 +871,9 @@ const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any
  * declare const listFixtures: Effect.Effect<ReadonlyArray<string>>
  *
  * export default Test.root(function*() {
- *   yield* Test.dynamic("fixtures")(function*() {
+ *   yield* Test.dynamic(function*() {
  *     const names = yield* listFixtures
- *     return names.map((name) => Test.test(name)(Effect.void))
+ *     return Test.suite("fixtures")(names.map((name) => Test.test(name)(Effect.void)))
  *   })
  * })
  * ```
@@ -924,17 +885,22 @@ const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any
 export const dynamic: {
   <M extends Made, E, R>(
     make: Effect.Effect<M, E, R>
-  ): Spec<MadeServices<M>, Exclude<R, Scope.Scope> | MadeSharedServices<M>>
+  ): Spec<Spec.Services<M>, Exclude<R, Scope.Scope> | Spec.SharedServices<M>>
   <Eff extends Effect.Effect<any, any, any>, M extends Made>(
     make: () => Generator<Eff, M, never>
-  ): Spec<MadeServices<M>, Exclude<YieldedServices<Eff>, Scope.Scope> | MadeSharedServices<M>>
-  <S extends Layer.Any = never, L extends Layer.Any = never>(
-    labelOrOptions: string | SuiteOptions<S, L>
-  ): DynamicBody<S, L>
-} = (arg: Maker | string | SuiteOptions<any, any>): any =>
-  typeof arg === "function" || Effect.isEffect(arg)
-    ? makeDynamic({}, arg as Maker)
-    : (maker: Maker) => makeDynamic(optionsOf(arg as string | SuiteOptions<any, any>), maker)
+  ): Spec<Spec.Services<M>, Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.SharedServices<M>>
+} = (maker: Maker): any =>
+  make<Dynamic<any, any>>({
+    _tag: "Dynamic",
+    make: Effect.flatMap(
+      Effect.isEffect(maker) ? maker : Effect.gen(maker),
+      (made) =>
+        isSpec(made) && (made._tag === "Suite" || made._tag === "Case")
+          ? Effect.succeed(made)
+          : Effect.die(notMade(made))
+    ),
+    config: emptyConfig
+  })
 
 /**
  * What {@link prop} takes: the arbitraries and the property they draw values

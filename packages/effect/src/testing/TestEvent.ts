@@ -65,7 +65,6 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
   selected: Schema.Boolean,
-  dynamic: Schema.optional(Schema.Boolean),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Node<TestAnnotation.Encoded>, unknown> => Node))
 })
 
@@ -73,13 +72,6 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
  * A suite of the tree of a run ({@link Discovered}): its `id` and `labels`,
  * as its events carry them, whether the run selected it, and its children in
  * order.
- *
- * **Details**
- *
- * A suite is `dynamic` while what it stands for is still to be made
- * (`Test.dynamic`): it has no children, and is `selected` when the selection
- * could pick a test it makes. A later {@link Discovered} gives what was made
- * in its place, a suite or a test of the same `id`.
  *
  * @stability unstable
  * @category events
@@ -92,23 +84,53 @@ export interface SuiteNode<out A = TestAnnotation.AnnotationMap>
 }
 
 /**
- * A suite or a test of the tree of a run ({@link Discovered}), as it crosses a
- * process boundary ({@link PartialEvent}).
+ * A spec of the tree of a run that is still to be made (`Test.dynamic`): its
+ * `id`, the `labels` of the suites above it, and whether the selection could
+ * pick a test it makes. A later {@link Discovered} gives what was made in its
+ * place, a suite or a test of the same `id`.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export const Node: Schema.Codec<Node<TestAnnotation.Encoded>, unknown> = Schema.Union([SuiteNode, TestNode])
+export const DynamicNode = Schema.TaggedStruct("Dynamic", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  selected: Schema.Boolean
+})
 
 /**
- * A suite or a test of the tree of a run ({@link Discovered}).
+ * A spec of the tree of a run that is still to be made.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export type Node<A = TestAnnotation.AnnotationMap> = SuiteNode<A> | TestNode<A>
+export interface DynamicNode extends Schema.Schema.Type<typeof DynamicNode> {}
+
+/**
+ * A suite, a test or a spec still to be made of the tree of a run
+ * ({@link Discovered}), as it crosses a process boundary ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Node: Schema.Codec<Node<TestAnnotation.Encoded>, unknown> = Schema.Union([
+  SuiteNode,
+  TestNode,
+  DynamicNode
+])
+
+/**
+ * A suite, a test or a spec still to be made of the tree of a run
+ * ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export type Node<A = TestAnnotation.AnnotationMap> = SuiteNode<A> | TestNode<A> | DynamicNode
 
 /**
  * The tree of suites and tests of the specs of a run, as it crosses a process
@@ -131,8 +153,9 @@ export const Discovered = Schema.TaggedStruct("Discovered", {
  *
  * It is the first event of a run. Node ids are the ids the other events carry.
  * A test is `selected` when the selection picks it, and a suite when it picks a
- * test beneath. A dynamic suite (`Test.dynamic`) has no children until a later
- * `Discovered` replaces the node of the same `id` with what was made.
+ * test beneath. A spec still to be made (`Test.dynamic`) is a
+ * {@link DynamicNode} until a later `Discovered` replaces the node of the same
+ * `id` with what was made.
  *
  * @stability unstable
  * @category events
@@ -188,8 +211,8 @@ export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
 /**
  * A group finished running, however it ended, with what was recorded on it:
  * what the suite ran itself logged (`TestAnnotation.output`), its `shared`
- * layer, its hooks, those around each test included, and, for a dynamic
- * suite, what made it.
+ * layer, its hooks, those around each test included, and what made its
+ * dynamic specs.
  *
  * **Details**
  *
@@ -378,6 +401,8 @@ const serializeNode = (
 ): Effect.Effect<Node<TestAnnotation.Encoded>, Schema.SchemaError> =>
   node._tag === "Test"
     ? Effect.map(TestAnnotation.serialize(node.annotations, codecFor), (annotations) => ({ ...node, annotations }))
+    : node._tag === "Dynamic"
+    ? Effect.succeed(node)
     : Effect.map(
       Effect.forEach(node.children, (child) => serializeNode(child, codecFor)),
       (children) => ({ ...node, children })

@@ -2,8 +2,7 @@
  * A logger for tests, which keeps what a test logs instead of writing it out.
  * The logs are recorded on the test as its output (`TestAnnotation.output`),
  * and {@link entries} reads them. A suite has one too, for what it runs
- * itself: its `shared` layer, its hooks and, for a dynamic suite, what makes
- * it.
+ * itself: its `shared` layer, its hooks and what makes its dynamic specs.
  *
  * **Example** (Checking what a test logged)
  *

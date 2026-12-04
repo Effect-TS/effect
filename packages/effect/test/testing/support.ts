@@ -99,11 +99,15 @@ export const outputOf = (
   TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => `${entry.level} ${entry.message}`)
 
 /**
- * A discovered tree as text: `{id child child}`, with what is not selected in
- * parentheses.
+ * A discovered tree as text: `{id child child}`, a spec still to be made as
+ * `<id>`, with what is not selected in parentheses.
  */
 export const renderTree = (node: TestEvent.Node<unknown>): string => {
-  const text = node._tag === "Test" ? node.id : `{${[node.id, ...node.children.map(renderTree)].join(" ")}}`
+  const text = node._tag === "Test"
+    ? node.id
+    : node._tag === "Dynamic"
+    ? `<${node.id}>`
+    : `{${[node.id, ...node.children.map(renderTree)].join(" ")}}`
   return node.selected ? text : `(${text})`
 }
 
@@ -111,7 +115,7 @@ export const renderTree = (node: TestEvent.Node<unknown>): string => {
  * Every node of a discovered tree, parents first.
  */
 export const nodesOf = <A>(node: TestEvent.Node<A>): ReadonlyArray<TestEvent.Node<A>> =>
-  node._tag === "Test" ? [node] : [node, ...node.children.flatMap(nodesOf)]
+  node._tag === "Suite" ? [node, ...node.children.flatMap(nodesOf)] : [node]
 
 /**
  * A list of notes that hooks, layers and bodies add to, to assert on the

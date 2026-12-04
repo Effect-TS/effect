@@ -169,7 +169,7 @@ const replaceNode = (
   replacement: TestEvent.Node<TestAnnotation.Encoded>
 ): TestEvent.Node<TestAnnotation.Encoded> => {
   if (node.id === replacement.id) return replacement
-  if (node._tag === "Test") return node
+  if (node._tag !== "Suite") return node
   const isAbove = node.id === "" || replacement.id.startsWith(`${node.id}/`)
   return isAbove ? { ...node, children: node.children.map((child) => replaceNode(child, replacement)) } : node
 }
@@ -177,12 +177,14 @@ const replaceNode = (
 const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
   switch (event._tag) {
     case "Discovered": {
-      // the first is the whole tree; a later one, what a dynamic suite made, in its place
+      // the first is the whole tree; a later one, what a dynamic spec made, in its place
       const root = file.root === undefined ? event.root : replaceNode(file.root, event.root)
       const suites = new Map<string, Suite>()
       const tests = new Map<string, Test>()
       // in the order of the tree, keeping how each suite and test outside the new nodes is going
       const add = (node: TestEvent.Node<TestAnnotation.Encoded>, isNew: boolean): void => {
+        // a spec still to be made has no status: what it makes will
+        if (node._tag === "Dynamic") return
         const status = node.selected ? "pending" : "excluded"
         if (node._tag === "Test") {
           const test = isNew ? undefined : file.tests.get(node.id)

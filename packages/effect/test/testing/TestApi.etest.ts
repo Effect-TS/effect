@@ -310,19 +310,23 @@ export default Test.root({ label: "The test API", timeout: "10 seconds" })(funct
   })
 
   // ---------------------------------------------------------------------------
-  // 9. Dynamic suites: specs an Effect makes when the run reaches them
+  // 9. Dynamic specs: a spec an Effect makes when the run reaches it
   // ---------------------------------------------------------------------------
 
-  yield* Test.suite({ label: "9. dynamic suites", shared: Database.layer })(function*() {
+  yield* Test.suite({ label: "9. dynamic specs", shared: Database.layer })(function*() {
     yield* Test.beforeAll(Database.use((database) => Effect.sync(() => void database.rows.push("ada", "grace"))))
 
-    // the maker is the suite's, as a hook is: it sees `shared` layers
-    yield* Test.dynamic("make a test per row found")(function*() {
+    // the maker is the suite's, as a hook is: it sees `shared` layers. It
+    // makes one suite or one test, which takes its place, with its own label
+    // and options
+    yield* Test.dynamic(function*() {
       const { rows } = yield* Database
-      return rows.map((row) =>
-        Test.test(`for ${row}`)(function*() {
-          assert.include((yield* Database).rows, row)
-        })
+      return Test.suite("make a test per row found")(
+        rows.map((row) =>
+          Test.test(`for ${row}`)(function*() {
+            assert.include((yield* Database).rows, row)
+          })
+        )
       )
     })
   })

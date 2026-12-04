@@ -102,7 +102,7 @@ describe("Test.root", () => {
       Test.beforeAll(Effect.service(Database)),
       Test.beforeEach(Effect.service(Database)),
       Test.test("direct")(Effect.all([Effect.service(Database), Effect.service(Orders)])),
-      Test.dynamic("dyn")(
+      Test.dynamic(
         Effect.map(Effect.service(Database), () => Test.test("made")(Effect.service(Orders)))
       ),
       Test.suite({ label: "nested", shared: Orders.layer })([
@@ -116,7 +116,7 @@ describe("Test.root", () => {
       yield* Test.beforeAll(Effect.service(Database))
       yield* Test.beforeEach(Effect.service(Database))
       yield* Test.test("direct")(Effect.all([Effect.service(Database), Effect.service(Orders)]))
-      yield* Test.dynamic("dyn")(
+      yield* Test.dynamic(
         Effect.map(Effect.service(Database), () => Test.test("made")(Effect.service(Orders)))
       )
     })
@@ -138,7 +138,7 @@ describe("Test.root", () => {
   it("rejects a hook or dynamic maker needing a service only the root's layer provides", () => {
     // Finding: `RootBody` has two overloaded call signatures (list and block), so TypeScript
     // reports TS2769 on the call expression (list) or `function*()` (block) rather than on the
-    // offending child line; the diagnostic still identifies `Hook<Orders>` / `Provided<never, Orders, ...>`
+    // offending child line; the diagnostic still identifies `Hook<Orders>` / `Spec<never, Orders>`
     // as not assignable to `Child<Database | Orders, Database>`.
     // @ts-expect-error Type 'Hook<Orders>' is not assignable to type 'Child<Database | Orders, Database>'
     Test.root({ shared: Database.layer, layer: app })([
@@ -146,9 +146,9 @@ describe("Test.root", () => {
       Test.test("t")(Effect.service(Orders))
     ])
 
-    // @ts-expect-error Type 'Provided<never, Orders, never, never>' is not assignable to type 'Child<Database | Orders, Database>'
+    // @ts-expect-error Type 'Spec<never, Orders>' is not assignable to type 'Child<Database | Orders, Database>'
     Test.root({ shared: Database.layer, layer: app })([
-      Test.dynamic("d")(Effect.map(Effect.service(Orders), () => Test.test("t")(Effect.void))),
+      Test.dynamic(Effect.map(Effect.service(Orders), () => Test.test("t")(Effect.void))),
       Test.test("t")(Effect.service(Orders))
     ])
 
@@ -172,7 +172,7 @@ describe("Test.root", () => {
       ])
     ])
     expect(shopRoot).type.not.toBeCallableWith(function*() {
-      yield* Test.dynamic("d")(Effect.map(Effect.service(Orders), () => Test.test("t")(Effect.void)))
+      yield* Test.dynamic(Effect.map(Effect.service(Orders), () => Test.test("t")(Effect.void)))
     })
   })
 

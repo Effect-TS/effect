@@ -251,23 +251,25 @@ export default Test.root("Settings")(function*() {
         name: "dynamic maker",
         makeSpec: (capture) =>
           Test.suite({ label: "outer", env: { A: "outer", B: "outer" } })([
-            Test.dynamic({ label: "inner", env: { B: "suite" } })(function*() {
-              capture(yield* readSuiteVars)
-              return [Test.test({ label: "t", env: { B: "test", C: "test" } })(Effect.void)]
-            })
+            Test.suite({ label: "inner", env: { B: "suite" } })([
+              Test.dynamic(function*() {
+                capture(yield* readSuiteVars)
+                return Test.test({ label: "t", env: { B: "test", C: "test" } })(Effect.void)
+              })
+            ])
           ])
       },
       {
-        name: "dynamic suite ignore Effect",
+        name: "ignore Effect above a dynamic spec",
         makeSpec: (capture) =>
           Test.suite({ label: "outer", env: { A: "outer", B: "outer" } })([
-            Test.dynamic({
+            Test.suite({
               label: "inner",
               env: { B: "suite" },
               ignore: Effect.as(Effect.map(readSuiteVars, capture), true)
-            })(function*() {
-              return [Test.test({ label: "t", env: { B: "test", C: "test" } })(Effect.void)]
-            })
+            })([
+              Test.dynamic(Effect.succeed(Test.test({ label: "t", env: { B: "test", C: "test" } })(Effect.void)))
+            ])
           ])
       }
     ]

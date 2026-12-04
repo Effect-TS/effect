@@ -30,7 +30,7 @@ describe("TestExecutor", () => {
     expect(TestExecutor.run(both)).type.toBe<Effect.Effect<TestExecutor.Summary, never, A | B>>()
     expect(TestExecutor.stream(both)).type.toBe<Stream.Stream<TestEvent.Event, never, A | B>>()
 
-    const dynamic = Test.dynamic("dyn")(
+    const dynamic = Test.dynamic(
       Effect.map(Effect.service(B), () => Test.test("t")(Effect.service(A)))
     )
     expect(TestExecutor.run(dynamic)).type.toBe<Effect.Effect<TestExecutor.Summary, never, A | B>>()

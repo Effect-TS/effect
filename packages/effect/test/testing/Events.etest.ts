@@ -90,46 +90,20 @@ export default Test.root("Events")(function*() {
       }
     )
 
-    yield* Test.test("each dynamic suite made emits one more Discovered in the order the run reached them")(
+    yield* Test.test("each dynamic spec made emits one more Discovered in the order the run reached them")(
       function*() {
         const run = yield* runSpec(
           Test.suite("root")(function*() {
-            yield* Test.dynamic("first")(Effect.succeed([Test.test("a")(Effect.void)]))
-            yield* Test.dynamic("second")(Effect.succeed([Test.test("b")(Effect.void), Test.test("c")(Effect.void)]))
+            yield* Test.dynamic(Effect.succeed(Test.suite("first")([Test.test("a")(Effect.void)])))
+            yield* Test.dynamic(Effect.succeed(Test.test("second")(Effect.void)))
           })
         )
 
         const discovered = run.events.filter((event) => event._tag === "Discovered")
-        assert.strictEqual(discovered.length, 3)
-
-        const initial = discovered[0].root
-        assert.strictEqual(initial._tag, "Suite")
-        if (initial._tag !== "Suite") return
         assert.deepStrictEqual(
-          initial.children.map((child) =>
-            child._tag === "Suite"
-              ? { id: child.id, dynamic: child.dynamic, children: child.children.length }
-              : undefined
-          ),
-          [
-            { id: "0", dynamic: true, children: 0 },
-            { id: "1", dynamic: true, children: 0 }
-          ]
+          discovered.map((event) => renderTree(event.root)),
+          ["{ <0> <1>}", "{0 0/0}", "1"]
         )
-
-        assert.strictEqual(discovered[1].root.id, "0")
-        assert.strictEqual(discovered[1].root._tag, "Suite")
-        if (discovered[1].root._tag === "Suite") {
-          assert.isUndefined(discovered[1].root.dynamic)
-          assert.deepStrictEqual(discovered[1].root.children.map((child) => child.id), ["0/0"])
-        }
-
-        assert.strictEqual(discovered[2].root.id, "1")
-        assert.strictEqual(discovered[2].root._tag, "Suite")
-        if (discovered[2].root._tag === "Suite") {
-          assert.isUndefined(discovered[2].root.dynamic)
-          assert.deepStrictEqual(discovered[2].root.children.map((child) => child.id), ["1/0", "1/1"])
-        }
       }
     )
   })
@@ -223,12 +197,10 @@ export default Test.root("Events")(function*() {
                 settings: { timeout: Duration.seconds(3), retries: 1, env: { KEY: "val", DROP: null } }
               },
               {
-                _tag: "Suite",
+                _tag: "Dynamic",
                 id: "1",
-                labels: ["root", "dyn"],
-                selected: true,
-                dynamic: true,
-                children: []
+                labels: ["root"],
+                selected: true
               }
             ]
           }
@@ -252,10 +224,7 @@ export default Test.root("Events")(function*() {
             assert.strictEqual(first.settings.retries, 1)
             assert.deepStrictEqual(first.settings.env, { KEY: "val", DROP: null })
           }
-          assert.strictEqual(second._tag, "Suite")
-          if (second._tag === "Suite") {
-            assert.strictEqual(second.dynamic, true)
-          }
+          assert.deepStrictEqual(second, { _tag: "Dynamic", id: "1", labels: ["root"], selected: true })
         })
       },
       {

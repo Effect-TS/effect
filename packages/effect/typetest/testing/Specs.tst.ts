@@ -82,7 +82,7 @@ describe("Test.fn", () => {
 
 describe("labels", () => {
   // U4
-  it("requires a label on tests and makes it optional on suites, roots and dynamic suites", () => {
+  it("requires a label on tests, makes it optional on suites and roots, and takes none on dynamic specs", () => {
     expect(Test.test).type.toBeCallableWith("a")
     expect(Test.test).type.toBeCallableWith({ label: "a" })
     expect(Test.test).type.not.toBeCallableWith()
@@ -123,9 +123,8 @@ describe("labels", () => {
         return Test.test("t")(Effect.void)
       })
     ).type.toBe<Test.Spec<never, never>>()
-    expect(Test.dynamic({ retries: 1 })(Effect.succeed(Test.test("t")(Effect.void)))).type.toBe<
-      Test.Spec<never, never>
-    >()
+    expect(Test.dynamic).type.not.toBeCallableWith("d")
+    expect(Test.dynamic).type.not.toBeCallableWith({ label: "d" })
   })
 })
 
@@ -205,7 +204,7 @@ describe("Test.suite", () => {
 
 describe("Test.dynamic", () => {
   // U7
-  it("puts the needs of made specs in R and the maker's needs in S, without Scope", () => {
+  it("puts the needs of what it makes in R and the maker's needs in S, without Scope", () => {
     const fromEffect = Test.dynamic(
       Effect.map(Effect.service(Alpha), () => Test.test("t")(Effect.service(Beta)))
     )
@@ -217,76 +216,69 @@ describe("Test.dynamic", () => {
     })
     expect(fromGen).type.toBe<Test.Spec<Beta, Alpha>>()
 
-    const fromIterable = Test.dynamic("iter")(
-      Effect.map(Effect.service(Alpha), () => [
-        Test.test("t1")(Effect.service(Beta)),
-        Test.suite("inner")([
-          Test.beforeAll(Effect.service(Gamma)),
-          Test.test("t2")(Effect.service(Delta))
-        ])
-      ])
+    const madeSuite = Test.dynamic(
+      Effect.map(Effect.service(Alpha), () =>
+        Test.suite("made")([
+          Test.test("t1")(Effect.service(Beta)),
+          Test.suite("inner")([
+            Test.beforeAll(Effect.service(Gamma)),
+            Test.test("t2")(Effect.service(Delta))
+          ])
+        ]))
     )
-    expect(fromIterable).type.toBe<Test.Spec<Beta | Delta, Alpha | Gamma>>()
+    expect(madeSuite).type.toBe<Test.Spec<Beta | Delta, Alpha | Gamma>>()
 
-    const scopedUnlabeled = Test.dynamic(function*() {
-      yield* Effect.acquireRelease(Effect.service(Alpha), () => Effect.void)
-      return Test.test("t")(Effect.service(Beta))
-    })
-    expect(scopedUnlabeled).type.toBe<Test.Spec<Beta, Alpha>>()
-
-    const scopedLabeled = Test.dynamic("scoped")(
+    const scopedEffect = Test.dynamic(
       Effect.map(
         Effect.acquireRelease(Effect.service(Alpha), () => Effect.void),
         () => Test.test("t")(Effect.service(Beta))
       )
     )
-    expect(scopedLabeled).type.toBe<Test.Spec<Beta, Alpha>>()
+    expect(scopedEffect).type.toBe<Test.Spec<Beta, Alpha>>()
 
-    const labeledGen = Test.dynamic("gen")(function*() {
+    const scopedGen = Test.dynamic(function*() {
       yield* Effect.acquireRelease(Effect.service(Alpha), () => Effect.void)
       return Test.test("t")(Effect.service(Beta))
     })
-    expect(labeledGen).type.toBe<Test.Spec<Beta, Alpha>>()
+    expect(scopedGen).type.toBe<Test.Spec<Beta, Alpha>>()
   })
 
   // U8
-  it("accepts a spec or an iterable of specs and rejects anything else", () => {
-    const singleCase = Test.dynamic("case")(Effect.succeed(Test.test("t")(Effect.void)))
-    expect(singleCase).type.toBe<Test.Spec<never, never>>()
+  it("takes a maker of a spec and nothing else: no label, no options, no list", () => {
+    expect(Test.dynamic(Effect.succeed(Test.test("t")(Effect.void)))).type.toBe<Test.Spec<never, never>>()
+    expect(Test.dynamic(Effect.succeed(Test.fn("t")(() => {})))).type.toBe<Test.Spec<never, never>>()
+    expect(Test.dynamic(Effect.succeed(Test.prop("p")([Schema.Int], () => true)))).type.toBe<
+      Test.Spec<never, never>
+    >()
+    expect(Test.dynamic(Effect.succeed(Test.suite("s")([Test.test("t")(Effect.void)])))).type.toBe<
+      Test.Spec<never, never>
+    >()
 
-    const singleSuite = Test.dynamic("suite")(Effect.succeed(Test.suite("s")([Test.test("t")(Effect.void)])))
-    expect(singleSuite).type.toBe<Test.Spec<never, never>>()
+    // the types take a dynamic spec, as it is a spec; making one fails the run
+    expect(Test.dynamic(Effect.succeed(Test.dynamic(Effect.succeed(Test.test("t")(Effect.void)))))).type.toBe<
+      Test.Spec<never, never>
+    >()
 
-    const nestedDynamic = Test.dynamic("dyn")(
-      Effect.succeed(Test.dynamic("inner")(Effect.succeed(Test.test("t")(Effect.void))))
-    )
-    expect(nestedDynamic).type.toBe<Test.Spec<never, never>>()
+    expect(Test.dynamic).type.not.toBeCallableWith("d")
+    expect(Test.dynamic).type.not.toBeCallableWith({ label: "d" })
+    expect(Test.dynamic).type.not.toBeCallableWith({ label: "d", timeout: "2 seconds" })
+    expect(Test.dynamic).type.not.toBeCallableWith({ shared: alphaLayer })
 
-    const iterable = Test.dynamic("set")(Effect.succeed(new Set([Test.test("t")(Effect.void)])))
-    expect(iterable).type.toBe<Test.Spec<never, never>>()
-
-    const labeled = Test.dynamic("invalid")
-    expect(labeled).type.not.toBeCallableWith(Effect.void)
-    expect(labeled).type.not.toBeCallableWith(Effect.succeed(42))
-    expect(labeled).type.not.toBeCallableWith(Effect.succeed("spec"))
-    expect(labeled).type.not.toBeCallableWith(Effect.succeed(Test.beforeEach(Effect.void)))
-    expect(labeled).type.not.toBeCallableWith(
-      Effect.succeed([Test.test("t")(Effect.void), Test.beforeEach(Effect.void)])
-    )
-    expect(labeled).type.not.toBeCallableWith(function*() {
-      yield* Effect.void
+    expect(Test.dynamic).type.not.toBeCallableWith(Effect.succeed([Test.test("t")(Effect.void)]))
+    expect(Test.dynamic).type.not.toBeCallableWith(Effect.succeed(new Set([Test.test("t")(Effect.void)])))
+    expect(Test.dynamic).type.not.toBeCallableWith(function*() {
+      return [Test.test("t")(Effect.void)]
     })
-    expect(labeled).type.not.toBeCallableWith(function*() {
-      return 42
-    })
-    expect(labeled).type.not.toBeCallableWith(() => Test.test("t")(Effect.void))
-
     expect(Test.dynamic).type.not.toBeCallableWith(Effect.void)
     expect(Test.dynamic).type.not.toBeCallableWith(Effect.succeed(42))
     expect(Test.dynamic).type.not.toBeCallableWith(Effect.succeed(Test.beforeEach(Effect.void)))
     expect(Test.dynamic).type.not.toBeCallableWith(function*() {
+      yield* Effect.void
+    })
+    expect(Test.dynamic).type.not.toBeCallableWith(function*() {
       return 42
     })
+    expect(Test.dynamic).type.not.toBeCallableWith(() => Test.test("t")(Effect.void))
   })
 })
 
@@ -417,8 +409,11 @@ describe("options and test services", () => {
     ])
     expect(suiteSpec).type.toBe<Test.Spec<Alpha, Beta>>()
 
-    const dynamicSpec = Test.dynamic({ label: "d", timeout: "2 seconds" })(
-      Effect.map(Effect.service(Beta), () => Test.test("t")(Effect.service(Alpha)))
+    const dynamicSpec = Test.dynamic(
+      Effect.map(Effect.service(Beta), () =>
+        Test.suite({ label: "d", timeout: "2 seconds" })([
+          Test.test("t")(Effect.service(Alpha))
+        ]))
     )
     expect(dynamicSpec).type.toBe<Test.Spec<Alpha, Beta>>()
 
@@ -453,7 +448,6 @@ describe("options and test services", () => {
     expect(Test.fn).type.not.toBeCallableWith({ label: "t", ignore: serviceIgnore })
     expect(Test.prop).type.not.toBeCallableWith({ label: "p", ignore: serviceIgnore })
     expect(Test.suite).type.not.toBeCallableWith({ label: "s", shared: alphaLayer, ignore: serviceIgnore })
-    expect(Test.dynamic).type.not.toBeCallableWith({ label: "d", shared: alphaLayer, ignore: serviceIgnore })
     expect(Test.root).type.not.toBeCallableWith({ shared: alphaLayer, ignore: serviceIgnore })
   })
 

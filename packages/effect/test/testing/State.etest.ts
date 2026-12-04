@@ -528,7 +528,7 @@ export default Test.root("State")(function*() {
     })
   })
 
-  yield* Test.suite("failed setup, dynamic suites and suite output")(function*() {
+  yield* Test.suite("failed setup, dynamic specs and suite output")(function*() {
     yield* Test.test("a test whose beforeAll failed ends failed without having started")(function*() {
       const { state } = yield* foldSpec(
         Test.suite("db")(function*() {
@@ -552,15 +552,17 @@ export default Test.root("State")(function*() {
       }
     })
 
-    yield* Test.test("a state keeps tests of a dynamic suite in the order of the tree once discovered")(function*() {
+    yield* Test.test("a state keeps what a dynamic spec made in the order of the tree once discovered")(function*() {
       const { state } = yield* foldSpec(
         Test.suite("root")(function*() {
           yield* Test.test("before")(Effect.void)
-          yield* Test.dynamic("generated")(
-            Effect.succeed([
-              Test.test("first")(Effect.void),
-              Test.test("second")(Effect.void)
-            ])
+          yield* Test.dynamic(
+            Effect.succeed(
+              Test.suite("generated")([
+                Test.test("first")(Effect.void),
+                Test.test("second")(Effect.void)
+              ])
+            )
           )
           yield* Test.test("after")(Effect.void)
         })
@@ -576,6 +578,21 @@ export default Test.root("State")(function*() {
           ["2", "root › after", "passed"]
         ]
       )
+    })
+
+    yield* Test.test("a spec still to be made has no state of its own")(function*() {
+      const { state } = yield* foldSpec(
+        Test.suite("root")(function*() {
+          yield* Test.test("before")(Effect.void)
+          yield* Test.suite({ label: "later", ignore: true })([
+            Test.dynamic(Effect.succeed(Test.test("made")(Effect.void)))
+          ])
+        })
+      )
+
+      const file = state.files.get(0)!
+      assert.deepStrictEqual(Array.from(file.suites.keys()), ["", "1"])
+      assert.deepStrictEqual(Array.from(file.tests.keys()), ["0"])
     })
 
     yield* Test.test("a suite's state holds its recorded annotations and its failure")(function*() {

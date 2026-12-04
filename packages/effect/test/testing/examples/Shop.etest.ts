@@ -367,14 +367,16 @@ export default Test.root({
 
   // a test for every product the database has in stock, known only once the
   // run reaches it: it sees the database the `beforeAll` seeded
-  yield* Test.dynamic("sells every product in stock")(function*() {
+  yield* Test.dynamic(function*() {
     const products = yield* Database.use((db) => db.products)
-    return products.filter((product) => product.stock > 0).map((product) =>
-      Test.test({ label: product.name })(function*() {
-        const before = yield* stockOf(product.sku)
-        yield* (yield* Orders).checkout("ada@example.com", [{ sku: product.sku, quantity: 1 }])
-        assert.strictEqual(yield* stockOf(product.sku), before - 1)
-      })
+    return Test.suite("sells every product in stock")(
+      products.filter((product) => product.stock > 0).map((product) =>
+        Test.test({ label: product.name })(function*() {
+          const before = yield* stockOf(product.sku)
+          yield* (yield* Orders).checkout("ada@example.com", [{ sku: product.sku, quantity: 1 }])
+          assert.strictEqual(yield* stockOf(product.sku), before - 1)
+        })
+      )
     )
   })
 })

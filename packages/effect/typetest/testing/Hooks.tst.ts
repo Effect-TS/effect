@@ -178,37 +178,38 @@ describe("Test hooks", () => {
   })
 
   // U26
-  it("covers a dynamic maker's needs with shared only, never with layer", () => {
-    const ownShared = Test.dynamic({ label: "d", shared: layerA })(
-      Effect.map(Effect.service(A), () => Test.test("t")(Effect.void))
-    )
-    expect(ownShared).type.toBe<Test.Spec<never, never>>()
-
-    const ownLayer = Test.dynamic({ label: "d", layer: layerA })(
-      Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A)))
-    )
-    expect(ownLayer).type.toBe<Test.Spec<never, A>>()
-
+  it("covers a dynamic maker's needs with a shared layer above only, never with a layer", () => {
     const outerShared = Test.suite({ label: "s", shared: layerA })([
-      Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("t")(Effect.void)))
+      Test.dynamic(Effect.map(Effect.service(A), () => Test.test("t")(Effect.void)))
     ])
     expect(outerShared).type.toBe<Test.Spec<never, never>>()
 
     const outerLayer = Test.suite({ label: "s", layer: layerA })([
-      Test.dynamic("d")(Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A))))
+      Test.dynamic(Effect.map(Effect.service(A), () => Test.test("t")(Effect.service(A))))
     ])
     expect(outerLayer).type.toBe<Test.Spec<never, A>>()
 
-    const genOwnShared = Test.dynamic({ label: "d", shared: layerA })(function*() {
-      yield* Effect.service(A)
-      return Test.test("t")(Effect.void)
-    })
-    expect(genOwnShared).type.toBe<Test.Spec<never, never>>()
+    const genOuterShared = Test.suite({ label: "s", shared: layerA })([
+      Test.dynamic(function*() {
+        yield* Effect.service(A)
+        return Test.test("t")(Effect.void)
+      })
+    ])
+    expect(genOuterShared).type.toBe<Test.Spec<never, never>>()
 
-    const genOwnLayer = Test.dynamic({ label: "d", layer: layerA })(function*() {
-      yield* Effect.service(A)
-      return Test.test("t")(Effect.service(A))
-    })
-    expect(genOwnLayer).type.toBe<Test.Spec<never, A>>()
+    const genOuterLayer = Test.suite({ label: "s", layer: layerA })([
+      Test.dynamic(function*() {
+        yield* Effect.service(A)
+        return Test.test("t")(Effect.service(A))
+      })
+    ])
+    expect(genOuterLayer).type.toBe<Test.Spec<never, A>>()
+  })
+
+  it("never covers a dynamic maker's needs with the layers of what it makes", () => {
+    const madeShared = Test.dynamic(
+      Effect.map(Effect.service(A), () => Test.suite({ label: "made", shared: layerA })([Test.test("t")(Effect.void)]))
+    )
+    expect(madeShared).type.toBe<Test.Spec<never, A>>()
   })
 })

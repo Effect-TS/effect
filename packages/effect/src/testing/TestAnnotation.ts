@@ -437,7 +437,7 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
 /**
  * The output captured while a test ran: every log, in order. A suite has
  * one too: the logs of what it ran itself, its `shared` layer, its hooks,
- * those around each test included, and, for a dynamic suite, what made it
+ * those around each test included, and what made its dynamic specs
  * (`TestEvent.SuiteEnded`).
  *
  * **Details**

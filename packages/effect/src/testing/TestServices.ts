@@ -5,7 +5,7 @@
  * {@link live} ones runs the tests that see it on them instead.
  *
  * They are the tests' alone. What a suite runs itself, its `shared` layer,
- * its hooks and its dynamic suites, runs with the live clock and random
+ * its hooks and what makes its dynamic specs, runs with the live clock and random
  * generator, the environment variables of the suite's settings, and a
  * logger and a `TestConsole` of the suite.
  *
