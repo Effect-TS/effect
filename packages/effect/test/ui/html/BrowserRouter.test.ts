@@ -1254,4 +1254,105 @@ describe("BrowserRouter", { concurrent: false }, () => {
         expect(root.model()).toBe("")
       }).pipe(Effect.scoped)
     }))
+
+  it.effect("preserves history indices, drafts and blocked reverts after native fragment navigation", () =>
+    Effect.gen(function*() {
+      const Draft = Html.component({
+        name: "Draft",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "",
+        update: (_, text) => text,
+        view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
+      })
+      const HashDraftApp = Html.component({
+        name: "HashDraftApp",
+        props: Schema.Struct({ route: AppRoute }),
+        model: AppRoute,
+        message: AppRoute
+      }).make({
+        init: ($) => $.props.route,
+        update: (_, route) => route,
+        subscriptions: ({ model: route }) => [
+          Router.subscription(AppRoute, route, (next) => next)
+        ],
+        view: (h, route) =>
+          AppRoute.match(route, {
+            Person: (person) => Draft(h, { key: AppRoute.print(person), props: {} }),
+            Home: () => h.h1("Home"),
+            Search: () => h.h1("Search"),
+            Slow: () => h.h1("Slow"),
+            NotFound: () => h.h1("Not found")
+          })
+      })
+      const nativeHashPush = (hash: string) => {
+        window.history.pushState(null, "", hash)
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      }
+
+      window.history.replaceState(null, "", "/#/")
+      const app = yield* container
+      const context = yield* Layer.build(BrowserRouter.layerHash({ routes: AppRoute }))
+      const router = Context.get(context, Router.Router)
+      yield* Effect.flatMap(
+        Router.currentRoute(AppRoute),
+        (route) => BrowserHost.mountEffect(HashDraftApp, { route }, app)
+      ).pipe(Effect.provideContext(context))
+      yield* tick
+
+      const input = () => HtmlLocator.getByRole(app, "textbox") as HTMLInputElement
+
+      yield* router.push(AppRoute.Person({ params: { id: 1 } }))
+      yield* tick
+      HtmlLocator.type(input(), "draft 1")
+      yield* tick
+
+      yield* router.push(AppRoute.Person({ params: { id: 2 } }))
+      yield* tick
+      HtmlLocator.type(input(), "draft 2")
+      yield* tick
+
+      nativeHashPush("#/people/5")
+      yield* tick
+      expect(router.location().index).toBe(3)
+      expect(router.location().action).toBe("push")
+
+      yield* router.push(AppRoute.Person({ params: { id: 9 } }))
+      yield* tick
+      expect(router.location().index).toBe(4)
+
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#/people/5")
+      expect(router.location().index).toBe(3)
+
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#/people/2")
+      expect(router.location().index).toBe(2)
+      expect(input().value).toBe("draft 2")
+
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#/people/1")
+      expect(router.location().index).toBe(1)
+      expect(input().value).toBe("draft 1")
+
+      // A blocked native fragment push reverts back to the original entry.
+      const block = yield* Scope.make()
+      yield* router.block("editing").pipe(Scope.provide(block))
+      nativeHashPush("#/people/7")
+      yield* tick
+      yield* tick
+      expect(window.location.hash).toBe("#/people/1")
+      expect(router.location().index).toBe(1)
+      expect(input().value).toBe("draft 1")
+
+      yield* Scope.close(block, Exit.void)
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#/")
+      expect(router.location().index).toBe(0)
+    }).pipe(Effect.scoped))
 })

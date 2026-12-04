@@ -1637,7 +1637,8 @@ export class PrefetchEntryNotWatched extends Data.TaggedClass("PrefetchEntryNotW
  * `popstate` does. Pass `true` as the callback's third argument when the
  * host already animated the traversal to suppress a second view transition.
  * `state` is opaque to the history; the Router stores the entry's index and
- * its history-restore snapshot in it.
+ * its history-restore snapshot in it. An entry reported without Router state
+ * is taken as one the host pushed after the current entry.
  *
  * @stability experimental
  * @category models
@@ -2548,16 +2549,23 @@ const build = (
       const left = queued
       queued = undefined
       const entry = readState(state)
-      const target = entry?.index ?? 0
       if (reverting > 0) {
         reverting--
-        index = target
+        index = entry?.index ?? index
         if (reverting === 0 && reverted !== undefined) {
           const write = reverted
           reverted = undefined
-          if (write.index === target) replaceQuiet(write.url, write.state)
+          if (write.index === index) replaceQuiet(write.url, write.state)
         }
         return
+      }
+      const target = entry?.index ?? index + 1
+      const action = entry === undefined ? "push" : "pop"
+      if (entry === undefined) {
+        for (const key of snapshots.keys()) {
+          if (key >= target) snapshots.delete(key)
+        }
+        replaceNow(href, writeState({ index: target }))
       }
       const [url, hash] = split(href)
       const found = routes.resolve(url)
@@ -2582,10 +2590,11 @@ const build = (
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
         const moved = hash !== current.hash
-        if (moved) options.onLeave?.(index)
+        if (action === "push") leave()
+        else if (moved) options.onLeave?.(index)
         index = target
-        current = { ...current, hash, index, action: "pop" }
-        if (moved) options.onHash?.(hash, "pop", target)
+        current = { ...current, hash, index, action }
+        if (moved) options.onHash?.(hash, action, target)
         publish(current)
         return
       }
@@ -2598,7 +2607,7 @@ const build = (
         route: found.value.route,
         url: printed,
         hash,
-        action: "pop",
+        action,
         seq: current.seq + 1,
         index
       }, {
