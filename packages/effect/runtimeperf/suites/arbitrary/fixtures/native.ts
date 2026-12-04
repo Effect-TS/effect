@@ -113,6 +113,47 @@ const fixedRecordSample = (keyCount: number) => {
 export const recordSample4Keys = () => fixedRecordSample(4)
 export const recordSample512Keys = () => fixedRecordSample(512)
 
+const firstPatternSample = (pattern: RegExp, size: number) => {
+  const schema = Schema.String.check(Schema.isPattern(pattern))
+  return {
+    run: () => Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, size, seed: 1 })),
+    validate: (values: ReadonlyArray<string>) => {
+      assert.equal(values.length, 1)
+      assert.ok(values[0].length <= size && pattern.test(values[0]))
+    }
+  }
+}
+
+export const regExpUnreachableRepeat = () => firstPatternSample(/^(?:a{65535}|b)$/, 16_384)
+
+export const regExpSparseConcat = () => {
+  const long = "x".repeat(4_096)
+  return firstPatternSample(new RegExp(`^(?:a|${long})(?:b|${long})$`), 8_192)
+}
+
+export const regExpConcatMissingLength = () => firstPatternSample(/^(?:|a{2,})(?:|b{2,})$/, 8_192)
+
+export const regExpConcatWideGap = () => firstPatternSample(/^a{0,1024}(?:|b{1025,})$/, 8_192)
+
+export const regExpPrefixedRepeat = () => {
+  const pattern = new RegExp(`^${"z".repeat(17)}(?:a|bb){128}$`)
+  const schema = Schema.String.check(Schema.isPattern(pattern), Schema.isBetweenLength(257, 257))
+  const program = Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, seed: 1 })
+  return { run: () => Effect.runSync(program), validate: validateSchemaValues(schema, 1) }
+}
+
+export const regExpRepeatAfterLargerSample = () => {
+  const arbitrary = Arbitrary.schema(Schema.String.check(Schema.isPattern(/^(?:a|b{2048})*$/)))
+  const sample = (size: number) => Arbitrary.sampleEffect(arbitrary, { count: 1, size, seed: 0 })
+  Effect.runSync(sample(2_048))
+  const program = sample(2_047)
+  const expected = ["a".repeat(2_047)]
+  return {
+    run: () => Effect.runSync(program),
+    validate: (values: ReadonlyArray<string>) => assert.deepEqual(values, expected)
+  }
+}
+
 export const regExpGrowingSizes = () => {
   const pattern = /^[a-z]+(?:\.[a-z]+)*$/
   const schema = Schema.String.check(Schema.isPattern(pattern))

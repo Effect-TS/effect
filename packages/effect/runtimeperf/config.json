@@ -38,6 +38,56 @@
               "size": 100
             },
             {
+              "name": "regexp-unreachable-repeat-native",
+              "export": "regExpUnreachableRepeat",
+              "scenario": "arbitrary-regexp-unreachable-repeat",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 16384
+            },
+            {
+              "name": "regexp-sparse-concat-native",
+              "export": "regExpSparseConcat",
+              "scenario": "arbitrary-regexp-sparse-concat",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-concat-missing-length-native",
+              "export": "regExpConcatMissingLength",
+              "scenario": "arbitrary-regexp-concat-missing-length",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-concat-wide-gap-native",
+              "export": "regExpConcatWideGap",
+              "scenario": "arbitrary-regexp-concat-wide-gap",
+              "operation": "derive-and-sample-pattern",
+              "family": "regexp-lengths",
+              "size": 8192
+            },
+            {
+              "name": "regexp-prefixed-repeat-native",
+              "export": "regExpPrefixedRepeat",
+              "scenario": "arbitrary-regexp-prefixed-repeat",
+              "operation": "sample-pattern",
+              "family": "regexp-lengths",
+              "path": "valid",
+              "size": 257
+            },
+            {
+              "name": "regexp-repeat-after-larger-sample-native",
+              "export": "regExpRepeatAfterLargerSample",
+              "scenario": "arbitrary-regexp-repeat-after-larger-sample",
+              "operation": "sample-pattern",
+              "family": "regexp-lengths",
+              "path": "valid",
+              "size": 2047
+            },
+            {
               "name": "record-sample-4-keys-native",
               "export": "recordSample4Keys",
               "scenario": "arbitrary-record-sample-4-keys",

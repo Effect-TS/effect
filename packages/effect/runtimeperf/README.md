@@ -133,9 +133,7 @@ The `arbitrary` suite compares the native public API with direct fast-check v4 a
 measures derivation through the first recursive sample, steady-state recursive
 sampling, optional-Struct sampling, fixed-length string generation to exercise constraint pushdown,
 bounded Number generation, direct Uint8Array generation, a rare residual filter, a fixed-length unique array, and a
-mixed regular expression through cold derivation, warm generation, and shrinking. The Effect-only `arbitrary-scaling` suite samples
-a nested repetition at every size from zero through 100, rebuilding the arbitrary for each measured operation so
-base/head comparisons perform the same exploration and include length-analysis costs. It also covers literal sampling as
+mixed regular expression through cold derivation, warm generation, and shrinking. It also covers literal sampling as
 a runner baseline and the public `map`, `filter`, `filterMap`, and `all` combinators for tuples and records. The failure
 paths include a filtered failure with rejected shrink candidates, dependent `flatMap` sampling, shrinking, replay, a
 passing property, a failure that shrinks from `1000` to `1`, and replay of that failure. The
@@ -153,8 +151,13 @@ starts from the same explicit sequence in both engines, using a fixed seed for n
 fast-check. Base/head validation preserves the failure without requiring identical shrunk outputs, so its timing also
 reflects changes in how much of the shrink tree is explored. The runtime regression tests assert the smaller result.
 
-The `arbitrary-scaling` suite also measures generating records with exactly 4 or 512 distinct keys.
-Both cases use eight-character string keys and null values to exercise duplicate-key checks at each size.
+The Effect-only `arbitrary-scaling` suite samples a nested repetition at every size from zero through 100.
+Each measured operation rebuilds the arbitrary, so comparisons include the cost of discovering which lengths fit.
+The suite also measures the first sample for a repetition that cannot fit and for groups with
+sparse lengths, a missing length, or a gap of 1,024 lengths in the second group. A separate case repeatedly
+samples 257-character strings with a 17-character prefix and a 240-character repetition.
+Another samples at size 2,048, then times samples at size 2,047, where only the shorter alternative fits.
+The record cases use exactly 4 or 512 eight-character keys and null values to exercise duplicate-key checks at each size.
 
 The regular-expression fixtures validate the same language, and both fixed-seed warm fixtures must reach multiple
 lengths and every alternative family. Their exact distributions remain implementation-defined, so cross-library
