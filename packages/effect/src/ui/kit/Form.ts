@@ -117,7 +117,7 @@
  * if (!/<form class="signup" novalidate>/.test(html)) throw new Error("the form isn't a styled form with novalidate")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -141,7 +141,7 @@ const Submission = {
  * value in document order, for names used more than once. Files are left
  * out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -152,7 +152,7 @@ export const FormEvents = UiSchema.TaggedEnum({
 /**
  * What a `Form` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -222,7 +222,7 @@ const focusInvalid = (form: HTMLFormElement): boolean =>
  * const command = FormFocusInvalid.make({ ref: SignupForm })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -263,7 +263,7 @@ export const FormFocusInvalid: Command.Factory<
  * the form focuses the first control with `aria-invalid="true"`, inside it or
  * naming it with `form`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

@@ -12,6 +12,7 @@ import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Scope from "../../Scope.ts"
 import type * as Component from "../Component.ts"
 import type * as Steps from "../testing/Steps.ts"
+import { propsEqual } from "./equal.ts"
 import { isWatchKey } from "./queries.ts"
 import * as engine from "./story.ts"
 
@@ -132,7 +133,7 @@ export abstract class Cursor {
   given(
     model: unknown,
     queries?: { readonly [name: string]: unknown },
-    shared: ReadonlyArray<readonly [Component.Shared.Owner, unknown]> = []
+    shared: ReadonlyArray<readonly [Component.Shared.Provider, unknown]> = []
   ): this {
     const step = this.name("given")
     if (this.state.ack.acted) engine.checkGiven(this.state, step)
@@ -157,13 +158,13 @@ export abstract class Cursor {
     if (this.state.ack.acted) engine.checkGivenQueries(this.state, state, step)
     return this.replace(this.settled(state, step))
   }
-  shared(owner: Component.Shared.Owner, value: unknown): this {
+  shared(provider: Component.Shared.Provider, value: unknown): this {
     const step = this.name("shared")
     const given = (state: engine.State<any, any, any, any>) =>
       engine.update(state, {
-        shared: engine.withShared(state, [[owner, value]], step)
+        shared: engine.withShared(state, [[provider, value]], step)
       })
-    const messages = engine.sharedMessages(this.state, owner, value)
+    const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
       const state = given(this.state)
       const pruned = engine.pruneSharing(state, this.module)
@@ -190,13 +191,15 @@ export abstract class Cursor {
     return state
   }
   props(next: unknown): this {
+    const previous = this.state.props
+    const props = typeof next === "function" ? next(previous) : next
+    // Preserve the previous props object, matching the runtime.
+    if (propsEqual(previous, props)) return this.act("props", "acting", (state) => state)
+    const message = this.state.component.onPropsChange?.(props, previous)
     return this.act(
       "props",
-      "acting",
-      (state) =>
-        engine.update(state, {
-          props: typeof next === "function" ? next(state.props) : next
-        })
+      message === undefined ? "acting" : "message",
+      (state) => engine.dispatch(engine.update(state, { props }), message)
     )
   }
   subscription(key: string, message: unknown): this {
@@ -389,9 +392,9 @@ export abstract class Cursor {
       engine.acknowledgeEmitted(this.state, events, this.name("emitted"))
     )
   }
-  sent(owner: Component.Shared.Owner, message: unknown): this {
+  sent(provider: Component.Shared.Provider, message: unknown): this {
     return this.replace(
-      engine.acknowledgeSent(this.state, owner, message, this.name("sent"))
+      engine.acknowledgeSent(this.state, provider, message, this.name("sent"))
     )
   }
   keepPending(target: Steps.Target | string): this {

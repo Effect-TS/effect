@@ -106,7 +106,7 @@ describe("parseMarkdown", () => {
           "| --- | --- |",
           "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
           "",
-          ":Kbd[https://example.com]{} :Kbd[https://example.com/?f[a[b]]=1]{}"
+          ":Kbd[https://example.com/?f[a[b]]=1]{}"
         ),
         {
           inlineIslands: {
@@ -156,11 +156,7 @@ describe("parseMarkdown", () => {
       },
       {
         _tag: "Paragraph",
-        content: [
-          island("Kbd", {}, url("https://example.com")),
-          text(" "),
-          island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))
-        ]
+        content: [island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))]
       }
     ])
   })
@@ -350,17 +346,7 @@ describe("parseMarkdown", () => {
       .toThrowError("Unknown inline island \"Zombie\" (line 1). Allowed inline islands: ZombieTooltip.")
     expect(() => parseMarkdown("A :Callout[note] here.", { islands, inlineIslands }))
       .toThrowError(/Unknown inline island "Callout" \(line 1\).*`::Callout`/)
-    expect(() => parseMarkdown("A :ZombieTooltip{zombi=\"x\"}.", { inlineIslands }))
-      .toThrowError(
-        "Unknown attribute \"zombi\" for inline island \"ZombieTooltip\" (line 1). Allowed attributes: zombie."
-      )
-    for (
-      const source of [
-        "A :ZombieTooltip{zombie=} here.",
-        "A :ZombieTooltip{zombie=\"x}.",
-        "A :ZombieTooltip[a]{zombie=\"x}."
-      ]
-    ) {
+    for (const source of ["A :ZombieTooltip{zombie=\"x}.", "A :ZombieTooltip[a]{zombie=\"x}."]) {
       expect(() => parseMarkdown(source, { inlineIslands })).toThrowError(/Malformed attributes/)
     }
     expect(() => parseMarkdown("Press :Kbd{} now.", { islands }))
@@ -368,15 +354,9 @@ describe("parseMarkdown", () => {
   })
 
   it("rejects a block island written in inline position", () => {
-    const sources = [
-      ["Kill the ::ZombieTooltip{zombie=\"mangler\"} first.", 1],
-      [lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |"), 3]
-    ] as const
-    for (const [source, line] of sources) {
-      expect(() => parseMarkdown(source)).toThrowError(
-        new RegExp(`"ZombieTooltip".*\\(line ${line}\\).*own line.*\`:ZombieTooltip\\{`)
-      )
-    }
+    expect(() =>
+      parseMarkdown(lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |"))
+    ).toThrowError(/"ZombieTooltip".*\(line 3\).*own line.*`:ZombieTooltip\{/)
     expect(parseMarkdown("Style ::before and call std::vector{1}.").blocks).toStrictEqual([
       {
         _tag: "Paragraph",

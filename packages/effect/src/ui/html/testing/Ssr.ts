@@ -47,7 +47,7 @@
  * }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Clock from "../../../Clock.ts"
@@ -95,7 +95,7 @@ import * as server from "../internal/server.ts"
  * query entries the server's cache had in flight when the budget was spent,
  * or never started with a budget of 0. The client fetches those.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -122,7 +122,7 @@ export interface Ssr<out Model, in Msg, out Events = never, in Props = never> {
  * Hydration didn't adopt what the server rendered, or a check around it
  * failed. `problems` lists each one, by path, head identity or query.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -334,7 +334,7 @@ const stepLimit = 10_000
  * or modal dialog first on the client throws `InvalidStateError`, including
  * after hydration or in an instance that waited for its Layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

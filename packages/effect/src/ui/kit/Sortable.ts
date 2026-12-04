@@ -107,7 +107,7 @@
  * if (!html.includes("data-sortable-list=\"done\"")) throw new Error("the columns aren't drawn")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -130,7 +130,7 @@ import * as ListNavigation from "./ListNavigation.ts"
 /**
  * The attribute that marks a list, set to the list's id.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -139,7 +139,7 @@ export const list = listAttribute
 /**
  * The attribute that marks a row, set to the row's id.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -148,7 +148,7 @@ export const item = itemAttribute
 /**
  * The attribute that marks a row's drag handle, set to `""`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const handle = handleAttribute
 /**
  * A place in a list: the list's id and an index in it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -166,7 +166,7 @@ export const Place = PlaceSchema
 /**
  * A place in a list: the list's id and an index in it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -177,7 +177,7 @@ export type Place = typeof Place.Type
  * row moves over a list or out of every list, and `Dropped` or `Cancelled`
  * when it ends. Handle `Dropped` to update the app's row order.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -192,7 +192,7 @@ export const Event = Schema.Union([
 /**
  * What `TrackDrag` reports about a drag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -207,7 +207,7 @@ export type Event = typeof Event.Type
  * - `orientation`: how rows are laid out in a list, `"vertical"` by
  *   default. A horizontal list follows its CSS `direction`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -219,7 +219,7 @@ export const TrackDragArgs = Schema.Struct({
 /**
  * The args of `TrackDrag`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -258,7 +258,7 @@ const eventOf = (drag: Drag): Event => {
  * An element takes one mount. To combine drag tracking with other behavior,
  * merge this stream with your own inside a `Mount.makeStream` body.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -301,7 +301,7 @@ export const trackDrag = (
  *
  * In a `Scene`, simulate a drag event with `mounted(Sortable.TrackDrag, event)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */

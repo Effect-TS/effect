@@ -4,13 +4,13 @@
  * Scenes of parents: `loaded` query results, `childEmit` and slot content.
  */
 import type { Note } from "#domain/Note"
+import { Collapsible } from "#kit/Collapsible"
+import { NoteEditor, NoteEditorEvents } from "#notes/components/NoteEditor"
+import { NotePageNoDeps } from "#pages/notes/NotePage"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator, Scene } from "effect/ui/testing"
-import { Collapsible } from "../fixtures/kit/Collapsible.ts"
-import { NoteEditor, NoteEditorEvents } from "../fixtures/notes/components/NoteEditor.ts"
-import { NotePageNoDeps } from "../fixtures/pages/notes/NotePage.ts"
 
 const note: Note = { id: "n1", title: "Shopping", body: "Milk" }
 

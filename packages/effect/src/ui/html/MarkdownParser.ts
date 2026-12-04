@@ -20,7 +20,7 @@
  * server or a browser. The Vite plugin in `effect/ui/html/MarkdownVite`
  * runs it for every `.md` import.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Data from "../../Data.ts"
@@ -35,7 +35,7 @@ import type * as Markdown from "./Markdown.ts"
  * One construct that strict parsing rejects: its 1-based line, and a message
  * that names the construct and the line.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -49,7 +49,7 @@ export interface Problem {
  * schemas. `line` is the 1-based line of the problem, and `message` names
  * the construct and the line.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -58,7 +58,7 @@ export class ParseError extends Data.TaggedError("ParseError")<Problem> {}
 /**
  * The frontmatter schema: a struct over string fields.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * frontmatter block is a problem. Strict parsing throws on the first problem;
  * lenient parsing returns diagnostics and recovers the document.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -95,7 +95,7 @@ export interface Options {
  * A parsed document and its frontmatter fields, when the source has a
  * frontmatter block and `frontmatter` is set.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -108,7 +108,7 @@ export interface Parsed {
  * A recovered document, any valid frontmatter fields, and diagnostics in
  * source order.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -283,7 +283,7 @@ const parseFrontmatter = (
  * - Reference links, reference images, footnote references and links or images
  *   with disallowed URLs retain their source delimiters as text. Markdown
  *   inside their labels still parses. Disallowed autolinks become literal text.
- * - An invalid island becomes a paragraph containing its opening line, followed
+ * - An invalid block island becomes a paragraph containing its opening line, followed
  *   by its parsed blocks and, if present, a paragraph containing its closing line.
  * - Nesting beyond the shared 100-level limit produces a line diagnostic.
  *   Excess block markers and inline delimiters remain text; an inline island
@@ -318,7 +318,7 @@ const parseFrontmatter = (
  * ```
  *
  * @see {@link parseMarkdown} for Markdown you author, which fails on the first problem.
- * @stability unstable
+ * @stability experimental
  * @category parsing
  * @since 4.2.0
  */
@@ -365,7 +365,7 @@ export const parseMarkdownLenient = (
  * The fields are the strings the block declares, already checked against
  * `options.frontmatter`, so decoding them with that schema succeeds.
  *
- * @stability unstable
+ * @stability experimental
  * @category parsing
  * @since 4.2.0
  */
@@ -397,7 +397,7 @@ export const parseMarkdownWithFrontmatter = (
  * ```
  *
  * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.
- * @stability unstable
+ * @stability experimental
  * @category parsing
  * @since 4.2.0
  */

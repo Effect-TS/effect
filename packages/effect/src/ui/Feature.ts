@@ -36,7 +36,7 @@
  * const TodosLive = Todos.toLayer(TodoList)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../Context.ts"
@@ -53,7 +53,7 @@ import type * as View from "./View.ts"
 /**
  * Identifies a feature service.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -62,7 +62,7 @@ export const TypeId = "~effect/ui/Feature" as const
 /**
  * Identifies a feature service.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -78,7 +78,7 @@ export type TypeId = typeof TypeId
  * Layer memoisation is harmless and every child still gets its own instance,
  * Model and Scope.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export interface Implementation<in out Props, out Events> {
 /**
  * A feature service class, as returned by `Service`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -135,7 +135,7 @@ export interface Service<in out Self, in out Props, in out Events>
 /**
  * Any feature service.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -144,7 +144,7 @@ export type Any = Service<any, any, any>
 /**
  * Returns `true` if `u` is a feature service.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -190,7 +190,7 @@ export const isService = (u: unknown): u is Any => Predicate.hasProperty(u, Type
  * const TodosFake = Todos.toLayer(FakeTodos)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

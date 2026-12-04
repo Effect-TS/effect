@@ -107,7 +107,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -133,7 +133,7 @@ import { flag } from "./internal/attributes.ts"
  *   `data-drag-over` and ignores drags, drops and picks. `root` keeps its drop
  *   target so the browser does not open a dropped file in the tab.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -147,7 +147,7 @@ export const FileDropProps = Schema.Struct({
 /**
  * The props of a `FileDrop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -156,7 +156,7 @@ export type FileDropProps = typeof FileDropProps.Type
 /**
  * Why `FileDrop` rejected a file batch.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -169,7 +169,7 @@ export const FileDropRejectReason = Schema.Literals([
 /**
  * Why `FileDrop` rejected a file batch.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -186,7 +186,7 @@ const FileArray = Schema.Array(FileSchema)
  * Events a `FileDrop` emits: `Picked` for accepted files and `Rejected` for
  * files rejected for count, type or size.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -201,7 +201,7 @@ export const FileDropEvents = UiSchema.TaggedEnum({
 /**
  * What a `FileDrop` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -283,7 +283,7 @@ const classify = (
  * `root`; `type="button"`, `disabled`, `aria-disabled` (removed) and
  * `data-disabled` on `trigger`. History restore is off (`restore: false`).
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

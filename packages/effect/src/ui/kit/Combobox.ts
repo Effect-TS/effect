@@ -250,7 +250,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -275,7 +275,7 @@ import * as Positioning from "./Positioning.ts"
  * - `row`: the row it's drawn in, for `grid`. Neighbouring items of a group
  *   with the same `row` share a row.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -284,7 +284,7 @@ export const ComboboxItem = Engine.Item
 /**
  * One option of a `Combobox`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -294,7 +294,7 @@ export type ComboboxItem<V extends string = string> = Engine.Item<V>
  * What a `Combobox` holds: the selected value, the values with
  * `multiple`, or `null` for none.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const ComboboxValue = valueSchema(Schema.String)
 /**
  * What a `Combobox` holds.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -315,7 +315,7 @@ export type ComboboxValue<V extends string = string> = ReturnType<
  * How the combobox was opened or closed: `"keyboard"` for a key or a
  * click from no pointer.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -324,7 +324,7 @@ export const ComboboxInteraction = Engine.Interaction
 /**
  * How the combobox was opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -355,7 +355,7 @@ export type ComboboxInteraction = typeof ComboboxInteraction.Type
  * - `"none"`: anything else, such as typeahead on the trigger, autofill,
  *   Backspace removing a chip, or the selected label put back in the input
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -364,7 +364,7 @@ export const ComboboxChangeReason = Engine.ChangeReason
 /**
  * Why a `Combobox` asks to open, close or change its value or its text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -375,7 +375,7 @@ export type ComboboxChangeReason = typeof ComboboxChangeReason.Type
  * `"none"` for the combobox itself, as when it opens or the list
  * changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -384,7 +384,7 @@ export const ComboboxHighlightReason = Engine.HighlightReason
 /**
  * What moved the highlight.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -403,7 +403,7 @@ export type ComboboxHighlightReason = typeof ComboboxHighlightReason.Type
  *
  * Matching ignores case, accents and punctuation, in the `locale`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -412,7 +412,7 @@ export const ComboboxFilterMode = Engine.FilterMode
 /**
  * How a `Combobox` matches its items against the text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -522,7 +522,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) => {
  *   `"bottom"` when left out, and the anchor is the input group, or the
  *   input without one, or the trigger with `inputInPopup`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -531,7 +531,7 @@ export const ComboboxProps = propsSchema(Schema.String)
 /**
  * The props of a `Combobox`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -574,7 +574,7 @@ const eventsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `Settled`: reports that the popup's transitions ended, after it
  *   opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -583,7 +583,7 @@ export const ComboboxEvents = eventsSchema(Schema.String)
 /**
  * What a `Combobox` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -596,7 +596,7 @@ export type ComboboxEvents<V extends string = string> = ReturnType<
  * first frame after it opens, `"ending"` while it closes, `null`
  * otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -607,7 +607,7 @@ export type ComboboxTransitionStatus = Engine.TransitionStatus
  * is `key`, in order, and the same items split into rows by their
  * `row`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -621,7 +621,7 @@ export interface ComboboxGroup<V extends string = string> extends Engine.Group<V
  * Each takes an item's text and the query, and ignores case, accents and
  * punctuation. An empty query matches everything.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -640,7 +640,7 @@ export interface ComboboxFilter extends TextFilter {}
  * filter.startsWith("Éclair", "ecl") // true
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -707,7 +707,7 @@ export const makeComboboxFilter = (
  * if (!html.includes('value="Pear"')) throw new Error("the input doesn't show the label")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -737,7 +737,7 @@ export const makeCombobox = <V extends string>(
     message: Engine.Message,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      direction: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({
@@ -847,7 +847,7 @@ export const makeCombobox = <V extends string>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

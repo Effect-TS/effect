@@ -23,11 +23,11 @@ save and a `BrowserHost` mount.
 
 ```ts
 import { Note } from "#domain/Note"
+import { Notes } from "#notes/services/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 // Messages are facts, verb first in the past tense. Events go to the parent.
 const NoteTitleMessage = UiSchema.TaggedEnum({

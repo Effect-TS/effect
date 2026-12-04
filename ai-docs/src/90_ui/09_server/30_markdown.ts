@@ -13,9 +13,9 @@ import { Component } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 // The default export is the encoded document, plain JSON. `frontmatter` holds
 // the fields the plugin checked, or `undefined` when the file has none.
-import guide, { frontmatter } from "../fixtures/guides/getting-started.md"
-import { ActivityLog } from "../fixtures/notes/components/ActivityLog.ts"
-import { NoteActivity } from "../fixtures/notes/components/NoteActivity.ts"
+import { ActivityLog } from "#components/ActivityLog"
+import { NoteActivity } from "#components/NoteActivity"
+import guide, { frontmatter } from "./fixtures/getting-started.md"
 // The vocabulary and the plugin config: `fixtures/guides.ts` and
 // `fixtures/vite.config.ts`. To validate sections with different schemas,
 // pass an ordered list of `frontmatter` rules. `files` takes the same input

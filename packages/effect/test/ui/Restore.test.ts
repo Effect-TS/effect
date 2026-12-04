@@ -76,7 +76,7 @@ const makeReader = (name: string, restore: false | undefined) =>
     model: Schema.Boolean,
     message: ReaderMessage,
     restore,
-    reads: { group: { owner: Group, report: (on) => on } }
+    reads: { group: { provider: Group, report: (on) => on } }
   }).make({
     init: () => false,
     update: ($, message) =>

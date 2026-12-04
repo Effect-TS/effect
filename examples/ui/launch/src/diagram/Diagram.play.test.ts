@@ -5,8 +5,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { Diagram } from "./Diagram.ts"
 
-const button = (name: string | RegExp) =>
-  HtmlLocator.role("button", { name })
+const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const choice = (name: string) => HtmlLocator.role("radio", { name })
 const announced = Locator.attr("aria-live", "polite")
 const progress = Locator.attr("data-part", "progress")

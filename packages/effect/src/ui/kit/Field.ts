@@ -170,7 +170,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -208,7 +208,7 @@ import { withoutField } from "./internal/field.ts"
  * - `filled`: sets `data-filled`. The consumer holds the value, so it
  *   says whether there is one.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -224,7 +224,7 @@ export const FieldProps = Schema.Struct({
 /**
  * The props of a `Field`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -264,7 +264,7 @@ export type FieldProps = typeof FieldProps.Type
  * if (props.invalid !== false || !props.filled) throw new Error("the filled field isn't valid")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category helpers
  * @since 4.2.0
  */
@@ -365,7 +365,7 @@ const blurred = ({ disabled }: Partial<Html.BlurPayload>) =>
  * History restore saves `touched` and not `focused`, so after Back, forward
  * or a reload the field shows as touched and unfocused.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -376,7 +376,7 @@ export const Field = Html.component({
   message: FieldMessage,
   reads: {
     fieldset: {
-      owner: Fieldset,
+      provider: Fieldset,
       optional: true,
       onChange: (value) => FieldMessage.ChangedFieldset({ disabled: value.disabled })
     }

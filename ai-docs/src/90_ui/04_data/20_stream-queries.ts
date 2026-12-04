@@ -4,11 +4,23 @@
  * A `Query.StreamService` over server-pushed changes, shared by several
  * filtered views.
  */
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Schedule, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Query, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { applyChange, LiveNote, NoteSync } from "./fixtures/NoteSync.ts"
+import { applyChange, LiveNote, NoteSync, type SyncDisconnected } from "./fixtures/NoteSync.ts"
+
+// Run `Query.reconnecting` when the connection drops to keep the last value
+// visible with `waiting: true`. The next element clears `waiting`.
+// Retry before the fold so each new Snapshot preserves unchanged row objects.
+export const reconnect = <A>(changes: Stream.Stream<A, SyncDisconnected>): Stream.Stream<A> =>
+  changes.pipe(
+    Stream.tapError(() => Query.reconnecting),
+    // Backs off from 1 second up to 30, and never gives up.
+    Stream.retry(Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("30 seconds")])),
+    // The schedule never ends, so the error never gets here.
+    Stream.orDie
+  )
 
 // A stream query is declared like any query, without `staleTime`: an entry
 // is fresh while its stream is open. Every watcher of one folder shares one
@@ -28,6 +40,7 @@ export class LiveNotes extends Query.StreamService<LiveNotes>()("notes/LiveNotes
       // element, so the components always see the whole folder.
       return ({ folderId }) =>
         sync.changes(folderId).pipe(
+          reconnect,
           Stream.mapAccum(
             (): ReadonlyMap<string, LiveNote> => new Map(),
             (rows, change) => {
@@ -74,12 +87,15 @@ export const FolderNoDeps = Html.component({
       AsyncResult.match(h.queries.notes, {
         onInitial: () => h.p("Connecting…"),
         onFailure: () => h.p("Lost the connection to this folder."),
-        onSuccess: ({ value }) =>
-          h.ul(
-            Array.from(value.values())
-              .filter((note) => !model.pinnedOnly || note.pinned)
-              .sort((a, b) => a.title.localeCompare(b.title))
-              .map((note) => h.lazy(noteRow, note))
+        onSuccess: ({ value, waiting }) =>
+          h.div(
+            waiting ? h.p("Reconnecting…") : null,
+            h.ul(
+              Array.from(value.values())
+                .filter((note) => !model.pinnedOnly || note.pinned)
+                .sort((a, b) => a.title.localeCompare(b.title))
+                .map((note) => h.lazy(noteRow, note))
+            )
           )
       })
     )

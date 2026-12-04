@@ -30,7 +30,7 @@ the components that already follow it.
   So the kit's `index.ts` is written by hand, not generated: `pnpm codegen`
   would export each module as a namespace, which can't be called. Add
   `export * from "./<Name>.ts"` to it in alphabetical order, under a JSDoc
-  block with `@stability unstable` and `@since`, as the other entries have.
+  block with `@stability experimental` and `@since`, as the other entries have.
 - Every export has an unambiguous name in the flat barrel. Components,
   view functions, schemas and types start with the component's name:
   - the view function or component (`Switch`)
@@ -585,5 +585,5 @@ The module JSDoc has, in order:
    `VirtualKeyboard`). Other exports may have examples too.
 
 The JSDoc of the view function or component lists the attributes and
-events it owns. Each public declaration has `@stability unstable`,
+events it owns. Each public declaration has `@stability experimental`,
 `@category` and `@since`, as the rest of the kit does.

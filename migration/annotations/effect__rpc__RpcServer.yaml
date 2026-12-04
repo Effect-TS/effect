@@ -49,3 +49,9 @@
 "@effect/rpc/RpcServer#layer":
   replacement: "effect/rpc/RpcServer#layer"
   note: "Moved to core Effect; server requirements are now derived with Rpc.ServicesServer rather than the former combined Rpc.Context alias."
+"@effect/rpc/RpcServer#layerProtocolStdio":
+  replacement: "RpcServer.layerProtocolStdio"
+  note: "Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd."
+"@effect/rpc/RpcServer#makeProtocolStdio":
+  replacement: "RpcServer.makeProtocolStdio"
+  note: "Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd."

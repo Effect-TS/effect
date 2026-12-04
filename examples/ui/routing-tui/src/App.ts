@@ -1,4 +1,8 @@
-import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
+import {
+  OpenTui,
+  OpenTuiCommand,
+  OpenTuiSubscription
+} from "@effect/ui-opentui"
 import { Schema } from "effect"
 import { Command, Head, Router, RouterStack, UiSchema } from "effect/ui"
 import { issues } from "./issues.ts"
@@ -21,31 +25,33 @@ const IssueList = OpenTui.component({
   update: {
     Opened: ($, { index }) =>
       $.run(
-        AppNavigation.Issue.push({ params: { id: issues[index]!.id } }).pipe(
-          Command.asNoop
-        )
+        AppNavigation.Issue
+          .push({ params: { id: issues[index]!.id } })
+          .pipe(Command.asNoop)
       )
   },
   head: () => [Head.title("Issues")],
   view: (h) =>
-    h.box.style({ flexDirection: "column", border: true, padding: 1 }).title(
-      "Issues"
-    ).children(
-      // The select is uncontrolled: it keeps its own row, and the screen
-      // stack keeps the select, so Back lands on the row the user left.
-      h.select.style({ height: 4 }).focused(true).options(
-        issues.map((issue) => ({
-          name: `#${issue.id} ${issue.title}`,
-          description: ""
-        }))
-      ).on("itemSelected", ({ index }) => ListMessage.Opened({ index })),
-      h.text.style({ fg: "#9ca3af" }).children(
-        h.b("Enter"),
-        ": open  ",
-        h.b("Esc"),
-        ": quit"
+    h.box
+      .style({ flexDirection: "column", border: true, padding: 1 })
+      .title("Issues")
+      .children(
+        // The select is uncontrolled: it keeps its own row, and the screen
+        // stack keeps the select, so Back lands on the row the user left.
+        h.select
+          .style({ height: 4 })
+          .focused(true)
+          .options(
+            issues.map((issue) => ({
+              name: `#${issue.id} ${issue.title}`,
+              description: ""
+            }))
+          )
+          .on("itemSelected", ({ index }) => ListMessage.Opened({ index })),
+        h.text
+          .style({ fg: "#9ca3af" })
+          .children(h.b("Enter"), ": open  ", h.b("Esc"), ": quit")
       )
-    )
 })
 
 const IssuePage = OpenTui.component({
@@ -59,11 +65,15 @@ const IssuePage = OpenTui.component({
   head: ($) => [Head.title(`Issue #${$.props.id}`)],
   view: (h) => {
     const issue = issues.find((issue) => issue.id === h.props.id)
-    return h.box.style({ flexDirection: "column", border: true, padding: 1 })
-      .title(`#${h.props.id}`).children(
+    return h.box
+      .style({ flexDirection: "column", border: true, padding: 1 })
+      .title(`#${h.props.id}`)
+      .children(
         h.text(issue === undefined ? "No such issue" : issue.title),
         h.text(issue?.body ?? ""),
-        h.text.style({ fg: "#9ca3af" }).children(h.b("Esc"), ": back")
+        h.text
+          .style({ fg: "#9ca3af" })
+          .children(h.b("Esc"), ": back")
       )
   }
 })
@@ -83,12 +93,15 @@ export const App = OpenTui.component({
 }).make({
   init: ($) => $.props.stack,
   update: {
-    Navigated: ($, { navigation }) => $.set(RouterStack.follow(AppRoute, $.model, navigation)),
+    Navigated: ($, { navigation }) =>
+      $.set(RouterStack.follow(AppRoute, $.model, navigation)),
     // Esc goes back a screen, and quits on the first one.
     PressedEscape: ($) =>
       $.run(
         $.model.length > 1
-          ? Router.Back.make().pipe(Command.asNoop)
+          ? Router.Back
+            .make()
+            .pipe(Command.asNoop)
           : OpenTuiCommand.quit()
       )
   },
@@ -109,11 +122,14 @@ export const App = OpenTui.component({
     h.box.children(RouterStack.Screens(h, {
       entries: stack,
       screen: (s, { route }, covered) =>
-        s.el("box").prop("visible", !covered).children(
-          AppRoute.match(route, {
-            Issues: () => IssueList(s, { key: "issues" }),
-            Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
-          })
-        )
+        s.el("box")
+          .prop("visible", !covered)
+          .children(
+            AppRoute.match(route, {
+              Issues: () => IssueList(s, { key: "issues" }),
+              Issue: ({ params }) =>
+                IssuePage(s, { key: "issue", props: params })
+            })
+          )
     }))
 })

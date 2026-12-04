@@ -10,6 +10,7 @@ import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaGetter from "../../SchemaGetter.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
+import type { Mutable } from "../../Types.ts"
 import * as InternalArray from "../array.ts"
 import { done } from "../core.ts"
 import { effectIsExit } from "../effect.ts"
@@ -75,13 +76,14 @@ function sumCosts(costs: Iterable<number>): number {
 }
 
 function mergeOrderedBound<T>(
-  order: Order.Order<T>,
+  order: Order.Order<T> | undefined,
   self: T | undefined,
   selfExclusive: boolean | undefined,
   that: T | undefined,
   thatExclusive: boolean | undefined,
   takeComparison: -1 | 1
 ): readonly [T | undefined, boolean | undefined] {
+  if (order === undefined) return [that ?? self, thatExclusive ?? selfExclusive]
   if (that === undefined || self === undefined) {
     return that === undefined ? [self, selfExclusive] : [that, thatExclusive]
   }
@@ -93,12 +95,19 @@ function mergeOrderedBound<T>(
     : [self, selfExclusive]
 }
 
-function mergeMinimum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.max(self, that)
-}
+const cardinalityKeys = [
+  ["minLength", "maxLength"],
+  ["minCodePoints", "maxCodePoints"],
+  ["minSize", "maxSize"],
+  ["minProperties", "maxProperties"]
+] as const
 
-function mergeMaximum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.min(self, that)
+function mergeCardinalityBound(
+  self: number | undefined,
+  that: number | undefined,
+  select: (a: number, b: number) => number
+): number | undefined {
+  return self === undefined ? that : that === undefined ? self : select(self, that)
 }
 
 function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstraint): FilterConstraint {
@@ -106,34 +115,34 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
   if (self?.order !== undefined && that.order !== undefined && self.order !== that.order) {
     throw new Error("Cannot merge ordered arbitrary constraints with different Order instances")
   }
-  const [minimum, exclusiveMinimum] = order === undefined
-    ? [that.minimum ?? self?.minimum, that.exclusiveMinimum ?? self?.exclusiveMinimum]
-    : mergeOrderedBound(
-      order,
-      self?.minimum,
-      self?.exclusiveMinimum,
-      that.minimum,
-      that.exclusiveMinimum,
-      -1
-    )
-  const [maximum, exclusiveMaximum] = order === undefined
-    ? [that.maximum ?? self?.maximum, that.exclusiveMaximum ?? self?.exclusiveMaximum]
-    : mergeOrderedBound(
-      order,
-      self?.maximum,
-      self?.exclusiveMaximum,
-      that.maximum,
-      that.exclusiveMaximum,
-      1
-    )
-  const minLength = mergeMinimum(self?.minLength, that.minLength)
-  const maxLength = mergeMaximum(self?.maxLength, that.maxLength)
-  const minCodePoints = mergeMinimum(self?.minCodePoints, that.minCodePoints)
-  const maxCodePoints = mergeMaximum(self?.maxCodePoints, that.maxCodePoints)
-  const minSize = mergeMinimum(self?.minSize, that.minSize)
-  const maxSize = mergeMaximum(self?.maxSize, that.maxSize)
-  const minProperties = mergeMinimum(self?.minProperties, that.minProperties)
-  const maxProperties = mergeMaximum(self?.maxProperties, that.maxProperties)
+  const [minimum, exclusiveMinimum] = mergeOrderedBound(
+    order,
+    self?.minimum,
+    self?.exclusiveMinimum,
+    that.minimum,
+    that.exclusiveMinimum,
+    -1
+  )
+  const [maximum, exclusiveMaximum] = mergeOrderedBound(
+    order,
+    self?.maximum,
+    self?.exclusiveMaximum,
+    that.maximum,
+    that.exclusiveMaximum,
+    1
+  )
+  const out: Mutable<FilterConstraint> = {}
+  if (order !== undefined) out.order = order
+  if (minimum !== undefined) out.minimum = minimum
+  if (exclusiveMinimum === true) out.exclusiveMinimum = true
+  if (maximum !== undefined) out.maximum = maximum
+  if (exclusiveMaximum === true) out.exclusiveMaximum = true
+  for (const [minKey, maxKey] of cardinalityKeys) {
+    const min = mergeCardinalityBound(self?.[minKey], that[minKey], Math.max)
+    const max = mergeCardinalityBound(self?.[maxKey], that[maxKey], Math.min)
+    if (min !== undefined) out[minKey] = min
+    if (max !== undefined) out[maxKey] = max
+  }
   const patterns = self?.patterns === undefined
     ? that.patterns
     : that.patterns === undefined
@@ -148,24 +157,10 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
     ? "finite"
     : undefined
   const uniqueBy = that.uniqueBy ?? self?.uniqueBy
-  return {
-    ...(order === undefined ? undefined : { order }),
-    ...(minimum === undefined ? undefined : { minimum }),
-    ...(exclusiveMinimum === true ? { exclusiveMinimum: true } : undefined),
-    ...(maximum === undefined ? undefined : { maximum }),
-    ...(exclusiveMaximum === true ? { exclusiveMaximum: true } : undefined),
-    ...(minLength === undefined ? undefined : { minLength }),
-    ...(maxLength === undefined ? undefined : { maxLength }),
-    ...(minCodePoints === undefined ? undefined : { minCodePoints }),
-    ...(maxCodePoints === undefined ? undefined : { maxCodePoints }),
-    ...(minSize === undefined ? undefined : { minSize }),
-    ...(maxSize === undefined ? undefined : { maxSize }),
-    ...(minProperties === undefined ? undefined : { minProperties }),
-    ...(maxProperties === undefined ? undefined : { maxProperties }),
-    ...(patterns === undefined ? undefined : { patterns }),
-    ...(number === undefined ? undefined : { number }),
-    ...(uniqueBy === undefined ? undefined : { uniqueBy })
-  }
+  if (patterns !== undefined) out.patterns = patterns
+  if (number !== undefined) out.number = number
+  if (uniqueBy !== undefined) out.uniqueBy = uniqueBy
+  return out
 }
 
 function collectChecks(checks: SchemaAST.Checks | undefined, inherited: FilterConstraint | undefined): Checks {
@@ -208,13 +203,9 @@ function applyFilters(
 
 function validateConstraint(constraint: FilterConstraint | undefined, path: ReadonlyArray<PropertyKey>): void {
   if (constraint === undefined) return
-  const cardinalities = [
-    [constraint.minLength, constraint.maxLength],
-    [constraint.minCodePoints, constraint.maxCodePoints],
-    [constraint.minSize, constraint.maxSize],
-    [constraint.minProperties, constraint.maxProperties]
-  ] as const
-  for (const [minimum, maximum] of cardinalities) {
+  for (const [minKey, maxKey] of cardinalityKeys) {
+    const minimum = constraint[minKey]
+    const maximum = constraint[maxKey]
     if (
       minimum !== undefined && (!Number.isSafeInteger(minimum) || minimum < 0) ||
       maximum !== undefined && (!Number.isSafeInteger(maximum) || maximum < 0) ||
@@ -380,10 +371,7 @@ function builtInDeclarationLink(
 
 function lengthBounds(
   constraint: FilterConstraint | undefined,
-  keys: readonly [
-    minimum: "minLength" | "minCodePoints" | "minSize" | "minProperties",
-    maximum: "maxLength" | "maxCodePoints" | "maxSize" | "maxProperties"
-  ],
+  keys: typeof cardinalityKeys[number],
   path: ReadonlyArray<PropertyKey>,
   label: string
 ): readonly [minimum: number, maximum: number | undefined] {
@@ -1667,6 +1655,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)
             }
             return Effect.gen(function*() {
+              const indexKeys = new Set<PropertyKey>()
               for (let position = 0; position < indexCount; position++) {
                 const futureReserved = (indexCount - position - 1) * minimumIndexCost
                 const eligible = indexes.filter((index) =>
@@ -1688,10 +1677,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   const normalized = normalizePropertyKeySample(keyAttempt)
                   if (normalized === undefined) return Model.discarded
                   keySample = normalized
-                  if (
-                    !propertyNames.has(keySample.value) &&
-                    !entries.some((entry) => entry.key === keySample.value)
-                  ) break
+                  if (!propertyNames.has(keySample.value) && !indexKeys.has(keySample.value)) break
                   if (retries++ >= 10) return Model.discarded
                   state.budget.remaining = budget
                   keyAttempt = yield* Model.toEffectGeneration(
@@ -1702,6 +1688,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   Model.generateWithReservedBudget(index.valueForKey(keySample.value), state, futureReserved)
                 )
                 if (value._tag === "Discarded") return Model.discarded
+                indexKeys.add(keySample.value)
                 entries.push({ key: keySample.value, keySample, sample: value, removable: true })
               }
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)

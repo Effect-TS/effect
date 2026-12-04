@@ -144,6 +144,28 @@ export declare namespace Bad {
       assert(failure.diagnostics.some((diagnostic) => diagnostic.code === "unsupported-public-declaration"))
     }).pipe(Effect.provide(MainLayer)))
 
+  it.effect("skips script entrypoints that only declare ambient modules", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const snapshotter = yield* Snapshotter
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "api-diff-snapshot-" })
+      yield* writeFixturePackage(root, {
+        "Ambient.d.ts": `declare module "*.md" {
+  const document: string
+  export default document
+}
+`,
+        "Value.d.ts": "export declare const value: string\n"
+      })
+      const snapshot = yield* snapshotter.extract({
+        repoRoot: root,
+        ref: "fixture",
+        sha: "0000000000000000000000000000000000000000",
+        modules: ["@fixture/sample/Ambient", "@fixture/sample/Value"]
+      })
+      assert.deepStrictEqual(snapshot.entities.map((entity) => entity.id), ["@fixture/sample/Value#value#value"])
+    }).pipe(Effect.provide(MainLayer)))
+
   it.effect("normalizes union order in structural fingerprints", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem

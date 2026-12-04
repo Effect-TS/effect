@@ -204,7 +204,7 @@
  * if (!/<div class="toasts"[^>]* aria-live="polite"/.test(html)) throw new Error("the viewport isn't a live region")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -254,7 +254,7 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
  *   live region, and makes the root an `alertdialog`. `"low"`, the
  *   default, waits for the screen reader to be idle.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -270,7 +270,7 @@ export const ToastData = Schema.Struct({
 /**
  * The content of a toast, as a sender posts it in `RequestedAdd`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -287,7 +287,7 @@ export type ToastData = typeof ToastData.Type
  *   ends, and `undefined` in between.
  * - `limited`: the toast is past the provider's `limit`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -319,7 +319,7 @@ export interface ToastItem extends ToastData {
  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
  *   square-root damping.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -338,7 +338,7 @@ export const ToastProviderProps = Schema.Struct({
 /**
  * The props of a `ToastProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -349,7 +349,7 @@ export type ToastProviderProps = typeof ToastProviderProps.Type
  * part, Escape or a swipe, or that its timeout ran out. A `RequestedClose` sent to the
  * provider emits nothing. Handling it is optional.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -360,7 +360,7 @@ export const ToastProviderEvents = UiSchema.TaggedEnum({
 /**
  * What a `ToastProvider` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -950,7 +950,7 @@ const withToast = <Tag extends string, R>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

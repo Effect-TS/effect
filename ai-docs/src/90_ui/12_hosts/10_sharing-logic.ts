@@ -5,12 +5,12 @@
  * `OpenTui.component`.
  */
 import { Note } from "#domain/Note"
+import { Notes } from "#notes/services/Notes"
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { Effect, Schema } from "effect"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Story } from "effect/ui/testing"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 // The logic lives in a module that imports no host. Name messages after what
 // the user asked for, not the gesture: `RequestedSave` is a form submit in

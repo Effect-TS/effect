@@ -25,7 +25,7 @@
  *   }).class("prose")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Option from "../../Option.ts"
@@ -46,7 +46,7 @@ import { scheme } from "./internal/url.ts"
  * as browsers ignore them, so `java\tscript:` is rejected like
  * `javascript:`.
  *
- * @stability unstable
+ * @stability experimental
  * @category predicates
  * @since 4.2.0
  */
@@ -65,7 +65,7 @@ export const unsupportedUrl = (url: string, line?: number): string =>
 /**
  * A link or image URL that passes `isAllowedUrl`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -78,7 +78,7 @@ const OptionalString = Schema.OptionFromNullOr(Schema.String)
 /**
  * Plain text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export interface Text {
 /**
  * A code span.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -102,7 +102,7 @@ export interface InlineCode {
 /**
  * A hard line break.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -113,7 +113,7 @@ export interface HardBreak {
 /**
  * Emphasised content, `*like this*`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -125,7 +125,7 @@ export interface Emphasis {
 /**
  * Strong content, `**like this**`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -137,7 +137,7 @@ export interface Strong {
 /**
  * Struck-through content, `~~like this~~`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export interface Strikethrough {
 /**
  * A link. Its `url` passes `isAllowedUrl`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -164,7 +164,7 @@ export interface Link {
  * An image. Its `url` passes `isAllowedUrl`, and `alt` is the plain
  * text of its description.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -181,7 +181,7 @@ export interface Image {
  * `view` renders it with the view registered for its name in
  * `inlineIslands`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.3.0
  */
@@ -195,7 +195,7 @@ export interface InlineIsland {
 /**
  * Any inline node.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -217,7 +217,7 @@ type Encoded<A> = A extends Option.Option<infer B> ? B | null
 /**
  * The JSON form of an inline node: each `Option` is its value or `null`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -226,7 +226,7 @@ export type InlineEncoded = Encoded<Inline>
 /**
  * Heading depth, `1` through `6`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -235,7 +235,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 /**
  * A table column's alignment, from the delimiter row of the source.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -244,7 +244,7 @@ export type Alignment = "None" | "Left" | "Center" | "Right"
 /**
  * A heading.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -257,7 +257,7 @@ export interface Heading {
 /**
  * A paragraph.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -270,7 +270,7 @@ export interface Paragraph {
  * A fenced or indented code block. `language` is the first word of a
  * fence's info string and `meta` the rest.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -286,7 +286,7 @@ export interface CodeBlock {
  * `Some(true)` for `- [x]`, and `None` for an ordinary item. The default
  * view renders task items with disabled checkboxes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -300,7 +300,7 @@ export interface ListItem {
  * A bullet or ordered list. `startNumber` is an ordered list's first
  * number.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -314,7 +314,7 @@ export interface List {
 /**
  * A block quote.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -326,7 +326,7 @@ export interface Blockquote {
 /**
  * A thematic break, `---`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -337,7 +337,7 @@ export interface ThematicBreak {
 /**
  * One cell of a table row.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -349,7 +349,7 @@ export interface TableCell {
 /**
  * One row of a table.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -361,7 +361,7 @@ export interface TableRow {
 /**
  * A GFM table.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -377,7 +377,7 @@ export interface Table {
  * `:::Name` container around more blocks. `view` renders it with the view
  * registered for its name.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -391,7 +391,7 @@ export interface Island {
 /**
  * Any block node.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -408,7 +408,7 @@ export type Block =
 /**
  * The JSON form of a block node: each `Option` is its value or `null`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -417,7 +417,7 @@ export type BlockEncoded = Encoded<Block>
 /**
  * A compiled Markdown document: the blocks of one source.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -428,7 +428,7 @@ export interface Document {
 /**
  * The JSON form of a `Document`, as the Vite plugin emits it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -437,7 +437,7 @@ export type DocumentEncoded = Encoded<Document>
 /**
  * The schema of an inline node.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -476,7 +476,7 @@ const TableRowSchema = Schema.TaggedStruct("TableRow", {
 /**
  * The schema of a block node.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -522,7 +522,7 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
 /**
  * The schema of a `Document`, with its JSON form as the encoded side.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -544,7 +544,7 @@ const decoded = new WeakMap<object, Document>()
  * a module once rather than on every render. Passing `options` skips the
  * cache.
  *
- * @stability unstable
+ * @stability experimental
  * @category decoding
  * @since 4.2.0
  */
@@ -567,7 +567,7 @@ export const decodeDocument = (
 /**
  * Encodes a document into its JSON form.
  *
- * @stability unstable
+ * @stability experimental
  * @category encoding
  * @since 4.2.0
  */
@@ -579,7 +579,7 @@ export const encodeDocument: (document: Document) => DocumentEncoded = Schema
  * attributes. Use transforming fields, such as `Schema.NumberFromString`,
  * to decode past strings.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -593,7 +593,7 @@ export type IslandDefinition = Schema.Struct<Schema.Struct.Fields> & {
  * `islandsFor`, and to the parser's `islands` or `inlineIslands` option
  * so that an unknown island or attribute fails the build.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -602,7 +602,7 @@ export type IslandDefinitions = Readonly<Record<string, IslandDefinition>>
 /**
  * Rendered inline content, to pass to `children`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -615,7 +615,7 @@ export type InlineContent<Msg, R = never> = ReadonlyArray<
  * after the node. A code block's view receives its occurrence index, in
  * document order, for ids that must differ per block.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -708,7 +708,7 @@ export interface Views<Msg, R = never> {
  * The type of `defaultViews`: each view is generic, so an override can
  * call one at its own `Msg` and `R`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -730,7 +730,7 @@ export type DefaultViews = {
  * An inline island inside link text renders inside the `a`. A view that
  * returns a link or another interactive element there makes invalid HTML.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -744,7 +744,7 @@ export type IslandView<Msg, R = never> = (
 /**
  * Island views by directive name.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -763,7 +763,7 @@ export type Islands<Msg, R = never> = Readonly<
  * `InlineR` is the services the inline island views need, kept apart from
  * `R` so that the two records can need different services.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -784,7 +784,7 @@ const textAlign = {
  * Unstyled semantic elements for every node. Call one from an override to
  * keep its element and change something around it.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -845,7 +845,7 @@ const warnOnce = (key: string, message: () => string): void => {
 /**
  * The services the island views need, collected from what each one returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -866,7 +866,7 @@ export type IslandRequirements<ViewsByName> = {
  * option, so that bad attributes fail the build before they reach this
  * decode.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -916,7 +916,7 @@ export const islandsFor = <
  * your own container. An island that renders nothing keeps its position as
  * an empty text node.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -926,8 +926,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
   config: ViewConfig<Msg, R, InlineR> = {}
 ): Array<View.Content<Msg, R | InlineR>> => {
   const views: Views<Msg, R> = { ...defaultViews, ...config.views }
-  // Services are only tracked in the result type, so the inline island views
-  // can render as if they needed `R`.
+  // The return type preserves both service requirements as `R | InlineR`.
   const inlineIslands = config.inlineIslands as Islands<Msg, any> | undefined
   const occurrences = new Map<string, number>()
   const nextOccurrence = (key: string): number => {
@@ -1030,7 +1029,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
  * `config.islands`, and every inline island with its view in
  * `config.inlineIslands`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */

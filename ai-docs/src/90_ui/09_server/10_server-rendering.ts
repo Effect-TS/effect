@@ -9,11 +9,11 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter } from "effe
 import { HtmlServer } from "effect/ui/html"
 // `layerHttp` has its own entry point so a browser bundle that imports
 // `effect/ui/html` never pulls in the HTTP server modules.
+import { NotesApi } from "#server/NotesApi"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { createServer } from "node:http"
 import { App } from "../fixtures/App.ts"
 import { AppRoute } from "../fixtures/routes.ts"
-import { NotesApi } from "../fixtures/server/NotesApi.ts"
 
 const port = 3000
 

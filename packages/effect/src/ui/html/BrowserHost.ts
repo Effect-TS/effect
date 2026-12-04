@@ -129,7 +129,7 @@
  * const main = Layer.launch(BrowserHost.mount(Counter, {}, document.getElementById("app")!))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as hot from "#ui/hot"
@@ -195,13 +195,13 @@ const fired = (
  * `<body>` belong in the root component's `head`, not in the shell: HTML
  * keeps the first copy of a duplicated attribute, so the shell's copy would
  * hide the framework's. `warn` reports a shell that conflicts with the head
- * on the first sync, and defaults to `console.warn`. The check runs in every
- * build, as `effect` has no development switch; it looks at the shell once,
- * and `warn: () => {}` silences it. Every host on one document shares one
- * baseline of the shell's values, captured by the first, so a second mount
- * doesn't take the first one's title for the shell's.
+ * on the first sync, and defaults to `console.warn`. The check also runs in
+ * production; it looks at the shell once, and `warn: () => {}` silences it.
+ * Every host on one document shares one baseline of the shell's values,
+ * captured by the first, so a second mount doesn't take the first one's title
+ * for the shell's.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -299,7 +299,7 @@ const build = (
  * `scrollIntoView`, `measure`, `select`, `requestSubmit` and `showPicker`,
  * on DOM elements.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -378,7 +378,7 @@ export const htmlHost: Context.Service.Shape<typeof Html.Host> = {
  * `HtmlSubscription.MediaQueries`, `HtmlImages.Images` and `HtmlFiles.Files`
  * use the document and its `defaultView`, never globals.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -408,7 +408,7 @@ const documentOf = Effect.fnUntraced(function*(document: Document) {
  * Passes when a root shows HTML or is host-neutral, and otherwise names the
  * host its vocabulary needs.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -420,7 +420,7 @@ export type HtmlRoot<V> = [Renderer.HostOf<V>] extends [Html.Host] ? unknown
 /**
  * The options of `mount` and `mountEffect`, and of `HtmlHydrate.hydrate`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -512,7 +512,7 @@ export interface MountOptions<
  * Effect.runFork(Layer.launch(BrowserHost.mount(App, {}, document.getElementById("app")!)))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -551,7 +551,7 @@ let defaultScheduler: Scheduler.Scheduler | undefined
  *
  * It mounts and checks the root exactly as `mount` does.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -666,7 +666,7 @@ export const mountRoot = (
  * `mount`. `document` defaults to the global one and also selects its
  * window's `customElements`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -760,7 +760,7 @@ export interface DefineElementOptions<
  * Effect.runFork(Layer.launch(main))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -962,7 +962,7 @@ export const defineElement = <
  * Model at that entry would pass it newer ones or its parent wasn't
  * recorded.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1028,7 +1028,7 @@ export interface Recorded {
  * the page underneath those elements. The pointer also passes through
  * content painted outside the copy's box unless it is in the top layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1052,7 +1052,7 @@ export interface Controllable {
  * A component within a `Controllable` root, with metadata and dispatch support.
  * See `Renderer.ControlledInstance`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1062,7 +1062,7 @@ export type ControlledInstance = Renderer.ControlledInstance
  * The outcome of running a `ControlledInstance.dispatch` effect.
  * See `Renderer.Dispatched`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1084,7 +1084,7 @@ export type Dispatched = Renderer.Dispatched
  * the top layer above what was already there, so a tool that keeps its own UI
  * in the top layer shows it again after such a paint.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1105,7 +1105,7 @@ export interface Painted {
  * returns when the root unmounts. The default ignores every root, so a tool
  * that controls roots provides its own.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -1117,7 +1117,7 @@ export interface Controllables {
  * The `Controllables` service, read by `mount`, `mountEffect` and
  * `HtmlHydrate.hydrate`.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -1293,7 +1293,7 @@ const copies = new WeakSet<globalThis.Node>()
  * The lookup walks the root's render records when called. Nodes looked up
  * together share an index of each sibling list.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */
@@ -1315,7 +1315,7 @@ export const instancesAt = (
  * Returns a node's owning instance in a mounted `Controllable` root, or
  * `undefined` if none exists. Uses the ownership rules of `instancesAt`.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */
@@ -1329,7 +1329,7 @@ export const instanceAt = (
  * document, in render order. Returns an empty array if the instance number
  * is unknown or none of its nodes are connected.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */

@@ -31,7 +31,7 @@
  * await Effect.runPromise(program) // => [{ query: "users/GetUser", logKey: `{"id":"1"}`, trigger: "get", restart: false, stored: true }]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
@@ -60,7 +60,7 @@ import * as Query from "../Query.ts"
  * An infinite query records each page it requests: `page` is its index, from 0,
  * and `cursor` the encoded cursor, absent for the first page.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -88,7 +88,7 @@ export interface Fetch {
  * patches and those held after their run succeeded. `more`, on a list
  * read only, is whether it holds more pages to load.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -108,7 +108,7 @@ export interface Entry<A, E> {
  * The defect a `TestQuery` Scope closes with when the cache reported problems
  * the test didn't take with `expectProblem`.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -125,7 +125,7 @@ export class ProblemsError extends Data.TaggedError("ProblemsError")<{
 /**
  * The `TestQuery` service: the controls and the records of one test cache.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -139,8 +139,8 @@ export interface TestQuery {
   /** The entry of a query and arguments, or `undefined` when the cache has none. */
   readonly entry: <R extends Query.Query.Any>(
     read: R,
-    args: Query.Query.Args<R>
-  ) => Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined
+    args: Query.Args<R>
+  ) => Entry<Query.Success<R>, Query.Error<R>> | undefined
   /** The problems reported and not yet taken. */
   readonly problems: () => ReadonlyArray<Query.Problem.Any>
   /** Takes every reported problem with this tag. Throws when there is none. */
@@ -153,7 +153,7 @@ export interface TestQuery {
 /**
  * The `TestQuery` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -177,7 +177,7 @@ export const TestQuery: Context.Service<TestQuery, TestQuery> = Context.Service<
  * A reported problem fails the test: the Layer's Scope closes with a
  * `ProblemsError` defect unless `expectProblem` took every problem first.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -259,7 +259,7 @@ export const layer = (options?: {
  * Going from false to true, with the cache online, refetches every watched
  * entry that is stale or whose interval elapsed while it was hidden.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -275,7 +275,7 @@ export const setVisible = (
  * Going from false to true, with the cache visible, refetches every watched
  * entry that is stale or whose interval elapsed while it was offline.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -286,7 +286,7 @@ export const setOnline = (
 /**
  * Returns every fetch the test cache started so far, in order.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -299,15 +299,15 @@ export const fetches: Effect.Effect<ReadonlyArray<Fetch>, never, TestQuery> = Te
  * entry for the query and arguments. It doesn't create the entry or keep it
  * alive.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
 export const entry = <R extends Query.Query.Any>(
   read: R,
-  args: Query.Query.Args<R>
+  args: Query.Args<R>
 ): Effect.Effect<
-  Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined,
+  Entry<Query.Success<R>, Query.Error<R>> | undefined,
   never,
   TestQuery
 > => TestQuery.useSync((query) => query.entry(read, args))
@@ -315,7 +315,7 @@ export const entry = <R extends Query.Query.Any>(
 /**
  * Returns reported problems not yet consumed by `expectProblem`.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -335,7 +335,7 @@ export const problems: Effect.Effect<
  *
  * Dies when the cache reported no problem with that tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */

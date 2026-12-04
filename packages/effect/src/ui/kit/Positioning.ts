@@ -120,7 +120,7 @@
  * if (above.side !== "top" || above.y !== 592) throw new Error("not flipped above the anchor")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -137,7 +137,7 @@ import { isWebKit } from "./internal/platform.ts"
  * The side of the anchor a popup shows on. `"inline-start"` and
  * `"inline-end"` follow the writing direction.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -153,7 +153,7 @@ export const Side = Schema.Literals([
 /**
  * The side of the anchor a popup shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -162,7 +162,7 @@ export type Side = typeof Side.Type
 /**
  * How a popup lines up with its anchor along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -171,7 +171,7 @@ export const Align = Schema.Literals(["start", "center", "end"])
 /**
  * How a popup lines up with its anchor along the side it shows on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -196,7 +196,7 @@ const FallbackAxisSide = Schema.Literals(["start", "end", "none"])
  * - `fallbackAxisSide`: the side on the other axis to try when neither side
  *   fits, or `"none"` to stay on the requested axis. `"end"` by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -209,7 +209,7 @@ export const CollisionAvoidance = Schema.Struct({
 /**
  * What a popup does when it doesn't fit inside the boundary.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -218,7 +218,7 @@ export type CollisionAvoidance = typeof CollisionAvoidance.Type
 /**
  * A rectangle in viewport coordinates, in pixels.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -232,7 +232,7 @@ export const Rect = Schema.Struct({
 /**
  * A rectangle in viewport coordinates, in pixels.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -243,7 +243,7 @@ export type Rect = typeof Rect.Type
  * coordinates, and `line`, the index of the line under it among the
  * anchor's lines from the top, or `null` when it was on none.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -256,7 +256,7 @@ export const InlineHit = Schema.Struct({
 /**
  * Where the pointer rested on an inline anchor.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export type InlineHit = typeof InlineHit.Type
  * rectangle in viewport coordinates. An element or a rectangle is cut to
  * the viewport.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -281,7 +281,7 @@ export const CollisionBoundary = Schema.Union([
 /**
  * The area a popup keeps inside.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export type CollisionBoundary = typeof CollisionBoundary.Type
  * The pixels a popup keeps from the boundary's edges: one number for every
  * edge, or one per edge, where an edge left out is 0.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -308,7 +308,7 @@ export const CollisionPadding = Schema.Union([
 /**
  * The pixels a popup keeps from the boundary's edges.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -318,7 +318,7 @@ export type CollisionPadding = typeof CollisionPadding.Type
  * The CSS `position` of the positioner. `"fixed"` doesn't make the page
  * taller when the popup reaches past its end.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -327,7 +327,7 @@ export const PositionMethod = Schema.Literals(["absolute", "fixed"])
 /**
  * The CSS `position` of the positioner.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -367,7 +367,7 @@ export type PositionMethod = typeof PositionMethod.Type
  *   **Gotchas** describe. `true` when left out. The component's JSDoc says
  *   what else changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -391,7 +391,7 @@ export const PositionerFields = {
  * The positioning options a popup takes as props: the type of
  * `PositionerFields`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -401,7 +401,7 @@ export type PositionerOptions = Schema.Struct.Type<typeof PositionerFields>
  * The default `collisionAvoidance` of a dropdown, such as a select or a menu:
  * it never moves to the other axis.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -413,7 +413,7 @@ export const dropdownCollisionAvoidance: CollisionAvoidance = {
  * The default `collisionAvoidance` of other popups, such as a tooltip or a
  * popover: when neither side fits, it tries the other axis.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -424,7 +424,7 @@ export const popupCollisionAvoidance: CollisionAvoidance = {
 /**
  * A width and a height, in pixels.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -441,7 +441,7 @@ type FloatingPlacement = Physical | `${Physical}-start` | `${Physical}-end`
  * The options `place` takes, with every default filled in. `resolveOptions`
  * makes one from a component's props.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -469,7 +469,7 @@ export const PlaceOptions = Schema.Struct({
 /**
  * The options `place` takes, with every default filled in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -488,7 +488,7 @@ type Sides = PlaceOptions["collisionPadding"]
  * `"flip"`, the popup keeps its side and slides toward the anchor to stay
  * inside the boundary, as with `sticky`, so it can cover the anchor.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -544,7 +544,7 @@ export const resolveOptions = (
  *   the anchor.
  * - `rtl`: whether the writing direction is right to left.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -576,7 +576,7 @@ export interface PlaceInput {
  * - `transformOrigin`: a CSS `transform-origin` at the point on the anchor
  *   the popup grows from.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -756,7 +756,7 @@ const requestedSideBiasPx = 1
  *
  * It reads no DOM and has no state, so the same input gives the same result.
  *
- * @stability unstable
+ * @stability experimental
  * @category placing
  * @since 4.2.0
  */
@@ -1103,7 +1103,7 @@ export const place = (input: PlaceInput): PlaceResult => {
  * - `arrowUncentered`: the arrow can't point at the anchor's middle, for
  *   `data-uncentered`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -1117,7 +1117,7 @@ export const Placement = Schema.Struct({
 /**
  * What `TrackPosition` reports about a popup's position.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1156,7 +1156,7 @@ export type Placement = typeof Placement.Type
  * - `topLayer`: `false` for a positioner drawn in place, as the module's
  *   **Gotchas** describe. `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -1178,7 +1178,7 @@ export const TrackPositionArgs = Schema.Struct({
 /**
  * The args of `TrackPosition`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1215,7 +1215,7 @@ const arrowY = "--ui-kit-arrow-y"
  * The result is plain data, so a view can also read the defaults from it:
  * `args.options.side` is the side to render before the mount first reports.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1265,7 +1265,7 @@ export const trackArgs = (
  * A headless component puts it after the inline style its consumer gave the
  * positioner, so these declarations win.
  *
- * @stability unstable
+ * @stability experimental
  * @category styles
  * @since 4.2.0
  */
@@ -1278,7 +1278,7 @@ export const positionerStyle = (positionMethod: PositionMethod): string =>
  * The arrow has to be inside the positioner, and its offset across the
  * popup's edge is left to the consumer's CSS.
  *
- * @stability unstable
+ * @stability experimental
  * @category styles
  * @since 4.2.0
  */
@@ -1545,7 +1545,7 @@ const sameArgs = Schema.toEquivalence(TrackPositionArgs)
  * arguments are the ones a body gets: the node, the args and the Stream of
  * later args.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -1874,7 +1874,7 @@ export const trackPosition = (
  * if (!html.includes("data-side=\"bottom\"")) throw new Error("the positioner doesn't name its side")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */

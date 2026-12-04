@@ -62,7 +62,9 @@ const demo = demos[demoName()]
 
 if (demo === undefined) {
   root.innerHTML = "<main class=\"index\"><h1>VirtualList</h1><ul>" +
-    Object.entries(demos).map(([name, [title]]) => `<li><a href="?demo=${name}">${title}</a></li>`).join("") +
+    Object.entries(demos)
+      .map(([name, [title]]) => `<li><a href="?demo=${name}">${title}</a></li>`)
+      .join("") +
     "</ul></main>"
 } else {
   document.title = demo[0] + " · VirtualList"
