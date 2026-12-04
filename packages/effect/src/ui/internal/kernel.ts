@@ -44,7 +44,7 @@ export interface Host<N = any> {
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
-  /** Returns `false` when it writes another value than `value`, such as for a blocked URL, so a list doesn't copy `node`. */
+  /** Return `false` if the written attribute differs from `value`, as with a blocked URL, to prevent copying the item. */
   readonly setAttr: (
     node: N,
     name: string,
@@ -59,9 +59,9 @@ export interface Host<N = any> {
     | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
-  /** With `cloner` and `firstOf`, lets a list copy items alike: see `creator`. */
+  /** Tags eligible for copying. Used with `cloner` and `firstOf`. */
   readonly copies?: ((tag: string) => boolean) | undefined
-  /** Deep-copies nodes inserted into `parent`, or `undefined` if they aren't copied. */
+  /** Returns a deep-clone function for children of `parent`, or `undefined` to disable copying there. */
   readonly cloner?: ((parent: N) => ((node: N) => N) | undefined) | undefined
   readonly firstOf?: ((node: N) => N) | undefined
   readonly form?: ((node: N) => void) | undefined
@@ -1611,9 +1611,8 @@ const refresh = (receiver: Instance, placed: Placed): void => {
 }
 
 /**
- * The attribute values the items of a list that copies write, in order (see `creator`): `out` takes them, `at`
- * is where a copy reads those of the item it copies, and `bad` is set when the host didn't take one as given,
- * so the item isn't copied.
+ * Records attribute values in write order without rereading getters. Nested items share `out`;
+ * `at` tracks the source item's values. `bad` prevents copying an item whose host changed a value.
  */
 interface Fill {
   readonly out: Array<string>
@@ -1635,7 +1634,6 @@ const setAttrs = (
   for (const name in attrs) {
     const value = attrs[name]
     fill?.out.push(value)
-    // A copy holds the attributes the item it copies wrote, so it skips those it writes the same.
     const previous = copy ? fill!.out[fill!.at++] : undefined
     if (previous !== value && host.setAttr(node, name, value, previous) === false && fill) fill.bad = true
   }
@@ -1649,12 +1647,7 @@ const setProps = (
   for (const name in props) host.setProp(node, name, props[name])
 }
 
-// Copying list items. Most of a list's items, such as a table's rows, build the same nodes, and a deep copy
-// of nodes costs less than making and inserting each. So a list makes each item alike the one before it from a
-// copy of that one's nodes, writing its texts and attributes as `create` would but for the attribute values
-// that item wrote already.
-
-/** Whether `a` and `b` have attributes of the same names, in the same writing order. */
+// Compare names without reading getters; include inherited names and preserve write order.
 const sameNames = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
   // Local: a proxy's `ownKeys` can mount another root, which compares names too.
   const names: Array<string> = []
@@ -1664,11 +1657,7 @@ const sameNames = (a: Readonly<Record<string, string>>, b: Readonly<Record<strin
   return index === names.length
 }
 
-/**
- * Whether `a` and `b` build the same nodes, each one `host` copies, with attributes of the same names in the
- * same order, and write to them only those attributes and texts. With `copy`, `a` was made from a copy, so
- * it is known to.
- */
+// If `a` was itself copied, its tags have already passed the host eligibility check.
 const alike = (host: Host, a: View.Node<any, any>, b: View.Node<any, any>, copy: unknown): boolean => {
   if (a._tag === "Text") return b._tag === "Text"
   if (
@@ -1681,23 +1670,20 @@ const alike = (host: Host, a: View.Node<any, any>, b: View.Node<any, any>, copy:
   return true
 }
 
-/** Whether `view` writes only attributes and texts to its nodes. */
 const bare = (view: View.Element<any, any>): boolean =>
   view.props === View.noFields && !view.mount && !view.owned?.length
 
-/** Creates new items under `parent`, in order, making each alike the one before from a copy of its nodes. */
+/** Creates items from the previous item's DOM when their structure and attribute names match. */
 const creator = (inst: Instance, parent: unknown, outer?: Fill): (view: View.Node<any, any>) => Rec => {
   const host = inst.tree.host
-  // Read once: hydration takes the served nodes, so it swaps in a host without one until its build returns.
+  // Capture before building: hydration temporarily replaces the host methods.
   const clone = host.cloner?.(parent)
-  // The record of the last item, the copy it was made from, and where the values it wrote start. An item made
-  // inside another's writes its values to the outer item's too.
   let last: Rec | undefined
   let copy: unknown
   let from = 0
+  // Nested items must record their values even if only the outer item will be copied.
   const out = outer ? outer.out : []
-  // Items that aren't alike the one before in a row, after two of which, as in a list of two kinds of item
-  // taking turns, the rest are made without looking for a copy.
+  // Stop checking after two consecutive mismatches to limit overhead for alternating row shapes.
   let misses = clone ? 0 : 2
   return (view) => {
     let next: unknown
@@ -1712,13 +1698,13 @@ const creator = (inst: Instance, parent: unknown, outer?: Fill): (view: View.Nod
     const fill: Fill = { out, at: from, bad: false }
     const rec = create(inst, view, parent, copy = next, fill)
     from = start
+    // A blocked attribute also disqualifies the containing item: copying could change attribute order.
     if (fill.bad && outer) outer.bad = true
     last = fill.bad ? undefined : rec
     return rec
   }
 }
 
-/** Creates `views` under `node`, placing them, or filling the nodes it holds if it is a `copy`. */
 const createKids = (
   inst: Instance,
   node: unknown,
@@ -1748,8 +1734,7 @@ const createKids = (
 }
 
 /**
- * Creates the nodes of `view` under `parent` and returns its record. With `copy`, a copy of the nodes of an item
- * alike, it fills them instead.
+ * Creates a record for `view`, building new nodes or filling a compatible DOM copy.
  *
  * @internal
  */

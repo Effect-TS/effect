@@ -148,11 +148,9 @@ interface HostOptions {
   readonly step?: ((f: () => boolean) => boolean) | undefined
 }
 
-// Copying nodes is the same as making them but for a custom element (a tag with a `-`), whose constructor
-// and callbacks would run in another order, a form, which the host registers as it is made and whose controls
-// can shadow its `firstChild`, a script, which a copy of one that ran doesn't run, a details, which the browser
-// closes as it is inserted into a named group with one open, and an element that loads its source as soon as it
-// is set, which a copy would load before its own.
+// Cloning changes custom-element callback order and skips form registration; named controls can also shadow
+// a form's `firstChild`. A cloned script may not run again. A details element may have been closed by its
+// named group, and source-loading elements would load the previous row's source before their own.
 const uncopied = /-|^(form|script|details|img|image|input|audio|video)$/i
 
 /** @internal */
@@ -834,7 +832,7 @@ export const makeHost = (
     },
     form,
     copies: (tag) => !uncopied.test(tag),
-    // A custom parent can write to the nodes it has had inserted, so they aren't copied either.
+    // A custom parent may mutate inserted children, making them unsuitable as copy sources.
     cloner: (parent) => uncopied.test(parent.nodeName) ? undefined : (node) => node.cloneNode(true),
     firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),

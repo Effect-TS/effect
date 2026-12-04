@@ -1047,10 +1047,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
-    // A list makes each item alike the one before from a copy of that one's nodes.
     const nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
 
-    /** Mounts `view`, with no model or messages, in a new container. */
     const mountView = Effect.fnUntraced(function*(view: (h: Html.H<never>) => View.Content<never>) {
       const app = yield* container
       const Page = Html.component({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
@@ -1062,7 +1060,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       return app
     })
 
-    /** Records the nodes `cloneNode` copies until the test ends, leaving out those copied with another. */
+    /** Records explicit clones, excluding recursive calls for descendants in happy-dom. */
     const recordCopies = Effect.gen(function*() {
       const cloneNode = Node.prototype.cloneNode
       const copied: Array<Node> = []
@@ -1081,9 +1079,6 @@ describe("BrowserHost", { concurrent: false }, () => {
 
     it.effect("rows are copied unless they hold a form, an element that loads a source, a details or a custom element, or are under a custom element", () =>
       Effect.gen(function*() {
-        // A form is registered as it is made, and a control can shadow its `firstChild`. A copy of an element with a
-        // source loads it before its own is set. A browser closes a details as it joins a named group. A custom
-        // element is upgraded after its attributes are copied, and as a parent can write to the nodes it is given.
         if (customElements.get("x-plain") === undefined) customElements.define("x-plain", class extends HTMLElement {})
         const copied = yield* recordCopies
         const rows = (h: Html.H<never>, tag: string) => nine.map((row) => h.p(h.el(tag).attr("title", row)))
@@ -1110,7 +1105,6 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.div.attr("TITLE", "A").attr("title", "B").attr("lang", "en"),
               h.div.attr("lang", "en").attr("title", "B").attr("TITLE", "A")
             ),
-            // The copy holds the style of the one before, which its own replaces.
             h.section(h.div.attr("style", "color: red;"), h.div.attr("style", "margin: 1px;")),
             h.section(
               h.div,
@@ -1155,7 +1149,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         }
         const app = yield* mountView((h) =>
           h.section(
-            // One record shared by every element, then one inherited by each.
             nine.map(() => View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div),
             nine.map(() => View.withFields(h.div, { elementAttrs: Object.create(attrs) }) as typeof h.div)
           )
@@ -1169,8 +1162,8 @@ describe("BrowserHost", { concurrent: false }, () => {
 
     it.effect("rows built alike with lists of their own each get their own attributes at every depth", () =>
       Effect.gen(function*() {
-        // Inner items write their row's title too, so a copy comparing its writes with the wrong ones of the
-        // item before would skip a write it needs. They differ in kind, so the later ones aren't copied.
+        // Repeated values expose an incorrect source offset by making a needed write look redundant.
+        // Alternating inner tags stop inner copying; their values must still be recorded for the outer copy.
         const copied = yield* recordCopies
         const app = yield* mountView((h) =>
           h.ul(nine.map((row) =>
