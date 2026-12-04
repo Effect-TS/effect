@@ -761,11 +761,17 @@ const TrackDialog = Mount.makeStream(
         }
         const edge = event.shiftKey ? first : last
         if (
-          focused === null || !node.contains(focused) || focused === edge ||
-          (focused.compareDocumentPosition(edge) &
-              (event.shiftKey
-                ? Node.DOCUMENT_POSITION_FOLLOWING
-                : Node.DOCUMENT_POSITION_PRECEDING)) !== 0
+          focused === null || !node.contains(focused) ||
+          (focused.shadowRoot?.activeElement == null && (
+            focused === edge ||
+            (event.shiftKey && focused === root) ||
+            (focused.hasAttribute("tabindex") &&
+              (focused as HTMLElement).tabIndex < 0 &&
+              (focused.compareDocumentPosition(edge) &
+                  (event.shiftKey
+                    ? Node.DOCUMENT_POSITION_FOLLOWING
+                    : Node.DOCUMENT_POSITION_PRECEDING)) !== 0)
+          ))
         ) {
           const to = event.shiftKey ? last : first
           if (takes(to, true)) return event.preventDefault()

@@ -1091,6 +1091,22 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isFalse(tab(true))
       assert.isTrue(tab())
       assert.strictEqual(document.activeElement, first)
+
+      // Focus inside a shadow-root host before the first light-DOM control
+      // leaves Shift+Tab to the browser instead of jumping past sibling controls.
+      for (const mode of ["open", "closed"] as const) {
+        const host = document.createElement("div")
+        if (mode === "open") host.tabIndex = -1
+        const shadow = host.attachShadow({ mode })
+        const a = shadow.appendChild(document.createElement("button"))
+        const b = shadow.appendChild(document.createElement("button"))
+        wrapper.before(host)
+        b.focus()
+        assert.isFalse(tab(true), mode)
+        assert.strictEqual(shadow.activeElement, b, mode)
+        a.remove()
+        host.remove()
+      }
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
@@ -1099,7 +1115,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* mountPage({})
       const popup = document.querySelector(".popup-a")!
       for (
-        const [html, tabbable] of [
+        const [html, wraps] of [
           ["<div contenteditable></div>", true],
           ["<div contenteditable=\"true\"></div>", true],
           ["<div contenteditable=\"plaintext-only\"></div>", true],
@@ -1111,9 +1127,9 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ) {
         popup.insertAdjacentHTML("beforeend", html)
         const last = popup.lastElementChild as HTMLElement
-        byId("first").focus()
-        assert.isTrue(tab(true), html)
-        assert.strictEqual(document.activeElement === last, tabbable, html)
+        last.focus()
+        assert.strictEqual(tab(), wraps, html)
+        if (wraps) assert.strictEqual(document.activeElement?.id, "first", html)
         last.remove()
       }
       // When script can't focus the disclosure, the wrap leaves the move to the browser.
