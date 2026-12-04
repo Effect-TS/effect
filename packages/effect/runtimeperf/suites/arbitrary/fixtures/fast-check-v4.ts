@@ -376,6 +376,18 @@ export const checkPass100 = () => {
   }
 }
 
+export const nonblankCheckPass100 = () => {
+  const arbitrary = FastCheck.string({ maxLength: 10 }).filter((s) => s.trim().length > 0)
+  const property = FastCheck.property(arbitrary, () => true)
+  return {
+    run: () => FastCheck.check(property, { numRuns: 100, seed: 1 }),
+    validate: (result: FastCheck.RunDetails<[string]>) => {
+      assert.equal(result.failed, false)
+      assert.equal(result.numRuns, 100)
+    }
+  }
+}
+
 export const arrayCheckPass100 = () => {
   const property = FastCheck.property(FastCheck.array(FastCheck.integer(), { maxLength: 50 }), () => true)
   return {

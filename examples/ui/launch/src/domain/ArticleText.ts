@@ -1,10 +1,7 @@
 import { Option, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
-import {
-  architectureDescription,
-  scenarios
-} from "../diagram/scenarios.ts"
-import { modules } from "../kit/components.ts"
+import { byline, Frontmatter, Islands } from "./Island.ts"
+import { modules } from "./KitModules.ts"
 import {
   columns,
   format,
@@ -14,8 +11,8 @@ import {
   script,
   summary,
   value
-} from "../performance/Results.ts"
-import { byline, Frontmatter, Islands } from "./Island.ts"
+} from "./Results.ts"
+import { architectureDescription, scenarios } from "./scenarios.ts"
 import type { Snippet, Snippets } from "./Snippet.ts"
 
 const attributes = (text: string) =>
@@ -37,14 +34,11 @@ const code = (file: Snippet) =>
     `\`${file.name}\``,
     "",
     "```ts",
-    ...file.lines.map((line) =>
-      line.map((token) => token.text).join("")
-    ),
+    ...file.lines.map((line) => line.map((token) => token.text).join("")),
     "```"
   ].join("\n")
 
-const files = (list: ReadonlyArray<Snippet>) =>
-  list.map(code).join("\n\n")
+const files = (list: ReadonlyArray<Snippet>) => list.map(code).join("\n\n")
 
 const table = (title: string, rows: ReadonlyArray<Row>) =>
   [
@@ -66,9 +60,7 @@ const diagram = (name: keyof typeof scenarios) => {
   return [
     `**${side.subtitle}.** ${label}: ${choice}.`,
     "",
-    ...side.steps(choice).map((step, index) =>
-      `${index + 1}. ${step.text}`
-    )
+    ...side.steps(choice).map((step, index) => `${index + 1}. ${step.text}`)
   ].join("\n")
 }
 
@@ -103,9 +95,7 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
           "| Entry | JavaScript time, as a multiple of vanilla JavaScript |",
           "| --- | ---: |",
           ...summary.map((entry) =>
-            `| ${names[entry.framework]} | ${
-              entry.multiple.toFixed(2)
-            }× |`
+            `| ${names[entry.framework]} | ${entry.multiple.toFixed(2)}× |`
           )
         ].join("\n")
       case "AllResults":
@@ -138,9 +128,7 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
       }).frontmatter
     )
   )
-  const dates = byline(meta).map(({ label, text }) =>
-    `${label} ${text}`
-  )
+  const dates = byline(meta).map(({ label, text }) => `${label} ${text}`)
   return source.replace(
     /^---\n[^]*?\n---\n/,
     () => `# ${meta.title}\n\n${dates.join(" · ")}\n`
@@ -149,10 +137,7 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
       /^:::(\w+)(?:\{(.*)\})?\n([^]*?)\n:::$/gm,
       (_, name, text, body) => island(name, text, body)
     )
-    .replace(
-      /^::(\w+)(?:\{(.*)\})?$/gm,
-      (_, name, text) => island(name, text)
-    )
+    .replace(/^::(\w+)(?:\{(.*)\})?$/gm, (_, name, text) => island(name, text))
     .replace(/\n{3,}/g, "\n\n")
     // A section with nothing but islands the copy leaves out goes too.
     .replace(/^## .*\n\n(?=## )/gm, "")

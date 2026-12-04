@@ -3,10 +3,10 @@
  *
  * Build a headless tag picker on top of the headless `Listbox` with `p.child`.
  */
+import { Listbox, ListboxOption } from "#kit/Listbox"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Listbox, ListboxOption } from "../fixtures/kit/Listbox.ts"
 
 const TagPickerMessage = UiSchema.TaggedEnum({
   PickedTag: { id: Schema.String },

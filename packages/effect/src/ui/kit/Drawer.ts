@@ -187,7 +187,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -240,7 +240,7 @@ import { dialogPortal } from "./internal/topLayer.ts"
  * The direction a swipe dismisses a drawer in, which is also the edge it
  * sits on: `"down"` for a bottom sheet, `"left"` for a drawer on the left.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export const DrawerSwipeDirection = SwipeDirection
 /**
  * The direction a swipe dismisses a drawer in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -260,7 +260,7 @@ export type DrawerSwipeDirection = typeof DrawerSwipeDirection.Type
  * fraction of the viewport's height, a larger number is pixels, and a string
  * is a length in `px` or `rem`, such as `"320px"` or `"20rem"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -269,7 +269,7 @@ export const DrawerSnapPoint = Schema.Union([Schema.Number, Schema.String])
 /**
  * How much of a drawer shows at a snap point.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -299,7 +299,7 @@ export type DrawerSnapPoint = typeof DrawerSnapPoint.Type
  * - `virtualKeyboard`: the viewport follows the software keyboard, as the
  *   module describes. It needs the `viewport` part.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -315,7 +315,7 @@ export const DrawerProps = Schema.Struct({
 /**
  * The props of a `Drawer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -324,7 +324,7 @@ export type DrawerProps = typeof DrawerProps.Type
 /**
  * Why a drawer asks to close: a `Dialog`'s reasons, and `swipe`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -336,7 +336,7 @@ export const DrawerDismissReason = Schema.Literals([
 /**
  * Why a drawer asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -346,7 +346,7 @@ export type DrawerDismissReason = typeof DrawerDismissReason.Type
  * Why a drawer asks to open: a press on a trigger, or a swipe on a swipe
  * area.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -355,7 +355,7 @@ export const DrawerOpenReason = Schema.Literals(["trigger-press", "swipe"])
 /**
  * Why a drawer asks to open.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -370,7 +370,7 @@ export type DrawerOpenReason = typeof DrawerOpenReason.Type
  * point after a swipe or a press on `snapTrigger`. The consumer decides
  * whether to change `open` and `snapPoint`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -387,7 +387,7 @@ export const DrawerEvents = UiSchema.TaggedEnum({
 /**
  * What a `Drawer` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -396,7 +396,7 @@ export type DrawerEvents = typeof DrawerEvents.Type
 /**
  * The props of a `DrawerProvider`: none.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -405,7 +405,7 @@ export const DrawerProviderProps = Schema.Struct({})
 /**
  * The props of a `DrawerProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1653,7 +1653,7 @@ const ReportIndent = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1737,7 +1737,7 @@ const dialogPropsOf = Struct.omit([
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1767,7 +1767,7 @@ export const Drawer = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (model, props) =>
         props.nested === false ? { count: 0, swiping: false, height: 0 } : {
@@ -1776,8 +1776,8 @@ export const Drawer = Html.component({
           height: props.open ? frontmostOf(model) : model.nestedHeight
         }
     },
-    provider: {
-      owner: DrawerProvider,
+    drawers: {
+      provider: DrawerProvider,
       optional: true,
       report: (_, props) => props.open
     }
@@ -1881,7 +1881,7 @@ export const Drawer = Html.component({
       drawerId,
       open,
       rest,
-      indent: nestedIn(p.reads.parent, props) ? null : p.reads.provider?.indent ?? null
+      indent: nestedIn(p.reads.parent, props) ? null : p.reads.drawers?.indent ?? null
     }
     const frontmost = frontmostOf(model)
     const active = props.snapPoint ?? props.snapPoints?.[0]

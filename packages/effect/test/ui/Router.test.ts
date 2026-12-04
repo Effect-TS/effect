@@ -2644,7 +2644,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       message: Schema.Never,
       reads: {
         selected: Selected,
-        bonus: { owner: Bonus, select: (_, props) => props.id },
+        bonus: { provider: Bonus, select: (_, props) => props.id },
         theme: Theme
       },
       queries: {

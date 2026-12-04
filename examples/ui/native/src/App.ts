@@ -175,7 +175,8 @@ export const Home = Native.component({
     Dragged: ($, { dx }) => $.evolve({ dragged: $.model.dropped + dx }),
     Dropped: ($) => $.evolve({ dropped: $.model.dragged }),
     CancelledDrag: ($) => $.evolve({ dragged: $.model.dropped }),
-    ToggledVirtual: ($) => $.evolve({ showVirtual: (show) => !show, hidden: () => ({}) }),
+    ToggledVirtual: ($) =>
+      $.evolve({ showVirtual: (show) => !show, hidden: () => ({}) }),
     ToggledList: ($) => $.evolve({ showList: (show) => !show }),
     ToggledControls: ($) => $.evolve({ showControls: (show) => !show }),
     JumpedFar: ($) => $.run(ScrollFar.make()),
@@ -270,7 +271,8 @@ export const Home = Native.component({
                       )
                 })
                   .key(row)
-                  .on("modeChange", ({ mode, targetRect }) => Message.ModeChanged({ id: row, mode, rect: targetRect }))
+                  .on("modeChange", ({ mode, targetRect }) =>
+                    Message.ModeChanged({ id: row, mode, rect: targetRect }))
               )
             )
         )
@@ -281,7 +283,9 @@ export const Home = Native.component({
       Message.Pointed({
         pointer: p.pointerId === undefined
           ? `${event} without a pointer`
-          : `${p.pointerType} ${event} at ${Math.round(p.x)}, ${Math.round(p.y)}`
+          : `${p.pointerType} ${event} at ${Math.round(p.x)}, ${
+            Math.round(p.y)
+          }`
       })
     const screen = h.view
       .style({
@@ -343,7 +347,13 @@ export const Home = Native.component({
             rowLabel
           ),
           pressable(h, Message.ToggledList(), "Long list", rowButton, rowLabel),
-          pressable(h, Message.ToggledControls(), "Controls", rowButton, rowLabel),
+          pressable(
+            h,
+            Message.ToggledControls(),
+            "Controls",
+            rowButton,
+            rowLabel
+          ),
           Link(h, { href: AppRoute.About.href() })
             .style(rowButton)
             .children(
@@ -458,7 +468,9 @@ export const About = Native.component({
           .children("About"),
         h.text
           .style({ fontSize: 18, color: "#374151" })
-          .children("A second screen, over the first. Back returns to it, and keeps its count."),
+          .children(
+            "A second screen, over the first. Back returns to it, and keeps its count."
+          ),
         Pressable(h, {
           onPress: AboutMessage.PressedBack(),
           props: { pressedStyle: { backgroundColor: "#374151" } }
@@ -489,7 +501,8 @@ export const App = Native.component({
 }).make({
   init: ($) => $.props.stack,
   update: {
-    Navigated: ($, { navigation }) => $.set(RouterStack.follow(AppRoute, $.model, navigation))
+    Navigated: ($, { navigation }) =>
+      $.set(RouterStack.follow(AppRoute, $.model, navigation))
   },
   subscriptions: ({ model }) => [
     RouterStack.subscription(
@@ -508,7 +521,8 @@ export const App = Native.component({
               key: "home",
               props: { backdrop: h.props.backdrop, apple: h.props.apple }
             }),
-          About: () => About(s, { key: "about", props: { backdrop: h.props.backdrop } })
+          About: () =>
+            About(s, { key: "about", props: { backdrop: h.props.backdrop } })
         }),
       transition: StackTransition.slide({ swipeBack: StackSwipe.swipeBack() })
     })

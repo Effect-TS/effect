@@ -132,7 +132,7 @@
  * if (html.match(/role="tabpanel"/g)?.length !== 1) throw new Error("more than the active panel is drawn")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -160,7 +160,7 @@ import * as ListNavigation from "./ListNavigation.ts"
 /**
  * The direction the tabs are laid out in, which decides their arrow keys.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -169,7 +169,7 @@ export const TabsOrientation = Schema.Literals(["horizontal", "vertical"])
 /**
  * The direction the tabs are laid out in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -181,7 +181,7 @@ export type TabsOrientation = typeof TabsOrientation.Type
  * text direction, `up` or `down` in a vertical one, and `none` when either
  * value is `null` or not a tab.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -196,7 +196,7 @@ export const TabsActivationDirection = Schema.Literals([
 /**
  * Where a newly active tab sits relative to the one before it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -220,7 +220,7 @@ const tabSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `keepMounted`: keeps this tab's panel drawn, and `hidden`, while the
  *   tab isn't active. Overrides the `keepMounted` prop for this panel.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -229,7 +229,7 @@ export const TabsTab = tabSchema(Schema.String)
 /**
  * One tab, in the order the list shows it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -266,7 +266,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `keepMounted`: keeps every panel drawn, and `hidden`, while its tab isn't
  *   active, as `keepMounted` on a `TabsTab` does for one.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -275,7 +275,7 @@ export const TabsProps = propsSchema(Schema.String)
 /**
  * The props of `Tabs`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -294,7 +294,7 @@ const eventsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * one. Store `value` and pass it back as the `value` prop. A disabled tab, or
  * the one already active, emits nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const TabsEvents = eventsSchema(Schema.String)
 /**
  * What `Tabs` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -390,7 +390,7 @@ const enabledIn = (
   value: string | null
 ): value is string => ListNavigation.available(tabs[indexOf(tabs, value)])
 
-const rtlOf = ($: Directed & { readonly model: TabsModel }) => rightToLeft($.reads.provider, $.model.rtl)
+const rtlOf = ($: Directed & { readonly model: TabsModel }) => rightToLeft($.reads.direction, $.model.rtl)
 
 const activate = <V extends string>(
   model: TabsModel,
@@ -842,7 +842,7 @@ type TabOf<B extends View.PartTarget<"button" | "a">> = ReturnType<B["attr"]>
  * if (!html.includes('aria-selected="true"')) throw new Error("no tab is selected")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -857,7 +857,7 @@ export const makeTabs = <V extends string>(
     message: TabsMessage,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      direction: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({
@@ -918,7 +918,7 @@ export const makeTabs = <V extends string>(
       const props = p.props
       const tabs = props.tabs
       const orientation = props.orientation ?? "horizontal"
-      const rtl = rightToLeft(p.reads.provider, model.rtl)
+      const rtl = rightToLeft(p.reads.direction, model.rtl)
       const phase = phaseOf(model, props, rtl)
       const entries = new Map<
         string,
@@ -1059,7 +1059,7 @@ export const makeTabs = <V extends string>(
                 ? "vertical"
                 : undefined
             })
-            .onMount(ActivateFromKeys({ css: p.reads.provider === undefined }))
+            .onMount(ActivateFromKeys({ css: p.reads.direction === undefined }))
         ),
         tab: View.wrapPart(
           tabPart,
@@ -1141,7 +1141,7 @@ export const makeTabs = <V extends string>(
  * transitions and the indicator's measurement. The active tab is the
  * consumer's `value`, which restores with the consumer.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

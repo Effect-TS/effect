@@ -101,7 +101,9 @@ const background = Canvas.Rect({
 
 const sceneOf = (model: CanvasArtModel): ReadonlyArray<Canvas.Shape> => [
   background,
-  ...model.balls.map(({ color, radius, x, y }) => Canvas.Circle({ x, y, radius, fill: color }))
+  ...model.balls.map(({ color, radius, x, y }) =>
+    Canvas.Circle({ x, y, radius, fill: color })
+  )
 ]
 
 const BUTTON_CLASS = "min-w-20 px-4 py-2 text-white rounded"
@@ -115,7 +117,8 @@ export const CanvasArt = Html.component({
   update: {
     TickedFrame: ($, { delta }) =>
       $.evolve({
-        balls: (balls) => balls.map(advance(Math.min(delta, MAX_FRAME_MS) / 1000))
+        balls: (balls) =>
+          balls.map(advance(Math.min(delta, MAX_FRAME_MS) / 1000))
       }),
     ClickedCanvas: ($, { x, y }) => $.run(GenerateBall.make({ x, y })),
     CompletedGenerateBall: ($, { _tag, ...ball }) =>
@@ -128,12 +131,16 @@ export const CanvasArt = Html.component({
   },
   subscriptions: ({ model }) => [
     model.running &&
-    HtmlSubscription.onAnimationFrame((delta) => CanvasArtMessage.TickedFrame({ delta }))
+    HtmlSubscription.onAnimationFrame((delta) =>
+      CanvasArtMessage.TickedFrame({ delta })
+    )
   ],
   head: ({ model }) => [Head.title(`Canvas Art (${model.balls.length} balls)`)],
   view: (h, model) =>
     h.div
-      .class("flex flex-col items-center justify-center min-h-screen bg-black text-white p-8")
+      .class(
+        "flex flex-col items-center justify-center min-h-screen bg-black text-white p-8"
+      )
       .children(
         h.h1
           .class("text-4xl font-bold mb-2")

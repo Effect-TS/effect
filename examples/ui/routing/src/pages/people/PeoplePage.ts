@@ -1,11 +1,11 @@
 import type { Person } from "#domain/Person"
-import { SearchPeople } from "#queries/SearchPeople"
+import { SearchPeople } from "#people/SearchPeople"
+import { AppRoute } from "#routes"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Input } from "effect/ui/kit"
-import { AppRoute } from "../../routes.ts"
 
 const PeopleRoute = AppRoute.subset(["People"])
 
@@ -16,7 +16,9 @@ const statusText = (
   if (searchText === "") {
     return "Click on any person to view their details:"
   }
-  return `${people.length} ${people.length === 1 ? "result" : "results"} for “${searchText}”`
+  return `${people.length} ${
+    people.length === 1 ? "result" : "results"
+  } for “${searchText}”`
 }
 
 export const PeoplePageMessage = UiSchema.TaggedEnum({
@@ -47,7 +49,8 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
   init: () => ({}),
 
   update: {
-    ChangedSearchInput: ($, { value }) => $.emit(PeoplePageEvents.ChangedSearchInput({ value })),
+    ChangedSearchInput: ($, { value }) =>
+      $.emit(PeoplePageEvents.ChangedSearchInput({ value })),
 
     SubmittedSearch: ($) =>
       $.run(
@@ -82,7 +85,8 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
                     .children("Search people"),
                   Input(h, {
                     props: { value: h.props.searchInput },
-                    onUpdate: ({ value }) => PeoplePageMessage.ChangedSearchInput({ value })
+                    onUpdate: ({ value }) =>
+                      PeoplePageMessage.ChangedSearchInput({ value })
                   })
                     .attr("id", "people-search")
                     .attr("type", "search")
@@ -93,7 +97,9 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
                     )
                 ),
               Button(h, { props: { type: "submit" } })
-                .class("px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition cursor-pointer")
+                .class(
+                  "px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition cursor-pointer"
+                )
                 .children("Search")
             )
         ),
@@ -130,7 +136,10 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
                 .class("border border-gray-200 rounded-lg hover:bg-gray-50")
                 .children(
                   h.a
-                    .attr("href", AppRoute.Person.href({ params: { personId: person.id } }))
+                    .attr(
+                      "href",
+                      AppRoute.Person.href({ params: { personId: person.id } })
+                    )
                     .class("block p-4")
                     .children(
                       h.div

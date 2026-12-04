@@ -255,7 +255,7 @@
  * if (!/role="menuitemcheckbox"[^>]* aria-checked="true"/.test(html)) throw new Error("the checkbox item isn't checked")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -314,7 +314,7 @@ import * as Typeahead from "./Typeahead.ts"
  * filtering match, whether it can be picked, and whether a checkbox or
  * radio item is checked.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -328,7 +328,7 @@ export const MenuItem = Schema.Struct({
 /**
  * One item of a `Menu`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -338,7 +338,7 @@ export type MenuItem = typeof MenuItem.Type
  * How the menu was opened or closed: `"keyboard"` for a key or a click
  * from no pointer.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -352,7 +352,7 @@ export const MenuInteraction = Schema.Literals([
 /**
  * How the menu was opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -387,7 +387,7 @@ export type MenuInteraction = typeof MenuInteraction.Type
  * A submenu that closes because its parent closed reports the parent's
  * reason.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -408,7 +408,7 @@ export const MenuChangeReason = Schema.Literals([
 /**
  * Why a `Menu` asks to open or close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -419,7 +419,7 @@ export type MenuChangeReason = typeof MenuChangeReason.Type
  * and typeahead, `"pointer"` for hovering, and `"none"` for opening,
  * closing and filtering.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -432,7 +432,7 @@ export const MenuHighlightReason = Schema.Literals([
 /**
  * Why the highlighted item changed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -443,7 +443,7 @@ export type MenuHighlightReason = typeof MenuHighlightReason.Type
  * `"input-clear"` for emptying the input, `"clear-press"` for the `clear`
  * part, and `"none"` for the menu having closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -457,7 +457,7 @@ export const MenuQueryReason = Schema.Literals([
 /**
  * Why the filter's query changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -468,7 +468,7 @@ export type MenuQueryReason = typeof MenuQueryReason.Type
  * anywhere in it, at its start, or at its end. Each ignores case, accents
  * and punctuation.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -481,7 +481,7 @@ export const MenuFilterMode = Schema.Literals([
 /**
  * How a filtering menu matches an item's label against the query.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -544,7 +544,7 @@ export type MenuFilterMode = typeof MenuFilterMode.Type
  *   and `"inline-end"` with `align` `"start"` in a submenu. `topLayer:
  *   false` draws the menu in place, as the module describes.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -579,7 +579,7 @@ export const MenuProps = Schema.Struct({
 /**
  * The props of a `Menu`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -605,7 +605,7 @@ export type MenuProps = typeof MenuProps.Type
  * - `Settled`: reports that the popup's transitions ended, after it
  *   opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -627,7 +627,7 @@ export const MenuEvents = UiSchema.TaggedEnum({
 /**
  * What a `Menu` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -637,7 +637,7 @@ export type MenuEvents = typeof MenuEvents.Type
  * Where a menu's popup is in its transitions: `"starting"` for the first
  * frame after it opens, `"ending"` while it closes, `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -651,7 +651,7 @@ const Instant = Schema.Literals(["click", "dismiss", "trigger-change", "group"])
  * once the popup has moved to another trigger, and `"group"` for a menu of
  * a `Menubar` that opened from another one, or closed for it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -833,7 +833,7 @@ type Base = Component.Step<MenuModel, MenuMessage, MenuEvents, never>
 interface Shared {
   readonly parent?: ParentState | undefined
   readonly menubar?: MenubarShared | undefined
-  readonly provider?: { readonly direction: string } | undefined
+  readonly direction?: { readonly direction: string } | undefined
 }
 
 type MenuUpdate =
@@ -841,7 +841,7 @@ type MenuUpdate =
   & {
     readonly reads: Shared
     send(
-      owner: "self",
+      provider: "self",
       message: Extract<MenuMessage, { readonly _tag: "RequestedCloseByChild" }>
     ): Base
   }
@@ -887,7 +887,7 @@ const barOf = ({ props, reads }: Reads): MenubarShared | undefined =>
 
 // The CSS `direction` a menu, its parent or its menubar found, unless a
 // `DirectionProvider` decides.
-const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.provider, css)
+const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.direction, css)
 
 const disabledOf = (input: Reads): boolean => {
   const parent = parentOf(input)
@@ -2251,7 +2251,7 @@ const pressable = <B extends Handles<any>>(
  * `openOnHover`, `delay` and `closeDelay` set how the pointer opens and
  * closes the menu from it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2267,7 +2267,7 @@ export interface MenuTriggerOptions {
  * how the user pressed it, and the reason to pass to the menu as
  * `openReason`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2281,7 +2281,7 @@ export interface MenuTriggerPress {
  * A `<button>` builder: what `MenuTrigger` accepts as `element`, from the
  * caller's `h.button`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2296,7 +2296,7 @@ export type MenuTriggerElement<Msg, R = never> = Html.Element<
 /**
  * The props of a `MenuTrigger`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2344,7 +2344,7 @@ export interface MenuTriggerProps {
  * `onHover`, it reserves the element's mount slot, so the caller can't set
  * another mount on it.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -2435,7 +2435,7 @@ export const MenuTrigger = <Msg, R = never>(
  * filters its own items: `contains`, `startsWith` and `endsWith` of a text
  * and a query, ignoring case, accents and punctuation by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2450,7 +2450,7 @@ export interface MenuFilter {
  * `Intl.Collator` options over the defaults: search usage, base
  * sensitivity, punctuation ignored.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -2555,7 +2555,7 @@ export const menuFilter = (
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -2578,7 +2578,7 @@ export const Menu = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (_model, props) => ({
         item: props.parentItem ?? "",
@@ -2587,7 +2587,7 @@ export const Menu = Html.component({
       onChange: (parent) => MenuMessage.ChangedParent({ parent })
     },
     menubar: {
-      owner: MenubarKey,
+      provider: MenubarKey,
       optional: true,
       report: (model, props) => ({
         open: props.open,
@@ -2597,8 +2597,8 @@ export const Menu = Html.component({
       }),
       onChange: (menubar) => MenuMessage.ChangedMenubar({ menubar })
     },
-    toolbar: { owner: ToolbarKey, optional: true },
-    provider: { owner: DirectionProvider, optional: true }
+    toolbar: { provider: ToolbarKey, optional: true },
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -3319,7 +3319,7 @@ export const Menu = Html.component({
           closeMethod: model.closeMethod,
           hoverClose: open && hovered,
           rtl: cssRtl,
-          provider: provided(p.reads.provider),
+          provider: provided(p.reads.direction),
           trigger: activeTrigger,
           popupId,
           inputId: filtering ? inputId : null,

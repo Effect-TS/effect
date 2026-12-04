@@ -1,8 +1,8 @@
-import { addSearchToHistory } from "#domain/SearchHistory"
 import { Array, Schema, String } from "effect"
 import { Component, Head, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { NavigationLinks } from "effect/ui/kit"
+import { addSearchToHistory } from "./domain/SearchHistory.ts"
 import { FilesIndexPage } from "./pages/files/FilesIndexPage.ts"
 import { FilesPage } from "./pages/files/FilesPage.ts"
 import { HomePage } from "./pages/HomePage.ts"
@@ -13,10 +13,12 @@ import { AppRoute } from "./routes.ts"
 
 const PeoplePage = Component.lazy(
   "PeoplePage",
-  () => import("./pages/people/PeoplePage.ts").then((module) => module.PeoplePage)
+  () =>
+    import("./pages/people/PeoplePage.ts").then((module) => module.PeoplePage)
 )
 
-const filesPathOf = (route: typeof AppRoute.cases.Files.Type) => String.split(route.params["*"], "/")
+const filesPathOf = (route: typeof AppRoute.cases.Files.Type) =>
+  String.split(route.params["*"], "/")
 
 const routeTitle = (route: AppRoute): string =>
   AppRoute.match(route, {
@@ -25,11 +27,13 @@ const routeTitle = (route: AppRoute): string =>
     People: () => "People | Routing",
     Person: ({ params }) => `Person ${params.personId} | Routing`,
     FilesIndex: () => "Files | Routing",
-    Files: (route) => `${Array.lastNonEmpty(filesPathOf(route))} | Files | Routing`,
+    Files: (route) =>
+      `${Array.lastNonEmpty(filesPathOf(route))} | Files | Routing`,
     NotFound: () => "NotFound | Routing"
   })
 
-const searchTextOf = (route: AppRoute): string => route._tag === "People" ? route.search.searchText : ""
+const searchTextOf = (route: AppRoute): string =>
+  route._tag === "People" ? route.search.searchText : ""
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
@@ -143,7 +147,8 @@ export const App = AppDef.make({
                 PeoplePage(h, {
                   props: { route, searchInput, searchHistory },
                   onEmit: {
-                    ChangedSearchInput: ({ value }) => AppMessage.ChangedSearchInput({ value })
+                    ChangedSearchInput: ({ value }) =>
+                      AppMessage.ChangedSearchInput({ value })
                   },
                   fallback: (result) =>
                     h.p

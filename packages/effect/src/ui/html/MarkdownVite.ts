@@ -29,7 +29,7 @@
  * compiled?.code.split("\n")[1] // => 'export const frontmatter = {"title":"Hello"}'
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as path from "node:path"
@@ -45,7 +45,7 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  * `markdown`. Pass one frontmatter schema for all files or an ordered list
  * of rules to choose a schema by path.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -68,7 +68,7 @@ export interface Options {
  * selects `<root>/src/content/blog/post.md`. A leading `!` excludes paths,
  * and patterns can't start with `/` or contain `..`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export interface FrontmatterRule {
  * The subset of a Vite plugin that `markdown` returns. It is assignable to
  * Vite's `Plugin` without importing `vite`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -97,7 +97,7 @@ export interface Plugin {
 /**
  * The module code a `.md` file compiles to.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export interface TransformResult {
  * compiled?.code.split("\n")[1] // => 'export const frontmatter = {"title":"About"}'
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

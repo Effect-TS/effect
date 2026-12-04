@@ -55,7 +55,7 @@
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -75,7 +75,7 @@ type Operations = Context.Service.Shape<typeof Html.Host>
 /**
  * Provides read access to the test host's focused element.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -87,7 +87,7 @@ export interface TestHtmlHost {
 /**
  * Accesses the focus state of the provided test host.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -97,7 +97,7 @@ export const TestHtmlHost: Context.Service<TestHtmlHost, TestHtmlHost> = Context
 /**
  * Host operations a test can override. Focus and blur remain tracked.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -136,7 +136,7 @@ const contains = (
 /**
  * Creates a test host with focus tracking and optional operation overrides.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -208,7 +208,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
 /**
  * Provides the same host as `Html.Host` and `TestHtmlHost`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */

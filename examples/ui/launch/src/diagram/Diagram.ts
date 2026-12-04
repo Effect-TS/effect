@@ -1,17 +1,17 @@
 import { srOnly } from "#components/Classes"
 import { Scrubber } from "#components/Scrubber"
-import { Schema } from "effect"
-import { UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { panel, SenderPicker, Transport } from "./controls.ts"
-import * as P from "./player.ts"
 import {
   Name,
   ScenarioName,
   scenarios,
   type Side,
   type Step
-} from "./scenarios.ts"
+} from "#domain/scenarios"
+import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { panel, SenderPicker, Transport } from "./controls.ts"
+import * as P from "./player.ts"
 import { Tree } from "./tree.ts"
 
 // Position -1 is before anything is sent, 0..steps.length-1 are the
@@ -123,9 +123,7 @@ const Lane = (
                 index - 1 !== shown && "invisible",
                 s === undefined && "text-muted-foreground"
               )
-              .children(
-                s === undefined ? "Waiting for the Message." : s.text
-              )
+              .children(s === undefined ? "Waiting for the Message." : s.text)
           )
         )
     )
@@ -161,8 +159,7 @@ export const Diagram = Html.component({
           endOf($.props.scenario, $.model.choice)
         )
       }),
-    ClickedPause: ($) =>
-      $.evolve({ player: P.pause($.model.player) }),
+    ClickedPause: ($) => $.evolve({ player: P.pause($.model.player) }),
     ClickedBack: ($) => $.evolve({ player: P.back($.model.player) }),
     ClickedNext: ($) =>
       $.evolve({
@@ -171,8 +168,7 @@ export const Diagram = Html.component({
           endOf($.props.scenario, $.model.choice)
         )
       }),
-    ClickedReset: ($) =>
-      $.evolve({ player: P.reset($.model.player) }),
+    ClickedReset: ($) => $.evolve({ player: P.reset($.model.player) }),
     Scrubbed: ($, { value }) =>
       $.evolve({
         player: P.seek(

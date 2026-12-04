@@ -221,6 +221,32 @@ describe("Definition.logic", () => {
       Effect.provide(Layer.merge(TestHost.layer(), GetName.layer))
     ))
 
+  it.effect("a host's onPropsChange is asked only when the logic's sends nothing", () =>
+    Effect.gen(function*() {
+      const Changed = UiSchema.TaggedEnum({ FilterChanged: {} })
+      const Seen = UiSchema.TaggedEnum({ PropsSeen: {} })
+      const FilterLogic = Component.define({
+        name: "Filter",
+        props: Schema.Struct({ filter: Schema.String, matches: Schema.Number }),
+        model: Schema.String,
+        message: Changed
+      }).logic({
+        init: () => "",
+        onPropsChange: (props, previous) => props.filter === previous.filter ? undefined : Changed.FilterChanged(),
+        update: { FilterChanged: () => "logic" }
+      })
+      const Filter = Html.component(FilterLogic, { message: Seen }).make({
+        onPropsChange: () => Seen.PropsSeen(),
+        update: { PropsSeen: () => "host" },
+        view: (h) => h.p("")
+      })
+      const story = yield* Story.make(Filter, { filter: "a", matches: 0 })
+      story.props({ filter: "b", matches: 1 })
+      assert.strictEqual(story.model, "logic")
+      story.props({ filter: "b", matches: 2 })
+      assert.strictEqual(story.model, "host")
+    }))
+
   it.effect("a host's update function runs after the logic's, and the host keeps only its declared fields", () =>
     Effect.gen(function*() {
       const NoteMessage = UiSchema.TaggedEnum({ Saved: {} })

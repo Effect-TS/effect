@@ -34,25 +34,25 @@ describe("UiAtom.share", () => {
       name: "Reader",
       model: Schema.Null,
       message: Message,
-      reads: { count: { owner: Count } }
+      reads: { count: { provider: Count } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Reader",
       model: Schema.Null,
       message: Message,
-      reads: { count: { owner: Count, optional: true } }
+      reads: { count: { provider: Count, optional: true } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Reader",
       model: Schema.Null,
       message: Message,
-      reads: { count: { owner: Count, report: () => 1 } }
+      reads: { count: { provider: Count, report: () => 1 } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Reader",
       model: Schema.Null,
       message: Message,
-      reads: { count: { owner: Count, select: () => "x" } }
+      reads: { count: { provider: Count, select: () => "x" } }
     })
   })
 })
@@ -68,7 +68,7 @@ describe("UiAtom.family", () => {
       props: Props,
       model: Schema.Number,
       message: Message,
-      reads: { todo: { owner: Todos, select: (_model, props) => props.id } }
+      reads: { todo: { provider: Todos, select: (_model, props) => props.id } }
     }).make({
       init: () => 0,
       update: ($) => $.run(Todos.set($.props.id, { ...$.reads.todo, done: true })),
@@ -79,14 +79,14 @@ describe("UiAtom.family", () => {
       props: Props,
       model: Schema.Number,
       message: Message,
-      reads: { todo: { owner: Todos, select: (model: number) => model } }
+      reads: { todo: { provider: Todos, select: (model: number) => model } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Reader",
       props: Props,
       model: Schema.Number,
       message: Message,
-      reads: { todo: { owner: Todos } }
+      reads: { todo: { provider: Todos } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Reader",

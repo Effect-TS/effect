@@ -24,9 +24,7 @@ export const Page = Html.component({
       .children(
         h.button
           .on("click", PageMessage.ClickedToggleCounter())
-          .children(
-            model.isCounterShown ? "Hide counter" : "Show counter"
-          ),
+          .children(model.isCounterShown ? "Hide counter" : "Show counter"),
         // Calling a Component in the view renders it as a child. The
         // runtime holds its Model until the view stops rendering it.
         // To render two Counters here, give each one a key.

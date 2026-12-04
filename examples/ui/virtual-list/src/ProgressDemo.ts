@@ -41,7 +41,8 @@ export const ProgressDemo = Html.component({
     stops: 0
   }),
   update: {
-    ToggledTracking: ($) => $.evolve({ track: (track) => !track, scrolled: 0, moves: 0, stops: 0 }),
+    ToggledTracking: ($) =>
+      $.evolve({ track: (track) => !track, scrolled: 0, moves: 0, stops: 0 }),
     Scrolled: ($, { _tag, ...at }) => ({
       ...$.model,
       ...at,
@@ -77,7 +78,11 @@ export const ProgressDemo = Html.component({
               "data-scrolling": String(model.scrolling),
               "data-stops": String(model.stops)
             })
-            .children(`${Math.round(progress * 100)}% read, ${model.stops} scrolls finished`),
+            .children(
+              `${
+                Math.round(progress * 100)
+              }% read, ${model.stops} scrolls finished`
+            ),
           h.div
             .class("progress")
             .children(

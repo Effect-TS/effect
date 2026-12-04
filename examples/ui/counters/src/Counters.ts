@@ -26,12 +26,15 @@ export const Counters = Html.component({
         counterIds: Array.append($.model.nextCounterId),
         nextCounterId: (id) => id + 1
       }),
-    ClickedRemoveCounter: ($, { id }) => $.evolve({ counterIds: Array.filter((counterId) => counterId !== id) })
+    ClickedRemoveCounter: ($, { id }) =>
+      $.evolve({ counterIds: Array.filter((counterId) => counterId !== id) })
   },
   head: ({ model }) => [Head.title(`Counters (${model.counterIds.length})`)],
   view: (h, model) =>
     h.div
-      .class("min-h-screen bg-white flex flex-col items-center py-12 px-6 gap-6")
+      .class(
+        "min-h-screen bg-white flex flex-col items-center py-12 px-6 gap-6"
+      )
       .children(
         h.h1
           .class("text-2xl font-semibold text-gray-900")

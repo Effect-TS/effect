@@ -126,7 +126,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -151,7 +151,7 @@ const scrollEndDelay = 100
 /**
  * Schema for {@link VirtualGridAxis}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ export const VirtualGridAxis = Schema.Struct({
 /**
  * The props of one axis of a {@link VirtualGrid}: its rows or its columns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -203,7 +203,7 @@ export type VirtualGridAxis = typeof VirtualGridAxis.Type
 /**
  * Schema for {@link VirtualGridProps}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -216,7 +216,7 @@ export const VirtualGridProps = Schema.Struct({
  * The props of a {@link VirtualGrid}, one {@link VirtualGridAxis} for its rows
  * and one for its columns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -234,7 +234,7 @@ const { _tag: _, ...scrolled } = Virtualizer.Events.cases.Scrolled.fields
  * the viewport's size along the axis. Each is emitted when its `first`,
  * `last`, `atStart`, `atEnd` or `scrolling` changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -246,7 +246,7 @@ export const VirtualGridEvents = UiSchema.TaggedEnum({
 /**
  * The events of a {@link VirtualGrid}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -634,7 +634,7 @@ const countOf = (axis: VirtualGridAxis, plan: Virtualizer.Plan) =>
  * columns, an edge or `scrolling` changes, so a parent can load more rows
  * near the end.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

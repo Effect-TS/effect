@@ -1,4 +1,4 @@
-import { Context, type Effect, Schema, type Stream } from "effect"
+import { Context, Data, type Effect, Schema, type Stream } from "effect"
 
 // A note as the sync engine stores it. `version` grows on every write, so a
 // client can tell which of two copies of a row is newer.
@@ -18,9 +18,12 @@ export type NoteChange =
   | { readonly _tag: "Upsert"; readonly row: LiveNote }
   | { readonly _tag: "Delete"; readonly id: string }
 
+export class SyncDisconnected extends Data.TaggedError("SyncDisconnected") {}
+
 // The client of a sync engine, such as one over a WebSocket.
 export class NoteSync extends Context.Service<NoteSync, {
-  changes(folderId: string): Stream.Stream<NoteChange>
+  // Starts with a Snapshot each time it opens.
+  changes(folderId: string): Stream.Stream<NoteChange, SyncDisconnected>
   // Writes the title and returns the row the server stored, with its version.
   rename(id: string, title: string): Effect.Effect<LiveNote>
 }>()("app/NoteSync") {}

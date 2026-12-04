@@ -42,8 +42,7 @@ export const Permalink = Html.component({
 }).make({
   init: () => "Idle" as const,
   update: {
-    ClickedCopy: ($) =>
-      $.run(CopySectionLink.make({ id: $.props.id })),
+    ClickedCopy: ($) => $.run(CopySectionLink.make({ id: $.props.id })),
     FinishedCopy: ($, { copied }) =>
       $.set(copied ? "Copied" : "Failed").run(ClearFeedback.make()),
     Cleared: () => "Idle" as const

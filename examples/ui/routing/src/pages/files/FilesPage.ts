@@ -1,8 +1,8 @@
 import { EntryList, filesUrl } from "#components/EntryList"
 import { FileTreeEntry, findEntry, formatFileSize } from "#domain/FileTree"
+import { AppRoute } from "#routes"
 import { type Array, Option } from "effect"
 import type { Html } from "effect/ui/html"
-import { AppRoute } from "../../routes.ts"
 
 export const FilesPage = <M>(
   h: Html.H<M>,

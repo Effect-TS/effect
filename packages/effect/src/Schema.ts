@@ -6047,9 +6047,10 @@ function toIssueEffect<A, R>(
  *
  * **Details**
  *
- * The key uses `optionalKey` on the encoded side, so it may be absent from the
- * input object but **not** `undefined`. The default value is specified in terms
- * of the `Encoded` type (before any decoding transformations).
+ * The key uses `optionalKey` on the encoded side. A present value, including
+ * `undefined` when the field's encoded schema accepts it, follows the field's
+ * usual decoding. The default is specified as an `Encoded` value and is
+ * applied before the field's decoding transformations.
  *
  * Options:
  *
@@ -6079,13 +6080,13 @@ export function withDecodingDefaultKey<S extends Constraint, R = never>(
   defaultValue: Effect.Effect<S["Encoded"], SchemaError, R>,
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultKey<S, R> {
+  const fallback = Effect.mapEager(toIssueEffect(defaultValue), Option_.some)
+  const decode = SchemaGetter.transformOptionalEffect((input: Option_.Option<S["Encoded"]>) =>
+    Option_.isSome(input) ? Effect.succeed(input) : fallback
+  )
   const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
-  return (self: S): withDecodingDefaultKey<S, R> => {
-    return optionalKey(toEncoded(self)).pipe(decodeTo(self, {
-      decode: SchemaGetter.withDefault(toIssueEffect(defaultValue)),
-      encode
-    }))
-  }
+  return (self: S): withDecodingDefaultKey<S, R> =>
+    optionalKey(toEncoded(self)).pipe(decodeTo(self, { decode, encode }))
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultTypeKey}.
@@ -6100,15 +6101,19 @@ export interface withDecodingDefaultTypeKey<S extends Constraint, R = never>
   readonly "Rebuild": withDecodingDefaultTypeKey<S, R>
 }
 /**
- * Makes a struct key optional on the `Encoded` side (`optionalKey`, so the
- * key may be absent but **not** `undefined`) and provides a default `Type`
- * value when the key is missing during decoding.
+ * Makes a struct key optional on the `Encoded` side and provides a default
+ * `Type` value when the key is still missing after the field's decoding
+ * transformations.
  *
  * **Details**
  *
  * Unlike {@link withDecodingDefaultKey}, the default value is specified in
  * terms of the `Type` (decoded) representation, so it does not need to go
  * through the decoding transformation.
+ *
+ * A present decoded value, including `undefined`, is preserved. If the field's
+ * decoding transformations turn a missing input key into a present value, the
+ * default is not applied.
  *
  * Options:
  *

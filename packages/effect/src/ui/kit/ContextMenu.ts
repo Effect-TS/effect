@@ -122,7 +122,7 @@
  * if (!/role="menuitem"[^>]*>Rename</.test(html)) throw new Error("the items aren't menu items")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
@@ -152,7 +152,7 @@ import { Menu, type MenuEvents, MenuProps } from "./Menu.ts"
  *   `"absolute"` when left out, so the menu stays inside the area's
  *   clipping ancestors.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -177,7 +177,7 @@ export const ContextMenuProps = MenuProps.mapFields(
 /**
  * The props of a `ContextMenu`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -188,7 +188,7 @@ export type ContextMenuProps = typeof ContextMenuProps.Type
  * it has no filter. `RequestedOpen` carries the `id` the consumer gave the
  * trigger as `triggerId`, or `null`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -204,7 +204,7 @@ type MenuParts = Component.Headless.Parts<typeof Menu>
  * with its `contextTrigger` as `trigger` and without the parts for a
  * button, a submenu trigger, a viewport and a filter.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -270,7 +270,7 @@ const handlers = <Msg>(
  * there. A context menu drawn inside another one's trigger takes the right
  * clicks on its own trigger.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

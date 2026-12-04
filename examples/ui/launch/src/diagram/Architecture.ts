@@ -1,8 +1,8 @@
 import { srOnly } from "#components/Classes"
+import { architectureDescription } from "#domain/scenarios"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { panel } from "./controls.ts"
-import { architectureDescription } from "./scenarios.ts"
 
 const parts = ["Model", "update", "view"]
 
@@ -107,9 +107,7 @@ const Pair = <M>(
  */
 export const Architecture = <M>(h: Html.H<M>) =>
   h.figure
-    .class(
-      "mx-auto my-8 max-w-(--column) @container/diagram [p+&]:mt-[1.4em]"
-    )
+    .class("mx-auto my-8 max-w-(--column) @container/diagram [p+&]:mt-[1.4em]")
     .attr("aria-label", "Component tree in Effect UI")
     .children(
       h.div

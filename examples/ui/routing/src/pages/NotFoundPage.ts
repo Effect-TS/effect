@@ -1,5 +1,5 @@
+import { AppRoute } from "#routes"
 import type { Html } from "effect/ui/html"
-import { AppRoute } from "../routes.ts"
 
 export const NotFoundPage = <M>(h: Html.H<M>, path: string) =>
   h.div.children(

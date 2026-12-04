@@ -1,28 +1,28 @@
 /// <reference types="effect/ui/html/MarkdownContent" />
-import { caption } from "#components/Classes"
-import { Code } from "#components/Code"
-import { Icon } from "#components/Icon"
-import { LauncherPointer } from "#components/LauncherPointer"
-import { Listing, previewOf } from "#components/Listing"
-import { Permalink } from "#components/Permalink"
-import { type Feature, fromItem, type Layout } from "#domain/Feature"
-import { byline, Frontmatter, Islands } from "#domain/Island"
-import * as Prompt from "#domain/Prompt"
-import { fromDocument, fromHeading } from "#domain/Section"
-import { Snippets } from "#domain/Snippet"
 import { Effect, Option, Schema, Stream } from "effect"
 import { Head, Subscription } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import source, { frontmatter } from "./article.md"
-import { Counter } from "./autocounter/Counter.ts"
+import { AgentPrompts } from "./components/AgentPrompts.ts"
+import { caption } from "./components/Classes.ts"
+import { Code } from "./components/Code.ts"
+import { Counter } from "./components/Counter.ts"
+import { Icon } from "./components/Icon.ts"
+import { LauncherPointer } from "./components/LauncherPointer.ts"
+import { Listing, previewOf } from "./components/Listing.ts"
+import { AllResults, PerformanceChart } from "./components/PerformanceChart.ts"
+import { Permalink } from "./components/Permalink.ts"
 import { Page } from "./counter/effect/Page.ts"
 import { Architecture } from "./diagram/Architecture.ts"
 import { Diagram } from "./diagram/Diagram.ts"
-import { Kit } from "./kit/Kit.ts"
+import { type Feature, fromItem, type Layout } from "./domain/Feature.ts"
+import { byline, Frontmatter, Islands } from "./domain/Island.ts"
+import * as Prompt from "./domain/Prompt.ts"
+import { fromDocument, fromHeading } from "./domain/Section.ts"
+import { Snippets } from "./domain/Snippet.ts"
 import { Nav } from "./nav/Nav.ts"
-import { AllResults, PerformanceChart } from "./performance/Chart.ts"
-import { PlayTest } from "./playtest/PlayTest.ts"
-import { AgentPrompts } from "./prompt/AgentPrompts.ts"
+import { Playtest } from "./playtest/Playtest.ts"
+import { Showcase } from "./showcase/Showcase.ts"
 
 const article = Markdown.decodeDocument(source)
 
@@ -40,8 +40,7 @@ const listing = [
   "my-10 flex flex-col gap-3 [p+&]:mt-[1.1em]"
 ].join(" ")
 
-const heading =
-  "min-w-0 scroll-mt-[calc(var(--nav-bar)+24px)] text-balance"
+const heading = "min-w-0 scroll-mt-[calc(var(--nav-bar)+24px)] text-balance"
 
 const Caption = <M>(
   h: Html.H<M>,
@@ -94,9 +93,7 @@ const Card = (h: Html.H<never>, feature: Feature) =>
           "grid size-9 place-items-center rounded-lg text-accent-text",
           "bg-[color-mix(in_oklab,var(--color-accent)_10%,var(--color-background))]"
         )
-        .children(
-          Icon(h, feature.icon, { class: "size-[1.125rem]" })
-        ),
+        .children(Icon(h, feature.icon, { class: "size-[1.125rem]" })),
       h.div.children(
         // Level with the middle of the icon.
         h.p
@@ -219,10 +216,7 @@ export const LaunchPage = Html.component({
                     h.picture.children(
                       h.source
                         .attr("srcset", "/effect-ui-white.svg")
-                        .attr(
-                          "media",
-                          "(prefers-color-scheme: dark)"
-                        ),
+                        .attr("media", "(prefers-color-scheme: dark)"),
                       h.img
                         .attr("src", "/effect-ui-black.svg")
                         .attr("alt", "Effect UI")
@@ -237,10 +231,7 @@ export const LaunchPage = Html.component({
                       .attr("href", "https://effect.website/docs/v4")
                       .children("Effect docs"),
                     h.a
-                      .attr(
-                        "href",
-                        "https://github.com/Effect-TS/effect"
-                      )
+                      .attr("href", "https://github.com/Effect-TS/effect")
                       .class("inline-flex items-center gap-0.5")
                       .children(
                         "GitHub",
@@ -333,9 +324,7 @@ export const LaunchPage = Html.component({
                 List: (h, list, items) =>
                   list.isOrdered
                     ? Markdown.defaultViews.List(h, list, items)
-                    : list.items.every((item) =>
-                        fromItem(item) !== undefined
-                      )
+                    : list.items.every((item) => fromItem(item) !== undefined)
                     ? h.ul
                       .class(
                         block,
@@ -513,7 +502,7 @@ export const LaunchPage = Html.component({
                     caption
                   }),
                 PlayTest: (h) =>
-                  PlayTest(h, {
+                  Playtest(h, {
                     props: {
                       tests: [
                         { id: "counter", snippet: snippets.play[0] },
@@ -530,7 +519,7 @@ export const LaunchPage = Html.component({
                   }),
                 PerformanceChart: (h) => PerformanceChart(h),
                 AllResults: (h) => AllResults(h, {}),
-                Kit: (h) => Kit(h, {}),
+                Kit: (h) => Showcase(h, {}),
                 LauncherPointer: (h, _attributes, content) =>
                   LauncherPointer(h, content),
                 Footer: (h, _attributes, content) =>

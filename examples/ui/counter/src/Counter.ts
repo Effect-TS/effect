@@ -13,7 +13,8 @@ export const CounterMessage = UiSchema.TaggedEnum({
   ClickedReset: {}
 })
 
-const BUTTON_CLASS = "bg-black text-white hover:bg-gray-700 px-4 py-2 transition"
+const BUTTON_CLASS =
+  "bg-black text-white hover:bg-gray-700 px-4 py-2 transition"
 
 export const Counter = Html.component({
   name: "Counter",
@@ -29,7 +30,9 @@ export const Counter = Html.component({
   head: ({ model }) => [Head.title(`Counter: ${model.count}`)],
   view: (h, model) =>
     h.div
-      .class("min-h-screen bg-white flex flex-col items-center justify-center gap-6 p-6")
+      .class(
+        "min-h-screen bg-white flex flex-col items-center justify-center gap-6 p-6"
+      )
       .children(
         h.p
           .class("text-6xl font-bold text-gray-800")

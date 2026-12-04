@@ -6,7 +6,7 @@
   note: "The module moved to effect/PlatformError and PlatformError became a wrapper class around BadArgument or SystemError."
 "@effect/platform/Error#SystemErrorReason":
   replacement: "PlatformError.SystemErrorTag"
-  note: "The normalized system-error reason union was renamed."
+  note: "The normalized system-error reason union was renamed. It adds `DirectoryNotEmpty`, which FileSystem.remove reports for a non-empty directory; include it in exhaustive switches."
 "@effect/platform/Error#TypeId":
   replacement: "none"
   note: "The PlatformError runtime marker is internal in v4; use the PlatformError class/tag."

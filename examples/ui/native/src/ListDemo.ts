@@ -128,9 +128,11 @@ export const ListDemo = Native.component({
           onEmit: {
             Scrolled: ({ atEnd, atStart, first, last, scrolling }) =>
               Message.Scrolled({
-                seen: `rows ${model.rows[first] ?? first}-${model.rows[last] ?? last}${atStart ? " start" : ""}${
-                  atEnd ? " end" : ""
-                }${scrolling ? " scrolling" : ""}`
+                seen: `rows ${model.rows[first] ?? first}-${
+                  model.rows[last] ?? last
+                }${atStart ? " start" : ""}${atEnd ? " end" : ""}${
+                  scrolling ? " scrolling" : ""
+                }`
               })
           },
           view: (list) =>
@@ -143,7 +145,9 @@ export const ListDemo = Native.component({
                     color: "#374151",
                     paddingHorizontal: 12
                   })
-                  .children(`${model.seen} | ${list.items.length} rendered of ${list.count}`),
+                  .children(
+                    `${model.seen} | ${list.items.length} rendered of ${list.count}`
+                  ),
                 list.list(h.scroll.style({ flex: 1 })).children(
                   list.items.map((index) => {
                     const row = model.rows[index]!
@@ -177,7 +181,11 @@ export const ListDemo = Native.component({
                         .children(
                           header
                             ? `Section ${row / section}`
-                            : `Row ${row}${row % 5 === 0 ? "\nwith a second line\nand a third" : ""}`
+                            : `Row ${row}${
+                              row % 5 === 0
+                                ? "\nwith a second line\nand a third"
+                                : ""
+                            }`
                         )
                     )
                   })

@@ -1,7 +1,7 @@
 import { findPerson } from "#domain/Person"
+import { AppRoute } from "#routes"
 import { Option } from "effect"
 import type { Html } from "effect/ui/html"
-import { AppRoute } from "../../routes.ts"
 
 const Detail = <M>(h: Html.H<M>, label: string, value: string) =>
   h.div.children(
@@ -43,7 +43,10 @@ export const PersonPage = <M>(h: Html.H<M>, personId: number) =>
             .children(
               h.div
                 .class("grid grid-cols-2 gap-4")
-                .children(Detail(h, "ID", String(person.id)), Detail(h, "Role", person.role))
+                .children(
+                  Detail(h, "ID", String(person.id)),
+                  Detail(h, "Role", person.role)
+                )
             )
         )
       )

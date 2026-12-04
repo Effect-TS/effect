@@ -1,7 +1,7 @@
 import { Icon } from "#components/Icon"
+import type { Name, Scenario } from "#domain/scenarios"
 import type { Html } from "effect/ui/html"
 import { Button, RadioGroup } from "effect/ui/kit"
-import type { Name, Scenario } from "./scenarios.ts"
 
 const control = [
   "inline-flex cursor-pointer items-center justify-center gap-1.5",
@@ -85,10 +85,7 @@ export const Segmented = <M, A extends string>(
               group.radio({
                 element: h.button
                   .key(item)
-                  .class(
-                    segment,
-                    options.mono === false && "font-sans"
-                  ),
+                  .class(segment, options.mono === false && "font-sans"),
                 value: item
               }).children(options.text?.(item) ?? item)
             )

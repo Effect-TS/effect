@@ -4,8 +4,7 @@
   "type": "module",
   "version": "0.0.0",
   "imports": {
-    "#domain/*": "./src/90_ui/fixtures/domain/*.ts",
-    "#queries/*": "./src/90_ui/fixtures/queries/*.ts"
+    "#*": "./src/90_ui/fixtures/*.ts"
   },
   "dependencies": {
     "@effect/ai-anthropic": "workspace:*",

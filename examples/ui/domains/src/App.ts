@@ -1,4 +1,16 @@
-import { AvailableDomain, type Domain, type DomainName, domainTlds } from "#domain/Domain"
+import { Array, Effect, Order, Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Head, Router, UiSchema, UiStruct } from "effect/ui"
+import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
+import { Dialog, Select, type SelectItem, VirtualList } from "effect/ui/kit"
+import { bootstrapConfig } from "./bootstrap.ts"
+import { Icon, Logo } from "./components/Icon.ts"
+import {
+  AvailableDomain,
+  type Domain,
+  type DomainName,
+  domainTlds
+} from "./domain/Domain.ts"
 import {
   AvailabilityFilter,
   catalogRange,
@@ -15,18 +27,15 @@ import {
   TldFilter,
   TOP_RESULT_COUNT,
   topRange
-} from "#domain/Listing"
-import { SearchDomains } from "#queries/SearchDomains"
-import { Array, Effect, Order, Schema } from "effect"
-import { AsyncResult } from "effect/reactivity"
-import { Command, Component, Head, Router, UiSchema, UiStruct } from "effect/ui"
-import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
-import { Dialog, Select, type SelectItem, VirtualList } from "effect/ui/kit"
-import { bootstrapConfig } from "./bootstrap.ts"
-import { Icon, Logo } from "./components/Icon.ts"
+} from "./domain/Listing.ts"
+import {
+  failedSearchMessage,
+  invalidQueryMessage,
+  searchState
+} from "./domain/search.ts"
+import { SearchDomains } from "./domains/queries/SearchDomains.ts"
 import { NotFoundPage } from "./pages/NotFoundPage.ts"
 import { AppRoute, labelOfRoute, queryOf } from "./routes.ts"
-import { failedSearchMessage, invalidQueryMessage, searchState } from "./search.ts"
 
 const PREVIEW_RESULT_COUNT = 36
 const VISIBLE_MARGIN = 12
@@ -172,7 +181,8 @@ const mobileSortOrders: ReadonlyArray<SortOrder> = [
   "Alphabetical"
 ]
 
-const tldFilterLabel = (value: TldFilter): string => value === "All" ? "All TLDs" : "." + value
+const tldFilterLabel = (value: TldFilter): string =>
+  value === "All" ? "All TLDs" : "." + value
 
 const tldFilters: ReadonlyArray<TldFilter> = [
   "All",
@@ -334,7 +344,9 @@ const CartDialog = AppDef.fragment((h, model: AppModel) => {
               model.cart.length === 0
                 ? h.p
                   .class("empty-cart")
-                  .children("Your next idea starts with a name. Search for a domain to add it here.")
+                  .children(
+                    "Your next idea starts with a name. Search for a domain to add it here."
+                  )
                 : h.ul
                   .class("cart-items")
                   .children(
@@ -367,7 +379,10 @@ const CartDialog = AppDef.fragment((h, model: AppModel) => {
                   ),
               h.div
                 .class("cart-total")
-                .children(h.span("Registration total"), h.strong(formatPrice(total))),
+                .children(
+                  h.span("Registration total"),
+                  h.strong(formatPrice(total))
+                ),
               dialog.description(h.p.class("demo-note")).children(
                 "Demo cart with sample prices and availability. No domains are reserved. No purchases are made."
               )
@@ -407,7 +422,8 @@ const Header = AppDef.fragment((h, model: AppModel) =>
           model.cart.length === 0
             ? "Your cart is empty."
             : model.cart.length + " " +
-              (model.cart.length === 1 ? "domain" : "domains") + " in your cart."
+              (model.cart.length === 1 ? "domain" : "domains") +
+              " in your cart."
         )
     )
 )
@@ -442,7 +458,10 @@ const DomainAction = AppDef.fragment(
       return h.div
         .class("domain-action")
         .attr("aria-hidden", "true")
-        .children(h.span.class("skeleton skeleton-price"), h.span.class("skeleton skeleton-action"))
+        .children(
+          h.span.class("skeleton skeleton-price"),
+          h.span.class("skeleton skeleton-action")
+        )
     }
     if (domain._tag === "Unavailable") {
       return h.div
@@ -450,7 +469,10 @@ const DomainAction = AppDef.fragment(
         .children(
           h.span
             .class("unavailable")
-            .attr("title", "This sample domain is marked unavailable in the demo data.")
+            .attr(
+              "title",
+              "This sample domain is marked unavailable in the demo data."
+            )
             .children("Not available")
         )
     }
@@ -469,7 +491,8 @@ const DomainAction = AppDef.fragment(
             "aria-label": inCart
               ? "Remove " + domain.name + " from cart"
               : "Add " + domain.name + " to cart",
-            "aria-description": formatRegistrationPrice(domain) + ". " + premium +
+            "aria-description": formatRegistrationPrice(domain) + ". " +
+              premium +
               formatRenewalPrice(domain)
           })
           .class("icon-button", inCart && "is-added")
@@ -508,8 +531,10 @@ const FilterSelect = AppDef.fragment(
         collisionPadding: 8
       },
       onEmit: {
-        RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: options.popup }),
-        RequestedClose: () => AppMessage.RequestedClosePopup({ popup: options.popup }),
+        RequestedOpen: () =>
+          AppMessage.RequestedOpenPopup({ popup: options.popup }),
+        RequestedClose: () =>
+          AppMessage.RequestedClosePopup({ popup: options.popup }),
         Picked: ({ value }) => options.picked(String(value)),
         Settled: () => undefined
       },
@@ -529,7 +554,10 @@ const FilterSelect = AppDef.fragment(
             ).children(
               h.span
                 .class("filter-trigger-content")
-                .children(select.value(h.span.class("filter-trigger-label")), Icon(h, "chevron-down"))
+                .children(
+                  select.value(h.span.class("filter-trigger-label")),
+                  Icon(h, "chevron-down")
+                )
             ),
             select.positioner(h.div.class("filter-positioner")).children(
               select.popup(h.div.class("filter-options")).children(
@@ -586,8 +614,10 @@ const TldDialog = AppDef.fragment((h, model: AppModel) =>
     key: "tld",
     props: { open: model.popup === "TldDialog" },
     onEmit: {
-      RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: "TldDialog" }),
-      RequestedClose: () => AppMessage.RequestedClosePopup({ popup: "TldDialog" }),
+      RequestedOpen: () =>
+        AppMessage.RequestedOpenPopup({ popup: "TldDialog" }),
+      RequestedClose: () =>
+        AppMessage.RequestedClosePopup({ popup: "TldDialog" }),
       Settled: () => undefined
     },
     view: (dialog) => {
@@ -599,7 +629,8 @@ const TldDialog = AppDef.fragment((h, model: AppModel) =>
             h.button
               .attrs({
                 id: "mobile-tld-filter",
-                "aria-label": "Filter by TLD: " + tldFilterLabel(model.tldFilter)
+                "aria-label": "Filter by TLD: " +
+                  tldFilterLabel(model.tldFilter)
               })
               .class("filter-trigger mobile-tld-filter")
           ).children(
@@ -629,7 +660,10 @@ const TldDialog = AppDef.fragment((h, model: AppModel) =>
                     })
                   )
                     .value(model.tldSearch)
-                    .on("input", ({ value }) => AppMessage.UpdatedTldSearch({ value }))
+                    .on(
+                      "input",
+                      ({ value }) => AppMessage.UpdatedTldSearch({ value })
+                    )
                 ),
               h.div
                 .class("tld-options")
@@ -668,7 +702,8 @@ const FiltersDialog = AppDef.fragment((h, model: AppModel) =>
     props: { open: model.popup === "Filters" },
     onEmit: {
       RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: "Filters" }),
-      RequestedClose: () => AppMessage.RequestedClosePopup({ popup: "Filters" }),
+      RequestedClose: () =>
+        AppMessage.RequestedClosePopup({ popup: "Filters" }),
       Settled: () => undefined
     },
     view: (dialog) =>
@@ -782,7 +817,10 @@ const Filters = AppDef.fragment((h, model: AppModel) =>
             label: "Sort results",
             value: model.sort,
             items: sortItems,
-            picked: (value) => isSortOrder(value) ? AppMessage.PickedSortOrder({ value }) : undefined
+            picked: (value) =>
+              isSortOrder(value)
+                ? AppMessage.PickedSortOrder({ value })
+                : undefined
           })
         ),
       FiltersDialog(h, model)
@@ -806,7 +844,8 @@ const ResultsList = AppDef.fragment((
           dataset: labelOfRoute(model.route) ?? ""
         },
         onEmit: {
-          Scrolled: ({ first, last }) => AppMessage.ScrolledResults({ first, last })
+          Scrolled: ({ first, last }) =>
+            AppMessage.ScrolledResults({ first, last })
         },
         view: (virtualList) =>
           virtualList.list(
@@ -818,14 +857,20 @@ const ResultsList = AppDef.fragment((
                   " domains. Use arrow keys, Page Up, Page Down, Home, and End to scroll the page.",
                 tabindex: "0"
               })
-              .class("results-viewport", results.length === 1 && "is-single-result")
+              .class(
+                "results-viewport",
+                results.length === 1 && "is-single-result"
+              )
           ).children(
             virtualList.items.map((index) => {
               const listing = results[index]!
               return virtualList.item({
                 element: h.li
                   .key(listing.name)
-                  .class("domain-row", listing.domain?._tag === "Unavailable" && "is-unavailable"),
+                  .class(
+                    "domain-row",
+                    listing.domain?._tag === "Unavailable" && "is-unavailable"
+                  ),
                 index
               }).children(
                 h.span
@@ -917,8 +962,14 @@ const Results = AppDef.fragment((h, model: AppModel) => {
               allListings.slice(0, TOP_RESULT_COUNT).map((listing) =>
                 h.article
                   .key(listing.name)
-                  .class("domain-card", listing.domain?._tag === "Unavailable" && "is-unavailable")
-                  .children(h.h3(...DomainNameText(h, listing)), DomainAction(h, model, listing.domain))
+                  .class(
+                    "domain-card",
+                    listing.domain?._tag === "Unavailable" && "is-unavailable"
+                  )
+                  .children(
+                    h.h3(...DomainNameText(h, listing)),
+                    DomainAction(h, model, listing.domain)
+                  )
               )
             ),
           h.div
@@ -928,7 +979,9 @@ const Results = AppDef.fragment((h, model: AppModel) => {
             ? h.p
               .class("empty-results")
               .attr("role", "status")
-              .children("No domains match your filters. Try another extension or show all domains.")
+              .children(
+                "No domains match your filters. Try another extension or show all domains."
+              )
             : ResultsList(h, model, listings)
         ),
       search._tag === "Ready" && search.failed && !search.loading &&
@@ -1014,7 +1067,10 @@ const SearchPage = AppDef.fragment((h, model: AppModel) =>
           ),
           h.span("Sample data · Demo cart"),
           h.a
-            .attr("href", "https://github.com/Effect-TS/effect/tree/main/examples/ui/domains")
+            .attr(
+              "href",
+              "https://github.com/Effect-TS/effect/tree/main/examples/ui/domains"
+            )
             .children("View source", Icon(h, "arrow-up-right"))
         )
     )
@@ -1078,7 +1134,8 @@ export const AppNoDeps = AppDef.make({
 
     ClickedDomainsHome: ($) => $.run(focusSearchInput),
 
-    ScrolledResults: ($, visible) => withVisiblePages(UiStruct.evolve($.model, { visible })),
+    ScrolledResults: ($, visible) =>
+      withVisiblePages(UiStruct.evolve($.model, { visible })),
 
     RequestedOpenPopup: ($, { popup }) =>
       $.evolve({
@@ -1086,7 +1143,8 @@ export const AppNoDeps = AppDef.make({
         tldSearch: (tldSearch) => popup === "TldDialog" ? "" : tldSearch
       }),
 
-    RequestedClosePopup: ($, { popup }) => $.evolve({ popup: (open) => open === popup ? null : open }),
+    RequestedClosePopup: ($, { popup }) =>
+      $.evolve({ popup: (open) => open === popup ? null : open }),
 
     PickedTldFilter: ($, { value }) =>
       withVisiblePages(
@@ -1098,7 +1156,8 @@ export const AppNoDeps = AppDef.make({
         UiStruct.evolve($.model, { availability: value, popup: null })
       ),
 
-    PickedSortOrder: ($, { value }) => withVisiblePages(UiStruct.evolve($.model, { sort: value, popup: null })),
+    PickedSortOrder: ($, { value }) =>
+      withVisiblePages(UiStruct.evolve($.model, { sort: value, popup: null })),
 
     UpdatedTldSearch: ($, { value }) => $.evolve({ tldSearch: value }),
 
@@ -1110,7 +1169,8 @@ export const AppNoDeps = AppDef.make({
             : [...cart, domain]
       }),
 
-    ClickedRemoveDomain: ($, { name }) => $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) }),
+    ClickedRemoveDomain: ($, { name }) =>
+      $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) }),
 
     ClickedRemoveCartDomain: ($, { name }) =>
       $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) })
@@ -1139,7 +1199,8 @@ export const AppNoDeps = AppDef.make({
     HtmlHead.meta({ name: "theme-color", content: "#09090b" }),
     HtmlHead.meta({
       name: "description",
-      content: "Search sample domain names, compare prices and availability, and build a demo cart."
+      content:
+        "Search sample domain names, compare prices and availability, and build a demo cart."
     })
   ],
   view: (h, model) =>

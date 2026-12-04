@@ -69,7 +69,7 @@
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Arr from "../Array.ts"
@@ -88,7 +88,7 @@ import type * as View from "./View.ts"
  * An entry of a stack: an `id` that stays the same while the entry is in
  * the stack, and its route.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -100,7 +100,7 @@ export interface Entry<A> {
 /**
  * The Schema of an `Entry` whose route is `route`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -110,7 +110,7 @@ export const Entry = <S extends Schema.Top>(route: S) => Schema.Struct({ id: Sch
  * The entries up to the current one, the current one last. There's always
  * a current one.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -119,7 +119,7 @@ export type Stack<A> = readonly [Entry<A>, ...Array<Entry<A>>]
 /**
  * The Schema of a `Stack` of the routes, for a root's props and Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -130,7 +130,7 @@ export const Stack = <U extends Router.Routes & Schema.Top>(routes: U) => Schema
  * the history entry it went to, and the `id` a new entry gets, which no
  * earlier navigation had.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -143,7 +143,7 @@ export interface Navigation<A> {
 /**
  * The Schema of a `Navigation` of the routes, for a message.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -159,7 +159,7 @@ export const Navigation = <U extends Router.Routes & Schema.Top>(
 /**
  * The options of `layer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -180,7 +180,7 @@ export interface Options {
  * Provides the `Router` and its Commands on a history in memory, for a
  * screen stack.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -211,7 +211,7 @@ export const layer = (options: Options): Layer.Layer<Router.Services> =>
  * The props of a root whose only prop is the stack: `{ stack }`, with the
  * Router's current entry.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -226,7 +226,7 @@ export const props = <U extends Router.Routes>(
  * The Subscription that reports each navigation to a root holding a stack.
  * Apply it with `follow`.
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -255,7 +255,7 @@ let issued = 0
  * route is on the same page: after Back, a `patchSearch`, or a link to the
  * current route. Otherwise it gets a new `id`.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ let screen: ReturnType<typeof makeScreen> | undefined
 /**
  * The options of `Screens`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -353,7 +353,7 @@ export interface ScreensOptions<A, N> {
  * scroll offsets, selection and, in OpenTUI, focus. It keeps rendering, and
  * sets no head entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

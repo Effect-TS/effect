@@ -7,5 +7,7 @@ export const NestedPage = <M>(h: Html.H<M>) =>
       .children("Very Nested Route!"),
     h.p
       .class("text-lg text-gray-600")
-      .children("You found the deeply nested route at /nested/route/is/very/nested")
+      .children(
+        "You found the deeply nested route at /nested/route/is/very/nested"
+      )
   )
