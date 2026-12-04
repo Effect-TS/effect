@@ -376,8 +376,7 @@ const TrackPanel = Mount.makeStream(
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
         else if (previous.open && !next.open) send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        // The ending style waits for the measured size to reach the page, or a
-        // height transition would start from `auto`.
+        // Wait for the committed size to paint so the transition starts from pixels, not `auto`.
         if (closedAtSize(next) && !closedAtSize(previous)) {
           twoFrames(() => {
             if (!current.open) send(CollapsibleMessage.RenderedSize())

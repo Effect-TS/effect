@@ -12,8 +12,6 @@ await run("collapsible", async ({ browser, expect, failures, url }) => {
     new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   )
 
-  // A close under scheduler load still transitions the height from the
-  // panel's measured size, not only the opacity.
   await page.evaluate(() => {
     globalThis.runs = []
     document.querySelector(".panel").addEventListener("transitionrun", (event) => {

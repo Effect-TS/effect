@@ -41,13 +41,11 @@ const Page = Html.component({
 
 const scheduler = HtmlScheduler.make()
 
-// Fibers on the page's scheduler that each run 20ms of synchronous work
-// between yields, so a round of them outlasts two frames.
+// Keep the scheduler busy for longer than two frames.
 globalThis.load = () => {
   const busy = Effect.sync(() => {
     const end = performance.now() + 20
     while (performance.now() < end) {
-      // spin
     }
   })
   const fibers = Array.from({ length: 5 }, () =>
