@@ -1724,8 +1724,7 @@ export const trackPosition = (
       }
     }
 
-    let seenWidth = -1
-    let seenHeight = -1
+    let placedSize: Size | null = null
 
     const update = (): void => {
       const before = popupSize()
@@ -1734,8 +1733,7 @@ export const trackPosition = (
       if (before.width !== after.width || before.height !== after.height) {
         pass(after)
       }
-      seenWidth = node.offsetWidth
-      seenHeight = node.offsetHeight
+      placedSize = after
     }
 
     const onScroll = (event: Event): void => {
@@ -1763,12 +1761,11 @@ export const trackPosition = (
       const watch = () => sizes?.observe(node, { box: "border-box" })
       const sizes = typeof view.ResizeObserver === "function"
         ? new view.ResizeObserver((entries) => {
-          if (
-            !entries.some((entry) => entry.target !== node) &&
-            node.offsetWidth === seenWidth &&
-            node.offsetHeight === seenHeight
-          ) {
-            return
+          if (!entries.some((entry) => entry.target !== node) && placedSize !== null) {
+            const size = popupSize()
+            if (size.width === placedSize.width && size.height === placedSize.height) {
+              return
+            }
           }
           // A size the update gives the popup during resize delivery would be reported as a loop.
           sizes?.unobserve(node)
