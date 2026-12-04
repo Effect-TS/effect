@@ -9,10 +9,7 @@ declare const process: {
   readonly env: Record<string, string | undefined>
 }
 
-/**
- * Off when `NODE_ENV` is `production`. Bundlers only replace the bare
- * `process.env.NODE_ENV`, and a browser without `process` stays on.
- */
+/** Off when `NODE_ENV` is `production`. Read bare, the only form bundlers replace. */
 export const dev: boolean = (() => {
   try {
     return process.env.NODE_ENV !== "production"
