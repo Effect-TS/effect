@@ -297,6 +297,9 @@ describe("DateTime", () => {
       vi.stubEnv("TZ", "America/Los_Angeles")
       try {
         deepStrictEqual(values.map(DateTime.format(options)), expected)
+        throws(() => DateTime.format(utc, { timeZone: null as any }), (err) => {
+          assertTrue(err instanceof RangeError)
+        })
         // runtimes that reject fixed-offset time zones
         const DateTimeFormat = Intl.DateTimeFormat
         vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function(locales, opts) {

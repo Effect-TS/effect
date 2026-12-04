@@ -1318,13 +1318,13 @@ export const format: {
   try {
     return new Intl.DateTimeFormat(options?.locale, {
       ...options,
-      timeZone: timeZone ?? (self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone))
+      timeZone: timeZone === undefined ? (self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone)) : timeZone
     }).format(self.epochMilliseconds)
   } catch {
     // runtimes without fixed-offset support format the adjusted date in UTC
     return new Intl.DateTimeFormat(options?.locale, {
       ...options,
-      timeZone: timeZone ?? "UTC"
+      timeZone: timeZone === undefined ? "UTC" : timeZone
     }).format(toDate(self))
   }
 })
