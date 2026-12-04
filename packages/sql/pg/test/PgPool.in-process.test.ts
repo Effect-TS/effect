@@ -7,6 +7,7 @@ import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as TestClock from "effect/testing/TestClock"
+import { createHash, createHmac, pbkdf2Sync } from "node:crypto"
 import { Duplex, type DuplexOptions } from "node:stream"
 
 const backendMessage = (tag: string, payload: Buffer): Buffer => {
@@ -996,5 +997,98 @@ describe("PgPool unconfirmed cancellation", () => {
       assert.strictEqual(first.command, "SELECT")
       assert.strictEqual(postStartupWrites(), 1)
       assert.strictEqual(second.reason._tag, "ConnectionError")
+    })))
+})
+
+describe("PgPool SCRAM credential isolation", () => {
+  const scramServer = (expectedPassword: string) => {
+    const saltText = "DBRmN4Xi9iMOo1tZfsi+Hg=="
+    const iterations = 4096
+    const salted = pbkdf2Sync(expectedPassword, Buffer.from(saltText, "base64"), iterations, 32, "sha256")
+    const clientKey = createHmac("sha256", salted).update("Client Key").digest()
+    const storedKey = createHash("sha256").update(clientKey).digest()
+    const serverKey = createHmac("sha256", salted).update("Server Key").digest()
+
+    return () => {
+      let step: "startup" | "saslInit" | "saslFinal" = "startup"
+      let clientFirstBare = ""
+      let serverFirst = ""
+      const socket = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          if (step === "startup") {
+            step = "saslInit"
+            const payload = Buffer.concat([Buffer.alloc(4), Buffer.from("SCRAM-SHA-256\0\0")])
+            payload.writeInt32BE(10, 0)
+            queueMicrotask(() => socket.push(backendMessage("R", payload)))
+          } else if (step === "saslInit") {
+            step = "saslFinal"
+            const mechEnd = chunk.indexOf(0, 5)
+            const initial = chunk.subarray(mechEnd + 5).toString("utf8")
+            clientFirstBare = initial.slice(3)
+            const clientNonce = clientFirstBare.slice("n=,r=".length)
+            serverFirst = `r=${clientNonce}server,s=${saltText},i=${iterations}`
+            const payload = Buffer.concat([Buffer.alloc(4), Buffer.from(serverFirst)])
+            payload.writeInt32BE(11, 0)
+            queueMicrotask(() => socket.push(backendMessage("R", payload)))
+          } else if (step === "saslFinal") {
+            const clientFinal = chunk.subarray(5).toString("utf8")
+            const proofIndex = clientFinal.indexOf(",p=")
+            const withoutProof = clientFinal.slice(0, proofIndex)
+            const proof = Buffer.from(clientFinal.slice(proofIndex + 3), "base64")
+            const authMessage = `${clientFirstBare},${serverFirst},${withoutProof}`
+            const clientSig = createHmac("sha256", storedKey).update(authMessage).digest()
+            const recoveredKey = Buffer.alloc(32)
+            for (let i = 0; i < 32; i++) recoveredKey[i] = proof[i] ^ clientSig[i]
+            const valid = createHash("sha256").update(recoveredKey).digest().equals(storedKey)
+            if (valid) {
+              const serverSig = createHmac("sha256", serverKey).update(authMessage).digest("base64")
+              const saslFinal = Buffer.concat([Buffer.alloc(4), Buffer.from(`v=${serverSig}`)])
+              saslFinal.writeInt32BE(12, 0)
+              queueMicrotask(() => socket.push(Buffer.concat([backendMessage("R", saslFinal), ready])))
+            } else {
+              queueMicrotask(() =>
+                socket.push(backendMessage("E", Buffer.from("SFATAL\0C28P01\0Mpassword authentication failed\0\0")))
+              )
+            }
+          }
+          callback()
+        }
+      })
+      return socket
+    }
+  }
+
+  it.effect("isolates cached SCRAM salted passwords per pool and skips caching for Effect passwords", () =>
+    Effect.scoped(Effect.gen(function*() {
+      const stream = scramServer("secret")
+
+      const poolA = yield* PgPool.make({
+        username: "test",
+        password: Redacted.make("secret"),
+        maxConnections: 2,
+        stream
+      })
+      yield* Effect.all([poolA.get, poolA.get], { concurrency: 2 })
+
+      const poolB = yield* PgPool.make({
+        username: "test",
+        password: Redacted.make("wrong"),
+        maxConnections: 1,
+        stream
+      })
+      const separatePoolError = yield* Effect.flip(poolB.get)
+      assert.strictEqual(separatePoolError.reason._tag, "AuthenticationError")
+
+      const passwords = [Redacted.make("secret"), Redacted.make("wrong")]
+      const dynamicPool = yield* PgPool.make({
+        username: "test",
+        password: Effect.sync(() => passwords.shift()!),
+        maxConnections: 2,
+        stream
+      })
+      yield* dynamicPool.get
+      const dynamicError = yield* Effect.flip(dynamicPool.get)
+      assert.strictEqual(dynamicError.reason._tag, "AuthenticationError")
     })))
 })

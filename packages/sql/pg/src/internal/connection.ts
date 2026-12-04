@@ -1,9 +1,10 @@
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
-import { constFalse } from "effect/Function"
+import { constFalse, constUndefined } from "effect/Function"
 import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/sql/SqlError"
 import type * as Tracer from "effect/Tracer"
+import type { ScramSaltedPassword } from "../PgAuth.ts"
 
 /** @internal */
 export const internalsKey = "~@effect/sql-pg/PgConnection/internals" as const
@@ -12,6 +13,17 @@ export const internalsKey = "~@effect/sql-pg/PgConnection/internals" as const
 export const rootConnectSpan = Context.Reference<boolean>("~@effect/sql-pg/PgConnection/rootConnectSpan", {
   defaultValue: constFalse
 })
+
+/** @internal */
+export interface ScramSaltedPasswordSlot {
+  current: ScramSaltedPassword | undefined
+}
+
+/** @internal */
+export const scramSaltedPasswordSlot = Context.Reference<ScramSaltedPasswordSlot | undefined>(
+  "~@effect/sql-pg/PgConnection/scramSaltedPasswordSlot",
+  { defaultValue: constUndefined }
+)
 
 /** @internal */
 export interface ConnectionInternals {
