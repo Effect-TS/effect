@@ -837,7 +837,6 @@ export const makeHost = (
     // isn't always inserted yet: `test` takes `undefined` as "undefined".)
     clone: (node) => uncopied.test(node.parentNode?.nodeName as string) ? undefined : node.cloneNode(true),
     firstOf: (node) => node.firstChild!,
-    attrOf: (node, name) => (node as globalThis.Element).getAttribute(name) ?? undefined,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
       ;(node as globalThis.Text).data = text

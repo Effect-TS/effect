@@ -1352,6 +1352,42 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
       }).pipe(Effect.scoped))
 
+    it.effect("rows built alike with lists of their own each get their own attributes at every depth", () =>
+      Effect.gen(function*() {
+        // Inner items write their row's title too, so a copy comparing its writes with the wrong ones of the
+        // item before would skip a write it needs.
+        const at = (row: string) => [row + "0", row, row + "2"]
+        const Rows = Html.component({
+          name: "NestedRows",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.ul(nine.map((row) =>
+              h.li.attr("title", row).children(
+                h.ol(at(row).map((value) => h.li.attr("data-at", value))),
+                h.span.attr("data-at", row)
+              )
+            ))
+        })
+        const cloneNode = Node.prototype.cloneNode
+        let copies = 0
+        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
+          copies++
+          return cloneNode.call(this, deep)
+        }
+        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect(copies).toBeGreaterThan(0)
+        expect([...app.querySelectorAll("[data-at]")].map((node) => node.getAttribute("data-at"))).toEqual(
+          nine.flatMap((row) => [...at(row), row])
+        )
+        expect([...app.querySelectorAll("ul > li")].map((li) => li.getAttribute("title"))).toEqual(nine)
+      }).pipe(Effect.scoped))
+
     it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
       Effect.gen(function*() {
         if (customElements.get("x-marks-first") === undefined) {

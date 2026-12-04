@@ -58,11 +58,10 @@ export interface Host<N = any> {
     | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
-  /** With `clone`, `firstOf` and `attrOf`, lets a list copy items alike: see `creator`. */
+  /** With `clone` and `firstOf`, lets a list copy items alike: see `creator`. */
   readonly copies?: ((tag: string) => boolean) | undefined
   readonly clone?: ((node: N) => N | undefined) | undefined
   readonly firstOf?: ((node: N) => N) | undefined
-  readonly attrOf?: ((node: N, name: string) => string | undefined) | undefined
   readonly form?: ((node: N) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
@@ -1609,6 +1608,12 @@ const refresh = (receiver: Instance, placed: Placed): void => {
   }
 }
 
+// The attribute values written while a list may copy its items, in order (see `creator`), and those of the
+// item being copied, with how many of them its copy has passed.
+let written: Array<string> | undefined
+let held: ReadonlyArray<string> = []
+let heldAt = 0
+
 const setAttrs = (
   host: Host,
   node: unknown,
@@ -1621,9 +1626,10 @@ const setAttrs = (
   }
   for (const name in attrs) {
     const value = attrs[name]
-    // A copy holds the attributes of the item it copies, so it skips those that hold the value already.
-    const held = copy ? host.attrOf!(node, name) : undefined
-    if (held !== value) host.setAttr(node, name, value, held)
+    written?.push(value)
+    // A copy holds the attributes the item it copies wrote, so it skips those it writes the same.
+    const previous = copy ? held[heldAt++] : undefined
+    if (previous !== value) host.setAttr(node, name, value, previous)
   }
 }
 
@@ -1637,8 +1643,8 @@ const setProps = (
 
 // Copying list items. Most of a list's items, such as a table's rows, build the same nodes, and a deep copy
 // of nodes costs less than making and inserting each. So a list makes each item alike the one before it from a
-// copy of that one's nodes, writing its texts and attributes as `create` would but for the attributes the copy
-// holds already.
+// copy of that one's nodes, writing its texts and attributes as `create` would but for the attribute values
+// that item wrote already.
 
 /** The names of `attrs`, in writing order. */
 const names = (attrs: Readonly<Record<string, string>>): string => {
@@ -1670,21 +1676,36 @@ const creator = (inst: Instance, parent: unknown): (view: View.Node<any, any>) =
   const host = inst.tree.host
   // Read once: hydration takes the served nodes, so it swaps in a host without one until its build returns.
   const clone = host.clone
-  // The record of the last item, and the copy it was made from, if `host` gave one.
+  // The record of the last item, the copy it was made from, if `host` gave one, and the attribute values it wrote.
   let last: Rec | undefined
   let copy: unknown
+  let values: Array<string> = []
   // Items that aren't alike the one before in a row, after two of which, as in a list of two kinds of item
-  // taking turns, the rest are made without looking for a copy.
-  let misses = 0
+  // taking turns, the rest are made without looking for a copy. A parent whose nodes aren't copied stops it too.
+  let misses = clone ? 0 : 2
   return (view) => {
     let next: unknown
-    if (clone && last && misses < 2) {
+    if (last && misses < 2) {
       if (alike(host, last.v, view, copy)) {
         misses = 0
-        next = clone(last.node)
+        next = clone!(last.node)
+        if (!next) misses = 2
       } else misses++
     }
-    return last = create(inst, view, parent, copy = next)
+    if (misses > 1) return create(inst, view, parent)
+    // An item made inside another's adds its values to the outer item's too.
+    const outer = written
+    const from = outer ? outer.length : 0
+    written = outer ?? []
+    held = values
+    heldAt = 0
+    try {
+      last = create(inst, view, parent, copy = next)
+    } finally {
+      values = outer ? written.slice(from) : written
+      written = outer
+    }
+    return last
   }
 }
 
