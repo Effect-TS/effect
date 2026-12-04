@@ -5,7 +5,7 @@ import type * as Http from "node:http"
 import * as Net from "node:net"
 import * as Os from "node:os"
 import * as Path from "node:path"
-import { createServer, parseAst } from "vite"
+import { createLogger, createServer, parseAst } from "vite"
 
 const source = `
 import { Component, Html } from "effect/ui/html"
@@ -138,30 +138,60 @@ describe("DevToolsVite", () => {
     try {
       for (const middlewareMode of [false, true]) {
         const port = await freePort()
+        const serverOptions = middlewareMode
+          ? { middlewareMode: true, watch: null, perEnvironmentStartEndDuringDev: true }
+          : { port: 0, watch: null, perEnvironmentStartEndDuringDev: true }
         let instances = 0
         configHost[configKey] = () => {
           instances++
           return {
             logLevel: "silent",
-            server: middlewareMode
-              ? { middlewareMode: true, watch: null, perEnvironmentStartEndDuringDev: true }
-              : { port: 0, watch: null, perEnvironmentStartEndDuringDev: true },
+            server: serverOptions,
             // The plugin turns itself off under Vitest.
             plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
           }
         }
-        const server = await createServer({ configFile })
+        const serverA = await createServer({ configFile })
+        const warningsB: Array<string> = []
+        const loggerB = createLogger("silent")
+        loggerB.warn = (message) => warningsB.push(message)
+        let serverB: Awaited<ReturnType<typeof createServer>> | undefined
         try {
-          if (!middlewareMode) await server.listen()
-          await server.environments.ssr.transformRequest("/@effect-ui/hot")
-          await server.restart()
-          await server.environments.ssr.transformRequest("/@effect-ui/hot")
+          if (!middlewareMode) await serverA.listen()
+          // A second independent Vite server on the same DevTools port must warn
+          // and must not steal the port when serverA restarts.
+          serverB = await createServer({
+            configFile: false,
+            customLogger: loggerB,
+            server: serverOptions,
+            plugins: [{ ...DevToolsVite.plugin({ port }), apply: "serve" }]
+          })
+          if (!middlewareMode) await serverB.listen()
+          assert.isTrue(
+            warningsB.some((message) => message.includes("could not start on " + DevToolsServer.url({ port }))),
+            "second server should warn on port conflict"
+          )
+          assert.notInclude(
+            await serverB.transformIndexHtml("/", "<html><head></head></html>"),
+            DevToolsServer.url({ port })
+          )
+
+          await serverA.environments.ssr.transformRequest("/@effect-ui/hot")
+          await serverA.restart()
+          await serverA.environments.ssr.transformRequest("/@effect-ui/hot")
           assert.strictEqual(instances, 2)
-          const html = await server.transformIndexHtml("/", "<html><head></head></html>")
-          assert.include(html, DevToolsServer.url({ port }))
+          assert.include(
+            await serverA.transformIndexHtml("/", "<html><head></head></html>"),
+            DevToolsServer.url({ port })
+          )
+          assert.notInclude(
+            await serverB.transformIndexHtml("/", "<html><head></head></html>"),
+            DevToolsServer.url({ port })
+          )
           await assertMcp(port)
         } finally {
-          await server.close()
+          await serverB?.close()
+          await serverA.close()
         }
         await assertPortFree(port)
       }
