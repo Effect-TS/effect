@@ -1390,6 +1390,8 @@ export const mapTryCatch: {
   )
 })
 
+const isMissingParam = (error: CliError.CliError) => error._tag === "MissingOption" || error._tag === "MissingArgument"
+
 /**
  * Makes a flag or positional argument optional.
  *
@@ -1421,11 +1423,7 @@ export const optional = <Kind extends ParamKind, A>(
   const parse: Parse<Option.Option<A>> = (args) =>
     param.parse(args).pipe(
       Effect.map(([leftover, value]) => [leftover, Option.some(value)] as const),
-      // Catch both MissingOption (for flags) and MissingArgument (for positional arguments)
-      Effect.catchTags({
-        MissingOption: () => Effect.succeed([args.arguments, Option.none()] as const),
-        MissingArgument: () => Effect.succeed([args.arguments, Option.none()] as const)
-      })
+      Effect.catchIf(isMissingParam, () => Effect.succeed([args.arguments, Option.none()] as const))
     )
   return Object.assign(Object.create(Proto), {
     _tag: "Optional",
@@ -2146,7 +2144,7 @@ export const orElse: {
   transform(
     self,
     (parse: Parse<A>, alternatives): Parse<A | B> => (args: ParsedArgs) =>
-      Effect.catch(parse(args), () => (alternatives[0]!() as Parse<B>)(args)),
+      Effect.catch(parse(args), (error) => parseAlternative(alternatives[0]!() as Parse<B>, args, error)),
     [orElse]
   ))
 
@@ -2192,9 +2190,9 @@ export const orElseResult: {
     (parse: Parse<A>, alternatives): Parse<Result.Result<A, B>> => (args: ParsedArgs) =>
       Effect.catch(
         Effect.map(parse(args), ([leftover, value]) => [leftover, Result.succeed(value)] as const),
-        () =>
+        (error) =>
           Effect.map(
-            (alternatives[0]!() as Parse<B>)(args),
+            parseAlternative(alternatives[0]!() as Parse<B>, args, error),
             ([leftover, value]) => [leftover, Result.fail(value)] as const
           )
       ),
@@ -2205,6 +2203,13 @@ export const orElseResult: {
 // =============================================================================
 // Parsing Utilities
 // =============================================================================
+
+const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, primaryError: CliError.CliError) => {
+  const alternative = parse(args)
+  return isMissingParam(primaryError)
+    ? alternative
+    : Effect.catchIf(alternative, isMissingParam, () => Effect.fail(primaryError))
+}
 
 const parsePositional: <A>(
   name: string,

@@ -120,6 +120,49 @@ describe("Param", () => {
       assert.deepStrictEqual(result, Result.fail("https://example.com"))
     }).pipe(Effect.provide(TestLayer)))
 
+  const primary = Flag.Int("port")
+  const alternate = () => Flag.Int("listen-port")
+  const alternatives = [
+    ["orElse", Flag.orElse(primary, alternate).pipe(Flag.withDefault(8080)), [8080, 13, 12]],
+    ["orElseResult", Flag.orElseResult(primary, alternate).pipe(Flag.withDefault(8080)), [
+      8080,
+      Result.fail(13),
+      Result.succeed(12)
+    ]]
+  ] as const
+  for (const [combinator, port, expected] of alternatives) {
+    it.effect(`${combinator} preserves invalid input when the alternate flag is absent`, () =>
+      Effect.gen(function*() {
+        const received: Array<number | Result.Result<number, number>> = []
+        const command = Command.make("app", { port }, ({ port }) =>
+          Effect.sync(() => {
+            received.push(port)
+          }))
+        const run = Command.runWith(command, { version: "1.0.0" })
+
+        for (
+          const [argv, option, value] of [
+            [["--port", "wrong"], "port", "wrong"],
+            [["--port", "wrong", "--listen-port", "bad"], "listen-port", "bad"]
+          ] as const
+        ) {
+          const result = yield* Effect.result(run(argv))
+          assert.deepStrictEqual(received, [])
+          assert(Result.isFailure(result))
+          assert.instanceOf(result.failure, CliError.ShowHelp)
+          const error = result.failure.errors[0]
+          assert.instanceOf(error, CliError.InvalidValue)
+          assert.strictEqual(error.option, option)
+          assert.strictEqual(error.value, value)
+        }
+
+        yield* run([])
+        yield* run(["--port", "wrong", "--listen-port", "13"])
+        yield* run(["--listen-port", "13", "--port", "12"])
+        assert.deepStrictEqual(received, [...expected])
+      }).pipe(Effect.provide(TestLayer)))
+  }
+
   it("preserves __proto__ as an own makeSingle option", () => {
     const value = { polluted: true }
     const param = Param.makeSingle({
