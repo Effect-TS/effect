@@ -1506,7 +1506,7 @@ export const settle = (
   at: string | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
-  // The new child's mounts run in the flush this schedules, once `place` has inserted it.
+  // Queues the new child's mounts for this flush, so they start after `place`.
   wake(owner.tree)
   const host = owner.tree.host
   const old = rec.kids![0]!

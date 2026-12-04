@@ -5,7 +5,6 @@ import { Component, type MessageLog, Mount, Renderer, UiSchema } from "effect/ui
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
-import { Tiny, type TinyField } from "./fixtures/vocabulary.ts"
 import { Dialog } from "./html/fixtures/headless.ts"
 
 const PageEvents = UiSchema.TaggedEnum({ Saved: { title: Schema.String } })
@@ -358,48 +357,30 @@ describe("Component.lazy", () => {
       assert.include(rendered.html, "page:a")
     }))
 
-  it.effect("a lazy child's beforeCommit mount starts once its node is in the tree", () => {
-    // A modal dialog's mount marks the page around its node inert; a node not yet placed would
-    // leave the dialog inside what it marked.
-    const placed: Array<string | undefined> = []
-    const topOf = (node: TestHost.TestNode): string | undefined => {
-      let at = node
-      while (at.parent !== undefined) at = at.parent
-      return at._tag === "Element" ? at.tag : undefined
-    }
-    const Probe = Mount.make(
-      "Probe",
-      { beforeCommit: true },
-      (node: TinyField) =>
-        Effect.sync(() => {
-          placed.push(topOf(node as unknown as TestHost.TestNode))
-        }).pipe(Effect.as(Component.noop))
-    )
-    const Field = Component.define({
-      name: "Field",
-      model: Schema.Null,
-      message: Schema.Never,
-      elements: Tiny
-    }).make({
+  it.effect("a loaded child's beforeCommit mount starts on a node in the document", () => {
+    const attached: Array<boolean> = []
+    const Track = Mount.make("Track", { args: {}, beforeCommit: true }, (node: unknown) =>
+      Effect.sync(() => {
+        let top = node as TestHost.TestNode
+        while (top.parent !== undefined) top = top.parent
+        attached.push(top._tag === "Element" && top.tag === "#root")
+        return Component.noop
+      }))
+    const Tracked = Component.define({ name: "Tracked", model: Schema.Null, message: Schema.Never }).make({
       init: () => null,
       update: ($) => $.model,
-      view: (h) => h.box(h.field.onMount(Probe()))
+      view: (h) => h.el("p").onMount(Track())
     })
-    const LazyField = Component.lazy("LazyField", () => later(Field))
-    const App = Component.define({
-      name: "App",
-      model: Schema.Null,
-      message: Schema.Never,
-      elements: Tiny
-    }).make({
+    const LazyTracked = Component.lazy("LazyTracked", () => later(Tracked))
+    const App = Component.define({ name: "App", model: Schema.Null, message: Schema.Never }).make({
       init: () => null,
       update: ($) => $.model,
-      view: (h) => h.box(LazyField(h, {}))
+      view: (h) => h.el("div", LazyTracked(h, {}))
     })
     return Effect.gen(function*() {
       yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(placed, ["#root"])
+      assert.deepStrictEqual(attached, [true])
     }).pipe(
       Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
       provideHost
