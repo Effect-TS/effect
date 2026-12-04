@@ -1101,6 +1101,8 @@ describe("BrowserHost", { concurrent: false }, () => {
     it.effect("an element alike the one before but for its attributes gets those its own writes give, in their order", () =>
       Effect.gen(function*() {
         const hrefs = ["javascript:alert(1)", "/ok", "javascript:alert(2)", "/ok", "/ok"]
+        // Rows of nine links, so a blocked first link also stops its row being copied.
+        const rows = hrefs.slice(0, 3).map((first) => nine.map((_, index) => index ? "/ok" : first))
         const app = yield* mountView((h) => {
           const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
           return h.div(
@@ -1119,10 +1121,7 @@ describe("BrowserHost", { concurrent: false }, () => {
             list(h, h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v")),
             // A blocked URL isn't written, so the link, and the row holding it, isn't copied.
             list(h, ...hrefs.map(link)),
-            list(
-              h,
-              ...hrefs.slice(0, 3).map((first) => h.p(nine.map((_, index) => link(index ? "/ok" : first, index))))
-            )
+            list(h, ...rows.map((row) => h.p(row.map(link))))
           )
         })
         expect(
@@ -1139,10 +1138,8 @@ describe("BrowserHost", { concurrent: false }, () => {
           ["id=x", "title=t"],
           []
         ])
-        const names = hrefs.map((href) => href === "/ok" ? ["href", "title"] : ["title"])
-        const row = (first: string) => nine.map((_, index) => index || first === "/ok" ? ["href", "title"] : ["title"])
         expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual(
-          [...names, ...hrefs.slice(0, 3).flatMap(row)]
+          [...hrefs, ...rows.flat()].map((href) => href === "/ok" ? ["href", "title"] : ["title"])
         )
       }).pipe(Effect.scoped))
 

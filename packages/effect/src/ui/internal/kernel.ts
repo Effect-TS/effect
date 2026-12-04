@@ -1715,7 +1715,7 @@ const createKids = (
   if (views.length === 0) return
   const host = inst.tree.host
   const kids: Array<Rec> = new Array(views.length)
-  // Fewer children are rarely a list, and failed matches would cost more than copying saves.
+  // Under eight children, a creator's setup and up to two failed matches cost more than copying saves.
   const next = copy || views.length < 8 ? undefined : creator(inst, node, fill)
   if (copy) {
     for (let index = 0, kid = host.firstOf!(node); index < views.length; index++, kid = host.nextOf(kid)!) {
