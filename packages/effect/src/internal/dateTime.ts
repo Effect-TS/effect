@@ -922,8 +922,7 @@ const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | nu
     return null
   }
   const [, sign, hours, minutes] = match
-  const millis = (Number(hours) * 60 + Number(minutes)) * 60 * 1000
-  return sign === "-" && millis !== 0 ? -millis : millis
+  return (sign === "+" ? 1 : -1) * (Number(hours) * 60 + Number(minutes)) * 60 * 1000
 }
 
 const calculateNamedOffset = (

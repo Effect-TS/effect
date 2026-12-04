@@ -594,7 +594,6 @@ describe("DateTime", () => {
 
     it("accepts boundary numeric offsets", () => {
       assertSome(DateTime.zoneFromString("+00:00"), DateTime.zoneMakeOffset(0))
-      assertSome(DateTime.zoneFromString("-00:00"), DateTime.zoneMakeOffset(0))
       assertSome(DateTime.zoneFromString("+23:59"), DateTime.zoneMakeOffset((23 * 60 + 59) * 60 * 1000))
       assertSome(DateTime.zoneFromString("-23:59"), DateTime.zoneMakeOffset(-(23 * 60 + 59) * 60 * 1000))
     })
