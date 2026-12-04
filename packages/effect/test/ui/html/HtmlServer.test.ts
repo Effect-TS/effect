@@ -3511,6 +3511,22 @@ describe("HtmlServer", { concurrent: false }, () => {
       const emptyRef = yield* HtmlServer.renderToHtml(Page, {}).pipe(
         Effect.provideService(HtmlServer.Nonce, "")
       )
+      // A reduce can supply a style that skipped `HtmlHead.style`, which the server still escapes.
+      const Reduced = Html.component({ name: "ReducedStyle", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: () => [
+          HtmlHead.reduce((below) => ({
+            ...below,
+            styles: [{ _tag: "Style", css: ".r{content:'</STYLE><script>'}\r\n", key: undefined }]
+          }))
+        ],
+        view: (h) => h.main("R")
+      })
+      expect((yield* HtmlServer.renderToHtml(Reduced, {})).head).toBe(
+        "<style data-eui>.r{content:'<\\/STYLE><script>'}\n</style>"
+      )
+
       for (const rendered of [withoutNonce, emptyOption, emptyRef]) {
         expect(rendered.head).toBe(
           "<link rel=\"stylesheet\" href=\"/app.css\" data-eui>" +

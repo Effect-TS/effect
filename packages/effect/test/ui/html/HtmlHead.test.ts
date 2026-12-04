@@ -174,6 +174,10 @@ describe("HtmlHead", () => {
     assert.strictEqual(raw.css, same.css)
     assert.notMatch(upper.css, /<\/style/i)
     assert.match(upper.css, /<\\\/style/i)
+    assert.notStrictEqual(
+      HtmlHead.identity(HtmlHead.style("key:hover{}")),
+      HtmlHead.identity(HtmlHead.style("hover{}", { key: "hover{}" }))
+    )
 
     const conflicts: Array<Head.Conflict> = []
     const head = HtmlHead.merge(

@@ -371,12 +371,7 @@ export const style = (
   options?: { readonly key?: string | undefined }
 ): Style => ({
   _tag: "Style",
-  // `<\/style` is a CSS escape for `</style`, which would end the tag. CR and NUL become what
-  // the HTML parser turns them into, so the server's tag reads back as this text.
-  css: css.replace(/\r\n?/g, "\n").replaceAll("\u0000", "\uFFFD").replace(
-    /<\/style/gi,
-    (end) => `<\\${end.slice(1)}`
-  ),
+  css: headAttributes.styleText(css),
   key: options?.key
 })
 
@@ -714,7 +709,7 @@ export const identity = (entry: Meta | Link | Style | JsonLd): string => {
     case "Style":
       return entry.key !== undefined
         ? `style key:${entry.key}`
-        : `style ${entry.css}`
+        : `style css:${entry.css}`
     case "JsonLd":
       return entry.key !== undefined
         ? `jsonld key:${entry.key}`

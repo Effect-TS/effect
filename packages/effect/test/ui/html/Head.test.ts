@@ -417,8 +417,9 @@ describe("BrowserHost head", { concurrent: false }, () => {
       expect(rendered.failures).toEqual([])
       document.head.innerHTML = `<meta property="csp-nonce" nonce="">${rendered.head}`
       // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
+      // The meta carries an unrelated nonce, so the server style is the only source of the style one.
       const nonceMeta = document.head.querySelector("meta[property='csp-nonce']") as HTMLElement
-      nonceMeta.nonce = "n0nce"
+      nonceMeta.nonce = "other"
       const serverStyle = document.head.querySelector("style[data-eui]") as HTMLStyleElement
       expect(serverStyle).not.toBeNull()
       serverStyle.setAttribute("nonce", "")
@@ -448,7 +449,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       yield* tick
       expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)
 
-      // A style first contributed on the client inherits the document nonce.
+      // A style first contributed on the client keeps the removed server style's nonce.
       root.send(Action.ShowExtra({ show: true }))
       yield* tick
       const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement | null

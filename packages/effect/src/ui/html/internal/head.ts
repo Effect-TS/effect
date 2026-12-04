@@ -54,7 +54,7 @@ const wanted = (
 const wantedOf = (head: Head.HtmlHead): Array<Wanted> => [
   ...head.meta.map((entry) => wanted("meta", headAttributes.attributes(entry), "")),
   ...head.links.map((entry) => wanted("link", headAttributes.attributes(entry), "")),
-  ...head.styles.map((entry) => wanted("style", [], entry.css)),
+  ...head.styles.map((entry) => wanted("style", [], headAttributes.styleText(entry.css))),
   ...head.jsonLd.map((entry) => wanted("script", [["type", ldType]], entry.json))
 ]
 
@@ -129,6 +129,8 @@ export const makeSync = (
     html.original.set(name, shellValue(html, name))
   }
   let owned: Map<string, Array<Element>> | undefined
+  /** The nonce for created styles: the server's style nonce, kept after its tag goes, else the document's. */
+  let styleNonce: string | undefined
   let titleOwned = false
 
   const index = () => {
@@ -139,6 +141,9 @@ export const makeSync = (
         `meta[${headAttributes.marker}], link[${headAttributes.marker}], style[${headAttributes.marker}], script[${headAttributes.marker}]`
       )
     ) {
+      if (styleNonce === undefined && element.localName === "style") {
+        styleNonce = (element as HTMLElement).nonce || element.getAttribute("nonce") || undefined
+      }
       const signature = signatureOf(element)
       const list = out.get(signature)
       if (list === undefined) out.set(signature, [element])
@@ -339,8 +344,8 @@ export const makeSync = (
         tag.setAttribute(headAttributes.marker, "")
         if (want.tag === "style") {
           // Under a nonce-only `style-src` the tag needs the page's nonce, which only the property exposes.
-          const nonce = documentNonce(document)
-          if (nonce !== "") (tag as HTMLElement).nonce = nonce
+          styleNonce ??= documentNonce(document)
+          if (styleNonce !== "") (tag as HTMLElement).nonce = styleNonce
         }
         if (want.text !== "") tag.textContent = want.text
       }
