@@ -9,9 +9,10 @@
  * events, and refuse an inert element.
  *
  * Hidden elements (the `hidden` attribute or property, `aria-hidden="true"`,
- * `<input type="hidden">`) and their descendants are excluded from role
- * queries, as are inert elements. `hidden: true` includes both, but does not
- * make inert elements interactive.
+ * `<input type="hidden">`), collapsed content outside a closed `details`'
+ * first `summary`, and their descendants are excluded from role queries, as
+ * are inert elements. `hidden: true` includes them, but does not make inert
+ * elements interactive.
  *
  * Inertness comes from `inert` on an element or ancestor, or being outside
  * the topmost modal. The last open modal in document order is treated as
@@ -284,6 +285,25 @@ const topModal = <N>(reader: Reader<N>, root: N): N | undefined => {
   return modal
 }
 
+const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
+  reader.tag(node) === "details" && !reader.flag(node, "open")
+
+/**
+ * The first direct `summary` element under `node`, seeing through transparent
+ * non-element wrappers such as scene slots.
+ */
+const firstSummary = <N>(reader: Reader<N>, node: N): N | undefined => {
+  for (const child of reader.children(node)) {
+    if (reader.isElement(child)) {
+      if (reader.tag(child) === "summary") return child
+    } else if (reader.text(child) === undefined) {
+      const found = firstSummary(reader, child)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
 const isHidden = <N>(reader: Reader<N>, node: N): boolean =>
   reader.flag(node, "hidden") ||
   reader.attr(node, "aria-hidden") === "true" ||
@@ -352,13 +372,14 @@ const buildIndex = <N>(root: N): Index<N> => {
     hidden: boolean,
     inert: boolean,
     open: ReadonlyArray<N>,
-    inSection: boolean
+    inSection: boolean,
+    shownSummary?: N
   ) => {
     if (!reader.isElement(node)) {
       // A document, a fragment or a structural wrapper isn't indexed, but what it holds is.
       if (reader.text(node) === undefined) {
         for (const child of reader.children(node)) {
-          walk(child, hidden, inert, open, inSection)
+          walk(child, hidden, inert, open, inSection, shownSummary)
         }
       }
       return
@@ -367,7 +388,8 @@ const buildIndex = <N>(root: N): Index<N> => {
     // The topmost modal escapes the inertness around it, not its own.
     const inertHere = reader.flag(node, "inert") ||
       (inert && node !== modal)
-    const isHiddenHere = hidden || isHidden(reader, node)
+    const isHiddenHere = (hidden && node !== shownSummary) ||
+      isHidden(reader, node)
     const explicit = reader.attr(node, "role")?.trim().split(/\s+/)[0]
     const entry: Entry<N> = {
       node,
@@ -392,10 +414,13 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
+    const collapsed = !isHiddenHere && isClosedDetails(reader, node)
+    const childHidden = isHiddenHere || collapsed
+    const childSummary = collapsed ? firstSummary(reader, node) : undefined
     for (const child of reader.children(node)) {
       walk(
         child,
-        isHiddenHere,
+        childHidden,
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -405,7 +430,8 @@ const buildIndex = <N>(root: N): Index<N> => {
           )
           : inertHere,
         childOpen,
-        childSection
+        childSection,
+        childSummary
       )
     }
   }
@@ -985,12 +1011,19 @@ export const popoverState = (node: unknown): "closed" | "open" => popoverOpen(re
 export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
   if (path.length === 0) return true
   const reader = readerOf(path[0]) as Reader<N>
-  return path.every((at, i) =>
-    !reader.flag(at, "hidden") && reader.tag(at) !== "template" &&
-    !notShown(reader, at) &&
-    (i === 0 || reader.tag(at) !== "details" || reader.flag(at, "open") ||
-      reader.children(at).find((child) => reader.isElement(child) && reader.tag(child) === "summary") === path[i - 1])
-  )
+  return path.every((at, i) => {
+    if (
+      reader.flag(at, "hidden") || reader.tag(at) === "template" ||
+      notShown(reader, at)
+    ) return false
+    if (i === 0 || !isClosedDetails(reader, at)) return true
+    for (let j = i - 1; j >= 0; j--) {
+      if (reader.isElement(path[j])) {
+        return firstSummary(reader, at) === path[j]
+      }
+    }
+    return false
+  })
 }
 
 /**

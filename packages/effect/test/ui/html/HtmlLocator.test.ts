@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import type { Html } from "effect/ui/html"
+import { Effect, Schema } from "effect"
+import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Confirm } from "./fixtures/confirm.ts"
@@ -323,6 +323,132 @@ describe("HtmlLocator", () => {
           "closed"
         )
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+    it.effect("a closed details hides content outside its first summary unless asked for, respecting open precedence and slots", () =>
+      Effect.gen(function*() {
+        const tree = el(
+          "div",
+          {},
+          el(
+            "details",
+            { "aria-label": "Closed" },
+            el("button", {}, text("Before")),
+            {
+              children: [
+                el("button", {}, text("Slot before")),
+                el(
+                  "summary",
+                  {},
+                  el("button", {}, text("Summary")),
+                  el(
+                    "details",
+                    { "aria-label": "Inner" },
+                    el("summary", {}, el("button", {}, text("Inner summary"))),
+                    el("button", {}, text("Inner body"))
+                  )
+                ),
+                el("button", {}, text("Slot after"))
+              ]
+            },
+            el("summary", {}, el("button", {}, text("Second summary"))),
+            el("div", {}, el("summary", {}, el("button", {}, text("Nested summary")))),
+            el("details", { open: "" }, el("button", {}, text("Open in closed"))),
+            el("button", {}, text("Collapsed"))
+          ),
+          el(
+            "details",
+            { "aria-label": "No summary" },
+            el("button", {}, text("Only body"))
+          ),
+          el(
+            "details",
+            { "aria-label": "Hidden", hidden: "" },
+            el("summary", {}, el("button", {}, text("Hidden summary")))
+          ),
+          el(
+            "details",
+            { "aria-label": "Attr open", open: "" },
+            el("button", {}, text("Attr open"))
+          ),
+          {
+            tag: "details",
+            attrs: { "aria-label": "Prop closed", open: "" },
+            props: { open: false },
+            children: [
+              el("summary", {}, el("button", {}, text("Prop closed summary"))),
+              el("button", {}, text("Prop closed"))
+            ]
+          },
+          {
+            tag: "details",
+            attrs: { "aria-label": "Prop open" },
+            props: { open: true },
+            children: [el("button", {}, text("Prop open"))]
+          }
+        )
+        const names = (role: Html.AriaRole) =>
+          HtmlLocator.queryAllByRole(tree, role).map((node) => HtmlLocator.nameOf(tree, node))
+        expect(names("group")).toEqual([
+          "Closed",
+          "Inner",
+          "No summary",
+          "Attr open",
+          "Prop closed",
+          "Prop open"
+        ])
+        expect(names("button")).toEqual([
+          "Summary",
+          "Inner summary",
+          "Attr open",
+          "Prop closed summary",
+          "Prop open"
+        ])
+        expect(HtmlLocator.queryAllByRole(tree, "button", { hidden: true }))
+          .toHaveLength(16)
+
+        const dom = document.createElement("div")
+        dom.innerHTML = "<details><summary><button>Toggle</button></summary><button>Delete</button></details>"
+        const details = dom.querySelector("details")!
+        expect(
+          HtmlLocator.queryAllByRole(dom, "button").map((node) => node.textContent)
+        ).toEqual(["Toggle"])
+        expect(
+          HtmlLocator.queryAllByRole(dom, "button", { hidden: true }).map((node) => node.textContent)
+        ).toEqual(["Toggle", "Delete"])
+        details.open = true
+        expect(
+          HtmlLocator.queryAllByRole(dom, "button").map((node) => node.textContent)
+        ).toEqual(["Toggle", "Delete"])
+        details.open = false
+        expect(
+          HtmlLocator.queryAllByRole(dom, "button").map((node) => node.textContent)
+        ).toEqual(["Toggle"])
+
+        const Disclosure = Html.component({
+          name: "Disclosure",
+          model: Schema.Boolean,
+          message: Schema.Never,
+          slots: ["header"]
+        }).make({
+          init: () => false,
+          update: ($) => $.model,
+          view: (h, open) => h.details.open(open).children(h.slots.header, h.button("Delete"))
+        })
+        const scene = yield* HtmlScene.make(Disclosure, {}, {
+          slots: (h) => ({
+            header: [h.summary(h.button("Toggle")), h.button("Slot body")]
+          })
+        })
+        scene
+          .expect(HtmlLocator.role("group")).toExist()
+          .expect(HtmlLocator.role("button", { name: "Toggle" })).toExist()
+          .expect(HtmlLocator.role("button", { name: "Slot body" })).toBeAbsent()
+          .expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent()
+          .expect(HtmlLocator.role("button", { name: "Delete", hidden: true })).toExist()
+          .given(true)
+          .expect(HtmlLocator.role("button", { name: "Slot body" })).toExist()
+          .expect(HtmlLocator.role("button", { name: "Delete" })).toExist()
+      }))
   })
 
   describe("names", () => {
