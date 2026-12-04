@@ -27,7 +27,9 @@
  * that differ by a power of ten always succeeds; other factors can leave an
  * amount with no finite decimal (1 minute is 1/60 hour), so `convert` returns
  * `"non-terminating"` there, and `convertRounded`, `round`, or a codec's
- * `precision` round explicitly. Operations not defined for every input return
+ * `precision` round explicitly. A quotient or a negative power is always exact:
+ * what has no finite decimal stays in its unit's factor (`1 km ÷ 3 min` is
+ * `1 km/min×1/3`, exactly `20 km/h`). Operations not defined for every input return
  * their value or the reason they have none (`Outcome`), allocating nothing. Writers fail rather than round when no precision is given.
  *
  * Adding or subtracting quantities in two units of one dimension gives a
@@ -188,7 +190,7 @@ export type Undefined = "division-by-zero" | "non-terminating" | "out-of-domain"
  * const speed = Quantity.divide(metres(10n), seconds(4n))
  * Quantity.isDefined(speed) ? Quantity.format(speed) : speed // => "2.5 m·s^-1"
  * Quantity.divide(metres(1n), seconds(0n)) // => "division-by-zero"
- * Quantity.divide(metres(1n), seconds(3n)) // => "non-terminating"
+ * Quantity.isDefined(Quantity.divide(metres(1n), seconds(3n))) // => true
  * Option.isSome(Quantity.toOption(speed)) // => true
  * ```
  *
@@ -3177,6 +3179,30 @@ const gcdDigits = (x: Digits, y: Digits): Digits => {
 
 let quotientDigits: Digits = 0
 
+// The quotient `x / y × 10^exponent` in `unit` when it has no finite decimal: the reduced numerator as the amount, the
+// denominator in the unit's factor. Exact, and a value for every pair of amounts: equal values, equal quotients
+const quotientIn = (unit: Unit, x: Digits, y: Digits, exponent: number): Outcome<Quantity, "out-of-range"> => {
+  let n = toBigInt(x)
+  let d = toBigInt(y)
+  if (d < bigZero) {
+    n = -n
+    d = -d
+  }
+  const g = gcd(n, d)
+  n /= g
+  d /= g
+  const u = unit as UnitImpl
+  let factored: Unit
+  try {
+    factored = factoredUnit(u.dimension, u.scale, u.numerator, u.denominator * d)
+  } catch (error) {
+    // A factor past the bound
+    if (isQuantityError(error)) return "out-of-range"
+    throw error
+  }
+  return unchecked(factored, demote(n), exponent)
+}
+
 // The exact decimal quotient `x / y`, as `quotientDigits × 10^-k` with `k` returned,
 // or `undefined` when it does not terminate (or `y` is zero)
 const divideExactly = (x: Digits, y: Digits): number | undefined => {
@@ -3892,22 +3918,34 @@ export const multiply: {
  *
  * **Details**
  *
- * Never rounds. Returns `"division-by-zero"` when the divisor's amount is
- * zero, and `"non-terminating"` when the quotient has no finite decimal form,
- * such as `100 / 3`.
+ * Never rounds, and has a value for every divisor but zero: the quotient's
+ * amount is the amounts' quotient when that has a finite decimal (`1 km ÷
+ * 4 h` is `0.25 km/h`), else the rest goes into the unit's factor (`1 km ÷
+ * 3 min` is `1 km/min×1/3`). The value depends on the operands' values
+ * alone, whatever units they are in: `convert` then gives it in the unit
+ * wanted, exactly or `"non-terminating"`. Returns `"division-by-zero"` when
+ * the divisor's amount is zero, and `"out-of-range"` when the unit's factor
+ * would pass its bound.
  *
  * **Example** (Exact division)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity, QuantitySI } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const hundred = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
  * const eighth = Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(8n), Quantity.one))
  * Quantity.isDefined(eighth) && Quantity.format(eighth) // => "12.5 EUR"
- * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)) // => "non-terminating"
+ * const third = Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one))
+ * Quantity.isDefined(third) && Quantity.convert(third, EUR) // => "non-terminating"
  * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(0n), Quantity.one)) // => "division-by-zero"
+ *
+ * // 1 km in 3 min is exactly 20 km/h
+ * const { km, h, min } = QuantitySI.units
+ * const speed = Quantity.divide(Quantity.make(BigDecimal.fromBigInt(1n), km), Quantity.make(BigDecimal.fromBigInt(3n), min))
+ * const kmh = Quantity.divideUnit(km, h)
+ * Quantity.isDefined(speed) && Quantity.equals(speed, Quantity.make(BigDecimal.fromBigInt(20n), kmh)) // => true
  * ```
  *
  * @see {@link divideRounded} to round the quotient explicitly
@@ -3921,17 +3959,18 @@ export const divide: {
     that: Quantity<B>
   ): <A extends Exponents>(
     self: Quantity<A>
-  ) => Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "non-terminating">
+  ) => Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     that: Quantity<B>
-  ): Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "non-terminating">
-} = dual(2, (self: QuantityImpl, that: QuantityImpl): Outcome<Quantity, "division-by-zero" | "non-terminating"> => {
+  ): Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
+} = dual(2, (self: QuantityImpl, that: QuantityImpl): Outcome<Quantity, "division-by-zero" | "out-of-range"> => {
   if (signDigits(that.digits) === 0) return "division-by-zero"
+  const unit = divideUnit(self.unit, that.unit)
   const k = divideExactly(self.digits, that.digits)
   return k === undefined
-    ? "non-terminating"
-    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k)
+    ? quotientIn(unit, self.digits, that.digits, self.exponent - that.exponent)
+    : unchecked(unit, quotientDigits, self.exponent - that.exponent - k)
 })
 
 /**
@@ -3941,9 +3980,9 @@ export const divide: {
  * **Details**
  *
  * Exact like `divide`: a negative power is the inverse of the positive one,
- * `"non-terminating"` when that has no finite decimal (`(3 m)^-1`),
- * `"division-by-zero"` for a negative power of zero, and `"out-of-range"`
- * when the exponent of the result passes the safe integers. Any
+ * what has no finite decimal in the unit's factor (`(3 m)^-1` is
+ * `1 m^-1×1/3`), `"division-by-zero"` for a negative power of zero, and
+ * `"out-of-range"` when the result passes its bounds. Any
  * quantity to the power `0` is the dimensionless `1`, zero included, as for
  * `bigint`.
  *
@@ -3969,14 +4008,14 @@ export const pow: {
     n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
   ): <A extends Exponents>(
     self: Quantity<A>
-  ) => Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "non-terminating" | "out-of-range">
+  ) => Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "out-of-range">
   <A extends Exponents, const N extends number>(
     self: Quantity<A>,
     n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
-  ): Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "non-terminating" | "out-of-range">
+  ): Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "out-of-range">
 } = dual(
   2,
-  (self: QuantityImpl, n: number): Outcome<Quantity, "division-by-zero" | "non-terminating" | "out-of-range"> => {
+  (self: QuantityImpl, n: number): Outcome<Quantity, "division-by-zero" | "out-of-range"> => {
     if (!Number.isSafeInteger(n)) {
       throw new QuantityError({ message: `a quantity is raised to an integer power, not ${n}` })
     }
@@ -4005,7 +4044,9 @@ export const pow: {
     }
     if (n >= 0) return unchecked(unit, digits, exponent)
     const shift = divideExactly(1, digits)
-    return shift === undefined ? "non-terminating" : unchecked(unit, quotientDigits, -exponent - shift)
+    return shift === undefined
+      ? quotientIn(unit, 1, digits, -exponent)
+      : unchecked(unit, quotientDigits, -exponent - shift)
   }
 )
 

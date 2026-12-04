@@ -29,8 +29,6 @@ describe("Quantity outcomes", () => {
   })
 
   it("non-terminating: the exact value has no finite decimal", () => {
-    isReason(Quantity.divide(metres("1"), seconds("3")), "non-terminating")
-    isReason(Quantity.pow(metres("3"), -1), "non-terminating")
     isReason(Quantity.ratio(metres("1"), metres("3")), "non-terminating")
     isReason(Quantity.convert(Quantity.make(n("1"), min), h), "non-terminating")
     isReason(Quantity.decompose(metres("1"), [QuantitySI.units.ft, QuantitySI.units.in]), "non-terminating")
@@ -65,7 +63,7 @@ describe("Quantity outcomes", () => {
     deepStrictEqual(Quantity.toOption(speed), Option.some(speed))
     deepStrictEqual(Quantity.toOption(Quantity.divide(metres("1"), seconds("0"))), Option.none())
     deepStrictEqual(
-      Quantity.toResult(Quantity.divide(metres("1"), seconds("3"))),
+      Quantity.toResult(Quantity.convert(Quantity.make(n("1"), min), h)),
       Result.fail("non-terminating" as const)
     )
     deepStrictEqual(Quantity.toResult(speed), Result.succeed(speed))

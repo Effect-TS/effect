@@ -199,7 +199,7 @@ the exact outcome:
 
 ```jsonl
 {"about": "1 mi + 1 ft", "op": "sum", "args": ["1 mi", "1 ft"], "features": ["operations"], "expect": {"dimension": "m", "value": "2012061/1250"}}
-{"about": "1 km ÷ 3 min", "op": "divide", "args": ["1 km", "3 min"], "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 3 min in km/h", "op": "divide", "args": ["1 km", "3 min"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
 {"about": "-10 m split in 3 parts in quanta of 1 m", "op": "split", "args": ["-10 m", "1 m"], "parts": 3, "features": ["operations"], "expect": [{"dimension": "m", "value": "-4"}, {"dimension": "m", "value": "-3"}, {"dimension": "m", "value": "-3"}]}
 ```
 
@@ -216,18 +216,18 @@ An outcome is one of:
 What the operations mean:
 
 - **Values are exact.** A quantity is an amount, a decimal, times its unit's exact factor. A product, quotient or
-  power is in the product, quotient or power of the units, so only its amount must be a decimal: `1 km ÷ 4 h` is
-  `0.25 km/h`, exactly `5/72 m/s`, while `1 km ÷ 3 min` is `non-terminating`. A `ratio` is a plain number and must
-  be a decimal itself.
+  power has a value for every argument but a zero divisor (`division-by-zero`): it is in the product, quotient or
+  power of the units, and what has no finite decimal goes into its unit's factor. `1 km ÷ 4 h` is `0.25 km/h`
+  (exactly `5/72 m/s`), and `1 km ÷ 3 min` is `1 km/min×1/3`. With a `unit`, a `divide` or `pow` case converts
+  the result into it: `1 km ÷ 3 min` in `km/h` is exactly `20 km/h`, in `m/s` it is `non-terminating`. A `ratio`
+  is a plain number and must be a decimal itself.
 - **Nothing is rounded unless asked.** `convert` is exact or `non-terminating`. `convertRounded` keeps `scale`
   decimals of the unit, rounded by `mode`. `round` rounds to a whole number of `quantum`s.
 - **Allocation is by largest remainder.** `allocate` gives each ratio a whole number of `quantum`s: the floor of
   its exact share, then one more to the largest remainders, ties to the first. The sign is set aside first, so
   `-10 m` in 3 parts is `-4, -3, -3`. The quantity must be a whole number of quanta, else `out-of-domain`.
 - **Equal values, same outcome.** Each case is run again with its quantities written in other units: `1 km` as
-  `1000 m`, `1 h` as `3600000 ms`. The outcome must not change. Exception, under review: the outcome of `divide`
-  and `pow` depends today on the units the arguments are written in (`1 km ÷ 4 h` is `0.25 km/h`, while
-  `1000 m ÷ 14400 s` is `non-terminating`), so their cases are not rewritten.
+  `1000 m`, `1 h` as `3600000 ms`. The outcome must not change: `1000 m ÷ 14400 s` is `1 km ÷ 4 h`.
 - **Sums are the same in every order.** A `sumAll` case is run in every order of its terms. An implementation
   whose total depends on the order reports `order-dependent`.
 

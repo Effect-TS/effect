@@ -223,7 +223,18 @@ describe("Quantity against the units-golden dataset", () => {
         if (!xs.every((x: Quantity.Quantity) => sameDimension(x, a))) return "refused"
       }
       const unit = c.unit === undefined ? undefined : read(`1 ${c.unit}`).unit
-      if (unit !== undefined && !Dimension.equals(unit.dimension, a.unit.dimension)) return "refused"
+      // a quotient or a power, then converted into `unit` when the case gives one
+      const thenIn = (r: Quantity.Outcome<Quantity.Quantity>): unknown =>
+        unit === undefined || !Quantity.isDefined(r)
+          ? outcome(r, valueOf)
+          : Dimension.equals(unit.dimension, r.unit.dimension)
+          ? outcome(Quantity.convert(r, unit as any), valueOf)
+          : "refused"
+      if (
+        unit !== undefined && !["divide", "pow"].includes(c.op) && !Dimension.equals(unit.dimension, a.unit.dimension)
+      ) {
+        return "refused"
+      }
       switch (c.op) {
         case "sum":
           return valueOf(Quantity.sum(a, b))
@@ -232,7 +243,7 @@ describe("Quantity against the units-golden dataset", () => {
         case "multiply":
           return valueOf(Quantity.multiply(a, b))
         case "divide":
-          return outcome(Quantity.divide(a, b), valueOf)
+          return thenIn(Quantity.divide(a, b))
         case "convert":
           return outcome(Quantity.convert(a, unit), valueOf)
         case "convertRounded":
@@ -246,7 +257,7 @@ describe("Quantity against the units-golden dataset", () => {
         case "ratio":
           return outcome(Quantity.ratio(a, b), decimalOf)
         case "pow":
-          return outcome((Quantity.pow as any)(a, c.n), valueOf)
+          return thenIn((Quantity.pow as any)(a, c.n))
         case "round":
           return outcome(Quantity.round(a, { quantum: b, mode: c.mode }), valueOf)
         case "allocate":

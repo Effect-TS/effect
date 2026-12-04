@@ -24,12 +24,23 @@
 {"about": "0 m × 5 s", "op": "multiply", "args": ["0 m", "5 s"], "features": ["operations"], "expect": {"dimension": "m·s", "value": "0"}}
 {"about": "6 m ÷ 3 s", "op": "divide", "args": ["6 m", "3 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "2"}}
 {"about": "1 km ÷ 4 h", "op": "divide", "args": ["1 km", "4 h"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/72"}}
-{"about": "1 m ÷ 3 s", "op": "divide", "args": ["1 m", "3 s"], "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 m ÷ 3 s", "op": "divide", "args": ["1 m", "3 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1/3"}}
 {"about": "1 m ÷ 0 s", "op": "divide", "args": ["1 m", "0 s"], "features": ["operations"], "expect": "division-by-zero"}
 {"about": "0 m ÷ 2 s", "op": "divide", "args": ["0 m", "2 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "0"}}
 {"about": "1 mi ÷ 1 h", "op": "divide", "args": ["1 mi", "1 h"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
-{"about": "1 km ÷ 3 min", "op": "divide", "args": ["1 km", "3 min"], "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 3 min", "op": "divide", "args": ["1 km", "3 min"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
 {"about": "3 km ÷ 3 h", "op": "divide", "args": ["3 km", "3 h"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/18"}}
+{"about": "1 km ÷ 3 min in km/h", "op": "divide", "args": ["1 km", "3 min"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1000 m ÷ 180 s in km/h", "op": "divide", "args": ["1000 m", "180 s"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1 km ÷ 3 min in m/s", "op": "divide", "args": ["1 km", "3 min"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 mi ÷ 1 h in km/h", "op": "divide", "args": ["1 mi", "1 h"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
+{"about": "100 km ÷ 2 h in km/h", "op": "divide", "args": ["100 km", "2 h"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "125/9"}}
+{"about": "1 km ÷ 4 h in m/s", "op": "divide", "args": ["1 km", "4 h"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 0 h in km/h", "op": "divide", "args": ["1 km", "0 h"], "unit": "km/h", "features": ["operations"], "expect": "division-by-zero"}
+{"about": "3 min to the power -1 in Hz", "op": "pow", "args": ["3 min"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "180 s to the power -1 in Hz", "op": "pow", "args": ["180 s"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "4 ms to the power -1 in kHz", "op": "pow", "args": ["4 ms"], "n": -1, "unit": "kHz", "features": ["operations"], "expect": {"dimension": "s^-1", "value": "250"}}
+{"about": "7 min to the power -1 in Hz", "op": "pow", "args": ["7 min"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
 {"about": "1 mi in km", "op": "convert", "args": ["1 mi"], "unit": "km", "features": ["operations"], "expect": {"dimension": "m", "value": "201168/125"}}
 {"about": "1 h in min", "op": "convert", "args": ["1 h"], "unit": "min", "features": ["operations"], "expect": {"dimension": "s", "value": "3600"}}
 {"about": "90 min in h", "op": "convert", "args": ["90 min"], "unit": "h", "features": ["operations"], "expect": {"dimension": "s", "value": "5400"}}
@@ -74,13 +85,13 @@
 {"about": "1 m / 1 s", "op": "ratio", "args": ["1 m", "1 s"], "features": ["operations"], "expect": "refused"}
 {"about": "2 m to the power 3", "op": "pow", "args": ["2 m"], "n": 3, "features": ["operations"], "expect": {"dimension": "m^3", "value": "8"}}
 {"about": "2 m to the power -1", "op": "pow", "args": ["2 m"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/2"}}
-{"about": "3 m to the power -1", "op": "pow", "args": ["3 m"], "n": -1, "features": ["operations"], "expect": "non-terminating"}
+{"about": "3 m to the power -1", "op": "pow", "args": ["3 m"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/3"}}
 {"about": "0 m to the power -1", "op": "pow", "args": ["0 m"], "n": -1, "features": ["operations"], "expect": "division-by-zero"}
 {"about": "0 m to the power 0", "op": "pow", "args": ["0 m"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
 {"about": "1.5 km to the power 2", "op": "pow", "args": ["1.5 km"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "2250000"}}
 {"about": "5 s to the power 0", "op": "pow", "args": ["5 s"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
 {"about": "2 h to the power -1", "op": "pow", "args": ["2 h"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/7200"}}
-{"about": "3 h to the power -1", "op": "pow", "args": ["3 h"], "n": -1, "features": ["operations"], "expect": "non-terminating"}
+{"about": "3 h to the power -1", "op": "pow", "args": ["3 h"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/10800"}}
 {"about": "1 mi to the power 2", "op": "pow", "args": ["1 mi"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "40468564224/15625"}}
 {"about": "1.234 m rounded to 0.01 m, half-even", "op": "round", "args": ["1.234 m", "0.01 m"], "mode": "half-even", "features": ["operations"], "expect": {"dimension": "m", "value": "123/100"}}
 {"about": "1.235 m rounded to 0.01 m, half-even", "op": "round", "args": ["1.235 m", "0.01 m"], "mode": "half-even", "features": ["operations"], "expect": {"dimension": "m", "value": "31/25"}}
@@ -156,6 +167,44 @@
 {"about": "1 mi × 1 ft, written 1.609344 km and 0.0003048 km", "op": "multiply", "args": ["1.609344 km", "0.0003048 km"], "features": ["operations"], "expect": {"dimension": "m^2", "value": "38322504/78125"}}
 {"about": "0 m × 5 s, written 0 km and 5000 ms", "op": "multiply", "args": ["0 km", "5000 ms"], "features": ["operations"], "expect": {"dimension": "m·s", "value": "0"}}
 {"about": "0 m × 5 s, written 0 cm and 5000000 µs", "op": "multiply", "args": ["0 cm", "5000000 µs"], "features": ["operations"], "expect": {"dimension": "m·s", "value": "0"}}
+{"about": "6 m ÷ 3 s, written 0.006 km and 3000 ms", "op": "divide", "args": ["0.006 km", "3000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "2"}}
+{"about": "6 m ÷ 3 s, written 600 cm and 3000000 µs", "op": "divide", "args": ["600 cm", "3000000 µs"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "2"}}
+{"about": "1 km ÷ 4 h, written 1000 m and 14400 s", "op": "divide", "args": ["1000 m", "14400 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/72"}}
+{"about": "1 km ÷ 4 h, written 100000 cm and 14400000 ms", "op": "divide", "args": ["100000 cm", "14400000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/72"}}
+{"about": "1 m ÷ 3 s, written 0.001 km and 3000 ms", "op": "divide", "args": ["0.001 km", "3000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1/3"}}
+{"about": "1 m ÷ 3 s, written 100 cm and 3000000 µs", "op": "divide", "args": ["100 cm", "3000000 µs"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1/3"}}
+{"about": "1 m ÷ 0 s, written 0.001 km and 0 ms", "op": "divide", "args": ["0.001 km", "0 ms"], "features": ["operations"], "expect": "division-by-zero"}
+{"about": "1 m ÷ 0 s, written 100 cm and 0 µs", "op": "divide", "args": ["100 cm", "0 µs"], "features": ["operations"], "expect": "division-by-zero"}
+{"about": "0 m ÷ 2 s, written 0 km and 2000 ms", "op": "divide", "args": ["0 km", "2000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "0"}}
+{"about": "0 m ÷ 2 s, written 0 cm and 2000000 µs", "op": "divide", "args": ["0 cm", "2000000 µs"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "0"}}
+{"about": "1 mi ÷ 1 h, written 1609.344 m and 3600 s", "op": "divide", "args": ["1609.344 m", "3600 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
+{"about": "1 mi ÷ 1 h, written 1.609344 km and 3600000 ms", "op": "divide", "args": ["1.609344 km", "3600000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
+{"about": "1 km ÷ 3 min, written 1000 m and 180 s", "op": "divide", "args": ["1000 m", "180 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1 km ÷ 3 min, written 100000 cm and 180000 ms", "op": "divide", "args": ["100000 cm", "180000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "3 km ÷ 3 h, written 3000 m and 10800 s", "op": "divide", "args": ["3000 m", "10800 s"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/18"}}
+{"about": "3 km ÷ 3 h, written 300000 cm and 10800000 ms", "op": "divide", "args": ["300000 cm", "10800000 ms"], "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "5/18"}}
+{"about": "1 km ÷ 3 min in km/h, written 1000 m and 180 s", "op": "divide", "args": ["1000 m", "180 s"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1 km ÷ 3 min in km/h, written 100000 cm and 180000 ms", "op": "divide", "args": ["100000 cm", "180000 ms"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1000 m ÷ 180 s in km/h, written 1 km and 180000 ms", "op": "divide", "args": ["1 km", "180000 ms"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1000 m ÷ 180 s in km/h, written 100000 cm and 180000000 µs", "op": "divide", "args": ["100000 cm", "180000000 µs"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "50/9"}}
+{"about": "1 km ÷ 3 min in m/s, written 1000 m and 180 s", "op": "divide", "args": ["1000 m", "180 s"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 3 min in m/s, written 100000 cm and 180000 ms", "op": "divide", "args": ["100000 cm", "180000 ms"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 mi ÷ 1 h in km/h, written 1609.344 m and 3600 s", "op": "divide", "args": ["1609.344 m", "3600 s"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
+{"about": "1 mi ÷ 1 h in km/h, written 1.609344 km and 3600000 ms", "op": "divide", "args": ["1.609344 km", "3600000 ms"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "1397/3125"}}
+{"about": "100 km ÷ 2 h in km/h, written 100000 m and 7200 s", "op": "divide", "args": ["100000 m", "7200 s"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "125/9"}}
+{"about": "100 km ÷ 2 h in km/h, written 10000000 cm and 7200000 ms", "op": "divide", "args": ["10000000 cm", "7200000 ms"], "unit": "km/h", "features": ["operations"], "expect": {"dimension": "m·s^-1", "value": "125/9"}}
+{"about": "1 km ÷ 4 h in m/s, written 1000 m and 14400 s", "op": "divide", "args": ["1000 m", "14400 s"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 4 h in m/s, written 100000 cm and 14400000 ms", "op": "divide", "args": ["100000 cm", "14400000 ms"], "unit": "m/s", "features": ["operations"], "expect": "non-terminating"}
+{"about": "1 km ÷ 0 h in km/h, written 1000 m and 0 s", "op": "divide", "args": ["1000 m", "0 s"], "unit": "km/h", "features": ["operations"], "expect": "division-by-zero"}
+{"about": "1 km ÷ 0 h in km/h, written 100000 cm and 0 ms", "op": "divide", "args": ["100000 cm", "0 ms"], "unit": "km/h", "features": ["operations"], "expect": "division-by-zero"}
+{"about": "3 min to the power -1 in Hz, written 180 s", "op": "pow", "args": ["180 s"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "3 min to the power -1 in Hz, written 180000 ms", "op": "pow", "args": ["180000 ms"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "180 s to the power -1 in Hz, written 180000 ms", "op": "pow", "args": ["180000 ms"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "180 s to the power -1 in Hz, written 180000000 µs", "op": "pow", "args": ["180000000 µs"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "4 ms to the power -1 in kHz, written 0.004 s", "op": "pow", "args": ["0.004 s"], "n": -1, "unit": "kHz", "features": ["operations"], "expect": {"dimension": "s^-1", "value": "250"}}
+{"about": "4 ms to the power -1 in kHz, written 4000 µs", "op": "pow", "args": ["4000 µs"], "n": -1, "unit": "kHz", "features": ["operations"], "expect": {"dimension": "s^-1", "value": "250"}}
+{"about": "7 min to the power -1 in Hz, written 420 s", "op": "pow", "args": ["420 s"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
+{"about": "7 min to the power -1 in Hz, written 420000 ms", "op": "pow", "args": ["420000 ms"], "n": -1, "unit": "Hz", "features": ["operations"], "expect": "non-terminating"}
 {"about": "1 mi in km, written 1609.344 m", "op": "convert", "args": ["1609.344 m"], "unit": "km", "features": ["operations"], "expect": {"dimension": "m", "value": "201168/125"}}
 {"about": "1 mi in km, written 1.609344 km", "op": "convert", "args": ["1.609344 km"], "unit": "km", "features": ["operations"], "expect": {"dimension": "m", "value": "201168/125"}}
 {"about": "1 h in min, written 3600 s", "op": "convert", "args": ["3600 s"], "unit": "min", "features": ["operations"], "expect": {"dimension": "s", "value": "3600"}}
@@ -240,6 +289,26 @@
 {"about": "1 h / 1 min, written 3600000 ms and 60000 ms", "op": "ratio", "args": ["3600000 ms", "60000 ms"], "features": ["operations"], "expect": {"dimension": "1", "value": "60"}}
 {"about": "1 m / 1 s, written 0.001 km and 1000 ms", "op": "ratio", "args": ["0.001 km", "1000 ms"], "features": ["operations"], "expect": "refused"}
 {"about": "1 m / 1 s, written 100 cm and 1000000 µs", "op": "ratio", "args": ["100 cm", "1000000 µs"], "features": ["operations"], "expect": "refused"}
+{"about": "2 m to the power 3, written 0.002 km", "op": "pow", "args": ["0.002 km"], "n": 3, "features": ["operations"], "expect": {"dimension": "m^3", "value": "8"}}
+{"about": "2 m to the power 3, written 200 cm", "op": "pow", "args": ["200 cm"], "n": 3, "features": ["operations"], "expect": {"dimension": "m^3", "value": "8"}}
+{"about": "2 m to the power -1, written 0.002 km", "op": "pow", "args": ["0.002 km"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/2"}}
+{"about": "2 m to the power -1, written 200 cm", "op": "pow", "args": ["200 cm"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/2"}}
+{"about": "3 m to the power -1, written 0.003 km", "op": "pow", "args": ["0.003 km"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/3"}}
+{"about": "3 m to the power -1, written 300 cm", "op": "pow", "args": ["300 cm"], "n": -1, "features": ["operations"], "expect": {"dimension": "m^-1", "value": "1/3"}}
+{"about": "0 m to the power -1, written 0 km", "op": "pow", "args": ["0 km"], "n": -1, "features": ["operations"], "expect": "division-by-zero"}
+{"about": "0 m to the power -1, written 0 cm", "op": "pow", "args": ["0 cm"], "n": -1, "features": ["operations"], "expect": "division-by-zero"}
+{"about": "0 m to the power 0, written 0 km", "op": "pow", "args": ["0 km"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
+{"about": "0 m to the power 0, written 0 cm", "op": "pow", "args": ["0 cm"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
+{"about": "1.5 km to the power 2, written 1500 m", "op": "pow", "args": ["1500 m"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "2250000"}}
+{"about": "1.5 km to the power 2, written 150000 cm", "op": "pow", "args": ["150000 cm"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "2250000"}}
+{"about": "5 s to the power 0, written 5000 ms", "op": "pow", "args": ["5000 ms"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
+{"about": "5 s to the power 0, written 5000000 µs", "op": "pow", "args": ["5000000 µs"], "n": 0, "features": ["operations"], "expect": {"dimension": "1", "value": "1"}}
+{"about": "2 h to the power -1, written 7200 s", "op": "pow", "args": ["7200 s"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/7200"}}
+{"about": "2 h to the power -1, written 7200000 ms", "op": "pow", "args": ["7200000 ms"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/7200"}}
+{"about": "3 h to the power -1, written 10800 s", "op": "pow", "args": ["10800 s"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/10800"}}
+{"about": "3 h to the power -1, written 10800000 ms", "op": "pow", "args": ["10800000 ms"], "n": -1, "features": ["operations"], "expect": {"dimension": "s^-1", "value": "1/10800"}}
+{"about": "1 mi to the power 2, written 1609.344 m", "op": "pow", "args": ["1609.344 m"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "40468564224/15625"}}
+{"about": "1 mi to the power 2, written 1.609344 km", "op": "pow", "args": ["1.609344 km"], "n": 2, "features": ["operations"], "expect": {"dimension": "m^2", "value": "40468564224/15625"}}
 {"about": "1.234 m rounded to 0.01 m, half-even, written 0.001234 km and 0.00001 km", "op": "round", "args": ["0.001234 km", "0.00001 km"], "mode": "half-even", "features": ["operations"], "expect": {"dimension": "m", "value": "123/100"}}
 {"about": "1.234 m rounded to 0.01 m, half-even, written 123.4 cm and 1 cm", "op": "round", "args": ["123.4 cm", "1 cm"], "mode": "half-even", "features": ["operations"], "expect": {"dimension": "m", "value": "123/100"}}
 {"about": "1.235 m rounded to 0.01 m, half-even, written 0.001235 km and 0.00001 km", "op": "round", "args": ["0.001235 km", "0.00001 km"], "mode": "half-even", "features": ["operations"], "expect": {"dimension": "m", "value": "31/25"}}

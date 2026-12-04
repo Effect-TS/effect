@@ -292,13 +292,22 @@ describe("Quantity operations", () => {
   })
 
   describe("divide", () => {
-    it("is exact, or None when the decimal does not terminate", () => {
+    it("is exact for every divisor but zero, in the units' quotient when the amounts' quotient is a decimal", () => {
       fc.assert(
         fc.property(quantity, quantity, (x, y) => {
           const r = Quantity.divide(x, y)
           const exact = y.amount.value === 0n ? undefined : div(ofDecimal(x.amount), ofDecimal(y.amount))
-          if (exact === undefined || !terminates(exact)) {
-            assertUndefined(r)
+          if (exact === undefined) {
+            strictEqual(r, "division-by-zero")
+          } else if (!terminates(exact)) {
+            // the rest in the unit's factor: the quotient times the divisor is the dividend
+            assertTrue(Quantity.isDefined(r))
+            assertTrue(
+              Quantity.equals(
+                Quantity.multiply(r, y),
+                Quantity.multiply(x, Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one))
+              )
+            )
           } else {
             assertTrue(Quantity.isDefined(r))
             strictEqual(cmp(ofDecimal(r.amount), exact), 0)
@@ -307,7 +316,9 @@ describe("Quantity operations", () => {
         }),
         runs
       )
-      assertUndefined(Quantity.divide(euros("100"), q("3")))
+      // 100 € for 3 seats: exactly a third each, which no decimal amount of € per seat writes
+      const third = defined(Quantity.divide(euros("100"), q("3")))
+      assertTrue(Equal.equals(Quantity.multiply(third, q("3")), euros("100")))
       assertTrue(Equal.equals(Quantity.divide(euros("100"), q("8")), euros("12.5")))
     })
 

@@ -252,11 +252,17 @@ describe("Quantity.pow", () => {
       }
     }))
   })
-  it("is None only for a negative power of zero or an inverse with no finite decimal", () => {
+  it("is undefined only for a negative power of zero, an inverse with no finite decimal exact in its unit", () => {
     const m = Quantity.makeUnit(Dimension.make("m"))
     const of = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), m)
     assertTrue(!Quantity.isDefined(Quantity.pow(of(0n), -1)))
-    assertTrue(!Quantity.isDefined(Quantity.pow(of(3n), -1)))
+    // (3 m)^-1 × 3 m is exactly 1
+    assertTrue(
+      Quantity.equals(
+        Quantity.multiply(defined(Quantity.pow(of(3n), -1)), of(3n)),
+        Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)
+      )
+    )
     assertTrue(
       Quantity.equals(
         defined(Quantity.pow(of(0n), 0)),
