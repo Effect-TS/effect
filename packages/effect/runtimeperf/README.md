@@ -151,16 +151,22 @@ starts from the same explicit sequence in both engines, using a fixed seed for n
 fast-check. Base/head validation preserves the failure without requiring identical shrunk outputs, so its timing also
 reflects changes in how much of the shrink tree is explored. The runtime regression tests assert the smaller result.
 
+The Effect-only `arbitrary-scaling` suite samples a nested repetition at every size from zero through 100.
+Each measured operation rebuilds the arbitrary, so comparisons include the cost of discovering which lengths fit.
+The suite also measures the first sample for a repetition that cannot fit and for groups with
+sparse lengths, a missing length, or a gap of 1,024 lengths in the second group. A separate case repeatedly
+samples 257-character strings with a 17-character prefix and a 240-character repetition.
+Another samples at size 2,048, then times samples at size 2,047, where only the shorter alternative fits.
+The record cases use exactly 4 or 512 eight-character keys and null values to exercise duplicate-key checks at each size.
+
 The regular-expression fixtures validate the same language, and both fixed-seed warm fixtures must reach multiple
 lengths and every alternative family. Their exact distributions remain implementation-defined, so cross-library
 timings are diagnostic while base/head comparisons protect the cost of each implementation's established behavior.
 
-An impossible Schema filter is deliberately not a cross-engine timing case.
-The native runner reports bounded exhaustion, while a direct fast-check arbitrary
-built with `Arbitrary.filter` does not return from generation
-when no value can satisfy the predicate. Native exhaustion remains covered by
-the Arbitrary tests instead of placing a permanently blocking fixture in the
-performance harness.
+Both engines check 100 strings using a filter that rejects empty and whitespace-only strings.
+The native runner starts at size zero, so it must recover from the initial rejection to finish.
+A second, Effect-only case rejects every input and verifies that the check stops after 1,001 discards
+with a discard limit of 1,000. A fast-check arbitrary with an always-false filter retries indefinitely.
 
 Zod parsing cases import `zod/v4` and call `safeParse` with `{ jitless: true }`;
 its Standard Schema and codec cases use their native APIs. Valibot uses the
