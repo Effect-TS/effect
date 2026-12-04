@@ -318,6 +318,9 @@ export const scopeTransferToStream = (
   }
   const fiber = Fiber.getCurrent()!
   const scope = Context.getUnsafe(fiber.context, Scope.Scope) as Scope.Closeable
+  if (webStreamSymbol in response.body && scopeIsEmpty(scope)) {
+    return response
+  }
   scopeDisableClose(scope)
   const join: RequestScopeJoin | undefined = (scope as any)[requestScopeJoin]
   if (join !== undefined) join.transferred = true
@@ -335,6 +338,13 @@ export const scopeTransferToStream = (
 }
 
 const scopeEjected = Symbol.for("effect/http/HttpEffect/scopeEjected")
+const webStreamSymbol = Symbol.for("effect/http/HttpServerResponse/webStream")
+
+const scopeIsEmpty = (scope: Scope.Scope): boolean =>
+  scope.state._tag === "Empty" ||
+  (scope.state._tag === "Open" &&
+    scope.state.finalizer === undefined &&
+    (scope.state.finalizers === undefined || scope.state.finalizers.size === 0))
 
 // Close coordination for a request scope created by `toHandled`. A transferred
 // body and the request frame both have to finish before the scope closes.

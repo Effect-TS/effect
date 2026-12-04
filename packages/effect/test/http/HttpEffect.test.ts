@@ -772,5 +772,49 @@ describe("HttpEffect", () => {
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
     })
+
+    test("passes through fromWeb ReadableStream when request scope has no finalizers", async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("hello"))
+          controller.close()
+        }
+      })
+      const handler = HttpEffect.toWebHandler(
+        Effect.succeed(HttpServerResponse.fromWeb(new Response(stream)))
+      )
+      const response = await handler(new Request("http://localhost:3000/"))
+      strictEqual(response.body, stream)
+      strictEqual(await response.text(), "hello")
+    })
+
+    test("retains request scope finalizers for fromWeb streams", async () => {
+      let finalized = false
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("first"))
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode("second"))
+            controller.close()
+          }, 10)
+        }
+      })
+      const handler = HttpEffect.toWebHandler(
+        Effect.gen(function*() {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              finalized = true
+            })
+          )
+          return HttpServerResponse.fromWeb(new Response(stream))
+        })
+      )
+      const response = await handler(new Request("http://localhost:3000/"))
+      strictEqual(response.body === stream, false)
+      strictEqual(finalized, false)
+      strictEqual(await response.text(), "firstsecond")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      strictEqual(finalized, true)
+    })
   })
 })

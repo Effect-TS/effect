@@ -250,6 +250,57 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
+  it.effect("fromWeb passes the original ReadableStream through toWeb", () =>
+    Effect.gen(function*() {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("passthrough"))
+          controller.close()
+        }
+      })
+      const response = HttpServerResponse.fromWeb(
+        new Response(body, { status: 201, headers: { "content-type": "text/plain" } })
+      ).pipe(
+        HttpServerResponse.setHeader("x-proxy", "yes"),
+        HttpServerResponse.setCookieUnsafe("sid", "abc")
+      )
+      const roundTrip = HttpServerResponse.toWeb(response)
+
+      assert.strictEqual(roundTrip.body, body)
+      assert.strictEqual(roundTrip.status, 201)
+      assert.strictEqual(roundTrip.headers.get("x-proxy"), "yes")
+      assert.deepStrictEqual(roundTrip.headers.getSetCookie(), ["sid=abc"])
+      assert.strictEqual(yield* Effect.promise(() => roundTrip.text()), "passthrough")
+    }))
+
+  it.each([
+    { status: 200, withoutBody: true },
+    { status: 204, withoutBody: false },
+    { status: 205, withoutBody: false },
+    { status: 304, withoutBody: false }
+  ])(
+    "fromWeb cancels omitted ReadableStream bodies for status $status with withoutBody=$withoutBody",
+    async ({ status, withoutBody }) => {
+      let cancelled = false
+      const body = new ReadableStream({
+        cancel() {
+          cancelled = true
+        }
+      })
+      try {
+        const response = HttpServerResponse.setStatus(HttpServerResponse.fromWeb(new Response(body)), status)
+        const web = HttpServerResponse.toWeb(response, { withoutBody })
+
+        assert.strictEqual(web.status, status)
+        assert.strictEqual(web.body, null)
+        assert.strictEqual(await web.text(), "")
+        assert.strictEqual(cancelled, true)
+      } finally {
+        await body.cancel()
+      }
+    }
+  )
+
   describe("toClientResponse", () => {
     it.effect("supports repeated reads of raw Web Response bodies", () =>
       Effect.gen(function*() {

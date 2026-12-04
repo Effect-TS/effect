@@ -43,6 +43,7 @@ import * as Template from "./Template.ts"
 import * as UrlParams from "./UrlParams.ts"
 
 const TypeId = "~effect/http/HttpServerResponse"
+const webStreamSymbol = Symbol.for("effect/http/HttpServerResponse/webStream")
 
 /**
  * Server-side HTTP response model.
@@ -1125,6 +1126,11 @@ export const toWeb = (
   if (withoutBody) {
     if (body._tag === "Raw" && isReadableStream(body.body)) {
       body.body.cancel().catch(constVoid)
+    } else if (body._tag === "Stream") {
+      const rawStream = (body as any)[webStreamSymbol]
+      if (isReadableStream(rawStream)) {
+        rawStream.cancel().catch(constVoid)
+      }
     }
     if (omitsContentLength(response.status)) headers.delete("content-length")
     return new Response(undefined, {
@@ -1163,12 +1169,15 @@ export const toWeb = (
       })
     }
     case "Stream": {
+      const rawStream = (body as any)[webStreamSymbol]
       return new Response(
-        Stream.toReadableStreamWith(
-          body.stream,
-          options?.context ?? Context.empty(),
-          { signal: options?.signal }
-        ),
+        isReadableStream(rawStream)
+          ? rawStream
+          : Stream.toReadableStreamWith(
+            body.stream,
+            options?.context ?? Context.empty(),
+            { signal: options?.signal }
+          ),
         {
           status: response.status,
           statusText: response.statusText!,
@@ -1562,17 +1571,16 @@ export const fromWeb = (response: Response): HttpServerResponse => {
   })
   if (response.body) {
     const contentType = response.headers.get("content-type")
-    self = setBody(
-      self,
-      Body.stream(
-        Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: (e) => e
-        }),
-        contentType ?? undefined,
-        bodyInternal.parseContentLength(response.headers.get("content-length"))
-      )
+    const body = Body.stream(
+      Stream.fromReadableStream({
+        evaluate: () => response.body!,
+        onError: (e) => e
+      }),
+      contentType ?? undefined,
+      bodyInternal.parseContentLength(response.headers.get("content-length"))
     )
+    Object.defineProperty(body, webStreamSymbol, { value: response.body })
+    self = setBody(self, body)
   }
   return self
 }
