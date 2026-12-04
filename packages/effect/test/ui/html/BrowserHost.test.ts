@@ -4296,6 +4296,55 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
+    it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
+      Effect.gen(function*() {
+        let mounted: HTMLElement | undefined
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              mounted = document.createElement("aside")
+              host.appendChild(mounted)
+              return Component.noop
+            })
+        )
+        const Mode = Schema.Literals(["initial", "replaced", "empty"])
+        const Box = Html.component({
+          name: "Box",
+          model: Mode,
+          message: Mode
+        }).make({
+          init: () => "initial" as const,
+          update: (_, next) => next,
+          view: (h, mode) =>
+            h.div.onMount(Attach()).children(
+              mode === "initial"
+                ? [h.span("a"), h.span("b")]
+                : mode === "replaced"
+                ? [h.p("c"), h.p("d")]
+                : []
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        const original = mounted
+        assert.isDefined(original)
+        assert.strictEqual(original.parentNode, host)
+
+        root.send("replaced")
+        yield* tick
+        assert.strictEqual(original.parentNode, host)
+        assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
+
+        root.send("empty")
+        yield* tick
+        assert.strictEqual(original.parentNode, host)
+        assert.deepStrictEqual(Array.from(host.children), [original])
+      }).pipe(Effect.scoped))
+
     const Field = Html.ref("Field", "input")
     const Missing = Html.ref("Missing", "input")
     const Message = UiSchema.TaggedEnum({
