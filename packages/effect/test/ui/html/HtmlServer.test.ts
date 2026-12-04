@@ -1613,10 +1613,17 @@ describe("HtmlServer", { concurrent: false }, () => {
         )
         const name = field<HTMLInputElement>(app, "Name")
         const note = field<HTMLTextAreaElement>(app, "Note")
+        const agree = field<HTMLInputElement>(app, "Agree")
         name.value = "edited"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
         // Cleared, which a textarea's rebuilt text can't be told from by its default alone.
         note.value = ""
+        note.dispatchEvent(new Event("input", { bubbles: true }))
+        agree.checked = true
+        agree.dispatchEvent(new Event("change", { bubbles: true }))
         yield* tick
+        expect(name.value).toBe("edited")
+        expect(agree.checked).toBe(true)
         expect(seen).toEqual([])
 
         yield* TestClock.adjust("50 millis")
@@ -1624,18 +1631,97 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* tick
         expect(field(app, "Name")).toBe(name)
         expect(name.value).toBe("edited")
+        expect(agree.checked).toBe(true)
         expect(field<HTMLInputElement>(app, "Other").value).toBe("server")
         expect(note.value).toBe("server")
         expect(root.model()).toMatchObject({
           name: "edited",
           other: "server",
-          note: "server"
+          note: "server",
+          agree: true
         })
         expect(seen).toEqual([
           "Input name=edited",
           "Change name=edited",
-          "Input note="
+          "Input note=",
+          "Change agree=true"
         ])
+      }).pipe(Effect.scoped))
+
+    it.effect("reports edits made before hydration while the instance waits for its Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Form = makeForm(seen).pipe(
+          Component.provide(Layer.effectDiscard(Effect.sleep("50 millis")))
+        )
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Form, {}))
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const name = field<HTMLInputElement>(app, "Name")
+        const agree = field<HTMLInputElement>(app, "Agree")
+        name.value = "edited"
+        agree.checked = true
+        const root = yield* HtmlHydrate.hydrateEffect(
+          Form,
+          {},
+          app,
+          rendered.state
+        )
+        yield* tick
+        expect(name.value).toBe("edited")
+        expect(agree.checked).toBe(true)
+        expect(seen).toEqual([])
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(field(app, "Name")).toBe(name)
+        expect(name.value).toBe("edited")
+        expect(agree.checked).toBe(true)
+        expect(root.model()).toMatchObject({
+          name: "edited",
+          other: "server",
+          agree: true
+        })
+        expect(seen).toEqual(expect.arrayContaining([
+          "Input name=edited",
+          "Change name=edited",
+          "Change agree=true"
+        ]))
+      }).pipe(Effect.scoped))
+
+    it.effect("restores a controlled field with no handlers once its waiting Layer settles", () =>
+      Effect.gen(function*() {
+        const ReadOnly = Html.component({
+          name: "ReadOnly",
+          model: Schema.String,
+          message: Schema.Never
+        }).make({
+          init: () => "server",
+          update: ($) => $.model,
+          view: (h, value) => h.input.attr("aria-label", "Name").value(value)
+        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(ReadOnly, {}))
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(
+          ReadOnly,
+          {},
+          app,
+          rendered.state
+        )
+        const name = field<HTMLInputElement>(app, "Name")
+        name.value = "edited"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        expect(name.value).toBe("edited")
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(name.value).toBe("server")
       }).pipe(Effect.scoped))
 
     it.effect("reports edits made before the client mounts: a checkbox and a focused field", () =>
