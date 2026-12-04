@@ -104,7 +104,7 @@ import * as prefetchWalk from "./internal/prefetch.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import * as routeRun from "./internal/routeRun.ts"
 import * as services from "./internal/services.ts"
-import { canonical, isScriptUrl, pairsWithout, withPairs } from "./internal/url.ts"
+import { canonical, pairsWithout, withPairs } from "./internal/url.ts"
 import type * as Query from "./Query.ts"
 import type * as Route from "./Route.ts"
 import * as Subscription from "./Subscription.ts"
@@ -1872,6 +1872,16 @@ const splitHash = (href: string): readonly [string, string] => {
 
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
+
+const scriptScheme = /^(?:javascript|vbscript):/i
+
+/**
+ * Whether a browser would run `href` as script. Like the URL parser, this
+ * strips leading C0 controls and spaces, and tabs and newlines anywhere.
+ */
+const isScriptUrl = (href: string): boolean =>
+  // oxlint-disable-next-line no-control-regex
+  scriptScheme.test(href.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""))
 
 const pathnameOf = (url: string): string => {
   const at = url.indexOf("?")

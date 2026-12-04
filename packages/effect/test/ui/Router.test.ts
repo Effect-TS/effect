@@ -1253,8 +1253,9 @@ describe("Router", { concurrent: false }, () => {
 
         yield* Scope.close(scope, Exit.void)
         yield* router.navigate("javascript:alert(1)")
+        yield* router.load("java script:notes")
         yield* router.navigate("https://example.com/")
-        assert.deepStrictEqual(history.loaded(), ["https://example.com/"])
+        assert.deepStrictEqual(history.loaded(), ["java script:notes", "https://example.com/"])
       })
     )
   })
