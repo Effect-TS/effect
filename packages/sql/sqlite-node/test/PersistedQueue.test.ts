@@ -38,7 +38,26 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     }
 
     const sql = (yield* SqlClient.SqlClient).withoutTransforms()
+    let slowNextRefresh = false
+    const delayedSql: SqlClient.SqlClient = new Proxy(sql, {
+      apply(target, thisArg, args) {
+        const statement = Reflect.apply(target, thisArg, args)
+        if (
+          slowNextRefresh &&
+          Array.isArray(args[0]) &&
+          args[0].some((part: string) => part.includes("SET acquired_at ="))
+        ) {
+          slowNextRefresh = false
+          return Effect.tap(statement, () => Effect.sleep("8 seconds"))
+        }
+        return statement
+      },
+      get(target, prop, receiver) {
+        return prop === "withoutTransforms" ? () => delayedSql : Reflect.get(target, prop, receiver)
+      }
+    })
     const store = yield* PersistedQueue.makeStoreSql({ lockRefreshInterval: "30 seconds" }).pipe(
+      Effect.provideService(SqlClient.SqlClient, delayedSql),
       Effect.provideService(Clock.Clock, countingClock)
     )
     const factory = yield* PersistedQueue.makeFactory.pipe(
@@ -62,9 +81,17 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     yield* taken.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
 
     yield* sql`UPDATE effect_queue SET acquired_at = '2000-01-01 00:00:00'`
+    slowNextRefresh = true
     yield* TestClock.adjust("30 seconds")
     const refreshed = yield* sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
     assert.strictEqual(refreshed.length, 1)
+
+    // Preserves fixed 30s cadence when the previous refresh takes 8s to return
+    yield* sql`UPDATE effect_queue SET acquired_at = '2000-01-01 00:00:00'`
+    yield* TestClock.adjust("8 seconds")
+    yield* TestClock.adjust("22 seconds")
+    const refreshedAgain = yield* sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
+    assert.strictEqual(refreshedAgain.length, 1)
 
     yield* release.open
     yield* Fiber.join(worker)
@@ -72,4 +99,4 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     sleeps = 0
     yield* TestClock.adjust("1 day")
     assert.strictEqual(sleeps, 0)
-  }).pipe(Effect.provide(ClientLayer)))
+  }).pipe(Effect.scoped, Effect.provide(ClientLayer)))
