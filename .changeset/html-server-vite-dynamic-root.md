@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `HtmlServerVite` emitting an empty `index.html` template that prevents static-first hosts from calling the server handler at a dynamic root. Prerendered pages and static-only builds are unchanged.
+`HtmlServerVite` now removes the unfilled client `index.html` when building with `serverOutDir`, so a root that isn't prerendered reaches `handler` on hosts that serve static files first.
