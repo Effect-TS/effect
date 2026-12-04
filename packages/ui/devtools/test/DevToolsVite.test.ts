@@ -200,4 +200,117 @@ describe("DevToolsVite", () => {
       await Fs.rm(dir, { recursive: true, force: true })
     }
   })
+
+  it("keeps the DevTools server running across Vite 5 middleware-mode restarts", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = Net.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as Net.AddressInfo
+        probe.close(() => resolve(port))
+      })
+    })
+    const assertMcp = async () => {
+      const response = await fetch(DevToolsServer.url({ port }) + "/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream"
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" }
+          }
+        })
+      })
+      assert.strictEqual(response.status, 200)
+      await response.body?.cancel()
+    }
+
+    // Simulates Vite 5.4.21 `_createServer` / `restartServer` in middleware mode:
+    // no `environments`, synchronous `hot.listen()`, `buildStart()` runs inside
+    // `_createServer` before the old server closes, and `hot.listen()` runs
+    // after `old.close()` completes on restart.
+    interface Vite5Server {
+      readonly config: DevToolsVite.DevServer["config"]
+      readonly httpServer: null
+      readonly middlewares: DevToolsVite.DevServer["middlewares"]
+      readonly transformIndexHtml: DevToolsVite.DevServer["transformIndexHtml"]
+      hot: { listen: () => void; close: () => Promise<void> }
+      close: () => Promise<void>
+      restart: () => Promise<void>
+      plugin: DevToolsVite.Plugin
+    }
+
+    const createVite5MiddlewareServer = async (
+      warn: (message: string) => void = () => {}
+    ): Promise<Vite5Server> => {
+      const createInternal = async (hotListen: boolean): Promise<Vite5Server> => {
+        const plugin = DevToolsVite.plugin({ port })
+        const hot = { listen: () => {}, close: async () => {} }
+        let current: Vite5Server = {
+          config: { logger: { info: () => {}, warn } },
+          httpServer: null,
+          middlewares: { use: () => {} },
+          transformIndexHtml: async (_, html) => html,
+          hot,
+          close: async () => {
+            await Promise.allSettled([hot.close(), plugin.buildEnd()])
+          },
+          restart: async () => {
+            const next = await createInternal(false)
+            await current.close()
+            Object.assign(current, next)
+            current.hot.listen()
+          },
+          plugin
+        }
+        const reflex = new Proxy(current, {
+          get: (_, prop) => current[prop as keyof Vite5Server],
+          set: (_, prop, value) => {
+            const record = current as unknown as Record<PropertyKey, unknown>
+            record[prop] = value
+            return true
+          }
+        })
+        plugin.configureServer(reflex)
+        if (hotListen) hot.listen()
+        await plugin.buildStart()
+        return current
+      }
+      return createInternal(true)
+    }
+
+    const warningsB: Array<string> = []
+    const serverA = await createVite5MiddlewareServer()
+    let serverB: Vite5Server | undefined
+    try {
+      serverB = await createVite5MiddlewareServer((message) => warningsB.push(message))
+      assert.isTrue(
+        warningsB.some((message) => message.includes("could not start on " + DevToolsServer.url({ port })))
+      )
+      await serverA.restart()
+      const tagsA = await (serverA.plugin.transformIndexHtml as (
+        html?: string,
+        ctx?: { server: Vite5Server }
+      ) => Promise<ReadonlyArray<DevToolsVite.HtmlTag>>)("", { server: serverA })
+      assert.isTrue(tagsA.some((tag) => tag.tag === "meta"))
+      const tagsB = await (serverB.plugin.transformIndexHtml as (
+        html?: string,
+        ctx?: { server: Vite5Server }
+      ) => Promise<ReadonlyArray<DevToolsVite.HtmlTag>>)("", { server: serverB })
+      assert.isFalse(tagsB.some((tag) => tag.tag === "meta"))
+      await assertMcp()
+    } finally {
+      await serverB?.close()
+      await serverA.close()
+    }
+    await new Promise<void>((resolve, reject) => {
+      const probe = Net.createServer().once("error", reject)
+      probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()))
+    })
+  })
 })

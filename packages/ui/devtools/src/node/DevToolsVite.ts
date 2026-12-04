@@ -277,8 +277,8 @@ const reasonOf = (error: unknown): string =>
     ? error.cause.message
     : String(error)
 
-interface ClientEnvironment {
-  listen: (server: unknown) => Promise<void>
+interface LifecycleTarget {
+  listen: (...args: ReadonlyArray<unknown>) => unknown
   close: () => Promise<void>
 }
 
@@ -287,6 +287,8 @@ interface Listener {
   readonly stop: () => Promise<void>
   readonly isBound: () => Promise<boolean>
 }
+
+const attachedListeners = new WeakMap<LifecycleTarget, Listener>()
 
 const environmentOf = (
   context: unknown
@@ -297,18 +299,26 @@ const environmentOf = (
     ? context.environment as { readonly name?: unknown }
     : undefined
 
-const clientEnvironmentOf = (server: unknown): ClientEnvironment | undefined => {
+const isLifecycleTarget = (value: unknown): value is LifecycleTarget =>
+  typeof value === "object" && value !== null &&
+  Predicate.hasProperty(value, "listen") && typeof value.listen === "function" &&
+  Predicate.hasProperty(value, "close") && typeof value.close === "function"
+
+const lifecycleTargetOf = (
+  server: unknown
+): { readonly target: LifecycleTarget; readonly awaitOnRestart: boolean } | undefined => {
   if (
-    !Predicate.hasProperty(server, "environments") ||
-    !Predicate.hasProperty(server.environments, "client")
-  ) return undefined
-  const client = server.environments.client
-  if (
-    typeof client === "object" && client !== null &&
-    Predicate.hasProperty(client, "listen") && typeof client.listen === "function" &&
-    Predicate.hasProperty(client, "close") && typeof client.close === "function"
+    Predicate.hasProperty(server, "environments") &&
+    Predicate.hasProperty(server.environments, "client") &&
+    isLifecycleTarget(server.environments.client)
   ) {
-    return client as ClientEnvironment
+    return { target: server.environments.client, awaitOnRestart: false }
+  }
+  if (Predicate.hasProperty(server, "hot") && isLifecycleTarget(server.hot)) {
+    return { target: server.hot, awaitOnRestart: true }
+  }
+  if (Predicate.hasProperty(server, "ws") && isLifecycleTarget(server.ws)) {
+    return { target: server.ws, awaitOnRestart: true }
   }
   return undefined
 }
@@ -321,6 +331,7 @@ const makeListener = (
   let scope: Scope.Closeable | undefined
   let starting: Promise<boolean> | undefined
   let closing: Promise<void> | undefined
+  let started = false
   let bound = false
   let closed = false
 
@@ -334,8 +345,8 @@ const makeListener = (
 
   return {
     start: () => {
-      if (closed || bound) return Promise.resolve()
-      if (starting !== undefined) return starting.then(() => {})
+      if (closed || started) return starting?.then(() => {}) ?? Promise.resolve()
+      started = true
       const next = Scope.makeUnsafe()
       scope = next
       const promise = Layer.buildWithScope(DevToolsServer.layer(options), next).pipe(
@@ -443,8 +454,9 @@ export const plugin = (options?: Options): Plugin => {
   let logger: DevServer["config"]["logger"] | undefined
   let partial = false
   const listeners = new Set<Listener>()
-  const byClient = new WeakMap<object, Listener>()
+  const byTarget = new WeakMap<object, Listener>()
   const fallback: Array<Listener> = []
+  let latestTargetListener: Listener | undefined
   return {
     name: "effect-ui-devtools",
     apply: (_, env) =>
@@ -504,47 +516,85 @@ export const plugin = (options?: Options): Plugin => {
         })
       }
       logger = server.config.logger
-      // Vite 6+ calls `client.listen` after the previous server's `close`
-      // completes in both HTTP and middleware mode, so binding there keeps
-      // ownership scoped to this Vite server.
-      const client = clientEnvironmentOf(server)
-      if (client !== undefined && !byClient.has(client)) {
-        const listener = makeListener(options, url, server.config.logger)
-        byClient.set(client, listener)
-        listeners.add(listener)
-        const listen = client.listen.bind(client)
-        const close = client.close.bind(client)
-        client.listen = async (devServer) => {
-          await Promise.all([listen(devServer), listener.start()])
-        }
-        client.close = async () => {
-          listeners.delete(listener)
-          const [result] = await Promise.allSettled([close(), listener.stop()])
-          if (result.status === "rejected") throw result.reason
+      // Vite calls `environments.client.listen` (Vite 6+) or `hot.listen` /
+      // `ws.listen` (Vite 5) after the previous server's `close` completes in
+      // both HTTP and middleware mode, keeping ownership scoped to this server.
+      const lifecycle = lifecycleTargetOf(server)
+      if (lifecycle !== undefined) {
+        const { target, awaitOnRestart } = lifecycle
+        if (!byTarget.has(target)) {
+          const listener = makeListener(options, url, server.config.logger)
+          byTarget.set(target, listener)
+          attachedListeners.set(target, listener)
+          latestTargetListener = listener
+          const listen = target.listen.bind(target)
+          const close = target.close.bind(target)
+          if (awaitOnRestart) {
+            target.listen = (...args) => {
+              const result = listen(...args)
+              listeners.add(listener)
+              void listener.start()
+              return result
+            }
+            if (
+              Predicate.hasProperty(server, "restart") &&
+              typeof server.restart === "function"
+            ) {
+              const devServer = server as {
+                restart: (...args: ReadonlyArray<unknown>) => Promise<void>
+              }
+              const restart = devServer.restart.bind(devServer)
+              devServer.restart = async (...args) => {
+                await restart(...args)
+                const current = lifecycleTargetOf(server)?.target
+                if (current !== undefined) {
+                  await attachedListeners.get(current)?.isBound()
+                }
+              }
+            }
+          } else {
+            target.listen = async (...args) => {
+              listeners.add(listener)
+              await Promise.all([listen(...args), listener.start()])
+            }
+          }
+          target.close = async () => {
+            listeners.delete(listener)
+            const [result] = await Promise.allSettled([close(), listener.stop()])
+            if (result.status === "rejected") throw result.reason
+          }
         }
       }
     },
-    // Fallback for Vite 5 and test doubles without `server.environments`.
+    // Fallback for test doubles without Vite's lifecycle targets; in Vite 5
+    // this also awaits an already-started `hot.listen()` bind on initial start.
     buildStart(this: unknown) {
       const env = environmentOf(this)
-      if (env !== undefined && (env.name !== "client" || byClient.has(env))) {
-        return Promise.resolve()
+      if (env !== undefined) {
+        if (env.name !== "client" || byTarget.has(env)) return Promise.resolve()
+        const listener = makeListener(options, url, logger)
+        listeners.add(listener)
+        byTarget.set(env, listener)
+        return listener.start()
+      }
+      if (latestTargetListener !== undefined) {
+        return latestTargetListener.isBound().then(() => {})
       }
       const listener = makeListener(options, url, logger)
       listeners.add(listener)
-      if (env !== undefined) byClient.set(env, listener)
-      else fallback.push(listener)
+      fallback.push(listener)
       return listener.start()
     },
     buildEnd(this: unknown) {
       const env = environmentOf(this)
       if (env !== undefined) {
         if (env.name !== "client") return Promise.resolve()
-        const listener = byClient.get(env)
+        const listener = byTarget.get(env)
         if (listener === undefined) return Promise.resolve()
         listeners.delete(listener)
         return listener.stop()
       }
+      if (latestTargetListener !== undefined) return Promise.resolve()
       const listener = fallback.shift()
       if (listener === undefined) return Promise.resolve()
       listeners.delete(listener)
@@ -552,10 +602,10 @@ export const plugin = (options?: Options): Plugin => {
     },
     transformIndexHtml: async (...args: ReadonlyArray<unknown>) => {
       const ctx = args[1]
-      const client = Predicate.hasProperty(ctx, "server")
-        ? clientEnvironmentOf(ctx.server)
+      const target = Predicate.hasProperty(ctx, "server")
+        ? lifecycleTargetOf(ctx.server)?.target
         : undefined
-      const scoped = client !== undefined ? byClient.get(client) : undefined
+      const scoped = target !== undefined ? byTarget.get(target) : undefined
       let active = false
       if (scoped !== undefined) {
         active = await scoped.isBound()
