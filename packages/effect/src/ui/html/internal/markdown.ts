@@ -76,7 +76,7 @@ const TAG_NAME = "[A-Za-z][A-Za-z0-9-]*"
 const ATTRIBUTE = "(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\\s*=\\s*(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\"))?)"
 const reHtmlTag = new RegExp("^(?:<" + TAG_NAME + ATTRIBUTE + "*\\s*/?>|</" + TAG_NAME + "\\s*>)")
 const reHtmlBlock =
-  /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
+  /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
 const reThematicBreak = /^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$|^(?:-[ \t]*){3,}$/
 const NAME = "[^\\s\\p{P}\\p{S}](?:[-_]*[^\\s\\p{P}\\p{S}])*"
 // A label's text with one level of nested brackets, and an attribute block
@@ -215,6 +215,7 @@ type BlockType =
   | "list"
   | "heading"
   | "thematicBreak"
+  | "comment"
   | "paragraph"
   | "code"
   | "table"
@@ -535,6 +536,11 @@ export const parse = (
     offset = line.length
     partialTab = false
   }
+  const advancePastComment = (end: number): boolean => {
+    advanceOffset(end + 3 - offset, false)
+    findNextNonspace()
+    return !blank
+  }
   const rest = () => line.slice(nextNonspace)
   const addLine = () => {
     const block = current()
@@ -590,6 +596,8 @@ export const parse = (
       if (block.text.trim() === "" && block.definitions === "") {
         remove(block)
       }
+    } else if (block.type === "comment") {
+      remove(block)
     } else if (block.type === "code" && block.fenced) {
       const newline = block.text.indexOf("\n")
       block.info = unescape(block.text.slice(0, newline).trimStart())
@@ -648,6 +656,14 @@ export const parse = (
   const MATCHED = 0
   const NO_MATCH = 1
   const CONSUMED = 2
+  const DEFERRED_CLOSE = 3
+  const closeDirective = (block: BlockNode, fence: string) => {
+    for (let open = tip; open !== undefined && open !== block; open = tip) {
+      finalize(open)
+    }
+    block.closing = fence
+    finalize(block)
+  }
   const continues = (block: BlockNode): number => {
     switch (block.type) {
       case "document":
@@ -672,6 +688,17 @@ export const parse = (
           return NO_MATCH
         }
         return MATCHED
+      case "comment": {
+        const end = line.indexOf("-->", offset)
+        if (end !== -1) {
+          if (advancePastComment(end)) {
+            // Run the block starts again on the text after the comment.
+            return NO_MATCH
+          }
+          finalize(block)
+        }
+        return CONSUMED
+      }
       case "code":
         if (block.fenced) {
           const closing = indent <= 3 && line[nextNonspace] === block.fenceChar
@@ -706,11 +733,11 @@ export const parse = (
         if (closing === null || closing[0].length < block.fenceLength) {
           return MATCHED
         }
-        for (let open = tip; open !== undefined && open !== block; open = tip) {
-          finalize(open)
+        // A nested comment can consume the fence if its containers continue.
+        if (current().type === "comment") {
+          return DEFERRED_CLOSE
         }
-        block.closing = rest().trimEnd()
-        finalize(block)
+        closeDirective(block, closing[0].trimEnd())
         return CONSUMED
       }
     }
@@ -794,6 +821,21 @@ export const parse = (
       advanceNextNonspace()
       advanceOffset(match[0].length, false)
       return LEAF
+    },
+    () => {
+      if (indented || !line.startsWith("<!--", nextNonspace)) {
+        return NONE
+      }
+      const end = line.indexOf("-->", nextNonspace + 2)
+      closeUnmatched()
+      const comment = addChild("comment")
+      if (end !== -1) {
+        finalize(comment)
+        if (advancePastComment(end)) {
+          return CONTAINER
+        }
+      }
+      return LEAF_CONSUMED
     },
     () => {
       if (!indented && reHtmlBlock.test(rest())) {
@@ -936,6 +978,7 @@ export const parse = (
         .test(text) ||
         reThematicBreak.test(text) ||
         reDirective.test(text) ||
+        text.startsWith("<!--") ||
         reHtmlBlock.test(text))
   }
 
@@ -949,6 +992,7 @@ export const parse = (
     oldTip = current()
     let container = document
     let consumed = false
+    let deferredClose: { readonly block: BlockNode; readonly fence: string } | undefined
     for (
       let child = container.children.at(-1);
       child?.open;
@@ -959,12 +1003,18 @@ export const parse = (
       if (result === CONSUMED) {
         consumed = true
       }
-      if (result !== MATCHED) {
+      if (result === DEFERRED_CLOSE) {
+        deferredClose ??= { block: child, fence: rest().trimEnd() }
+      } else if (result !== MATCHED) {
         break
       }
       container = child
     }
     if (consumed) {
+      continue
+    }
+    if (deferredClose !== undefined) {
+      closeDirective(deferredClose.block, deferredClose.fence)
       continue
     }
     allClosed = container === oldTip
@@ -1555,7 +1605,14 @@ export const parse = (
         })
         return
       }
-      // Comments, processing instructions, CDATA and declarations end at their first terminator.
+      if (subject.startsWith("<!--", pos)) {
+        const end = seek("-->", pos + 2)
+        if (end !== -1) {
+          pos = end + 3
+          return
+        }
+      }
+      // Processing instructions, CDATA and declarations end at their first terminator.
       const through = (terminator: string, from: number) => {
         const found = seek(terminator, from)
         return found === -1 ? undefined : subject.slice(pos, found + terminator.length)
@@ -1564,8 +1621,6 @@ export const parse = (
         ? through("?>", pos + 2)
         : subject[pos + 1] !== "!"
         ? match(reHtmlTag)?.[0]
-        : subject.startsWith("--", pos + 2)
-        ? through("-->", pos + 2)
         : subject.startsWith("[CDATA[", pos + 2)
         ? through("]]>", pos + 9)
         : /[A-Za-z]/.test(subject[pos + 2] ?? "")

@@ -7,6 +7,79 @@ const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = Ma
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
 describe("parseMarkdown", () => {
+  it("omits HTML comments from block and inline content", () => {
+    const source = lines(
+      "<!-- formatting directive -->",
+      "# Visible",
+      "<!--",
+      "# Hidden",
+      "",
+      "<div>also hidden</div>",
+      "-->After the comment.",
+      "",
+      "Before<!-- author note --> after.",
+      "",
+      "> <!-- quote note -->Quoted text.",
+      "",
+      "```md",
+      "<!-- literal example -->",
+      "```",
+      "",
+      "`<!-- inline example -->`"
+    )
+    const expected = parseMarkdown(
+      lines(
+        "# Visible",
+        "After the comment.",
+        "",
+        "Before after.",
+        "",
+        "> Quoted text.",
+        "",
+        "```md",
+        "<!-- literal example -->",
+        "```",
+        "",
+        "`<!-- inline example -->`"
+      )
+    )
+
+    expect(parseMarkdown(source)).toStrictEqual(expected)
+    const lenient = parseMarkdownLenient(source)
+    expect(lenient.document).toStrictEqual(expected)
+    expect(lenient.problems).toStrictEqual([])
+  })
+
+  it("still reports raw HTML after comments at its original line", () => {
+    const source = lines("<!--", "note", "--><div>raw HTML</div>")
+    expect(() => parseMarkdown(source)).toThrowError(/Unsupported markdown node "html" \(line 3\)/)
+    expect(parseMarkdownLenient(source).problems.map(({ line }) => line)).toStrictEqual([3])
+  })
+
+  it("ignores island fences inside comments and closes islands outside them", () => {
+    const options = { islands: { Note: Schema.Struct({}) } }
+    const source = lines(
+      ":::Note",
+      "<!--",
+      ":::",
+      "<div>hidden</div>",
+      "-->",
+      "Visible in the island.",
+      "> <!-- unclosed quote comment",
+      ":::",
+      "Visible after the island."
+    )
+    const expected = parseMarkdown(
+      lines(":::Note", "Visible in the island.", ">", ":::", "Visible after the island."),
+      options
+    )
+
+    expect(parseMarkdown(source, options)).toStrictEqual(expected)
+    const lenient = parseMarkdownLenient(source, options)
+    expect(lenient.document).toStrictEqual(expected)
+    expect(lenient.problems).toStrictEqual([])
+  })
+
   it("parses GFM strikethrough and tables with column alignments", () => {
     const row = (...cells: ReadonlyArray<string>) => ({
       _tag: "TableRow",
