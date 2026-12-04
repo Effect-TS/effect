@@ -762,7 +762,7 @@ export interface Declaration extends ASTNode {
   readonly encodingRun: DeclarationRun | undefined
   /** @internal */
 
-  getParser(): SchemaParser.Parser
+  getParser(compile: SchemaParser.Compiler, compileField?: SchemaParser.Compiler): SchemaParser.Parser
   /** @internal */
 
   recur(recur: (ast: AST) => AST): Declaration
@@ -818,12 +818,32 @@ export const Declaration: new(
     this.encodingRun = encodingRun
   }
   /** @internal */
-  getParser(): SchemaParser.Parser {
+  getParser(compile: SchemaParser.Compiler, compileField?: SchemaParser.Compiler): SchemaParser.Parser {
     let run: ReturnType<typeof this.run>
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       // Keep this declaration's initialization errors outside its callback catch.
-      run ??= this.run(this.typeParameters)
+      run ??= this.run(
+        compileField === undefined
+          ? this.typeParameters
+          : this.typeParameters.map((parameter) => {
+            // Leaves cannot contain classes or constructor defaults; keep them
+            // untouched so array fast paths and issue ASTs stay intact.
+            switch (parameter._tag) {
+              case "Declaration":
+              case "Arrays":
+              case "Objects":
+              case "Union":
+              case "Suspend":
+                break
+              default:
+                return parameter
+            }
+            const proxy = copy(parameter, {})
+            constructorProxies.set(proxy, { ast: parameter, parser: compile(parameter) })
+            return proxy
+          })
+      )
       try {
         return run(input, this, options)
       } catch (error) {
@@ -4735,6 +4755,18 @@ function canReuse(root: AST, edge: Suspend["thunk"]): boolean {
 }
 
 const types = new WeakMap<AST, AST>()
+const constructorProxies = new WeakMap<AST, { readonly ast: AST; readonly parser: SchemaParser.Parser }>()
+
+/** @internal */
+export function getConstructorParser(ast: AST): SchemaParser.Parser | undefined {
+  const direct = constructorProxies.get(ast)
+  if (direct !== undefined) return direct.parser
+  if (ast.encoding === undefined) {
+    const owner = bodyOwners.get(ast)
+    if (owner !== undefined) return constructorProxies.get(owner)?.parser
+  }
+  return undefined
+}
 const reversed = new WeakMap<AST, AST>()
 const encoded = new WeakSet<AST>()
 const reprojected = new WeakSet<AST>()
@@ -4806,6 +4838,8 @@ function projectOwner<A extends AST>(ast: A, project: (ast: A) => AST): A | unde
 function projectType<A extends AST>(ast: A): A {
   const owned = projectOwner(ast, stripEncoding)
   if (owned) return owned
+  const proxy = constructorProxies.get(ast)
+  if (proxy !== undefined) return stripEncoding(proxy.ast) as A
   if (isSuspend(ast)) return (flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding)) as A
   const type = ("recur" in ast ? ast.recur(stripEncoding) : ast) as A
   if ("encodingChecks" in type && type.encodingChecks) {

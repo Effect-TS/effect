@@ -7401,6 +7401,76 @@ Expected a value between -2147483648 and 2147483647`
       assertTrue(union.make({ a: { a: "a" } }).a instanceof A)
     })
 
+    it("make constructs nested Class instances and applies constructor defaults in declarations", () => {
+      class Counted extends Schema.Class<Counted>("Counted")({ n: Schema.Number }) {}
+      const Defaulted = Schema.Struct({
+        a: Schema.optionalKey(Schema.String).pipe(
+          Schema.withConstructorDefault(Effect.succeed("d"))
+        )
+      })
+
+      const optionClass = Effect.runSync(Schema.Option(Counted).makeEffect(Option.some({ n: 5 })))
+      assertTrue(Option.isSome(optionClass) && optionClass.value instanceof Counted)
+      strictEqual(optionClass.value.n, 5)
+
+      const optionFromNullOr = Effect.runSync(Schema.OptionFromNullOr(Counted).makeEffect(Option.some({ n: 5 })))
+      assertTrue(Option.isSome(optionFromNullOr) && optionFromNullOr.value instanceof Counted)
+      strictEqual(optionFromNullOr.value.n, 5)
+
+      deepStrictEqual(
+        Effect.runSync(Schema.Option(Defaulted).makeEffect(Option.some({}))),
+        Option.some({ a: "d" })
+      )
+
+      deepStrictEqual(
+        Schema.ReadonlyMap(Schema.String, Defaulted).make(new Map([["a", {}]])),
+        new Map([["a", { a: "d" }]])
+      )
+    })
+
+    it("make preserves parameter type guards inside custom declareConstructor callbacks", () => {
+      class Counted extends Schema.Class<Counted>("Counted")({ n: Schema.Number }) {
+        double() {
+          return this.n * 2
+        }
+      }
+      const Box = <A extends Schema.Constraint>(item: A) =>
+        Schema.declareConstructor<{ readonly value: A["Type"] }, { readonly value: A["Encoded"] }>()(
+          [item],
+          ([item]) => {
+            const isItem = Schema.is(item.pipe(Schema.annotate({ title: "item" })))
+            return (input, ast, options) => {
+              if (typeof input === "object" && input !== null && "value" in input && isItem(input.value)) {
+                return Effect.succeed(input as { readonly value: A["Type"] })
+              }
+              return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+            }
+          }
+        )
+
+      const schema = Box(Counted)
+      deepStrictEqual(schema.makeOption({ value: { n: 5 } as any }), Option.none())
+      const counted = new Counted({ n: 5 })
+      strictEqual(schema.make({ value: counted }).value, counted)
+      const constructed = Schema.Option(Counted).make(Option.some({ n: 5 } as any))
+      assertTrue(Option.isSome(constructed) && constructed.value instanceof Counted)
+      strictEqual(constructed.value.double(), 10)
+    })
+
+    it("make preserves parameter AST shape for combinators inside custom declareConstructor callbacks", () => {
+      const keys = Schema.Literals(["a", "b"])
+      const schema = Schema.declareConstructor<Record<"a" | "b", number>>()(
+        [keys],
+        ([key]) => {
+          const decode = SchemaParser.decodeUnknownEffect(Schema.Record(key as typeof keys, Schema.Number))
+          return (input, _ast, options) => decode(input, options)
+        }
+      )
+
+      deepStrictEqual(schema.make({ a: 1, b: 2 }), { a: 1, b: 2 })
+      deepStrictEqual(schema.makeOption({ a: 1 } as any), Option.none())
+    })
+
     it("make selects the first TaggedClass Union member when the tag is defaulted", () => {
       class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
       class B extends Schema.TaggedClass<B>()("B", { a: Schema.String }) {}

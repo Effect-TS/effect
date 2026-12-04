@@ -184,6 +184,16 @@ describe("Schema", () => {
       expect(schema.make).type.toBe<Make<Option.Option<string>, Option.Some<string>>>()
     })
 
+    it("Option", () => {
+      const Defaulted = Schema.Struct({
+        a: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("default")))
+      })
+      const schema = Schema.Option(Defaulted)
+      expect(schema.make).type.toBe<
+        Make<Option.Option<{ readonly a?: string }>, Option.Option<{ readonly a: string }>>
+      >()
+    })
+
     describe("Struct", () => {
       it("simple field", () => {
         const schema = Schema.Struct({
