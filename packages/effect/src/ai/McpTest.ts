@@ -103,6 +103,32 @@ export interface Client<Version extends McpProtocol.ProtocolVersion = McpProtoco
   ) => Effect.Effect<void, McpSchema.McpError>
 }
 
+interface MakeClientOptions<Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>> {
+  readonly protocols: Protocols
+  readonly name?: string | undefined
+  readonly version?: string | undefined
+  readonly instructions?: string | undefined
+  readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
+  readonly clientInfo?: McpSchema.Implementation | undefined
+  readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
+}
+
+type MakeClientEffect<
+  Version extends McpProtocol.ProtocolVersion,
+  Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  RE,
+  RR
+> = Effect.Effect<
+  Client<Version>,
+  Cause.IllegalArgumentError | RE,
+  | Scope.Scope
+  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | McpServer.McpRequest.From<
+    "Requires",
+    Exclude<McpServer.McpRequest.Only<"Requires", RR>, McpServer.ProvidedServices<Protocols>>
+  >
+>
+
 // Only the stateless `2026-07-28` protocol can pause a request for client input.
 type InputPause<Version> = [Version] extends [McpProtocol.StatefulProtocolVersion] ? never : McpSchema.InputRequired
 
@@ -163,36 +189,29 @@ type InputContinuation<Version> = [Version] extends [McpProtocol.StatefulProtoco
  * @category constructors
  * @since 4.0.0
  */
-export const makeClient: <
-  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
-  RA = never,
-  RE = never,
-  RR = never,
-  const Version extends Protocols[number]["protocolVersion"] | undefined = undefined
->(
-  registrations: Layer.Layer<RA, RE, RR>,
-  options: {
-    readonly protocols: Protocols
-    // Kept without `| undefined` so a possibly undefined argument keeps
-    // `undefined` in `Version`, which selects the first adapter at runtime.
-    readonly protocolVersion?: Version
-    readonly name?: string | undefined
-    readonly version?: string | undefined
-    readonly instructions?: string | undefined
-    readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
-    readonly clientInfo?: McpSchema.Implementation | undefined
-    readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
-  }
-) => Effect.Effect<
-  Client<Exclude<Version, undefined> | (undefined extends Version ? Protocols[0]["protocolVersion"] : never)>,
-  Cause.IllegalArgumentError | RE,
-  | Scope.Scope
-  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  | McpServer.McpRequest.From<
-    "Requires",
-    Exclude<McpServer.McpRequest.Only<"Requires", RR>, McpServer.ProvidedServices<Protocols>>
-  >
-> = Effect.fnUntraced(function*(
+export const makeClient: {
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never,
+    const Version extends Protocols[number]["protocolVersion"] = Protocols[number]["protocolVersion"]
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion: Version }
+  ): MakeClientEffect<Version, Protocols, RE, RR>
+  // Without a version, or with a possibly undefined one, the client may speak the first adapter's version.
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never,
+    const Version extends Protocols[number]["protocolVersion"] = Protocols[0]["protocolVersion"]
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion?: Version | undefined }
+  ): MakeClientEffect<Version | Protocols[0]["protocolVersion"], Protocols, RE, RR>
+} = Effect.fnUntraced(function*(
   registrations: Layer.Layer<any, any, any>,
   options: {
     readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
