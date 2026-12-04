@@ -24,6 +24,7 @@ describe("incremental regular expression lengths", () => {
       /^(?:aa|bbb)*$/,
       /^(?:a?|bb){2,4}$/,
       /^(?:a|b|a{6}){2,4}$/,
+      /^(?<word>aba{2,3}?|bbab{2})$/,
       /^(?:a*)*$/,
       /^(?:aa){0}$/,
       /^(?:a|bb)+(?:a|bbb){1,3}$/,
@@ -113,6 +114,12 @@ describe("incremental regular expression lengths", () => {
   it("shrinks to the first valid length split and matching alternatives", () => {
     const compiled = Regexp.compile(/^(?:zz|b|a)(?:x|yy|ww)$/)!
     assert.deepStrictEqual(compiled.shrink("zzx", 3), ["byy"])
+  })
+
+  it("returns each shrink candidate once across Unicode alternatives", () => {
+    const compiled = Regexp.compile(/^(?:[\uf900]|\u{10100}|aaa)$/u)!
+    const candidates = compiled.shrink("aaa", 0)
+    assert.deepStrictEqual(candidates, [...new Set(candidates)])
   })
 
   it.effect("keeps seeded generation and shrinking independent of earlier size requests", () =>

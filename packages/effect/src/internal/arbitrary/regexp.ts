@@ -55,32 +55,35 @@ const empty: Literal = { _tag: "Literal", value: "" }
 const maximumCodePoint = 0x10ffff
 const highSurrogateMinimum = 0xd800
 const lowSurrogateMaximum = 0xdfff
-const digitIntervals: ReadonlyArray<Interval> = [{ minimum: 48, maximum: 57 }]
+function interval(minimum: number, maximum = minimum): Interval {
+  return { minimum, maximum }
+}
+const digitIntervals: ReadonlyArray<Interval> = [interval(48, 57)]
 const wordIntervals: ReadonlyArray<Interval> = [
-  { minimum: 48, maximum: 57 },
-  { minimum: 65, maximum: 90 },
-  { minimum: 95, maximum: 95 },
-  { minimum: 97, maximum: 122 }
+  interval(48, 57),
+  interval(65, 90),
+  interval(95),
+  interval(97, 122)
 ]
 const whitespaceIntervals: ReadonlyArray<Interval> = [
-  { minimum: 9, maximum: 13 },
-  { minimum: 32, maximum: 32 },
-  { minimum: 160, maximum: 160 },
-  { minimum: 0x1680, maximum: 0x1680 },
-  { minimum: 0x2000, maximum: 0x200a },
-  { minimum: 0x2028, maximum: 0x2029 },
-  { minimum: 0x202f, maximum: 0x202f },
-  { minimum: 0x205f, maximum: 0x205f },
-  { minimum: 0x3000, maximum: 0x3000 },
-  { minimum: 0xfeff, maximum: 0xfeff }
+  interval(9, 13),
+  interval(32),
+  interval(160),
+  interval(0x1680),
+  interval(0x2000, 0x200a),
+  interval(0x2028, 0x2029),
+  interval(0x202f),
+  interval(0x205f),
+  interval(0x3000),
+  interval(0xfeff)
 ]
 const lineTerminatorIntervals: ReadonlyArray<Interval> = [
-  { minimum: 10, maximum: 10 },
-  { minimum: 13, maximum: 13 },
-  { minimum: 0x2028, maximum: 0x2029 }
+  interval(10),
+  interval(13),
+  interval(0x2028, 0x2029)
 ]
-const codePointIntervals: ReadonlyArray<Interval> = [{ minimum: 0, maximum: maximumCodePoint }]
-const printableAsciiIntervals: ReadonlyArray<Interval> = [{ minimum: 32, maximum: 126 }]
+const codePointIntervals: ReadonlyArray<Interval> = [interval(0, maximumCodePoint)]
+const printableAsciiIntervals: ReadonlyArray<Interval> = [interval(32, 126)]
 const preferredCodePoints = [
   ...globalThis.Array.from({ length: 95 }, (_, index) => index + 32),
   9,
@@ -105,12 +108,11 @@ function characterMetadata(intervals: ReadonlyArray<Interval>, length: number) {
 }
 
 function character(intervals: ReadonlyArray<Interval>): Character {
-  const normalized = normalizeIntervals(intervals)
-  const one = characterMetadata(normalized, 1)
-  const two = characterMetadata(normalized, 2)
+  const one = characterMetadata(intervals, 1)
+  const two = characterMetadata(intervals, 2)
   return {
     _tag: "Character",
-    intervals: normalized,
+    intervals,
     preferred: [one.preferred, two.preferred],
     counts: [one.count, two.count]
   }
@@ -128,16 +130,18 @@ function concatenation(nodes: ReadonlyArray<Node>): Node {
     flattened.push(literal(pending))
     pending = ""
   }
-  for (const node of nodes) {
+  const append = (node: Node) => {
     if (node._tag === "Literal") {
       pending += node.value
-    } else if (node._tag === "Concatenation") {
-      flush()
-      flattened.push(...node.nodes)
     } else {
       flush()
       flattened.push(node)
     }
+  }
+  for (const node of nodes) {
+    if (node._tag === "Concatenation") {
+      for (const child of node.nodes) append(child)
+    } else append(node)
   }
   flush()
   return flattened.length === 0 ? empty : flattened.length === 1 ? flattened[0] : {
@@ -168,27 +172,6 @@ function normalizeIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<I
     }
   }
   return out
-}
-
-function restrictIntervals(intervals: ReadonlyArray<Interval>, maximum: number): ReadonlyArray<Interval> {
-  return intervals.flatMap((interval) =>
-    interval.minimum > maximum ? [] : [{ minimum: interval.minimum, maximum: Math.min(interval.maximum, maximum) }]
-  )
-}
-
-function restrictCharacterCodePoints(node: Node, maximum: number): Node {
-  switch (node._tag) {
-    case "Character":
-      return character(restrictIntervals(node.intervals, maximum))
-    case "Concatenation":
-      return concatenation(node.nodes.map((child) => restrictCharacterCodePoints(child, maximum)))
-    case "Alternation":
-      return alternation(node.nodes.map((child) => restrictCharacterCodePoints(child, maximum)))
-    case "Repetition":
-      return { ...node, node: restrictCharacterCodePoints(node.node, maximum) }
-    case "Literal":
-      return node
-  }
 }
 
 function complementIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
@@ -267,63 +250,62 @@ function isDecimal(value: string | undefined): boolean {
   return value !== undefined && value >= "0" && value <= "9"
 }
 
-function isHexadecimal(value: string | undefined): boolean {
-  return value !== undefined &&
-    (value >= "0" && value <= "9" || value >= "a" && value <= "f" || value >= "A" && value <= "F")
-}
+function parse(source: string, flags: string): Node | undefined {
+  let index = 0
+  let supported = true
+  const dotAll = flags.includes("s")
+  const alphabetMaximum = flags.includes("u") ? maximumCodePoint : 0xffff
+  const node = parseAlternation()
+  return supported && index === source.length ? node : undefined
 
-class Parser {
-  private index = 0
-  private supported = true
-  private readonly source: string
-  private readonly dotAll: boolean
-
-  constructor(source: string, dotAll: boolean) {
-    this.source = source
-    this.dotAll = dotAll
+  function characterClass(intervals: ReadonlyArray<Interval>): Character {
+    // Limit character classes to the alphabet selected by the Unicode flag.
+    return character(
+      intervals.flatMap(({ minimum, maximum }) =>
+        minimum > alphabetMaximum ? [] : [interval(minimum, Math.min(maximum, alphabetMaximum))]
+      )
+    )
   }
 
-  parse(): Node | undefined {
-    const node = this.parseAlternation()
-    return this.supported && this.index === this.source.length ? node : undefined
-  }
-
-  private parseAlternation(): Node {
-    const nodes = [this.parseConcatenation()]
-    while (this.peek() === "|") {
-      this.index++
-      nodes.push(this.parseConcatenation())
+  function parseAlternation(): Node {
+    const nodes = [parseConcatenation()]
+    while (peek() === "|") {
+      index++
+      nodes.push(parseConcatenation())
     }
     return alternation(nodes)
   }
 
-  private parseConcatenation(): Node {
+  function parseConcatenation(): Node {
     const nodes: Array<Node> = []
-    while (this.index < this.source.length && this.peek() !== ")" && this.peek() !== "|") {
-      const atom = this.parseAtom()
+    while (index < source.length && peek() !== ")" && peek() !== "|") {
+      // Leave the final UTF-16 code unit for a possible quantifier.
+      const text = consume(/[^.*+?^${}()|[\]\\]+/y)?.[0]
+      if (text !== undefined && text.length > 1) nodes.push(literal(text.slice(0, -1)))
+      const atom = text === undefined ? parseAtom() : literal(text.slice(-1))
       if (atom === undefined) {
-        this.supported = false
+        supported = false
         break
       }
-      nodes.push(this.parseQuantifier(atom))
+      nodes.push(parseQuantifier(atom))
     }
     return concatenation(nodes)
   }
 
-  private parseAtom(): Node | undefined {
-    const token = this.source[this.index++]
+  function parseAtom(): Node | undefined {
+    const token = source[index++]
     switch (token) {
       case "^":
       case "$":
         return empty
       case ".":
-        return character(this.dotAll ? codePointIntervals : complementIntervals(lineTerminatorIntervals))
+        return characterClass(dotAll ? codePointIntervals : complementIntervals(lineTerminatorIntervals))
       case "[":
-        return this.parseCharacterClass()
+        return parseCharacterClass()
       case "(":
-        return this.parseGroup()
+        return parseGroup()
       case "\\":
-        return this.parseEscape(false)
+        return parseEscape(false)
       case "*":
       case "+":
       case "?":
@@ -335,144 +317,101 @@ class Parser {
     }
   }
 
-  private parseGroup(): Node | undefined {
-    if (this.peek() === "?") {
-      this.index++
-      if (this.peek() === ":") {
-        this.index++
-      } else if (this.peek() === "<") {
-        const next = this.source[this.index + 1]
-        if (next === "=" || next === "!") return undefined
-        this.index++
-        while (this.index < this.source.length && this.peek() !== ">") this.index++
-        if (this.peek() !== ">") return undefined
-        this.index++
-      } else {
-        return undefined
-      }
-    }
-    const node = this.parseAlternation()
-    if (this.peek() !== ")") return undefined
-    this.index++
+  function parseGroup(): Node | undefined {
+    // Only noncapturing and named groups have a supported prefix.
+    if (peek() === "?" && consume(/\?:|\?<(?![=!])[^>]*>/y) === null) return undefined
+    const node = parseAlternation()
+    if (peek() !== ")") return undefined
+    index++
     return node
   }
 
-  private parseQuantifier(node: Node): Node {
-    const start = this.index
-    let minimum: number | undefined
+  // A sticky expression matches only at the current position in the pattern.
+  function consume(token: RegExp): RegExpExecArray | null {
+    token.lastIndex = index
+    const match = token.exec(source)
+    if (match) index = token.lastIndex
+    return match
+  }
+
+  function parseQuantifier(node: Node): Node {
+    const match = consume(/(?:[*+?]|\{(\d+)(?:,(\d*))?\})\??/y)
+    if (match === null) return node
+    let minimum = 0
     let maximum: number | undefined
-    switch (this.peek()) {
-      case "*":
-        minimum = 0
-        this.index++
-        break
+    switch (match[0][0]) {
       case "+":
         minimum = 1
-        this.index++
         break
       case "?":
-        minimum = 0
         maximum = 1
-        this.index++
         break
       case "{": {
-        this.index++
-        const from = this.parseNatural()
-        if (from === undefined) {
-          this.index = start
-          return node
-        }
-        minimum = from
-        if (this.peek() === "}") {
-          maximum = from
-          this.index++
-        } else if (this.peek() === ",") {
-          this.index++
-          maximum = this.parseNatural()
-          if (this.peek() !== "}") {
-            this.index = start
-            return node
-          }
-          this.index++
-        } else {
-          this.index = start
-          return node
-        }
+        minimum = Number(match[1])
+        if (!Number.isSafeInteger(minimum)) supported = false
+        const upper = match[2] === undefined ? minimum : Number(match[2])
+        if (match[2] !== "" && Number.isSafeInteger(upper)) maximum = upper
         break
       }
-      default:
-        return node
     }
-    if (this.peek() === "?") this.index++
     return { _tag: "Repetition", node, minimum, maximum }
   }
 
-  private parseNatural(): number | undefined {
-    const start = this.index
-    while (isDecimal(this.peek())) this.index++
-    if (start === this.index) return undefined
-    const value = globalThis.Number(this.source.slice(start, this.index))
-    return Number.isSafeInteger(value) ? value : undefined
-  }
-
-  private parseCharacterClass(): Node | undefined {
-    const negative = this.peek() === "^"
-    if (negative) this.index++
+  function parseCharacterClass(): Node | undefined {
+    const negative = peek() === "^"
+    if (negative) index++
     const intervals: Array<Interval> = []
     let first = true
-    while (this.index < this.source.length && (this.peek() !== "]" || first)) {
+    while (index < source.length && (peek() !== "]" || first)) {
       first = false
-      const left = this.parseClassAtom()
+      const left = parseClassAtom()
       if (left === undefined) return undefined
-      if (this.peek() === "-" && this.source[this.index + 1] !== "]") {
-        this.index++
-        const right = this.parseClassAtom()
+      if (peek() === "-" && source[index + 1] !== "]") {
+        index++
+        const right = parseClassAtom()
         if (
           right === undefined || left.length !== 1 || right.length !== 1 ||
           left[0].minimum !== left[0].maximum || right[0].minimum !== right[0].maximum ||
           left[0].minimum > right[0].minimum
         ) return undefined
-        intervals.push({ minimum: left[0].minimum, maximum: right[0].minimum })
+        intervals.push(interval(left[0].minimum, right[0].minimum))
       } else {
         intervals.push(...left)
       }
     }
-    if (this.peek() !== "]") return undefined
-    this.index++
-    const normalized = normalizeIntervals(intervals)
-    return character(negative ? complementIntervals(normalized) : normalized)
+    if (peek() !== "]") return undefined
+    index++
+    return characterClass(negative ? complementIntervals(intervals) : normalizeIntervals(intervals))
   }
 
-  private parseClassAtom(): ReadonlyArray<Interval> | undefined {
-    const token = this.source[this.index++]
+  function parseClassAtom(): ReadonlyArray<Interval> | undefined {
+    let token = source[index++]
     if (token === "\\") {
-      const escaped = this.parseEscape(true)
-      return escaped?._tag === "Character"
-        ? escaped.intervals
-        : escaped?._tag === "Literal"
-        ? this.literalIntervals(escaped.value)
-        : undefined
+      const escaped = parseEscape(true)
+      if (escaped?._tag === "Character") return escaped.intervals
+      if (escaped?._tag !== "Literal") return undefined
+      token = escaped.value
     }
     if (token === undefined) return undefined
     const codePoint = token.codePointAt(0)!
-    return [{ minimum: codePoint, maximum: codePoint }]
+    return [interval(codePoint)]
   }
 
-  private parseEscape(inClass: boolean): Node | undefined {
-    const token = this.source[this.index++]
+  function parseEscape(inClass: boolean): Node | undefined {
+    const token = source[index++]
     switch (token) {
       case "d":
-        return character(digitIntervals)
+        return characterClass(digitIntervals)
       case "D":
-        return character(complementIntervals(digitIntervals))
+        return characterClass(complementIntervals(digitIntervals))
       case "w":
-        return character(wordIntervals)
+        return characterClass(wordIntervals)
       case "W":
-        return character(complementIntervals(wordIntervals))
+        return characterClass(complementIntervals(wordIntervals))
       case "s":
-        return character(whitespaceIntervals)
+        return characterClass(whitespaceIntervals)
       case "S":
-        return character(complementIntervals(whitespaceIntervals))
+        return characterClass(complementIntervals(whitespaceIntervals))
       case "b":
         return inClass ? literal("\b") : undefined
       case "B":
@@ -488,27 +427,16 @@ class Parser {
       case "f":
         return literal("\f")
       case "0":
-        return isDecimal(this.peek()) ? undefined : literal("\0")
+        return isDecimal(peek()) ? undefined : literal("\0")
       case "c": {
-        const control = this.source[this.index++]
+        const control = source[index++]
         if (control === undefined || !/[A-Za-z]/.test(control)) return undefined
         return literal(globalThis.String.fromCharCode(control.toUpperCase().charCodeAt(0) % 32))
       }
       case "x":
-        return this.parseCodePoint(2)
+        return parseCodePoint(/[\da-f]{2}/iy)
       case "u":
-        if (this.peek() === "{") {
-          this.index++
-          const start = this.index
-          while (isHexadecimal(this.peek())) this.index++
-          if (start === this.index || this.peek() !== "}") return undefined
-          const value = Number.parseInt(this.source.slice(start, this.index), 16)
-          this.index++
-          return value <= maximumCodePoint && !isSurrogate(value)
-            ? literal(globalThis.String.fromCodePoint(value))
-            : undefined
-        }
-        return this.parseCodePoint(4)
+        return parseCodePoint(/\{([\da-f]+)\}|[\da-f]{4}/iy)
       case "p":
       case "P":
       case "k":
@@ -520,22 +448,16 @@ class Parser {
     }
   }
 
-  private parseCodePoint(length: number): Node | undefined {
-    const encoded = this.source.slice(this.index, this.index + length)
-    if (encoded.length !== length || ![...encoded].every(isHexadecimal)) return undefined
-    this.index += length
-    return literal(globalThis.String.fromCharCode(Number.parseInt(encoded, 16)))
+  function parseCodePoint(token: RegExp): Node | undefined {
+    const match = consume(token)
+    if (match === null) return undefined
+    const value = Number.parseInt(match[1] ?? match[0], 16)
+    if (match[1] !== undefined && (value > maximumCodePoint || isSurrogate(value))) return undefined
+    return literal(globalThis.String.fromCodePoint(value))
   }
 
-  private literalIntervals(value: string): ReadonlyArray<Interval> | undefined {
-    const codePoints = [...value]
-    if (codePoints.length !== 1) return undefined
-    const codePoint = codePoints[0].codePointAt(0)!
-    return [{ minimum: codePoint, maximum: codePoint }]
-  }
-
-  private peek(): string | undefined {
-    return this.source[this.index]
+  function peek(): string | undefined {
+    return source[index]
   }
 }
 
@@ -567,6 +489,15 @@ function emptyLengths(): Lengths {
 
 function hasLength(lengths: Lengths, length: number): boolean {
   return ((lengths.words[length >>> 5] ?? 0) & (1 << (length & 31))) !== 0
+}
+
+function lengthsInRange(lengths: Lengths, minimum: number, maximum: number): Array<number> {
+  const values: Array<number> = []
+  const upper = Math.min(maximum, lengths.maximum)
+  for (let length = Math.max(minimum, lengths.minimum); length <= upper; length++) {
+    if (hasLength(lengths, length)) values.push(length)
+  }
+  return values
 }
 
 function hasSingleWidth(lengths: Lengths, limit: number): boolean {
@@ -655,8 +586,8 @@ function possibleLengths(node: Node, limit: number, cache: LengthCache): Lengths
       break
     }
     case "Character": {
-      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 1) > 0) && limit >= 1) addLength(out, 1)
-      if (node.intervals.some((interval) => countCodePointsInInterval(interval, 2) > 0) && limit >= 2) addLength(out, 2)
+      if (node.counts[0] > 0 && limit >= 1) addLength(out, 1)
+      if (node.counts[1] > 0 && limit >= 2) addLength(out, 2)
       break
     }
     case "Alternation": {
@@ -797,6 +728,7 @@ function generateExact(
       if (hasSingleWidth(child, length)) {
         // Only one count and split are possible. Neither would consume a random choice.
         if (maximum * child.minimum !== length) return undefined
+        if (node.node._tag === "Literal") return node.node.value.repeat(maximum)
         let out = ""
         for (let i = 0; i < maximum; i++) {
           const value = generateExact(node.node, child.minimum, state, cache)
@@ -827,14 +759,9 @@ function structuralShrinks(
   cache: LengthCache
 ): ReadonlyArray<string> {
   const lengths = possibleLengths(node, value.length, cache)
-  const smaller: Array<number> = []
-  for (let length = minimumLength; length < value.length; length++) {
-    if (hasLength(lengths, length)) smaller.push(length)
-  }
-  const candidates: Array<number> = []
-  if (smaller.length > 0) {
-    candidates.push(smaller[0], smaller[Math.floor((smaller.length - 1) / 2)], smaller[smaller.length - 1])
-  }
+  const smaller = lengthsInRange(lengths, minimumLength, value.length - 1)
+  const last = smaller.length - 1
+  const candidates = last > 2 ? [smaller[0], smaller[Math.floor(last / 2)], smaller[last]] : smaller
   candidates.push(value.length)
   const out: Array<string> = []
   for (const length of candidates) {
@@ -899,10 +826,9 @@ export function compile(pattern: Pattern): Compiled | undefined {
   // Case folding, multiline assertions, and Unicode sets require dedicated AST semantics. Falling back preserves the
   // contract that a constructively supported pattern never silently ignores one of its flags.
   if (flags.includes("i") || flags.includes("m") || flags.includes("v")) return undefined
-  const parsed = new Parser(source, flags.includes("s")).parse()
+  const parsed = parse(source, flags)
   if (parsed === undefined) return undefined
-  const restricted = flags.includes("u") ? parsed : restrictCharacterCodePoints(parsed, 0xffff)
-  const node = addUnanchoredSurroundings(restricted, source, flags)
+  const node = addUnanchoredSurroundings(parsed, source, flags)
   const regExp = new globalThis.RegExp(source, flags)
   const minimum = minimumLength(node)
   const nodes: LengthCache["nodes"] = new Map()
@@ -914,11 +840,7 @@ export function compile(pattern: Pattern): Compiled | undefined {
     generate: (state, minimumLength, maximumLength) => {
       const cache = operationCache()
       const lengths = possibleLengths(node, maximumLength, cache)
-      const candidates: Array<number> = []
-      const upper = Math.min(maximumLength, lengths.maximum)
-      for (let length = Math.max(minimumLength, lengths.minimum); length <= upper; length++) {
-        if (hasLength(lengths, length)) candidates.push(length)
-      }
+      const candidates = lengthsInRange(lengths, minimumLength, maximumLength)
       if (candidates.length === 0) return undefined
       const offset = Model.randomLength(state, 0, candidates.length - 1)
       const length = candidates[offset]
