@@ -34,9 +34,12 @@ export const detectPackageManager = (userAgent: string | undefined): PackageMana
   return packageManagers.find((packageManager) => packageManager === name)
 }
 
+/** The directory and package name of a project when none is given. */
+export const defaultName = "effect-ui-app"
+
 /** Turns a directory name into a valid npm package name. */
 export const packageName = (directory: string): string =>
-  directory.toLowerCase().replace(/[^a-z0-9._~-]+/g, "-").replace(/^[._-]+|-+$/g, "") || "effect-ui-app"
+  directory.toLowerCase().replace(/[^a-z0-9._~-]+/g, "-").replace(/^[._-]+|-+$/g, "") || defaultName
 
 /** The command that runs a package.json script. */
 export const runScript = (packageManager: PackageManager, script: string): string =>

@@ -3,6 +3,7 @@
 import * as Fs from "node:fs"
 import * as Path from "node:path"
 import { rolldown } from "rolldown"
+import type { File } from "../src/Template.ts"
 import { readTemplates } from "./templates.ts"
 
 const directory = Path.resolve(import.meta.dirname, "..")
@@ -18,6 +19,21 @@ const tools = Object.fromEntries(
 )
 const templates = readTemplates({ root: Path.resolve(directory, "../../.."), version: manifest.version, tools })
 
+// Templates share files, such as the lint config, so each distinct content is
+// written once and the templates refer to it by index.
+const contents: Array<File> = []
+const indexes = new Map<string, number>()
+const indexed = templates.map((template) => ({
+  ...template,
+  files: Object.fromEntries(
+    Object.entries(template.files).map(([file, content]) => {
+      const key = JSON.stringify(content)
+      if (!indexes.has(key)) indexes.set(key, contents.push(content) - 1)
+      return [file, indexes.get(key)!]
+    })
+  )
+}))
+
 const entry = "\0create-effect-ui"
 const bundle = await rolldown({
   input: entry,
@@ -28,7 +44,10 @@ const bundle = await rolldown({
     load: (id) =>
       id === entry
         ? `import { main } from ${JSON.stringify(Path.join(directory, "src/main.ts"))}\n` +
-          `main(${JSON.stringify(templates)}, ${JSON.stringify(manifest.version)})\n`
+          `const contents = ${JSON.stringify(contents)}\n` +
+          `main(${JSON.stringify(indexed)}.map((template) => ({ ...template, files: Object.fromEntries(` +
+          `Object.entries(template.files).map(([file, index]) => [file, contents[index]])) })), ` +
+          `${JSON.stringify(manifest.version)})\n`
         : undefined
   }]
 })

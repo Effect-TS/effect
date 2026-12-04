@@ -1,6 +1,6 @@
 # Native example for macOS
 
-The Expo example's screens (`../native/src/`), run as a macOS app on [react-native-macos](https://github.com/microsoft/react-native-macos) 0.83.
+The Expo example's screens, copied into `src/` and run as a macOS app on [react-native-macos](https://github.com/microsoft/react-native-macos) 0.83.
 
 This example is separate from the Expo app because Expo has no macOS run target and the fork tracks React Native 0.83.
 
@@ -35,7 +35,7 @@ CocoaPods auto-links the `EffectUINative` pod from `@effect/ui-native` during `p
 `macos/EffectUi-macOS/AppDelegate.swift` opts into `EffectUIWindow` from `EffectUINative`:
 
 - `.effectUIWindow(backdrop: .glass, toolbar: .unifiedInset)` on `ReactNativeView` (with `.windowStyle(.hiddenTitleBar)` on the `Window`) installs a Liquid Glass backdrop on macOS 26+ when built with Swift 6.2+ (or `NSVisualEffectView` `.hudWindow` on earlier macOS or with an older Swift compiler), aligns the traffic lights with a 52pt unified toolbar row, and keeps `blurOnOutsideClick` enabled so clicking empty React content or pressing Escape blurs a focused text input.
-- `EffectUIWindow.transparentRoot(rootView)` in `ReactNativeDelegate.customize(_:)` clears the React root view's background, and `../native/src/App.ts` omits its opaque screen background on macOS so the backdrop shows through uncovered areas.
+- `EffectUIWindow.transparentRoot(rootView)` in `ReactNativeDelegate.customize(_:)` clears the React root view's background, and `src/App.ts` omits its opaque screen background on macOS so the backdrop shows through uncovered areas.
 
 ## What to check
 
@@ -45,7 +45,7 @@ CocoaPods auto-links the `EffectUINative` pod from `@effect/ui-native` during `p
 - Open **Long list** and scroll quickly through its 10,000 mixed-height rows. Each section header pins to the top until the next pushes it away. **Row 5000** and **End** jump to sections 50 and 99.
 - The About link pushes the second screen with a slide. Its Back button returns to the first screen with the count kept.
 - Resizing the window lays the screen out again.
-- Editing `../native/src/App.ts` swaps the component in place and keeps its state.
+- Editing `src/App.ts` swaps the component in place and keeps its state.
 - A Release build launches from the pre-bundled JavaScript.
 
 ## Not expected to work yet
