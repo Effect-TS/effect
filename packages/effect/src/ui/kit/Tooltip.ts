@@ -235,9 +235,9 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `closeDelay`: milliseconds after the pointer leaves the trigger, the
  *   positioner and the triangle between them before the tooltip closes, 0
  *   by default.
- * - `focusHoldsOpen`: whether keyboard focus on the trigger keeps the
- *   tooltip open after the pointer leaves, true by default. False closes it
- *   when the pointer leaves whatever opened it, as Radix's tooltip does.
+ * - `keepOpenWhenFocused`: keyboard focus on the trigger keeps the tooltip
+ *   open after the pointer leaves. True by default. With `false`, the
+ *   pointer leaving closes it as if the trigger weren't focused.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
  *   the element activates on, closes the tooltip, true by default.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the
@@ -283,7 +283,7 @@ export const TooltipProps = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   delay: Schema.optional(Schema.Number),
   closeDelay: Schema.optional(Schema.Number),
-  focusHoldsOpen: Schema.optional(Schema.Boolean),
+  keepOpenWhenFocused: Schema.optional(Schema.Boolean),
   closeOnClick: Schema.optional(Schema.Boolean),
   disableHoverablePopup: Schema.optional(Schema.Boolean),
   describesTrigger: Schema.optional(Schema.Boolean),
@@ -467,6 +467,11 @@ const hoveredBy = (
   props: TooltipProps
 ): boolean => model.onTrigger || (props.disableHoverablePopup !== true && model.inArea)
 
+const heldByFocus = (
+  model: typeof TooltipModel.Type,
+  props: TooltipProps
+): boolean => model.focused && props.keepOpenWhenFocused !== false
+
 // `$` in any handler of the Tooltip's `update`: a tag's `$` fits the one
 // over the whole message type.
 type TooltipUpdate = Component.Update<
@@ -485,8 +490,7 @@ const dismiss = ($: TooltipUpdate, instant = $.model.instant) =>
     : $.model
 
 // The pointer left the trigger or the hover area: a pending open stops, and
-// an open tooltip closes after `closeDelay` unless keyboard focus holds it
-// (`focusHoldsOpen`).
+// an open tooltip closes after `closeDelay` unless keyboard focus holds it.
 const left = (
   $: TooltipUpdate,
   released: Partial<typeof TooltipModel.Type>
@@ -495,7 +499,7 @@ const left = (
   if (!shownBy($.props)) {
     return next.run(Command.interrupt(WaitBeforeOpening))
   }
-  if ($.model.focused && $.props.focusHoldsOpen !== false) return next
+  if (heldByFocus($.model, $.props)) return next
   return next.run(
     WaitBeforeClosing.make({ delay: $.props.closeDelay ?? 0 })
   )
@@ -793,8 +797,7 @@ export const Tooltip = Html.component({
         ? $.evolve({ instant: null }).emit(requestedOpen)
         : $.model,
     CompletedWaitBeforeClosing: ($) =>
-      shownBy($.props) && !hoveredBy($.model, $.props) &&
-        !($.model.focused && $.props.focusHoldsOpen !== false)
+      shownBy($.props) && !hoveredBy($.model, $.props) && !heldByFocus($.model, $.props)
         ? $.evolve({ instant: null }).emit(requestedClose)
         : $.model,
     // The shown tooltips of the group changed. Its turn follows whether it
