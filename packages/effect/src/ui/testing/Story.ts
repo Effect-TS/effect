@@ -865,7 +865,7 @@ export const explore = <
  * **Details**
  *
  * Given a Scene's record, a reader of shared state reads what the scene's
- * `shared` steps gave, or else each owner's default, as the scene's view
+ * `shared` steps gave, or else each provider's default, as the scene's view
  * does.
  *
  * For a component that builds on another with `p.child`, the parts are the
@@ -1054,7 +1054,7 @@ export interface Replay<
  * It takes live entries or Wire frames. A Wire value sent as a placeholder,
  * such as a truncated Model, can't be decoded, and the error names the entry.
  *
- * A headless component, such as an owner of shared state, replays the same
+ * A headless component, such as a provider of shared state, replays the same
  * way, preserving the model and message types inferred by `make`. Annotating
  * the component as `Component.Headless` without its model and message type
  * arguments widens those types to `unknown`.

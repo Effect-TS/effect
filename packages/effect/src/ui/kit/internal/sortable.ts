@@ -537,7 +537,7 @@ export const make = <P, E>(
   const update = ($: Update<P, E>, message: Message) => {
     const { focus, model, moved, scroll } = reduce(
       boardOf($.props),
-      rightToLeft($.reads.provider, $.model.rtl),
+      rightToLeft($.reads.direction, $.model.rtl),
       $.model,
       message
     )
@@ -600,7 +600,7 @@ export const make = <P, E>(
         horizontal,
         dragging,
         picking: keyboard,
-        css: p.reads.provider === undefined && (horizontal || lists.length > 1)
+        css: p.reads.direction === undefined && (horizontal || lists.length > 1)
       }))
     }
 

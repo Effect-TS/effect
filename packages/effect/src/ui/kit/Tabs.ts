@@ -390,7 +390,7 @@ const enabledIn = (
   value: string | null
 ): value is string => ListNavigation.available(tabs[indexOf(tabs, value)])
 
-const rtlOf = ($: Directed & { readonly model: TabsModel }) => rightToLeft($.reads.provider, $.model.rtl)
+const rtlOf = ($: Directed & { readonly model: TabsModel }) => rightToLeft($.reads.direction, $.model.rtl)
 
 const activate = <V extends string>(
   model: TabsModel,
@@ -857,7 +857,7 @@ export const makeTabs = <V extends string>(
     message: TabsMessage,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      direction: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({
@@ -918,7 +918,7 @@ export const makeTabs = <V extends string>(
       const props = p.props
       const tabs = props.tabs
       const orientation = props.orientation ?? "horizontal"
-      const rtl = rightToLeft(p.reads.provider, model.rtl)
+      const rtl = rightToLeft(p.reads.direction, model.rtl)
       const phase = phaseOf(model, props, rtl)
       const entries = new Map<
         string,
@@ -1059,7 +1059,7 @@ export const makeTabs = <V extends string>(
                 ? "vertical"
                 : undefined
             })
-            .onMount(ActivateFromKeys({ css: p.reads.provider === undefined }))
+            .onMount(ActivateFromKeys({ css: p.reads.direction === undefined }))
         ),
         tab: View.wrapPart(
           tabPart,

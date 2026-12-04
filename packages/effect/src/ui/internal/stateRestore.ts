@@ -195,7 +195,7 @@ export const make = (options: Options): StateRestore => {
           component,
           model,
           savedResults(component, inst.results as never),
-          inst.owning?.collected
+          inst.providing?.collected
         )
       )
     )
@@ -373,7 +373,7 @@ export const make = (options: Options): StateRestore => {
       restored.add(inst)
       inst.results = restoreQueries(inst, exit.value.results)
       if (exit.value.collected !== undefined) {
-        inst.owning = { collected: exit.value.collected, held: true }
+        inst.providing = { collected: exit.value.collected, held: true }
         owners.push(inst)
         // Its readers render in this pass, so whether one waits is known once it ends.
         inst.tree.schedule(releaseOwners)

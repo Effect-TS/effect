@@ -263,7 +263,7 @@ const lateOwner = (model: typeof Late | typeof Schema.String) => {
     name: "Reader",
     model,
     message: Schema.Never,
-    reads: { group: { owner: Counted, report: () => true } }
+    reads: { group: { provider: Counted, report: () => true } }
   }).make({
     init: () => "client",
     update: ($) => $.model,

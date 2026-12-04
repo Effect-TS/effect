@@ -114,7 +114,7 @@ describe("$.send to an owner", () => {
         props: Schema.Struct({ label: Schema.String, id: Schema.String }),
         model: Schema.Null,
         message: LogMessage,
-        reads: { log: { owner: KeyLog, optional: true } }
+        reads: { log: { provider: KeyLog, optional: true } }
       }).make({
         init: () => null,
         update: ($, message) => $.send(KeyLog, message),
@@ -173,7 +173,7 @@ describe("Story and sends", () => {
     // An unacknowledged send blocks the next acting step.
     assert.throws(
       () => steps.send(ItemMessage.Adds({ ids: ["c"] })),
-      /Story\.send: earlier work isn't settled or acknowledged:\n {2}- \{"_tag":"Add","id":"b"\} to the owner Log was sent/
+      /Story\.send: earlier work isn't settled or acknowledged:\n {2}- \{"_tag":"Add","id":"b"\} to the provider Log was sent/
     )
     // sent asserts the oldest send, then drops it from the record.
     assert.throws(

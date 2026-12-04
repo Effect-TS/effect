@@ -234,9 +234,9 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
   all(locator: Locator.Locator): ReadonlyArray<Locator.Node>
 
   /**
-   * Gives an owner of shared state the reports of its readers, as the
+   * Gives a provider of shared state the reports of its readers, as the
    * runtime collects them once a render pass settles, in no promised order.
-   * The owner reads them as `collected`. When they differ from the last
+   * The provider reads them as `collected`. When they differ from the last
    * ones, starting from none, it renders again and `collects.onChange`'s
    * message, if it has one, is sent. Throws for a component whose `shares`
    * has no `collects`. A scene of a headless component only.

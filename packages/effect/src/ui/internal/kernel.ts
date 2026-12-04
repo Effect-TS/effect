@@ -385,7 +385,7 @@ export class Rec {
 }
 
 /** @internal */
-export interface Owned {
+export interface Provided {
   /** The reports of the mounted readers as the last render pass settled them. */
   collected: ReadonlyArray<unknown>
   /** Preserve saved reports until hydration or pending reader restores settle. */
@@ -417,10 +417,10 @@ export class Instance {
   declare swaps:
     | Array<(waits: Array<Fiber.Fiber<unknown, unknown>>) => void>
     | undefined
-  declare look: ((owner: any, optional?: boolean) => unknown) | undefined
+  declare look: ((provider: any, optional?: boolean) => unknown) | undefined
   // Rebinds a reader whose `select` picks another member, before it renders.
   declare reselect: (() => void) | undefined
-  declare owning: Owned | undefined
+  declare providing: Provided | undefined
   declare reading: unknown
   declare bound: Bound | undefined
   /** The providers it hosts: started with it, at paths its children can't take, and drawn nowhere. */
@@ -787,7 +787,7 @@ const receive = (
       inst.props,
       inst.results,
       inst.look,
-      inst.owning?.collected
+      inst.providing?.collected
     )
   } catch (error) {
     return fail(inst, "update", Cause.die(error), { message, source })

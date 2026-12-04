@@ -1396,7 +1396,7 @@ export const makeSelect = <V extends string>(
     events,
     restore: false,
     reads: {
-      toolbar: { owner: ToolbarKey, optional: true }
+      toolbar: { provider: ToolbarKey, optional: true }
     }
   }).make({
     init: () => ({

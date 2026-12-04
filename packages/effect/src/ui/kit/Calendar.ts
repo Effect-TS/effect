@@ -450,7 +450,7 @@ export const Calendar = Html.component({
   message: CalendarMessage,
   events: CalendarEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -562,7 +562,7 @@ export const Calendar = Html.component({
     const props = p.props
     const disabled = props.disabled === true
     const readOnly = props.readOnly === true
-    const rtl = rightToLeft(p.reads.provider, model.rtl)
+    const rtl = rightToLeft(p.reads.direction, model.rtl)
     // Keep the focused day mounted until focus moves to the root.
     const context = model.focused
       ? contextOf(props, model.shownMonth, model.shownMonths)
@@ -749,7 +749,7 @@ export const Calendar = Html.component({
       weekdays,
       root: p.part((b) => {
         const root = b.attrs({ tabindex: "-1", ...state }).ref(CalendarRootRef)
-        return p.reads.provider !== undefined ? root : root.onMount(
+        return p.reads.direction !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => CalendarMessage.FoundDirection({ rtl }))
           )

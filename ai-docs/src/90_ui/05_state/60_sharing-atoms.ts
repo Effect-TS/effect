@@ -9,7 +9,7 @@ import { Atom, AtomRegistry } from "effect/reactivity"
 import { UiAtom, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 
-// Use an Atom as the owner when the state already lives in Atoms, or code
+// Use an Atom as the provider when the state already lives in Atoms, or code
 // outside the tree reads and writes it too: here a global keyboard shortcut
 // and a sync worker. State only the tree uses still belongs in a Model.
 //
@@ -20,8 +20,8 @@ export const themeAtom = Atom.make<"light" | "dark">("light").pipe(
 )
 export const starredAtom = Atom.family((_id: string) => Atom.make(false).pipe(Atom.keepAlive))
 
-// A shared key that readers list in `reads`, like an owner component. There
-// is no owner above, so `optional` and `report` don't apply, and a reader
+// A shared key that readers list in `reads`, like a provider component. There
+// is no provider above, so `optional` and `report` don't apply, and a reader
 // requires `AtomRegistry` instead of `Component.Shared<...>`.
 export const Theme = UiAtom.share(themeAtom, {
   name: "Theme",
@@ -43,7 +43,7 @@ export const StarButton = Html.component({
   reads: {
     // When `noteId` changes, the reader moves to the new member before it
     // renders. It keeps its Model and gets no `onChange`.
-    starred: { owner: Starred, select: (_model, props) => props.noteId },
+    starred: { provider: Starred, select: (_model, props) => props.noteId },
     theme: Theme
   }
 }).make({

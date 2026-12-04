@@ -1143,7 +1143,7 @@ describe("Story", () => {
                     text,
                     kind === "emit"
                       ? `"at":{"~unserialisable":"number"}`
-                      : `{"~redacted":true} to the owner SecretReceiver`
+                      : `{"~redacted":true} to the provider SecretReceiver`
                   )
                 }
                 assert.notMatch(text, /synthetic-\w+-secret/)

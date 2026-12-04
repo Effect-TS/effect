@@ -493,7 +493,7 @@ export const makeRadioGroup = <V extends string>(
     message: RadioGroupMessage,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      direction: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({
@@ -580,7 +580,7 @@ export const makeRadioGroup = <V extends string>(
       const readOnly = props.readOnly === true
       const required = props.required === true
       const invalid = props.invalid === true
-      const rtl = rightToLeft(p.reads.provider, model.rtl)
+      const rtl = rightToLeft(p.reads.direction, model.rtl)
       const byValue = new Map<string, RadioGroupItem<V>>(
         props.items.map((item) => [item.value, item])
       )
@@ -692,7 +692,7 @@ export const makeRadioGroup = <V extends string>(
               "data-required": flag(required)
             })
             .children(hidden)
-            .onMount(TrackGroup({ css: p.reads.provider === undefined }))),
+            .onMount(TrackGroup({ css: p.reads.direction === undefined }))),
         radio: View.wrapPart(
           radioPart,
           <B extends KeyedButton>(

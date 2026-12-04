@@ -48,7 +48,7 @@ const Tip = Html.component({
   message: TipMessage,
   reads: {
     provider: {
-      owner: Provider,
+      provider: Provider,
       optional: true,
       report: (model, props) => {
         expect(model).type.toBe<{ readonly hovered: boolean }>()
@@ -75,7 +75,7 @@ const Required = Component.define({
   name: "Required",
   model: Schema.Null,
   message: Schema.Never,
-  reads: { provider: { owner: Provider, report: () => true }, plain: Plain }
+  reads: { provider: { provider: Provider, report: () => true }, plain: Plain }
 }).make({
   init: () => null,
   update: ($) => $.model,
@@ -108,7 +108,7 @@ describe("reports", () => {
       name: "Sender",
       model: Schema.Null,
       message: TipMessage,
-      reads: { a: { owner: Provider, optional: true } }
+      reads: { a: { provider: Provider, optional: true } }
     })
     const sendsB = sender.make({
       init: () => null,
@@ -175,7 +175,7 @@ describe("reports", () => {
       name: "Wrapper",
       model: Schema.Null,
       message: TipMessage,
-      reads: { p: { owner: Provider, optional: true } }
+      reads: { p: { provider: Provider, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(Provider, { _tag: "Completed" }),
@@ -237,7 +237,7 @@ describe("reports", () => {
       message: Schema.Never,
       reads: {
         provider: {
-          owner: Provider,
+          provider: Provider,
           // @ts-expect-error  Type 'string' is not assignable to type 'boolean'
           report: () => "x"
         }
@@ -249,8 +249,8 @@ describe("reports", () => {
       message: Schema.Never,
       reads: {
         plain: {
-          owner: Plain,
-          // @ts-expect-error  This owner collects no reports
+          provider: Plain,
+          // @ts-expect-error  This provider collects no reports
           report: () => true
         }
       }
@@ -261,7 +261,7 @@ describe("reports", () => {
       message: TipMessage,
       reads: {
         provider: {
-          owner: Provider,
+          provider: Provider,
           // @ts-expect-error  is not assignable to type '{ readonly _tag: "Completed"; } | { readonly _tag: "Entered"; }'
           onChange: () => ({ _tag: "Other" })
         }
@@ -272,7 +272,7 @@ describe("reports", () => {
       model: Schema.Null,
       message: TipMessage,
       // @ts-expect-error  A component in reads must be a headless component with shares
-      reads: { plain: { owner: Tip } }
+      reads: { plain: { provider: Tip } }
     })
   })
 })

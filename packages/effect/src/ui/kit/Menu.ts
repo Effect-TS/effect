@@ -833,7 +833,7 @@ type Base = Component.Step<MenuModel, MenuMessage, MenuEvents, never>
 interface Shared {
   readonly parent?: ParentState | undefined
   readonly menubar?: MenubarShared | undefined
-  readonly provider?: { readonly direction: string } | undefined
+  readonly direction?: { readonly direction: string } | undefined
 }
 
 type MenuUpdate =
@@ -841,7 +841,7 @@ type MenuUpdate =
   & {
     readonly reads: Shared
     send(
-      owner: "self",
+      provider: "self",
       message: Extract<MenuMessage, { readonly _tag: "RequestedCloseByChild" }>
     ): Base
   }
@@ -887,7 +887,7 @@ const barOf = ({ props, reads }: Reads): MenubarShared | undefined =>
 
 // The CSS `direction` a menu, its parent or its menubar found, unless a
 // `DirectionProvider` decides.
-const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.provider, css)
+const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.direction, css)
 
 const disabledOf = (input: Reads): boolean => {
   const parent = parentOf(input)
@@ -2578,7 +2578,7 @@ export const Menu = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (_model, props) => ({
         item: props.parentItem ?? "",
@@ -2587,7 +2587,7 @@ export const Menu = Html.component({
       onChange: (parent) => MenuMessage.ChangedParent({ parent })
     },
     menubar: {
-      owner: MenubarKey,
+      provider: MenubarKey,
       optional: true,
       report: (model, props) => ({
         open: props.open,
@@ -2597,8 +2597,8 @@ export const Menu = Html.component({
       }),
       onChange: (menubar) => MenuMessage.ChangedMenubar({ menubar })
     },
-    toolbar: { owner: ToolbarKey, optional: true },
-    provider: { owner: DirectionProvider, optional: true }
+    toolbar: { provider: ToolbarKey, optional: true },
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -3319,7 +3319,7 @@ export const Menu = Html.component({
           closeMethod: model.closeMethod,
           hoverClose: open && hovered,
           rtl: cssRtl,
-          provider: provided(p.reads.provider),
+          provider: provided(p.reads.direction),
           trigger: activeTrigger,
           popupId,
           inputId: filtering ? inputId : null,

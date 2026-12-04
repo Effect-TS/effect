@@ -98,7 +98,7 @@ export const snapshot = (
             component,
             inst.model,
             inst.results,
-            inst.owning?.collected
+            inst.providing?.collected
           ),
           queryCore.Shipped,
           shippedQuery

@@ -368,8 +368,8 @@ export const makeToggleGroup = <V extends string>(
     events,
     restore: false,
     reads: {
-      provider: { owner: DirectionProvider, optional: true },
-      toolbar: { owner: ToolbarKey, optional: true }
+      direction: { provider: DirectionProvider, optional: true },
+      toolbar: { provider: ToolbarKey, optional: true }
     }
   }).make({
     init: () => ({ active: null, rtl: false }),
@@ -387,7 +387,7 @@ export const makeToggleGroup = <V extends string>(
           at: items.findIndex((item) => item.value === value),
           last: items.length - 1,
           orientation: $.props.orientation ?? "horizontal",
-          rtl: rightToLeft($.reads.provider, $.model.rtl),
+          rtl: rightToLeft($.reads.direction, $.model.rtl),
           loop: $.props.loopFocus !== false ? "wrap" : "none"
         })
         const target = index === undefined ? undefined : items[index]
@@ -447,7 +447,7 @@ export const makeToggleGroup = <V extends string>(
             "data-multiple": flag(multiple)
           })
           // In a toolbar the toolbar's keys move focus.
-          return toolbar !== undefined || p.reads.provider !== undefined
+          return toolbar !== undefined || p.reads.direction !== undefined
             ? root
             : root.onMount(
               TrackDirection().pipe(

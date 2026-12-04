@@ -169,7 +169,7 @@ export const Fieldset = Html.component({
     }),
     schema: Schema.Struct({ disabled: Schema.Boolean })
   },
-  reads: { fieldset: { owner: "self", optional: true } }
+  reads: { fieldset: { provider: "self", optional: true } }
 }).make({
   init: () => ({}),
   update: ($) => $.model,

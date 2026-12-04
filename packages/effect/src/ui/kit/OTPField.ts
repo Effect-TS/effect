@@ -895,7 +895,7 @@ export const OTPField = Html.component({
   message: OTPFieldMessage,
   events: OTPFieldEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -959,7 +959,7 @@ export const OTPField = Html.component({
           Redacted.value(text),
           "input-paste"
         ),
-    PressedKey: ($, message) => pressKey($, message, rightToLeft($.reads.provider, $.model.rtl)),
+    PressedKey: ($, message) => pressKey($, message, rightToLeft($.reads.direction, $.model.rtl)),
     PressedSlot: (
       $,
       { index }
@@ -1213,7 +1213,7 @@ export const OTPField = Html.component({
       root: p.part((b) => {
         const root = state(b)
           .attrs({ role: "group", "data-filled": flag(filled) })
-        return (p.reads.provider !== undefined ? root : root.onMount(
+        return (p.reads.direction !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => OTPFieldMessage.FoundDirection({ rtl }))
           )
