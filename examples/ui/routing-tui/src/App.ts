@@ -11,7 +11,7 @@ import { AppRoute } from "./routes.ts"
 const AppNavigation = Router.navigable(AppRoute)
 
 const ListMessage = UiSchema.TaggedEnum({
-  Opened: { index: Schema.Number }
+  Opened: { index: Schema.Finite }
 })
 
 // The first screen. Enter on a row pushes the issue's route, as a link
@@ -26,7 +26,7 @@ const IssueList = OpenTui.component({
     Opened: ($, { index }) =>
       $.run(
         AppNavigation.Issue
-          .push({ params: { id: issues[index]!.id } })
+          .push({ params: { id: issues[index].id } })
           .pipe(Command.asNoop)
       )
   },

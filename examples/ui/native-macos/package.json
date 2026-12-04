@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "The native app on react-native-macos",
   "scripts": {
     "start": "react-native start",
     "macos": "react-native run-macos",
@@ -23,6 +24,10 @@
     "@react-native-community/cli": "20.2.0",
     "@react-native-community/cli-platform-apple": "20.2.0",
     "@react-native/babel-preset": "0.83.10",
-    "@react-native/metro-config": "0.83.10"
+    "@react-native/metro-config": "0.83.10",
+    "@types/node": "^26.6.11",
+    "flow-remove-types": "^2.343.0",
+    "sucrase": "^3.35.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -6,7 +6,8 @@ import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Head, Subscription, UiSchema } from "effect/ui"
 import { GAME, GAME_SPEED } from "./constants.ts"
 
-// The game on every host: no host import. `SnakeGame.ts` and `examples/ui/snake-tui` add a view and keys.
+// The game on every host: no host import. `SnakeGame.ts` adds a view and keys,
+// and `examples/ui/snake-tui` keeps a copy for the terminal.
 
 export const GameState = Schema.Literals([
   "NotStarted",
@@ -22,8 +23,8 @@ export const SnakeGameModel = Schema.Struct({
   direction: Direction.Direction,
   nextDirection: Direction.Direction,
   gameState: GameState,
-  points: Schema.Number,
-  highScore: Schema.Number
+  points: Schema.Finite,
+  highScore: Schema.Finite
 })
 export type SnakeGameModel = typeof SnakeGameModel.Type
 
