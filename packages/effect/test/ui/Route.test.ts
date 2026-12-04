@@ -511,13 +511,13 @@ describe("Route", () => {
     assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
     routes.setBase("/en")
     assert.strictEqual(routes.Files.href({ params: { "*": "../../admin" } }), "/en/files/admin")
-    for (const unsafeBase of ["/en/../admin", "/\t/evil.com", "/en/\\evil.com"]) {
+    for (const unsafeBase of ["/en/../admin", "/en/.. ", "/\t/evil.com", "/en/\\evil.com"]) {
       routes.setBase(unsafeBase)
       assert.strictEqual(routes.base(), "")
     }
 
     // Invalid static template segments are rejected at construction.
-    for (const template of ["//evil.com", "/a/../b", "/\\evil.com", "/\t/evil.com"]) {
+    for (const template of ["//evil.com", "/a/../b", "/en/.. ", "/\\evil.com", "/\t/evil.com"]) {
       assert.throws(() => Route.make(template), /invalid static segment/)
     }
 

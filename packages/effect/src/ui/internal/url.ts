@@ -81,10 +81,10 @@ const unsafeSegment = /[\u0000-\u001f\\?#]/
  * @internal
  */
 export const isSafePathSegment = (segment: string): boolean =>
-  segment !== "" && !dotSegment.test(segment) && !unsafeSegment.test(segment)
+  segment !== "" && !segment.endsWith(" ") && !dotSegment.test(segment) && !unsafeSegment.test(segment)
 
 const isSafeLocalPath = (path: string): boolean => {
-  if (!path.startsWith("/") || path.startsWith("//") || unsafePath.test(path)) {
+  if (!path.startsWith("/") || path.startsWith("//") || path.endsWith(" ") || unsafePath.test(path)) {
     return false
   }
   for (const segment of path.slice(1).split("/")) {
