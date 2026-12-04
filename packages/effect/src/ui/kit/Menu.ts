@@ -794,6 +794,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  focus: Schema.Number,
   typeahead: Typeahead.State,
   spaceDown: Schema.Boolean,
   placement: Schema.NullOr(Positioning.Placement),
@@ -951,6 +952,17 @@ const commit = (
       MenuEvents.Highlighted({ value: after.active, reason })
     )
 
+const initialActive = (
+  props: MenuProps,
+  keyboard: boolean,
+  last = false
+): string | null =>
+  filteringOf(props) && props.autoHighlight === "always"
+    ? visibleOf(props)[0]?.value ?? null
+    : keyboard
+    ? firstEnabled(visibleOf(props), last)?.value ?? null
+    : null
+
 const open = (
   model: MenuModel,
   $: MenuUpdate,
@@ -971,11 +983,7 @@ const open = (
   const sticks = hoverOpened(reason, $) || reason === "trigger-focus"
   const keyboard = method === "keyboard" && reason !== "trigger-hover" &&
     reason !== "trigger-focus"
-  const active = filteringOf(props) && props.autoHighlight === "always"
-    ? visibleOf(props)[0]?.value ?? null
-    : keyboard
-    ? firstEnabled(visibleOf(props), last)?.value ?? null
-    : null
+  const active = initialActive(props, keyboard, last)
   const next = UiStruct.evolve(model, {
     openMethod: method,
     closeMethod: null,
@@ -1271,6 +1279,29 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
+// A key on the trigger of an open submenu moves into it as if the key had
+// opened it, so a hover open becomes a keyboard one that leaving no longer
+// closes.
+const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
+  commit(
+    $,
+    $.model,
+    UiStruct.evolve($.model, {
+      openMethod: "keyboard",
+      reason,
+      trigger: "submenu",
+      hovering: false,
+      stick: false,
+      keyboard: true,
+      active: initialActive($.props, true),
+      activeByKey: true,
+      focus: $.model.focus + 1,
+      typeahead: Typeahead.reset($.model.typeahead),
+      spaceDown: false
+    }),
+    "none"
+  ).run(Command.interrupt(WaitBeforeHoverClose))
+
 const hoverOpen = (model: MenuModel, $: MenuUpdate) =>
   open(
     UiStruct.evolve(model, { closeDelay: model.hoverCloseDelay }),
@@ -1375,6 +1406,7 @@ const TrackMenuArgs = {
   initialFocus: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
+  focus: Schema.Number,
   pressing: Schema.Boolean,
   finalFocus: Schema.Boolean,
   focusLeft: Schema.Boolean,
@@ -1484,7 +1516,8 @@ const watch = (
 
     const focusActive = (
       scroll: boolean,
-      visible: boolean | undefined
+      visible: boolean | undefined,
+      enter = false
     ) => {
       if (!current.open) return
       const item = current.active === null
@@ -1501,7 +1534,7 @@ const watch = (
       if (item === null) {
         if (
           current.initialFocus && document.activeElement !== popup() &&
-          node.contains(document.activeElement)
+          (enter || node.contains(document.activeElement))
         ) {
           focusWith(popup(), visible)
         }
@@ -1954,10 +1987,10 @@ const watch = (
         opening()
       } else if (
         next.open &&
-        (next.active !== previous.active ||
+        (next.active !== previous.active || next.focus !== previous.focus ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
-        focusActive(next.scroll, next.scroll)
+        focusActive(next.scroll, next.scroll, next.focus !== previous.focus)
       }
       const switched = next.open && next.trigger !== viewportKey &&
         viewportKey !== null && next.trigger !== null
@@ -2619,6 +2652,7 @@ export const Menu = Html.component({
     stick: false,
     active: null,
     activeByKey: false,
+    focus: 0,
     typeahead: Typeahead.initial,
     spaceDown: false,
     placement: null,
@@ -2726,11 +2760,13 @@ export const Menu = Html.component({
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)
-      if ($.props.open || parent === undefined || disabledOf($)) return $.model
+      if (parent === undefined || disabledOf($)) return $.model
       const reason = key === keys(parent.orientation, parent.rtl).open
         ? "list-navigation"
         : "trigger-press"
-      return open($.model, $, reason, "keyboard", "submenu", null)
+      return $.props.open
+        ? enterSubmenu($, reason)
+        : open($.model, $, reason, "keyboard", "submenu", null)
     },
     PressedKey: ($, { action, key }) => pressKey($.model, $, key, action),
     ReleasedSpace: ($, { action }) => {
@@ -3313,6 +3349,7 @@ export const Menu = Html.component({
             ? itemId(highlighted)
             : null,
           scroll: model.activeByKey,
+          focus: model.focus,
           pressing: model.pressing,
           finalFocus: props.finalFocus !== false,
           focusLeft: model.focusLeft,
