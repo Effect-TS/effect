@@ -7,7 +7,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { flagForm, negatedName, takesSeparateValue } from "./descriptor.ts"
+import { aliasForm, negatedName, primaryFlagForm, takesSeparateValue } from "./descriptor.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -49,17 +49,22 @@ const subcommandCondition = (
  * quotes (the caller adds those).
  */
 const flagContainsOptCondition = (flag: Completions.FlagDescriptor): string => {
-  const allNames = [flag.name, ...flag.aliases]
   const optArgs: Array<string> = []
-  for (const name of allNames) {
-    if (name.length === 1) {
-      optArgs.push(`-s ${name}`)
+  if (flag.short === true) {
+    optArgs.push(`-s ${flag.name}`)
+  }
+  for (const alias of flag.aliases) {
+    if (alias.length === 1) {
+      optArgs.push(`-s ${alias}`)
     }
   }
   // Long names (fish __fish_contains_opt uses bare words for long opts)
-  for (const name of allNames) {
-    if (name.length > 1) {
-      optArgs.push(name)
+  if (flag.short !== true) {
+    optArgs.push(flag.name)
+  }
+  for (const alias of flag.aliases) {
+    if (alias.length > 1) {
+      optArgs.push(alias)
     }
   }
   const negation = negatedName(flag)
@@ -71,12 +76,12 @@ const flagContainsOptCondition = (flag: Completions.FlagDescriptor): string => {
 
 /** Hide used value flags without suppressing their value completions. */
 const valueFlagDedupCondition = (flag: Completions.FlagDescriptor): string => {
-  const forms = [flagForm(flag.name), ...flag.aliases.map(flagForm)]
+  const forms = [primaryFlagForm(flag), ...flag.aliases.map(aliasForm)]
   return `begin; ${flagContainsOptCondition(flag)}; or contains -- (commandline -poc)[-1] ${forms.join(" ")}; end`
 }
 
 const flagCompletionArgs = (flag: Completions.FlagDescriptor): Array<string> => {
-  const args: Array<string> = [flag.name.length === 1 ? `-s ${flag.name}` : `-l ${flag.name}`]
+  const args: Array<string> = [flag.short === true ? `-s ${flag.name}` : `-l ${flag.name}`]
   for (const alias of flag.aliases) {
     if (alias.length === 1) {
       args.push(`-s ${alias}`)
@@ -201,7 +206,7 @@ const generateCompletions = (
 
       const parts = [`complete -c ${executableName}`]
       parts.push(`-n '${bareCondition}'`)
-      parts.push(`-f -a '${flagForm(flag.name)}'`)
+      parts.push(`-f -a '${primaryFlagForm(flag)}'`)
       if (flag.description) {
         parts.push(`-d '${escapeFishString(flag.description)}'`)
       }

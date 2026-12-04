@@ -1299,9 +1299,14 @@ describe("Built-in global flags", () => {
     const Region = GlobalFlag.Setting("region")({
       flag: Flag.Literals("region", ["us", "eu"]).pipe(Flag.optional)
     })
+    const Cache = GlobalFlag.Setting("cache")({
+      flag: Flag.Boolean("cache").pipe(Flag.withNegation("x"), Flag.withDefault(true))
+    })
     const release = Command.make("release", {
-      version: Flag.String("version")
-    }).pipe(Command.withGlobalFlags([Region]))
+      version: Flag.String("version"),
+      cache: Flag.String("cache"),
+      one: Flag.Boolean("1")
+    }).pipe(Command.withGlobalFlags([Region, Cache]))
     const secret = Command.make("secret", {
       value: Flag.String("value").pipe(Flag.withAlias("v"), Flag.withHidden)
     })
@@ -1313,38 +1318,46 @@ describe("Built-in global flags", () => {
 
     // Root: --verbose claims -v, built-in --version drops -v, subcommand's --region does not leak
     assert.deepStrictEqual(
-      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation] as const),
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
       [
-        ["verbose", ["v"], "Boolean", undefined],
-        ["help", ["h"], "Boolean", undefined],
-        ["version", [], "Boolean", undefined],
-        ["wizard", [], "Boolean", undefined],
-        ["completions", [], "Choice", undefined],
-        ["log-level", [], "Choice", undefined]
+        ["verbose", ["v"], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", undefined, undefined],
+        ["version", [], "Boolean", undefined, undefined],
+        ["wizard", [], "Boolean", undefined, undefined],
+        ["completions", [], "Choice", undefined, undefined],
+        ["log-level", [], "Choice", undefined, undefined]
       ]
     )
 
-    // Subcommand: local --version (String) shadows --version while built-in -v and --no-version remain
+    // Subcommand: local --version shadows --version while built-in -v / --no-version remain;
+    // local --cache shadows --cache while global negation --x remains long; primary --1 stays long
     const releaseDesc = descriptor.subcommands[0]
     assert.deepStrictEqual(
-      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation] as const),
+      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
       [
-        ["version", [], "String", undefined],
-        ["help", ["h"], "Boolean", undefined],
-        ["v", [], "Boolean", "no-version"],
-        ["wizard", [], "Boolean", undefined],
-        ["completions", [], "Choice", undefined],
-        ["log-level", [], "Choice", undefined],
-        ["region", [], "Choice", undefined]
+        ["version", [], "String", undefined, undefined],
+        ["cache", [], "String", undefined, undefined],
+        ["1", [], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", undefined, undefined],
+        ["v", [], "Boolean", "no-version", true],
+        ["wizard", [], "Boolean", undefined, undefined],
+        ["completions", [], "Choice", undefined, undefined],
+        ["log-level", [], "Choice", undefined, undefined],
+        ["region", [], "Choice", undefined, undefined],
+        ["x", [], "Boolean", false, undefined]
       ]
     )
-    assert.strictEqual(releaseDesc.flags[2].description, "Show version information")
+    assert.strictEqual(releaseDesc.flags[4].description, "Show version information")
 
-    // Promoted single-char alias renders as -v (never --v) across all shell renderers
+    // Promoted short alias renders as -v, while single-char primary (--1) and negation (--x) stay long
     for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
       const script = Completions.generate("release", shell, releaseDesc)
       assert.include(script, shell === "fish" ? "-s v" : "-v", shell)
       assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+      assert.include(script, shell === "fish" ? "-l 1" : "--1", shell)
+      assert.notMatch(script, shell === "fish" ? /-s 1\b/ : /(?<=[\s'"(|])-1\b/, shell)
+      assert.include(script, shell === "fish" ? "-l x" : "--x", shell)
+      assert.notMatch(script, shell === "fish" ? /-s x\b/ : /(?<=[\s'"(|])-x\b/, shell)
     }
 
     // Hidden local flag is omitted from completions but still claims -v from built-in Version

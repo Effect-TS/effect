@@ -128,7 +128,15 @@ export const fromCommand = (
   const activeGlobalFlags = dedupeGlobalFlags([...globalFlags, ...impl.globalFlags])
 
   const flags: Array<Completions.FlagDescriptor> = []
-  const seenForms = new Set<string>()
+  const seenLong = new Set<string>()
+  const seenShort = new Set<string>()
+
+  const recordDirect = (spelling: string): void => {
+    seenLong.add(spelling)
+    if (spelling.length === 1) {
+      seenShort.add(spelling)
+    }
+  }
 
   const addFlag = (
     single: Param.Single<"flag", unknown>,
@@ -140,12 +148,12 @@ export const fromCommand = (
       : single.negation ?? `no-${single.name}`
 
     if (isLocal) {
-      seenForms.add(single.name)
+      recordDirect(single.name)
       for (const alias of single.aliases) {
-        seenForms.add(alias)
+        recordDirect(alias)
       }
       if (rawNegation !== undefined) {
-        seenForms.add(rawNegation)
+        seenLong.add(rawNegation)
       }
       // Omit hidden flags from completion scripts after recording the spellings
       // they occupy so globals do not advertise forms the parser consumes locally.
@@ -162,17 +170,22 @@ export const fromCommand = (
       return
     }
 
-    const availablePositive: Array<string> = []
-    for (const form of [single.name, ...single.aliases]) {
-      if (seenForms.has(form)) continue
-      seenForms.add(form)
-      availablePositive.push(form)
+    const availablePositive: Array<{ readonly spelling: string; readonly short: boolean }> = []
+    if (!seenLong.has(single.name)) {
+      recordDirect(single.name)
+      availablePositive.push({ spelling: single.name, short: false })
     }
-    const availableNegation = rawNegation !== undefined && !seenForms.has(rawNegation)
+    for (const alias of single.aliases) {
+      const isShort = alias.length === 1
+      if (isShort ? seenShort.has(alias) : seenLong.has(alias)) continue
+      recordDirect(alias)
+      availablePositive.push({ spelling: alias, short: isShort })
+    }
+    const availableNegation = rawNegation !== undefined && !seenLong.has(rawNegation)
       ? rawNegation
       : undefined
     if (availableNegation !== undefined) {
-      seenForms.add(availableNegation)
+      seenLong.add(availableNegation)
     }
 
     if (single.hidden) return
@@ -191,21 +204,22 @@ export const fromCommand = (
       return
     }
 
-    const [name, ...aliases] = availablePositive
+    const [primary, ...rest] = availablePositive
     const negation = availableNegation === undefined
       ? (rawNegation === undefined ? single.negation : false)
-      : name === single.name
+      : primary.spelling === single.name && !primary.short
       ? single.negation
       : availableNegation
 
     flags.push({
-      name,
-      aliases,
+      name: primary.spelling,
+      aliases: rest.map((entry) => entry.spelling),
       description: Option.getOrUndefined(single.description),
       type: toFlagType(single),
       optionalValue: single.optionalValue !== undefined,
       repeatable,
-      negation
+      negation,
+      ...(primary.short ? { short: true } : {})
     })
   }
 
@@ -269,12 +283,21 @@ export const fromCommand = (
 }
 
 /**
- * Formats a flag spelling with `-` for single-character names and `--` for
- * longer names.
+ * Formats a flag's primary name with `-` when `flag.short` is `true` and `--`
+ * otherwise.
  *
  * @internal
  */
-export const flagForm = (name: string): string => name.length === 1 ? `-${name}` : `--${name}`
+export const primaryFlagForm = (flag: Completions.FlagDescriptor): string =>
+  flag.short === true ? `-${flag.name}` : `--${flag.name}`
+
+/**
+ * Formats a flag alias with `-` for single-character aliases and `--` for
+ * longer aliases.
+ *
+ * @internal
+ */
+export const aliasForm = (alias: string): string => alias.length === 1 ? `-${alias}` : `--${alias}`
 
 /**
  * Whether the flag reads its value from the next word.
@@ -291,4 +314,6 @@ export const takesSeparateValue = (flag: Completions.FlagDescriptor): boolean =>
  * @internal
  */
 export const negatedName = (flag: Completions.FlagDescriptor): string | undefined =>
-  flag.type._tag !== "Boolean" || flag.negation === false ? undefined : flag.negation ?? `no-${flag.name}`
+  flag.type._tag !== "Boolean" || flag.negation === false
+    ? undefined
+    : flag.negation ?? (flag.short === true ? undefined : `no-${flag.name}`)

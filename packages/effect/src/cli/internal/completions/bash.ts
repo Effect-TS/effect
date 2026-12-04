@@ -7,7 +7,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { flagForm, negatedName, takesSeparateValue } from "./descriptor.ts"
+import { aliasForm, negatedName, primaryFlagForm, takesSeparateValue } from "./descriptor.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -18,9 +18,9 @@ const escapeForBash = (s: string): string => s.replace(/'/g, "'\\''")
 const sanitizeFunctionName = (s: string): string => s.replace(/[^a-zA-Z0-9_]/g, "_")
 
 const flagNamesForWordlist = (flag: Completions.FlagDescriptor): Array<string> => {
-  const names: Array<string> = [flagForm(flag.name)]
+  const names: Array<string> = [primaryFlagForm(flag)]
   for (const alias of flag.aliases) {
-    names.push(flagForm(alias))
+    names.push(aliasForm(alias))
   }
   const negation = negatedName(flag)
   if (negation !== undefined) {
@@ -222,7 +222,7 @@ const generateFunction = (
     lines.push(`  # Flag value completions`)
     lines.push(`  case "$prev" in`)
     for (const flag of flagsWithValues) {
-      const longNames = [flagForm(flag.name), ...flag.aliases.map(flagForm)]
+      const longNames = [primaryFlagForm(flag), ...flag.aliases.map(aliasForm)]
       const completion = valueCompletion(flag.type, helpers)
       if (completion) {
         lines.push(`    ${longNames.join("|")})`)

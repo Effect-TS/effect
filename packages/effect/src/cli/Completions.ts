@@ -66,6 +66,12 @@ export interface FlagDescriptor {
    * `false` means the flag has no negated form.
    */
   readonly negation?: string | false | undefined
+  /**
+   * Whether `name` is a single-dash short option (`-v`) rather than a long
+   * option (`--name`), used when a flag's long name is shadowed and a short
+   * alias remains.
+   */
+  readonly short?: boolean | undefined
 }
 
 /**
