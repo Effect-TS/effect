@@ -3656,6 +3656,74 @@ describe("HtmlServer", { concurrent: false }, () => {
       expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
       expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
     }))
+
+  it.effect("ssr() fails when the root crashes on the server, the client, or both", () =>
+    Effect.gen(function*() {
+      const App = Html.component({
+        name: "App",
+        props: Schema.Struct({ crash: Schema.Boolean }),
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) => {
+          if (h.props.crash) throw new Error("view crashed")
+          return h.p("ok")
+        }
+      })
+      const run = (sides: readonly [server: boolean, client: boolean]) => {
+        let render = 0
+        return hosted(
+          Effect.flip(ssr(App, Effect.sync(() => ({ crash: sides[render++]! }))))
+        )
+      }
+
+      const serverOnly = yield* run([true, false])
+      expect(serverOnly.problems).toEqual([
+        expect.stringMatching(/^\/App: the root failed on the server in view:[\s\S]*view crashed/)
+      ])
+
+      const clientOnly = yield* run([false, true])
+      expect(clientOnly.problems).toEqual([
+        expect.stringMatching(/^\/App: the root failed on the client:[\s\S]*view crashed/)
+      ])
+
+      const both = yield* run([true, true])
+      expect(both.problems).toEqual([
+        expect.stringMatching(/^\/App: the root failed on the server in view:[\s\S]*view crashed/),
+        expect.stringMatching(/^\/App: the root failed on the client:[\s\S]*view crashed/)
+      ])
+    }))
+
+  it.effect("ssr() fails when a component's Model cannot be encoded for hydration", () =>
+    Effect.gen(function*() {
+      const Clock = Html.component({
+        name: "Clock",
+        model: Schema.Struct({ at: Schema.Date }),
+        message: Schema.Never
+      }).make({
+        init: () => ({ at: new Date(NaN) }),
+        update: ($) => $.model,
+        view: (h, { at }) => h.p(String(at.getTime()))
+      })
+      const Parent = Html.component({
+        name: "Parent",
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) => h.div(Clock(h, { key: "c", props: {} }))
+      })
+
+      for (let i = 0; i < 2; i++) {
+        const error = yield* hosted(Effect.flip(ssr(Parent, {})))
+        expect(error.problems).toEqual([
+          expect.stringMatching(/^\/Parent\/Clock\[c\]:[\s\S]*Expected a valid Date/)
+        ])
+      }
+    }))
 })
 
 /** A query that counts its fetches and fails for id 404, and an `Item` that watches it by its props. */
