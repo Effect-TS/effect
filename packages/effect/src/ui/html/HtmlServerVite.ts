@@ -30,8 +30,11 @@
  * `<serverOutDir>/index.js` (or `index.mjs` when the app's package isn't
  * `"type": "module"`). It exports `handler` and `dispose` from
  * `HttpRouter.toWebHandler`. A host serves files from the client `outDir`
- * first and passes remaining requests to `handler`. `serverOutDir` must
- * not overlap the client `outDir`.
+ * first and passes remaining requests to `handler`. When the server uses
+ * the Vite-generated `index.html` as its template, the build removes it
+ * before prerendering so it can't hide a dynamic root route. An actual
+ * prerendered `index.html` is still served as a static file.
+ * `serverOutDir` must not overlap the client `outDir`.
  *
  * When another renderer builds the page shell, reduce `index.html` to its
  * asset tags and a `<!--app-html-->` marker directly in `<body>`, so the
@@ -197,10 +200,18 @@ interface LoadContext {
 
 interface OutputFile {
   readonly fileName: string
+  readonly originalFileNames?: ReadonlyArray<string>
   readonly isEntry?: boolean
   readonly code?: string
   readonly source?: string | Uint8Array
 }
+
+interface Bundle {
+  readonly output: ReadonlyArray<OutputFile>
+}
+
+const asBundles = (result: unknown): ReadonlyArray<Bundle> =>
+  (Array.isArray(result) ? result : [result]) as ReadonlyArray<Bundle>
 
 interface DevServer {
   readonly config: {
@@ -236,6 +247,7 @@ interface Environment {
     readonly cacheDir: string
     readonly build: {
       readonly outDir: string
+      readonly write: boolean
       readonly watch?: unknown
       readonly rolldownOptions?: {
         readonly output?:
@@ -294,13 +306,17 @@ export const plugin = (options: Options): Plugin => {
   let devServer: DevServer | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
+  let loadedBuildTemplate = false
   // Closes each dev server, by its client environment. A restart
   // configures the new server before it closes the old one.
   const closers = new WeakMap<object, () => Promise<void>>()
 
   const template = async (context: LoadContext): Promise<string> => {
     const html = await fs.readFile(templateFile, "utf8")
-    if (devServer === undefined) return html
+    if (devServer === undefined) {
+      loadedBuildTemplate = true
+      return html
+    }
     context.addWatchFile(templateFile)
     return devServer.transformIndexHtml("/", html)
   }
@@ -511,12 +527,10 @@ export const plugin = (options: Options): Plugin => {
           }
         }
       }
-      await builder.build(client)
+      const clientOutput = await builder.build(client)
       templateFile = path.join(outDir, "index.html")
-      const rawOutput = await builder.build(ssr)
-      const bundles = (Array.isArray(rawOutput) ? rawOutput : [rawOutput]) as ReadonlyArray<
-        { readonly output: ReadonlyArray<OutputFile> }
-      >
+      loadedBuildTemplate = false
+      const bundles = asBundles(await builder.build(ssr))
       if (serverDirs !== undefined) {
         await Promise.all(
           bundles.map((bundle, index) => {
@@ -548,6 +562,18 @@ export const plugin = (options: Options): Plugin => {
           : "/"
         const prefix = base.replace(/\/$/, "")
         try {
+          if (loadedBuildTemplate && serverDirs !== undefined && client.config.build.write && ssr.config.build.write) {
+            const sourceTemplate = path.join(client.config.root, "index.html")
+            const templateAsset = asBundles(clientOutput)[0]?.output.find((file) =>
+              file.fileName === "index.html" &&
+              file.originalFileNames?.some((name) => path.resolve(client.config.root, name) === sourceTemplate)
+            )
+            // The server bundle has embedded the template. Remove only the
+            // shell emitted by the client build, before writing real pages.
+            if (templateAsset?.source !== undefined) {
+              await removeClientTemplate(templateFile, templateAsset.source)
+            }
+          }
           // Settled, so no render outlives the handler when one fails.
           const results = await Promise.allSettled(
             (await module.prerender()).map(async (url) => {
@@ -578,6 +604,16 @@ export const plugin = (options: Options): Plugin => {
     async buildEnd() {
       await closers.get(this.environment)?.()
     }
+  }
+}
+
+const removeClientTemplate = async (file: string, source: string | Uint8Array): Promise<void> => {
+  // A plugin may already have removed or replaced the output.
+  const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (written?.equals(Buffer.from(source))) {
+    await fs.rm(file, { force: true })
   }
 }
 

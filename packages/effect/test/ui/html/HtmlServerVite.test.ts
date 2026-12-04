@@ -190,6 +190,133 @@ describe("HtmlServerVite.plugin", () => {
   )
 
   it(
+    "leaves a non-prerendered root to the server in a static-first deployment",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      try {
+        const builder = await createBuilder(
+          config({
+            build: { outDir: clientOutDir, emptyOutDir: true },
+            plugins: [plugin({ entry: "/src/entry.dynamic-root.ts", serverOutDir })]
+          })
+        )
+        await builder.buildApp()
+
+        expect(await fs.readFile(path.join(clientOutDir, "people/1.html"), "utf8"))
+          .toContain("Bio of person 1")
+
+        const server = (await import(
+          pathToFileURL(path.join(serverOutDir, "index.js")).href
+        )) as {
+          readonly handler: (request: Request) => Promise<Response>
+          readonly dispose: () => Promise<void>
+        }
+        try {
+          const request = new Request("http://localhost/")
+          const served = await fs.readFile(path.join(clientOutDir, "index.html"), "utf8").then(
+            (html) => new Response(html),
+            (error) => {
+              if (error.code !== "ENOENT") throw error
+              return server.handler(request)
+            }
+          )
+          expect(served.status).toBe(200)
+          const html = await served.text()
+          expect(html).toContain("<h1>Home</h1>")
+          expect(html).toMatch(
+            /<script type="module" crossorigin src="\/assets\/[^"]+\.js">/
+          )
+        } finally {
+          await server.dispose()
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
+    "keeps an index.html that a client build plugin replaces",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const outDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      const index = path.join(outDir, "index.html")
+      const customFooter = "<footer>Custom home</footer>"
+      let customIndex = ""
+      try {
+        const builder = await createBuilder(
+          config({
+            build: { outDir, emptyOutDir: true },
+            plugins: [
+              plugin({ entry: "/src/entry.dynamic-root.ts", serverOutDir }),
+              {
+                name: "custom-index",
+                async writeBundle() {
+                  if (this.environment.name === "client") {
+                    const template = await fs.readFile(index, "utf8")
+                    customIndex = template.replace("</body>", `${customFooter}</body>`)
+                    await fs.writeFile(index, customIndex)
+                  }
+                }
+              }
+            ]
+          })
+        )
+        await builder.buildApp()
+
+        expect(customIndex).toContain(customFooter)
+        expect(await fs.readFile(index, "utf8")).toBe(customIndex)
+        expect(await fs.readFile(path.join(outDir, "people/1.html"), "utf8"))
+          .toContain("Bio of person 1")
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
+    "keeps the Vite index.html when the server entry does not use it as a template",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      try {
+        const builder = await createBuilder(
+          config({
+            build: { outDir: clientOutDir, emptyOutDir: true },
+            plugins: [plugin({ entry: "/src/entry.api.ts", serverOutDir })]
+          })
+        )
+        await builder.buildApp()
+
+        expect(await fs.readFile(path.join(clientOutDir, "index.html"), "utf8"))
+          .toMatch(/<script type="module" crossorigin src="\/assets\/[^"]+\.js">/)
+        const server = (await import(
+          pathToFileURL(path.join(serverOutDir, "index.js")).href
+        )) as {
+          readonly handler: (request: Request) => Promise<Response>
+          readonly dispose: () => Promise<void>
+        }
+        try {
+          const response = await server.handler(new Request("http://localhost/api/status"))
+          expect(response.status).toBe(200)
+          expect(await response.text()).toBe("ok")
+        } finally {
+          await server.dispose()
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
     "serves dev SSR under a non-root Vite base with single-prefixed links and assets",
     async () => {
       // In middleware mode, Vite passes requests outside the base on.
