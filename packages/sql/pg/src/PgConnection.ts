@@ -192,8 +192,8 @@ export interface Field {
  *
  * **When to use**
  *
- * Run an `INSERT`, `UPDATE` or `DELETE` with `.raw` to read its affected row
- * count without `RETURNING`.
+ * Use to read the affected row count from an `INSERT`, `UPDATE` or `DELETE`
+ * run with `.raw`, without `RETURNING`.
  *
  * @stability unstable
  * @category models
