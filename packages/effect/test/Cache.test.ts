@@ -710,6 +710,87 @@ describe("Cache", () => {
           assert.deepStrictEqual(yield* Fiber.await(first), Exit.succeed(1))
           assert.strictEqual(lookups, 1)
         }))
+
+      it.effect("invalidation inside the lookup callback is not lost", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const cache = yield* Cache.make({
+            capacity: 10,
+            lookup: (_key: string) => {
+              const count = ++lookups
+              if (count === 1) Effect.runSync(Cache.invalidateAll(cache))
+              return Effect.succeed(count)
+            }
+          })
+
+          assert.strictEqual(yield* Cache.get(cache, "k"), 1)
+          assert.strictEqual(yield* Cache.get(cache, "k"), 2)
+        }))
+
+      it.effect("a throwing lookup callback removes the pending entry and fails joined waiters", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const started = yield* Deferred.make<void>()
+          const cache = yield* Cache.make({
+            capacity: 10,
+            lookup: (_key: string) => {
+              if (++lookups === 1) {
+                Effect.runSync(Deferred.succeed(started, undefined))
+                throw new Error("lookup boom")
+              }
+              return Effect.succeed(lookups)
+            }
+          })
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild)
+          yield* Deferred.await(started)
+          const second = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(first)))
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(second)))
+          assert.isFalse(yield* Cache.has(cache, "k"))
+          assert.strictEqual(yield* Cache.get(cache, "k"), 2)
+        }))
+
+      it.effect.each(["sync", "async"] as const)(
+        "a throwing timeToLive removes the entry and finishes waiters (%s)",
+        (mode) =>
+          Effect.gen(function*() {
+            let lookups = 0
+            const gate = yield* Deferred.make<void>()
+            const cache = yield* Cache.makeWith(
+              (_key: string) =>
+                mode === "sync"
+                  ? Effect.sync(() => ++lookups)
+                  : Deferred.await(gate).pipe(Effect.andThen(Effect.sync(() => ++lookups))),
+              {
+                capacity: 10,
+                timeToLive: () => {
+                  if (lookups === 1) throw new Error("ttl boom")
+                  return Duration.infinity
+                }
+              }
+            )
+
+            if (mode === "sync") {
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(Cache.get(cache, "k"))))
+            } else {
+              const first = yield* Cache.get(cache, "k").pipe(
+                Effect.exit,
+                Effect.forkChild({ startImmediately: true })
+              )
+              const second = yield* Cache.get(cache, "k").pipe(
+                Effect.exit,
+                Effect.forkChild({ startImmediately: true })
+              )
+              yield* Deferred.succeed(gate, undefined)
+              assert.isTrue(Exit.isFailure(yield* Fiber.join(first)))
+              assert.isTrue(Exit.isFailure(yield* Fiber.join(second)))
+            }
+            assert.isFalse(yield* Cache.has(cache, "k"))
+            assert.strictEqual(yield* Cache.get(cache, "k"), 2)
+          })
+      )
     })
 
     describe("getOption", () => {

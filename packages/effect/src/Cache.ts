@@ -449,36 +449,51 @@ const runLookup = <Key, A, E, R>(
   existing: boolean
 ): Effect.Effect<A, E> => {
   const clock = fiber.getRef(effect.ClockRef)
-  const valueEffect = self.lookup(key)
   const entry = new EntryImpl<A, E>(fiber)
   entry.onInterrupt = () => removeEntry(self, key, entry)
-  entry.fiber.addObserver((exit) => {
-    // Release the key once the lookup can no longer be interrupted.
-    entry.onInterrupt = undefined
-    if (effect.exitHasInterrupts(exit)) {
-      removeEntry(self, key, entry)
-      return
-    }
-    const ttl = self.timeToLive(exit, key)
-    if (Duration.isZero(ttl)) {
-      if (existing) MutableHashMap.remove(self.map, key)
-      else removeEntry(self, key, entry)
-      return
-    }
-    if (Duration.isFinite(ttl)) {
-      entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-    }
-    if (existing) {
-      MutableHashMap.set(self.map, key, entry)
-      checkCapacity(self)
-    }
-  })
   if (!existing) {
     MutableHashMap.set(self.map, key, entry)
   }
-  // Join before evaluating so synchronous re-entry cannot abandon the lookup while it starts.
+  // Join before invoking or evaluating lookup so synchronous re-entry cannot abandon it.
   const joined = entry.await(fiber)
-  entry.fiber.evaluate(valueEffect as any)
+  let valueEffect: Effect.Effect<A, E, R>
+  try {
+    valueEffect = self.lookup(key)
+  } catch (error) {
+    entry.onInterrupt = undefined
+    removeEntry(self, key, entry)
+    entry.fiber.evaluate(core.exitDie(error) as any)
+    throw error
+  }
+  entry.fiber.evaluate(
+    effect.onExitPrimitive(valueEffect, (exit) => {
+      // Release the key once the lookup can no longer be interrupted.
+      entry.onInterrupt = undefined
+      if (effect.exitHasInterrupts(exit)) {
+        removeEntry(self, key, entry)
+        return
+      }
+      let ttl: Duration.Duration
+      try {
+        ttl = self.timeToLive(exit, key)
+      } catch (defect) {
+        removeEntry(self, key, entry)
+        throw defect
+      }
+      if (Duration.isZero(ttl)) {
+        if (existing) MutableHashMap.remove(self.map, key)
+        else removeEntry(self, key, entry)
+        return
+      }
+      if (Duration.isFinite(ttl)) {
+        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+      }
+      if (existing) {
+        MutableHashMap.set(self.map, key, entry)
+        checkCapacity(self)
+      }
+    }) as any
+  )
   if (!existing) {
     checkCapacity(self)
   }
