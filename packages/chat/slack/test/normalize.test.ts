@@ -109,6 +109,27 @@ describe("normalize", () => {
     })
   })
 
+  it("a bot_message with the app's own bot_id is isSelf", () => {
+    const event = created(
+      SlackChat.normalize(
+        messageEnvelope({
+          ts: "1794509003.000007",
+          subtype: "bot_message",
+          bot_id: "B0SELF",
+          username: "Relay",
+          text: "Answer"
+        }),
+        { ...context, botId: "B0SELF" }
+      )
+    )
+    assert.deepStrictEqual(event.message.author, {
+      id: botUserId,
+      name: "Relay",
+      isBot: true,
+      isSelf: true
+    })
+  })
+
   it("drops other subtypes and other workspaces", () => {
     const message = { ts: "1794509003.000005", user: "U080YLYB277", text: "<@U0CCLMD4S1L>" }
     assert.deepStrictEqual(SlackChat.normalize(messageEnvelope({ ...message, subtype: "channel_join" }), context), [])

@@ -1,6 +1,7 @@
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import { SlackWebApi } from "@effect/chat-slack/SlackWebApi"
 import { assert, describe, it } from "@effect/vitest"
+import * as ChatMarkdown from "effect/chat/ChatMarkdown"
 import { checkMessage } from "effect/chat/ChatTest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -106,6 +107,96 @@ describe("post", () => {
         // 1,400 😀 are 14,000 with shortcodes: Slack refuses, nothing is posted.
         const failure = yield* reason(slack.post(channelThread, { markdown: "😀".repeat(1_400) }))
         assert.deepStrictEqual(failure, { op: "post", tag: "TooLarge", detail: "msg_blocks_too_long", retry: "denied" })
+      })
+    )
+  })
+
+  it.effect("withPostOptions sends metadata, author, and extra blocks after markdown and actions", () => {
+    const fake = makeFake({ "chat.postMessage": posted("1794509200.000102") })
+    const footer = { type: "context", elements: [{ type: "plain_text", text: "Source: Support" }] }
+    const button = { _tag: "Button", id: "go", label: "Go", value: "v" } as const
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        yield* slack.post(channelThread, { markdown: "Answer", actions: [button] }).pipe(
+          SlackChat.withPostOptions({
+            metadata: { eventType: "answer_posted", payload: { id: "42" } },
+            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" },
+            blocks: [footer]
+          })
+        )
+        const params = fake.called("chat.postMessage")[0].params
+        assert.isDefined(params.metadata)
+        assert.deepStrictEqual(JSON.parse(params.metadata), {
+          event_type: "answer_posted",
+          event_payload: { id: "42" }
+        })
+        assert.strictEqual(params.username, "Relay")
+        assert.strictEqual(params.icon_url, "https://example.com/avatar.png")
+        const blocks = JSON.parse(params.blocks)
+        assert.deepStrictEqual(blocks.map((block: { readonly type: string }) => block.type), [
+          "markdown",
+          "actions",
+          "context"
+        ])
+        assert.deepStrictEqual(blocks[2], footer)
+      })
+    )
+  })
+
+  it.effect("edit sends metadata and extra blocks, and omits author", () => {
+    const fake = makeFake({ "chat.update": { ok: true } })
+    const footer = { type: "context", elements: [{ type: "plain_text", text: "Source: Support" }] }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        yield* slack.edit(channelThread, "1794509200.000100", { markdown: "Updated" }).pipe(
+          SlackChat.withPostOptions({
+            metadata: { eventType: "answer_edited", payload: { id: "42" } },
+            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" },
+            blocks: [footer]
+          })
+        )
+        const params = fake.called("chat.update")[0].params
+        assert.isDefined(params.metadata)
+        assert.deepStrictEqual(JSON.parse(params.metadata), {
+          event_type: "answer_edited",
+          event_payload: { id: "42" }
+        })
+        assert.deepStrictEqual(JSON.parse(params.blocks), [
+          { type: "markdown", text: "Updated" },
+          footer
+        ])
+        assert.isUndefined(params.username)
+        assert.isUndefined(params.icon_url)
+      })
+    )
+  })
+
+  it.effect("refuses more than 50 blocks with TooLarge before calling Slack", () => {
+    const fake = makeFake({})
+    const extra = Array.from({ length: 50 }, (_, index) => ({
+      type: "context",
+      elements: [{ type: "plain_text", text: `line ${index}` }]
+    }))
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        const failure = yield* reason(
+          slack.post(channelThread, { markdown: "Answer" }).pipe(
+            SlackChat.withPostOptions({ blocks: extra })
+          )
+        )
+        assert.deepStrictEqual(failure, {
+          op: "post",
+          tag: "TooLarge",
+          detail: "msg_blocks_too_many",
+          retry: "denied"
+        })
+        assert.strictEqual(fake.calls.length, 0)
       })
     )
   })
@@ -399,6 +490,48 @@ describe("nativeStream", () => {
         for (const start of cases) assert.strictEqual((yield* reason(start)).tag, "Unsupported")
       })
     ))
+
+  it.effect("falls back from native streaming with metadata, and sends author on chat.startStream", () => {
+    const fake = makeFake({
+      "chat.postMessage": posted("1794509200.000201"),
+      "chat.startStream": posted("1794509200.000202"),
+      "chat.stopStream": { ok: true }
+    })
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const withMetadata = yield* ChatMarkdown.stream(replyThread, Stream.make("Answer"), {
+          recipient: "U1",
+          minWriteInterval: Duration.zero
+        }).pipe(
+          SlackChat.withPostOptions({
+            metadata: { eventType: "answer_posted", payload: { id: "42" } }
+          })
+        )
+        assert.strictEqual(fake.called("chat.startStream").length, 0)
+        assert.strictEqual(withMetadata.parts[0].transport, "edit")
+        const postedParams = fake.called("chat.postMessage")[0].params
+        assert.isDefined(postedParams.metadata)
+        assert.deepStrictEqual(JSON.parse(postedParams.metadata), {
+          event_type: "answer_posted",
+          event_payload: { id: "42" }
+        })
+
+        const withAuthor = yield* ChatMarkdown.stream(replyThread, Stream.make("Answer"), {
+          recipient: "U1",
+          minWriteInterval: Duration.zero
+        }).pipe(
+          SlackChat.withPostOptions({
+            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" }
+          })
+        )
+        assert.strictEqual(withAuthor.parts[0].transport, "native")
+        const start = fake.called("chat.startStream")[0].params
+        assert.strictEqual(start.username, "Relay")
+        assert.strictEqual(start.icon_url, "https://example.com/avatar.png")
+      })
+    )
+  })
 
   it.effect("closed, too large and stopped", () => {
     const fake = makeFake({
