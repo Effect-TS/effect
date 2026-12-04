@@ -32,7 +32,7 @@ import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as Schema from "../../Schema.ts"
 import type * as SchemaAST from "../../SchemaAST.ts"
-import * as View from "../View.ts"
+import type * as View from "../View.ts"
 import type * as Html from "./Html.ts"
 import { scheme } from "./internal/url.ts"
 
@@ -1020,7 +1020,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         return island(node, config.islands, "islands", () => blocks(node.blocks))
     }
   }
-  return document.blocks.map((node) => block(node) ?? View.text(""))
+  return document.blocks.map((node) => block(node) ?? h.text(""))
 }
 
 /**

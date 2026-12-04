@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Command, UiSchema, View } from "effect/ui"
+import { Command, UiSchema } from "effect/ui"
 import { Html, HtmlServer, Markdown, MarkdownParser } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -331,74 +331,97 @@ it.layer(TestHost.layer())("view", (it) => {
         "<article><h1>Title</h1><p>Prose.</p></article>"
       )
     }))
-})
 
-describe("viewBlocks", () => {
-  const h = View.makeHelper<never, {}, Html.Elements>({}, Html.vocabulary)
-
-  const configs: Array<[string, Markdown.ViewConfig<never>]> = [
-    ["without a view", {}],
-    ["with invalid attributes", {
-      islands: Markdown.islandsFor(
-        { BlockSlot: Schema.Struct({ level: Schema.String }) },
-        { BlockSlot: (h, { level }) => h.span.children(level) }
-      )
-    }],
-    ["returning undefined", { islands: { BlockSlot: () => undefined } }]
-  ]
-
-  it.each(configs)("preserves the slot of an island %s", (_name, config) => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    try {
+  it.effect("viewBlocks keeps top-level slots aligned when islands render nothing", () =>
+    Effect.gen(function*() {
+      yield* spyWarn
+      const codeIndices: Array<number> = []
+      const islandIndices: Array<number> = []
+      let nestedBlockCount = -1
       const document = parseMarkdown(
-        lines("# Title", "", "::BlockSlot", "", "First paragraph.", "", "Second paragraph.")
+        lines(
+          "# Title",
+          "",
+          "::MissingSlot",
+          "",
+          "::InvalidSlot",
+          "",
+          "::EmptySlot",
+          "",
+          "After islands.",
+          "",
+          "```ts",
+          "const first = 1",
+          "```",
+          "",
+          "> ::NestedMissing",
+          ">",
+          "> Quoted :InlineMissing[text].",
+          "",
+          "::EmptySlot",
+          "",
+          "```ts",
+          "const second = 2",
+          "```"
+        )
       )
-      const nodes = Markdown.viewBlocks(h, document, config)
+      const invalid = Markdown.islandsFor(
+        { InvalidSlot: Schema.Struct({ id: Schema.String }) },
+        { InvalidSlot: (h, { id }) => h.span.children(id) }
+      )
+      const html = yield* HtmlServer.renderToHtml(
+        Html.component({
+          name: "AlignedBlocks",
+          model: Schema.Struct({}),
+          message: Schema.Never
+        }).make({
+          init: () => ({}),
+          update: ($) => $.model,
+          view: (h) =>
+            h.article.children(
+              Markdown.viewBlocks(h, document, {
+                views: {
+                  Blockquote: (h, blockquote, blocks) => {
+                    nestedBlockCount = blocks.length
+                    return Markdown.defaultViews.Blockquote(h, blockquote, blocks)
+                  },
+                  CodeBlock: (h, code, index) => {
+                    codeIndices.push(index)
+                    return Markdown.defaultViews.CodeBlock(h, code, index)
+                  }
+                },
+                islands: {
+                  ...invalid,
+                  EmptySlot: (h, _attributes, _content, index) => {
+                    islandIndices.push(index)
+                    return index === 0 ? undefined : h.aside.children("Shown")
+                  }
+                }
+              }).map((node, index) => h.section.attr("data-block", String(index)).children(node))
+            )
+        }),
+        {},
+        { budget: 0 }
+      )
 
-      expect(nodes).toHaveLength(document.blocks.length)
-      assert.deepStrictEqual(nodes[1], View.text(""))
-      assert.deepStrictEqual(nodes.map((node) => View.textOf(View.toNode(node))), [
-        "Title",
-        "",
-        "First paragraph.",
-        "Second paragraph."
-      ])
-      assert.deepStrictEqual(View.children(nodes).map(View.textOf), [
-        "Title",
-        "First paragraph.",
-        "Second paragraph."
-      ])
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
-  it("keeps whole-document occurrence indices when an island renders nothing", () => {
-    const codeIndices: Array<number> = []
-    const islandIndices: Array<number> = []
-    const document = parseMarkdown(
-      lines("```ts", "first", "```", "", "::Hidden", "", "::Hidden", "", "```ts", "second", "```")
-    )
-    const nodes = Markdown.viewBlocks(h, document, {
-      views: {
-        CodeBlock: (h, code, index) => {
-          codeIndices.push(index)
-          return Markdown.defaultViews.CodeBlock(h, code, index)
-        }
-      },
-      islands: {
-        Hidden: (h, _attributes, _content, index) => {
-          islandIndices.push(index)
-          return index === 0 ? undefined : h.aside.children("Shown")
-        }
-      }
-    })
-
-    expect(nodes).toHaveLength(document.blocks.length)
-    assert.deepStrictEqual(codeIndices, [0, 1])
-    assert.deepStrictEqual(islandIndices, [0, 1])
-    assert.deepStrictEqual(nodes.map((node) => View.textOf(View.toNode(node))), ["first", "", "Shown", "second"])
-  })
+      assert.strictEqual(
+        withoutMarkers(html.html),
+        "<article>" +
+          "<section data-block=\"0\"><h1>Title</h1></section>" +
+          "<section data-block=\"1\"></section>" +
+          "<section data-block=\"2\"></section>" +
+          "<section data-block=\"3\"></section>" +
+          "<section data-block=\"4\"><p>After islands.</p></section>" +
+          "<section data-block=\"5\"><pre><code>const first = 1</code></pre></section>" +
+          "<section data-block=\"6\"><blockquote><p>Quoted .</p></blockquote></section>" +
+          "<section data-block=\"7\"><aside>Shown</aside></section>" +
+          "<section data-block=\"8\"><pre><code>const second = 2</code></pre></section>" +
+          "</article>"
+      )
+      assert.strictEqual(nestedBlockCount, 1)
+      assert.deepStrictEqual(codeIndices, [0, 1])
+      assert.deepStrictEqual(islandIndices, [0, 1])
+    }))
 })
 
 const CounterMessage = UiSchema.TaggedEnum({ Incremented: {} })
