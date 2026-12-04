@@ -1940,13 +1940,18 @@ export const conformance = (options: {
       )
       if (t.has("history")) {
         // The read a caller recovers an uncertain post with: forward from a message before it.
+        const keyed = [{ id: first.id, key }, { id: second.id, key }, { id: third.id, key: longest }]
         const history = yield* t.collect(
-          Stream.take(t.chat.history(t.thread, { direction: "forward", from: plain.id }), 3)
+          t.chat.history(t.thread, { direction: "forward", from: plain.id }).pipe(
+            Stream.filter((message) => keyed.some(({ id }) => id === message.id)),
+            Stream.take(keyed.length)
+          )
         )
         yield* t.check(
-          history.map((message) => message.key).join(",") === [key, key, longest].join(","),
-          "the three keyed posts in order, forward from the unkeyed one",
-          () => JSON.stringify(history.map((message) => message.key))
+          history.length === keyed.length &&
+            history.every((message, i) => message.id === keyed[i].id && message.key === keyed[i].key),
+          "the three keyed posts in order with their keys, forward from the unkeyed one",
+          () => JSON.stringify(history.map(({ id, key }) => ({ id, key: key ?? null })))
         )
       }
       if (t.has("edit")) {
