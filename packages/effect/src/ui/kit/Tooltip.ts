@@ -21,14 +21,20 @@
  * `describesTrigger`. Touch users without a screen reader still never see
  * it, so keep essential information out of tooltips.
  *
+ * The trigger can also be an element that isn't a control, such as a
+ * `<span>` around a status icon or an avatar. The tooltip adds no
+ * `tabindex`, so it opens only on hover, and keyboard users never see it
+ * unless the consumer makes the element focusable. Such a tooltip must hold
+ * only extra information.
+ *
  * **Anatomy**
  *
- * | Part         | Element                                        |
- * | :----------- | :--------------------------------------------- |
- * | `trigger`    | `<button>` or `<a href>` the tooltip describes |
- * | `positioner` | `<div>`, a manual popover placed by the tooltip  |
- * | `popup`      | `<div>` inside the positioner                  |
- * | `arrow`      | `<div>` inside the popup                       |
+ * | Part         | Element                                                       |
+ * | :----------- | :------------------------------------------------------------ |
+ * | `trigger`    | `<button>`, `<a href>`, `<span>` or `<div>` the tooltip describes |
+ * | `positioner` | `<div>`, a manual popover placed by the tooltip                 |
+ * | `popup`      | `<div>` inside the positioner                                 |
+ * | `arrow`      | `<div>` inside the popup                                      |
  *
  * Each part takes the consumer's builder and returns it with the part
  * applied, and the consumer adds the children:
@@ -96,7 +102,8 @@
  * until the next Escape. Activating the trigger closes it:
  * a click, or the keys the element activates on (Enter or Space on a
  * button, Enter on a link). A link trigger needs an `href`: without one it
- * isn't focusable and isn't a link.
+ * isn't focusable and isn't a link. A `<span>` or `<div>` trigger opens
+ * on focus only once the consumer gives it a `tabindex`.
  *
  * **Placement and timing**
  *
@@ -655,7 +662,7 @@ export const TooltipProvider = Html.component({
 
 /**
  * A headless tooltip. Call it with the consumer's `h` and a `view` closure
- * that draws the button the tooltip describes with `tooltip.trigger`, and the
+ * that draws the element the tooltip describes with `tooltip.trigger`, and the
  * popup's markup with `tooltip.positioner`, `tooltip.popup` and `tooltip.arrow`.
  *
  * **Details**
@@ -842,7 +849,7 @@ export const Tooltip = Html.component({
     const instant = <B extends Attributed<B>>(builder: B): B =>
       placed(builder).attr("data-instant", instantBy ?? undefined)
     const trigger = p.part(
-      ["button", "a"],
+      ["button", "a", "span", "div"],
       (b) =>
         onHover(
           b.attrs({
