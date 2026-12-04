@@ -1066,6 +1066,35 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
+  it.effect("Tab wraps from programmatically focused elements at the edges", () =>
+    Effect.gen(function*() {
+      yield* mountPage({})
+      const first = byId("first")
+      const second = byId("second")
+      const wrapper = document.createElement("div")
+      const middle = document.createElement("div")
+      const end = document.createElement("div")
+      wrapper.tabIndex = middle.tabIndex = end.tabIndex = -1
+      first.before(wrapper)
+      wrapper.append(first)
+      second.before(middle)
+      second.after(end)
+
+      wrapper.focus()
+      assert.strictEqual(document.activeElement, wrapper)
+      assert.isTrue(tab(true))
+      assert.strictEqual(document.activeElement, second)
+
+      middle.focus()
+      assert.isFalse(tab())
+      assert.isFalse(tab(true))
+
+      end.focus()
+      assert.strictEqual(document.activeElement, end)
+      assert.isTrue(tab())
+      assert.strictEqual(document.activeElement, first)
+    }))
+
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
     Effect.gen(function*() {
       yield* emptyEditable
