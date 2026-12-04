@@ -1,4 +1,5 @@
 import * as Context from "effect/Context"
+import type * as Schema from "effect/Schema"
 
 /** @internal */
 export type SessionStatus = "active" | "processing" | "suspended" | "closed"
@@ -14,6 +15,15 @@ export interface PostOptions {
   readonly nativeStream?: boolean | undefined
   readonly recipientTeamId?: string | undefined
   readonly sessionStatusAtEnd?: SessionStatus | undefined
+  readonly metadata?: {
+    readonly eventType: string
+    readonly payload: { readonly [key: string]: Schema.Json }
+  } | undefined
+  readonly author?: {
+    readonly name: string
+    readonly iconUrl?: string | undefined
+  } | undefined
+  readonly blocks?: ReadonlyArray<object> | undefined
 }
 
 /** @internal */

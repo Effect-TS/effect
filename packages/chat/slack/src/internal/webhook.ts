@@ -16,7 +16,7 @@ import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Json from "./json.ts"
-import { normalize } from "./normalize.ts"
+import { type Identity, normalize } from "./normalize.ts"
 
 /** How far a request's timestamp may be from now, as Slack recommends. */
 const maxSkewSeconds = 60 * 5
@@ -99,7 +99,7 @@ export interface Options {
   readonly verify: (headers: { readonly [key: string]: string | undefined }, body: Uint8Array) => Effect.Effect<boolean>
   readonly appId: string
   readonly teamId: string
-  readonly botUserId: Effect.Effect<string, ChatError>
+  readonly identity: Effect.Effect<Identity, ChatError>
   readonly handle: (event: ChatEvent.ChatEvent) => Effect.Effect<void, NotAccepted>
   readonly deadline: Duration.Duration
   readonly maxBodySize: ByteSize.ByteSize
@@ -136,12 +136,12 @@ export const handleRequest = (
         : status(400)
     }
     if (envelope.type !== "event_callback" || envelope.api_app_id !== options.appId) return ok
-    const botUserId = yield* Effect.catch(
-      Effect.asSome(options.botUserId),
-      (error) => Effect.as(Effect.logError(unavailable.botUser, error), Option.none<string>())
+    const identity = yield* Effect.catch(
+      Effect.asSome(options.identity),
+      (error) => Effect.as(Effect.logError(unavailable.botUser, error), Option.none<Identity>())
     )
-    if (Option.isNone(botUserId)) return status(503)
-    const events = normalize(envelope, { teamId: options.teamId, botUserId: botUserId.value })
+    if (Option.isNone(identity)) return status(503)
+    const events = normalize(envelope, { ...identity.value, teamId: options.teamId })
     return yield* Effect.forEach(events, options.handle, { discard: true }).pipe(
       Effect.as(ok),
       Effect.catchTag("NotAccepted", () => Effect.as(Effect.logWarning(unavailable.notAccepted), status(503)))
