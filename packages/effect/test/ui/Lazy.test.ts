@@ -358,12 +358,12 @@ describe("Component.lazy", () => {
     }))
 
   it.effect("a loaded child's beforeCommit mount starts on a node in the document", () => {
-    const attached: Array<boolean> = []
+    const tops: Array<TestHost.TestNode> = []
     const Track = Mount.make("Track", { args: {}, beforeCommit: true }, (node: unknown) =>
       Effect.sync(() => {
         let top = node as TestHost.TestNode
         while (top.parent !== undefined) top = top.parent
-        attached.push(top._tag === "Element" && top.tag === "#root")
+        tops.push(top)
         return Component.noop
       }))
     const Tracked = Component.define({ name: "Tracked", model: Schema.Null, message: Schema.Never }).make({
@@ -378,9 +378,10 @@ describe("Component.lazy", () => {
       view: (h) => h.el("div", LazyTracked(h, {}))
     })
     return Effect.gen(function*() {
-      yield* TestHost.mount(App, {})
+      const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(attached, [true])
+      assert.strictEqual(tops.length, 1)
+      assert.strictEqual(tops[0], root.container)
     }).pipe(
       Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
       provideHost
