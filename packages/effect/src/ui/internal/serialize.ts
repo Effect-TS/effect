@@ -1,3 +1,4 @@
+import type * as Cause from "../../Cause.ts"
 import type * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
@@ -6,7 +7,7 @@ import type * as SchemaIssue from "../../SchemaIssue.ts"
 import type * as Component from "../Component.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
-import { formatCause, runCodec, warnOnce, warnUnencoded } from "./codecRun.ts"
+import { formatCause, isRedacted, runCodec, warnOnce, warnUnencoded } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import { segment, slotSegment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
@@ -245,7 +246,8 @@ export const write = (
   isStatic: boolean,
   to: services.ServerSink,
   rootKey?: string | undefined,
-  props?: unknown
+  props?: unknown,
+  onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined
 ): Effect.Effect<Renderer.State> =>
   Effect.map(awaitEncoded(late), () => {
     const state: Record<string, unknown> = {}
@@ -306,6 +308,7 @@ export const write = (
               ) warnRedacted(inst, ctx)
               else if (exit !== undefined) {
                 warnUnencoded(inst, ctx, exit.cause)
+                if (!isRedacted(exit.cause)) onUnencoded?.(path, exit.cause)
               }
               deferredPaths.push(path)
               under = true

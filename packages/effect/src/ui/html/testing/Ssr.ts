@@ -20,6 +20,10 @@
  *   window, unless the render was `static`. A caller-only fetch, which
  *   stores nothing, is allowed;
  * - an instance was still waiting for its Layer when the budget was spent;
+ * - the root failed on either side;
+ * - an instance the server rendered couldn't encode its state as JSON
+ *   (intentional deferrals, such as `Schema.Redacted` or client-only Layers,
+ *   are allowed);
  * - a problem was reported, on either side.
  *
  * **Example** (Checking a page hydrates)
@@ -50,6 +54,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Cause from "../../../Cause.ts"
 import * as Clock from "../../../Clock.ts"
 import * as Context from "../../../Context.ts"
 import * as Data from "../../../Data.ts"
@@ -59,6 +64,7 @@ import * as Fiber from "../../../Fiber.ts"
 import type * as Scope from "../../../Scope.ts"
 import * as TestClock from "../../../testing/TestClock.ts"
 import type * as Component from "../../Component.ts"
+import { formatCause } from "../../internal/codecRun.ts"
 import * as domHost from "../../internal/domHost.ts"
 import * as hydrateRun from "../../internal/hydrateRun.ts"
 import * as queryCore from "../../internal/queryCore.ts"
@@ -326,7 +332,8 @@ const stepLimit = 10_000
  * **Gotchas**
  *
  * Any problem fails `ssr`, including `Command.ServerCommandIssued` on the
- * server. To test one, render with `Renderer.prerender` instead.
+ * server and root crashes. To test those, render with `Renderer.prerender`
+ * instead.
  *
  * In browser tests, pages with a popover or modal dialog open in the server
  * render hydrate in an off-screen iframe, removed when the Scope closes.
@@ -431,6 +438,7 @@ export const ssr = <
     )
 
     // -- server ---------------------------------------------------------------
+    const problems: Array<string> = []
     const start = now()
     const serverLog = MessageLog.makeMemory({ size: logSize })
     let serverCache: ReturnType<typeof Query.internals> | undefined
@@ -453,6 +461,11 @@ export const ssr = <
       onFinish: (cache) => {
         serverCache = cache
         misses = cache.misses()
+      },
+      onUnencoded: (path, cause) => {
+        problems.push(
+          `${path}: the server didn't ship its state, which doesn't encode as JSON. ${formatCause(cause)}`
+        )
       }
     }).pipe(
       Effect.provideService(MessageLog.MessageLog, serverLog),
@@ -479,7 +492,6 @@ export const ssr = <
     const serverHead = server.htmlHead(rendered.head)
     if (now() < start + budget) yield* TestClock.setTime(start + budget)
 
-    const problems: Array<string> = []
     // The state as the client reads it from the page.
     const state = JSON.parse(
       HtmlServer.serializeState(rendered.state)
@@ -628,6 +640,19 @@ export const ssr = <
     const clientHead = server.htmlHead(mounted.adoptionHead())
 
     // -- checks ---------------------------------------------------------------
+    for (const failure of rendered.failures) {
+      if (failure.path === mounted.path) {
+        problems.push(
+          `${failure.path}: the root failed on the server in ${failure.in}: ${Cause.pretty(failure.cause)}`
+        )
+      }
+    }
+    const crashed = mounted.crashed()
+    if (crashed !== undefined) {
+      problems.push(
+        `${mounted.path}: the root failed on the client: ${Cause.pretty(crashed)}`
+      )
+    }
     const adopted = adoptedEntries.map((entry) => entry.path)
     const shipped = hydrating.shipped()
     for (const path of Object.keys(state)) {
