@@ -292,7 +292,9 @@ describe("Stream queries", () => {
       const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
       let refetched: Fiber.Fiber<Note, string> | undefined
       const handle = cache.watch(Query.defOf(GetNote), { id: "3" }, fetcher, (result) => {
-        if (refetched !== undefined || !AsyncResult.isSuccess(result) || result.value.title !== "v2") return
+        if (
+          refetched !== undefined || !AsyncResult.isSuccess(result) || result.waiting || result.value.title !== "v2"
+        ) return
         Effect.runSyncWith(context)(GetNote.invalidate({ id: "3" }))
         refetched = Effect.runForkWith(context)(GetNote.get({ id: "3" }))
       })
