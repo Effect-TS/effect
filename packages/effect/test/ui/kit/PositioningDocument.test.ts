@@ -187,18 +187,33 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.isFalse(placements[0]?.anchorHidden)
     }).pipe(Effect.scoped))
 
-  it.effect("lands left and top on whole device pixels", () =>
+  it.effect("snaps left and top to whole device pixels", () =>
     Effect.gen(function*() {
+      const original = Object.getOwnPropertyDescriptor(
+        window,
+        "devicePixelRatio"
+      )
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (original === undefined) {
+            delete (window as { devicePixelRatio?: unknown }).devicePixelRatio
+          } else {
+            Object.defineProperty(window, "devicePixelRatio", original)
+          }
+        })
+      )
+      const setDpr = (value: number) =>
+        Object.defineProperty(window, "devicePixelRatio", {
+          configurable: true,
+          value
+        })
       const at = { anchor: { x: 300.3, y: 200.6, width: 0, height: 0 } }
-      const one = yield* track(false, at)
+      setDpr(1)
+      const one = yield* Effect.scoped(track(false, at))
       assert.strictEqual(one.node.style.left, "300px")
       assert.strictEqual(one.node.style.top, "201px")
-      Object.defineProperty(window, "devicePixelRatio", {
-        configurable: true,
-        value: 2
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(() => delete (window as any).devicePixelRatio))
-      const two = yield* track(false, at)
+      setDpr(2)
+      const two = yield* Effect.scoped(track(false, at))
       assert.strictEqual(two.node.style.left, "300.5px")
       assert.strictEqual(two.node.style.top, "200.5px")
     }).pipe(Effect.scoped))
