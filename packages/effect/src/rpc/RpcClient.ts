@@ -993,14 +993,12 @@ const makeProtocolHttpUnbatched = (client: HttpClient.HttpClient) =>
     return {
       send: (clientId, request) => {
         if (request._tag !== "Request") return Effect.void
-        if (!exchange.isNotification(request)) {
-          return Effect.flatMap(exchange.send(clientId, [request]), (pending) => exchange.requestExit(request, pending))
-        }
-        const accepted = Deferred.makeUnsafe<void, RpcClientError>()
-        return exchange.send(clientId, [request], accepted).pipe(
-          Effect.onExit((exit) => Deferred.done(accepted, Exit.asVoid(exit))),
-          Effect.ignore,
-          Effect.andThen(exchange.acknowledge(clientId, request, accepted))
+        return Effect.flatMap(
+          exchange.send(clientId, [request]),
+          (pending) =>
+            exchange.isNotification(request)
+              ? exchange.acknowledge(clientId, request)
+              : exchange.requestExit(request, pending)
         )
       },
       supportsAck: false,
@@ -1105,7 +1103,8 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       }
       // a notification does not wait for the replies to the rest of the batch
       if (exchange.isNotification(request)) {
-        return yield* exchange.acknowledge(clientId, request, batch.accepted)
+        yield* Deferred.await(batch.accepted)
+        return yield* exchange.acknowledge(clientId, request)
       }
       return yield* exchange.requestExit(request, yield* Deferred.await(batch.done))
     })
@@ -1132,6 +1131,8 @@ const makeHttpExchange = (
   writeResponse: (clientId: number, response: FromServerEncoded) => Effect.Effect<void>
 ) => {
   const isFramed = serialization.includesFraming
+  // closing the scope aborts a response body that is never read
+  const scopedClient = HttpClient.withScope(client)
   // a peer without control messages never acknowledges a discarded call
   const isNotification = (request: RequestEncoded) =>
     request.discard === true && serialization.supportsControlMessages === false
@@ -1158,6 +1159,14 @@ const makeHttpExchange = (
     const body = typeof encoded === "string" ?
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
+
+    // a notification-only exchange is done once the status arrives
+    if (requests.every(isNotification)) {
+      yield* Effect.scoped(Effect.flatMap(scopedClient.post("", { body }), HttpClientResponse.filterStatusOk)).pipe(
+        Effect.mapError(httpClientError)
+      )
+      return new Set<string>()
+    }
 
     const response = yield* client.post("", { body }).pipe(Effect.mapError(httpClientError))
     if (accepted !== undefined) {
@@ -1235,8 +1244,7 @@ const makeHttpExchange = (
   }
 
   // A notification is delivered once the server accepts its HTTP request.
-  const acknowledge = (clientId: number, request: RequestEncoded, accepted: Deferred.Deferred<void, RpcClientError>) =>
-    Effect.andThen(Deferred.await(accepted), () => writeResponse(clientId, discardAck(request.id)))
+  const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
 
   return { send, requestExit, isNotification, acknowledge } as const
 }

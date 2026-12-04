@@ -1888,15 +1888,23 @@ describe("RpcClient", () => {
       })
     }))
 
-  it.effect("fails strict JSON-RPC notifications rejected over HTTP", () =>
+  it.effect("completes strict JSON-RPC notifications over HTTP on the response status", () =>
     Effect.gen(function*() {
-      const httpClient = HttpClient.make((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 503 })))
-      )
-      const client = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
-        Effect.provide(makeProtocolLayerWithClient(RpcSerialization.layerJsonRpc({ strict: true }), httpClient))
-      )
-      const error = yield* client.Notify({ value: "hi" }, { discard: true }).pipe(Effect.flip)
+      // the body is never closed, so only the status can complete the call
+      const respond = (status: number) =>
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(new ReadableStream(), { status })))
+        )
+      const makeClient = (status: number) =>
+        RpcClient.make(PlainJsonRpcGroup).pipe(
+          Effect.provide(
+            makeProtocolLayerWithClient(RpcSerialization.layerJsonRpc({ strict: true }), respond(status))
+          )
+        )
+      const accepted = yield* makeClient(202)
+      assert.isUndefined(yield* accepted.Notify({ value: "hi" }, { discard: true }))
+      const rejected = yield* makeClient(503)
+      const error = yield* rejected.Notify({ value: "hi" }, { discard: true }).pipe(Effect.flip)
       assert(error.reason._tag === "HttpError")
       assert.strictEqual(error.reason.kind, "StatusCodeError")
     }))
