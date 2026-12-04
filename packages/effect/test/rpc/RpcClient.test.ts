@@ -1811,7 +1811,7 @@ describe("RpcClient", () => {
       // Plain peers do not answer @effect/rpc/Ping, so an idle socket must stay connected without pinging.
       yield* TestClock.adjust("20 seconds")
       assert.strictEqual(pingTimeouts, 0)
-      assert.deepStrictEqual(yield* Queue.takeAll(sent), [])
+      assert.deepStrictEqual(yield* Queue.clear(sent), [])
 
       yield* Queue.offer(frames, JSON.stringify({ jsonrpc: "2.0", id: request.id, result: null }) + "\n")
       assert.isUndefined(yield* Fiber.join(ping))

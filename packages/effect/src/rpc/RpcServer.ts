@@ -1752,7 +1752,8 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       },
       clientIds: Effect.succeed(new Set([0])),
       initialMessage: Effect.succeedNone,
-      supportsAck: true,
+      // a peer without control messages never acknowledges stream chunks
+      supportsAck: serialization.supportsControlMessages !== false,
       supportsTransferables: false,
       supportsSpanPropagation: true,
       supportsNotifications: true,
@@ -1965,7 +1966,8 @@ const makeSocketProtocol: Effect.Effect<
       },
       clientIds: Effect.sync(() => clientIds),
       initialMessage: Effect.succeedNone,
-      supportsAck: true,
+      // a peer without control messages never acknowledges stream chunks
+      supportsAck: serialization.supportsControlMessages !== false,
       supportsTransferables: false,
       supportsSpanPropagation: true,
       supportsNotifications: true,

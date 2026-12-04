@@ -664,7 +664,7 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
 ) {
   const scope = yield* Effect.scope
   const clientId = clientIdCounter++
-  const { codecFor, run, send, supportsAck, supportsTransferables } = yield* Protocol
+  const { codecFor, run, send, supportsAck, supportsControlMessages = true, supportsTransferables } = yield* Protocol
   const rpcSchemas = makeRpcSchemas(codecFor)
   const decodeDefect = Schema.decodeSync(codecFor(Schema.Defect()))
 
@@ -688,7 +688,7 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
   const { client, write } = yield* makeNoSerialization(group, {
     ...options,
     supportsAck,
-    onFromClient({ message }) {
+    onFromClient({ message }): Effect.Effect<void, RpcClientError> {
       switch (message._tag) {
         case "Request": {
           const rpc = group.requests.get(message.tag)! as any as Rpc.AnyWithProps
@@ -696,13 +696,16 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
 
           const fiber = Fiber.getCurrent()!
 
+          // a peer without acknowledgements gets a notification, which
+          // completes the call once it is sent
+          const isNotification = message.discard === true && !supportsControlMessages
           const entry: ClientEntry = {
             rpc,
             context: collector ? Context.add(fiber.context, Transferable.Collector, collector) : fiber.context,
             schemas: rpcSchemas(rpc),
             discard: message.discard === true
           }
-          entries.set(message.id, entry)
+          if (!isNotification) entries.set(message.id, entry)
 
           return entry.schemas.encodePayload(message.payload).pipe(
             Effect.provideContext(entry.context),
@@ -714,12 +717,19 @@ export const make: <Rpcs extends Rpc.Any, const Flatten extends boolean = false>
                 entries.delete(message.id)
                 return Effect.interrupt
               }
-              return send(clientId, {
-                ...message,
-                id: message.id,
+              const { discard, ...request } = message
+              const sent = send(clientId, {
+                ...request,
                 payload,
-                headers: Object.entries(message.headers)
+                headers: Object.entries(message.headers),
+                ...(isNotification ? { isNotification } : discard ? { discard } : {})
               }, collector && collector.readUnsafe())
+              return isNotification
+                ? Effect.andThen(
+                  sent,
+                  () => write({ _tag: "Exit", clientId: 0, requestId: message.id, exit: Exit.void as any })
+                )
+                : sent
             }),
             // An interrupted request keeps its entry until the interrupt is sent.
             Effect.onError((cause) =>
@@ -949,6 +959,15 @@ export class Protocol extends Context.Service<Protocol, {
    * re-passed from the `RpcSerialization` backing this transport.
    */
   readonly codecFor: RpcSerialization.CodecFor
+  /**
+   * Whether the peer acknowledges discarded calls, re-passed from the
+   * `RpcSerialization` backing this transport. Defaults to `true`. When
+   * `false`, a discarded call is sent as a notification and completes once
+   * `send` succeeds.
+   *
+   * @since 4.2.1
+   */
+  readonly supportsControlMessages?: boolean | undefined
 }>()("effect/rpc/RpcClient/Protocol") {
   /**
    * Creates a client protocol service from the supplied RPC request runner.
@@ -996,7 +1015,8 @@ const makeProtocolHttpUnbatched = (client: HttpClient.HttpClient) =>
           : Effect.void,
       supportsAck: false,
       supportsTransferables: false,
-      codecFor: serialization.codecFor
+      codecFor: serialization.codecFor,
+      supportsControlMessages: serialization.supportsControlMessages
     }
   }))
 
@@ -1094,7 +1114,8 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       send: (clientId, request) => request._tag === "Request" ? send(clientId, request) : Effect.void,
       supportsAck: false,
       supportsTransferables: false,
-      codecFor: serialization.codecFor
+      codecFor: serialization.codecFor,
+      supportsControlMessages: serialization.supportsControlMessages
     }
   }))
 
@@ -1139,7 +1160,7 @@ const makeHttpExchange = (
 
     const pending = new Set<string>()
     for (let i = 0; i < requests.length; i++) {
-      pending.add(String(requests[i].id))
+      if (requests[i].isNotification !== true) pending.add(String(requests[i].id))
     }
     const onResponse = (response: FromServerEncoded) => {
       if (response._tag === "Exit") {
@@ -1153,6 +1174,8 @@ const makeHttpExchange = (
 
     if (!isFramed) {
       const text = yield* response.text.pipe(Effect.mapError(httpClientError))
+      // a notification-only exchange may be answered without a body
+      if (text.trim() === "") return undefined
       const responses = yield* Effect.try({
         try: () => parser.decode(text),
         catch: (cause) => protocolDefect("Error decoding HTTP response", cause)
@@ -1196,7 +1219,9 @@ const makeHttpExchange = (
     request: RequestEncoded,
     pending: ReadonlySet<string> | undefined
   ): Exit.Exit<void, RpcClientError> => {
-    if (pending === undefined) {
+    if (request.isNotification === true) {
+      return Exit.void
+    } else if (pending === undefined) {
       return Exit.fail(protocolDefect("Received empty HTTP response from RPC server", request))
     } else if (pending.has(String(request.id))) {
       return Exit.fail(protocolDefect("HTTP response ended before RPC request completed", request))
@@ -1253,6 +1278,8 @@ export const layerProtocolHttp = (options: {
  * `pingInterval` defaults to 5 seconds. `pingTimeout` defaults to the interval
  * and measures time since the last decoded server frame, not the last pong.
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
+ * No pings are sent when the `RpcSerialization` does not support control
+ * messages, such as strict JSON-RPC.
  *
  * @stability unstable
  * @category protocols
@@ -1294,7 +1321,11 @@ export const makeProtocolSocket = (options?: {
     let parser = serialization.makeUnsafe()
 
     // Encode each ping with the current connection's parser.
-    const pinger = yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
+    const supportsControlMessages = serialization.supportsControlMessages !== false
+    // a peer without control messages never answers pings
+    const pinger = supportsControlMessages
+      ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
+      : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
     const onPingTimeout = Effect.ignoreCause(options?.onPingTimeout ?? Effect.void, {
       log: true,
       message: "RpcClient onPingTimeout hook failed"
@@ -1436,13 +1467,14 @@ export const makeProtocolSocket = (options?: {
           return Effect.fail(currentError)
         }
         if (request._tag === "Interrupt") requestClientMap.delete(request.requestId)
-        if (request._tag !== "Request") return write(request)
+        if (request._tag !== "Request" || request.isNotification === true) return write(request)
         requestClientMap.set(request.id, clientId)
         return Effect.onError(write(request), () => Effect.sync(() => requestClientMap.delete(request.id)))
       },
-      supportsAck: true,
+      supportsAck: supportsControlMessages,
       supportsTransferables: false,
-      codecFor: serialization.codecFor
+      codecFor: serialization.codecFor,
+      supportsControlMessages
     }
   }))
 
@@ -1494,6 +1526,8 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * `pingInterval` defaults to 5 seconds. `pingTimeout` defaults to the interval
  * and measures time since the last decoded server frame, not the last pong.
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
+ * No pings are sent when the `RpcSerialization` does not support control
+ * messages, such as strict JSON-RPC.
  * `retryPolicy` configures retries after socket errors.
  *
  * @stability unstable
