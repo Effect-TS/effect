@@ -4330,17 +4330,19 @@ describe("BrowserHost", { concurrent: false }, () => {
         const root = yield* BrowserHost.mountEffect(Box, {}, app)
         yield* tick
         const host = app.querySelector("div")!
-        assert.strictEqual(mounted?.parentNode, host)
+        const original = mounted
+        assert.isDefined(original)
+        assert.strictEqual(original.parentNode, host)
 
         root.send("replaced")
         yield* tick
-        assert.strictEqual(mounted!.parentNode, host)
+        assert.strictEqual(original.parentNode, host)
         assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
 
         root.send("empty")
         yield* tick
-        assert.strictEqual(mounted!.parentNode, host)
-        assert.deepStrictEqual(Array.from(host.children), [mounted])
+        assert.strictEqual(original.parentNode, host)
+        assert.deepStrictEqual(Array.from(host.children), [original])
       }).pipe(Effect.scoped))
 
     const Field = Html.ref("Field", "input")
