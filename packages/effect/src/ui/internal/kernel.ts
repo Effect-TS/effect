@@ -1654,12 +1654,10 @@ const setProps = (
 // copy of that one's nodes, writing its texts and attributes as `create` would but for the attribute values
 // that item wrote already.
 
-// Scratch for `sameNames`, which a `for...in` can't reenter.
-const names: Array<string> = []
-
 /** Whether `a` and `b` have attributes of the same names, in the same writing order. */
 const sameNames = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
-  names.length = 0
+  // Local: a proxy's `ownKeys` can mount another root, which compares names too.
+  const names: Array<string> = []
   for (const name in a) names.push(name)
   let index = 0
   for (const name in b) if (names[index++] !== name) return false

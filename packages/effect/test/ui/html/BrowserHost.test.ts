@@ -1439,6 +1439,35 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect([...app.querySelectorAll("div")].map((div) => div.getAttribute("title"))).toEqual(["A", "B"])
       }).pipe(Effect.scoped))
 
+    it.effect("an element gets its own attribute names when a root is mounted while they are compared", () =>
+      Effect.gen(function*() {
+        const Inner = Html.component({ name: "InnerNames", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(h.span.attr("title", "B"), h.span.attr("title", "B"))
+        })
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        const attrs = new Proxy({ title: "outer" }, {
+          ownKeys(target) {
+            Effect.runSync(Scope.provide(BrowserHost.mountEffect(Inner, {}, document.createElement("div")), scope))
+            return Reflect.ownKeys(target)
+          }
+        })
+        const Rows = Html.component({ name: "MountInKeys", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.section(h.div.attr("id", "outer"), View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div)
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("div")].map((div) => [div.id, div.title])).toEqual([["outer", ""], [
+          "",
+          "outer"
+        ]])
+      }).pipe(Effect.scoped))
+
     it.effect("an element whose attribute names join to those of the one before isn't copied from it", () =>
       Effect.gen(function*() {
         const Rows = Html.component({ name: "JoinedNames", model: Schema.Null, message: Schema.Never }).make({
