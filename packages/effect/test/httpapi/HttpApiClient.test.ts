@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
 import { Cause, Effect, Exit, Fiber, Redacted, Schema, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { type HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import {
   HttpApi,
   HttpApiClient,
@@ -1556,6 +1556,41 @@ describe("HttpApiClient", () => {
       yield* health({ responseMode: "response-only" })
 
       strictEqual(transformations, 1)
+    }))
+
+  it.effect("sends an optional NoContent payload only when it is supplied", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(
+          HttpApiEndpoint.post("echo", "/echo", {
+            payload: [HttpApiSchema.NoContent, Schema.Struct({ name: Schema.String })]
+          })
+        )
+      )
+      const bodies: Array<HttpBody.HttpBody> = []
+      const client = yield* HttpApiClient.makeWith(Api, {
+        baseUrl: "http://test",
+        httpClient: HttpClient.make((request) =>
+          Effect.sync(() => {
+            bodies.push(request.body)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+          })
+        )
+      })
+
+      yield* client.group.echo({ payload: { name: "x" } })
+      yield* client.group.echo({ payload: undefined })
+      const exit = yield* Effect.exit(client.group.echo({ payload: { name: 1 } as never }))
+
+      assert.strictEqual(bodies.length, 2)
+      const [present, omitted] = bodies
+      assert.strictEqual(present._tag, "Uint8Array")
+      if (present._tag === "Uint8Array") {
+        assert.strictEqual(present.contentType, "application/json")
+        assert.strictEqual(new TextDecoder().decode(present.body), `{"name":"x"}`)
+      }
+      assert.strictEqual(omitted._tag, "Empty")
+      assert.ok(Exit.isFailure(exit) && Schema.isSchemaError(Cause.squash(exit.cause)))
     }))
 
   it.effect("encodes path parameters when executing requests", () =>
