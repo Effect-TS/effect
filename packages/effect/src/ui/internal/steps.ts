@@ -193,9 +193,9 @@ export abstract class Cursor {
   props(next: unknown): this {
     const previous = this.state.props
     const props = typeof next === "function" ? next(previous) : next
-    const message = propsEqual(previous, props)
-      ? undefined
-      : this.state.component.definition.onPropsChange?.(props, previous)
+    // Equal props are dropped, as the runtime drops them, so a later `previous` is the same object.
+    if (propsEqual(previous, props)) return this.act("props", "acting", (state) => state)
+    const message = this.state.component.definition.onPropsChange?.(props, previous)
     return this.act(
       "props",
       message === undefined ? "acting" : "message",

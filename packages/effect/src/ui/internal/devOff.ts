@@ -26,6 +26,4 @@ export const noteClosing: typeof On.noteClosing = () => {}
 
 export const noteMounted: typeof On.noteMounted = () => {}
 
-export const checkPropsSent: typeof On.checkPropsSent = () => {}
-
 export const checkRemounts: typeof On.checkRemounts = () => {}

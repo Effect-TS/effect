@@ -5,7 +5,6 @@ import {
   checkKeys,
   checkPaths,
   checkPlaced,
-  checkPropsSent,
   checkRemounts,
   checkShown,
   dev,
@@ -356,6 +355,8 @@ export interface Tree {
     | undefined
   transitions?: Transitions | undefined
   shared?: unknown
+  /** How many messages each instance's `onPropsChange` sent since the outermost entry began. */
+  propsSent?: Map<Instance, number> | undefined
   drew?: boolean | undefined
   holds?:
     | ((child: Instance, inst: Instance, view: View.Child<any, any>) => boolean)
@@ -1780,7 +1781,7 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
   if (onPropsChange !== undefined) {
     try {
       message = onPropsChange(props, previous)
-      if (dev && message !== undefined) checkPropsSent(inst)
+      if (message !== undefined) countProps(inst)
     } catch (error) {
       fail(inst, "props", Cause.die(error))
       return false
@@ -1795,6 +1796,21 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
 }
 
 const propsSource = { _tag: "Props" } as const
+
+// Counts per outermost entry, so separate `setProps` calls don't add up. Past 100, each message changes the props again.
+const countProps = (inst: Instance): void => {
+  const tree = inst.tree
+  let sent = tree.propsSent
+  if (sent === undefined) {
+    sent = tree.propsSent = new Map()
+    later(tree, () => tree.propsSent = undefined)
+  }
+  const count = (sent.get(inst) ?? 0) + 1
+  sent.set(inst, count)
+  if (count > 100) {
+    throw new Error(inst.path + " onPropsChange sent 100 messages in one update: each changes the props again")
+  }
+}
 
 /** @internal */
 export const patchChild = (

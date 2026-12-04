@@ -3111,7 +3111,7 @@ describe("Runtime", () => {
         ])
       })))
 
-    it.effect("an onPropsChange whose message changes the props again fails the child", () =>
+    it.effect("an onPropsChange whose message changes the props again fails the child, and separate setProps calls don't", () =>
       provideHost(Effect.gen(function*() {
         const Echo = Component.define({
           name: "Echo",
@@ -3140,7 +3140,23 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "looped")
         const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
         assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
-        assert.include(Cause.pretty(failed[0].cause), "100 times in one flush")
+        assert.include(Cause.pretty(failed[0].cause), "100 messages in one update")
+
+        const Last = Component.define({
+          name: "Last",
+          props: Schema.Number,
+          model: Schema.Number,
+          message: Schema.Number,
+          onPropsChange: (props) => props
+        }).make({
+          init: ($) => $.props,
+          update: (_, message) => message,
+          view: (h, model) => h.el("span", String(model))
+        })
+        const burst = yield* TestHost.mount(Last, 0)
+        for (let props = 1; props <= 150; props++) burst.setProps(props)
+        yield* TestHost.settle
+        assert.strictEqual(burst.text(), "150")
       })))
   })
 
