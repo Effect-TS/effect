@@ -267,10 +267,11 @@ const notShown = <N>(reader: Reader<N>, node: N): boolean => {
     (popover && popoverOpen(reader, node)))
 }
 
-/** Whether `child` is collapsed: `parent` is a closed `details` and `child` isn't its first `summary`. */
-const collapsed = <N>(reader: Reader<N>, parent: N, child: N): boolean =>
-  reader.tag(parent) === "details" && !reader.flag(parent, "open") &&
-  reader.children(parent).find((node) => reader.isElement(node) && reader.tag(node) === "summary") !== child
+const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
+  reader.tag(node) === "details" && !reader.flag(node, "open")
+
+const firstSummary = <N>(reader: Reader<N>, children: ReadonlyArray<N>): N | undefined =>
+  children.find((child) => reader.isElement(child) && reader.tag(child) === "summary")
 
 /** Approximates top-layer order with document order, including open shadow roots. */
 const topModal = <N>(reader: Reader<N>, root: N): N | undefined => {
@@ -398,10 +399,13 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
-    for (const child of reader.children(node)) {
+    const children = reader.children(node)
+    const collapsed = !isHiddenHere && isClosedDetails(reader, node)
+    const summary = collapsed ? firstSummary(reader, children) : undefined
+    for (const child of children) {
       walk(
         child,
-        isHiddenHere || collapsed(reader, node, child),
+        isHiddenHere || (collapsed && child !== summary),
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -994,7 +998,7 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
   return path.every((at, i) =>
     !reader.flag(at, "hidden") && reader.tag(at) !== "template" &&
     !notShown(reader, at) &&
-    (i === 0 || !collapsed(reader, at, path[i - 1]))
+    (i === 0 || !isClosedDetails(reader, at) || firstSummary(reader, reader.children(at)) === path[i - 1])
   )
 }
 
