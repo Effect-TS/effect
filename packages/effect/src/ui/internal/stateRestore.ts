@@ -340,7 +340,7 @@ export const make = (options: Options): StateRestore => {
         live = false
         waitingFor.delete(rec)
         keep(exit)
-        Kernel.flush(tree, () => {
+        Kernel.flushAfter(tree, () => {
           go()
           taken.delete(path)
         })

@@ -261,7 +261,7 @@ export const make = (
         unwait?.()
         const placeholder = rec.kids?.[0]!.node
         const range = adoption?.resume(placeholder)
-        Kernel.flush(tree, () => {
+        Kernel.flushAfter(tree, () => {
           if (rec.inst === owner && !owner.closed && !tree.closed) {
             decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
             resumed.add(rec)
@@ -343,7 +343,7 @@ export const make = (
               unwait?.()
               decoded.set(path, Exit.isSuccess(done) ? done.value : undefined)
               resuming = true
-              Kernel.flush(tree, () => {
+              Kernel.flushAfter(tree, () => {
                 try {
                   go()
                 } finally {

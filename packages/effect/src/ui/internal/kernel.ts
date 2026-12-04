@@ -881,9 +881,7 @@ const applied = (
 export const wake = (tree: Tree): void => {
   if (tree.scheduled) return
   tree.scheduled = true
-  tree.schedule(() => {
-    if (tree.scheduled) flush(tree)
-  })
+  tree.schedule(() => flush(tree))
 }
 
 /** @internal */
@@ -942,7 +940,11 @@ const renderDirty = (inst: Instance): void => {
   if (log !== undefined) log(inst, rendered)
 }
 
-const flushTimed = (tree: Tree, from: bigint | undefined): void => {
+/** @internal */
+export const flush = (
+  tree: Tree,
+  from = tree.slow?.flush && tree.slow.now()
+): void => {
   tree.entered++
   try {
     flushNow(tree, from)
@@ -951,15 +953,17 @@ const flushTimed = (tree: Tree, from: bigint | undefined): void => {
   }
 }
 
-/** @internal */
-export const flush = (tree: Tree, work?: () => void): void => {
-  if (work === undefined) return flushTimed(tree, tree.slow?.flush && tree.slow.now())
-  if (tree.closed) return work()
+/**
+ * Runs `work` and then one flush, with no flush scheduled in between.
+ *
+ * @internal
+ */
+export const flushAfter = (tree: Tree, work: () => void): void => {
   tree.scheduled = true
   try {
     work()
   } finally {
-    flushTimed(tree, tree.slow?.flush && tree.slow.now())
+    flush(tree)
   }
 }
 
@@ -2240,7 +2244,7 @@ export const mount = (
     instance.rendered = stand(instance, instance.failure!, container)
   }
   place(host, container, instance.rendered!, null)
-  flushTimed(tree, from)
+  flush(tree, from)
   if (options.unwired !== true) leave(tree)
   return {
     instance,
