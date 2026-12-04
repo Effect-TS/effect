@@ -176,6 +176,24 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
 
+  it.effect("repositions after a popup resize on the next animation frame", () =>
+    Effect.gen(function*() {
+      const { node } = yield* track(false)
+      const original = window.requestAnimationFrame
+      const frames: Array<FrameRequestCallback> = []
+      window.requestAnimationFrame = (callback) => frames.push(callback)
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        window.requestAnimationFrame = original
+      }))
+
+      sized(node, 100, 60)
+      resized.get(node)!()
+      assert.strictEqual(node.style.left, "140px")
+      assert.lengthOf(frames, 1)
+      frames[0]!(0)
+      assert.strictEqual(node.style.left, "90px")
+    }).pipe(Effect.scoped))
+
   it.effect("a rectangle given as the anchor takes the element's place", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(false, {

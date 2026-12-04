@@ -1758,13 +1758,16 @@ export const trackPosition = (
       const watch = () => sizes?.observe(node, { box: "border-box" })
       const sizes = typeof view.ResizeObserver === "function"
         ? new view.ResizeObserver((entries) => {
+          view.cancelAnimationFrame(frame)
           if (entries.some((entry) => entry.target !== node)) {
             // A size the update gives the popup after an observed element resized would be reported as a loop.
             sizes?.unobserve(node)
-            view.cancelAnimationFrame(frame)
             frame = view.requestAnimationFrame(watch)
+            update()
+          } else {
+            // Writing size constraints in the popup's own resize delivery can resize it again.
+            frame = view.requestAnimationFrame(update)
           }
-          update()
         })
         : null
       if (anchor !== null) sizes?.observe(anchor)
