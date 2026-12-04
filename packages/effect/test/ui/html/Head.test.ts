@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Effect, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
-import { BrowserHost, Html, HtmlHead, HtmlServer } from "effect/ui/html"
+import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import type * as runtime from "effect/ui/internal/runtime"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -366,6 +366,96 @@ describe("BrowserHost head", { concurrent: false }, () => {
       `Head: the shell has its own meta[name="say \\"hi\\""], which a head entry also sets`
     ])
   })
+
+  it("adopts a server style with a hidden nonce across hydration, removes it when its last contributor leaves, and stamps client-created styles", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Appear = Html.component({
+        name: "Appear",
+        props: Schema.Struct({ css: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ props }) => [HtmlHead.style(props.css)],
+        parts: (p) => ({ root: p.part((b) => b.attr("data-appear", "")) })
+      })
+      const sharedCss = ".appear{content:'</style>'}\r\n@keyframes appear{from{opacity:0}}"
+      const Action = UiSchema.TaggedEnum({
+        SetCount: { count: Schema.Number },
+        ShowExtra: { show: Schema.Boolean }
+      })
+      const Page = Html.component({
+        name: "StyledHydrate",
+        model: Schema.Struct({ count: Schema.Number, extra: Schema.Boolean }),
+        message: Action
+      }).make({
+        init: () => ({ count: 2, extra: false }),
+        update: ($, message) =>
+          Action.match(message, {
+            SetCount: ({ count }) => ({ ...$.model, count }),
+            ShowExtra: ({ show }) => ({ ...$.model, extra: show })
+          }),
+        view: (h, model) =>
+          h.main(
+            ...Array.from({ length: model.count }, (_, index) =>
+              Appear(h, {
+                key: `item-${index}`,
+                props: { css: sharedCss },
+                view: (a) => a.root(h.p).children(`Item ${index}`)
+              })),
+            model.extra &&
+              Appear(h, {
+                key: "extra",
+                props: { css: ".late{opacity:1}" },
+                view: (a) => a.root(h.span).children("Late")
+              })
+          )
+      })
+
+      const rendered = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0nce" })
+      expect(rendered.failures).toEqual([])
+      document.head.innerHTML = `<meta property="csp-nonce" nonce="">${rendered.head}`
+      // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
+      const nonceMeta = document.head.querySelector("meta[property='csp-nonce']") as HTMLElement
+      nonceMeta.nonce = "n0nce"
+      const serverStyle = document.head.querySelector("style[data-eui]") as HTMLStyleElement
+      expect(serverStyle).not.toBeNull()
+      serverStyle.setAttribute("nonce", "")
+      serverStyle.nonce = "n0nce"
+
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"))
+          element.innerHTML = rendered.html
+          return element
+        }),
+        (element) => Effect.sync(() => element.remove())
+      )
+
+      const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+      yield* root.adopted
+      yield* tick
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+
+      // Removing one of the two contributors retains the adopted server node.
+      root.send(Action.SetCount({ count: 1 }))
+      yield* tick
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+
+      // Removing the last contributor removes the server style node.
+      root.send(Action.SetCount({ count: 0 }))
+      yield* tick
+      expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)
+
+      // A style first contributed on the client inherits the document nonce.
+      root.send(Action.ShowExtra({ show: true }))
+      yield* tick
+      const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement | null
+      expect(created).not.toBeNull()
+      expect(created!.textContent).toBe(".late{opacity:1}")
+      expect(created!.nonce || created!.getAttribute("nonce")).toBe("n0nce")
+    }))))
 })
 
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
