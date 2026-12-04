@@ -1060,7 +1060,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       return app
     })
 
-    // Lists of fewer than 8 children aren't copied, so short ones are padded with rules.
+    // Pad fresh children with hr elements to reach the copying threshold.
     const list = (h: Html.H<never>, ...views: Array<View.Content<never>>) =>
       h.section(views, nine.slice(views.length).map(() => h.hr))
 
@@ -1101,7 +1101,7 @@ describe("BrowserHost", { concurrent: false }, () => {
     it.effect("an element alike the one before but for its attributes gets those its own writes give, in their order", () =>
       Effect.gen(function*() {
         const hrefs = ["javascript:alert(1)", "/ok", "javascript:alert(2)", "/ok", "/ok"]
-        // Rows of nine links, so a blocked first link also stops its row being copied.
+        // Reach the inner copying threshold to test that a blocked link also disqualifies its row.
         const rows = hrefs.slice(0, 3).map((first) => nine.map((_, index) => index ? "/ok" : first))
         const app = yield* mountView((h) => {
           const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
