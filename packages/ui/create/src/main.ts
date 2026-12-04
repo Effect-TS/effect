@@ -121,10 +121,14 @@ const command = (templates: ReadonlyArray<Template.Template>) => {
       const install = `${packageManager} install`
       if (input.install) {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        // In CI, Yarn refuses to create the lockfile that the first install has
+        // to write. Later installs keep the check.
+        const createLockfile = packageManager === "yarn" && !(yield* fs.exists(path.join(root, "yarn.lock")))
         // A shell finds `pnpm.cmd` and the like on Windows.
         const exitCode = yield* spawner.exitCode(ChildProcess.make(install, {
           cwd: root,
           shell: true,
+          ...(createLockfile ? { env: { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" }, extendEnv: true } : {}),
           stdin: "inherit",
           stdout: "inherit",
           stderr: "inherit"
