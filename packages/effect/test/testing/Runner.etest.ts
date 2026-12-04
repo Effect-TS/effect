@@ -616,7 +616,7 @@ export default Test.root("TestRunner")(function*() {
         TestLoader.Loader,
         TestLoader.Loader.of({
           load: (specifier) =>
-            Effect.succeed(TestLoader.Code.make({ url: `transformed:${specifier}`, code: "// code" }))
+            Effect.succeed(TestLoader.Fetch.make({ url: `transformed:${specifier}`, code: "// code" }))
         })
       )
 
@@ -628,9 +628,9 @@ export default Test.root("TestRunner")(function*() {
       assert.strictEqual(summary.passed, 2)
       assert.deepStrictEqual(
         loaderAnswerWorkers.runs[0].module,
-        TestLoader.Code.make({ url: "transformed:a.ts", code: "// code" })
+        TestLoader.Fetch.make({ url: "transformed:a.ts", code: "// code" })
       )
-      assert.deepStrictEqual(loaderAnswerWorkers.runs[1].module, TestLoader.External.make({ url: "b.ts" }))
+      assert.deepStrictEqual(loaderAnswerWorkers.runs[1].module, TestLoader.Native.make({ url: "b.ts" }))
     })
 
     const releasesDuringRun: Array<number> = []
@@ -691,7 +691,7 @@ export default Test.root("TestRunner")(function*() {
           Effect.sync(() => {
             builds++
             return TestLoader.Loader.of({
-              load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
+              load: (specifier) => Effect.succeed(TestLoader.Native.make({ url: specifier }))
             })
           }),
           () =>
@@ -729,11 +729,11 @@ export default Test.root("TestRunner")(function*() {
     })(function*() {
       const loaderA = Layer.succeed(
         TestLoader.Loader,
-        TestLoader.Loader.of({ load: (url) => Effect.succeed(TestLoader.External.make({ url })) })
+        TestLoader.Loader.of({ load: (url) => Effect.succeed(TestLoader.Native.make({ url })) })
       )
       const loaderB = Layer.succeed(
         TestLoader.Loader,
-        TestLoader.Loader.of({ load: (url) => Effect.succeed(TestLoader.External.make({ url })) })
+        TestLoader.Loader.of({ load: (url) => Effect.succeed(TestLoader.Native.make({ url })) })
       )
 
       const summary = yield* TestRunner.run(

@@ -2,7 +2,7 @@
  * The protocol between a test host and its workers. A worker serves
  * {@link WorkerRpcs}, whose `Run` runs a test file as a stream of events, and
  * the host serves {@link HostRpcs}, whose `FetchModule` answers for the modules
- * evaluated code imports. {@link layerWorker} and {@link layerClientWorker} are
+ * fetched modules import (`TestLoader.Fetch`). {@link layerWorker} and {@link layerClientWorker} are
  * the two sides of a worker's channel, and {@link layerWorkersInProcess} runs
  * both in this process.
  *
@@ -62,8 +62,8 @@ export class WorkerRpcs extends RpcGroup.make(
 
 /**
  * The requests the host serves, sent by its workers: `FetchModule` answers
- * how a worker gets a module that evaluated code imports, as the host's
- * loader answers (`TestLoader.Loader`).
+ * how a worker gets a module that a fetched module imports
+ * (`TestLoader.Fetch`), as the host's loader answers (`TestLoader.Loader`).
  *
  * @stability unstable
  * @category rpcs
@@ -234,7 +234,7 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
 )
 
 // The worker's end of a channel: serves `WorkerRpcs`, with files got by
-// `TestLoader.layerImport`, which asks the host for what code imports
+// `TestLoader.layerImport`, which asks the host for what fetched modules import
 const serveWorker = Effect.fnUntraced(function*(channel: Channel) {
   const client = yield* RpcClient.make(HostRpcs).pipe(Effect.provideService(RpcClient.Protocol, channel.client))
   // the host's loader, asked over the channel
@@ -304,7 +304,7 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
 /**
  * A {@link Client} over the `RpcClient.Protocol` provided to it. The worker
  * cannot ask the host {@link HostRpcs} over it, so its files must load
- * natively (`TestLoader.External`).
+ * natively (`TestLoader.Native`).
  *
  * @stability unstable
  * @category layers

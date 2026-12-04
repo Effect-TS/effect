@@ -1,25 +1,22 @@
 /**
  * Loads the modules of test files. On the host, the {@link Loader} answers how
- * a worker gets each module: by importing it ({@link External}) or by
- * evaluating code ({@link Code}). On a worker, an {@link Importer} gets each
- * test file as its loader answered, and a file's specs are its default
- * export, its root suite ({@link fromModule}).
+ * a worker gets each module: by importing it natively ({@link Native}) or by
+ * fetching it from the host ({@link Fetch}). On a worker, an {@link Importer}
+ * gets each test file as its loader answered, and a file's specs are its
+ * default export, its root suite ({@link fromModule}).
  *
- * **Example** (A loader that serves a module from memory)
+ * **Example** (A loader that fetches some modules from the host)
  *
  * ```ts
  * import { Effect, Layer } from "effect"
  * import { TestLoader } from "effect/testing"
  *
- * const inMemory = Layer.succeed(TestLoader.Loader, {
+ * const fetching = Layer.succeed(TestLoader.Loader, {
  *   load: (specifier) =>
  *     Effect.succeed(
- *       specifier === "virtual:answer"
- *         ? TestLoader.Code.make({
- *           url: specifier,
- *           code: `__vite_ssr_exportName__("answer", () => 42)`
- *         })
- *         : TestLoader.External.make({ url: specifier })
+ *       specifier.startsWith("virtual:")
+ *         ? TestLoader.Fetch.make({ url: specifier, code: "export const answer = 42" })
+ *         : TestLoader.Native.make({ url: specifier })
  *     )
  * })
  * ```
@@ -27,11 +24,8 @@
  * @stability unstable
  * @since 4.1.8
  */
-import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Exit from "../Exit.ts"
-import * as ModuleRunner from "../internal/moduleRunner.ts"
 import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import * as Test from "./Test.ts"
@@ -44,7 +38,7 @@ import * as Test from "./Test.ts"
  * @category answers
  * @since 4.1.8
  */
-export const External = Schema.TaggedStruct("External", { url: Schema.String })
+export const Native = Schema.TaggedStruct("Native", { url: Schema.String })
 
 /**
  * The worker imports the module at `url` with its own module loader.
@@ -53,43 +47,40 @@ export const External = Schema.TaggedStruct("External", { url: Schema.String })
  * @category answers
  * @since 4.1.8
  */
-export interface External extends Schema.Schema.Type<typeof External> {}
+export interface Native extends Schema.Schema.Type<typeof Native> {}
 
 /**
- * The worker evaluates `code` as the module at `url`, and asks the host for
- * each module it imports.
+ * The worker gets the module at `url` from the host: `code` is the module,
+ * and the worker asks the host for each module it imports.
  *
  * **Details**
  *
- * The code is in the format of Vite's module runner (`moduleRunnerTransform`):
- * the body of an async function whose parameters are
- * `__vite_ssr_exports__`, `__vite_ssr_import_meta__`, `__vite_ssr_import__`,
- * `__vite_ssr_dynamic_import__`, `__vite_ssr_exportAll__` and
- * `__vite_ssr_exportName__`. Its source map, if any, is inline.
+ * Workers cannot evaluate fetched modules yet: a file answered with `Fetch`
+ * fails to load.
  *
  * @stability unstable
  * @category answers
  * @since 4.1.8
  */
-export const Code = Schema.TaggedStruct("Code", { url: Schema.String, code: Schema.String })
+export const Fetch = Schema.TaggedStruct("Fetch", { url: Schema.String, code: Schema.String })
 
 /**
- * The worker evaluates `code` as the module at `url`.
+ * The worker gets the module at `url` from the host.
  *
  * @stability unstable
  * @category answers
  * @since 4.1.8
  */
-export interface Code extends Schema.Schema.Type<typeof Code> {}
+export interface Fetch extends Schema.Schema.Type<typeof Fetch> {}
 
 /**
- * How a worker gets a module: {@link External} or {@link Code}.
+ * How a worker gets a module: {@link Native} or {@link Fetch}.
  *
  * @stability unstable
  * @category answers
  * @since 4.1.8
  */
-export const Answer = Schema.Union([External, Code])
+export const Answer = Schema.Union([Native, Fetch])
 
 /**
  * How a worker gets a module.
@@ -133,7 +124,7 @@ export class Loader extends Context.Service<Loader, {
 }>()("effect/testing/TestLoader/Loader") {}
 
 /**
- * The default {@link Loader}: every module is {@link External}, so workers
+ * The default {@link Loader}: every module is {@link Native}, so workers
  * import test files with their own module loader, as `import()` takes them.
  *
  * @stability unstable
@@ -141,7 +132,7 @@ export class Loader extends Context.Service<Loader, {
  * @since 4.1.8
  */
 export const native: Loader["Service"] = Loader.of({
-  load: (specifier) => Effect.succeed(External.make({ url: specifier }))
+  load: (specifier) => Effect.succeed(Native.make({ url: specifier }))
 })
 
 /**
@@ -197,8 +188,8 @@ export class Importer extends Context.Service<Importer, {
   readonly import: (module: Answer) => Effect.Effect<Test.Root, LoadError>
 }>()("effect/testing/TestLoader/Importer") {}
 
-const toLoadError = (specifier: string, cause: unknown): LoadError =>
-  cause instanceof LoadError ? cause : new LoadError({ specifier, cause })
+const notEvaluated = (module: Fetch): LoadError =>
+  new LoadError({ specifier: module.url, cause: new Error("Workers cannot evaluate fetched modules yet") })
 
 /**
  * Makes an {@link Importer} that gets a file as its loader answered, and keeps
@@ -206,30 +197,23 @@ const toLoadError = (specifier: string, cause: unknown): LoadError =>
  *
  * **Details**
  *
- * - `External`: imports the URL with `import()`, which takes a URL or a path
+ * - `Native`: imports the URL with `import()`, which takes a URL or a path
  *   the runtime can import. Everything it imports loads the same way.
- * - `Code`: evaluates the code, in the format of Vite's module runner, and
- *   asks the {@link Loader} how to get each module it imports.
- *
- * A module is got once and kept, by its URL.
+ * - `Fetch`: fails to load, as workers cannot evaluate fetched modules yet.
+ *   They will ask the {@link Loader} for each module a fetched one imports.
  *
  * @stability unstable
  * @category constructors
  * @since 4.1.8
  */
 export const makeImporter: Effect.Effect<Importer["Service"], never, Loader> = Effect.gen(function*() {
-  const loader = yield* Loader
-  const runPromise = Effect.runPromiseExitWith(yield* Effect.context<never>())
-  const runner = ModuleRunner.make(async (specifier, importer) => {
-    const exit = await runPromise(loader.load(specifier, importer))
-    if (Exit.isSuccess(exit)) return exit.value
-    throw Cause.squash(exit.cause)
-  })
+  // what fetched modules import, once workers evaluate them
+  yield* Loader
   return Importer.of({
     import: (module) =>
-      Effect.tryPromise({
-        try: async () => fromModule(await runner.import(module)),
-        catch: (cause) => toLoadError(module.url, cause)
+      module._tag === "Fetch" ? Effect.fail(notEvaluated(module)) : Effect.tryPromise({
+        try: async () => fromModule(await import(/* @vite-ignore */ module.url)),
+        catch: (cause) => new LoadError({ specifier: module.url, cause })
       })
   })
 })

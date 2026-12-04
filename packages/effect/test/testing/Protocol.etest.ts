@@ -101,8 +101,8 @@ const makeSerializedClientLayer = (
 
 /**
  * Connects `TestRpc.layerClientWorker` to `TestRpc.layerWorker` in memory over
- * structured-cloned queues so `HostRpcs.FetchModule` and `WorkerRpcs.Run`
- * exercise the real bidirectional worker channel.
+ * structured-cloned queues, so `WorkerRpcs.Run` goes through the real
+ * bidirectional worker channel.
  */
 const makeInMemoryWorkerClientLayer = (
   loader: TestLoader.Loader["Service"]
@@ -167,7 +167,7 @@ export default Test.root("Protocol")(function*() {
         const client = yield* TestRpc.Client
         const events = yield* Stream.runCollect(
           client.Run({
-            module: TestLoader.External.make({ url: mathSpecsUrl }),
+            module: TestLoader.Native.make({ url: mathSpecsUrl }),
             options: { select: { name: "adds" } }
           })
         )
@@ -184,7 +184,7 @@ export default Test.root("Protocol")(function*() {
         const client = yield* TestRpc.Client
         const inProcess = yield* Test.run(annotatedRoot)
         const remote = yield* Stream.runCollect(
-          client.Run({ module: TestLoader.External.make({ url: annotatedSpecsUrl }) })
+          client.Run({ module: TestLoader.Native.make({ url: annotatedSpecsUrl }) })
         )
 
         assert.deepStrictEqual(
@@ -208,7 +208,7 @@ export default Test.root("Protocol")(function*() {
         const client = yield* TestRpc.Client
         const events = yield* Stream.runCollect(
           client.Run({
-            module: TestLoader.External.make({ url: settingsSpecsUrl }),
+            module: TestLoader.Native.make({ url: settingsSpecsUrl }),
             options: {
               settings: {
                 timeout: Duration.seconds(7),
@@ -257,7 +257,7 @@ export default Test.root("Protocol")(function*() {
         yield* Test.test(`a LoadError for a ${name} reaches the host`)(function*() {
           const client = yield* TestRpc.Client
           const error = yield* Effect.flip(
-            Stream.runCollect(client.Run({ module: TestLoader.External.make({ url }) }))
+            Stream.runCollect(client.Run({ module: TestLoader.Native.make({ url }) }))
           )
           assert.instanceOf(error, TestLoader.LoadError)
           assert.strictEqual(error.specifier, url)
@@ -279,7 +279,7 @@ export default Test.root("Protocol")(function*() {
       })(function*() {
         const client = yield* TestRpc.Client
         const events = yield* Stream.runCollect(
-          client.Run({ module: TestLoader.External.make({ url: annotatedSpecsUrl }) })
+          client.Run({ module: TestLoader.Native.make({ url: annotatedSpecsUrl }) })
         )
 
         const testEnded = events.find((event) => event._tag === "TestEnded" && event.id === "0")
@@ -312,124 +312,32 @@ export default Test.root("Protocol")(function*() {
     }
   })
 
-  yield* Test.suite("FetchModule")(function*() {
-    const requested: Array<{ readonly specifier: string; readonly importer: string | undefined }> = []
-    const fetchLoader = TestLoader.Loader.of({
-      load: (specifier, importer) => {
-        requested.push({ specifier, importer })
-        if (specifier === "virtual:dep") {
-          return Effect.succeed(
-            TestLoader.Code.make({
-              url: "virtual:dep",
-              code: `__vite_ssr_exportName__("answer", () => 41)`
-            })
-          )
-        }
-        return Effect.succeed(TestLoader.External.make({ url: specifier }))
-      }
-    })
-
-    yield* Test.test({
-      label: "a worker asks its host for modules evaluated code imports through FetchModule",
-      layer: makeInMemoryWorkerClientLayer(fetchLoader)
-    })(function*() {
-      requested.length = 0
-      const client = yield* TestRpc.Client
-      const entry = TestLoader.Code.make({
-        url: "virtual:entry",
-        code: `
-          const { Effect } = await __vite_ssr_import__("effect")
-          const { Test } = await __vite_ssr_import__("effect/testing")
-          const dep = await __vite_ssr_import__("virtual:dep")
-          const root = Test.root("virtual")([
-            Test.test("uses fetched dep")(Effect.sync(() => {
-              if (dep.answer + 1 !== 42) throw new Error("unexpected answer")
-            }))
-          ])
-          __vite_ssr_exportName__("default", () => root)
-        `
-      })
-
-      const events = yield* Stream.runCollect(client.Run({ module: entry }))
-
-      assert.deepStrictEqual(
-        requested,
-        [
-          { specifier: "effect", importer: "virtual:entry" },
-          { specifier: "effect/testing", importer: "virtual:entry" },
-          { specifier: "virtual:dep", importer: "virtual:entry" }
-        ]
-      )
-      const ended = events.filter((event) => event._tag === "TestEnded")
-      assert.deepStrictEqual(
-        ended.map((event) => [event.labels.join(" › "), event.result._tag]),
-        [["virtual › uses fetched dep", "Succeeded"]]
-      )
-    })
-
-    const failingFetchLoader = TestLoader.Loader.of({
-      load: (specifier) =>
-        specifier === "virtual:missing"
-          ? Effect.fail(new TestLoader.LoadError({ specifier, cause: new Error("missing dep") }))
-          : Effect.succeed(TestLoader.External.make({ url: specifier }))
-    })
-
-    yield* Test.test({
-      label: "a FetchModule LoadError from the host loader propagates back to the host",
-      layer: makeInMemoryWorkerClientLayer(failingFetchLoader)
-    })(function*() {
-      const client = yield* TestRpc.Client
-      const entry = TestLoader.Code.make({
-        url: "virtual:entry-missing",
-        code: `await __vite_ssr_import__("virtual:missing")`
-      })
-
-      const error = yield* Effect.flip(Stream.runCollect(client.Run({ module: entry })))
-
-      assert.instanceOf(error, TestLoader.LoadError)
-      assert.strictEqual(error.specifier, "virtual:missing")
-    })
+  yield* Test.test({
+    label: "a worker fails to load a Fetch module, as workers cannot evaluate fetched modules yet",
+    layer: makeInMemoryWorkerClientLayer(TestLoader.native)
+  })(function*() {
+    const client = yield* TestRpc.Client
+    const error = yield* Effect.flip(
+      Stream.runCollect(client.Run({ module: TestLoader.Fetch.make({ url: "virtual:fetched", code: "" }) }))
+    )
+    assert.instanceOf(error, TestLoader.LoadError)
+    assert.strictEqual(error.specifier, "virtual:fetched")
   })
 
   yield* Test.suite({ label: "workers in this process", layer: TestRpc.layerWorkersInProcess })(function*() {
-    const testing = new URL("../../src/testing/index.ts", import.meta.url).href
     const asked: Array<string> = []
-    const modules: Record<string, TestLoader.Answer> = {
-      "/virtual/math.test.ts": TestLoader.Code.make({
-        url: "/virtual/math.test.ts",
-        code: [
-          `const math = await __vite_ssr_import__("./math.ts")`,
-          `const { Test } = await __vite_ssr_import__("effect/testing")`,
-          `const __vite_ssr_export_default__ = Test.root("virtual")([`,
-          `  Test.test("adds")(function*() {`,
-          `    if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
-          `  })`,
-          `])`,
-          `__vite_ssr_exportName__("default", () => __vite_ssr_export_default__)`
-        ].join("\n")
-      }),
-      "./math.ts": TestLoader.Code.make({
-        url: "/virtual/math.ts",
-        code: `__vite_ssr_exportName__("add", () => (a, b) => a + b)`
-      }),
-      "effect/testing": TestLoader.External.make({ url: testing })
-    }
     const loader = Layer.succeed(TestLoader.Loader, {
-      load: (specifier, importer) =>
+      load: (specifier) =>
         Effect.sync(() => {
-          asked.push(importer === undefined ? specifier : `${specifier} from ${importer}`)
-          return modules[specifier]
+          asked.push(specifier)
+          return TestLoader.Native.make({ url: mathSpecsUrl })
         })
     })
 
-    yield* Test.test("they evaluate the code their loader answers, asking the host for what it imports")(function*() {
-      const summary = yield* TestRunner.run([{ id: "/virtual/math.test.ts", loader }])
-      assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
-      assert.deepStrictEqual(asked, [
-        "/virtual/math.test.ts",
-        "./math.ts from /virtual/math.test.ts",
-        "effect/testing from /virtual/math.test.ts"
-      ])
+    yield* Test.test("they get each file as its loader answers")(function*() {
+      const summary = yield* TestRunner.run([{ id: "math", loader }])
+      assert.deepStrictEqual([summary.passed, summary.failed], [1, 1])
+      assert.deepStrictEqual(asked, ["math"])
     })
 
     yield* Test.test("a file they cannot load fails, and the others run")(function*() {
