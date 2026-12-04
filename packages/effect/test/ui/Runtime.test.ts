@@ -3063,9 +3063,9 @@ describe("Runtime", () => {
           name: "Draft",
           props: Props,
           model: Schema.String,
-          message: Message,
-          onPropsChange: (props, previous) => Message.Reset({ value: props.value, from: previous.value })
+          message: Message
         }).make({
+          onPropsChange: (props, previous) => Message.Reset({ value: props.value, from: previous.value }),
           init: ($) => $.props.value,
           update: (_, { from, value }) => `${from}>${value}`,
           view: (h, model) => {
@@ -3107,9 +3107,9 @@ describe("Runtime", () => {
           props: Schema.Struct({ count: Schema.Number }),
           model: Schema.Null,
           message: Schema.Literal("Changed"),
-          events: Schema.Literal("Bumped"),
-          onPropsChange: () => "Changed" as const
+          events: Schema.Literal("Bumped")
         }).make({
+          onPropsChange: () => "Changed" as const,
           init: () => null,
           update: ($) => $.set(null).emit("Bumped"),
           view: (h) => h.el("span", String(h.props.count))

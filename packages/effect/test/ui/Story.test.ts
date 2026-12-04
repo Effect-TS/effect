@@ -799,12 +799,12 @@ describe("Story", () => {
           name: "Draft",
           props: Schema.Struct({ value: Schema.String }),
           model: Schema.String,
-          message: Schema.String,
+          message: Schema.String
+        }).make({
           onPropsChange: (props, previous) => {
             seen.push(previous)
             return `${previous.value}>${props.value}`
-          }
-        }).make({
+          },
           init: ($) => $.props.value,
           update: (_, message) => message,
           view: (h, model) => h.el("span", model)

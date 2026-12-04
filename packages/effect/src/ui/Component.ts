@@ -1438,6 +1438,8 @@ export declare namespace Mountable {
         shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<Subscription.Subscription<any, R>>)
       | undefined
+    /** The message for changed props, from the new and previous props: the `onPropsChange` of `make`. */
+    readonly onPropsChange: ((props: Props, previous: Props) => unknown) | undefined
     /** The instance's head entries, a pure function of its Model, props and queries. */
     readonly head:
       | ((
@@ -2842,8 +2844,13 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  * isn't a message tag is a type error. `init`, `subscriptions`, `view` and
  * `fragment` return the function they're given.
  *
- * `make` takes `init`, `update`, `view`, `subscriptions` and `head`,
- * and reads `R` off what they return.
+ * `make` takes `init`, `update`, `view`, `onPropsChange`, `subscriptions`
+ * and `head`, and reads `R` off what they return.
+ *
+ * `onPropsChange` receives changed props and the previous props, and returns
+ * a message for `update`, or `undefined` to send none. `update` sees the new
+ * props before the instance syncs and renders. Equal props and mounting send
+ * nothing; `init` reads the first props.
  *
  * @stability experimental
  * @category models
@@ -2898,8 +2905,6 @@ export interface Definition<
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
-  /** The prop change hook supplied to `define`. */
-  readonly onPropsChange: ((props: Props, previous: Props) => Msg | undefined) | undefined
   /** The children bound to each instance, from its Model, props and query results: the `children` of `define`. */
   readonly children: (($: Current<Model, Props, QueryResults<L>>) => Ch) | undefined
   /** An init function, with the definition's Model, message, events and props. */
@@ -3005,6 +3010,9 @@ export interface Definition<
             & UpdateRecord<Model, Msg, Events, Props, L, SR, UR, Rp>
             & DispatchedByTag<Msg>
           )
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3073,6 +3081,9 @@ export interface Definition<
             model: Model
           ) => Parts
           : never
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3135,6 +3146,9 @@ export interface Definition<
           | UpdateRecord<Model, Msg, Events, Props, L, SR, UR, Rp>
         readonly parts?: never
         readonly view?: never
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3195,6 +3209,9 @@ export interface Definition<
           h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3266,7 +3283,8 @@ export interface Logic<
  * `update` handles every host message and may handle shared messages after
  * the logic's handler, on the Model it returned. `init` returns only host Model
  * fields, and its Commands run after the logic's. `subscriptions` and `head`
- * are appended to the logic's. A message both Schemas accept goes to the
+ * are appended to the logic's. The host's `onPropsChange` is asked only
+ * when the logic's sends nothing. A message both Schemas accept goes to the
  * logic first. `update` is a function when a message has no `_tag`.
  *
  * @stability experimental
@@ -3310,6 +3328,9 @@ export interface Hosted<
           h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3423,8 +3444,6 @@ export declare namespace Definition {
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
-    /** The prop change hook, or `undefined` when none is configured. */
-    readonly onPropsChange: ((props: any, previous: any) => unknown) | undefined
     /** The children bound to each instance, or `undefined` when it binds none. */
     readonly children?:
       | (($: {
@@ -3733,15 +3752,6 @@ export interface DefineOptions<
   readonly model: Schema.Codec<Model, any>
   readonly message: Schema.Codec<Msg, any>
   readonly events?: Schema.Codec<Events, any> | undefined
-  /**
-   * Receives changed props and the previous props. Return a message to send to
-   * `update`, or `undefined` to send none. `update` reads the new props and the
-   * current Model before synchronization and rendering.
-   * The hook is skipped for equal props and on mount; `init` reads the initial props.
-   */
-  readonly onPropsChange?:
-    | ((props: NoInfer<Props>, previous: NoInfer<Props>) => NoInfer<Msg> | undefined)
-    | undefined
   /**
    * The queries the component shows, by name. `args` can access `$.reads` and reruns
    * when a provider's shared value changes.
@@ -4077,7 +4087,7 @@ export interface Define<V extends View.Elements> {
 /**
  * Defines a component, in two steps. `define` takes the name, the Schemas,
  * `queries` and `elements`, and `make` on the definition it returns takes
- * `init`, `update`, `view`, `subscriptions` and `head`.
+ * `init`, `update`, `view`, `onPropsChange`, `subscriptions` and `head`.
  *
  * **Details**
  *
@@ -4457,7 +4467,6 @@ export const define = <
       : undefined,
     sharedKey: (shares as { readonly key?: SharedKey.Any } | undefined)?.key,
     restore: options.restore,
-    onPropsChange: options.onPropsChange,
     children: options.children,
     init: (init) => init,
     // A slice is the function given, with `$` bound to the message it's called with.
@@ -4633,6 +4642,9 @@ const host = (
         : $.combine(kept, after)
     },
     view: rest.view,
+    onPropsChange: shared.onPropsChange && rest.onPropsChange
+      ? (props, previous) => shared.onPropsChange!(props, previous) ?? rest.onPropsChange!(props, previous)
+      : shared.onPropsChange ?? rest.onPropsChange,
     subscriptions: both(shared.subscriptions, rest.subscriptions),
     head: both(shared.head, rest.head)
   })
@@ -4677,6 +4689,7 @@ const finish = (
     readonly update: AnyUpdate | { readonly [tag: string]: AnyUpdate }
     readonly view?: ((h: any, model: any) => View.Content<any, any>) | undefined
     readonly parts?: ((p: any, model: any) => unknown) | undefined
+    readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
     readonly subscriptions?:
       | ((
         $: Current<any, any, any>
@@ -4855,6 +4868,7 @@ const finish = (
           }
           return parts(p, model)
         },
+      onPropsChange: options.onPropsChange,
       subscriptions: subscriptions === undefined
         ? undefined
         : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>

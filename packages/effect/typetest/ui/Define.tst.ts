@@ -103,6 +103,25 @@ describe("Component.define", () => {
     )
   })
 
+  it("types onPropsChange in make from the definition, and rejects a message it doesn't take", () => {
+    NoteDef.make({
+      init: () => ({ body: "", edits: 0 }),
+      update: { Edited: touch, SaveClicked: touch, Saved: touch },
+      onPropsChange: (props, previous) => {
+        expect(props).type.toBe<{ readonly id: string }>()
+        expect(previous).type.toBe<{ readonly id: string }>()
+        return props.id === previous.id ? undefined : Message.Saved()
+      },
+      view: (h) => h.p()
+    })
+    expect(NoteDef.make).type.not.toBeCallableWith({
+      init: () => ({ body: "", edits: 0 }),
+      update: { Edited: touch, SaveClicked: touch, Saved: touch },
+      onPropsChange: () => ({ _tag: "Deleted" as const }),
+      view: (h: any) => h.p()
+    })
+  })
+
   it("types h from the definition, with its queries and elements", () => {
     NoteDef.view((h, model) => {
       expect(model).type.toBe<Model>()

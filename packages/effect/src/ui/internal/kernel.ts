@@ -112,10 +112,8 @@ export type HostedProps = (props: any, model: any) => unknown
 
 /** @internal */
 export interface Runnable {
-  readonly definition: {
-    readonly name: string
-    readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
-  }
+  readonly definition: { readonly name: string }
+  readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
   readonly init: (props: any) => Next
   readonly update: (
     model: any,
@@ -1776,7 +1774,7 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
   const previous = inst.props
   inst.props = props
   inst.tree.log?.(inst, { _tag: "PropsChanged", props })
-  const onPropsChange = inst.component.definition.onPropsChange
+  const onPropsChange = inst.component.onPropsChange
   let message: unknown
   if (onPropsChange !== undefined) {
     try {

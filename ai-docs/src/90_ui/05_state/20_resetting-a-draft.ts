@@ -41,15 +41,15 @@ export const NoteFilter = Html.component({
   }),
   model: Schema.Struct({ draft: Schema.String }),
   message: NoteFilterMessage,
-  events: NoteFilterEvents,
+  events: NoteFilterEvents
+}).make({
+  init: ($) => ({ draft: $.props.filter }),
   // Compare only the prop the draft follows: a new match count keeps what
   // the user is typing.
   onPropsChange: (props, previous) =>
     props.filter === previous.filter
       ? undefined
-      : NoteFilterMessage.ChangedFilter({ filter: props.filter })
-}).make({
-  init: ($) => ({ draft: $.props.filter }),
+      : NoteFilterMessage.ChangedFilter({ filter: props.filter }),
   update: ($, message) =>
     NoteFilterMessage.match(message, {
       UpdatedDraft: ({ text }) => ({ draft: text }),
