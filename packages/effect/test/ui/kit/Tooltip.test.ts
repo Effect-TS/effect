@@ -547,6 +547,32 @@ describe("Tooltip", () => {
         .emitted({ _tag: "RequestedClose" })
     }))
 
+  it.effect("a span trigger opens on hover and is described, without being made focusable", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Tooltip, { open: false, describesTrigger: true }, {
+        elements: Html,
+        view: (tooltip, h) =>
+          h.span(
+            tooltip.trigger(h.span.class("status")),
+            tooltip.positioner(h.div).children(
+              tooltip.popup(h.div.class("popup")).children("Synced")
+            )
+          )
+      })
+      const status = Locator.attr("class", "status")
+      assert.isUndefined(scene.get(status).attrs?.tabindex)
+      assert.strictEqual(
+        scene.get(status).attrs?.["aria-describedby"],
+        scene.get(Locator.attr("class", "popup")).attrs?.id
+      )
+      scene.fire(status, "pointerenter")
+      scene.resolve(
+        scene.current.pending[0]!.command,
+        completed("CompletedWaitBeforeOpening")
+      )
+        .emitted({ _tag: "RequestedOpen" })
+    }))
+
   it.effect("the placement the positioner reports reaches every part", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(
