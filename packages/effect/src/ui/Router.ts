@@ -1873,15 +1873,14 @@ const splitHash = (href: string): readonly [string, string] => {
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
 
-const scriptScheme = /^(?:javascript|vbscript):/i
+// oxlint-disable-next-line no-control-regex
+const scriptScheme = /^[\u0000-\u0020]*(?:javascript|vbscript):/i
 
 /**
  * Whether a browser would run `href` as script. Like the URL parser, this
- * strips leading C0 controls and spaces, and tabs and newlines anywhere.
+ * ignores leading C0 controls and spaces, and tabs and newlines anywhere.
  */
-const isScriptUrl = (href: string): boolean =>
-  // oxlint-disable-next-line no-control-regex
-  scriptScheme.test(href.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""))
+const isScriptUrl = (href: string): boolean => scriptScheme.test(href.replace(/[\t\n\r]/g, ""))
 
 const pathnameOf = (url: string): string => {
   const at = url.indexOf("?")
