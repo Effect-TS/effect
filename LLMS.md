@@ -439,7 +439,7 @@ them across multiple machines.
 for its props, Model, messages and events, plus pure `init`, `update` and
 `view` functions. Side effects are Commands, Subscriptions and mounts that
 the runtime runs, data comes from queries, and an app is wired together with
-Layers. Every `effect/ui` module is marked `@stability unstable`.
+Layers. Every `effect/ui` module is marked `@stability experimental`.
 
 Each topic below has its own guide, a markdown file that links to its
 examples. Read the basics guide first, then the guide for the task at hand.
@@ -448,7 +448,7 @@ examples. Read the basics guide first, then the guide for the task at hand.
 - **[Composing Effect UI components](./ai-docs/src/90_ui/02_composition/LLMS.md)**: Children and their events, providing Layers, slots, bound children, code splitting and project structure.
 - **[Headless Effect UI components](./ai-docs/src/90_ui/03_headless/LLMS.md)**: Components that own behaviour and ARIA but no markup, and how to draw and compose them.
 - **[Loading data in Effect UI components](./ai-docs/src/90_ui/04_data/LLMS.md)**: Queries, list-to-detail previews, stream queries and optimistic writes.
-- **[Owning and sharing state in Effect UI](./ai-docs/src/90_ui/05_state/LLMS.md)**: Props or the Model, state shared with descendants, Atoms, and what Back and forward restore.
+- **[Owning and sharing state in Effect UI](./ai-docs/src/90_ui/05_state/LLMS.md)**: Props or the Model, state shared with descendants or the whole app, Atoms, and what Back and forward restore.
 - **[Forms and files in Effect UI](./ai-docs/src/90_ui/06_forms/LLMS.md)**: Validation, server checks, secret fields, and reading and downloading files.
 - **[Browser APIs in Effect UI](./ai-docs/src/90_ui/07_browser/LLMS.md)**: Mounts for third-party widgets, page-wide keys, canvas, SVG and web components.
 - **[Routing in Effect UI apps](./ai-docs/src/90_ui/08_routing/LLMS.md)**: Typed routes, the document head, search state in the URL and view transitions.

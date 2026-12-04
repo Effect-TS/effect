@@ -227,6 +227,35 @@ it.layer(TestHost.layer())("view", (it) => {
       assert.deepStrictEqual(received, [0, 1])
     }))
 
+  it.effect("renders inline islands, counting occurrences with block islands", () =>
+    Effect.gen(function*() {
+      const definitions = { Tip: Schema.Struct({ text: Schema.String }) }
+      const received: Array<number> = []
+      const tip: Markdown.Islands<never> = Markdown.islandsFor(definitions, {
+        Tip: (h, { text }, content, occurrenceIndex) => {
+          received.push(occurrenceIndex)
+          return h.abbr.attr("title", text).children(content)
+        }
+      })
+      const html = yield* render(
+        parseMarkdown(
+          lines(
+            "::Tip{text=\"a\"}",
+            "",
+            "Kill :Tip[the *mangler*]{text=\"b\"}."
+          ),
+          { islands: definitions, inlineIslands: definitions }
+        ),
+        { islands: tip, inlineIslands: tip }
+      )
+
+      assert.strictEqual(
+        html,
+        "<div><abbr title=\"a\"></abbr><p>Kill <abbr title=\"b\">the <em>mangler</em></abbr>.</p></div>"
+      )
+      assert.deepStrictEqual(received, [0, 1])
+    }))
+
   it.effect("warns once and renders nothing for unregistered islands, including inherited object properties", () =>
     Effect.gen(function*() {
       const warn = yield* spyWarn

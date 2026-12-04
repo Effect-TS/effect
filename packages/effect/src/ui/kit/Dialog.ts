@@ -178,7 +178,9 @@
  *
  * **Nesting**
  *
- * A dialog drawn inside another one's popup is nested. It finds the dialog
+ * A dialog drawn in an open dialog's view, in its popup or beside it, is
+ * nested, even with a closed dialog in between. Under a closed dialog it is
+ * not. It finds the dialog
  * above it by itself: the outer popup gets `data-nested-dialog-open` and
  * `--nested-dialogs`, the inner one `data-nested`, and only the inner one hears
  * Escape, outside presses and Android's back gesture. Two dialogs under one
@@ -252,7 +254,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -292,7 +294,7 @@ import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transit
  * How a dialog limits the page behind it: `true` for a modal, `"trap-focus"`
  * to keep focus inside but leave the page usable, `false` for neither.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -304,7 +306,7 @@ export const DialogModal = Schema.Union([
 /**
  * How a dialog limits the page behind it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -314,7 +316,7 @@ export type DialogModal = typeof DialogModal.Type
  * How the user opened or closed a dialog. `keyboard` covers Enter and Space
  * on a button and Escape.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -328,7 +330,7 @@ export const DialogInteraction = Schema.Literals([
 /**
  * How the user opened or closed a dialog.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -373,7 +375,7 @@ export type DialogInteraction = typeof DialogInteraction.Type
  *   layer, and makes it non-modal, as the module's **In place** describes.
  *   `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -396,7 +398,7 @@ export const DialogProps = Schema.Struct({
 /**
  * The props of a `Dialog`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -408,7 +410,7 @@ export type DialogProps = typeof DialogProps.Type
  * `modal: false`, or a close request from the browser, such as Android's back
  * gesture.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -424,7 +426,7 @@ export const DialogDismissReason = Schema.Literals([
 /**
  * Why a dialog asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -436,7 +438,7 @@ export type DialogDismissReason = typeof DialogDismissReason.Type
  * with the reason. The consumer decides whether to change `open`. `Settled`
  * reports that the transitions and animations of an open or a close finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -449,7 +451,7 @@ export const DialogEvents = UiSchema.TaggedEnum({
 /**
  * What a `Dialog` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -459,7 +461,7 @@ export type DialogEvents = typeof DialogEvents.Type
  * Where a dialog is in its open or close transition: `starting` for the first
  * frame after it opens, `ending` while it closes, and `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -505,6 +507,14 @@ type DialogUpdate = Component.Update<
 >
 
 const topmost = (model: DialogModel): boolean => model.nestedOpen === 0
+
+// What a dialog shares: `stacked` when it or one above it is open. A value
+// with `open` alone, such as a test's, counts as stacked when open.
+type Shared = { readonly open: boolean; readonly stacked?: boolean | undefined }
+
+// Nested when a dialog above is open, unless it opts out.
+const stacked = (parent: Shared | undefined, props: { readonly nested?: boolean | undefined }): boolean =>
+  (parent?.stacked ?? parent?.open) === true && props.nested !== false
 
 const dismiss = (
   $: DialogUpdate,
@@ -768,21 +778,27 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
-      const outside = (target: Node): boolean => {
+      const backdrop = `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
+      // The portal, and what in it surrounds the popup: the backdrop, the
+      // viewport, the modal layer, and elements around the popup. With
+      // `decor`, also anything in the backdrop outside the popup.
+      const surrounds = (
+        target: Node | null,
+        decor = false
+      ): target is Element => {
         const root = popup()
-        if (root.contains(target) || onTrigger(target)) return false
-        if (current.modal === true) {
-          return isElement(target) && target !== node &&
-            target.closest(dialogPortal) === node &&
-            (target.contains(root) ||
-              target.getAttribute("role") === "presentation")
-        }
+        return isElement(target) && target.closest(dialogPortal) === node &&
+          !root.contains(target) &&
+          (target.contains(root) ||
+            target.getAttribute("role") === "presentation" ||
+            decor && target.closest(backdrop) !== null)
+      }
+      const outside = (target: Node): boolean => {
+        if (popup().contains(target) || onTrigger(target)) return false
+        if (current.modal === true) return target !== node && surrounds(target)
         return node.contains(target) || inKept(target) || !addedSince(target)
       }
-      const hasBackdrop = (): boolean =>
-        node.querySelector(
-          `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
-        ) !== null
+      const hasBackdrop = (): boolean => node.querySelector(backdrop) !== null
       const touches = new Set<number>()
       let pressed: string | undefined
       let dismissing: number | undefined
@@ -825,6 +841,21 @@ const TrackDialog = Mount.makeStream(
         } else {
           pressed = event.pointerType
         }
+      }
+      // A press with any button on what surrounds the popup, or anywhere in
+      // the backdrop outside the popup, focuses the body or a focusable
+      // element around the portal, and the reclaim doesn't take focus back
+      // from either. Keep focus in the modal instead, also for a touch's
+      // compatibility mousedown after a long press opened it. Presses on other
+      // elements, such as a consumer's controls beside the popup, and on a
+      // scrollbar keep their default.
+      const onMouseDown = (event: MouseEvent) => {
+        const target = event.target as Node | null
+        if (
+          current.open && current.modal !== false &&
+          surrounds(target, true) &&
+          !onScrollbar(target, event)
+        ) event.preventDefault()
       }
       const onPointerEnd = (event: PointerEvent) => {
         touches.delete(event.pointerId)
@@ -1078,6 +1109,7 @@ const TrackDialog = Mount.makeStream(
           listenTrees(node, "keydown", onKeyDown, { signal })
           const captured = { capture: true, signal }
           listenTrees(node, "pointerdown", onPointerDown, captured)
+          listenTrees(node, "mousedown", onMouseDown, captured)
           listenTrees(node, "pointerup", onPointerEnd, captured)
           listenTrees(node, "pointercancel", onPointerEnd, captured)
           listenTrees(node, "click", onClick, captured)
@@ -1143,7 +1175,7 @@ const triggerAttrs = <B extends Attributed<B>>(
  * A press on a `DialogTrigger`: the trigger's `id`, if it has one, and how
  * the user pressed it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1156,7 +1188,7 @@ export interface DialogTriggerPress {
  * A `<button>` builder: what `DialogTrigger` accepts as `element`, from the
  * caller's `h.button`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1171,7 +1203,7 @@ export type DialogTriggerElement<Msg, R = never> = Html.Element<
 /**
  * The props of a `DialogTrigger`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1204,7 +1236,7 @@ export interface DialogTriggerProps {
  * Given `onPress`, a click handler of the caller's own, set on `element` or
  * chained after the call, throws at render: pass the message as `onPress`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1297,7 +1329,7 @@ export const DialogTrigger = <Msg, R = never>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1308,7 +1340,10 @@ export const Dialog = Html.component({
   message: DialogMessage,
   events: DialogEvents,
   shares: {
-    value: ({ props }) => ({ open: props.open }),
+    value: ({ props, reads }): Shared => ({
+      open: props.open,
+      stacked: props.open || stacked(reads.parent, props)
+    }),
     collects: {
       schema: Schema.Number,
       onChange: (counts) =>
@@ -1319,12 +1354,12 @@ export const Dialog = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (
         model,
         props
-      ) => (props.open && props.nested !== false ? 1 + model.nestedOpen : 0)
+      ) => (props.nested === false ? 0 : (props.open ? 1 : 0) + model.nestedOpen)
     }
   },
   restore: false
@@ -1392,7 +1427,7 @@ export const Dialog = Html.component({
     const open = props.open
     const shown = open || model.mounted
     const transitionStatus: DialogTransitionStatus = statusOf(model, props)
-    const nested = p.reads.parent !== undefined && props.nested !== false
+    const nested = stacked(p.reads.parent, props)
     const nestedDialogs = model.nestedOpen
     const openMethod = open ? props.openMethod ?? model.openMethod : null
     const activeTrigger = props.triggerId ?? model.trigger

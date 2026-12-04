@@ -201,7 +201,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -229,7 +229,7 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
  * from the top of the list, or the end of the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -238,7 +238,7 @@ export const VirtualListScrollTarget = Virtualizer.ScrollTarget
 /**
  * Where `scrollTo` goes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export type VirtualListScrollTarget = Virtualizer.ScrollTarget
  * leaves an item that is in full view where it is, and otherwise brings in its
  * nearest edge.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -258,7 +258,7 @@ export const VirtualListAlign = Virtualizer.Align
 /**
  * Where an item `scrollTo` goes to ends up in the viewport.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export type VirtualListAlign = Virtualizer.Align
  * A scroll request. The list scrolls once for each request that differs from
  * the last one it received, so change `id` to go to the same target again.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -277,7 +277,7 @@ export const VirtualListScrollTo = Virtualizer.ScrollTo
 /**
  * A scroll request.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export type VirtualListScrollTo = Virtualizer.ScrollTo
  * of an ancestor changes, so a shell that starts or stops scrolling takes or
  * gives back the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const VirtualListScrollContainer = Schema.Union([
 /**
  * The element that scrolls the list when no `viewport` part is applied.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -318,7 +318,7 @@ export type VirtualListScrollContainer = typeof VirtualListScrollContainer.Type
  * `overscan` 3 when omitted. `initialCount` is also what the server renders.
  * `layout: "absolute"` positions each item with a transform.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -347,7 +347,7 @@ export const VirtualListProps = Schema.Struct({
 /**
  * The props of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -376,7 +376,7 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * scroll has ended and the list has stayed still for 100ms, so a burst of
  * wheel ticks reports one start and one end.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -385,7 +385,7 @@ export const VirtualListEvents = Virtualizer.Events
 /**
  * The events of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -470,6 +470,7 @@ const TrackVirtualList = Mount.makeStream(
         let reduced: MediaQueryList | undefined
         const observed = new Set<Element>()
         const watched = new Set<Element>()
+        const framed = new Set<Element>()
 
         const itemsOf = () =>
           Array.from(
@@ -733,9 +734,19 @@ const TrackVirtualList = Mount.makeStream(
           )
         }
 
+        let resizing = false
+        let rebind: ReturnType<typeof setTimeout> | undefined
+
         const resizeObserver = typeof ResizeObserver === "undefined"
           ? null
-          : new ResizeObserver(() => sync())
+          : new ResizeObserver(() => {
+            resizing = true
+            try {
+              sync()
+            } finally {
+              resizing = false
+            }
+          })
         const mutationObserver = typeof MutationObserver === "undefined"
           ? null
           : new MutationObserver(() => sync())
@@ -758,7 +769,16 @@ const TrackVirtualList = Mount.makeStream(
             }
           }
           for (const element of next) {
-            if (!current.has(element)) {
+            if (current.has(element)) continue
+            // Defer new observations to avoid skipped targets and a browser loop error.
+            if (resizing) {
+              rebind ??= setTimeout(() => {
+                rebind = undefined
+                if (disposed) return
+                bind()
+                watchOutside()
+              }, 0)
+            } else {
               resizeObserver?.observe(element, options)
               current.add(element)
             }
@@ -910,9 +930,6 @@ const TrackVirtualList = Mount.makeStream(
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
-            if (viewport !== null && viewport !== list) {
-              resizeObserver?.unobserve(viewport)
-            }
             viewport = next
             look()
             listening = new AbortController()
@@ -933,12 +950,15 @@ const TrackVirtualList = Mount.makeStream(
               window.addEventListener("resize", () => sync(), options)
             } else {
               viewport.addEventListener("scroll", onScroll, options)
-              if (viewport !== list) resizeObserver?.observe(viewport)
             }
             watchOutside()
           } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
+          observeOnly(
+            framed,
+            new Set(viewport === null || viewport === list ? [] : [viewport])
+          )
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -1082,6 +1102,7 @@ const TrackVirtualList = Mount.makeStream(
           clearTimeout(focusTimer)
           focusTimer = setTimeout(onFocus, 0)
         }, { signal: own.signal })
+        bind()
         resizeObserver?.observe(list, { box: "border-box" })
         mutationObserver?.observe(list, {
           childList: true,
@@ -1095,6 +1116,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             clearTimeout(focusTimer)
             clearTimeout(endTimer)
+            clearTimeout(rebind)
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
@@ -1163,7 +1185,7 @@ const step = (
  * as tall as before when the page's scroll position comes back, and not the
  * focused item.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

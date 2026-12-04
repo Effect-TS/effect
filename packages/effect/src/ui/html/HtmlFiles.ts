@@ -46,7 +46,7 @@
  * // runs `Command.interrupt(ReadPreview)`.
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Context from "../../Context.ts"
@@ -62,7 +62,7 @@ import * as files from "./internal/files.ts"
  * A read of a `Blob` failed, such as for a file deleted or changed after the
  * user chose it. `cause` is the browser's error.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -78,7 +78,7 @@ export class FileReadError extends Data.TaggedError("FileReadError")<{
  * It reads `blob.stream()`, so it runs wherever `Blob` does, Node and
  * workers included. Read part of a large file with `blob.slice`.
  *
- * @stability unstable
+ * @stability experimental
  * @category reading
  * @since 4.2.0
  */
@@ -96,7 +96,7 @@ const bytesOf = (blob: Blob): Stream.Stream<Uint8Array, FileReadError> =>
  * Reads `blob` as text in `encoding`, UTF-8 by default, as `TextDecoder`
  * decodes it. Interrupting it cancels the read.
  *
- * @stability unstable
+ * @stability experimental
  * @category reading
  * @since 4.2.0
  */
@@ -115,7 +115,7 @@ export const readAsText = (
  * wherever it goes, the Model and the message log included. For a large
  * image, prefer `URL.createObjectURL`, revoked once the image isn't shown.
  *
- * @stability unstable
+ * @stability experimental
  * @category reading
  * @since 4.2.0
  */
@@ -133,7 +133,7 @@ export const readAsDataUrl = (
  * whether the user can choose more than one file, and the camera a phone
  * opens to capture a new one.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -152,7 +152,7 @@ export interface PickOptions {
  * The browser refuses to open a picker, giving `opened: false`, outside a
  * user's action. A Command issued from a click or key press runs within it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -175,7 +175,7 @@ export interface Picked {
  * stays pending, and its downloads do nothing. A test settles picks and sees
  * downloads with `TestFiles` from `effect/ui/html/testing`.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -188,7 +188,7 @@ export interface Files {
  * The file picker and downloads. It defaults to one whose picks never settle
  * and whose downloads do nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */
@@ -235,7 +235,7 @@ files.load({
 /**
  * The Command behind `pick`, for a story's `.resolve(HtmlFiles.Pick, { opened, files })`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -284,7 +284,7 @@ export const Pick: Command.Factory<PickOptions, Picked> = Command.make(
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -334,7 +334,7 @@ export const pick = <Msg>(
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category downloading
  * @since 4.2.0
  */

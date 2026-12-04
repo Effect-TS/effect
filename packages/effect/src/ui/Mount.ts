@@ -35,7 +35,7 @@
  * // In a view: `h.canvas.onMount(DrawChart({ points: model.points }))`
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
@@ -54,7 +54,7 @@ import * as mountRun from "./internal/mountRun.ts"
 /**
  * Identifies an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -63,7 +63,7 @@ export const TypeId = "~effect/ui/Mount" as const
 /**
  * The type of `TypeId`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -72,7 +72,7 @@ export type TypeId = typeof TypeId
 /**
  * Identifies a mount definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export const DefinitionTypeId = "~effect/ui/Mount/Definition" as const
 /**
  * The type of `DefinitionTypeId`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -109,7 +109,7 @@ export type DefinitionTypeId = typeof DefinitionTypeId
  * focus inside. The body must require no services, so it can start without
  * waiting for an ancestor Layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -135,7 +135,7 @@ export interface Options<
  * body needs and `R` what it requires. Story steps such as `mounted` take a
  * definition and are typed by it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export interface Definition<in Args, out A, in Node = unknown, out R = never> {
 /**
  * Helper types for `Definition`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Definition {
@@ -178,7 +178,7 @@ export declare namespace Definition {
 /**
  * What `make` returns: call it with the mount's args struct to issue it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -203,7 +203,7 @@ export interface Factory<
  * definition's own result, before any `map`, which a story's `mounted` step
  * takes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -276,7 +276,7 @@ export interface Issued<
 /**
  * Phantom variance for an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -290,7 +290,7 @@ export interface Variance<out Msg, out R, in Node, in Source> {
 /**
  * Any issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -300,7 +300,7 @@ export type Any = Issued<any, any, never, never>
  * The result of a mount's definition, before any `map`: what a story's
  * `mounted` step takes. Accepts a definition or an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -311,7 +311,7 @@ export type Result<M> = M extends Definition<infer _Args, infer A, infer _Node, 
 /**
  * The args struct a definition is issued with.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -363,7 +363,7 @@ const makeIssued = (fields: Fields): any => Object.assign(Object.create(Proto), 
 /**
  * Returns `true` if `u` is an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -372,7 +372,7 @@ export const isMount = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId
 /**
  * Returns `true` if `u` is a mount definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -433,7 +433,7 @@ export const isDefinition = (u: unknown): u is Definition.Any => Predicate.hasPr
  * const measure = Measure().pipe(Mount.map((width) => Message.CompletedMeasure({ width })))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -507,7 +507,7 @@ export const make = <
  * const editor = AttachEditor({ text: "" }).pipe(Mount.map((text) => Message.ChangedText({ text })))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -578,7 +578,7 @@ const define = (
  * result. The runtime applies the map of the latest render when the mount
  * ends, so a value the map closes over is current.
  *
- * @stability unstable
+ * @stability experimental
  * @category mapping
  * @since 4.2.0
  */

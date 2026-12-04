@@ -61,3 +61,6 @@
 "@effect/ai/Tool#ResultEncoded":
   replacement: "Tool.ResultEncoded"
   note: "The encoded result includes execution-denied and execution-interrupted variants in both failure modes, plus encoded AiError in return mode."
+"@effect/ai/Tool#make":
+  replacement: "Tool.make"
+  note: "Moved to effect/ai/Tool. `parameters` now takes a schema instead of a record of struct fields, so wrap v3 fields with `Schema.Struct`; `dependencies` take Context.Key values such as Context.Service classes."

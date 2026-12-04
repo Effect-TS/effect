@@ -46,9 +46,10 @@
  * head.meta.map((meta) => meta.content) // => ["Ada's page"]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
+import * as InternalRecord from "../../internal/record.ts"
 import * as Head from "../Head.ts"
 import * as headFold from "../internal/headFold.ts"
 import * as heads from "../internal/heads.ts"
@@ -61,7 +62,7 @@ import * as headAttributes from "./internal/headAttributes.ts"
  * One entry of the HTML vocabulary's head: `Head`'s entries, or one of the
  * HTML ones.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -81,7 +82,7 @@ export type Entry =
 /**
  * A `<meta>` tag, named by `name` or by `property`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -100,7 +101,7 @@ export interface Meta {
  *
  * Links have no `nonce` and no event attributes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -120,7 +121,7 @@ export interface LinkAttributes {
 /**
  * A `<link>` tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -133,7 +134,7 @@ export interface Link {
 /**
  * The `lang` attribute of `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -145,7 +146,7 @@ export interface Lang {
 /**
  * The `dir` attribute of `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -163,7 +164,7 @@ export interface Dir {
  * dropped, and `<` escaped as `\u003c`, so it's safe inside a script tag and
  * two equal values always print the same.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -177,7 +178,7 @@ export interface JsonLd {
 /**
  * Class tokens for `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -189,7 +190,7 @@ export interface HtmlClass {
 /**
  * Class tokens for `<body>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -201,7 +202,7 @@ export interface BodyClass {
 /**
  * A `data-*` attribute of `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -214,7 +215,7 @@ export interface HtmlData {
 /**
  * A `data-*` attribute of `<body>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -228,7 +229,7 @@ export interface BodyData {
  * A `data-*` attribute name. `data-eui` is the framework's marker, so it's
  * excluded.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -241,7 +242,7 @@ export type DataName<N extends string> = N extends "data-eui" ? never
  * dates, bigints or symbols. Deeper levels are checked when the entry is
  * built.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -255,7 +256,7 @@ export type JsonLdValue<A extends object> =
 /**
  * The marker attribute on every head tag the framework writes.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -269,7 +270,7 @@ export const marker = headAttributes.marker
  * Its identity is `key`, else the `name` or `property`. `http-equiv` meta tags
  * and `<meta charset>` belong to the shell and aren't entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -301,7 +302,7 @@ export const meta = (
  * `rel="canonical"` has one entry. Other links are identified by `key`,
  * else by `rel` plus `href`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -315,7 +316,7 @@ export const link = (
 /**
  * Sets the `lang` attribute of `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -324,7 +325,7 @@ export const lang = (code: string): Lang => ({ _tag: "Lang", code })
 /**
  * Sets the `dir` attribute of `<html>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -344,9 +345,8 @@ export const dir = (dir: "ltr" | "rtl"): Dir => ({ _tag: "Dir", dir })
  * isn't `Object.prototype` or `null` (a `Date`, `Map`, `Option` or class
  * instance), or an array holding `NaN`, `Infinity` or `undefined`, throws an
  * error naming its JSON path. In a `head` option that fails the instance.
- * The check runs in every build, not only in development: `effect` has no
- * development switch, and it shares the walk the canonical serialisation
- * makes anyway.
+ * The check also runs in production, since it shares the walk the canonical
+ * serialisation makes anyway.
  *
  * **Example** (Describing a person)
  *
@@ -358,7 +358,7 @@ export const dir = (dir: "ltr" | "rtl"): Dir => ({ _tag: "Dir", dir })
  * entry.json // => '{"@context":"https://schema.org","@type":"Person","name":"Ada \\u003cLovelace>"}'
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -395,7 +395,7 @@ const splitTokens = (
  * browser host removes it once no entry does, even if it was in the shell.
  * Tokens no entry ever contributed are never touched.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -409,7 +409,7 @@ export const htmlClass = (
 /**
  * Adds class tokens to `<body>`. Strings are split on ASCII whitespace.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -436,7 +436,7 @@ const checkDataName = (name: string) => {
  * When the last entry for a name goes away, the browser host removes the
  * attribute, or restores the value the shell had.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -451,7 +451,7 @@ export const htmlData = <const N extends string>(
 /**
  * Sets a `data-*` attribute of `<body>`. `""` means present and empty.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -504,7 +504,7 @@ const canonical = (value: unknown, path: string): unknown => {
     for (const key of Object.keys(value).sort()) {
       const item = (value as Record<string, unknown>)[key]
       if (item === undefined) continue
-      out[key] = canonical(item, pathOf(path, key))
+      InternalRecord.assignProperty(out, key, canonical(item, pathOf(path, key)))
     }
     return out
   }
@@ -517,7 +517,7 @@ const canonical = (value: unknown, path: string): unknown => {
  * The canonical JSON of a value: keys sorted recursively, undefined
  * properties dropped and `<` escaped as `\u003c`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -538,7 +538,7 @@ export const canonicalJson = (value: object): string => JSON.stringify(canonical
  * `html` and `body` hold the attributes set on those elements; `class`
  * lists tokens in the same order.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -563,7 +563,7 @@ export interface HtmlHead extends Head.Head {
  * Maps the folded head of its node, its own entries merged with its
  * children's values, with every HTML field in view.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -601,7 +601,7 @@ export interface Reduce {
  * head.meta.map((meta) => meta.content) // => ["Ada · App"]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -613,7 +613,7 @@ export const reduce = (apply: (below: HtmlHead) => HtmlHead): Reduce => ({
 /**
  * The head with no entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category constants
  * @since 4.2.0
  */
@@ -623,7 +623,7 @@ export const empty: HtmlHead = headAttributes.empty
  * The identity of a meta, link or JSON-LD entry: two entries with the same
  * identity are the same entry. In one node's entries the later one wins.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -651,10 +651,10 @@ export const identity = (entry: Meta | Link | JsonLd): string => {
 }
 
 /**
- * The attributes of a meta or link tag, in a stable order, without the
- * marker.
+ * Returns a meta or link tag's attribute pairs, excluding `data-eui`.
+ * For links, also excludes `nonce` and event attributes.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -682,12 +682,8 @@ const slotsOf = (head: HtmlHead): ReadonlyMap<string, string> => {
   }
   for (const entry of head.links) out.set(identity(entry), linkSignature(entry))
   for (const entry of head.jsonLd) out.set(identity(entry), entry.json)
-  for (const name in head.html.data) {
-    out.set(dataSlot("html", name), head.html.data[name]!)
-  }
-  for (const name in head.body.data) {
-    out.set(dataSlot("body", name), head.body.data[name]!)
-  }
+  for (const [name, value] of headAttributes.data(head.html.data)) out.set(dataSlot("html", name), value)
+  for (const [name, value] of headAttributes.data(head.body.data)) out.set(dataSlot("body", name), value)
   return out
 }
 
@@ -750,12 +746,8 @@ const combine = (
     if (child.html.dir !== undefined) dirValue = child.html.dir
     for (const token of child.html.class) htmlClasses.add(token)
     for (const token of child.body.class) bodyClasses.add(token)
-    for (const [name, value] of Object.entries(child.html.data)) {
-      htmlDataMap.set(name, value)
-    }
-    for (const [name, value] of Object.entries(child.body.data)) {
-      bodyDataMap.set(name, value)
-    }
+    for (const [name, value] of headAttributes.data(child.html.data)) htmlDataMap.set(name, value)
+    for (const [name, value] of headAttributes.data(child.body.data)) bodyDataMap.set(name, value)
   }
   if (conflicted.has("lang")) lang = undefined
   if (conflicted.has("dir")) dirValue = undefined
@@ -810,7 +802,7 @@ const reducer = (entry: Entry): ((below: HtmlHead) => HtmlHead) | undefined =>
  * path. Otherwise `onConflict` gets a `Head.Conflict` with every path that
  * set it, sorted.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
@@ -834,7 +826,7 @@ export const merge: (
  * How the `Html` vocabulary folds its head: `merge`, with the title read from
  * the folded `HtmlHead`.
  *
- * @stability unstable
+ * @stability experimental
  * @category vocabulary
  * @since 4.2.0
  */

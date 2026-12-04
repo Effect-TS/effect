@@ -73,6 +73,14 @@ const pathAt = (at: At): string => typeof at === "string" ? at : at.path
  */
 export const slotSegment = (name: string): string => "[" + escapeKey(name) + "]"
 
+/**
+ * The path of a provider the host at `host` starts: its name with the key `%provider`. A child's key writes
+ * `%` as `%25`, so no child of the host has this path.
+ *
+ * @internal
+ */
+export const hostedPath = (host: string, name: string): string => host + "/" + escapeName(name) + "[%provider]"
+
 // Most names and keys need no escaping, so the regular expressions run only for those that do.
 const escapeName = (name: string): string =>
   name.includes("%") || name.includes("[")

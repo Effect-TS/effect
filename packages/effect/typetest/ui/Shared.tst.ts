@@ -20,7 +20,7 @@ const TipsProvider = Component.define({
   update: ($) => $.model
 })
 
-// Not an owner: it shares nothing.
+// Not a provider: it shares nothing.
 const Plain = Component.define({
   name: "Plain",
   model: Schema.Null,
@@ -48,7 +48,7 @@ const Tip = Html.component({
   }
 })
 
-// Sends to the owner with no `reads` declaration.
+// Sends to the provider with no `reads` declaration.
 const Sender = Component.define({
   name: "Sender",
   model: Schema.Null,
@@ -62,20 +62,20 @@ const Sender = Component.define({
 type TipsShared = Component.Shared<"TipsProvider">
 
 describe("shared state", () => {
-  it("names an owner's requirement, which the owner itself doesn't carry", () => {
+  it("names a provider's requirement, which the provider itself doesn't carry", () => {
     expect<Component.Shared.Of<typeof TipsProvider>>().type.toBe<TipsShared>()
     expect<Component.Requirements<typeof TipsProvider>>().type.toBe<never>()
-    // Owners and other headless components alike.
+    // Providers and other headless components alike.
     expect(TipsProvider).type.toBeAssignableTo<Component.Headless.Any>()
     expect(Plain).type.toBeAssignableTo<Component.Headless.Any>()
   })
 
-  it("puts the owner's requirement in a reader's and a sender's R", () => {
+  it("puts the provider's requirement in a reader's and a sender's R", () => {
     expect<Component.Requirements<typeof Tip>>().type.toBe<TipsShared>()
     expect<Component.Requirements<typeof Sender>>().type.toBe<TipsShared>()
   })
 
-  it("removes the requirement in the owner's closure only, and never with provide", () => {
+  it("removes the requirement in the provider's closure only, and never with provide", () => {
     const def = Html.component({
       name: "Host",
       model: Schema.Null,
@@ -107,14 +107,14 @@ describe("shared state", () => {
     expect<Component.Requirements<typeof provided>>().type.toBe<TipsShared>()
   })
 
-  it("types $.reads in update by the entries of reads, undefined for an optional owner", () => {
+  it("types $.reads in update by the entries of reads, undefined for an optional provider", () => {
     const def = Component.define({
       name: "Reads",
       model: Schema.Null,
       message: TipMessage,
       reads: {
         provider: TipsProvider,
-        maybe: { owner: TipsProvider, optional: true }
+        maybe: { provider: TipsProvider, optional: true }
       }
     })
     def.update(($) => {
@@ -137,7 +137,7 @@ describe("shared state", () => {
       message: TipMessage,
       reads: {
         provider: {
-          owner: TipsProvider,
+          provider: TipsProvider,
           onChange: ({ open }) => open === null ? undefined : TipMessage.Enter({ id: open })
         }
       }
@@ -146,7 +146,7 @@ describe("shared state", () => {
 
   it("checks the schema of shares against its value", () => {
     const options = {
-      name: "Owner",
+      name: "Provider",
       model: Schema.Struct({ n: Schema.Number }),
       message: TipMessage
     }
@@ -166,7 +166,7 @@ describe("shared state", () => {
     })
   })
 
-  it("checks a send against the owner's receives", () => {
+  it("checks a send against the provider's receives", () => {
     Component.define({
       name: "S",
       model: Schema.Null,
@@ -185,18 +185,18 @@ describe("shared state", () => {
     })
   })
 
-  it("rejects an owner that isn't headless, and a component in reads that isn't an owner", () => {
+  it("rejects a provider that isn't headless, and a component in reads that isn't a provider", () => {
     const options = {
       init: () => null,
       update: ($: { readonly model: null }) => $.model,
       view: (h: any) => h.el("p")
     }
-    const NotOwner = Component.define({
-      name: "NotOwner",
+    const NotProvider = Component.define({
+      name: "NotProvider",
       model: Schema.Null,
       message: TipMessage
     })
-    expect(NotOwner.make).type.toBeCallableWith(options)
+    expect(NotProvider.make).type.toBeCallableWith(options)
     const DrawnProvider = Component.define({
       name: "DrawnProvider",
       model: Schema.Null,
@@ -212,7 +212,7 @@ describe("shared state", () => {
     })
   })
 
-  it("checks a scene's shared values against their owner", () => {
+  it("checks a scene's shared values against their provider", () => {
     const steps = Scene.start(Tip, { id: "a" })
     expect(steps.shared(TipsProvider, { open: "a" })).type.not.toRaiseError()
     expect(steps.given(null, {}, [[TipsProvider, { open: "a" }]])).type.not
@@ -224,7 +224,7 @@ describe("shared state", () => {
     }]])
   })
 
-  it("takes an owner as a scene's component", () => {
+  it("takes a provider as a scene's component", () => {
     expect(
       Scene.make(TipsProvider, {}, { elements: Html, view: (_, h) => h.span() })
     ).type.not.toRaiseError()
@@ -254,21 +254,21 @@ describe("shared state", () => {
     expect(SlottedProvider.make).type.not.toBeCallableWith(handlers)
 
     const enabled = Math.random() > 0.5
-    const OwnerDef = Component.define({
-      name: "OwnerDef",
+    const ProviderDef = Component.define({
+      name: "ProviderDef",
       model: Schema.Null,
       message: TipMessage,
       shares: () => 1
     })
-    expect(OwnerDef.make).type.not.toBeCallableWith({
+    expect(ProviderDef.make).type.not.toBeCallableWith({
       ...handlers,
       parts: enabled ? () => ({ label: "ok" }) : undefined
     })
     // @ts-expect-error Property 'parts' is missing
-    OwnerDef.make<{ label: string }>(handlers)
+    ProviderDef.make<{ label: string }>(handlers)
   })
 
-  it("checks an owner against the shared key it adopts", () => {
+  it("checks a provider against the shared key it adopts", () => {
     const TipsValue = Schema.Struct({ open: Schema.NullOr(Schema.String) })
     const Key = Component.sharedKey({
       name: "KeyedTips",
@@ -359,7 +359,7 @@ describe("shared state", () => {
     expect(Component.sharedKey).type.not.toBeCallableWith(missingTags)
   })
 
-  it("drops a send to an optional owner whether it names the owner or its key", () => {
+  it("drops a send to an optional provider whether it names the provider or its key", () => {
     const BarKey = Component.sharedKey({
       name: "Bar",
       schema: Schema.Null,
@@ -389,21 +389,21 @@ describe("shared state", () => {
       }
     }).make({ init: () => null, update: ($) => $.model })
     const enter = TipsMessage.Enter({ id: "a" })
-    const byKeySendsOwner = Component.define({
+    const byKeySendsProvider = Component.define({
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: BarKey, optional: true } }
+      reads: { bar: { provider: BarKey, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(Bar, enter),
       parts: () => ({})
     })
-    const byOwnerSendsKey = Component.define({
+    const byProviderSendsKey = Component.define({
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: Bar, optional: true } }
+      reads: { bar: { provider: Bar, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(BarKey, enter),
@@ -413,15 +413,15 @@ describe("shared state", () => {
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: BarKey, optional: true } }
+      reads: { bar: { provider: BarKey, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(OtherBar, enter),
       parts: () => ({})
     })
-    expect<Component.Headless.Requirements<typeof byKeySendsOwner>>().type
+    expect<Component.Headless.Requirements<typeof byKeySendsProvider>>().type
       .toBe<never>()
-    expect<Component.Headless.Requirements<typeof byOwnerSendsKey>>().type
+    expect<Component.Headless.Requirements<typeof byProviderSendsKey>>().type
       .toBe<never>()
     expect<Component.Headless.Requirements<typeof byKeySendsOther>>().type
       .toBe<Component.Shared<"Bar">>()
@@ -449,7 +449,7 @@ describe("a component that reads its own kind", () => {
       },
       reads: {
         parent: {
-          owner: "self",
+          provider: "self",
           optional: true,
           report: (below, props) => {
             expect(below).type.toBe<number>()
@@ -479,7 +479,7 @@ describe("a component that reads its own kind", () => {
     expect<Component.Requirements<typeof Nest>>().type.toBe<never>()
   })
 
-  it("reads the owners above it in shares, with a schema or an annotated return for its own kind", () => {
+  it("reads the providers above it in shares, with a schema or an annotated return for its own kind", () => {
     const Lock = Schema.Struct({ disabled: Schema.Boolean })
     const above = Component.define({
       name: "Above",
@@ -492,12 +492,12 @@ describe("a component that reads its own kind", () => {
       },
       reads: {
         tips: TipsProvider,
-        maybe: { owner: TipsProvider, optional: true }
+        maybe: { provider: TipsProvider, optional: true }
       }
     })
     expect(above.reads!.tips).type.toBe<typeof TipsProvider>()
     expect(above.reads!.maybe).type.toBe<{
-      owner: typeof TipsProvider
+      provider: typeof TipsProvider
       optional: true
     }>()
     Component.define({
@@ -505,7 +505,7 @@ describe("a component that reads its own kind", () => {
       props: Schema.Struct({ disabled: Schema.Boolean }),
       model: Schema.Null,
       message: NestMessage,
-      reads: { parent: { owner: "self", optional: true } },
+      reads: { parent: { provider: "self", optional: true } },
       shares: {
         value: ({ model, props, reads }) => {
           expect(model).type.toBe<null>()
@@ -526,7 +526,7 @@ describe("a component that reads its own kind", () => {
         expect(reads.parent).type.toBe<{ disabled: boolean } | undefined>()
         return { disabled: reads.parent?.disabled === true }
       },
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
     Component.define({
       name: "Neither",
@@ -536,7 +536,7 @@ describe("a component that reads its own kind", () => {
         // @ts-expect-error Give shares a schema, or annotate what value returns, to read its own kind in it
         disabled: reads.parent?.disabled === true
       }),
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
   })
 
@@ -546,7 +546,7 @@ describe("a component that reads its own kind", () => {
       model: Schema.Null,
       message: NestMessage,
       shares: () => ({ open: true }),
-      reads: { parent: { owner: "self" as const } }
+      reads: { parent: { provider: "self" as const } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Uncollected",
@@ -555,7 +555,7 @@ describe("a component that reads its own kind", () => {
       shares: () => ({ open: true }),
       reads: {
         parent: {
-          owner: "self" as const,
+          provider: "self" as const,
           optional: true as const,
           report: () => 1
         }
@@ -565,7 +565,7 @@ describe("a component that reads its own kind", () => {
       name: "Bare",
       model: Schema.Null,
       message: NestMessage,
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
     expect(Bare.make).type.not.toBeCallableWith({
       init: () => null,

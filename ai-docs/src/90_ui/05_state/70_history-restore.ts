@@ -13,7 +13,12 @@ import { Html } from "effect/ui/html"
 // an instance that restores saved state replays `init` for its Commands.
 // Pipe an init Command through `Command.skipOnRestore` to skip it when restoring
 // work already recorded in the Model. Fresh mounts and hydration from server
-// state still run it. Owners of shared state restore like any other component.
+// state still run it. Providers of shared state restore like any other
+// component.
+// A provider hosted with `Component.provide` is saved with the host,
+// and a reload brings it back on the host's first mount. Back and forward
+// leave it alone while the host stays mounted. With `restore: false` it
+// starts from `init` after a reload.
 // Pass `restore: false` to `BrowserRouter.layer`, `BrowserRouter.layerHash`, or
 // `Router.memory` to disable saving and restoring state for the whole router.
 

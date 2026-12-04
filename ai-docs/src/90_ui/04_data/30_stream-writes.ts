@@ -6,7 +6,7 @@
  */
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { Command } from "effect/ui"
-import { LiveNotes } from "./20_stream-queries.ts"
+import { LiveNotes, reconnect } from "./20_stream-queries.ts"
 import { applyChange, LiveNote, NoteSync } from "./fixtures/NoteSync.ts"
 
 // Why an overlay: a run that only patches an open stream doesn't reopen it.
@@ -53,6 +53,7 @@ export const LiveNotesLayer = LiveNotes.toLayer(
     const written = yield* WrittenNotes
     return ({ folderId }) =>
       sync.changes(folderId).pipe(
+        reconnect,
         Stream.mapAccum(
           (): ReadonlyMap<string, LiveNote> => new Map(),
           (rows, change) => {

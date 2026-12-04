@@ -165,7 +165,7 @@
  * if (html.includes("role=\"menuitem\"")) throw new Error("a panel link is a menu item")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -223,7 +223,7 @@ import * as Positioning from "./Positioning.ts"
  *   `Positioning` describes them. The popup shows below the trigger by
  *   default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -238,7 +238,7 @@ export const NavigationMenuProps = Schema.Struct({
 /**
  * The props of a `NavigationMenu`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -248,7 +248,7 @@ export type NavigationMenuProps = typeof NavigationMenuProps.Type
  * Why a navigation menu asks to open a panel: a press on its trigger, the
  * mouse resting on it, or the key that opens it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -261,7 +261,7 @@ export const NavigationMenuOpenReason = Schema.Literals([
 /**
  * Why a navigation menu asks to open a panel.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -272,7 +272,7 @@ export type NavigationMenuOpenReason = typeof NavigationMenuOpenReason.Type
  * pointer leaving a panel opened by hover, a press outside, Escape, focus
  * leaving, or a press on a link with `closeOnClick`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -288,7 +288,7 @@ export const NavigationMenuDismissReason = Schema.Literals([
 /**
  * Why a navigation menu asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -301,7 +301,7 @@ export type NavigationMenuDismissReason = typeof NavigationMenuDismissReason.Typ
  * consumer decides whether to change `value`. `Settled` reports that the
  * transitions and animations of an open or a close finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -314,7 +314,7 @@ export const NavigationMenuEvents = UiSchema.TaggedEnum({
 /**
  * What a `NavigationMenu` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -325,7 +325,7 @@ export type NavigationMenuEvents = typeof NavigationMenuEvents.Type
  * the first frame after it opens, `"ending"` while it closes, `null`
  * otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -677,7 +677,7 @@ const TrackNavigationPanel = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -688,7 +688,7 @@ export const NavigationMenu = Html.component({
   message: NavigationMenuMessage,
   events: NavigationMenuEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -958,7 +958,7 @@ export const NavigationMenu = Html.component({
           TrackNavigationList({
             scope,
             vertical: props.orientation === "vertical",
-            rtl: provided(p.reads.provider)
+            rtl: provided(p.reads.direction)
           })
         )),
       item: p.part("li", (b) => b),

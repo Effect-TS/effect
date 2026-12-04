@@ -88,4 +88,33 @@ describe("Worker", () => {
       const exit = yield* Fiber.await(fiber)
       assert.isTrue(Exit.isFailure(exit))
     }).pipe(Effect.provide(spawnerLayer)))
+
+  it.effect("run discards messages buffered for a failed run", () =>
+    Effect.gen(function*() {
+      const posted: Array<string> = []
+      let runs = 0
+      let replacementDeferred: Deferred.Deferred<never, WorkerError> | undefined
+      const platform = makePlatform(({ deferred, emit }) => {
+        if (runs++ === 0) {
+          Deferred.doneUnsafe(deferred, exitError)
+        } else {
+          replacementDeferred = deferred
+          emit([0])
+        }
+      })
+      const worker = yield* platform.spawn<never, string>(0).pipe(
+        Effect.provideService(Worker.Spawner, () => ({
+          postMessage: ([, message]: [0, string]) => {
+            posted.push(message)
+            Deferred.doneUnsafe(replacementDeferred!, exitError)
+          }
+        }))
+      )
+
+      yield* worker.send("stale")
+      yield* Effect.flip(worker.run(() => Effect.void))
+      yield* worker.send("retry")
+      yield* Effect.flip(worker.run(() => Effect.void))
+      assert.deepStrictEqual(posted, ["retry"])
+    }))
 })

@@ -3,12 +3,12 @@ import type * as Component from "../Component.ts"
 import * as View from "../View.ts"
 import { sharedEqual } from "./equal.ts"
 import * as Kernel from "./kernel.ts"
-import { keyOf, noReports, ownerValue, readsOf } from "./shared.ts"
+import { keyOf, noReports, providerValue, readsOf } from "./shared.ts"
 
 type Inst = Kernel.Instance
 
 /** @internal */
-export interface Owning extends Kernel.Owned {
+export interface Providing extends Kernel.Provided {
   value: unknown
   readonly readers: Set<Inst>
   seq: number | undefined | void
@@ -16,12 +16,12 @@ export interface Owning extends Kernel.Owned {
 }
 
 interface Reading {
-  readonly owners: Map<Component.SharedKey.Any, Inst>
+  readonly providers: Map<Component.SharedKey.Any, Inst>
   readonly seen: Map<Inst, unknown>
 }
 
 interface Shared {
-  readonly owners: Set<Inst>
+  readonly providers: Map<string, Set<Inst>>
   readonly readers: Set<Inst>
   readonly hidden: WeakSet<Inst>
   readonly rounds: Array<Inst>
@@ -36,7 +36,7 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
   let shared = tree.shared as Shared | undefined
   if (shared === undefined) {
     const made: Shared = shared = {
-      owners: new Set(),
+      providers: new Map(),
       readers: new Set(),
       hidden: new WeakSet(),
       rounds: [],
@@ -63,14 +63,14 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
 
 const run = (shared: Shared, idle: boolean): boolean => {
   if (shared.rounds.length > 0) {
-    for (const owner of shared.rounds.splice(0)) round(owner)
+    for (const provider of shared.rounds.splice(0)) round(provider)
     return true
   }
   if (!idle) return false
   if (shared.due.size > 0) {
-    for (const owner of Array.from(shared.due)) {
-      shared.due.delete(owner)
-      collect(owner)
+    for (const provider of Array.from(shared.due)) {
+      shared.due.delete(provider)
+      collect(provider)
     }
     return true
   }
@@ -95,31 +95,56 @@ const within = (inst: Inst, top: Inst): boolean => {
   return false
 }
 
+/**
+ * Where the readers of `provider` are: below it, or for a hosted provider below its host, the host included.
+ *
+ * @internal
+ */
+export const readersPrefix = (provider: Inst): string => (provider.scope ?? provider.path) + "/"
+
+// Slot paths are prefixes of the reader's path, so searching its prefixes longest first finds the nearest provider.
+// A remount starts before the old instance closes, so at one prefix the later provider at the same path wins, and
+// providers at the reader's own path are skipped.
 const above = (
   inst: Inst,
-  test: (owner: Inst) => boolean
+  test: (provider: Inst) => boolean
 ): Inst | undefined => {
-  let found: Inst | undefined
-  const paths = [inst.path]
-  for (let at = inst.parent; at !== undefined; at = at.parent) {
-    if (at.under !== undefined) paths.push(at.under + "/")
+  const providers = sharedOf(inst.tree).providers
+  const path = inst.path + "/"
+  for (let end = path.length; end > 1; end = path.lastIndexOf("/", end - 2) + 1) {
+    const at = providers.get(path.slice(0, end))
+    if (at === undefined) continue
+    let found: Inst | undefined
+    for (const provider of at) {
+      if (
+        !provider.closed && provider.path !== inst.path && (found === undefined || provider.path === found.path) &&
+        test(provider)
+      ) found = provider
+    }
+    if (found !== undefined) return found
   }
-  if (inst.under !== undefined) paths.push(inst.under + "/")
-  for (const owner of sharedOf(inst.tree).owners) {
-    const prefix = owner.path + "/"
-    if (
-      !owner.closed && paths.some((path) => path.startsWith(prefix)) &&
-      test(owner) &&
-      (found === undefined || owner.path.length > found.path.length)
-    ) found = owner
-  }
-  return found
 }
 
-const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
+const nearest = (inst: Inst, key: Component.SharedKey.Any) =>
+  above(inst, (provider) => keyOf(definitionOf(provider)) === key)
+
+/**
+ * Reads the nearest shared provider's value at or above `inst`, or returns `undefined` if none exists.
+ *
+ * @internal
+ */
+export const peek = (
+  inst: Inst,
+  key: Component.SharedKey.Any
+): { readonly value: unknown } | undefined => {
+  const provider = inst.providing !== undefined && !inst.closed && keyOf(definitionOf(inst)) === key
+    ? inst
+    : nearest(inst, key)
+  return provider === undefined ? undefined : { value: (provider.providing as Providing).value }
+}
 
 const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
-  const other = above(inst, (owner) => definitionOf(owner).name === key.name)
+  const other = above(inst, (provider) => definitionOf(provider).name === key.name)
   return other === undefined
     ? "and no " + key.name + " is above it"
     : "but a different component with the same name is above it at " +
@@ -129,39 +154,39 @@ const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
 const bindAll = (inst: Inst): boolean => {
   const reading = inst.reading as Reading
   for (const read of readsOf(definitionOf(inst))) {
-    const owned = read.key
-    const was = reading.owners.get(owned)
-    const owner = owned["~owner"]?.(inst) ?? nearest(inst, owned)
-    if (owner === was && (owner !== undefined || read.optional)) continue
+    const key = read.key
+    const was = reading.providers.get(key)
+    const provider = key["~provider"]?.(inst) ?? nearest(inst, key)
+    if (provider === was && (provider !== undefined || read.optional)) continue
     Kernel.markDirty(inst)
     if (was !== undefined) {
-      reading.owners.delete(owned)
+      reading.providers.delete(key)
       reading.seen.delete(was)
-      ;(was.owning as Owning).readers.delete(inst)
+      ;(was.providing as Providing).readers.delete(inst)
       if (read.report !== undefined) due(was)
     }
-    if (owner === undefined) {
+    if (provider === undefined) {
       if (read.optional) continue
       fail(
         inst,
         "shared",
         new Error(
-          inst.path + " reads the shared state of " + owned.name + ", " +
-            absent(inst, owned)
+          inst.path + " reads the shared state of " + key.name + ", " +
+            absent(inst, key)
         )
       )
       return false
     }
-    const owning = owner.owning as Owning
-    reading.owners.set(owned, owner)
-    owning.readers.add(inst)
-    if (read.onChange !== undefined) reading.seen.set(owner, owning.value)
+    const providing = provider.providing as Providing
+    reading.providers.set(key, provider)
+    providing.readers.add(inst)
+    if (read.onChange !== undefined) reading.seen.set(provider, providing.value)
   }
   return true
 }
 
 /**
- * Binds a reader to its owners again, once the services it found one through have settled or been replaced.
+ * Binds a reader to its providers again, once the services it found one through have settled or been replaced.
  *
  * @internal
  */
@@ -174,15 +199,15 @@ export const first = (inst: Inst): void => {
   const definition = definitionOf(inst)
   const reads = readsOf(definition)
   if (reads.length > 0) {
-    const reading: Reading = { owners: new Map(), seen: new Map() }
+    const reading: Reading = { providers: new Map(), seen: new Map() }
     inst.reading = reading
     if (!bindAll(inst)) return leave(inst)
     sharedOf(inst.tree).readers.add(inst)
-    inst.look = (owner) => (reading.owners.get(keyOf(owner))?.owning as Owning | undefined)?.value
+    inst.look = (provider) => (reading.providers.get(keyOf(provider))?.providing as Providing | undefined)?.value
   }
   if (definition.shares !== undefined) {
-    const saved = inst.owning
-    const owning: Owning = {
+    const saved = inst.providing
+    const providing: Providing = {
       value: undefined,
       readers: new Set(),
       seq: undefined,
@@ -190,8 +215,10 @@ export const first = (inst: Inst): void => {
       collected: saved?.collected ?? noReports,
       held: saved?.held ?? false
     }
-    inst.owning = owning
-    sharedOf(inst.tree).owners.add(inst)
+    inst.providing = providing
+    const providers = sharedOf(inst.tree).providers
+    const prefix = readersPrefix(inst)
+    providers.set(prefix, (providers.get(prefix) ?? new Set()).add(inst))
     refresh(inst, undefined)
     if (saved?.collected !== undefined && !saved.held) due(inst)
   }
@@ -200,16 +227,16 @@ export const first = (inst: Inst): void => {
 }
 
 /** @internal */
-export const restored = (owner: Inst): void => {
-  const owning = owner.owning as Owning | undefined
-  if (owning === undefined || owner.closed) return
-  owning.held = false
-  due(owner)
+export const restored = (provider: Inst): void => {
+  const providing = provider.providing as Providing | undefined
+  if (providing === undefined || provider.closed) return
+  providing.held = false
+  due(provider)
 }
 
-const due = (owner: Inst): void => {
-  const tree = owner.tree
-  sharedOf(tree).due.add(owner)
+const due = (provider: Inst): void => {
+  const tree = provider.tree
+  sharedOf(tree).due.add(provider)
   Kernel.wake(tree)
 }
 
@@ -217,13 +244,17 @@ const leave = (inst: Inst): void => {
   report(inst)
   const reading = inst.reading as Reading | undefined
   if (reading !== undefined) {
-    for (const owner of reading.owners.values()) {
-      ;(owner.owning as Owning).readers.delete(inst)
+    for (const provider of reading.providers.values()) {
+      ;(provider.providing as Providing).readers.delete(inst)
     }
   }
   const shared = sharedOf(inst.tree)
   shared.readers.delete(inst)
-  if (inst.owning !== undefined) shared.owners.delete(inst)
+  if (inst.providing !== undefined) {
+    const prefix = readersPrefix(inst)
+    const at = shared.providers.get(prefix)
+    if (at?.delete(inst) && at.size === 0) shared.providers.delete(prefix)
+  }
 }
 
 /** @internal */
@@ -233,38 +264,38 @@ export const sync = (
   seq: number | undefined | void
 ): void => {
   inst.reselect?.()
-  if (inst.owning !== undefined && !refresh(inst, seq)) return
+  if (inst.providing !== undefined && !refresh(inst, seq)) return
   report(inst)
   const sends = next?.sends as ReadonlyArray<Component.Send> | undefined
   if (sends !== undefined && sends.length > 0) send(inst, sends, seq)
 }
 
 const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
-  const owning = inst.owning as Owning
+  const providing = inst.providing as Providing
   let value: unknown
   try {
-    value = ownerValue(
+    value = providerValue(
       definitionOf(inst),
       inst.model,
       inst.props,
       inst.look,
-      owning.collected
+      providing.collected
     )
   } catch (error) {
     fail(inst, "shares", error)
     return false
   }
-  if (sharedEqual(owning.value, value)) return true
-  owning.value = value
-  owning.seq = seq
+  if (sharedEqual(providing.value, value)) return true
+  providing.value = value
+  providing.seq = seq
   let listened = false
-  for (const reader of owning.readers) {
+  for (const reader of providing.readers) {
     if (reader.closed) continue
     Kernel.markDirty(reader)
     if ((reader.reading as Reading).seen.has(inst)) listened = true
   }
-  if (listened && !owning.round) {
-    owning.round = true
+  if (listened && !providing.round) {
+    providing.round = true
     sharedOf(inst.tree).rounds.push(inst)
   }
   return true
@@ -273,11 +304,11 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
 /**
  * @internal
  *
- * An owner that reads others refreshes as it renders, once its props are final. Refreshing when an owner above
+ * A provider that reads others refreshes as it renders, once its props are final. Refreshing when a provider above
  * changes would give its readers' `onChange` a value made from old props.
  */
 export const rendered = (inst: Inst): void => {
-  if (inst.owning !== undefined && inst.reading !== undefined) {
+  if (inst.providing !== undefined && inst.reading !== undefined) {
     refresh(inst, undefined)
   }
 }
@@ -287,9 +318,9 @@ const report = (inst: Inst): void => {
   if (reading === undefined) return
   for (const read of readsOf(definitionOf(inst))) {
     if (read.report === undefined) continue
-    const owner = reading.owners.get(read.key)
-    if (owner !== undefined && definitionOf(owner).collects !== undefined) {
-      due(owner)
+    const provider = reading.providers.get(read.key)
+    if (provider !== undefined && definitionOf(provider).collects !== undefined) {
+      due(provider)
     }
   }
 }
@@ -307,36 +338,36 @@ const count = (
   return false
 }
 
-const countShared = (owner: Inst): boolean =>
+const countShared = (provider: Inst): boolean =>
   count(
-    sharedOf(owner.tree).passes,
-    owner,
+    sharedOf(provider.tree).passes,
+    provider,
     "shares",
     " sent its readers' onChange or changed its reports " + max +
       " times in one flush. A reader whose onChange or report answers the shared value with a change of it loops: answer with a value that settles."
   )
 
-const round = (owner: Inst): void => {
-  const owning = owner.owning as Owning
-  owning.round = false
-  if (owner.closed) return
-  const value = owning.value
-  const seq = owning.seq
+const round = (provider: Inst): void => {
+  const providing = provider.providing as Providing
+  providing.round = false
+  if (provider.closed) return
+  const value = providing.value
+  const seq = providing.seq
   let counted = false
-  for (const reader of Array.from(owning.readers)) {
+  for (const reader of Array.from(providing.readers)) {
     const reading = reader.reading as Reading
     if (
-      reader.closed || !reading.seen.has(owner) ||
-      sharedEqual(reading.seen.get(owner), value)
+      reader.closed || !reading.seen.has(provider) ||
+      sharedEqual(reading.seen.get(provider), value)
     ) continue
     if (!counted) {
       counted = true
-      if (!countShared(owner)) return
+      if (!countShared(provider)) return
     }
-    reading.seen.set(owner, value)
+    reading.seen.set(provider, value)
     const read = readsOf(definitionOf(reader)).find((read) =>
       read.onChange !== undefined &&
-      reading.owners.get(read.key) === owner
+      reading.providers.get(read.key) === provider
     )!
     let message: unknown
     try {
@@ -348,27 +379,27 @@ const round = (owner: Inst): void => {
       Kernel.send(reader, message, {
         _tag: "Shared",
         name: read.name,
-        path: owner.path,
+        path: provider.path,
         seq
       })
     }
-    if (owner.closed) return
+    if (provider.closed) return
   }
 }
 
-const collect = (owner: Inst): void => {
-  const collects = definitionOf(owner).collects
-  const owning = owner.owning as Owning
-  if (collects === undefined || owner.closed || owning.held) return
+const collect = (provider: Inst): void => {
+  const collects = definitionOf(provider).collects
+  const providing = provider.providing as Providing
+  if (collects === undefined || provider.closed || providing.held) return
   const reports: Array<unknown> = []
-  const hidden = sharedOf(owner.tree).hidden
-  for (const reader of owning.readers) {
+  const hidden = sharedOf(provider.tree).hidden
+  for (const reader of providing.readers) {
     if (reader.closed || hidden.has(reader)) continue
     const reading = reader.reading as Reading
     for (const read of readsOf(definitionOf(reader))) {
       if (
         read.report === undefined ||
-        reading.owners.get(read.key) !== owner
+        reading.providers.get(read.key) !== provider
       ) continue
       try {
         reports.push(
@@ -383,18 +414,18 @@ const collect = (owner: Inst): void => {
       }
     }
   }
-  if (sharedEqual(owning.collected, reports) || !countShared(owner)) return
-  owning.collected = reports
+  if (sharedEqual(providing.collected, reports) || !countShared(provider)) return
+  providing.collected = reports
   // Its parts read `p.collected`, and its shared value may derive from it.
-  Kernel.markDirty(owner)
-  if (!refresh(owner, undefined) || collects.onChange === undefined) return
+  Kernel.markDirty(provider)
+  if (!refresh(provider, undefined) || collects.onChange === undefined) return
   let message: unknown
   try {
     message = collects.onChange(reports as Array<never>)
   } catch (error) {
-    return fail(owner, "shares", error)
+    return fail(provider, "shares", error)
   }
-  Kernel.send(owner, message, { _tag: "Collected" })
+  Kernel.send(provider, message, { _tag: "Collected" })
 }
 
 const send = (
@@ -407,16 +438,16 @@ const send = (
       sharedOf(inst.tree).sends,
       inst,
       "send",
-      " sent to its owners " + max +
+      " sent to its providers " + max +
         " times in one flush. Updates that answer each other loop: answer a send with state, or send from a user event."
     )
   ) return
   for (let index = 0; index < sends.length; index++) {
     if (inst.closed) return
     const key = keyOf(sends[index]!.owner)
-    const owner = nearest(inst, key)
-    if (owner !== undefined) {
-      Kernel.send(owner, sends[index]!.message, {
+    const provider = nearest(inst, key)
+    if (provider !== undefined) {
+      Kernel.send(provider, sends[index]!.message, {
         _tag: "Send",
         path: inst.path,
         seq

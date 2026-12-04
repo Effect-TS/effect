@@ -12,7 +12,7 @@
   note: "Moved into core Effect with the same named durable race behavior."
 "@effect/workflow/Activity#retry":
   replacement: "effect/workflow/Activity#retry"
-  note: "Moved into core Effect and updated to v4 Effect.retry option types."
+  note: "Moved into core Effect and updated to v4 Effect.retry option types. Passing a schedule makes the retry durable: delays use DurableClock.sleep, and a name is required unless the effect is a bare Activity."
 "@effect/workflow/Activity#TypeId":
   replacement: "none"
   note: "The activity marker is private in v4. Use Activity, Activity.Any, or Activity.AnyWithProps constraints."

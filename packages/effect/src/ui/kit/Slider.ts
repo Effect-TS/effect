@@ -163,7 +163,7 @@
  * if (!input[0].includes('value="40"') || !html.includes("--slider-thumb-position:40%")) throw new Error("the thumb isn't at 40")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -179,7 +179,7 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag, ownStyle, withStyle } from "./internal/attributes.ts"
 import { type Directed, rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
-import { focusVisible, followPointer } from "./internal/dom.ts"
+import { focusVisible, focusWith, followPointer } from "./internal/dom.ts"
 import { clamp, cssPercent } from "./internal/range.ts"
 
 // One number, or one per thumb.
@@ -207,7 +207,7 @@ type Value = typeof Value.Type
  *   drag goes on with the other thumb; `"none"` stops at it.
  * - `disabled`: disables every input, and the slider emits nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -228,7 +228,7 @@ export const SliderProps = Schema.Struct({
 /**
  * The props of a `Slider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -239,7 +239,7 @@ export type SliderProps = typeof SliderProps.Type
  * `Committed` reports the value once a drag or a key press is done. `value` is
  * a number when the `value` prop is, and an array otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -251,7 +251,7 @@ export const SliderEvents = UiSchema.TaggedEnum({
 /**
  * What a `Slider` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -636,7 +636,7 @@ const released: SliderModel = {
 
 const settingsIn = (
   $: { readonly props: SliderProps; readonly model: SliderModel } & Directed
-): Settings => settingsOf($.props, rightToLeft($.reads.provider, $.model.rtl))
+): Settings => settingsOf($.props, rightToLeft($.reads.direction, $.model.rtl))
 
 // -- the pointer -------------------------------------------------------------
 
@@ -795,9 +795,7 @@ const TrackPointer = Mount.makeStream(
           }
           try {
             input.blur()
-            input.focus(
-              { preventScroll: true, focusVisible: true } as FocusOptions
-            )
+            focusWith(input, true)
           } finally {
             for (const name of focusEvents) {
               view.removeEventListener(name, hush, { capture: true })
@@ -828,9 +826,7 @@ const TrackPointer = Mount.makeStream(
             if (next.pressed < 0) return
             const input = thumbsIn(node).find((thumb) => thumb.index === next.pressed)?.input
             if (input !== undefined && document.activeElement !== input) {
-              input.focus(
-                { preventScroll: true, focusVisible: false } as FocusOptions
-              )
+              focusWith(input, false)
             }
           })).pipe(Effect.forkScoped)
       })
@@ -879,7 +875,7 @@ const hidden =
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -890,7 +886,7 @@ export const Slider = Html.component({
   message: SliderMessage,
   events: SliderEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -1028,7 +1024,7 @@ export const Slider = Html.component({
             pressed: dragging ? model.pressed : -1,
             disabled: s.disabled,
             vertical: s.vertical,
-            css: p.reads.provider === undefined
+            css: p.reads.direction === undefined
           })
         )),
       track: p.part(state),

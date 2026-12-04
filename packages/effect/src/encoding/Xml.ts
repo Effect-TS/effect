@@ -22,6 +22,7 @@ import * as Cause from "../Cause.ts"
 import * as Channel from "../Channel.ts"
 import * as Data from "../Data.ts"
 import * as Effect from "../Effect.ts"
+import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
 import { isWellFormed } from "../String.ts"
@@ -278,7 +279,8 @@ export type Event =
  * instructions are dropped.
  *
  * When the events were decoded with `namespaces: "strict"`, `namespace` and
- * `localName` give the element's resolved name. Otherwise they are absent.
+ * `localName` give the element's resolved name, and `namespaces` the bindings
+ * in scope at it. Otherwise they are absent.
  *
  * @stability experimental
  * @category models
@@ -299,8 +301,49 @@ export interface Element {
    * @since 4.1.5
    */
   readonly localName?: string | undefined
+  /**
+   * Namespace bindings in scope at the element, with `namespaces: "strict"`.
+   *
+   * @since 4.2.1
+   */
+  readonly namespaces?: Namespaces | undefined
   readonly attributes: Readonly<Record<string, string>>
   readonly children: ReadonlyArray<Element | string>
+}
+
+/**
+ * Namespace bindings in scope at a collected element.
+ *
+ * **Details**
+ *
+ * `declarations` maps prefixes to namespace URIs; `parent` links to inherited
+ * bindings, including those from outside the collected tree. Elements without
+ * declarations share their parent's bindings. Lookups use the nearest declaration.
+ * The key `""` denotes the default namespace; an empty URI clears it.
+ * The `xml` prefix is always bound and is not listed.
+ *
+ * @see {@link resolveQName} for resolving a qualified name in a value
+ * @see {@link attribute} for reading an attribute by namespace
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.1
+ */
+export interface Namespaces {
+  readonly declarations: Readonly<Record<string, string>>
+  readonly parent: Namespaces | undefined
+}
+
+/**
+ * Name returned by `resolveQName`, with `namespace: ""` when no namespace applies.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.1
+ */
+export interface QName {
+  readonly namespace: string
+  readonly localName: string
 }
 
 /**
@@ -358,8 +401,9 @@ export interface DecodeOptions {
  *
  * `maxElementSize` is the maximum size of one collected element, counted as
  * the UTF-16 code units of its names, attribute names and values, and text.
- * `namespace` and `localName` are not counted. Defaults to 16 MiB; `Infinity`
- * disables the limit. Invalid options throw when the channel is created.
+ * `namespace`, `localName` and `namespaces` are not counted. Defaults to
+ * 16 MiB; `Infinity` disables the limit. Invalid options throw when the
+ * channel is created.
  *
  * @stability experimental
  * @category configuration
@@ -499,6 +543,9 @@ export const decode = <IE = never, Done = unknown>(options?: DecodeOptions): Cha
  * paths start at the root, an element nested in a matched element is part of
  * its tree and is not emitted separately.
  *
+ * With events decoded using `namespaces: "strict"`, each element's `namespaces`
+ * includes bindings inherited from ancestors outside the collected tree.
+ *
  * **Gotchas**
  *
  * - A path that does not start at the root element matches nothing.
@@ -567,6 +614,118 @@ export const elements = <IE = never, Done = unknown>(
   const segments = Array.from(path, parseSegment)
   const maxElementSize = checkLimit("maxElementSize", options?.maxElementSize, defaultMaxElementSize)
   return makeChannel<Event, Element, IE, Done>(() => new Collector(segments, maxElementSize))
+}
+
+/**
+ * Returns an attribute's value by namespace URI and local name, or `Option.none()`
+ * if absent.
+ *
+ * **Details**
+ *
+ * Matches prefixed attributes by their bound namespace URI. Unprefixed
+ * attributes use `namespace: ""`, regardless of the default namespace.
+ * Use `http://www.w3.org/2000/xmlns/` to read the element's own namespace
+ * declarations, with local name `xmlns` for the default declaration.
+ *
+ * **Gotchas**
+ *
+ * - Requires an element collected from events decoded with `namespaces: "strict"`.
+ *   Throws if the element has no `namespaces`.
+ *
+ * **Example** (Reading `xsi:type`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option, Stream } from "effect"
+ * import { Xml } from "effect/encoding"
+ *
+ * const xsi = "http://www.w3.org/2001/XMLSchema-instance"
+ * const xml = `<r xmlns:i="${xsi}"><a i:type="Order"/></r>`
+ *
+ * const [a] = await Effect.runPromise(
+ *   Stream.make(xml).pipe(
+ *     Stream.pipeThroughChannel(Xml.decodeString({ namespaces: "strict" })),
+ *     Stream.pipeThroughChannel(Xml.elements(["r", "a"])),
+ *     Stream.runCollect
+ *   )
+ * )
+ * Xml.attribute(a, xsi, "type") // => Option.some("Order")
+ * ```
+ *
+ * @see {@link resolveQName} for resolving a qualified name in a value
+ *
+ * @stability experimental
+ * @category accessors
+ * @since 4.2.1
+ */
+export const attribute = (element: Element, namespace: string, localName: string): Option.Option<string> => {
+  const namespaces = namespacesOf(element)
+  const attributes = element.attributes
+  if (namespace === xmlnsNamespace) {
+    const name = localName === "xmlns" ? localName : `xmlns:${localName}`
+    return Object.hasOwn(attributes, name) ? Option.some(attributes[name]) : Option.none()
+  }
+  if (namespace === "") {
+    // The xmlns attribute belongs to the xmlns namespace
+    return localName !== "xmlns" && !localName.includes(":") && Object.hasOwn(attributes, localName)
+      ? Option.some(attributes[localName])
+      : Option.none()
+  }
+  for (const name in attributes) {
+    if (!Object.hasOwn(attributes, name)) continue
+    const colon = name.length - localName.length - 1
+    if (colon > 0 && name.charCodeAt(colon) === COLON && name.endsWith(localName)) {
+      const prefix = name.slice(0, colon)
+      if (lookupNamespace(namespaces, prefix) === namespace) return Option.some(attributes[name])
+    }
+  }
+  return Option.none()
+}
+
+/**
+ * Resolves a qualified name in a value, such as `tns:Order`, using an element's
+ * namespace bindings. Returns `Option.none()` for an invalid name or undeclared prefix.
+ *
+ * **Details**
+ *
+ * Ignores leading and trailing XML whitespace. An unprefixed value uses the
+ * default namespace, unlike an unprefixed attribute name.
+ *
+ * **Gotchas**
+ *
+ * - Requires an element collected from events decoded with `namespaces: "strict"`.
+ *   Throws if the element has no `namespaces`.
+ *
+ * @see {@link attribute} for reading an attribute by namespace
+ *
+ * @stability experimental
+ * @category accessors
+ * @since 4.2.1
+ */
+export const resolveQName = (element: Element, value: string): Option.Option<QName> => {
+  const namespaces = namespacesOf(element)
+  let end = value.length
+  while (end > 0 && isSpace(value.charCodeAt(end - 1))) end--
+  const name = value.slice(skipSpace(value, 0, end), end)
+  const colon = isName(name) ? qnameColon(name) : -2
+  if (colon === -2) return Option.none()
+  if (colon === -1) return Option.some({ namespace: lookupNamespace(namespaces, "") ?? "", localName: name })
+  const namespace = lookupNamespace(namespaces, name.slice(0, colon))
+  return namespace === undefined ? Option.none() : Option.some({ namespace, localName: name.slice(colon + 1) })
+}
+
+const namespacesOf = (element: Element): Namespaces => {
+  if (element.namespaces === undefined) {
+    throw new Error(`Xml: element <${element.name}> has no namespaces: decode with namespaces: "strict"`)
+  }
+  return element.namespaces
+}
+
+const lookupNamespace = (namespaces: Namespaces, prefix: string): string | undefined => {
+  if (prefix === "xml") return xmlNamespace
+  for (let scope: Namespaces | undefined = namespaces; scope !== undefined; scope = scope.parent) {
+    if (Object.hasOwn(scope.declarations, prefix)) return scope.declarations[prefix]
+  }
+  return undefined
 }
 
 /**
@@ -674,6 +833,8 @@ export const encode = <IE = never, Done = unknown>(): Channel.Channel<
  * A collected subtree does not carry `xmlns` declarations inherited from its
  * ancestors. When writing it elsewhere, supply the same bindings on the subtree
  * or in its new enclosing scope, including any inherited default namespace.
+ * With `namespaces: "strict"`, those bindings are in the element's
+ * `namespaces`.
  *
  * **Example** (Writing an element)
  *
@@ -834,6 +995,7 @@ const AMPERSAND = 38
 const SQUOTE = 39
 const DASH = 45
 const SLASH = 47
+const COLON = 58
 const LT = 60
 const EQUALS = 61
 const GT = 62
@@ -897,6 +1059,16 @@ const scanName = (s: string, i: number, end: number): number => {
 
 // Name characters exclude every invalid character but unpaired surrogates
 const isName = (s: string): boolean => s.length > 0 && scanName(s, 0, s.length) === s.length && isWellFormed(s)
+
+// Returns the index of the colon in a name, -1 when it has none, or -2 when it
+// is not a qualified name
+const qnameColon = (name: string): number => {
+  const colon = name.indexOf(":")
+  return colon !== -1 && (colon === 0 || colon === name.length - 1 || name.indexOf(":", colon + 1) !== -1 ||
+      !isNameStartCode(name.charCodeAt(colon + 1))) ?
+    -2 :
+    colon
+}
 
 const skipSpace = (s: string, i: number, end: number): number => {
   while (i < end && isSpace(s.charCodeAt(i))) i++
@@ -1737,15 +1909,9 @@ class Parser {
     return scope
   }
 
-  // Returns the index of the colon in a qualified name, or -1 when it has none
   private qnameColon(kind: "element" | "attribute", name: string, i: number): number {
-    const colon = name.indexOf(":")
-    if (
-      colon !== -1 && (colon === 0 || colon === name.length - 1 || name.indexOf(":", colon + 1) !== -1 ||
-        !isNameStartCode(name.charCodeAt(colon + 1)))
-    ) {
-      throw this.syntax(`${kind} name ${name} is not a qualified name`, i)
-    }
+    const colon = qnameColon(name)
+    if (colon === -2) throw this.syntax(`${kind} name ${name} is not a qualified name`, i)
     return colon
   }
 
@@ -2154,7 +2320,27 @@ class Utf8Input implements Machine<Uint8Array, Event> {
 }
 
 interface MutableElement extends Element {
+  namespaces?: Namespaces | undefined
   readonly children: Array<MutableElement | string>
+}
+
+const noNamespaces: Namespaces = Object.freeze({ declarations: emptyAttributes, parent: undefined })
+
+// Declarations are copied, as they can outlive the chunk of their tag
+const declare = (
+  parent: Namespaces | undefined,
+  attributes: Readonly<Record<string, string>>
+): Namespaces | undefined => {
+  let declarations: Record<string, string> | undefined
+  for (const name in attributes) {
+    if (!Object.hasOwn(attributes, name)) continue
+    const prefix = name === "xmlns" ? "" : name.startsWith("xmlns:") ? name.slice(6) : undefined
+    // Omit the reserved xml and xmlns prefixes
+    if (prefix === undefined || prefix === "xml" || prefix === "xmlns") continue
+    declarations ??= new Attributes()
+    declarations[copyString(prefix)] = copyString(attributes[name])
+  }
+  return declarations === undefined ? parent : { declarations, parent }
 }
 
 // `string` is "*" or a literal name; `namespace: undefined` matches any namespace
@@ -2179,11 +2365,12 @@ const matches = (segment: Segment, event: StartElement): boolean =>
 
 class Collector implements Machine<Event, Element> {
   out: Array<Element> = []
-  private depth = 0
   // Number of open elements, from the root, that match the path
   private matched = 0
   // The element being collected and its open descendants
   private readonly stack: Array<MutableElement> = []
+  // One scope entry per open element; also tracks depth through skipped subtrees
+  private readonly scopes: Array<Namespaces | undefined> = []
   private size = 0
   private readonly path: ReadonlyArray<Segment>
   private readonly maxElementSize: number
@@ -2203,9 +2390,17 @@ class Collector implements Machine<Event, Element> {
             `start tag <${event.name}> without localName for a path in Clark notation: decode with namespaces: "strict"`
           )
         }
-        const depth = this.depth++
-        if (this.stack.length === 0) {
-          if (this.matched !== depth || !matches(this.path[depth], event)) return
+        const depth = this.scopes.length
+        const parent = this.scopes[depth - 1]
+        const collecting = this.stack.length > 0
+        if (!collecting && (this.matched !== depth || !matches(this.path[depth], event))) {
+          // Skip declarations for subtrees outside the selected path
+          this.scopes.push(parent)
+          return
+        }
+        const scope = event.localName === undefined ? parent : declare(parent, event.attributes)
+        this.scopes.push(scope)
+        if (!collecting) {
           if (++this.matched < this.path.length) return
           this.size = 0
         }
@@ -2213,6 +2408,7 @@ class Collector implements Machine<Event, Element> {
           { name: event.name, attributes: event.attributes, children: [] },
           event
         )
+        if (event.localName !== undefined) element.namespaces = scope ?? noNamespaces
         if (this.stack.length > 0) this.stack[this.stack.length - 1].children.push(element)
         this.stack.push(element)
         let size = event.name.length
@@ -2221,13 +2417,13 @@ class Collector implements Machine<Event, Element> {
         return
       }
       case "EndElement": {
-        if (this.depth === 0) throw invalidEvent(`end tag </${event.name}> without a start tag`)
+        if (this.scopes.length === 0) throw invalidEvent(`end tag </${event.name}> without a start tag`)
         if (this.stack.length > 0) {
           const element = this.stack.pop()!
           if (this.stack.length === 0) this.out.push(element)
         }
-        if (this.matched === this.depth) this.matched--
-        this.depth--
+        if (this.matched === this.scopes.length) this.matched--
+        this.scopes.pop()
         return
       }
       case "Text": {
@@ -2243,7 +2439,7 @@ class Collector implements Machine<Event, Element> {
   }
 
   end(): void {
-    if (this.depth > 0) throw invalidEvent("events ended inside an element")
+    if (this.scopes.length > 0) throw invalidEvent("events ended inside an element")
   }
 
   private grow(size: number): void {

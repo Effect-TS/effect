@@ -250,7 +250,11 @@ describe("HtmlServer", { concurrent: false }, () => {
             h.img.attr("src", url),
             h.el("object").attr("data", url),
             h.el("svg").children(
-              h.el("a").attr("href", url).attr("xlink:href", url)
+              h.el("a").attr("href", url).attr("xlink:href", url),
+              // ASCII folding must preserve U+212A (Kelvin sign), which Unicode lowercasing maps to "k".
+              h.el("use").attr("xlin\u212A:href", url).attr("XLINK:HREF", url),
+              // A property selects the non-plain server attribute path.
+              h.el("image").attr("Href", url).prop("scrollTop", 0)
             )
           )
       })
@@ -258,7 +262,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Page, { url: blocked })
       expect(rendered.html).toBe(
         "<!--[/Urls--><div><a></a><form><button></button></form><img><object></object>" +
-          "<svg><a></a></svg></div><!--]/Urls-->"
+          "<svg><a></a><use xlin\u212A:href=\" Java\tScript:\"></use><image></image></svg></div><!--]/Urls-->"
       )
       const relative = yield* HtmlServer.renderToHtml(Page, {
         url: "/relative"
@@ -266,11 +270,23 @@ describe("HtmlServer", { concurrent: false }, () => {
       expect(relative.html).toBe(
         "<!--[/Urls--><div><a href=\"/relative\"></a><form action=\"/relative\"><button formaction=\"/relative\"></button></form>" +
           "<img src=\"/relative\"><object data=\"/relative\"></object>" +
-          "<svg><a href=\"/relative\" xlink:href=\"/relative\"></a></svg></div><!--]/Urls-->"
+          "<svg><a href=\"/relative\" xlink:href=\"/relative\"></a>" +
+          "<use xlin\u212A:href=\"/relative\" XLINK:HREF=\"/relative\"></use>" +
+          "<image Href=\"/relative\"></image></svg></div><!--]/Urls-->"
       )
       const written = (url: string) =>
-        ["href", "action", "formaction", "src", "data", "href", "xlink:href"]
-          .map((name) => `${name}=${url}`)
+        [
+          "href",
+          "action",
+          "formaction",
+          "src",
+          "data",
+          "href",
+          "xlink:href",
+          "xlin\u212A:href",
+          "XLINK:HREF",
+          "Href"
+        ].map((name) => `${name}=${url}`)
       for (const hydrate of [false, true]) {
         const app = yield* container(hydrate ? rendered.html : "")
         const before = app.firstElementChild
@@ -289,11 +305,11 @@ describe("HtmlServer", { concurrent: false }, () => {
             app.querySelectorAll("*"),
             (element) => Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`)
           ).flat()
-        expect(urls()).toEqual([])
+        expect(urls()).toEqual([`xlin\u212A:href=${blocked}`])
         for (
           const [url, expected] of [
             ["/relative", written("/relative")],
-            ["VBSCRIPT:", []],
+            ["VBSCRIPT:", ["xlin\u212A:href=VBSCRIPT:"]],
             ["mailto:a@b.c", written("mailto:a@b.c")]
           ] as const
         ) {
@@ -304,7 +320,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       }
     }).pipe(Effect.scoped))
 
-  it.effect("drops animation values that would set a blocked URL on the server, on hydration and on update", () =>
+  it.effect("drops animation values with blocked URLs on the server, fresh client, hydration and update", () =>
     Effect.gen(function*() {
       const Target = Schema.Struct({ name: Schema.String, to: Schema.String })
       const Page = Html.component({
@@ -318,11 +334,13 @@ describe("HtmlServer", { concurrent: false }, () => {
           h.div.children(
             h.el("svg").children(
               h.el("a").children(
-                h.el("set").attr("attributeName", name).attr("to", to),
+                h.el("set").attr("attributeName", name).attr("to", to).attr("TO", to),
                 h.el("Animate").attr("attributename", "href")
-                  .attr("values", "/a; javascript:;/b"),
+                  .attr("values", "/a; javascript:;/b")
+                  .attr("VALUES", "/a; javascript:;/b"),
                 h.el("animateTransform").attr("attributeName", "href")
-                  .attr("by", "javascript:"),
+                  .attr("by", "javascript:")
+                  .attr("FROM", "javascript:"),
                 h.el("animate").attr("attributeName", "href")
                   .attr("values", "/a;/b"),
                 // A scalar endpoint is one URL: this is a relative path.
@@ -343,25 +361,30 @@ describe("HtmlServer", { concurrent: false }, () => {
           "<set attributename=\"href\" to=\"/docs;note=1;javascript:\"></set></a></svg>" +
           "<x-data attributename=\"href\" values=\"javascript:\"></x-data></div><!--]/Animated-->"
       )
-      const app = yield* container(rendered.html)
-      const root = yield* HtmlHydrate.hydrateEffect(
-        Page,
-        {},
-        app,
-        rendered.state
-      )
-      const set = app.querySelector("set")!
-      expect(set.hasAttribute("to")).toBe(false)
-      for (
-        const [name, to, expected] of [
-          ["href", "/a", "/a"],
-          // Blocked whatever the target, so retargeting can't reveal it.
-          ["fill", "vbscript:", null]
-        ] as const
-      ) {
-        root.send({ name, to })
-        yield* tick
-        expect(set.getAttribute("to")).toBe(expected)
+      for (const hydrate of [false, true]) {
+        const app = yield* container(hydrate ? rendered.html : "")
+        const root = yield* (hydrate
+          ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+          : BrowserHost.mountEffect(Page, {}, app))
+        const [set, animate, transform] = Array.from(app.querySelectorAll("svg a > *"))
+        const attrsOf = (element: Element) =>
+          Array.from(element.attributes)
+            .filter((attribute) => attribute.name.toLowerCase() !== "attributename")
+            .map((attribute) => `${attribute.name}=${attribute.value}`)
+        expect(attrsOf(set!)).toEqual([])
+        expect(attrsOf(animate!)).toEqual([])
+        expect(attrsOf(transform!)).toEqual([])
+        for (
+          const [name, to, expected] of [
+            ["href", "/a", ["to=/a", "TO=/a"]],
+            // Blocked whatever the target, so retargeting can't reveal it.
+            ["fill", "vbscript:", []]
+          ] as const
+        ) {
+          root.send({ name, to })
+          yield* tick
+          expect(attrsOf(set!)).toEqual(expected)
+        }
       }
     }).pipe(Effect.scoped))
 
@@ -447,6 +470,33 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it("skips the development checks when NODE_ENV is production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    try {
+      // The development switch is read when effect/ui loads.
+      vi.resetModules()
+      const { Effect, Schema } = await import("effect")
+      const { Html, HtmlServer } = await import("effect/ui/html")
+      const List = Html.component({
+        name: "List",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.ul(h.li.key("a").children("a"), h.li.key("a").children("a"))
+      })
+      const rendered = await Effect.runPromise(HtmlServer.renderToHtml(List, {}))
+      assert.strictEqual(
+        rendered.html,
+        "<!--[/List--><ul><li>a</li><li>a</li></ul><!--]/List-->"
+      )
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
+
   describe("reports across hydration", () => {
     const Changed = UiSchema.TaggedEnum({ ChangedOn: { on: Schema.Boolean } })
     const Plain = Schema.Boolean
@@ -486,7 +536,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         props: Schema.Struct({ open: Schema.Boolean }),
         model: Schema.Null,
         message: Schema.Never,
-        reads: { group: { owner: Group, report: (_, props) => props.open } }
+        reads: { group: { provider: Group, report: (_, props) => props.open } }
       }).make({
         init: () => null,
         update: ($) => $.model,
@@ -698,6 +748,31 @@ describe("HtmlServer", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
       expect(rendered.html).toBe(
         "<!--[/Icon--><svg viewBox=\"0 0 24 24\"><path d=\"M5 12h14\"></path><text>label</text></svg><!--]/Icon-->"
+      )
+    }))
+
+  it.effect("applies HTML text and void rules only to elements the parser reads as HTML", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "Foreign",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.div(
+            h.svg(
+              h.el("style", "a &lt; <b>"),
+              h.el("source"),
+              h.foreignObject(h.el("style", "a < b"))
+            ),
+            h.el("MATH", h.el("mi", h.el("style", "a < b")), h.el("style", "a < b"))
+          )
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Page, {})
+      expect(rendered.html).toBe(
+        "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style></foreignObject></svg><MATH><mi><style>a < b</style></mi><style>a &lt; b</style></MATH></div><!--]/Foreign-->"
       )
     }))
 
@@ -2283,7 +2358,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         const Item = Component.define({
           ...leaf,
           name: "Item",
-          reads: { group: { owner: Group, report: () => true } }
+          reads: { group: { provider: Group, report: () => true } }
         })
           .make({ ...made, view: (h) => h.span("item") })
         const Asks = Component.define({

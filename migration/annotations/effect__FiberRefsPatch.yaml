@@ -22,3 +22,6 @@ effect/FiberRefsPatch#FiberRefsPatch:
 effect/FiberRefsPatch#patch:
   replacement: "Context.merge"
   note: "Merge explicit Context overrides into the base Context; FiberId-aware patch application no longer exists."
+effect/FiberRefsPatch#Update:
+  replacement: "Context.add"
+  note: "FiberRefsPatch was removed; compute the new value and set it with Context.add."

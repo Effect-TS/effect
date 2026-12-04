@@ -30,18 +30,47 @@ const Page = Html.component({
         Settled: () => undefined
       },
       view: (dialog) =>
-        h.div(
-          dialog.portal(h.div)?.children(
-            dialog.popup(h.div).children(
-              h.input,
-              // Preserve the check's iframes across renders in a shadow root.
-              h.div,
-              h.button.on("click", Message.MadeModal())
+        search.has("backdrop")
+          // A full-page backdrop holding a decorative child and a viewport over
+          // its right half, with nothing focusable around the portal: a press
+          // outside the popup would focus the body.
+          ? h.div(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(
+                h.div.attr("style", "position:fixed;inset:0").children(
+                  h.div.attr("style", "position:absolute;inset:0;background:#0003"),
+                  dialog.viewport(
+                    h.div.attr("style", "position:fixed;inset:0 0 0 50%;display:grid;place-items:center")
+                  ).children(
+                    dialog.popup(h.div.attr("style", "width:200px")).children(h.input, h.input)
+                  )
+                )
+              ),
+              // A consumer's control in a closed shadow root, beside the popup.
+              h.el("closed-field").attr("style", "display:block;position:fixed;left:20px;bottom:20px")
             )
           )
-        )
+          : h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                h.input,
+                // Preserve the check's iframes across renders in a shadow root.
+                h.div,
+                h.button.on("click", Message.MadeModal())
+              )
+            )
+          )
     })
 })
+
+customElements.define(
+  "closed-field",
+  class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "closed" }).append(document.createElement("input"))
+    }
+  }
+)
 
 const root = document.getElementById("root")!
 const mode = search.get("shadow")

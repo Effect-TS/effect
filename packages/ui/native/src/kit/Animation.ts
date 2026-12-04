@@ -71,7 +71,7 @@
 import { dual } from "effect/Function"
 import * as View from "effect/ui/View"
 import { commits, listeners, precommits, props } from "../internal/kinds.ts"
-import { mounted, rootOf, surface } from "../internal/node.ts"
+import { mounted } from "../internal/node.ts"
 import { rectOf } from "../internal/touch.ts"
 import type * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
@@ -1239,13 +1239,12 @@ const flush = (host: Native.ViewHost) => {
     }
   }
   for (const [name, s] of d.sources) {
-    const top = s.node === undefined ? undefined : rootOf(s.node).kind
-    if (top !== undefined && top !== surface) {
+    if (s.node !== undefined && !mounted(s.node)) {
       s.node = undefined
       s.pinned = false
     }
     const used = s.users > 0 || s.pinned === true
-    bind(d, s, top === surface && used ? s.node!.tag : 0, host.os)
+    bind(d, s, s.node !== undefined && used ? s.node.tag : 0, host.os)
     if (!used) {
       if (s.x !== undefined) native(d).dropAnimatedNode(s.x)
       if (s.y !== undefined) native(d).dropAnimatedNode(s.y)

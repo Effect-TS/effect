@@ -328,6 +328,27 @@ describe("Iterable", () => {
     )
   })
 
+  it("map closes the source when iteration stops early", () => {
+    let closed = false
+    function* source() {
+      try {
+        yield 1
+        yield 2
+      } finally {
+        closed = true
+      }
+    }
+    for (const _ of Iter.map(source(), (n) => n)) {
+      break
+    }
+    assertTrue(closed)
+
+    const iterator = Iter.map([1, 2], (n) => n)[Symbol.iterator]()
+    iterator.next()
+    iterator.return?.()
+    assertTrue(iterator.next().done)
+  })
+
   it("flatMap", () => {
     deepStrictEqual(
       pipe([1, 2, 3], Iter.flatMap((n) => [n, n + 1]), toArray),

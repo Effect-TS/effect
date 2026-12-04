@@ -57,7 +57,7 @@
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Context from "../Context.ts"
@@ -76,6 +76,7 @@ import type * as Feature from "./Feature.ts"
 import * as boundRun from "./internal/boundRun.ts"
 import * as childCore from "./internal/child.ts"
 import * as heads from "./internal/heads.ts"
+import * as hostedRun from "./internal/hostedRun.ts"
 import * as Kernel from "./internal/kernel.ts"
 import * as layerRun from "./internal/layerRun.ts"
 import * as internalLazy from "./internal/lazy.ts"
@@ -93,7 +94,7 @@ import * as View from "./View.ts"
 /**
  * Identifies a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -102,7 +103,7 @@ export const TypeId = "~effect/ui/Component" as const
 /**
  * Identifies a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -111,7 +112,7 @@ export type TypeId = typeof TypeId
 /**
  * Identifies `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -120,7 +121,7 @@ export const NoopTypeId = "~effect/ui/Component/Noop" as const
 /**
  * Identifies `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -136,7 +137,7 @@ export type NoopTypeId = typeof NoopTypeId
  * so a Command body such as `Effect.map(effect, () => Component.noop)` would
  * be rejected. An interface doesn't widen.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -147,7 +148,7 @@ export interface Noop {
 /**
  * Identifies the `Component.Noop` Schema.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -156,7 +157,7 @@ export const NoopSchemaTypeId = "~effect/ui/Component/NoopSchema" as const
 /**
  * Identifies the `Component.Noop` Schema.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -172,7 +173,7 @@ export type NoopSchemaTypeId = typeof NoopSchemaTypeId
  * `Schema.suspend(() => Component.Noop)`, isn't, so its body must return
  * `Component.noop` itself.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -183,7 +184,7 @@ export interface NoopSchema extends Schema.declare<Noop> {
 /**
  * Schema for `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -232,7 +233,7 @@ export const Noop: NoopSchema = internalNoop.noopSchema
  *   ))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -248,7 +249,7 @@ export const noop: Noop = internalNoop.noop
  * other branch, and misses a copy of the value made by another copy of
  * `effect`.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -257,7 +258,7 @@ export const isNoop: (u: unknown) => u is Noop = internalNoop.isNoop
 /**
  * Identifies a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -266,7 +267,7 @@ export const StepTypeId = "~effect/ui/Component/Step" as const
 /**
  * Identifies a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -276,7 +277,7 @@ export type StepTypeId = typeof StepTypeId
  * What the runtime reads after `init` or `update`: the next Model, the
  * Commands to run and what to emit to the parent.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -286,36 +287,34 @@ export interface Next<out Model, out Msg, out Events, out R = never> {
   readonly events: ReadonlyArray<Events>
   /** The load mores and resets of infinite queries `update` issued, in order. */
   readonly lists?: ReadonlyArray<ListIssue> | undefined
-  /** The messages `update` sent to owners above it, in order. */
+  /** The messages `update` sent to providers above it, in order. */
   readonly sends?: ReadonlyArray<Send> | undefined
   /** The types of the view transition `update` asked for, when it asked for one. */
   readonly viewTransition?: ReadonlyArray<string> | undefined
 }
 
 /**
- * A message issued by `$.send`, paired with its owner component or shared
- * key. The nearest matching owner above the sender receives it.
+ * A message issued by `$.send`, paired with its provider component or shared
+ * key. The nearest matching provider above the sender receives it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface Send {
-  readonly owner: Shared.Owner
+  readonly owner: Shared.Provider
   readonly message: unknown
 }
 
 /**
- * What `$.send` takes for an owner that receives `Rcv`: one of those
- * messages. An owner whose `Rcv` is `unknown` or `any` takes nothing: a
- * message checked against it would be checked against nothing.
+ * Rejects `unknown` and `any`, which cannot validate a message sent to a provider.
  */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 
 /**
  * Identifies the requirement a reader or sender of shared state carries.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -324,34 +323,29 @@ export const SharedTypeId = "~effect/ui/Component/Shared" as const
 /**
  * Identifies the requirement a reader or sender of shared state carries.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
 export type SharedTypeId = typeof SharedTypeId
 
 /**
- * The requirement that reading or sending to an owner of shared state puts
- * in a component's `R`: `Component.Shared<"Provider">`.
- *
- * **When to use**
- *
- * Use to name the requirement in an annotation, or to check that a
- * component needs an owner above it.
+ * Marks a component's requirement for a shared-state provider in its `R` type.
  *
  * **Details**
  *
- * An owner is a headless component with `shares`. A component that lists it
- * in `reads` to read its value, or that calls `$.send(Owner, message)`,
- * carries `Shared.Of<typeof Owner>`. Declaring the reader inside the owner's
- * `view` closure removes it, so a reader with no owner above it doesn't
- * compile. `provide` never removes it.
+ * A provider is a headless component with `shares`. A component that lists it
+ * in `reads` to read its value, or that calls `$.send(Provider, message)`,
+ * carries `Shared.Of<typeof Provider>`. Declaring the reader inside the provider's
+ * `view` closure removes it, so a reader with no provider above it doesn't
+ * compile. Hosting the provider with `provide` removes it; a Layer
+ * never does.
  *
  * Names are the type-level key. At runtime a reader still needs the exact
- * owner, or the `SharedKey` it adopts, not just a component with the same
+ * provider, or the `SharedKey` it adopts, not just a component with the same
  * name.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -364,14 +358,14 @@ export interface Shared<in out Name extends string> {
 /**
  * Types for shared state.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Shared {
   /**
-   * The named requirement of an owner, or `never` for a component that isn't an owner.
+   * The named requirement of a provider, or `never` for a component that isn't a provider.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -382,16 +376,16 @@ export declare namespace Shared {
   /**
    * Any shared-state requirement.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
   export type Any = Shared<any>
 
   /**
-   * The value an owner shares: what its `shares` returns.
+   * The value a provider shares: what its `shares` returns.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -409,9 +403,9 @@ export declare namespace Shared {
     : never
 
   /**
-   * The messages an owner receives, which `$.send(Owner, message)` takes.
+   * The messages a provider receives, which `$.send(Provider, message)` takes.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -420,11 +414,11 @@ export declare namespace Shared {
     : never
 
   /**
-   * What each reader reports to an owner: the type of the `schema` its
-   * `shares` has under `collects`. `never` for an owner that collects
+   * What each reader reports to a provider: the type of the `schema` its
+   * `shares` has under `collects`. `never` for a provider that collects
    * nothing.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -442,30 +436,29 @@ export declare namespace Shared {
     : never
 
   /**
-   * What names an owner in `reads`, `$.send` and the testing steps: the
-   * owner component, or the `SharedKey` it adopts.
+   * What names a provider in `reads`, `$.send` and the testing steps: the
+   * provider component, or the `SharedKey` it adopts.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
-  export type Owner = Headless.Any | SharedKey.Any
+  export type Provider = Headless.Any | SharedKey.Any
 }
 
 /**
- * An owner identity created by `Component.sharedKey`. Readers use it in
- * `reads` and `$.send` without importing the owner component.
+ * A provider identity created by `Component.sharedKey`. Readers use it in
+ * `reads` and `$.send` without importing the provider component.
  *
  * **Details**
  *
- * The owner adopts the key through `shares.key`. Reads and sends targeting
- * either the component or its key resolve to the same owner instance.
+ * The provider adopts the key through `shares.key`. Reads and sends targeting
+ * either the component or its key resolve to the same provider instance.
  *
- * `R` is what reading the key requires: `Shared<Name>`, an owner above,
- * unless the owner is outside the tree, as `UiAtom.share`'s needs only an
- * `AtomRegistry`.
+ * `R` describes the reader's requirements. It defaults to `Shared<Name>`;
+ * keys from `UiAtom.share` require `AtomRegistry` instead.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -491,15 +484,15 @@ export interface SharedKey<
 /**
  * Types for shared keys.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace SharedKey {
   /**
-   * What the runtime identifies an owner by: a shared key, or the definition
-   * of an owner that adopts none.
+   * What the runtime identifies a provider by: a shared key, or the definition
+   * of a provider that adopts none.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -508,12 +501,26 @@ export declare namespace SharedKey {
     readonly sharesSchema: Schema.Codec<any, any> | undefined
     readonly receives: Schema.Codec<any, any>
     /**
-     * Finds a reader's owner when it isn't in the tree, in place of the nearest one above.
+     * Finds a reader's provider when it isn't in the tree, in place of the nearest one above.
      *
      * @internal
      */
-    readonly "~owner"?:
+    readonly "~provider"?:
       | ((reader: Kernel.Instance) => Kernel.Instance | undefined)
+      | undefined
+    /**
+     * Reads the current value from `context` without mounting a reader.
+     * Returns `undefined` when a required service is absent.
+     *
+     * @internal
+     */
+    readonly "~peek"?:
+      | ((
+        context: Context.Context<any>,
+        definition: Definition.Any,
+        model: unknown,
+        props: unknown
+      ) => { readonly value: unknown } | undefined)
       | undefined
   }
 
@@ -521,7 +528,7 @@ export declare namespace SharedKey {
    * A key with members, such as `UiAtom.family`'s: a `reads` entry for it
    * needs `select`, returning an `Arg` from the reader's Model and props.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -531,21 +538,21 @@ export declare namespace SharedKey {
 }
 
 /**
- * Creates an owner identity from its name, shared-value schema and optional
+ * Creates a provider identity from its name, shared-value schema and optional
  * message and report schemas. `receives` selects the accepted message tags.
  *
  * **Details**
  *
  * Keep the key in a separate module so readers can import it without
- * bundling the owner component. The owner adopts it through `shares.key`;
+ * bundling the provider component. The provider adopts it through `shares.key`;
  * its name, shared value, received messages and collected reports must
- * match the key's types. Also supply the owner's `shares.schema`.
+ * match the key's types. Also supply the provider's `shares.schema`.
  *
  * `reports` supplies the reader's `report` type but is not stored at runtime.
  * In a story, required reads of a key need `.shared(Key, value)` because
- * the key has no owner implementation to initialize.
+ * the key has no provider implementation to initialize.
  *
- * **Example** (An owner and an optional reader joined by a key)
+ * **Example** (A provider and an optional reader joined by a key)
  *
  * ```ts import.meta.vitest
  * import { Component, UiSchema } from "effect/ui"
@@ -572,7 +579,7 @@ export declare namespace SharedKey {
  *   name: "Item",
  *   model: Schema.Null,
  *   message: UiSchema.TaggedEnum({ Clicked: {} }),
- *   reads: { bar: { owner: BarKey, optional: true } }
+ *   reads: { bar: { provider: BarKey, optional: true } }
  * }).make({
  *   init: () => null,
  *   update: ($) => $.send(BarKey, BarMessage.Pinged()),
@@ -580,7 +587,7 @@ export declare namespace SharedKey {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -618,94 +625,91 @@ export const sharedKey: {
   }) satisfies SharedKey.Any
 
 /**
- * One entry of a reader's `reads` option: the owner, or the owner with what
- * else the reader declares about it.
+ * A `reads` entry naming a provider and configuring how the component reads it.
  *
  * **Details**
  *
- * `Owner` alone is short for `{ owner: Owner }`. With `optional: true` the
- * reader works with no owner above it: the read is `undefined` there, and the
- * reader carries no `Shared.Of<typeof Owner>`. `report` is what the reader
- * tells the owner, from its own Model and props, for an owner whose
- * `shares` has `collects`. Its third argument is the reader's `id`, the
+ * `Provider` alone is short for `{ provider: Provider }`. With `optional: true`,
+ * the read adds no `Shared.Of<typeof Provider>` requirement and yields `undefined`
+ * when the provider is missing. `report` derives a report from the reader's Model and props
+ * for a provider with `shares.collects`. Its third argument is the reader's `id`, the
  * same as `p.id` and `h.id`, so a report can name an element of the
- * reader, such as one the owner points at with `aria-controls`. `onChange`
+ * reader, such as one the provider points at with `aria-controls`. `onChange`
  * returns a message for a new shared value, or `undefined` to send none.
- * An owner may be listed under more than one name, but only one of them may
+ * A provider may be listed under more than one name, but only one of them may
  * have an `onChange`: `define` throws otherwise. `select` picks the member
  * of a key such as `UiAtom.family`'s.
  *
- * `owner: "self"` names the component being defined, which can't name
- * itself yet: an instance reads the nearest instance of its own kind above
- * it, as a nested menu or dialog reads the one it's in. Such an entry is
+ * `provider: "self"` reads the nearest ancestor of the same component,
+ * as a nested menu or dialog reads the one it's in. Such an entry is
  * `optional: true`, since the outermost instance has none above it, and the
  * component must share state itself. Its `update` sends to that instance
  * with `$.send("self", message)`.
  *
  * `report`, `onChange` and `select` are typed by `define`, which knows the reader's
- * Model and props and the owner's value. Here they're `unknown`.
+ * Model and props and the provider's value. Here they're `unknown`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type SharedRead =
-  | Shared.Owner
+  | Shared.Provider
   | {
-    readonly owner: Shared.Owner
+    readonly provider: Shared.Provider
     readonly optional?: boolean | undefined
     readonly report?: unknown
     readonly onChange?: unknown
     readonly select?: unknown
   }
   | {
-    readonly owner: "self"
+    readonly provider: "self"
     readonly optional: true
     readonly report?: unknown
     readonly onChange?: unknown
   }
 
 /**
- * What a reader's `reads` option lists: owners, by the local name `h.reads`
+ * What a reader's `reads` option lists: providers, by the local name `h.reads`
  * and `p.reads` read them under.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type SharedReads = { readonly [name: string]: SharedRead }
 
 /**
- * The owner an entry of `reads` names.
+ * The provider an entry of `reads` names.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type SharedOwner<E> = E extends { readonly owner: infer O } ? O : E
+export type SharedProvider<E> = E extends { readonly provider: infer O } ? O : E
 
 // Whether an entry of `reads` is `optional: true`.
 type IsOptional<E> = E extends { readonly optional: true } ? true : false
 
 /**
- * Each owner's current value under the local name a reader's `reads`
- * lists it by, or `undefined` for an optional owner that isn't above.
+ * Each provider's current value under the local name a reader's `reads`
+ * lists it by, or `undefined` for an optional provider that isn't above.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type SharedValues<SR> = {
-  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? Shared.Value<SharedOwner<SR[K]>> | undefined
-    : Shared.Value<SharedOwner<SR[K]>>
+  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? Shared.Value<SharedProvider<SR[K]>> | undefined
+    : Shared.Value<SharedProvider<SR[K]>>
 }
 
 /**
  * What `h` in `view` and `p` in `parts` gain for a component that reads
- * shared state: `reads`, each owner's current value under its local name,
- * or `undefined` for an optional owner that isn't above.
+ * shared state: `reads`, each provider's current value under its local name,
+ * or `undefined` for an optional provider that isn't above.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -713,11 +717,11 @@ export type SharedHelpers<SR> = [keyof SR] extends [never] ? {}
   : { readonly reads: SharedValues<SR> }
 
 /**
- * Adds `collected` to `update`, `parts` and `shares.value` for owners with
+ * Adds `collected` to `update`, `parts` and `shares.value` for providers with
  * `collects`: the last settled reports, one per mounted reader, in no
  * promised order.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -726,23 +730,23 @@ export type CollectedHelpers<Rp> = [Rp] extends [never] ? {}
 
 /**
  * The requirements a component's `reads` option adds: one
- * `Shared.Of<typeof Owner>` per owner it reads, optional ones aside.
+ * `Shared.Of<typeof Provider>` per provider it reads, optional ones aside.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type SharedRequirements<SR> = {
   readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? never
-    : Shared.Of<SharedOwner<SR[K]>>
+    : Shared.Of<SharedProvider<SR[K]>>
 }[keyof SR]
 
-// A send keeps its target in the step's `R` until `make` has dropped the sends to optional owners.
+// A send keeps its target in the step's `R` until `make` has dropped the sends to optional providers.
 type SendTarget<O> = {
   readonly "~effect/ui/Component/SendTarget": Types.Invariant<O>
 }
 
-// The `SharedKey` an owner adopts, or the owner itself when it adopts none, so a send and a read agree
+// The `SharedKey` a provider adopts, or the provider itself when it adopts none, so a send and a read agree
 // whichever of the two they name.
 type KeyOf<O> = O extends Headless<
   infer _P,
@@ -758,13 +762,13 @@ type KeyOf<O> = O extends Headless<
   : O
 
 type OptionalTargets<SR> = {
-  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? SendTarget<KeyOf<SharedOwner<SR[K]>>>
+  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? SendTarget<KeyOf<SharedProvider<SR[K]>>>
     : never
 }[keyof SR]
 
 type NamedRequirement<R> = R extends SendTarget<infer O> ? Shared.Of<O> : R
 
-// What a component's own steps require. A send to an optional owner needs none above, and only these steps
+// What a component's own steps require. A send to an optional provider needs none above, and only these steps
 // drop it. A step annotated with just `Shared<Name>` has lost its target, so it stays required.
 type OwnStepRequirements<U, SR> = NamedRequirement<
   Exclude<RawStepRequirements<U>, OptionalTargets<SR>>
@@ -774,7 +778,7 @@ type OwnStepRequirements<U, SR> = NamedRequirement<
  * A `$.loadMore(name)` or `$.reset(name)` an `update` issued, by query
  * name.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -787,7 +791,7 @@ export interface ListIssue {
  * What `$.set` in `init` returns: a step without `loadMore` and `reset`,
  * which `init` can't issue.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -833,7 +837,7 @@ export interface InitStep<
  * with different requirements give the union. Returning a bare Model from
  * `update` is also fine.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -846,7 +850,7 @@ export interface Step<
 > extends InitStep<Model, Msg, Events, R> {
   /** The load mores and resets issued, in order. */
   readonly lists: ReadonlyArray<ListIssue>
-  /** The messages sent to owners above, in order. */
+  /** The messages sent to providers above, in order. */
   readonly sends: ReadonlyArray<Send>
   /**
    * The types of the view transition `viewTransition` asked for, `[]` for
@@ -896,22 +900,22 @@ export interface Step<
    */
   reset(name: InfiniteNames<L>): Step<Model, Msg, Events, R, L>
   /**
-   * Sends `message` to the nearest instance of `owner` above this one, as
-   * this `update` applies, before its emits are delivered. `owner` is a
+   * Sends `message` to the nearest instance of `provider` above this one, as
+   * this `update` applies, before its emits are delivered. `provider` is a
    * headless component with `shares`, or a `SharedKey`, and `message` one of
    * the messages it `receives`.
    *
    * **Details**
    *
    * The sender needs no `reads` declaration: the step carries
-   * `Shared.Of<typeof owner>` in `R`, as `run` carries a Command's
-   * requirements, so the sender compiles only where an owner is above it.
+   * `Shared.Of<typeof provider>` in `R`, as `run` carries a Command's
+   * requirements, so the sender compiles only where a provider is above it.
    * A sender whose updates send in more than 100 rounds in one flush
-   * fails: an owner and a reader whose updates answer each other would
+   * fails: a provider and a reader whose updates answer each other would
    * loop.
    */
-  send<O extends Shared.Owner>(
-    owner: O,
+  send<O extends Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Shared.Receives<O>>>
   ): Step<Model, Msg, Events, R | (Shared.Of<O> & SendTarget<KeyOf<O>>), L>
   /**
@@ -992,27 +996,27 @@ export interface Step<
  * `Cur` is the message being handled: the whole message type in an update
  * function, and one tag's member in a slice for that tag. `$.combine` takes
  * functions over it. `SR` is what the component's `reads` lists, and `Rp`
- * what the readers of an owner whose `shares` has `collects` report.
+ * what the readers of a provider whose `shares` has `collects` report.
  *
  * `$.props` is what the Models above the instance give it now, whether or
  * not the flush that renders them has run: an ancestor waiting to render
  * renders before a message reaches the instance. One that no longer
  * renders the instance removes it then, and the message is dropped.
  *
- * `$.reads` follows the same rule: each owner's value from its Model as
+ * `$.reads` follows the same rule: each provider's value from its Model as
  * this `update` runs, which the reader's view may not have rendered yet. A
- * reader that sends to its owner still reads the old value in that
+ * reader that sends to its provider still reads the old value in that
  * `update`, since the send applies after it returns. An `onChange` message
  * says a value changed, and `$.reads` holds the current one: when another
- * reader answers the owner within the same round, `$.reads` is already
+ * reader answers the provider within the same round, `$.reads` is already
  * newer than the `onChange` message being handled.
  *
  * `$.collected` holds the reports from the last settled render pass. A
- * reader's change earlier in the same step is not available yet. An owner
+ * reader's change earlier in the same step is not available yet. A provider
  * that needs that change can receive it in the reader's message or react
  * through `collects.onChange`, whose `update` sees the new reports.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1040,16 +1044,16 @@ interface UpdateBase<
   readonly props: Props
   /** The queries' results, as `h.queries` shows them for the Model before this `update`. */
   readonly queries: QueryResults<L>
-  /** Each owner's current value, by the name `reads` lists it under, as `h.reads` reads it. */
+  /** Each provider's current value, by the name `reads` lists it under, as `h.reads` reads it. */
   readonly reads: SharedValues<SR>
-  /** Sends `message` to the nearest instance of `owner` above this one, as `Step`'s `send` does. */
-  send<O extends Shared.Owner>(
-    owner: O,
+  /** Sends `message` to the nearest instance of `provider` above this one, as `Step`'s `send` does. */
+  send<O extends Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Shared.Receives<O>>>
   ): Step<Model, Msg, Events, Shared.Of<O> & SendTarget<KeyOf<O>>, L>
   /**
    * Sends `message` to the nearest instance of this component above this
-   * one, the instance a `reads` entry with `owner: "self"` reads, as this
+   * one, the instance a `reads` entry with `provider: "self"` reads, as this
    * `update` applies, before its emits are delivered. `message` is one of
    * the messages this component `receives`.
    *
@@ -1058,7 +1062,7 @@ interface UpdateBase<
    * Only a component whose `reads` has an entry for `"self"` can send to
    * itself: in any other, `message` is `never`. The send adds nothing to
    * `R`. The outermost instance has none above it, so its send is dropped
-   * and logged as `SendDropped`, as a send to any optional owner is. A step
+   * and logged as `SendDropped`, as a send to any optional provider is. A step
    * records the send as one to this component, which `Story` and `Scene`
    * acknowledge with `sent(Component, message)`.
    *
@@ -1066,7 +1070,7 @@ interface UpdateBase<
    * first: `$.send("self", message).set(next)`.
    */
   send(
-    owner: "self",
+    provider: "self",
     message: SendMessage<SelfReceives<SR>>
   ): Step<Model, Msg, Events, never, L>
   /**
@@ -1102,7 +1106,7 @@ interface UpdateBase<
 /**
  * `$` in `init`: there's no Model yet, so `set` comes first.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1115,7 +1119,7 @@ export interface Init<in out Model, in out Msg, in out Events, out Props> {
 /**
  * The requirements of a step, or `never` for a bare Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1151,8 +1155,8 @@ const StepProto = {
   reset(this: Step<any, any, any, any>, name: string) {
     return stepWith(this, { lists: [...this.lists, { name, op: "reset" }] })
   },
-  send(this: Step<any, any, any, any>, owner: Shared.Owner, message: unknown) {
-    return stepWith(this, { sends: [...this.sends, { owner, message }] })
+  send(this: Step<any, any, any, any>, provider: Shared.Provider, message: unknown) {
+    return stepWith(this, { sends: [...this.sends, { owner: provider, message }] })
   },
   viewTransition(
     this: Step<any, any, any, any>,
@@ -1212,7 +1216,7 @@ type AnyUpdate$ = Update<any, any, any, any> & {
 
 const UpdateProto = {
   ...StepProto,
-  send(this: AnyUpdate$, target: Shared.Owner | "self", message: unknown) {
+  send(this: AnyUpdate$, target: Shared.Provider | "self", message: unknown) {
     return StepProto.send.call(
       this,
       target === "self" ? this["~self"] as unknown as Headless.Any : target,
@@ -1311,7 +1315,7 @@ const noEffects: ReadonlyArray<never> = Object.freeze([])
 /**
  * Returns `true` if `u` is a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -1340,7 +1344,7 @@ const toNext = (result: unknown): Next<any, any, any, any> =>
  * A component with `message: Schema.Never` is a valid child, because
  * `update` takes `msg: never`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1355,7 +1359,7 @@ export interface Mountable<
  * An instance's query results, by query name. Opaque: only the runtime and
  * `Story` build and read them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1364,7 +1368,7 @@ export type Results = { readonly [name: string]: unknown }
 /**
  * Helper types for `Mountable`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Mountable {
@@ -1399,8 +1403,8 @@ export declare namespace Mountable {
     readonly init: (props: Props) => Next<any, any, Events, R>
     /**
      * `queries` is the instance's query results. Without it every result is empty. `shared` is what
-     * `$.reads` holds, by local name. Without it, reading a required owner's value throws.
-     * `collected` is what an owner's `$.collected` holds. Without it, no reports.
+     * `$.reads` holds, by local name. Without it, reading a required provider's value throws.
+     * `collected` is what a provider's `$.collected` holds. Without it, no reports.
      */
     readonly update: (
       model: any,
@@ -1420,7 +1424,7 @@ export declare namespace Mountable {
       queries?: Results | undefined,
       /** The instance's path, which `h.id` derives ids from. Without it, the root path `/<name>`. */
       path?: string | undefined,
-      /** Answers `h.reads`: an owner's current value. Without it, a component that reads shared state throws. */
+      /** Answers `h.reads`: a provider's current value. Without it, a component that reads shared state throws. */
       shared?: SharedLookup | undefined,
       /** Where `h.lazy` keeps its nodes between renders. Without it, `h.lazy` builds every time. */
       lazy?: View.LazyStore | undefined
@@ -1434,6 +1438,8 @@ export declare namespace Mountable {
         shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<Subscription.Subscription<any, R>>)
       | undefined
+    /** The message for changed props, from the new and previous props: the `onPropsChange` of `make`. */
+    readonly onPropsChange: ((props: Props, previous: Props) => unknown) | undefined
     /** The instance's head entries, a pure function of its Model, props and queries. */
     readonly head:
       | ((
@@ -1548,7 +1554,7 @@ export declare namespace Mountable {
 /**
  * A component definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1567,7 +1573,7 @@ export interface Component<
 /**
  * What a component has: a `Component` without its call signature.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1632,7 +1638,7 @@ export interface Members<
 /**
  * The type id of a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -1641,7 +1647,7 @@ export const HeadlessTypeId = "~effect/ui/Component/Headless" as const
 /**
  * The type id of a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -1696,7 +1702,7 @@ export type HeadlessTypeId = typeof HeadlessTypeId
  * small normal component of its own. `Router.prefetch` doesn't walk into
  * closures, so it never prefetches the queries of children declared there.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1718,8 +1724,8 @@ export interface Headless<
    * Declares a child of this component in a parent's view, from the parent's
    * `h`. `view` is the child's whole view, built from its parts. Its
    * requirements, the view's and the fallback's surface in the parent's.
-   * For an owner of shared state, the view's `Shared.Of<typeof Owner>` is
-   * removed: the readers and senders in it have this owner above them.
+   * For a provider of shared state, the view's `Shared.Of<typeof Provider>` is
+   * removed: the readers and senders in it have this provider above them.
    */
   <Msg, RV = never, RF = never>(
     h: View.HelperBase<Msg, unknown>,
@@ -1760,9 +1766,9 @@ export interface Headless<
   readonly message: Schema.Codec<Msg, any>
   readonly events: Schema.Codec<Events, any>
   /**
-   * The Schema of the messages an owner takes from the components below it,
+   * The Schema of the messages a provider takes from the components below it,
    * the cases of `message` listed in `receives`. `Schema.Never` for a
-   * component that isn't an owner.
+   * component that isn't a provider.
    */
   readonly receives: Schema.Codec<Rcv, any>
   readonly init: (props: Props) => Next<any, any, Events, R>
@@ -1808,7 +1814,7 @@ export interface Headless<
  * the layers, and the instance's path. Plain data, so a story builds it with
  * no runtime.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1818,29 +1824,29 @@ export interface PartsContext {
     | ((name: string, groupKey: string | undefined) => boolean)
     | undefined
   readonly queries?: Results | undefined
-  /** Answers `p.reads`: an owner's current value. Without it, a component that reads shared state throws. */
+  /** Answers `p.reads`: a provider's current value. Without it, a component that reads shared state throws. */
   readonly shared?: SharedLookup | undefined
-  /** What an owner's `p.collected` holds. Without it, no reports. */
+  /** What a provider's `p.collected` holds. Without it, no reports. */
   readonly collected?: ReadonlyArray<unknown> | undefined
 }
 
 /**
  * How a host answers `h.reads` and `p.reads`: the current value of the
- * owner the reader lists, from the nearest instance above it in a running
+ * provider the reader lists, from the nearest instance above it in a running
  * tree, or from what a story was given.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export type SharedLookup = (owner: Shared.Owner, optional?: boolean) => unknown
+export type SharedLookup = (provider: Shared.Provider, optional?: boolean) => unknown
 
 /**
- * What a reader's `$.reads` holds: each owner's value by the local name its
+ * What a reader's `$.reads` holds: each provider's value by the local name its
  * `reads` lists it under. The runtime records it on each `Update`, so a
  * replay hands it back.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1849,7 +1855,7 @@ export type SharedRecord = { readonly [name: string]: unknown }
 /**
  * Helper types for `Headless`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Headless {
@@ -1860,7 +1866,7 @@ export declare namespace Headless {
    * @since 4.2.0
    */
   // `any` doesn't stand in for `never` in an invariant parameter, so one that receives nothing is listed apart.
-  // What an owner shares is contravariant: `never` takes every owner, and every component that isn't one.
+  // What a provider shares is contravariant: `never` takes every provider, and every component that isn't one.
   export type Any =
     | Headless<any, any, any, any, any, never>
     | Headless<any, any, any, any, never, never>
@@ -1886,7 +1892,7 @@ export declare namespace Headless {
  * `p` in a headless component's `parts`: the props, the instance's ids, and
  * `part`, which declares a decorator for one tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1933,6 +1939,23 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
       ...args: Args
     ) => View.ElementBuilder<Msg, R2, any, any, any>
   ): View.Part<string, Args, R2>
+  /**
+   * Decorates an existing part, such as a child's, with this component's
+   * own layer, keeping the part's signature.
+   *
+   * **Details**
+   *
+   * `decorate` gets an empty builder of `base`'s tag, bound to this
+   * component's messages, plus the arguments `base` gets. When `base`
+   * returns `undefined`, so does the part, and `decorate` doesn't run.
+   */
+  part<P extends View.OptionalPart<any, any, any>, R2 = never>(
+    base: P,
+    decorate: (
+      builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
+      ...args: BaseArgs<P>
+    ) => View.ElementBuilder<Msg, R2, any, any, any>
+  ): Decorated<P, R2>
   /**
    * Declares a headless child that this component owns, and turns the
    * child's parts into the ones the consumer gets. `parts` returns it in
@@ -2019,7 +2042,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
 /**
  * The type id of what `p.child` returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -2028,7 +2051,7 @@ export const ComposedTypeId: "~effect/ui/Component/Composed" = childCore.Compose
 /**
  * The type id of what `p.child` returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -2039,7 +2062,7 @@ export type ComposedTypeId = typeof ComposedTypeId
  * parts the consumer gets inside it. `make` unwraps it, so the component's
  * parts are `Parts`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2054,7 +2077,7 @@ export interface Composed<out Parts, out R = never, out Sh = never> {
 /**
  * Helper types for `Composed`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Composed {
@@ -2074,7 +2097,7 @@ export declare namespace Composed {
    */
   export type Requirements<P> = P extends Composed<infer _Parts, infer R, infer _Sh> ? R : never
   /**
-   * The shared state of the owners declared with `p.child`, which every
+   * The shared state of the providers declared with `p.child`, which every
    * reader in the consumer's `view` has above it.
    *
    * @category utility types
@@ -2084,10 +2107,26 @@ export declare namespace Composed {
     : never
 }
 
+type BaseTag<P> = P extends (builder: infer B, ...args: any) => any ? PartTag<B> : never
+
+type BaseArgs<P> = P extends (builder: any, ...args: infer Args) => any ? Args : never
+
+/**
+ * `P` with the requirements of both layers. Rebuilt, not intersected, so it
+ * can't pass for `P`; distributed so each part in a union keeps its tag.
+ */
+type Decorated<P, R2> = P extends View.Part<any, any, any>
+  ? View.Part<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
+  : View.OptionalPart<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
+
+/** The builder for `Tag`, or the host-neutral one for a tag outside the vocabulary. */
+type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? PartBuilder<T[Tag]>
+  : View.ContainerBuilder<Msg>
+
 /**
  * The chain type of a tag's root builder: what a part's `decorate` gets.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2097,7 +2136,7 @@ export type PartBuilder<T> = T extends { readonly attr: (...args: any) => infer 
  * The tag a tag's builder declares, which a part checks: `string` for a
  * vocabulary that doesn't declare its tags.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2115,7 +2154,7 @@ export type PartTag<T> = T extends { readonly "~Tag"?: infer Tag extends string 
  * optimistic patch the server hasn't confirmed. It is per entry, not per
  * instance. `queryMany` entries have no `patched` flag.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2133,7 +2172,7 @@ export type QueryHelpers<L> = [keyof L] extends [never] ? {} : {
  * An outlet is opaque. It renders nothing when the parent passed nothing,
  * and the view can't tell whether it did.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2159,7 +2198,7 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
 /**
  * Any component.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2168,7 +2207,7 @@ export type Any = Mountable<any, any, any>
 /**
  * The props of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2181,7 +2220,7 @@ export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer
  * Accepts plain props or an Effect that produces them. Effects must satisfy
  * the error type `E`, even when `Props` is `{}`, `object`, `any` or `unknown`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2213,7 +2252,7 @@ type PlainProps<Props> = unknown extends Props ? Primitive | AnyObject
 /**
  * The events of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2225,7 +2264,7 @@ export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer
 /**
  * The requirements of a component: the Commands and feature services it uses.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2236,7 +2275,7 @@ export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _E
 /**
  * The Model of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2256,7 +2295,7 @@ export type Model<C> = C extends Members<
 /**
  * The message type of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2276,7 +2315,7 @@ export type Message<C> = C extends Members<
 /**
  * The names of the slots a component declares, `never` for one without slots.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2288,7 +2327,7 @@ export type Slots<C> = C extends Mountable.Members<infer _Props, infer _Events, 
  * A `query` entry of `queries`, as the types see it: one query, or a list
  * of pages when the query is a `Query.InfiniteService`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2301,7 +2340,7 @@ export interface QueryOne<out R extends Query.Query.Any> {
  * A `queryMany` entry of `queries`, as the types see it: one query at many
  * args.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2314,7 +2353,7 @@ export interface QueryMany<out R extends Query.Query.Any> {
  * A component's queries, as the types see them: per name in `queries`, a
  * `QueryOne` or a `QueryMany`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2334,7 +2373,7 @@ type DropPrevious<M> = [M] extends [Query.Query.Any] ?
 /**
  * The queries of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2344,7 +2383,7 @@ export type Queries<C> = C extends { readonly "~L"?: infer L } ? [L] extends [Qu
 /**
  * The names of single and infinite query entries, used as keys in `h.patched`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2355,7 +2394,7 @@ export type SingleNames<L> =
 /**
  * The names of the infinite queries: `$.loadMore` and `$.reset` take one.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2369,7 +2408,7 @@ export type InfiniteNames<L> =
 /**
  * The names of the `queryMany` queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2383,7 +2422,7 @@ export type KeyedNames<L> =
  * The services a component's queries add to its requirements: the queries
  * themselves, never what their fetchers use.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2404,14 +2443,14 @@ type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Sel
  * the last Success with `waiting: true`, unless `dropPrevious` is set.
  * Otherwise it returns `Initial`, waiting only while enabled.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
   : D extends QueryOne<infer R> ?
-    R extends Query.InfiniteQuery.Any ? AsyncResult.AsyncResult<InfiniteData<R>, Query.Query.Error<R>>
-    : AsyncResult.AsyncResult<Query.Query.Success<R>, Query.Query.Error<R>>
+    R extends Query.InfiniteQuery.Any ? AsyncResult.AsyncResult<InfiniteData<R>, Query.Error<R>>
+    : Query.Result<R>
   : never
 
 /**
@@ -2423,14 +2462,14 @@ export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
  * definition `key`. `pages` is the page array. `more` is `Loading` while a
  * load more runs or is queued, and `Failed` with the last load-more error.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
   readonly items: ReadonlyArray<Query.InfiniteQuery.Item<R>>
   readonly pages: ReadonlyArray<Query.InfiniteQuery.Page<R>>
-  readonly more: Query.More<Query.Query.Error<R>>
+  readonly more: Query.More<Query.Error<R>>
 }
 
 /**
@@ -2438,16 +2477,13 @@ export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
  * the query, the opened result and whether the value includes an
  * unconfirmed patch.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface KeyedEntry<R extends Query.Query.Any> {
-  readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly args: Query.Args<R>
+  readonly result: Query.Result<R>
   readonly patched: boolean
 }
 
@@ -2461,28 +2497,25 @@ export interface KeyedEntry<R extends Query.Query.Any> {
  * for args the query doesn't currently return. Entries carry no key: write
  * each row's `.key(...)` by hand.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface KeyedResults<R extends Query.Query.Any> extends ReadonlyArray<KeyedEntry<R>> {
-  readonly get: (args: Query.Query.Args<R>) => Option.Option<KeyedEntry<R>>
+  readonly get: (args: Query.Args<R>) => Option.Option<KeyedEntry<R>>
 }
 
 /**
  * One key of a `queryMany` query whose result changed, as its `onChange`
  * gets it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface KeyedChange<R extends Query.Query.Any> {
-  readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly args: Query.Args<R>
+  readonly result: Query.Result<R>
 }
 
 /**
@@ -2490,19 +2523,19 @@ export interface KeyedChange<R extends Query.Query.Any> {
  * `undefined` to disable it, and an array of args for a `queryMany`, empty
  * to watch nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type ArgsFor<S, M> = M extends Query.Query.Any ? ReadonlyArray<Query.Query.Args<M>>
-  : Query.Query.Args<S> | undefined
+export type ArgsFor<S, M> = M extends Query.Query.Any ? ReadonlyArray<Query.Args<M>>
+  : Query.Args<S> | undefined
 
 /**
  * A query's `onChange`: a `query` entry's gets its result as `h.queries` opens it,
  * and a `queryMany`'s gets its entries and the keys whose result changed.
  * Return `undefined` to send no message.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2516,7 +2549,7 @@ export type OnChange<S, M, Msg> = M extends Query.Query.Any ? (
 /**
  * Returns `true` if `u` is a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -2597,7 +2630,7 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
           running,
           queries,
           shared,
-          collected: (inst as unknown as Kernel.Instance).owning?.collected
+          collected: (inst as unknown as Kernel.Instance).providing?.collected
         }),
         inst.at.v.view!,
         failed
@@ -2630,33 +2663,33 @@ const makeComponent = (
 /**
  * Whether a value is a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
 export const isHeadless = (u: unknown): u is Headless.Any => Predicate.hasProperty(u, HeadlessTypeId)
 
-// Only a headless component can own shared state: it wraps its readers with its `view` closure.
-type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
+// Only a headless component can provide shared state: it wraps its readers with its `view` closure.
+type ProvidersAreHeadless<SV> = [SV] extends [never] ? unknown : {
   readonly "Only a headless component can share state: finish it without view": never
 }
 
-type OnlyOwnersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
+type OnlyProvidersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
   : { readonly parts: never }
 
-// The owners `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
+// The providers `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
 // a string index of its own is kept.
 type Listed<SR> = (<T>() => T extends SR ? 1 : 2) extends (<T>() => T extends SharedReads ? 1 : 2) ? {} : SR
 
 type ReportId = PartsHelper<never, unknown, any>["id"]
 
-// One entry of `reads`, for the owner inferred for it: `report` and `onChange` take their parameter types from
-// here. `E` is the owner when the entry is written as one, and this checks it against the owner. An entry for
+// One entry of `reads`, for the provider inferred for it: `report` and `onChange` take their parameter types from
+// here. `E` is the provider when the entry is written as one, and this checks it against the provider. An entry for
 // `"self"` reads the component's own `shares`, `SV` and `Rp`, and is optional.
-type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ? [SelectArg<O>] extends [never] ? O
-  : "This owner picks a member for each reader: read it with { owner, select }"
+type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Provider] ? [SelectArg<O>] extends [never] ? O
+  : "This provider picks a member for each reader: read it with { provider, select }"
   : [O] extends ["self"] ? {
-      readonly owner: O
+      readonly provider: O
       readonly optional: true
       readonly report?:
         | ([Rp] extends [never] ? "This component collects no reports: its shares has no collects"
@@ -2666,13 +2699,13 @@ type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ?
     }
   :
     & {
-      readonly owner: O
+      readonly provider: O
       readonly optional?:
         | ([Shared.Of<O>] extends [Shared.Any] ? boolean
-          : "This owner is never missing: it isn't above the reader")
+          : "This provider is never missing: it isn't above the reader")
         | undefined
       readonly report?:
-        | ([Shared.Report<O>] extends [never] ? "This owner collects no reports: its shares has no collects"
+        | ([Shared.Report<O>] extends [never] ? "This provider collects no reports: its shares has no collects"
           : (model: Model, props: Props, id: ReportId) => Shared.Report<O>)
         | undefined
       readonly onChange?:
@@ -2681,7 +2714,7 @@ type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ?
     }
     & ([SelectArg<O>] extends [never] ? {
         readonly select?:
-          | "This owner has no members to pick: select is for keys such as UiAtom.family's"
+          | "This provider has no members to pick: select is for keys such as UiAtom.family's"
           | undefined
       }
       : { readonly select: (model: Model, props: Props) => SelectArg<O> })
@@ -2711,53 +2744,53 @@ type SharesValue<Model, Props, SO, SOpt, SA, SV, Rp> = (
     & CollectedHelpers<Rp>
 ) => SV
 
-// An owner listed in `reads` is a headless component with `shares`, or the component itself. `make` checks
+// A provider listed in `reads` is a headless component with `shares`, or the component itself. `make` checks
 // that one which reads itself shares: `SV` here would be fixed before `shares` is inferred.
-type OwnersOnly<SO> = {
+type ProvidersOnly<SO> = {
   readonly [K in keyof SO]: [SO[K]] extends ["self"] ? unknown
     : [Shared.Of<SO[K]>] extends [never] ? {
-        readonly owner: "A component in reads must be a headless component with shares"
+        readonly provider: "A component in reads must be a headless component with shares"
       }
     : unknown
 }
 
 // Whether `reads`, as `define` keeps it, has an entry for `"self"`.
 type ReadsSelf<SR> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: infer O } ? "self" extends O ? true : never
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: infer O } ? "self" extends O ? true : never
     : never
 }[keyof SR]
 
 type SelfReceives<SR> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: infer O } ?
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: infer O } ?
     "self" extends O ? Shared.Receives<Exclude<O, "self">> : never
     : never
 }[keyof SR]
 
-// A component that reads its own kind must be an owner itself.
 type SelfShares<SR, SV> = [ReadsSelf<SR>] extends [never] ? unknown
   : [SV] extends [never] ? {
       readonly "A component that reads its own kind must share state: add shares": never
     }
   : unknown
 
-// The component being defined, as a `"self"` entry of `reads` names it: an owner with its own props, events,
+// The component being defined, as a `"self"` entry of `reads` names it: a provider with its own props, events,
 // receives, shared value and reports, so the read is typed by its `shares`.
-type SelfOwner<Name extends string, Props, Events, Rcv, SV, Rp> =
+type SelfProvider<Name extends string, Props, Events, Rcv, SV, Rp> =
   | Headless<Props, Events, unknown, never, Rcv, Shared<Name>, SV, Rp>
   | "self"
 
 // `reads` as `define` keeps it, each `"self"` entry naming the component.
 type ResolveSelf<SR, S> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: "self" } ? Omit<SR[K], "owner"> & { readonly owner: S }
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: "self" } ?
+    Omit<SR[K], "provider"> & { readonly provider: S }
     : SR[K]
 }
 
 /**
- * What an owner collects from the readers that report to it, the `collects`
+ * What a provider collects from the readers that report to it, the `collects`
  * of its `shares`: the Schema of one report, and the message to send when
  * the reports change, if any.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2811,10 +2844,15 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  * isn't a message tag is a type error. `init`, `subscriptions`, `view` and
  * `fragment` return the function they're given.
  *
- * `make` takes `init`, `update`, `view`, `subscriptions` and `head`,
- * and reads `R` off what they return.
+ * `make` takes `init`, `update`, `view`, `onPropsChange`, `subscriptions`
+ * and `head`, and reads `R` off what they return.
  *
- * @stability unstable
+ * `onPropsChange` receives changed props and the previous props, and returns
+ * a message for `update`, or `undefined` to send none. `update` sees the new
+ * props before the instance syncs and renders. Equal props and mounting send
+ * nothing; `init` reads the first props.
+ *
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2845,9 +2883,9 @@ export interface Definition<
   readonly elements: View.Vocabulary<V> | undefined
   /** The names of the slots a parent may fill. */
   readonly slots: ReadonlyArray<Sl>
-  /** The owners whose shared state the component reads, by local name. */
+  /** The providers whose shared state the component reads, by local name. */
   readonly reads: SR | undefined
-  /** What an owner shares with the components below it, from its Model, props and reads: the `value` of `shares`. */
+  /** What a provider shares with the components below it, from its Model, props and reads: the `value` of `shares`. */
   readonly shares:
     | ((
       $:
@@ -2859,11 +2897,11 @@ export interface Definition<
         & CollectedHelpers<Rp>
     ) => SV)
     | undefined
-  /** The Schema of what an owner shares: the `schema` of `shares`. */
+  /** The Schema of what a provider shares: the `schema` of `shares`. */
   readonly sharesSchema: Schema.Codec<SV, any> | undefined
-  /** What an owner collects from the readers below it: the `collects` of `shares`. */
+  /** What a provider collects from the readers below it: the `collects` of `shares`. */
   readonly collects: SharesCollects<Msg, Rp> | undefined
-  /** The `SharedKey` an owner adopts: the `key` of `shares`. */
+  /** The `SharedKey` a provider adopts: the `key` of `shares`. */
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
@@ -2972,6 +3010,9 @@ export interface Definition<
             & UpdateRecord<Model, Msg, Events, Props, L, SR, UR, Rp>
             & DispatchedByTag<Msg>
           )
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -2983,7 +3024,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<never>>)
           | undefined
       }
-      & OwnersAreHeadless<SV>
+      & ProvidersAreHeadless<SV>
   ): Logic<
     Name,
     Props,
@@ -3040,6 +3081,9 @@ export interface Definition<
             model: Model
           ) => Parts
           : never
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3078,7 +3122,7 @@ export interface Definition<
     L
   >
   /**
-   * Finishes a headless owner with no parts of its own. The caller's `view`
+   * Finishes a headless provider with no parts of its own. The caller's `view`
    * closure receives `{}`.
    */
   make<
@@ -3102,6 +3146,9 @@ export interface Definition<
           | UpdateRecord<Model, Msg, Events, Props, L, SR, UR, Rp>
         readonly parts?: never
         readonly view?: never
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3113,7 +3160,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OnlyOwnersOmitParts<Sl, SV>
+      & OnlyProvidersOmitParts<Sl, SV>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3162,6 +3209,9 @@ export interface Definition<
           h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3173,7 +3223,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OwnersAreHeadless<SV>
+      & ProvidersAreHeadless<SV>
       & SelfShares<SR, SV>
   ): Component<
     Name,
@@ -3201,7 +3251,7 @@ export interface Definition<
  * with `Story`. Add a host view with `Html.component(logic)`,
  * `Native.component(logic)` or `OpenTui.component(logic)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3233,10 +3283,11 @@ export interface Logic<
  * `update` handles every host message and may handle shared messages after
  * the logic's handler, on the Model it returned. `init` returns only host Model
  * fields, and its Commands run after the logic's. `subscriptions` and `head`
- * are appended to the logic's. A message both Schemas accept goes to the
+ * are appended to the logic's. The host's `onPropsChange` is asked only
+ * when the logic's sends nothing. A message both Schemas accept goes to the
  * logic first. `update` is a function when a message has no `_tag`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3277,6 +3328,9 @@ export interface Hosted<
           h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
+        readonly onPropsChange?:
+          | ((props: Props, previous: Props) => Msg | undefined)
+          | undefined
         readonly subscriptions?:
           | ((
             $: Current<Model, Props, QueryResults<L>>
@@ -3336,7 +3390,7 @@ type NewFields<HModel, Model> = [keyof HModel & keyof Model] extends [never] ? u
 /**
  * Types for definitions: what a component keeps of the one it was made from.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Definition {
@@ -3350,7 +3404,7 @@ export declare namespace Definition {
    * `Definition` can't be typed exactly here, since a component is covariant
    * in its events and queries and a definition isn't.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -3364,9 +3418,9 @@ export declare namespace Definition {
     readonly queries: unknown
     readonly elements: View.Vocabulary<any> | undefined
     readonly slots: ReadonlyArray<string>
-    /** The owners whose shared state the component reads, by local name. */
+    /** The providers whose shared state the component reads, by local name. */
     readonly reads: SharedReads | undefined
-    /** What the component shares as an owner, or `undefined` when it isn't one. */
+    /** What the component shares as a provider, or `undefined` when it isn't one. */
     readonly shares:
       | (($: {
         readonly model: any
@@ -3386,7 +3440,7 @@ export declare namespace Definition {
           | undefined
       }
       | undefined
-    /** The `SharedKey` the component adopts as an owner, or `undefined` when it is its own key. */
+    /** The `SharedKey` the component adopts as a provider, or `undefined` when it is its own key. */
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
@@ -3403,7 +3457,7 @@ export declare namespace Definition {
   /**
    * A `Definition.Any` that keeps the name's literal type.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -3440,7 +3494,7 @@ export declare namespace Definition {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3467,7 +3521,7 @@ export type Helper<D> = D extends Definition<
  * vocabulary, its queries, slots and shared state, and `h.children` for a
  * definition with `children`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3490,7 +3544,7 @@ export type ViewHelper<
  * What `h` gains in `view` for a definition with `children`: `h.children.<name>`,
  * which places the child bound under that name.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3509,7 +3563,7 @@ export type ChildHelpers<Ch, Msg> = [keyof Ch] extends [never] ? {}
  * `false`. A `childMany` placer also returns `null` for a key it isn't
  * bound to.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3544,7 +3598,7 @@ interface ManyPlacer<in out Msg, out R, in Sl extends string, out Result> {
  * Placement options for `h.children`: `fallback` and `slots`. The binding
  * supplies the child's key, props and event handlers.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3564,7 +3618,7 @@ export type PlaceOptions<Sl extends string, SC, Msg, Result, RF> =
  * `Msg` is what its `onEmit` and `onFailure` send, `R` what it requires,
  * `Sl` its slots, and `Result` what a placement's `fallback` is passed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3583,7 +3637,7 @@ export interface Bound<
  * Children bound with `Component.childMany`, one per key: what an entry of
  * `children` holds.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3601,7 +3655,7 @@ export interface BoundMany<
 /**
  * Helper types for `Bound`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Bound {
@@ -3638,7 +3692,7 @@ export declare namespace Bound {
  * What the children a definition binds require. They join the component's
  * requirements, as they run whether or not its view places them.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3652,7 +3706,7 @@ export type ChildRequirements<Ch> = {
  * current Model, props and query results of the instance. A query's `args`
  * gets the results of the other queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3668,7 +3722,7 @@ type QueryResults<L> = { readonly [K in keyof L]: QueryResultOf<L[K]> }
  * Options accepted by `Component.define` (minus `elements`) and by
  * vocabulary-bound component constructors typed with {@link Define}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3684,7 +3738,7 @@ export interface DefineOptions<
   Tags extends TagOf<Msg>,
   Sl extends string,
   SR extends SharedReads,
-  SO extends { readonly [name: string]: Shared.Owner | Any | "self" },
+  SO extends { readonly [name: string]: Shared.Provider | Any | "self" },
   SOpt,
   SV,
   Rp,
@@ -3700,7 +3754,7 @@ export interface DefineOptions<
   readonly events?: Schema.Codec<Events, any> | undefined
   /**
    * The queries the component shows, by name. `args` can access `$.reads` and reruns
-   * when an owner's shared value changes.
+   * when a provider's shared value changes.
    */
   readonly queries?:
     | (
@@ -3740,16 +3794,16 @@ export interface DefineOptions<
   /** The names of the slots a parent may fill, each placed in `view` with `h.slots.<name>`. None by default. */
   readonly slots?: ReadonlyArray<Sl> | undefined
   /**
-   * The owners whose shared state the component reads, by the name `h.reads`, `p.reads` and `$.reads` use:
-   * each an owner, or `{ owner, optional, report, onChange }`. With `optional`, the read is
-   * `undefined` when no owner is above, and a send to it is dropped. `report` is what this
-   * component tells an owner whose `shares` has `collects`, from its Model, props and `id`.
-   * When the shared value changes, `onChange` runs once per owner round before
+   * The providers whose shared state the component reads, by the name `h.reads`, `p.reads` and `$.reads` use:
+   * each a provider, or `{ provider, optional, report, onChange }`. With `optional`, the read is
+   * `undefined` when no provider is above, and a send to it is dropped. `report` is what this
+   * component tells a provider whose `shares` has `collects`, from its Model, props and `id`.
+   * When the shared value changes, `onChange` runs once per provider round before
    * the next render, with the latest value.
    * It returns a message or `undefined` to send none.
-   * One `onChange` per owner: `define` throws for an owner listed twice with one each.
+   * One `onChange` per provider: `define` throws for a provider listed twice with one each.
    * `select` picks the member of a key such as `UiAtom.family`'s, from the Model and props.
-   * `owner: "self"` reads the nearest instance of this component above, and is `optional: true`;
+   * `provider: "self"` reads the nearest instance of this component above, and is `optional: true`;
    * write `shares` before `reads`, so `report` and `onChange` are typed by it.
    */
   readonly reads?:
@@ -3757,9 +3811,9 @@ export interface DefineOptions<
       & SR
       & {
         readonly [K in keyof SOpt]:
-          | (SOpt[K] & Shared.Owner)
+          | (SOpt[K] & Shared.Provider)
           | {
-            readonly owner: unknown
+            readonly provider: unknown
             readonly optional?: SOpt[K] | undefined
           }
       }
@@ -3774,44 +3828,44 @@ export interface DefineOptions<
           NoInfer<Rp>
         >
       }
-      & NoInfer<OwnersOnly<SO>>
+      & NoInfer<ProvidersOnly<SO>>
     )
     | undefined
   /**
-   * Makes a headless component an owner: what it shares with the components below it, and what
-   * it collects from them. A function is short for `{ value }`. Every owner update re-runs the owner's
+   * Makes a headless component a provider: what it shares with the components below it, and what
+   * it collects from them. A function is short for `{ value }`. Every provider update re-runs the provider's
    * closure, so put normal components directly under it, and every reader re-renders when the
    * value changes, so keep it small. `schema` encodes the value in a reader's `Update` on the
    * Wire. Without it the value is sent best effort, as `MessageLog.structural` encodes it.
    *
    * **Details**
    *
-   * `value` takes `{ model, props, reads }`, with `reads` as `p.reads` holds them, so an owner can
-   * share what it derives from the owners above it. To read its own kind there, give `schema` or
+   * `value` takes `{ model, props, reads }`, with `reads` as `p.reads` holds them, so a provider can
+   * share what it derives from the providers above it. To read its own kind there, give `schema` or
    * annotate what `value` returns. With `collects`, it takes `collected` too.
    */
   readonly shares?:
     | SharesValue<Model, Props, SO, SOpt, SA, SV, never>
     | {
-      /** What the readers below read, from the owner's Model, props, reads and `collected`. */
+      /** What the readers below read, from the provider's Model, props, reads and `collected`. */
       readonly value: SharesValue<Model, Props, SO, SOpt, SA, SV, Rc>
       /** The Schema of the value. */
       readonly schema?: Schema.Codec<SV, any> | undefined
       /**
-       * The tags of `message` the components below may send the owner with `$.send(Owner, message)`.
+       * The tags of `message` the components below may send the provider with `$.send(Provider, message)`.
        * None by default.
        */
       readonly receives?: ReadonlyArray<Tags> | undefined
       /**
-       * The `SharedKey` readers name the owner by, so they needn't import it. It must have the
-       * owner's name, `schema`, `receives` and `collects.schema`; give `schema` too.
+       * The `SharedKey` readers name the provider by, so they needn't import it. It must have the
+       * provider's name, `schema`, `receives` and `collects.schema`; give `schema` too.
        */
       readonly key?:
         | (SK & NoInfer<SharedKey<Name, SV, Tagged<Msg, Tags>, Rp>>)
         | undefined
       /**
-       * What the owner collects from the readers below it: what each one's `report` returns. The
-       * owner reads the reports as `collected` in `value`, `p` and `$`, one per mounted reader, in
+       * What the provider collects from the readers below it: what each one's `report` returns. The
+       * provider reads the reports as `collected` in `value`, `p` and `$`, one per mounted reader, in
        * no promised order, as the last render pass settled them.
        */
       readonly collects?:
@@ -3903,7 +3957,7 @@ type Defined<
   Sl,
   ResolveSelf<
     Listed<SR>,
-    SelfOwner<Name, Props, Events, Tagged<Msg, Tags>, SV, Rp>
+    SelfProvider<Name, Props, Events, Tagged<Msg, Tags>, SV, Rp>
   >,
   SV,
   Rp,
@@ -3916,7 +3970,7 @@ type Defined<
  * `Html.component` or `OpenTui.component`, supplying vocabulary `V`
  * automatically to `Component.define`. `Component.withElements` makes one.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3982,7 +4036,7 @@ export interface Define<V extends View.Elements> {
     const Tags extends TagOf<Msg> = never,
     const Sl extends string = never,
     SR extends SharedReads = SharedReads,
-    SO extends { readonly [name: string]: Shared.Owner | Any | "self" } = {},
+    SO extends { readonly [name: string]: Shared.Provider | Any | "self" } = {},
     SOpt = {},
     SV = never,
     Rp = never,
@@ -4033,7 +4087,7 @@ export interface Define<V extends View.Elements> {
 /**
  * Defines a component, in two steps. `define` takes the name, the Schemas,
  * `queries` and `elements`, and `make` on the definition it returns takes
- * `init`, `update`, `view`, `subscriptions` and `head`.
+ * `init`, `update`, `view`, `onPropsChange`, `subscriptions` and `head`.
  *
  * **Details**
  *
@@ -4301,7 +4355,7 @@ export interface Define<V extends View.Elements> {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -4320,9 +4374,9 @@ export const define = <
   const Sl extends string = never,
   // What `reads` lists, as written; defaults to its constraint so `Listed<SR>` detects omission.
   SR extends SharedReads = SharedReads,
-  // Each `reads` entry's owner, inferred before `shares`, `report` and `onChange`.
-  SO extends { readonly [name: string]: Shared.Owner | Any | "self" } = {},
-  // Each entry's `optional`, or its owner when written as shorthand.
+  // Each `reads` entry's provider, inferred before `shares`, `report` and `onChange`.
+  SO extends { readonly [name: string]: Shared.Provider | Any | "self" } = {},
+  // Each entry's `optional`, or its provider when written as shorthand.
   SOpt = {},
   SV = never,
   Rp = never,
@@ -4462,7 +4516,7 @@ export const define = <
  * export const component: Component.Define<Html.Elements> = Component.withElements(Html.vocabulary)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -4588,6 +4642,9 @@ const host = (
         : $.combine(kept, after)
     },
     view: rest.view,
+    onPropsChange: shared.onPropsChange && rest.onPropsChange
+      ? (props, previous) => shared.onPropsChange!(props, previous) ?? rest.onPropsChange!(props, previous)
+      : shared.onPropsChange ?? rest.onPropsChange,
     subscriptions: both(shared.subscriptions, rest.subscriptions),
     head: both(shared.head, rest.head)
   })
@@ -4632,6 +4689,7 @@ const finish = (
     readonly update: AnyUpdate | { readonly [tag: string]: AnyUpdate }
     readonly view?: ((h: any, model: any) => View.Content<any, any>) | undefined
     readonly parts?: ((p: any, model: any) => unknown) | undefined
+    readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
     readonly subscriptions?:
       | ((
         $: Current<any, any, any>
@@ -4782,7 +4840,9 @@ const finish = (
             id: (name: string, key?: string | number) => View.idOf(owner.path, name, key),
             part: (...args: ReadonlyArray<any>) =>
               typeof args[0] === "function"
-                ? View.makePart(owner, undefined, args[0])
+                ? typeof args[1] === "function"
+                  ? View.decoratePart(owner, args[0], args[1])
+                  : View.makePart(owner, undefined, args[0])
                 : View.makePart(
                   owner,
                   typeof args[0] === "string" ? [args[0]] : args[0],
@@ -4808,6 +4868,7 @@ const finish = (
           }
           return parts(p, model)
         },
+      onPropsChange: options.onPropsChange,
       subscriptions: subscriptions === undefined
         ? undefined
         : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
@@ -4844,7 +4905,7 @@ const finish = (
 /**
  * The options of `provide`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4874,7 +4935,7 @@ export interface ProvideOptions<in E, out Msg> {
 /**
  * The `local` and `server` options of `provide`, for Layers that can't fail.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4887,11 +4948,17 @@ export interface LocalOption {
  * `C` with `ROut` provided and `RIn` required instead. Name, Model and message
  * are kept, so paths and story tests don't change.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type Provided<C, ROut, RIn> = C extends Component<
+export type Provided<C, ROut, RIn> = C extends unknown
+  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+  : never
+
+// `C` requiring `R` instead, with everything else kept. Callers distribute over `C` first, so each member of a
+// union keeps its own requirements.
+type Requiring<C, R> = C extends Component<
   infer N,
   infer P,
   infer M,
@@ -4901,30 +4968,16 @@ export type Provided<C, ROut, RIn> = C extends Component<
   infer V,
   infer L,
   infer Sl
-> ? Component<
-    N,
-    P,
-    M,
-    Msg,
-    E,
-    Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    V,
-    L,
-    Sl
-  >
-  : Mountable<
-    Props<C>,
-    Events<C>,
-    Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    Slots<C>
-  >
+> ? Component<N, P, M, Msg, E, R, V, L, Sl>
+  : Mountable<Props<C>, Events<C>, R, Slots<C>>
 
 /**
- * Services that `provide` cannot remove from a component's requirements because
- * the runtime owns them or reads them once at mount. `Query.Cache` is excluded:
- * `Query.layer()` can supply a cache to a component subtree.
+ * Services that a Layer given to `provide` cannot remove from a component's
+ * requirements because the runtime owns them or reads them once at mount.
+ * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
+ * component subtree.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -4936,16 +4989,16 @@ export type RuntimeService =
   | Shared.Any
 
 /**
- * What `provide` accepts: a Layer, an array of them, or a function of props
- * returning a Layer.
+ * What `provide` accepts: a Layer, a list of Layers and providers, a function
+ * of props returning a Layer, or a keyed selection.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type ProvideInput =
   | Layer.Any
-  | ReadonlyArray<Layer.Any>
+  | ReadonlyArray<ProvideEntry<any, any>>
   | ((props: any) => Layer.Any)
   | ProvideKeyed<any, any, any, Layer.Any>
 
@@ -4962,7 +5015,7 @@ export type ProvideInput =
  * Layer is ready the feature mounts again. If the Layer fails, the slot shows
  * the failure branch of its `fallback`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4975,7 +5028,7 @@ export interface ProvideKeyed<in Props, in Model, K, out L> {
  * The options of the keyed form of `provide`: `onFailure` and `server`. A
  * keyed provide always builds per instance, so `local` is rejected.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4991,7 +5044,7 @@ export interface ProvideKeyedOptions<in E, out Msg> {
 /**
  * Helper types for `provide`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace ProvideInput {
@@ -5002,7 +5055,7 @@ export declare namespace ProvideInput {
    * @since 4.2.0
    */
   export type LayerOf<L> = L extends (props: any) => infer R ? R
-    : L extends ReadonlyArray<infer E> ? E
+    : L extends ReadonlyArray<infer E> ? Extract<E, Layer.Any>
     : L extends ProvideKeyed<any, any, any, infer R> ? R
     : L
 
@@ -5039,7 +5092,7 @@ export declare namespace ProvideInput {
  * typed error, and otherwise a required argument with `onFailure`. `F`
  * captures the handler as given, so `provide` can check it.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5060,7 +5113,7 @@ export type ProvideRest<L, Msg, F = unknown> = [ProvideInput.Error<L>] extends [
  * Passes unless the Layer can fail; then names the error type in the compiler
  * error.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5073,7 +5126,7 @@ export type RequiresOnFailure<L> = [ProvideInput.Error<L>] extends [never] ? unk
  * Passes unless the Layer can fail, because the curried form has no
  * `onFailure`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5117,6 +5170,29 @@ const isKeyed = (
   typeof u === "object" && u !== null && !Array.isArray(u) &&
   !Layer.isLayer(u) && "key" in u
 
+// Providers from this call start before previously hosted providers, which can read them.
+const hostProviders = (component: Any & Kernel.Runnable, entries: ReadonlyArray<any>): Any => {
+  const hosts: NonNullable<Kernel.Runnable["hosts"]> = [
+    ...entries.map((entry) =>
+      "provider" in entry ? [entry.provider, entry.props] as const : [entry, undefined] as const
+    ),
+    ...(component.hosts ?? [])
+  ]
+  const names = new Set<string>()
+  for (const [{ definition: { name } }] of hosts) {
+    if (names.has(name)) throw new Error(`Component.provide: two providers are named ${name}`)
+    names.add(name)
+  }
+  return makeComponent(Object.getPrototypeOf(component), {
+    ...component,
+    hosts,
+    "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
+    "~decode": hostedRun.decode,
+    "~restore": hostedRun.restore,
+    "~first": hostedRun.first
+  })
+}
+
 const mergeAll = Layer.mergeAll as (
   ...layers: ReadonlyArray<Layer.Any>
 ) => Layer.Layer<any, any, any>
@@ -5154,18 +5230,18 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
   : unknown
 
 /**
- * Provides services to a component and everything below it, like
- * `Effect.provide`.
+ * Returns a component with services supplied by Layers and shared state hosted
+ * by providers, available to the component and its descendants.
  *
  * **When to use**
  *
  * Use to give a component its Command Layers and feature implementations where
  * the context they need lives: the page, the feature or the app. A test
- * provides fakes the same way.
+ * provides fakes the same way. List providers to host app-wide state, such as
+ * a theme, session or sidebar flag, on the root.
  *
  * **Details**
  *
- * It returns the same component, with `R` changed to `Exclude<R, ROut> | RIn`.
  * A Layer passed as a value is built once per Env plus Layer identity,
  * reference-counted, and shared between the instances that resolve from it;
  * `{ local: true }` or a function of props builds once per instance, at mount.
@@ -5178,8 +5254,8 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * dependency; `Layer.fresh` builds it again. A stateful service belongs to
  * the component that owns its lifetime, usually the root: provide it there,
  * and the provides below that name it get that instance.
- * An array of Layers is merged once with `Layer.mergeAll`, so the elements
- * don't see each other. Nothing is rebuilt when props change: re-key instead.
+ * Layers in a list are merged once with `Layer.mergeAll`, so they cannot use
+ * each other's services. Nothing is rebuilt when props change: re-key instead.
  * Nested provides let the inner one win, and the inner one can use the outer
  * one's services.
  *
@@ -5226,6 +5302,46 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * `{ server: false }`: the server never builds it and renders the component
  * like one whose Layer missed the budget, and the client builds the instance
  * fresh.
+ *
+ * A list can also hold providers: headless components with `shares`. The host
+ * and its descendants can read their shared values and send them messages
+ * without rendering them. Hosting a provider removes its shared-state
+ * requirement from the host. List a provider alone when all its props are optional.
+ * For required or derived props, list
+ * `{ provider: Session, props: (props, model) => ({ user: props.user }) }`.
+ * The `props` function receives the host's props and Model at initialization,
+ * after each update and when the host's props change. The provider keeps its
+ * Model when its props change. Define a provider with `Component.define` and no
+ * `elements` to use it under either an HTML or OpenTUI host.
+ *
+ * Providers start after the host's `init`, in list order, before the host
+ * binds its reads. A provider can read the ones listed before it. Each
+ * lives as long as the host and runs its Commands and Subscriptions on the
+ * host's services, including Layers from the same call in any list position.
+ * `onFailure`, `local` and `server` apply to the Layers.
+ * Each provider has its own path, such as `Sidebar[%provider]` under the
+ * host, in the message log, server state and history snapshots; the host's
+ * children keep their paths. Hydration adopts a provider's server state.
+ * History restores its saved Model when it mounts, unless `restore: false`,
+ * and Back and forward leave it unchanged while its host stays mounted.
+ *
+ * **Gotchas**
+ *
+ * - Providers go in a list, even one: `provide(Shell, [Sidebar])`.
+ * - TypeScript rejects providers with events here, since nothing receives
+ *   them. Place them in a view with `onEmit`.
+ * - List providers with the Layers they need. With separate calls in a pipe,
+ *   provide the providers first, then the Layers. Reversing those calls leaves
+ *   the providers' service requirements in the type, though the services are
+ *   available at runtime.
+ * - When a keyed provide on the host switches services, its providers start
+ *   again from `init`, as its children do.
+ * - A provider failure or a throwing `props` function also fails the host.
+ * - In a pipe, annotate a `props` function's parameters: only
+ *   `provide(component, list)` infers them.
+ * - A provider with the same key rendered in the view wins below it.
+ * - `collects` works on a provider, but every reader in the app reporting to
+ *   one provider is costly.
  *
  * **Example** (Sharing Command Layers across rows, and a per-instance store)
  *
@@ -5312,7 +5428,84 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * })
  * ```
  *
- * @stability unstable
+ * **Example** (Hosting a sidebar flag on the root)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component, UiSchema } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
+ *
+ * const Sidebar = Component.define({
+ *   name: "Sidebar",
+ *   model: Schema.Struct({ collapsed: Schema.Boolean }),
+ *   message: SidebarMessage,
+ *   shares: { value: ({ model }) => model, receives: ["Toggled"] }
+ * }).make({
+ *   init: () => ({ collapsed: false }),
+ *   update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed })
+ * })
+ *
+ * const Toggle = Html.component({
+ *   name: "Toggle",
+ *   model: Schema.Null,
+ *   message: SidebarMessage,
+ *   reads: { sidebar: Sidebar }
+ * }).make({
+ *   init: () => null,
+ *   update: ($, message) => $.send(Sidebar, message),
+ *   view: (h) =>
+ *     h.button.on("click", SidebarMessage.Toggled())
+ *       .children(h.reads.sidebar.collapsed ? "Expand" : "Collapse")
+ * })
+ *
+ * const Shell = Html.component({ name: "Shell", model: Schema.Null, message: Schema.Never }).make({
+ *   init: () => null,
+ *   update: ($) => $.model,
+ *   view: (h) => h.main(Toggle(h, {}))
+ * })
+ *
+ * const App = Shell.pipe(Component.provide([Sidebar]))
+ *
+ * BrowserHost.mount(App, {}, document.body)
+ * ```
+ *
+ * **Example** (Giving a provider the host's props)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * const Session = Component.define({
+ *   name: "Session",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   shares: ({ props }) => props.user
+ * }).make({ init: () => null, update: ($) => $.model })
+ *
+ * const Greeting = Html.component({
+ *   name: "Greeting",
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   reads: { session: Session }
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.p(`Hello, ${h.reads.session}`) })
+ *
+ * const Shell = Html.component({
+ *   name: "Shell",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.main(Greeting(h, {})) })
+ *
+ * const App = Component.provide(Shell, [{ provider: Session, props: (props) => ({ user: props.user }) }])
+ *
+ * BrowserHost.mount(App, { user: "ann" }, document.body)
+ * ```
+ *
+ * @stability experimental
  * @category composition
  * @since 4.2.0
  */
@@ -5328,12 +5521,21 @@ export const provide: {
   ): <C extends Mountable.Members<Props, any, any, never>>(
     component: C & KeyTakes<C, Model>
   ) => Provided<C, CommonSuccess<L>, AnyServices<L>>
-  <const L extends Layer.Any | ReadonlyArray<Layer.Any>>(
+  // A list whose providers all take optional props is its own overload, so a union of lists is still inferred.
+  <const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>>(
     layer: L & CurriedCantFail<L>,
     options?: LocalOption
-  ): <C extends Mountable.Any>(
-    component: C
-  ) => Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): <C extends Mountable.Any>(component: C) => ProvidedList<C, L>
+  // `Hostable` is a constraint, as checking the list itself stops it from being inferred around a props function.
+  <
+    const Es extends ReadonlyArray<Layer.Any | Headless.Any> & Hostable<Es> & CurriedCantFail<Es>,
+    HostProps = unknown,
+    HostModel = unknown
+  >(
+    // The intersection infers the parameters of each props function, annotated by hand here.
+    entries: ProvideEntries<HostProps, HostModel, Es> & ReadonlyArray<ProvideEntry<HostProps, HostModel>>,
+    options?: LocalOption
+  ): <C extends Mountable.Any>(component: C & HostTakes<C, HostProps, HostModel>) => ProvidedList<C, Es>
   <
     C extends Mountable.Any,
     L extends Layer.Layer<never, never, any>
@@ -5364,28 +5566,48 @@ export const provide: {
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any>,
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>,
     M = never,
     F = unknown
   >(
     component: C & ErasedHandler<C, M, NoInfer<F>, ProvideInput.Error<L>>,
     layer: L,
     ...options: ProvideRest<L, ProvideMessage<C, M>, F>
-  ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): ProvidedList<C, L>
+  <
+    C extends Mountable.Any,
+    const Es extends ReadonlyArray<Layer.Any | Headless.Any> & Hostable<Es>,
+    M = never,
+    F = unknown
+  >(
+    component: C & ErasedHandler<C, M, NoInfer<F>, ProvideInput.Error<Es>>,
+    entries: ProvideEntries<Props<C>, Model<C>, Es>,
+    ...options: ProvideRest<Es, ProvideMessage<C, M>, F>
+  ): ProvidedList<C, Es>
   // Fallback diagnostic: name the Layer error when required options are missing.
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any>
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>
   >(
     component: C,
     layer: L & RequiresOnFailure<L>
-  ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): ProvidedList<C, L>
 } = ((...args: Array<any>) => {
   const go = (
     component: Any,
     given: ProvideInput,
     options?: Partial<ProvideOptions<any, any>>
   ): Any => {
+    if (Array.isArray(given)) {
+      const layers: Array<Layer.Any> = []
+      const providers: Array<unknown> = []
+      for (const entry of given) (Layer.isLayer(entry) ? layers : providers).push(entry as never)
+      if (providers.length > 0) {
+        component = hostProviders(component as Any & Kernel.Runnable, providers)
+        if (layers.length === 0) return component
+        given = layers
+      }
+    }
     type Built = Layer.Layer<any, any, any>
     const innerKeys = component.layerKeys
     let layer: Built | undefined
@@ -5436,10 +5658,138 @@ export const provide: {
     : go(args[0], args[1], args[2])
 }) as any
 
+// An entry typed as a union of providers provides only what every one of them shares.
+type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>
+type Unshared<P, All> = P extends unknown ? Exclude<All, Shared.Of<P>> : never
+
+type ProvidedBy<Ps> = Ps extends readonly [infer Head, ...infer Tail] ? Sure<Head> | ProvidedBy<Tail> : never
+
+/**
+ * What a list of providers requires: each one's requirements, less what the providers before it share.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never, R = never> = Ps extends
+  readonly [infer Head, ...infer Tail]
+  ? HostedRequirements<Tail, Above | Sure<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
+  : R | Exclude<Headless.Requirements<Ps[number]>, Above>
+
+/**
+ * The result of `provide(C, list)`. Removes shared-state requirements satisfied by
+ * listed providers and service requirements guaranteed by listed Layers, except
+ * `RuntimeService`. Retains unmet requirements of the host, providers and Layers;
+ * providers can read earlier entries in the list.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequirements<Requirements<C>, L>> : never
+
+// Per alternative of a union of lists, so a Layer in one never discharges a provider in another.
+type ListRequirements<R, L> = L extends unknown ?
+    | Exclude<
+      Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
+      Exclude<LayersProvide<L>, RuntimeService>
+    >
+    | ProvideInput.Services<L>
+  : never
+
+// Count only guaranteed services: spreads may be empty, and union entries supply only common outputs.
+// Accumulate in `A` to keep recursion in tail position for long lists.
+type LayersProvide<L, A = never> = L extends readonly [infer Head, ...infer Tail] ?
+  LayersProvide<Tail, A | CommonSuccess<Head>>
+  : L extends readonly [...infer Init, infer Last] ? LayersProvide<Init, A | CommonSuccess<Last>>
+  : L extends ReadonlyArray<unknown> ? A
+  : A | ProvideInput.Success<L>
+
+// Extract providers in list order and unwrap `{ provider, props }` entries.
+type Providers<L> = L extends readonly [infer Head, ...infer Tail]
+  ? [Head] extends [Layer.Any] ? Providers<Tail> : [Unwrap<Head>, ...Providers<Tail>]
+  : L extends ReadonlyArray<infer E> ?
+    [Exclude<E, Layer.Any>] extends [never] ? [] : ReadonlyArray<Unwrap<Exclude<E, Layer.Any>>>
+  : []
+
+type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
+
+/**
+ * Checks that each provider has `shares`, no events and a unique name. Invalid entries
+ * resolve to diagnostic messages; Layers are accepted.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hostable<Ps> = {
+  readonly [K in keyof Ps]: [Ps[K]] extends [Layer.Any] ? unknown
+    : [Unhostable<Ps[K]>] extends [never] ? Unique<Ps, K>
+    : Unhostable<Ps[K]>
+}
+
+// Checked per member, so an entry typed as a union fails when any of its providers would.
+type Unhostable<P> = P extends unknown ?
+  [Shared.Of<P>] extends [never] ? "A provider is a headless component with shares"
+  : [Events<P>] extends [never] ? never
+  : "A listed provider can't have events: place it in a view with onEmit"
+  : never
+
+// A name widened to `string` can't be told apart: the runtime throws for a duplicate.
+type Unique<Ps, K> = Shared<string> extends Shared.Of<Ps[K & keyof Ps]> ? unknown
+  : Shared.Of<Ps[K & keyof Ps]> extends
+    { readonly [J in keyof Ps]: J extends K ? never : Sure<Ps[J]> }[number & keyof Ps] ? "Two providers have this name"
+  : unknown
+
+/**
+ * Maps the Layers and providers in `Es` to entries accepted by `provide`.
+ * Providers whose props are all optional can appear alone; `{ provider, props }` derives
+ * provider props from the host's props and Model.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ProvideEntries<HostProps, HostModel, Es> = {
+  readonly [
+    // `Es` has no constraint: with one, the list isn't inferred around a props function.
+    K in keyof Es
+  ]: (Es[K] & Layer.Any) | OptionalProps<Es[K]> | HostedWith<HostProps, HostModel, Es[K]>
+}
+
+// Per member, so a props function for an entry typed as a union gives props every one of its providers takes.
+type HostedWith<HostProps, HostModel, P> = P extends unknown ? [P] extends [Layer.Any] ? never
+  : { readonly provider: P; readonly props: (props: HostProps, model: HostModel) => Props<P> }
+  : never
+
+// `P` when every member's props are all optional, else `never`. The checked type holds no `P`, or inference
+// would read the entry into it.
+type OptionalProps<P> = [RequiredProps<P>] extends [never] ? P : never
+
+type RequiredProps<P> = P extends unknown ? {} extends Props<P> ? never : true : never
+
+type ProvideEntry<HostProps, HostModel> =
+  | Layer.Any
+  | Headless.Any
+  | { readonly provider: Headless.Any; readonly props: (props: HostProps, model: HostModel) => unknown }
+
+// A plain list: every provider's props are all optional. Checked over the whole list, so a union
+// of lists fails when any of them would.
+type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
+  : ReadonlyArray<Unplain<Ps[number]>>
+type Unplain<P> =
+  | Unhostable<P>
+  | ([RequiredProps<P>] extends [never] ? never
+    : "A provider's props are all optional, or it is listed as { provider, props }")
+
+// The curried form: the props functions, annotated by hand, must take the component's props and Model.
+type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTakes<C, HostModel>
+  : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
+
 /**
  * Identifies a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -5448,7 +5798,7 @@ export const LazyTypeId = "~effect/ui/Component/Lazy" as const
 /**
  * Identifies a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -5466,7 +5816,7 @@ export type LazyTypeId = typeof LazyTypeId
  * `L` preserves the loaded component's queries for `Router.page`. It is
  * `unknown` when the component's type erases them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5481,7 +5831,7 @@ export interface Lazy<
 /**
  * Helper types for `Lazy`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Lazy {
@@ -5558,7 +5908,7 @@ type LazyProps<C> = (C extends unknown ? (props: Props<C>) => void : never) exte
 /**
  * Returns `true` if `u` is a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -5633,7 +5983,7 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * // })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -5671,7 +6021,7 @@ type BoundManyOf<C, Msg> = BoundMany<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], s
  * Options for `Component.child`. `fallback` and `slots` belong to each
  * placement instead.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5698,7 +6048,7 @@ export type ChildOptions<Props, Events, Msg, Tags extends string = never> =
  * The options of `childMany`: the keys to bind, and the props, `onEmit` and
  * `onFailure` of each child, which get its key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5822,7 +6172,7 @@ type HandlerTag<Events> = [Events] extends [{ readonly _tag: string }]
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -5866,7 +6216,7 @@ export const child: <C extends Bindable, Msg = never, Tags extends HandlerTag<Bi
  * // In the view: h.children.editors(active, { fallback: () => h.p("Loading…") })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

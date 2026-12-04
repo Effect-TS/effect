@@ -25,7 +25,7 @@
  *   }).class("prose")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Option from "../../Option.ts"
@@ -46,7 +46,7 @@ import { scheme } from "./internal/url.ts"
  * as browsers ignore them, so `java\tscript:` is rejected like
  * `javascript:`.
  *
- * @stability unstable
+ * @stability experimental
  * @category predicates
  * @since 4.2.0
  */
@@ -65,7 +65,7 @@ export const unsupportedUrl = (url: string, line?: number): string =>
 /**
  * A link or image URL that passes `isAllowedUrl`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -78,7 +78,7 @@ const OptionalString = Schema.OptionFromNullOr(Schema.String)
 /**
  * Plain text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export interface Text {
 /**
  * A code span.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -102,7 +102,7 @@ export interface InlineCode {
 /**
  * A hard line break.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -113,7 +113,7 @@ export interface HardBreak {
 /**
  * Emphasised content, `*like this*`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -125,7 +125,7 @@ export interface Emphasis {
 /**
  * Strong content, `**like this**`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -137,7 +137,7 @@ export interface Strong {
 /**
  * Struck-through content, `~~like this~~`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export interface Strikethrough {
 /**
  * A link. Its `url` passes `isAllowedUrl`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -164,7 +164,7 @@ export interface Link {
  * An image. Its `url` passes `isAllowedUrl`, and `alt` is the plain
  * text of its description.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -176,9 +176,26 @@ export interface Image {
 }
 
 /**
+ * An inline island: `:Name{key="value"}`, `:Name[label]` or
+ * `:Name[label]{key="value"}` inside a line. `content` is its parsed label.
+ * `view` renders it with the view registered for its name in
+ * `inlineIslands`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export interface InlineIsland {
+  readonly _tag: "InlineIsland"
+  readonly name: string
+  readonly attributes: Readonly<Record<string, string>>
+  readonly content: ReadonlyArray<Inline>
+}
+
+/**
  * Any inline node.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -191,6 +208,7 @@ export type Inline =
   | Strikethrough
   | Link
   | Image
+  | InlineIsland
 
 type Encoded<A> = A extends Option.Option<infer B> ? B | null
   : A extends object ? { readonly [K in keyof A]: Encoded<A[K]> }
@@ -199,7 +217,7 @@ type Encoded<A> = A extends Option.Option<infer B> ? B | null
 /**
  * The JSON form of an inline node: each `Option` is its value or `null`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -208,7 +226,7 @@ export type InlineEncoded = Encoded<Inline>
 /**
  * Heading depth, `1` through `6`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -217,7 +235,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 /**
  * A table column's alignment, from the delimiter row of the source.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -226,7 +244,7 @@ export type Alignment = "None" | "Left" | "Center" | "Right"
 /**
  * A heading.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -239,7 +257,7 @@ export interface Heading {
 /**
  * A paragraph.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -252,7 +270,7 @@ export interface Paragraph {
  * A fenced or indented code block. `language` is the first word of a
  * fence's info string and `meta` the rest.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +286,7 @@ export interface CodeBlock {
  * `Some(true)` for `- [x]`, and `None` for an ordinary item. The default
  * view renders task items with disabled checkboxes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -282,7 +300,7 @@ export interface ListItem {
  * A bullet or ordered list. `startNumber` is an ordered list's first
  * number.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -296,7 +314,7 @@ export interface List {
 /**
  * A block quote.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -308,7 +326,7 @@ export interface Blockquote {
 /**
  * A thematic break, `---`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -319,7 +337,7 @@ export interface ThematicBreak {
 /**
  * One cell of a table row.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -331,7 +349,7 @@ export interface TableCell {
 /**
  * One row of a table.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -343,7 +361,7 @@ export interface TableRow {
 /**
  * A GFM table.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -359,7 +377,7 @@ export interface Table {
  * `:::Name` container around more blocks. `view` renders it with the view
  * registered for its name.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -373,7 +391,7 @@ export interface Island {
 /**
  * Any block node.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -390,7 +408,7 @@ export type Block =
 /**
  * The JSON form of a block node: each `Option` is its value or `null`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -399,7 +417,7 @@ export type BlockEncoded = Encoded<Block>
 /**
  * A compiled Markdown document: the blocks of one source.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -410,7 +428,7 @@ export interface Document {
 /**
  * The JSON form of a `Document`, as the Vite plugin emits it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -419,7 +437,7 @@ export type DocumentEncoded = Encoded<Document>
 /**
  * The schema of an inline node.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -440,6 +458,11 @@ export const Inline: Schema.Codec<Inline, InlineEncoded> = Schema.suspend(() =>
       url: Url,
       alt: Schema.String,
       title: OptionalString
+    }),
+    Schema.TaggedStruct("InlineIsland", {
+      name: Schema.String,
+      attributes: Schema.Record(Schema.String, Schema.String),
+      content: Schema.Array(Inline)
     })
   ])
 )
@@ -453,7 +476,7 @@ const TableRowSchema = Schema.TaggedStruct("TableRow", {
 /**
  * The schema of a block node.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -499,7 +522,7 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
 /**
  * The schema of a `Document`, with its JSON form as the encoded side.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -521,7 +544,7 @@ const decoded = new WeakMap<object, Document>()
  * a module once rather than on every render. Passing `options` skips the
  * cache.
  *
- * @stability unstable
+ * @stability experimental
  * @category decoding
  * @since 4.2.0
  */
@@ -544,7 +567,7 @@ export const decodeDocument = (
 /**
  * Encodes a document into its JSON form.
  *
- * @stability unstable
+ * @stability experimental
  * @category encoding
  * @since 4.2.0
  */
@@ -556,7 +579,7 @@ export const encodeDocument: (document: Document) => DocumentEncoded = Schema
  * attributes. Use transforming fields, such as `Schema.NumberFromString`,
  * to decode past strings.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -567,10 +590,10 @@ export type IslandDefinition = Schema.Struct<Schema.Struct.Fields> & {
 
 /**
  * Island attribute schemas by directive name. Pass one record to
- * `islandsFor`, and to the parser's `islands` option so that an unknown
- * island or attribute fails the build.
+ * `islandsFor`, and to the parser's `islands` or `inlineIslands` option
+ * so that an unknown island or attribute fails the build.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -579,7 +602,7 @@ export type IslandDefinitions = Readonly<Record<string, IslandDefinition>>
 /**
  * Rendered inline content, to pass to `children`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -592,7 +615,7 @@ export type InlineContent<Msg, R = never> = ReadonlyArray<
  * after the node. A code block's view receives its occurrence index, in
  * document order, for ids that must differ per block.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -685,7 +708,7 @@ export interface Views<Msg, R = never> {
  * The type of `defaultViews`: each view is generic, so an override can
  * call one at its own `Msg` and `R`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -697,25 +720,31 @@ export type DefaultViews = {
 
 /**
  * Renders one island. It receives the directive's attributes, its rendered
- * blocks (none for `::Name`), and the occurrence index of its name in
- * document order, which makes a child component's key unique.
- * `undefined` renders nothing.
+ * content (the blocks of a `:::Name` container, the label of an inline
+ * island, and nothing for `::Name`), and the occurrence index of its name
+ * in document order, counted across block and inline islands, which makes a
+ * child component's key unique. `undefined` renders nothing.
  *
- * @stability unstable
+ * **Gotchas**
+ *
+ * An inline island inside link text renders inside the `a`. A view that
+ * returns a link or another interactive element there makes invalid HTML.
+ *
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
 export type IslandView<Msg, R = never> = (
   h: Html.H<Msg>,
   attributes: Readonly<Record<string, string>>,
-  content: ReadonlyArray<View.Content<Msg, R>>,
+  content: InlineContent<Msg, R>,
   occurrenceIndex: number
 ) => View.Content<Msg, R> | undefined
 
 /**
  * Island views by directive name.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -725,16 +754,23 @@ export type Islands<Msg, R = never> = Readonly<
 
 /**
  * Overrides for `view` and `viewBlocks`. A node without an override
- * renders with `defaultViews`, and an island without a view renders
- * nothing and warns once per name.
+ * renders with `defaultViews`. `islands` renders block islands and
+ * `inlineIslands` inline ones; build either with `islandsFor`. An island
+ * without a view renders nothing and warns once per name.
  *
- * @stability unstable
+ * **Details**
+ *
+ * `InlineR` is the services the inline island views need, kept apart from
+ * `R` so that the two records can need different services.
+ *
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
-export interface ViewConfig<Msg, R = never> {
+export interface ViewConfig<Msg, R = never, InlineR = R> {
   readonly views?: Partial<Views<Msg, R>> | undefined
   readonly islands?: Islands<Msg, R> | undefined
+  readonly inlineIslands?: Islands<Msg, InlineR> | undefined
 }
 
 const textAlign = {
@@ -748,7 +784,7 @@ const textAlign = {
  * Unstyled semantic elements for every node. Call one from an override to
  * keep its element and change something around it.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
@@ -809,7 +845,7 @@ const warnOnce = (key: string, message: () => string): void => {
 /**
  * The services the island views need, collected from what each one returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -826,10 +862,11 @@ export type IslandRequirements<ViewsByName> = {
  *
  * **Details**
  *
- * Pass the same definitions to the parser's `islands` option, so that bad
- * attributes fail the build before they reach this decode.
+ * Pass the same definitions to the parser's `islands` or `inlineIslands`
+ * option, so that bad attributes fail the build before they reach this
+ * decode.
  *
- * @stability unstable
+ * @stability experimental
  * @category islands
  * @since 4.2.0
  */
@@ -840,7 +877,7 @@ export const islandsFor = <
     readonly [Name in keyof Definitions]: (
       h: Html.H<Msg>,
       attributes: Definitions[Name]["Type"],
-      content: ReadonlyArray<View.Content<Msg>>,
+      content: InlineContent<Msg>,
       occurrenceIndex: number
     ) => View.Content<Msg, any>
   }
@@ -855,7 +892,7 @@ export const islandsFor = <
     const render = views[name] as unknown as (
       h: Html.H<Msg>,
       attributes: unknown,
-      content: ReadonlyArray<View.Content<Msg, R>>,
+      content: InlineContent<Msg, R>,
       occurrenceIndex: number
     ) => View.Content<Msg, R>
     islands[name] = (h, attributes, content, occurrenceIndex) => {
@@ -878,25 +915,44 @@ export const islandsFor = <
  * Renders a document's blocks, one node per top-level block, to place in
  * your own container.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
-export const viewBlocks = <Msg, R = never>(
+export const viewBlocks = <Msg, R = never, InlineR = R>(
   h: Html.H<Msg>,
   document: Document,
-  config: ViewConfig<Msg, R> = {}
-): Array<View.Content<Msg, R>> => {
+  config: ViewConfig<Msg, R, InlineR> = {}
+): Array<View.Content<Msg, R | InlineR>> => {
   const views: Views<Msg, R> = { ...defaultViews, ...config.views }
-  const islands = config.islands ?? {}
+  // The return type preserves both service requirements as `R | InlineR`.
+  const inlineIslands = config.inlineIslands as Islands<Msg, any> | undefined
   const occurrences = new Map<string, number>()
   const nextOccurrence = (key: string): number => {
     const index = occurrences.get(key) ?? 0
     occurrences.set(key, index + 1)
     return index
   }
-  const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.map(inline)
-  const inline = (node: Inline): View.Content<Msg, R> | string => {
+  const island = (
+    node: Island | InlineIsland,
+    islands: Islands<Msg, R> | undefined,
+    option: "islands" | "inlineIslands",
+    content: () => InlineContent<Msg, R>
+  ): View.Content<Msg, R> | undefined => {
+    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
+    const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
+    if (view === undefined) {
+      warnOnce(
+        `${option}:${node.name}`,
+        () =>
+          `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
+      )
+      return undefined
+    }
+    return view(h, node.attributes, content(), occurrenceIndex)
+  }
+  const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.flatMap((node) => inline(node) ?? [])
+  const inline = (node: Inline): View.Content<Msg, R> | string | undefined => {
     switch (node._tag) {
       case "Text":
         return views.Text(h, node)
@@ -914,6 +970,8 @@ export const viewBlocks = <Msg, R = never>(
         return views.Link(h, node, inlines(node.content))
       case "Image":
         return views.Image(h, node)
+      case "InlineIsland":
+        return island(node, inlineIslands, "inlineIslands", () => inlines(node.content))
     }
   }
   const row = (table: Table, tableRow: TableRow, isHeader: boolean) =>
@@ -957,21 +1015,8 @@ export const viewBlocks = <Msg, R = never>(
           row(node, node.headerRow, true),
           node.bodyRows.map((body) => row(node, body, false))
         )
-      case "Island": {
-        const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
-        const island = Object.hasOwn(islands, node.name)
-          ? islands[node.name]
-          : undefined
-        if (island === undefined) {
-          warnOnce(
-            `missing:${node.name}`,
-            () =>
-              `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the islands passed to Markdown.view.`
-          )
-          return undefined
-        }
-        return island(h, node.attributes, blocks(node.blocks), occurrenceIndex)
-      }
+      case "Island":
+        return island(node, config.islands, "islands", () => blocks(node.blocks))
     }
   }
   return blocks(document.blocks)
@@ -979,15 +1024,17 @@ export const viewBlocks = <Msg, R = never>(
 
 /**
  * Renders a document in a `div`. Every node renders with `defaultViews`
- * unless `config.views` overrides it, and every island with its view in
- * `config.islands`.
+ * unless `config.views` overrides it, every block island with its view in
+ * `config.islands`, and every inline island with its view in
+ * `config.inlineIslands`.
  *
- * @stability unstable
+ * @stability experimental
  * @category views
  * @since 4.2.0
  */
-export const view = <Msg, R = never>(
+export const view = <Msg, R = never, InlineR = R>(
   h: Html.H<Msg>,
   document: Document,
-  config?: ViewConfig<Msg, R>
-): Html.Element<Msg, R, Html.EventsOf<"div">, HTMLDivElement, "div"> => h.div.children(viewBlocks(h, document, config))
+  config?: ViewConfig<Msg, R, InlineR>
+): Html.Element<Msg, R | InlineR, Html.EventsOf<"div">, HTMLDivElement, "div"> =>
+  h.div.children(viewBlocks(h, document, config))

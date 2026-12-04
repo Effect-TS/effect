@@ -2072,7 +2072,7 @@ export const withoutNegation = <A>(self: Param<typeof flagKind, A>): Param<typeo
  * ```ts import.meta.vitest
  * import { Schema } from "effect"
  * import { Param } from "effect/cli"
- * const isEmail = Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)
+ * const isEmail = Schema.isPattern(/^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/)
  *
  * const Email = Schema.String.pipe(
  *   Schema.check(isEmail)

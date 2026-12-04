@@ -80,7 +80,7 @@
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
@@ -113,7 +113,7 @@ import * as Subscription from "./Subscription.ts"
  * Where the Router is: the route, its printed URL (path and search, under the
  * base) and its `#hash`, and the navigation that got there.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -135,7 +135,7 @@ export interface Location {
  * How a location was reached: the first load, a push, a replace, or a move
  * through history (`pop`), such as the back button.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -144,7 +144,7 @@ export type Action = "initial" | "push" | "replace" | "pop"
 /**
  * Schema for {@link Outcome}.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -154,7 +154,7 @@ export const Outcome = Schema.Literals(["navigated", "blocked"])
  * What a navigation Command returns: `"blocked"` when a block was held,
  * else `"navigated"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -163,7 +163,7 @@ export type Outcome = typeof Outcome.Type
 /**
  * Schema for {@link PatchOutcome}.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -174,17 +174,36 @@ export const PatchOutcome = Schema.Literals([...Outcome.literals, "stale"])
  * matches the held route, `"blocked"` from `Router.static` only, else
  * `"navigated"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type PatchOutcome = typeof PatchOutcome.Type
 
 /**
+ * Schema for {@link PrefetchOutcome}.
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 4.2.0
+ */
+export const PrefetchOutcome = Schema.Literals(["ready", "timedOut"])
+
+/**
+ * What `awaitPrefetch` returns: `"ready"` when every participating prefetch
+ * settled, or `"timedOut"` when the timeout elapsed first.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type PrefetchOutcome = typeof PrefetchOutcome.Type
+
+/**
  * The patch `patchSearch` takes for a route value: any of its search fields,
  * where `undefined` removes the param, or resets it to its default.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -217,7 +236,7 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * after the host handles scroll, announcements and focus. See `Settled`
  * for initial-load and superseded-navigation behavior.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -270,12 +289,21 @@ export interface Router {
    * hover, focus and touch, and a test calls it directly.
    */
   readonly intent: (href: string) => Effect.Effect<void>
+  /**
+   * Waits for mounted `Router.prefetch` declarations covering `route`,
+   * including query failures and lazy page and child walks. Reuses each
+   * declaration's walk when `route` matches the current navigation; otherwise
+   * starts a walk that joins fetches and module loads already in flight.
+   * Removing a declaration ends its wait. Interrupting the waiter leaves
+   * prefetches running.
+   */
+  readonly awaitPrefetch: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
 
 /**
  * The `Router` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -290,7 +318,7 @@ export const Router: Context.Service<Router, Router> = Context.Service<Router>(
 /**
  * A route union, with its route values' type.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -310,7 +338,7 @@ const RouteValue = Schema.declare(
  * The Command behind `push`. Use `push`, which types the route value; the
  * class is what a Layer fake or a story's `resolve` step names.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -330,7 +358,7 @@ export class Push extends Command.Service<Push>()(
  * The Command behind `replace`. Use `replace`, which types the route value;
  * the class is what a Layer fake or a story's `resolve` step names.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -360,7 +388,7 @@ export class Replace extends Command.Service<Replace>()(
  * also hides a `"blocked"` outcome. The component requires `Push`. For a
  * route whose tag is known, `navigable` is shorter.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -383,7 +411,7 @@ export const push = <U extends Routes>(
  * preserving undeclared parameters. The component requires `Replace`.
  * For a route whose tag is known, `navigable` is shorter.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -396,7 +424,7 @@ export const replace = <U extends Routes>(
  * A route union whose constructors, and those of its subsets, also have
  * `push` and `replace`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -458,7 +486,7 @@ type NavigableConstructor<C extends (...args: any) => any> = C & {
  * AppNavigation.Person.push({ params: { id: 1 } }).pipe(Command.asNoop)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -492,7 +520,7 @@ const SearchPatchValue = Schema.declare(
  * The Command behind `patchSearch`. Use `patchSearch`, which types the patch;
  * the class is what a Layer fake or a story's `resolve` step names.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -567,7 +595,7 @@ export class PatchSearch extends Command.Service<PatchSearch>()(
  * ```
  *
  * @see {@link replace} to navigate to a whole route value instead
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -590,7 +618,7 @@ export const patchSearch = <U extends Routes, R extends U["Type"]>(
 /**
  * Goes back one history entry.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -609,7 +637,7 @@ export class Back extends Command.Service<Back>()(
 /**
  * Goes forward one history entry.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -628,7 +656,7 @@ export class Forward extends Command.Service<Forward>()(
 /**
  * Loads an href with a full page load, such as an external URL.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -647,7 +675,7 @@ export class Load extends Command.Service<Load>()(
 /**
  * Schema for {@link Attempt}.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -665,7 +693,7 @@ export const Attempt = Schema.Union([
  * navigate to (a push, replace, link or GET form), a full page load, or a
  * move through history to the entry at `index`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -680,7 +708,7 @@ export type Attempt = typeof Attempt.Type
  * the Router's Commands run after the update's Subscriptions change. Another
  * block still held stops it again and hears the attempt.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -694,6 +722,82 @@ export class Retry extends Command.Service<Retry>()(
   static readonly layer = this.toLayer(
     Effect.map(Router, (router) => ({ attempt }) => router.retry(attempt))
   )
+}
+
+/**
+ * The Command behind `awaitPrefetch`. Use `awaitPrefetch`, which types the
+ * route value. Use the class in Layer fakes and story `resolve` steps.
+ * Uses `"switch"` mode: issuing it again cancels the previous wait
+ * without cancelling the prefetches.
+ *
+ * @stability experimental
+ * @category commands
+ * @since 4.2.0
+ */
+export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
+  "effect/ui/Router/AwaitPrefetch",
+  {
+    args: {
+      route: RouteValue,
+      timeout: Schema.optional(Schema.Finite)
+    },
+    success: PrefetchOutcome,
+    mode: "switch"
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(Router, (router) => ({ route, timeout }) => {
+      const ready = Effect.as(router.awaitPrefetch(route), "ready" as const)
+      return timeout === undefined ? ready : Effect.timeoutOrElse(ready, {
+        duration: Duration.millis(timeout),
+        orElse: () => Effect.succeed("timedOut" as const)
+      })
+    })
+  )
+}
+
+/**
+ * Waits for mounted `Router.prefetch` declarations covering `route` and
+ * returns `"ready"` when their queries settle, including failures, and their
+ * lazy page and child walks finish. Returns `"timedOut"` if `timeout` elapses
+ * first; omitting it waits without a deadline.
+ *
+ * **When to use**
+ *
+ * Use with `Router.unsettled` to keep the current page on screen while the
+ * destination's queries load, without repeating their declarations or arguments.
+ *
+ * **Details**
+ *
+ * When `route` matches the current navigation, reuses each declaration's walk,
+ * even if it has already settled. Other declarations start a walk that joins
+ * fetches and module loads already in flight. This includes declarations mounted after
+ * a push and waits issued after Back or Forward.
+ *
+ * Queries whose arguments depend on loaded data are skipped and add no wait.
+ * Removing a declaration ends its wait. Timing out or interrupting the Command
+ * leaves prefetches running. The Command uses `"switch"` mode: issuing it again
+ * cancels the previous wait.
+ *
+ * If no work remains, completes synchronously before render commit. Under
+ * `Router.static`, `AwaitPrefetch` returns `"ready"` immediately and
+ * `router.awaitPrefetch` returns `Effect.void`; server rendering drops issued
+ * Commands as usual. Components issuing this Command require `AwaitPrefetch`,
+ * which every Router Layer provides.
+ *
+ * @stability experimental
+ * @category commands
+ * @since 4.2.0
+ */
+export const awaitPrefetch = <U extends Routes>(
+  _routes: U,
+  route: U["Type"],
+  options?: { readonly timeout?: Duration.Input | undefined } | undefined
+): Command.Issued<PrefetchOutcome, AwaitPrefetch, PrefetchOutcome, "Effect"> => {
+  const millis = options?.timeout === undefined
+    ? Infinity
+    : Duration.toMillis(Duration.fromInputUnsafe(options.timeout))
+  return AwaitPrefetch.make(millis === Infinity ? { route } : { route, timeout: Math.max(0, millis) })
 }
 
 /**
@@ -778,7 +882,7 @@ export class Retry extends Command.Service<Retry>()(
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -809,7 +913,7 @@ export const blocked = <Msg = never>(
 /**
  * Everything a Router Layer provides.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -822,6 +926,7 @@ export type Services =
   | Forward
   | Load
   | Retry
+  | AwaitPrefetch
 
 // ---------------------------------------------------------------------------
 // Subscription
@@ -852,7 +957,7 @@ const routeOf = (
  * Dies if the given union cannot parse the current location. Pass the union
  * used by the Router Layer, or a subset that includes the current route.
  *
- * @stability unstable
+ * @stability experimental
  * @category accessors
  * @since 4.2.0
  */
@@ -912,7 +1017,7 @@ export const currentRoute = <U extends Routes>(
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category accessors
  * @since 4.2.0
  */
@@ -1011,7 +1116,7 @@ export const props = <U extends Routes>(
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -1163,7 +1268,7 @@ export const subscription = <U extends Routes, Msg>(
  * **Example** (Showing the destination once its data is loaded)
  *
  * ```ts import.meta.vitest
- * import { Component, Route, Router, UiSchema } from "effect/ui"
+ * import { Command, Component, Route, Router, UiSchema } from "effect/ui"
  * import { Schema } from "effect"
  *
  * const AppRoute = Route.union({
@@ -1173,7 +1278,6 @@ export const subscription = <U extends Routes, Msg>(
  *
  * const Message = UiSchema.TaggedEnum({
  *   Requested: { route: AppRoute },
- *   // Sent by the Command that prefetches the requested page's queries.
  *   Loaded: { route: AppRoute }
  * })
  *
@@ -1186,7 +1290,12 @@ export const subscription = <U extends Routes, Msg>(
  *   init: ($) => ({ route: $.props.route, next: null }),
  *   update: ($, message) =>
  *     Message.match(message, {
- *       Requested: ({ route }) => $.evolve({ next: () => route }),
+ *       Requested: ({ route }) =>
+ *         $.evolve({ next: () => route }).run(
+ *           Router.awaitPrefetch(AppRoute, route, { timeout: "1 second" }).pipe(
+ *             Command.map(() => Message.Loaded({ route }))
+ *           )
+ *         ),
  *       // Ignore completions for a different requested route.
  *       Loaded: ({ route }) =>
  *         $.model.next === null || AppRoute.print($.model.next) !== AppRoute.print(route)
@@ -1201,7 +1310,7 @@ export const subscription = <U extends Routes, Msg>(
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -1226,7 +1335,7 @@ const PageTypeId = "~effect/ui/Router/Page" as const
  * A page a `Router.prefetch` handler names: a component and its props.
  * `R` is the services of the component's own queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1240,7 +1349,7 @@ export interface Page<out R = never> {
  * The reads a component's own queries name: what `Router.page` adds to the
  * declarer's requirements.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1286,7 +1395,7 @@ interface ErasedPage {
  * components whose types erase their queries, including `Component.Mountable`
  * values and lazy components that load them.
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -1306,7 +1415,7 @@ const pageVariance = { _R: (_: never) => _ }
  * The map `Router.prefetch` takes: a handler per route tag, given the route
  * value as `match` gives it, returning the route's pages.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1319,7 +1428,7 @@ export type PrefetchMap<U extends Routes> = {
 /**
  * The queries every page of a `Router.prefetch` map names.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1349,7 +1458,12 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * be provided at the declarer or above it. A query below the page that the
  * declarer can't see is skipped, and reported as `PrefetchQueryNotProvided`
  * unless a `Component.provide` sits between the page and the component that
- * needs it. A throw from `init`, a query or `view` during the walk stops
+ * needs it.
+ *
+ * Shared reads use providers at or above the declarer. Shared atoms use the
+ * declarer's `AtomRegistry`. If a required atom read has no registry, the walk
+ * skips its reader without an error behind `Component.provide`, or throws
+ * otherwise. A throw from `init`, a shared read, a query or `view` stops
  * that page's walk and is reported as `PrefetchThrew`.
  *
  * For an unloaded lazy page or child, the runtime loads its module, then
@@ -1361,7 +1475,8 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * It runs on `intent(href)`, which `BrowserRouter` calls on hover, focus
  * and touch, at most once per route every 30 seconds per declarer. A push, a
  * link click and a replace that changes the pathname run it as well, before
- * the route changes, and never wait for it. Back, forward, a reload and the
+ * the route changes, without waiting for it; use `Router.awaitPrefetch` with
+ * `Router.unsettled` to opt into waiting. Back, forward, a reload and the
  * first mount run nothing. Once a push settles, each declared page with no
  * mounted instance is reported as `PrefetchPageNotMounted`, and each entry
  * an instance created since the push never watched as
@@ -1414,7 +1529,7 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * ]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category subscriptions
  * @since 4.2.0
  */
@@ -1438,7 +1553,7 @@ export const prefetch = <U extends Routes, const M extends PrefetchMap<U>>(
  * A component or view threw while a `Router.prefetch` declaration walked a
  * page. That page's walk stopped. The declarer is unaffected.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1457,7 +1572,7 @@ export class PrefetchThrew extends Data.TaggedClass("PrefetchThrew")<{
  * with no `Component.provide` between the page and the component that needs
  * it. That read was skipped.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1475,7 +1590,7 @@ export class PrefetchQueryNotProvided extends Data.TaggedClass("PrefetchQueryNot
  * After a push settled, a page its `Router.prefetch` declaration named has
  * no mounted instance.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1491,7 +1606,7 @@ export class PrefetchPageNotMounted extends Data.TaggedClass("PrefetchPageNotMou
  * After a push settled, the page instances created since the push never
  * watched an entry the `Router.prefetch` declaration fetched for them.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1524,7 +1639,7 @@ export class PrefetchEntryNotWatched extends Data.TaggedClass("PrefetchEntryNotW
  * `state` is opaque to the history; the Router stores the entry's index and
  * its history-restore snapshot in it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1587,7 +1702,7 @@ export interface History {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1614,7 +1729,7 @@ export interface Settled {
 /**
  * The options of `make`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1663,7 +1778,7 @@ export interface Options {
 /**
  * Reports that an initial held route differs from the Router location.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1679,7 +1794,7 @@ export class RouteMismatch extends Data.TaggedClass("RouteMismatch")<{
  * patch and loses its Model. It can also fire when the Model releases the
  * block in response to the new route.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1707,7 +1822,7 @@ interface EntryState {
  * rate limit on history calls. The Router's location changed anyway, so the
  * address bar shows an older URL until the next write.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1738,7 +1853,7 @@ const writeState = (entry: EntryState): unknown => ({ [stateKey]: entry })
  * history entry was written with its index only, so the saved state survives
  * in memory and not across a reload.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1782,7 +1897,8 @@ const commandLayers = Layer.mergeAll(
   Back.layer,
   Forward.layer,
   Load.layer,
-  Retry.layer
+  Retry.layer,
+  AwaitPrefetch.layer
 )
 
 /**
@@ -1807,8 +1923,8 @@ const commandLayers = Layer.mergeAll(
  * its Commands, but a restored instance skips those marked with
  * `Command.skipOnRestore`. A component's `restore` option in
  * `Component.define` keeps it out of the snapshot, or saves another Model in
- * place of its own. An owner of shared state whose `shares` has `collects`
- * also saves the message its readers' reports last sent, and a restored owner
+ * place of its own. A provider of shared state whose `shares` has `collects`
+ * also saves the message its readers' reports last sent, and a restored provider
  * compares their reports with it.
  *
  * A restored query result seeds the cache when its entry is cold, as after a
@@ -1863,7 +1979,7 @@ const commandLayers = Layer.mergeAll(
  * Every navigation the Router makes closes the cache's fetch-free window
  * after hydration, if adoption hasn't closed it yet.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -2066,26 +2182,30 @@ const build = (
     }
     // The mounted `Router.prefetch` declarations.
     const declarers = new Set<services.Declarer>()
-    /** Runs every declaration covering the location's route, and returns a navigation's checks. */
-    const runDeclarations = (
+    /** Calls `f` with every declaration covering the location's route, and the route in its union. */
+    const eachDeclarer = <A>(
       location: {
         readonly route: { readonly _tag: string }
         readonly url: string
       },
-      intent: boolean
-    ): Array<services.PrefetchCheck> => {
-      const checks: Array<services.PrefetchCheck> = []
+      f: (declarer: services.Declarer, route: { readonly _tag: string }) => A | undefined
+    ): Array<A> => {
+      const out: Array<A> = []
       for (const declarer of Array.from(declarers)) {
         const union = declarer.routes()
         const route = union === routes
           ? Option.some(location.route)
           : union.parse(location.url)
         if (Option.isNone(route)) continue
-        const check = declarer.run(route.value, intent)
-        if (check !== undefined) checks.push(check)
+        const a = f(declarer, route.value)
+        if (a !== undefined) out.push(a)
       }
-      return checks
+      return out
     }
+    // Reuse each declaration's wait while its navigation is current.
+    let walked:
+      | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
+      | undefined
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
       if (pending === undefined) return
@@ -2230,7 +2350,15 @@ const build = (
       for (const root of roots) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
-      const checks = runs ? runDeclarations(next, false) : []
+      const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
+      const checks = runs
+        ? eachDeclarer(next, (declarer, route) => {
+          const check = declarer.run(route, false)
+          if (check !== undefined) waits.set(declarer, check.wait)
+          return check
+        })
+        : []
+      if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       current = next
       const previous = pending
@@ -2649,7 +2777,17 @@ const build = (
           // value are one route. The current route is already mounted.
           const printed = routes.print(found.value.route)
           if (printed === routes.print(current.route)) return
-          runDeclarations({ route: found.value.route, url: printed }, true)
+          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route, true))
+        }),
+      awaitPrefetch: (route) =>
+        Effect.suspend(() => {
+          const url = routes.print(route)
+          // Reuse the navigation's walk to avoid refetching queries that have already settled.
+          const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
+          return Effect.all(
+            eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),
+            { discard: true }
+          )
         })
     }
     engines.set(router, {
@@ -2690,7 +2828,7 @@ const build = (
  * `go` reports the entry it lands on synchronously, and does nothing past
  * either end. `load` records the href in `loaded` instead of leaving the page.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -2750,7 +2888,7 @@ export const memoryHistory = (url: string = "/"): History & {
  * entries, or to move through them as the back button would. A full page
  * load is recorded by the history instead of leaving the page.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -2810,7 +2948,8 @@ const static_ = (
           block: () => Effect.void,
           blocked: () => false,
           reporting: () => false,
-          intent: () => Effect.void
+          intent: () => Effect.void,
+          awaitPrefetch: () => Effect.void
         })
       })
     )
@@ -2828,7 +2967,7 @@ export {
    * `routes.setBase("#")` and render at `"#/"`, so links and keys agree with
    * `BrowserRouter.layerHash` during hydration.
    *
-   * @stability unstable
+   * @stability experimental
    * @category layers
    * @since 4.2.0
    */

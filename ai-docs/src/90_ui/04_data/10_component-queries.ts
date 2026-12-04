@@ -4,13 +4,13 @@
  * Query entries with args, `queryMany`, debounce, disabling, `waiting` and
  * `onChange`.
  */
-import { GetNote } from "#queries/GetNote"
-import { SearchNotes } from "#queries/SearchNotes"
+import { GetNote } from "#notes/queries/GetNote"
+import { SearchNotes } from "#notes/queries/SearchNotes"
+import { Notes } from "#notes/services/Notes"
 import { Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 export const NoteSidebarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { q: Schema.String },

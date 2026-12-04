@@ -8,6 +8,8 @@ import type * as Kernel from "./kernel.ts"
 import type * as prefetchWalk from "./prefetch.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
+import * as sharedRun from "./sharedRun.ts"
+import type { Hosted } from "./stateCodec.ts"
 import * as stateRestore from "./stateRestore.ts"
 
 /** @internal */
@@ -22,6 +24,7 @@ export interface Root {
   readonly hydrated?: (() => boolean) | undefined
   readonly static?: boolean | undefined
   readonly navigated?: (() => void) | undefined
+  readonly hosted?: Hosted | undefined
 }
 
 /** @internal */
@@ -66,6 +69,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
   const state = stateRestore.make({
     entry: hooks.entry,
     restore: hooks.restore,
+    hosted: root.hosted,
     onEncodeFailure: (inst, cause) => warnUnencoded(inst, ctx, cause),
     onAsyncEncode: (inst) => {
       warnOnce(
@@ -103,9 +107,6 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
         get failure() {
           return inst.failure
         },
-        get parent() {
-          return inst.parent === undefined ? undefined : viewOf(inst.parent)
-        },
         get env() {
           return inst.env
         },
@@ -114,7 +115,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
           return stateRestore.childrenOf(inst.rendered).map(viewOf)
         },
         born: ++made,
-        shares: undefined,
+        shared: (key) => sharedRun.peek(inst, key),
         watched: undefined
       }
       views.set(inst, view)

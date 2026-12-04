@@ -195,6 +195,12 @@ export interface Declarer {
     route: { readonly _tag: string },
     intent: boolean
   ) => PrefetchCheck | undefined
+  /**
+   * Walks the declaration for `route` without the intent throttle, joining
+   * fetches and module loads already in flight. Returns an Effect that completes
+   * when its queries and lazy walks settle or the declaration is removed.
+   */
+  readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
 
 /**
@@ -208,6 +214,8 @@ export interface Declarer {
 export interface PrefetchCheck {
   readonly settled: () => void
   readonly dropped: () => void
+  /** Completes once the walk's fetches and deferred walks settle, or the declarer is removed. */
+  readonly wait: Effect.Effect<void>
 }
 
 /**
@@ -342,14 +350,16 @@ export interface Direct {
 /**
  * Whether a Command is a navigation, which the runtime runs in the deferred
  * work of the flush that issued it rather than on the scheduler: `Push`,
- * `Replace`, `PatchSearch`, `Back`, `Forward` and `Load`, whose names
- * share the prefix.
+ * `Replace`, `PatchSearch`, `Back`, `Forward`, `Load` and `Retry`, whose
+ * names share the prefix. Excludes `AwaitPrefetch`.
  *
  * @internal
  */
 export const isNavigation = (
   command: { readonly name: string; readonly service?: unknown }
-): boolean => command.service !== undefined && command.name.startsWith("effect/ui/Router/")
+): boolean =>
+  command.service !== undefined && command.name.startsWith("effect/ui/Router/") &&
+  command.name !== "effect/ui/Router/AwaitPrefetch"
 
 /**
  * Runs marked Commands after render commit, without yielding to the scheduler.

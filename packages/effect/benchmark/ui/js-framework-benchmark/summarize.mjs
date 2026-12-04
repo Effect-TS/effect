@@ -1,6 +1,6 @@
 // Summarizes js-framework-benchmark result files as Markdown tables.
 //
-//   node packages/ui/benchmark/js-framework-benchmark/summarize.mjs <results dir>...
+//   node packages/effect/benchmark/ui/js-framework-benchmark/summarize.mjs <results dir>...
 //
 // Each directory is one run of the harness (webdriver-ts/results). The values of every run are
 // pooled: a cell is the median of all of them. CPU times come from the trace, in milliseconds:

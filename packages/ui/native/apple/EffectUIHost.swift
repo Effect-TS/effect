@@ -37,12 +37,18 @@ public protocol EffectUIHostedView: EffectUIPlatformView {
   /// top-left corner, so the view should fill the hosted view. On macOS it
   /// must be flipped (`isFlipped` returns `true`).
   var contentView: EffectUIPlatformView? { get }
+
+  /// Runs a command JS sends with `Native.Host`'s `command`, on the main
+  /// thread. `args` holds JSON values. Does nothing by default.
+  func command(_ name: String, _ args: [Any])
 }
 
 public extension EffectUIHostedView {
   var contentView: EffectUIPlatformView? {
     nil
   }
+
+  func command(_ name: String, _ args: [Any]) {}
 }
 
 /// Emits events and requests size updates for a hosted element.
@@ -211,5 +217,9 @@ public final class _EffectUIHostSlot: NSObject {
 
   @objc public func update(_ changed: [String: Any]) {
     hosted.update(changed)
+  }
+
+  @objc(command:args:) public func command(_ name: String, args: [Any]) {
+    hosted.command(name, args)
   }
 }

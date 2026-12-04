@@ -64,7 +64,7 @@
  * if (!/<button class="tool"[^>]* aria-pressed="false"/.test(html)) throw new Error("the toggle isn't a styled toggle")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
@@ -79,7 +79,7 @@ import { pressedAttrs } from "./internal/attributes.ts"
  * - `disabled`: sets the native `disabled` attribute, so the toggle is
  *   skipped by Tab and ignores clicks.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -92,7 +92,7 @@ export interface ToggleProps {
  * A `<button>` builder: what `Toggle` accepts as `element`, from the
  * consumer's `h.button`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -130,7 +130,7 @@ export type ToggleElement<Msg, R = never> = Html.Element<
  * click handler, so the consumer's stays, and without one a click reaches
  * an ancestor's.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

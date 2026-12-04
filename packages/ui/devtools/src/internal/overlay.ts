@@ -1198,6 +1198,8 @@ const sourceText = (source: Read.Source): string => {
       return "Mount " + source.name
     case "Collected":
       return "Collected reports"
+    case "Props":
+      return "New props"
     case "Dispatch":
       return "Dispatched from outside the tree"
   }

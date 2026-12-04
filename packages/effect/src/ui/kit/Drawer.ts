@@ -187,7 +187,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -240,7 +240,7 @@ import { dialogPortal } from "./internal/topLayer.ts"
  * The direction a swipe dismisses a drawer in, which is also the edge it
  * sits on: `"down"` for a bottom sheet, `"left"` for a drawer on the left.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export const DrawerSwipeDirection = SwipeDirection
 /**
  * The direction a swipe dismisses a drawer in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -260,7 +260,7 @@ export type DrawerSwipeDirection = typeof DrawerSwipeDirection.Type
  * fraction of the viewport's height, a larger number is pixels, and a string
  * is a length in `px` or `rem`, such as `"320px"` or `"20rem"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -269,7 +269,7 @@ export const DrawerSnapPoint = Schema.Union([Schema.Number, Schema.String])
 /**
  * How much of a drawer shows at a snap point.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -299,7 +299,7 @@ export type DrawerSnapPoint = typeof DrawerSnapPoint.Type
  * - `virtualKeyboard`: the viewport follows the software keyboard, as the
  *   module describes. It needs the `viewport` part.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -315,7 +315,7 @@ export const DrawerProps = Schema.Struct({
 /**
  * The props of a `Drawer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -324,7 +324,7 @@ export type DrawerProps = typeof DrawerProps.Type
 /**
  * Why a drawer asks to close: a `Dialog`'s reasons, and `swipe`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -336,7 +336,7 @@ export const DrawerDismissReason = Schema.Literals([
 /**
  * Why a drawer asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -346,7 +346,7 @@ export type DrawerDismissReason = typeof DrawerDismissReason.Type
  * Why a drawer asks to open: a press on a trigger, or a swipe on a swipe
  * area.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -355,7 +355,7 @@ export const DrawerOpenReason = Schema.Literals(["trigger-press", "swipe"])
 /**
  * Why a drawer asks to open.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -370,7 +370,7 @@ export type DrawerOpenReason = typeof DrawerOpenReason.Type
  * point after a swipe or a press on `snapTrigger`. The consumer decides
  * whether to change `open` and `snapPoint`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -387,7 +387,7 @@ export const DrawerEvents = UiSchema.TaggedEnum({
 /**
  * What a `Drawer` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -396,7 +396,7 @@ export type DrawerEvents = typeof DrawerEvents.Type
 /**
  * The props of a `DrawerProvider`: none.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -405,7 +405,7 @@ export const DrawerProviderProps = Schema.Struct({})
 /**
  * The props of a `DrawerProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1653,7 +1653,7 @@ const ReportIndent = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1702,6 +1702,12 @@ export const DrawerProvider = Html.component({
   }
 })
 
+// Nested when a drawer above is open, unless it opts out.
+const nestedIn = (
+  parent: { readonly open: boolean; readonly stacked?: boolean | undefined } | undefined,
+  props: DrawerProps
+): boolean => (parent?.stacked ?? parent?.open) === true && props.nested !== false
+
 const dialogPropsOf = Struct.omit([
   "snapPoint",
   "snapPoints",
@@ -1731,7 +1737,7 @@ const dialogPropsOf = Struct.omit([
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1742,7 +1748,10 @@ export const Drawer = Html.component({
   message: DrawerMessage,
   events: DrawerEvents,
   shares: {
-    value: ({ props }) => ({ open: props.open }),
+    value: ({ props, reads }): { readonly open: boolean; readonly stacked?: boolean | undefined } => ({
+      open: props.open,
+      stacked: props.open || nestedIn(reads.parent, props)
+    }),
     collects: {
       schema: NestedReport,
       onChange: (reports) =>
@@ -1758,16 +1767,17 @@ export const Drawer = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
-      report: (model, props) => ({
-        count: props.open ? 1 + model.nestedOpen : 0,
-        swiping: model.swiping || model.nestedSwiping,
-        height: props.open ? frontmostOf(model) : 0
-      })
+      report: (model, props) =>
+        props.nested === false ? { count: 0, swiping: false, height: 0 } : {
+          count: (props.open ? 1 : 0) + model.nestedOpen,
+          swiping: model.swiping || model.nestedSwiping,
+          height: props.open ? frontmostOf(model) : model.nestedHeight
+        }
     },
-    provider: {
-      owner: DrawerProvider,
+    drawers: {
+      provider: DrawerProvider,
       optional: true,
       report: (_, props) => props.open
     }
@@ -1871,85 +1881,12 @@ export const Drawer = Html.component({
       drawerId,
       open,
       rest,
-      indent: p.reads.parent !== undefined
-        ? null
-        : p.reads.provider?.indent ?? null
+      indent: nestedIn(p.reads.parent, props) ? null : p.reads.drawers?.indent ?? null
     }
     const frontmost = frontmostOf(model)
     const active = props.snapPoint ?? props.snapPoints?.[0]
     const expanded = active === 1
     const swipeDismiss = model.dismissed && !open
-    const popup = p.part("div", (b) =>
-      b
-        .attrs({
-          [popupAttribute]: drawerId,
-          "data-swiping": flag(swiping),
-          "data-swipe-direction": swipeDirection,
-          "data-swipe-dismiss": flag(swipeDismiss),
-          "data-expanded": flag(expanded),
-          "data-nested-drawer-open": flag(nestedDrawers > 0),
-          "data-nested-drawer-swiping": flag(nestedDrawerSwiping)
-        })
-        .forward((node) =>
-          node.attr(
-            "style",
-            withStyle(
-              node.elementAttrs.style,
-              [
-                "--nested-drawers:" + nestedDrawers,
-                model.height > 0
-                  ? heightVar + ":" + model.height + "px"
-                  : undefined,
-                frontmost > 0
-                  ? "--drawer-frontmost-height:" + frontmost + "px"
-                  : undefined,
-                "--drawer-snap-point-offset:" + (snapping?.offset ?? 0) + "px",
-                "--drawer-swipe-strength:" + (model.strength ?? 1),
-                movementX + ":0px",
-                movementY + ":0px"
-              ].filter((entry) => entry !== undefined).join(";")
-            )
-          )
-        )
-        .onMount(TrackSwipe({
-          ...progress,
-          direction: swipeDirection,
-          enabled: nestedDrawers === 0,
-          snapping: snapping !== null,
-          snapOffset: snapping?.offset ?? 0,
-          snapMin: snapping?.min ?? 0,
-          snapRange: snapping?.range ?? 0,
-          height: model.height,
-          dismissed: model.dismissed,
-          releases: model.releases,
-          area: model.area !== null
-        })))
-
-    const backdrop = p.part("div", (b) =>
-      b
-        .attrs({
-          "data-drawer-backdrop": drawerId,
-          "data-swiping": flag(swiping),
-          "data-swipe-dismiss": flag(swipeDismiss)
-        })
-        .forward((node) =>
-          node.attr(
-            "style",
-            withStyle(node.elementAttrs.style, progressVar + ":" + rest)
-          )
-        ))
-
-    const viewport = p.part("div", (b) =>
-      props.virtualKeyboard === true
-        ? b.onMount(
-          TrackDrawerKeyboard({
-            open,
-            modal: modalOf(props),
-            popupId: drawerId
-          })
-        )
-        : b)
-
     const content = p.part("div", (b) => b.attr(contentAttribute, ""))
 
     const snapTrigger = p.part("button", (b) => {
@@ -2014,6 +1951,76 @@ export const Drawer = Html.component({
       },
       parts: (dialog) => {
         let areas = 0
+        const popup = p.part(dialog.popup, (b) =>
+          b
+            .attrs({
+              [popupAttribute]: drawerId,
+              "data-swiping": flag(swiping),
+              "data-swipe-direction": swipeDirection,
+              "data-swipe-dismiss": flag(swipeDismiss),
+              "data-expanded": flag(expanded),
+              "data-nested-drawer-open": flag(nestedDrawers > 0),
+              "data-nested-drawer-swiping": flag(nestedDrawerSwiping)
+            })
+            .forward((node) =>
+              node.attr(
+                "style",
+                withStyle(
+                  node.elementAttrs.style,
+                  [
+                    "--nested-drawers:" + nestedDrawers,
+                    model.height > 0
+                      ? heightVar + ":" + model.height + "px"
+                      : undefined,
+                    frontmost > 0
+                      ? "--drawer-frontmost-height:" + frontmost + "px"
+                      : undefined,
+                    "--drawer-snap-point-offset:" + (snapping?.offset ?? 0) + "px",
+                    "--drawer-swipe-strength:" + (model.strength ?? 1),
+                    movementX + ":0px",
+                    movementY + ":0px"
+                  ].filter((entry) => entry !== undefined).join(";")
+                )
+              )
+            )
+            .onMount(TrackSwipe({
+              ...progress,
+              direction: swipeDirection,
+              enabled: nestedDrawers === 0,
+              snapping: snapping !== null,
+              snapOffset: snapping?.offset ?? 0,
+              snapMin: snapping?.min ?? 0,
+              snapRange: snapping?.range ?? 0,
+              height: model.height,
+              dismissed: model.dismissed,
+              releases: model.releases,
+              area: model.area !== null
+            })))
+
+        const backdrop = p.part(dialog.backdrop, (b) =>
+          b
+            .attrs({
+              "data-drawer-backdrop": drawerId,
+              "data-swiping": flag(swiping),
+              "data-swipe-dismiss": flag(swipeDismiss)
+            })
+            .forward((node) =>
+              node.attr(
+                "style",
+                withStyle(node.elementAttrs.style, progressVar + ":" + rest)
+              )
+            ))
+
+        const viewport = p.part(dialog.viewport, (b) =>
+          props.virtualKeyboard === true
+            ? b.onMount(
+              TrackDrawerKeyboard({
+                open,
+                modal: modalOf(props),
+                popupId: drawerId
+              })
+            )
+            : b)
         return {
           ...dialog,
           swiping,
@@ -2021,12 +2028,9 @@ export const Drawer = Html.component({
           expanded,
           nestedDrawers,
           nestedDrawerSwiping,
-          popup: <B extends View.PartTarget<"div">>(element: B) => popup(dialog.popup(element)),
-          backdrop: <B extends View.PartTarget<"div">>(element: B) => {
-            const out = dialog.backdrop(element)
-            return out === undefined ? undefined : backdrop(out)
-          },
-          viewport: <B extends View.PartTarget<"div">>(element: B) => viewport(dialog.viewport(element)),
+          popup,
+          backdrop,
+          viewport,
           content,
           swipeArea: View.wrapPart(
             swipeAreaPart,

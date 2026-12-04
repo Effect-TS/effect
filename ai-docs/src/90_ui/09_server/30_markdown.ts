@@ -13,12 +13,23 @@ import { Component } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 // The default export is the encoded document, plain JSON. `frontmatter` holds
 // the fields the plugin checked, or `undefined` when the file has none.
-import guide, { frontmatter } from "../fixtures/guides/getting-started.md"
-import { ActivityLog } from "../fixtures/notes/components/ActivityLog.ts"
-import { NoteActivity } from "../fixtures/notes/components/NoteActivity.ts"
+import { ActivityLog } from "#components/ActivityLog"
+import { NoteActivity } from "#components/NoteActivity"
+import guide, { frontmatter } from "./fixtures/getting-started.md"
 // The vocabulary and the plugin config: `fixtures/guides.ts` and
-// `fixtures/vite.config.ts`.
-import { GuideIslands } from "./fixtures/guides.ts"
+// `fixtures/vite.config.ts`. To validate sections with different schemas,
+// pass an ordered list of `frontmatter` rules. `files` takes the same input
+// as `FileSystem.glob`, relative to the Vite root. The first matching rule wins.
+// For example:
+//
+//   frontmatter: [
+//     { files: ["src/content/blog/**", "!**/README.md"], schema: PostFrontmatter },
+//     { files: "**", schema: GuideFrontmatter }
+//   ]
+//
+// An unmatched file with a frontmatter block fails the build. Files without
+// a block export `frontmatter = undefined`, even when a rule selects them.
+import { GuideInlineIslands, GuideIslands } from "./fixtures/guides.ts"
 
 export const GuidePageNoDeps = Html.component({
   name: "GuidePage",
@@ -54,6 +65,11 @@ export const GuidePageNoDeps = Html.component({
               props: { noteId: note },
               fallback: (result) => h.p(AsyncResult.isInitial(result) ? "Loading activity…" : "No activity.")
             })
+        }),
+        // Inline islands use the same `islandsFor`. `content` is the rendered
+        // label, which may contain Markdown such as `:Kbd[**Shift**]`.
+        inlineIslands: Markdown.islandsFor(GuideInlineIslands, {
+          Kbd: (h, _attributes, content) => h.kbd.children(content)
         })
       })
     )
@@ -65,7 +81,7 @@ export const GuidePage = GuidePageNoDeps.pipe(
 )
 
 // Markdown only known at runtime, such as a note's body, goes through the same
-// parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands })`
+// parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands, inlineIslands: GuideInlineIslands })`
 // on the server or in the browser. It throws a `ParseError`, so wrap it in
 // `Effect.try` where users write the source.
 //

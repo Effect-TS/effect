@@ -104,7 +104,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -123,7 +123,7 @@ import * as ListNavigation from "./ListNavigation.ts"
 /**
  * The direction a toggle group's items run in, which picks its arrow keys.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -135,7 +135,7 @@ export const ToggleGroupOrientation = Schema.Literals([
 /**
  * The direction a toggle group's items run in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -148,7 +148,7 @@ const itemSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * One item of a toggle group: the `value` its `item` part is drawn with,
  * and whether it is disabled.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const ToggleGroupItem = itemSchema(Schema.String)
 /**
  * One item of a toggle group.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -192,7 +192,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `loopFocus`: the arrow keys wrap from the last item to the first and
  *   back. On by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -201,7 +201,7 @@ export const ToggleGroupProps = propsSchema(Schema.String)
 /**
  * The props of a `ToggleGroup`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -223,7 +223,7 @@ const eventsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  *   and pass it back as the `value` prop. A disabled group or item emits
  *   nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -232,7 +232,7 @@ export const ToggleGroupEvents = eventsSchema(Schema.String)
 /**
  * What a `ToggleGroup` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -352,7 +352,7 @@ const tabStopOf = (
  * if (!html.includes('aria-pressed="true"')) throw new Error("no item is pressed")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -368,8 +368,8 @@ export const makeToggleGroup = <V extends string>(
     events,
     restore: false,
     reads: {
-      provider: { owner: DirectionProvider, optional: true },
-      toolbar: { owner: ToolbarKey, optional: true }
+      direction: { provider: DirectionProvider, optional: true },
+      toolbar: { provider: ToolbarKey, optional: true }
     }
   }).make({
     init: () => ({ active: null, rtl: false }),
@@ -387,7 +387,7 @@ export const makeToggleGroup = <V extends string>(
           at: items.findIndex((item) => item.value === value),
           last: items.length - 1,
           orientation: $.props.orientation ?? "horizontal",
-          rtl: rightToLeft($.reads.provider, $.model.rtl),
+          rtl: rightToLeft($.reads.direction, $.model.rtl),
           loop: $.props.loopFocus !== false ? "wrap" : "none"
         })
         const target = index === undefined ? undefined : items[index]
@@ -447,7 +447,7 @@ export const makeToggleGroup = <V extends string>(
             "data-multiple": flag(multiple)
           })
           // In a toolbar the toolbar's keys move focus.
-          return toolbar !== undefined || p.reads.provider !== undefined
+          return toolbar !== undefined || p.reads.direction !== undefined
             ? root
             : root.onMount(
               TrackDirection().pipe(
@@ -493,7 +493,7 @@ export const makeToggleGroup = <V extends string>(
  * `keydown`. The toolbar's `disabled` disables the group, and a disabled
  * toolbar item disables the group's item with the same value.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

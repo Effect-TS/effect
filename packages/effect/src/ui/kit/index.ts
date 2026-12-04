@@ -9,7 +9,7 @@
  * A module that isn't a component, such as `Positioning`, is exported as a
  * namespace: `Positioning.place`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -19,321 +19,328 @@
 // such as `SwitchProps`, so they never collide.
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Accordion.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./AlertDialog.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Autocomplete.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Avatar.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Button.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Calendar.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Checkbox.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./CheckboxGroup.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Collapsible.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Combobox.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./ContextMenu.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./DateField.ts"
 export * from "./DatePicker.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Dialog.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./DirectionProvider.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as Dismissal from "./Dismissal.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Drawer.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Field.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Fieldset.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./FileDrop.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Form.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Input.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as ListNavigation from "./ListNavigation.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Menu.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Menubar.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Meter.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./NavigationLinks.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./NavigationMenu.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./NumberField.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./OTPField.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Popover.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as Positioning from "./Positioning.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./PreviewCard.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Progress.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./RadioGroup.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./RangeCalendar.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./ScrollArea.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Select.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Separator.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Slider.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
+export * as Sortable from "./Sortable.ts"
+export * from "./SortableGroup.ts"
 export * from "./SortableList.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as Swipe from "./Swipe.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Switch.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Tabs.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./TimeField.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Toast.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Toaster.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Toggle.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./ToggleGroup.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Toolbar.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./Tooltip.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as Typeahead from "./Typeahead.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * as VirtualKeyboard from "./VirtualKeyboard.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./VirtualGrid.ts"
 
 /**
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export * from "./VirtualList.ts"

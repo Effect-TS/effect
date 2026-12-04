@@ -11,7 +11,7 @@ import { AppRoute } from "./routes.ts"
 const props = Effect.gen(function*() {
   const { stack } = yield* RouterStack.props(AppRoute)
   const { os } = yield* Native.Device
-  return { stack, backdrop: os === "macos" }
+  return { stack, backdrop: os === "macos", apple: os !== "android" }
 })
 
 NativeApp.register(

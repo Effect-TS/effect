@@ -3053,6 +3053,87 @@ describe("Runtime", () => {
         yield* TestHost.settle
         assert.strictEqual(root.log().length, before + added.length)
       })))
+
+    it.effect("onPropsChange sends its message before the first render with the new props, and syncs once", () =>
+      provideHost(Effect.gen(function*() {
+        const Props = Schema.Struct({ value: Schema.String })
+        const Message = UiSchema.TaggedEnum({ Reset: { value: Schema.String, from: Schema.String } })
+        const drawn: Array<string> = []
+        const Draft = Component.define({
+          name: "Draft",
+          props: Props,
+          model: Schema.String,
+          message: Message
+        }).make({
+          onPropsChange: (props, previous) => Message.Reset({ value: props.value, from: previous.value }),
+          init: ($) => $.props.value,
+          update: (_, { from, value }) => `${from}>${value}`,
+          view: (h, model) => {
+            drawn.push(`${h.props.value} ${model}`)
+            return h.el("span", model)
+          },
+          // Keyed on props and Model, so a sync before the Update would restart it twice.
+          subscriptions: ({ model, props }) => [
+            Subscription.make("draft", `${props.value} ${model}`, () => Stream.never)
+          ]
+        })
+        const Host = Component.define({ name: "Host", model: Props, message: Props }).make({
+          init: () => ({ value: "a" }),
+          update: (_, next) => next,
+          view: (h, model) => h.el("div", Draft(h, { key: "d", props: model }))
+        })
+        const root = yield* TestHost.mount(Host, {})
+        yield* TestHost.settle
+        const at = root.log().length
+        const added = () => root.log().slice(at).filter((entry) => "path" in entry && entry.path === "/Host/Draft[d]")
+
+        root.send({ value: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(drawn, ["a a", "b a>b"])
+        assert.deepStrictEqual(added().map((entry) => entry._tag), [
+          "PropsChanged",
+          "Update",
+          "SubscriptionStopped",
+          "SubscriptionStarted"
+        ])
+        const update = added()[1]
+        assert.deepStrictEqual(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
+      })))
+
+    it.effect("an onPropsChange whose message changes the props again fails the child, and separate setProps calls don't", () =>
+      provideHost(Effect.gen(function*() {
+        const Echo = Component.define({
+          name: "Echo",
+          props: Schema.Struct({ count: Schema.Number }),
+          model: Schema.Null,
+          message: Schema.Literal("Changed"),
+          events: Schema.Literal("Bumped")
+        }).make({
+          onPropsChange: () => "Changed" as const,
+          init: () => null,
+          update: ($) => $.set(null).emit("Bumped"),
+          view: (h) => h.el("span", String(h.props.count))
+        })
+        const Loop = Component.define({ name: "Loop", model: Schema.Number, message: Schema.Literal("Bump") }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          view: (h, count) =>
+            h.el(
+              "div",
+              Echo(h, { key: "e", props: { count }, onEmit: () => "Bump", fallback: () => h.text("looped") })
+            )
+        })
+        const root = yield* TestHost.mount(Loop, {})
+        root.send("Bump")
+        yield* TestHost.settle
+        const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
+        assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
+
+        const burst = yield* TestHost.mount(Echo, { count: 0 })
+        for (let count = 1; count <= 150; count++) burst.setProps({ count })
+        yield* TestHost.settle
+        assert.strictEqual(burst.text(), "150")
+      })))
   })
 
   describe("provided Layers", () => {
@@ -4016,6 +4097,89 @@ describe("Runtime", () => {
       )
     })
 
+    it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const sent: Array<MessageLog.Wire> = []
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: 1,
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            sent.push(Schema.decodeUnknownSync(MessageLog.Wire)(JSON.parse(String(data))))
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          props: Schema.Struct({ label: Schema.String, handle: Schema.Any }),
+          model: Schema.Struct({ handle: Schema.Any }),
+          message: Schema.Never
+        }).make({
+          init: ($) => ({ handle: $.props.handle }),
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { maxEntryBytes: 1_000 }).pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        yield* TestClock.adjust(10)
+
+        const handle: Record<string, unknown> = { kind: "view", ["__proto__"]: "keep" }
+        const error = Object.assign(new Error("x"), { message: handle })
+        Object.defineProperty(error, "name", {
+          get: () => {
+            throw new Error("boom")
+          }
+        })
+        handle.error = error
+        handle.self = handle
+        log.record({
+          _tag: "Mounted",
+          seq: 1,
+          at: 0,
+          session: "s",
+          path: "/Editor",
+          instance: 1,
+          component: Editor,
+          props: { label: "main", handle },
+          model: { handle },
+          commands: [],
+          events: [],
+          adopted: false
+        })
+        log.record({
+          _tag: "SessionStarted",
+          seq: 2,
+          at: 1,
+          session: "s",
+          app: "after"
+        })
+        yield* TestClock.adjust(10)
+        yield* Effect.yieldNow
+        yield* Effect.yieldNow
+
+        const sanitized = {
+          kind: "view",
+          ["__proto__"]: "keep",
+          error: {
+            name: { "~unserialisable": "encode" },
+            message: { "~unserialisable": "cycle" }
+          },
+          self: { "~unserialisable": "cycle" }
+        }
+        assert.deepStrictEqual(sent.map((frame) => frame._tag), [
+          "Hello",
+          "Mounted",
+          "SessionStarted"
+        ])
+        const mounted = sent[1] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
+        assert.deepStrictEqual(mounted.props, { label: "main", handle: sanitized })
+        assert.deepStrictEqual(mounted.model, { handle: sanitized })
+        const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
+        assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+      })).pipe(Effect.provide(Logger.layer([]))))
+
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
       Effect.gen(function*() {
         const batches: Array<ReadonlyArray<MessageLog.WireEntry>> = []
@@ -4605,6 +4769,25 @@ describe("Runtime", () => {
         overlapping: { "secret-a": { "~redacted": true }, other: {} }
       })
       assert.notInclude(JSON.stringify(encoded), "must-not-log")
+    })
+
+    it("the Wire keeps a __proto__ key as data, in args and in a record's fallback", () => {
+      const Upload = Command.make(
+        "Upload",
+        {
+          args: {
+            ["__proto__"]: Schema.NumberFromString,
+            files: Schema.Record(Schema.String, Schema.instanceOf(File))
+          }
+        },
+        () => Effect.succeed(1)
+      )
+      const file = new File(["x"], "a.txt")
+      const command = Upload.make({ ["__proto__"]: 1, files: { ["__proto__"]: file } } as any)
+      assert.strictEqual(
+        JSON.stringify(MessageLog.encodeCommand(command).args),
+        `{"__proto__":"1","files":{"__proto__":{}}}`
+      )
     })
 
     it("the Wire redacts a key that two record signatures match, through the codec and in the fallback", () => {

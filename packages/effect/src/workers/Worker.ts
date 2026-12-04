@@ -263,6 +263,10 @@ export const makePlatform = <W>() =>
                 }
                 return (yield* restore(FiberSet.join(fiberSet))) as never
               })
+            ).pipe(
+              Effect.ensuring(Effect.sync(() => {
+                buffer.length = 0
+              }))
             )
           )
 

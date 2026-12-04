@@ -3,10 +3,10 @@
  *
  * Build a headless tag picker on top of the headless `Listbox` with `p.child`.
  */
+import { Listbox, ListboxOption } from "#kit/Listbox"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Listbox, ListboxOption } from "../fixtures/kit/Listbox.ts"
 
 const TagPickerMessage = UiSchema.TaggedEnum({
   PickedTag: { id: Schema.String },
@@ -52,16 +52,18 @@ export const TagPicker = Html.component({
   // consumer's closure type is inferred from what it returns.
   parts: (p, model) => {
     const picked = new Set(p.props.tags)
+    // Only the tags not picked yet are offered.
+    const offered = p.props.options.filter((option) => !picked.has(option.id))
     return p.child(Listbox, {
-      // Only the tags not picked yet are offered.
-      props: {
-        options: p.props.options.filter((option) => !picked.has(option.id)),
-        selected: null
-      },
+      props: { options: offered, selected: null },
       onEmit: { Picked: ({ id }) => TagPickerMessage.PickedTag({ id }) },
       parts: (listbox) => ({
         // Pass the Listbox's parts through as they are, beside our own.
         ...listbox,
+        // `p.part(base, decorate)` layers our own attributes and handlers on
+        // a Listbox part and keeps its signature. Only add restrictions:
+        // `disabled(false)` would undo a caller's `disabled(true)`.
+        trigger: p.part(listbox.trigger, (b) => offered.length === 0 ? b.disabled(true) : b),
         tags: p.props.options.filter((option) => picked.has(option.id)),
         announced: model.announced,
         remove: p.part(

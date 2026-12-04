@@ -1,0 +1,18 @@
+{
+  "$schema": "https://dprint.dev/schemas/v0.json",
+  "inherit": true,
+  "includes": ["**/*.{ts,tsx,js,jsx,json,md}"],
+  "lineWidth": 80,
+  "exec": {
+    "cwd": "${configDir}/..",
+    "associations": ["ui/**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"],
+    "commands": [{
+      "command": "node scripts/stack-chains.mjs {{ext}}",
+      "associations": ["**/*.{ts,tsx}"],
+      "cacheKeyFiles": ["scripts/stack-chains.mjs"]
+    }]
+  },
+  "plugins": [
+    "https://plugins.dprint.dev/exec-0.9.0.json@939c28cce4022e2676ac9596585448c16abee12b8ccb0320a9eb9596ade1c219"
+  ]
+}

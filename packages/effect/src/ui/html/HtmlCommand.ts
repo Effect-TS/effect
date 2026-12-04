@@ -13,7 +13,7 @@
  * directly from the element. It and `waitForPaint` wait for frames on
  * `HtmlSubscription.AnimationFrames`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Context from "../../Context.ts"
@@ -30,7 +30,7 @@ import * as frames from "./internal/frames.ts"
  * What `focus`, `blur`, `scrollIntoView` and `select` report: whether the
  * ref was rendered.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -92,7 +92,7 @@ const onCommitOptions = <const In extends Command.ArgsInput>(
 /**
  * The Command behind `focus`, for a story's `.resolve(HtmlCommand.Focus, { found })`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -114,7 +114,7 @@ export const Focus: Command.Factory<
 /**
  * The Command behind `blur`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -127,7 +127,7 @@ export const Blur: Command.Factory<{ readonly ref: Renderer.Ref<any> }, Found> =
 /**
  * The Command behind `scrollIntoView`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -149,7 +149,7 @@ export const ScrollIntoView: Command.Factory<
 /**
  * The Command behind `measure`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -165,7 +165,7 @@ export const Measure: Command.Factory<
 /**
  * The Command behind `select`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -188,7 +188,7 @@ export const Select: Command.Factory<
  * What `requestSubmit` reports: whether the ref was rendered, and whether
  * it had a form to submit.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -199,7 +199,7 @@ export interface Submitted extends Found {
 /**
  * The Command behind `requestSubmit`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -242,7 +242,7 @@ export const RequestSubmit: Command.Factory<
  * const command = HtmlCommand.focus(NewTodo, () => Message.CompletedFocusNewTodo())
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -256,7 +256,7 @@ export const focus = <N extends HTMLElement | SVGElement, Msg>(
 /**
  * Takes focus away from the element `ref` names, and sends `f`'s message.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export const blur = <N extends HTMLElement | SVGElement, Msg>(
 /**
  * Scrolls the element `ref` names into view, and sends `f`'s message.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -286,7 +286,7 @@ export const scrollIntoView = <N extends globalThis.Element, Msg>(
  * Measures the element `ref` names, and sends `f`'s message with its box, or
  * `Option.none()` when the ref isn't rendered.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -330,7 +330,7 @@ export const measure = <N extends globalThis.Element, Msg>(
  * const caret = HtmlCommand.select(Amount, () => Message.CompletedSelectAmount(), { start: 2 })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -355,7 +355,7 @@ export const select = <N extends HTMLInputElement | HTMLTextAreaElement, Msg>(
  * `novalidate`, and then fires `submit`, which reaches the form's
  * `submit` handler. `submitted` is `false` when the element has no form.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -369,7 +369,7 @@ export const requestSubmit = <N extends HTMLElement, Msg>(
  * What `showPicker` reports: whether the ref was rendered, and whether the
  * browser opened its picker.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -380,7 +380,7 @@ export interface Opened extends Found {
 /**
  * The Command behind `showPicker`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -430,7 +430,7 @@ export const ShowPicker: Command.Factory<
  * const command = HtmlCommand.showPicker(Attachment, ({ opened }) => Message.CompletedShowPicker({ opened }))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -443,7 +443,7 @@ export const showPicker = <N extends HTMLInputElement | HTMLSelectElement, Msg>(
  * The Command behind `waitForPaint`, for a story's
  * `.resolve(HtmlCommand.WaitForPaint, undefined)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -487,7 +487,7 @@ export const WaitForPaint: Command.Factory<{}, void> = Command.make(
  * const command = HtmlCommand.waitForPaint(() => Message.Painted())
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -527,7 +527,7 @@ const animationsSettled = (element: globalThis.Element): Effect.Effect<Found> =>
  * The Command behind `waitForAnimations`, for a story's
  * `.resolve(HtmlCommand.WaitForAnimations, { found })`.
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
@@ -615,7 +615,7 @@ export const WaitForAnimations: Command.Factory<
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category commands
  * @since 4.2.0
  */
