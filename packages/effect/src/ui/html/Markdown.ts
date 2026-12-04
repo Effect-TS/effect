@@ -913,7 +913,8 @@ export const islandsFor = <
 
 /**
  * Renders a document's blocks, one node per top-level block, to place in
- * your own container.
+ * your own container. An island that renders nothing keeps its position as
+ * an empty text node.
  *
  * @stability experimental
  * @category views
@@ -1019,7 +1020,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         return island(node, config.islands, "islands", () => blocks(node.blocks))
     }
   }
-  return blocks(document.blocks)
+  return document.blocks.map((node) => block(node) ?? h.text(""))
 }
 
 /**

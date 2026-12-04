@@ -309,9 +309,10 @@ it.layer(TestHost.layer())("view", (it) => {
       )
     }))
 
-  it.effect("viewBlocks renders the blocks without a container", () =>
+  it.effect("viewBlocks renders one node per top-level block, keeping empty slots, without a container", () =>
     Effect.gen(function*() {
-      const document = parseMarkdown(lines("# Title", "", "Prose."))
+      yield* spyWarn
+      const document = parseMarkdown(lines("# Title", "", "::Missing", "", "Prose."))
       const html = yield* HtmlServer.renderToHtml(
         Html.component({
           name: "Blocks",
@@ -320,7 +321,12 @@ it.layer(TestHost.layer())("view", (it) => {
         }).make({
           init: () => ({}),
           update: ($) => $.model,
-          view: (h) => h.article.children(Markdown.viewBlocks(h, document))
+          view: (h) =>
+            h.article.children(
+              Markdown.viewBlocks(h, document).map((node, index) =>
+                h.section.attr("data-block", String(index)).children(node)
+              )
+            )
         }),
         {},
         { budget: 0 }
@@ -328,7 +334,7 @@ it.layer(TestHost.layer())("view", (it) => {
 
       assert.strictEqual(
         withoutMarkers(html.html),
-        "<article><h1>Title</h1><p>Prose.</p></article>"
+        "<article><section data-block=\"0\"><h1>Title</h1></section><section data-block=\"1\"></section><section data-block=\"2\"><p>Prose.</p></section></article>"
       )
     }))
 })
