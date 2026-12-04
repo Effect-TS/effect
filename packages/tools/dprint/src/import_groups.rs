@@ -18,7 +18,6 @@ pub fn run(program: &Program, source: &str, groups: &[Vec<String>], newline: &'s
   let mut boundary = program.directives.last().map_or(0, |directive| directive.span.end as usize);
   let mut imports = Vec::new();
   for statement in &program.body {
-    // A run is consecutive imports that bind something.
     if let Statement::ImportDeclaration(import) = statement
       && import.specifiers.as_ref().is_some_and(|specifiers| !specifiers.is_empty())
     {
@@ -46,7 +45,6 @@ struct Chunk {
 }
 
 impl Grouper<'_> {
-  /// The index of the first comment that starts at or after `offset`.
   fn comments_from(&self, offset: usize) -> usize {
     self.comments.partition_point(|comment| (comment.span.start as usize) < offset)
   }
@@ -58,7 +56,7 @@ impl Grouper<'_> {
       .filter(|comment| comment.span.start as usize == offset)
   }
 
-  /// The end of the line `offset` is on when only comments follow it there.
+  /// Returns `None` if code follows the import on the same line.
   fn line_end(&self, mut offset: usize) -> Option<usize> {
     let bytes = self.source.as_bytes();
     loop {
@@ -75,8 +73,7 @@ impl Grouper<'_> {
     self.source[..offset].rfind('\n').map_or(0, |index| index + 1)
   }
 
-  /// The group whose best pattern has the most literal characters, the earlier
-  /// group on a tie.
+  /// Prefer the most literal characters, then the earliest group.
   fn group(&self, specifier: &str) -> usize {
     let mut best: Option<(usize, usize)> = None;
     for (index, group) in self.groups.iter().enumerate() {
@@ -98,8 +95,8 @@ impl Grouper<'_> {
     if line_start < boundary {
       return;
     }
-    // `/// <reference>`, `// @ts-nocheck` and `// @ts-expect-error` look alike
-    // and need opposite treatment, so an import under a line comment stays.
+    // Pin the first import to preserve directives such as `// @ts-expect-error`
+    // while keeping file headers at the top.
     let pinned = self.comments_from(first_start).checked_sub(1).is_some_and(|index| {
       let comment = &self.comments[index];
       comment.kind == CommentKind::Line

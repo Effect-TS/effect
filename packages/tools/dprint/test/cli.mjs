@@ -14,7 +14,6 @@ import { Race } from "#domain"
 export const view = h.div.class("a").children(h.span.class("b").children("c"))
 `
 
-// Imports grouped and chains stacked.
 const both = `import { Array } from "effect/Array"
 import { Effect } from "effect/Effect"
 

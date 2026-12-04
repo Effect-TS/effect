@@ -1,5 +1,4 @@
-//! Stacks method chains: the start of a chain stays on the first line and each
-//! method call after it starts its own line.
+//! Stacks chains with at least two method calls after the chain start.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -32,7 +31,6 @@ enum Link<'x, 'a> {
 
 /// A call in a stacked chain, kept to put its arguments back on one line.
 struct ChainCall {
-  /// Where to look for the opening parenthesis.
   callee_end: usize,
   arguments: Vec<Span>,
   end: usize,
@@ -125,7 +123,7 @@ impl Stacker<'_> {
       }
     }
 
-    // A line break waits after the start and after each call, past any `[index]`.
+    // Keep computed accesses with the preceding call: `rows.filter(f)[0]`.
     let source = self.source;
     let mut pending = false;
     for (index, link) in links.iter().enumerate() {
@@ -155,8 +153,7 @@ impl Stacker<'_> {
         }
       } else if pending {
         pending = false;
-        // Each later call starts a line, along with any properties before it. A
-        // gap holding a comment (the only thing with a `/` there) stays as written.
+        // A slash here belongs to a comment; preserve the gap around it.
         let operator = between.find(|c: char| !c.is_whitespace()).unwrap_or(between.len());
         if !between.contains('/') && !between[..operator].contains('\n') {
           self.break_at(object_end + operator);
@@ -170,8 +167,8 @@ impl Stacker<'_> {
     let holds_stacked = |span: &Span| self.stacked.iter().any(|chain| chain.start >= span.start && chain.end <= span.end);
     let blank = |text: &str| text.chars().all(|c| c.is_whitespace() || c == ',');
 
-    // A call in a stacked chain whose arguments each fit on one line gets them
-    // back on one line, and dprint wraps them again if they don't fit.
+    // Collapse single-line arguments so the TypeScript plugin can rewrap them
+    // to the configured line width.
     for call in std::mem::take(&mut self.chain_calls) {
       let arguments = &call.arguments;
       let (Some(first), Some(last)) = (arguments.first(), arguments.last()) else {
@@ -195,7 +192,6 @@ impl Stacker<'_> {
       }
     }
 
-    // A call that takes a stacked chain puts its arguments on their own lines.
     for (callee_end, first, last_end, end) in std::mem::take(&mut self.breaks) {
       if !source[callee_end..first].contains('\n') {
         self.break_at(first);
@@ -213,7 +209,7 @@ impl<'a> Visit<'a> for Stacker<'_> {
   fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
     self.chain(call.span, Link::Call(call), &call.callee);
     walk::walk_call_expression(self, call);
-    // Chains in the arguments are visited by now.
+    // Check after visiting arguments so nested chains are recorded.
     let takes_stacked = call.arguments.iter().any(
       |argument| { matches!(argument, Argument::CallExpression(_)) || argument.as_member_expression().is_some() } && self.stacked.contains(&argument.span()),
     );

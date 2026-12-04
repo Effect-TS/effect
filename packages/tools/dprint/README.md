@@ -1,6 +1,6 @@
 # @effect/dprint
 
-A [dprint](https://dprint.dev) plugin for Effect code. It runs ahead of `dprint-plugin-typescript` and does two things the TypeScript plugin doesn't:
+A [dprint](https://dprint.dev) Wasm plugin that stacks method chains and groups imports before `dprint-plugin-typescript` formats the file.
 
 - **Stacks method chains.** When two or more method calls follow the start of a chain, each one goes on its own line, so a pipeline or a view reads top to bottom.
 - **Groups imports.** Imports are split into blank-line-separated groups: packages, `#` subpath aliases, parent imports, then sibling imports.
@@ -19,7 +19,7 @@ const view = h.div
   .children(titlebar, TellRoom)
 ```
 
-It's a sandboxed Wasm plugin, so it needs no Node.js and works in editors and the browser like any other dprint plugin.
+The formatting passes run in sandboxed Wasm and do not require Node.js.
 
 ## Requirements
 
@@ -112,7 +112,8 @@ To run the plugin only on one folder, exclude everything and then include that f
 ```
 
 - `*` matches any characters, including `/`. Every other character matches itself.
-- An import goes to the group of the matching pattern with the most characters other than `*`. On a tie, the earlier group wins, so `"#domain"` lands in `#*` rather than `*`.
+- An import goes to the group of the matching pattern with the most characters other than `*`. For example, `"#domain"` matches `#*` more specifically than `*`.
+- When matching patterns have the same number of literal characters, the earlier group wins.
 - The list must contain a bare `*`, so every import has a group.
 
 To put Effect packages in a group of their own after other packages:
