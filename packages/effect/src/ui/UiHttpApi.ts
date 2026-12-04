@@ -191,8 +191,8 @@ type Services<Ep extends HttpApiEndpoint.ConstraintRequest> =
 
 /** `args` with `request` replace the derived args, and an unrepresentable payload needs them. */
 type ArgsGiven<Ep extends HttpApiEndpoint.ConstraintRequest, Args> = [Args] extends [never]
-  ? Derivable<Ep> extends true ? {} : { readonly args: unknown; readonly request: unknown }
-  : { readonly request: unknown }
+  ? Derivable<Ep> extends true ? {} : { readonly args: {}; readonly request: (args: never) => unknown }
+  : { readonly request: (args: never) => unknown }
 
 /** A client error from middleware needs a Schema that covers it. */
 type ClientErrorGiven<Ep extends HttpApiEndpoint.ConstraintRequest, CE extends Schema.Top> =
@@ -284,10 +284,18 @@ const argsOf = (endpoint: HttpApiEndpoint.Top): Schema.Struct<Schema.Struct.Fiel
   return Schema.Struct(fields)
 }
 
+const argsFor = (resolved: Resolved, args: unknown, request: unknown) => {
+  if (args === undefined) return argsOf(resolved.endpoint)
+  if (typeof request !== "function") {
+    throw new globalThis.Error(`UiHttpApi: ${resolved.endpoint.identifier} has args without a request function`)
+  }
+  return args
+}
+
 const errorOf = (resolved: Resolved, clientError: Schema.Top | undefined): Schema.Top =>
   Schema.Union([
     ...resolved.error,
-    ...(clientError === undefined ? [] : [clientError]),
+    ...(clientError === undefined ? [] : [Schema.toType(clientError)]),
     HttpApiClientError.HttpApiClientError
   ])
 
@@ -295,15 +303,16 @@ const layerOf = (
   Base: { readonly toLayer: (build: Effect.Effect<(args: any) => Effect.Effect<any, any, any>, never, any>) => any },
   resolved: Resolved,
   client: Context.Key<any, any>,
-  request: ((args: unknown) => unknown) | undefined
+  request: ((args: unknown) => object) | undefined
 ) =>
   Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
     const method = resolved.method(Context.get(context, client))
     // The body runs in the caller's fiber, so the services the client needs come from the Layer's context.
-    return (args: unknown) =>
+    return (args: object) =>
       HttpApiClientError.wrap(
         Effect.updateContext(
-          method(request === undefined ? args : request(args)),
+          // Other response modes would bypass the success and error schemas.
+          method({ ...(request === undefined ? args : request(args)), responseMode: "decoded-only" }),
           (current) => Context.merge(context, current)
         )
       )
@@ -317,7 +326,9 @@ const layerOf = (
  *
  * `args` is a struct of the endpoint's `params`, `query`, `payload` and
  * `headers`, whichever it declares. `error` is a union of the endpoint's
- * errors, its middleware's errors and `HttpApiClientError`. Each is the
+ * errors, its middleware's errors, `clientError` and `HttpApiClientError`.
+ * The options are those of `QueryService` that name the endpoint, without
+ * `client`. Each is the
  * decoded side of the endpoint's schema, so it encodes to JSON, not to the
  * HTTP wire format. Pair them with `HttpApiClientError.wrap` on the client
  * call.
@@ -336,21 +347,27 @@ export const schemas = <
   ApiId extends string,
   Groups extends HttpApiGroup.Constraint,
   const G extends HttpApiGroup.Identifier<Groups>,
-  const E extends Supported<Groups, G>
+  const E extends Supported<Groups, G>,
+  CE extends Schema.Top = Schema.Never
 >(
-  api: HttpApi.HttpApi<ApiId, Groups>,
-  group: G,
-  endpoint: E
+  options:
+    & {
+      readonly api: HttpApi.HttpApi<ApiId, Groups>
+      readonly group: G
+      readonly endpoint: E
+      readonly clientError?: CE | undefined
+    }
+    & NoInfer<ClientErrorGiven<Endpoint<Groups, G, E>, CE>>
 ): {
   readonly args: Schema.Struct<ArgsFields<Endpoint<Groups, G, E>>>
   readonly success: Schema.Codec<Success<Endpoint<Groups, G, E>>>
-  readonly error: Schema.Codec<Error<Endpoint<Groups, G, E>>>
+  readonly error: Schema.Codec<Error<Endpoint<Groups, G, E>> | CE["Type"]>
 } => {
-  const resolved = resolve(api as any, group, endpoint)
+  const resolved = resolve(options.api as any, options.group, options.endpoint)
   return {
     args: argsOf(resolved.endpoint) as any,
     success: resolved.success as any,
-    error: errorOf(resolved, undefined) as any
+    error: errorOf(resolved, options.clientError) as any
   }
 }
 
@@ -382,7 +399,8 @@ export const schemas = <
  *
  * - The definition throws when the group or endpoint doesn't exist, when the
  *   endpoint has a streaming, `Upgrade` or `WithHeaders` response, and when
- *   it has a multipart or streaming payload without `args` and `request`.
+ *   it has a multipart or streaming payload without `args` and `request`,
+ *   or `args` without `request`.
  * - Headers are args, so they're part of the entry's key, which a server
  *   render writes into the page. Declare a secret header with
  *   `Schema.Redacted`, which keeps the query out of the page, or set it with a
@@ -473,7 +491,7 @@ export const QueryService = <Self>() =>
   const { api: _api, client, clientError, endpoint: _endpoint, group: _group, request, ...rest } = options as any
   const Base = Query.Service<any>()(name, {
     ...rest,
-    args: options.args ?? argsOf(resolved.endpoint),
+    args: argsFor(resolved, options.args, request),
     success: resolved.success,
     error: errorOf(resolved, clientError)
   } as any) as any
@@ -569,7 +587,7 @@ export const CommandService = <Self>() =>
   const Base = Command.Service<any>()(key, {
     ...rest,
     group: runGroup,
-    args: options.args ?? argsOf(resolved.endpoint),
+    args: argsFor(resolved, options.args, request),
     success: resolved.success,
     error: errorOf(resolved, clientError)
   } as any) as any

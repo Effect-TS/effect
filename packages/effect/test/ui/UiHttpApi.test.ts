@@ -9,6 +9,7 @@ import {
   HttpApiEndpoint,
   HttpApiError,
   HttpApiGroup,
+  HttpApiMiddleware,
   HttpApiSchema
 } from "effect/http-api"
 import { AsyncResult } from "effect/reactivity"
@@ -135,13 +136,29 @@ describe("UiHttpApi", () => {
     )
   })
 
-  it.effect("a Command defined from an endpoint runs through Command.match", () =>
+  it.effect("a Command defined from an endpoint runs through Command.match and always decodes", () =>
     Effect.gen(function*() {
-      const command = CreateTodo.make({ payload: { title: "new" } }).pipe(
+      // Extra properties pass structural typing, so a response mode must not reach the client.
+      const args = { payload: { title: "new" }, responseMode: "response-only" as const }
+      const command = CreateTodo.make(args).pipe(
         Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
       )
       assert.strictEqual(yield* command.effect, "new")
     }).pipe(Effect.provide(CreateTodo.layer.pipe(Layer.provide(TodosClient.layer)))))
+
+  it("the error Schema encodes a transformed clientError to its type side", () => {
+    class Auth extends HttpApiMiddleware.Service<Auth, { clientError: number }>()("Auth") {}
+    const Secret = HttpApi.make("Secret").add(
+      HttpApiGroup.make("g").add(HttpApiEndpoint.get("secret", "/secret", { success: Schema.String }).middleware(Auth))
+    )
+    const { error } = UiHttpApi.schemas({
+      api: Secret,
+      group: "g",
+      endpoint: "secret",
+      clientError: Schema.NumberFromString
+    })
+    assert.strictEqual(Schema.encodeUnknownSync(error)(1), 1)
+  })
 
   it("throws at definition for a missing endpoint, a streaming response or a payload without request", () => {
     const Other = HttpApi.make("Other").add(
@@ -150,17 +167,19 @@ describe("UiHttpApi", () => {
         HttpApiEndpoint.post("upload", "/upload", { payload: Schema.Struct({}).pipe(HttpApiSchema.asMultipart()) })
       )
     )
-    const define = (endpoint: string, group = "files") => () =>
+    const define = (endpoint: string, group = "files", options = {}) => () =>
       UiHttpApi.QueryService<never>()("X", {
         api: Other,
         client: TodosClient,
         group,
         endpoint,
-        staleTime: 0
+        staleTime: 0,
+        ...options
       } as never)
     assert.throws(define("events", "nope"), /Other has no group "nope"/)
     assert.throws(define("nope"), /group "files" has no endpoint "nope"/)
     assert.throws(define("events"), /files\.events has a streaming, Upgrade or WithHeaders response/)
     assert.throws(define("upload"), /upload has a multipart or streaming payload: pass args and request/)
+    assert.throws(define("upload", "files", { args: {} }), /upload has args without a request function/)
   })
 })

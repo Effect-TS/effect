@@ -90,6 +90,13 @@ describe("QueryService", () => {
       endpoint: "upload",
       staleTime: 0
     })
+    expect(UiHttpApi.QueryService<never>()).type.not.toBeCallableWith("X", {
+      ...target,
+      endpoint: "upload",
+      args: {},
+      request: undefined,
+      staleTime: 0
+    })
     expect(UiHttpApi.QueryService<never>()).type.toBeCallableWith("X", {
       ...target,
       endpoint: "upload",
@@ -117,6 +124,9 @@ describe("QueryService", () => {
       clientError: TokenMissing,
       staleTime: 0
     }) {}
+    expect(UiHttpApi.schemas).type.not.toBeCallableWith({ api: Api, group: "todos", endpoint: "secret" })
+    expect(UiHttpApi.schemas({ api: Api, group: "todos", endpoint: "secret", clientError: TokenMissing }).error.Type)
+      .type.toBe<HttpApiError.Unauthorized | TokenMissing | HttpApiClientError.HttpApiClientError>()
     expect(Secret.get({})).type.toBe<
       Effect.Effect<
         string,
