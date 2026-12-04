@@ -52,6 +52,24 @@ const HookTypeId = "~effect/testing/Test/Hook"
 
 const RootTypeId = "~effect/testing/Test/Root"
 
+const InvalidSpecMarker = "~effect/testing/TestFailure/InvalidSpec"
+
+const markInvalidSpec = <E extends Error>(
+  error: E,
+  payload: {
+    readonly rule: "SuiteChild" | "DynamicResult"
+    readonly given: string
+    readonly site?: Error | undefined
+  }
+): E => {
+  Object.defineProperty(error, InvalidSpecMarker, {
+    value: payload,
+    enumerable: false,
+    configurable: true
+  })
+  return error
+}
+
 // -----------------------------------------------------------------------------
 // Configuration
 // -----------------------------------------------------------------------------
@@ -549,8 +567,10 @@ const childrenOf = (
     if (isSpec(value)) specs.push(value)
     else if (isHook(value)) hooks.push(value)
     else {
-      throw new TypeError(
-        `${caller}: a suite holds specs and hooks only, but it was given ${Inspectable.toStringUnknown(value)}`
+      const given = Inspectable.toStringUnknown(value)
+      throw markInvalidSpec(
+        new TypeError(`${caller}: a suite holds specs and hooks only, but it was given ${given}`),
+        { rule: "SuiteChild", given }
       )
     }
   }
@@ -846,10 +866,15 @@ type Maker =
   | Effect.Effect<Made, unknown, any>
   | (() => Generator<Effect.Effect<any, any, any>, Made, never>)
 
-const notMade = (made: unknown) =>
-  new Error(
-    `Test.dynamic made ${isSpec(made) ? `a ${made._tag}` : typeof made}, but a dynamic spec makes a suite or a test`
+const notMade = (made: unknown, site: Error) => {
+  const given = isSpec(made) ? `a ${made._tag}` : Inspectable.toStringUnknown(made)
+  return markInvalidSpec(
+    new Error(
+      `Test.dynamic made ${isSpec(made) ? `a ${made._tag}` : typeof made}, but a dynamic spec makes a suite or a test`
+    ),
+    { rule: "DynamicResult", given, site }
   )
+}
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
@@ -892,18 +917,20 @@ export const dynamic: {
   <Eff extends Effect.Effect<any, any, any>, M extends Made>(
     make: () => Generator<Eff, M, never>
   ): Spec<Spec.Services<M>, Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.SharedServices<M>>
-} = (maker: Maker): any =>
-  make<Dynamic<any, any>>({
+} = (maker: Maker): any => {
+  const site = new Error()
+  return make<Dynamic<any, any>>({
     _tag: "Dynamic",
     make: Effect.flatMap(
       Effect.isEffect(maker) ? maker : Effect.gen(maker),
       (made) =>
         isSpec(made) && (made._tag === "Suite" || made._tag === "Case")
           ? Effect.succeed(made)
-          : Effect.die(notMade(made))
+          : Effect.die(notMade(made, site))
     ),
     config: emptyConfig
   })
+}
 
 /**
  * What {@link prop} takes: the arbitraries and the property they draw values

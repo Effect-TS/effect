@@ -1,17 +1,15 @@
 import { assert } from "@effect/vitest"
-import { Arbitrary, Cause, Config, Context, Effect, Layer, Option, Schema } from "effect"
-import { Test, TestAnnotation, TestProperty, TestReport } from "effect/testing"
+import { Arbitrary, Config, Context, Effect, Layer, Schema } from "effect"
+import { Test, TestAnnotation, TestFailure, TestProperty, TestReport } from "effect/testing"
 import { failureOf, outcomes } from "./support.ts"
 
 const boundedInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
 const wideInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10000 }))
 
-const checkErrorOf = (report: TestReport.Report, labels: ReadonlyArray<string>): TestProperty.CheckError => {
-  const error = Option.getOrUndefined(
-    Cause.findErrorOption(failureOf(TestReport.test(report, labels)?.result).cause)
-  )
-  assert.instanceOf(error, TestProperty.CheckError)
-  return error as TestProperty.CheckError
+const propertyFailureOf = (report: TestReport.Report, labels: ReadonlyArray<string>): TestFailure.PropertyFailed => {
+  const failure = TestFailure.failures(failureOf(TestReport.test(report, labels)?.result).cause)[0]
+  assert.strictEqual(failure?._tag, "PropertyFailed")
+  return failure as TestFailure.PropertyFailed
 }
 
 class Multiplier extends Context.Service<Multiplier, number>()("test/Multiplier") {
@@ -109,21 +107,21 @@ export default Test.root("Property")(function*() {
     ]
 
     for (const [kind, spec] of rows) {
-      yield* Test.test(`a property that ${kind} fails with CheckError holding its shrunk input`)(function*() {
+      yield* Test.test(`a property that ${kind} fails with PropertyFailed holding its shrunk input`)(function*() {
         const report = yield* Test.run(spec)
         assert.deepStrictEqual(outcomes(report), { p: "Failed" })
-        const error = checkErrorOf(report, ["p"])
-        assert.strictEqual(error.result._tag, "Falsified")
-        if (error.result._tag === "Falsified") {
-          assert.deepStrictEqual(error.result.shrunkInput, [5])
+        const failure = propertyFailureOf(report, ["p"])
+        assert.strictEqual(failure.result._tag, "Falsified")
+        if (failure.result._tag === "Falsified") {
+          assert.strictEqual(failure.result.shrunkInput.text, "[5]")
         }
       })
     }
   })
 
   // L3
-  yield* Test.suite("CheckError cause and replay")(function*() {
-    yield* Test.test("a CheckError of a property that threw has that error as cause and says how to replay it")(
+  yield* Test.suite("PropertyFailed cause and replay")(function*() {
+    yield* Test.test("a PropertyFailed of a property that threw has that error as cause and says how to replay it")(
       function*() {
         const boom = new Error("exploded")
         const report = yield* Test.run(
@@ -131,25 +129,30 @@ export default Test.root("Property")(function*() {
             if (n >= 5) throw boom
           })
         )
-        const error = checkErrorOf(report, ["throws"])
-        assert.strictEqual(error.cause, boom)
-        assert.strictEqual(error.result._tag, "Falsified")
-        if (error.result._tag === "Falsified") {
-          assert.include(error.message, `Replay: ${error.result.replay}`)
+        const failure = propertyFailureOf(report, ["throws"])
+        assert.strictEqual(failure.result._tag, "Falsified")
+        if (failure.result._tag === "Falsified") {
+          assert.isDefined(failure.result.cause)
+          const inner = TestFailure.failures(failure.result.cause!)[0]
+          assert.strictEqual(inner?._tag, "UnexpectedError")
+          if (inner?._tag === "UnexpectedError") {
+            assert.strictEqual(inner.message, "exploded")
+          }
+          assert.include(TestFailure.message(failure), `replay: ${failure.result.replay}`)
           const replayed = yield* Effect.flip(
             TestProperty.check([boundedInt], ([n]) => {
               if (n >= 5) throw boom
-            }, { replay: error.result.replay })
+            }, { replay: failure.result.replay })
           )
           assert.strictEqual(replayed.result._tag, "Falsified")
           if (replayed.result._tag === "Falsified") {
-            assert.deepStrictEqual(replayed.result.shrunkInput, error.result.shrunkInput)
+            assert.strictEqual(TestFailure.toValue(replayed.result.shrunkInput).text, failure.result.shrunkInput.text)
           }
         }
       }
     )
 
-    yield* Test.test("a CheckError of a property that failed has that error as cause and says how to replay it")(
+    yield* Test.test("a PropertyFailed of a property that failed has that error as cause and says how to replay it")(
       function*() {
         const report = yield* Test.run(
           Test.prop({ label: "fails", seed: 1, runs: 50 })(
@@ -157,26 +160,30 @@ export default Test.root("Property")(function*() {
             ([n]) => n < 5 ? Effect.void : Effect.fail("bad value")
           )
         )
-        const error = checkErrorOf(report, ["fails"])
-        assert.strictEqual(error.cause, "bad value")
-        assert.strictEqual(error.result._tag, "Falsified")
-        if (error.result._tag === "Falsified") {
-          assert.include(error.message, `Replay: ${error.result.replay}`)
+        const failure = propertyFailureOf(report, ["fails"])
+        assert.strictEqual(failure.result._tag, "Falsified")
+        if (failure.result._tag === "Falsified") {
+          assert.isDefined(failure.result.cause)
+          const inner = TestFailure.failures(failure.result.cause!)[0]
+          assert.strictEqual(inner?._tag, "UnexpectedError")
+          if (inner?._tag === "UnexpectedError") {
+            assert.strictEqual(inner.message, "bad value")
+          }
+          assert.include(TestFailure.message(failure), `replay: ${failure.result.replay}`)
         }
       }
     )
 
-    yield* Test.test("a CheckError of a property that returned false has no cause and says how to replay it")(
+    yield* Test.test("a PropertyFailed of a property that returned false has no cause and says how to replay it")(
       function*() {
         const report = yield* Test.run(
           Test.prop({ label: "false", seed: 1, runs: 50 })([boundedInt], ([n]) => n < 5)
         )
-        const error = checkErrorOf(report, ["false"])
-        assert.isUndefined(error.cause)
-        assert.include(error.message, "It returned false")
-        assert.strictEqual(error.result._tag, "Falsified")
-        if (error.result._tag === "Falsified") {
-          assert.include(error.message, `Replay: ${error.result.replay}`)
+        const failure = propertyFailureOf(report, ["false"])
+        assert.strictEqual(failure.result._tag, "Falsified")
+        if (failure.result._tag === "Falsified") {
+          assert.isUndefined(failure.result.cause)
+          assert.include(TestFailure.message(failure), `replay: ${failure.result.replay}`)
         }
       }
     )
@@ -280,15 +287,15 @@ export default Test.root("Property")(function*() {
       const fullShrinkReport = yield* Test.run(
         Test.prop({ label: "p", seed: 1, runs: 50, shrinks: 100 })([wideInt], ([n]) => n < 1)
       )
-      const noShrink = checkErrorOf(noShrinkReport, ["p"]).result
-      const fullShrink = checkErrorOf(fullShrinkReport, ["p"]).result
+      const noShrink = propertyFailureOf(noShrinkReport, ["p"]).result
+      const fullShrink = propertyFailureOf(fullShrinkReport, ["p"]).result
       assert.strictEqual(noShrink._tag, "Falsified")
       assert.strictEqual(fullShrink._tag, "Falsified")
       if (noShrink._tag === "Falsified" && fullShrink._tag === "Falsified") {
         assert.strictEqual(noShrink.shrinks, 0)
         assert.deepStrictEqual(noShrink.shrunkInput, noShrink.initialInput)
         assert.isAbove(fullShrink.shrinks, 0)
-        assert.deepStrictEqual(fullShrink.shrunkInput, [1])
+        assert.strictEqual(fullShrink.shrunkInput.text, "[1]")
       }
     })
 
@@ -330,11 +337,11 @@ export default Test.root("Property")(function*() {
         const report = yield* Test.run(
           Test.prop({ label: "always-fails", seed: 1, runs: 50 })([boundedInt], () => false)
         )
-        const error = checkErrorOf(report, ["always-fails"])
-        assert.strictEqual(error.result._tag, "Falsified")
-        if (error.result._tag === "Falsified") {
-          assert.strictEqual(error.result.runs, 1)
-          assert.deepStrictEqual(error.result.shrunkInput, [0])
+        const failure = propertyFailureOf(report, ["always-fails"])
+        assert.strictEqual(failure.result._tag, "Falsified")
+        if (failure.result._tag === "Falsified") {
+          assert.strictEqual(failure.result.runs, 1)
+          assert.strictEqual(failure.result.shrunkInput.text, "[0]")
         }
       }
     )

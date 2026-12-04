@@ -12,6 +12,7 @@
  */
 import type * as Cause from "../Cause.ts"
 import * as Schema from "../Schema.ts"
+import * as TestFailure from "./TestFailure.ts"
 
 /**
  * The schema of the cause a test, suite or file fails with, as it crosses
@@ -19,15 +20,14 @@ import * as Schema from "../Schema.ts"
  *
  * **Details**
  *
- * Errors and defects alike are `Schema.Defect`s, with their stack: an `Error`
- * keeps its name, message, stack and `cause`, and any other value crosses as
- * JSON, or as formatted text when it is not JSON.
+ * Errors and defects alike are structured `TestFailure.TestFailure` values,
+ * while `Fail`, `Die`, and `Interrupt` reason structure is preserved.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const FailureCause = Schema.Cause(Schema.Defect({ includeStack: true }), Schema.Defect({ includeStack: true }))
+export const FailureCause = Schema.Cause(TestFailure.TestFailure, TestFailure.TestFailure)
 
 /**
  * The test passed.
@@ -139,10 +139,10 @@ export const succeeded: Succeeded = { _tag: "Succeeded" }
 export const ignored: Ignored = { _tag: "Ignored" }
 
 /**
- * Creates a {@link Failure}.
+ * Creates a {@link Failure} from a structured failure cause.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const failed = (cause: Cause.Cause<unknown>): Failure => ({ _tag: "Failed", cause })
+export const failed = (cause: Cause.Cause<TestFailure.TestFailure>): Failure => ({ _tag: "Failed", cause })

@@ -25,6 +25,7 @@ import type * as Duration from "../Duration.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import * as TestExecutor from "./TestExecutor.ts"
+import type * as TestFailure from "./TestFailure.ts"
 import type * as TestResult from "./TestResult.ts"
 
 /**
@@ -73,7 +74,7 @@ export interface Suite {
   readonly _tag: "Suite"
   readonly id: string
   readonly labels: ReadonlyArray<string>
-  readonly failure: Cause.Cause<unknown> | undefined
+  readonly failure: Cause.Cause<TestFailure.TestFailure> | undefined
   readonly annotations: TestAnnotation.AnnotationMap
   readonly children: ReadonlyArray<Node>
 }
@@ -118,7 +119,7 @@ export const fromEvents = (events: Iterable<TestEvent.Event>): Report => {
   const all = Array.from(events)
   let tree: TestEvent.Node | undefined
   const ended = new Map<string, TestEvent.TestEnded>()
-  const failures = new Map<string, Cause.Cause<unknown>>()
+  const failures = new Map<string, Cause.Cause<TestFailure.TestFailure>>()
   const recorded = new Map<string, TestAnnotation.AnnotationMap>()
   for (const event of all) {
     switch (event._tag) {

@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest"
-import { Cause, Clock, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { RpcClientError } from "effect/rpc/RpcClientError"
 import type * as RpcSerialization from "effect/rpc/RpcSerialization"
 import {
@@ -7,6 +7,7 @@ import {
   type TestEvent,
   TestEvent as TestEventModule,
   TestExecutor,
+  TestFailure,
   TestLoader,
   TestRpc,
   TestRunner,
@@ -272,7 +273,12 @@ export default Test.root("TestRunner")(function*() {
       assert.strictEqual(summary.failed, 1)
       assert.strictEqual(summary.failures[0]._tag, "File")
       assert.strictEqual(summary.failures[0].file.id, "missing.ts")
-      assert.include(Cause.pretty(summary.failures[0].file.failure!), "missing.ts")
+      const loadFailure = TestFailure.failures(summary.failures[0].file.failure!)[0]
+      assert.strictEqual(loadFailure?._tag, "LoadFailed")
+      if (loadFailure?._tag === "LoadFailed") {
+        assert.strictEqual(loadFailure.specifier, "missing.ts")
+        assert.include(TestFailure.message(loadFailure), "missing.ts")
+      }
     })
 
     const emptyWorkers = makeMemoryWorkers({
@@ -287,6 +293,11 @@ export default Test.root("TestRunner")(function*() {
       assert.strictEqual(failed.passed, 0)
       assert.strictEqual(failed.failed, 1)
       assert.strictEqual(failed.failures[0]._tag, "Suite")
+      if (failed.failures[0]._tag === "Suite") {
+        assert.deepStrictEqual(TestFailure.failures(failed.failures[0].suite.failure!), [
+          TestFailure.NoTestsFound.make({})
+        ])
+      }
 
       const allowed = yield* TestRunner.run([
         { id: "empty.ts", run: { failOnNoTests: false } }
@@ -369,6 +380,20 @@ export default Test.root("TestRunner")(function*() {
       ])
       assert.strictEqual(summary.failed, 2)
       assert.deepStrictEqual(summary.failures.map((failure) => failure._tag), ["Test", "File"])
+      const testFailure = summary.failures[0]
+      if (testFailure._tag === "Test" && testFailure.test.result?._tag === "Failed") {
+        assert.deepStrictEqual(TestFailure.failures(testFailure.test.result.cause), [
+          TestFailure.Incomplete.make({})
+        ])
+      }
+      const fileFailure = summary.failures[1]
+      if (fileFailure._tag === "File") {
+        const item = TestFailure.failures(fileFailure.file.failure!)[0]
+        assert.strictEqual(item?._tag, "WorkerFailed")
+        if (item?._tag === "WorkerFailed") {
+          assert.include(item.message, "worker crashed")
+        }
+      }
     })
 
     const timeoutWorkers = makeMemoryWorkers({
@@ -392,12 +417,25 @@ export default Test.root("TestRunner")(function*() {
       const fileFailed = events.find((event) => event._tag === "FileFailed")
       assert.isDefined(fileFailed)
       if (fileFailed?._tag === "FileFailed") {
-        assert.include(Cause.pretty(fileFailed.cause), "slow.ts took longer than 30ms")
+        const item = TestFailure.failures(fileFailed.cause)[0]
+        assert.strictEqual(item?._tag, "TimedOut")
+        if (item?._tag === "TimedOut") {
+          assert.strictEqual(item.phase, "file")
+          assert.isTrue(Duration.equals(item.timeout, Duration.millis(30)))
+        }
       }
       const testEnded = events.find(
         (event) => event._tag === "FileEvent" && event.event._tag === "TestEnded"
       )
       assert.isDefined(testEnded)
+      if (testEnded?._tag === "FileEvent" && testEnded.event._tag === "TestEnded") {
+        assert.strictEqual(testEnded.event.result._tag, "Failed")
+        if (testEnded.event.result._tag === "Failed") {
+          assert.deepStrictEqual(TestFailure.failures(testEnded.event.result.cause), [
+            TestFailure.Incomplete.make({})
+          ])
+        }
+      }
       assert.strictEqual(summary.failures.some((failure) => failure._tag === "Test"), true)
       assert.strictEqual(summary.failures.some((failure) => failure._tag === "File"), true)
     })
@@ -771,7 +809,10 @@ export default Test.root("TestRunner")(function*() {
       assert.strictEqual(summary.failed, 1)
       assert.strictEqual(summary.failures[0]._tag, "File")
       assert.strictEqual(summary.failures[0].file.id, "bad.ts")
-      assert.include(Cause.pretty(summary.failures[0].file.failure!), "loader failed to start")
+      assert.include(
+        TestFailure.failures(summary.failures[0].file.failure!).map(TestFailure.message).join("\n"),
+        "loader failed to start"
+      )
     })
   })
 

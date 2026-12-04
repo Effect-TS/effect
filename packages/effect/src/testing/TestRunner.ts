@@ -36,7 +36,9 @@ import type * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestDiscovery from "./TestDiscovery.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
+import * as TestFailure from "./TestFailure.ts"
 import * as TestLoader from "./TestLoader.ts"
+import * as TestResult from "./TestResult.ts"
 import type * as TestRpc from "./TestRpc.ts"
 import * as TestState from "./TestState.ts"
 
@@ -242,7 +244,7 @@ const makeOpenEvents = () => {
           _tag: "TestEnded",
           id: event.id,
           labels: event.labels,
-          result: { _tag: "Failed", cause: Cause.die(new Error("did not finish: its file failed")) },
+          result: TestResult.failed(Cause.fail(TestFailure.Incomplete.make({}))),
           duration: Duration.zero,
           annotations: event.annotations,
           timestamp
@@ -285,7 +287,7 @@ const runJob = (
       duration: timeout,
       orElse: () =>
         Stream.fail(
-          new Cause.TimeoutError(`${id} took longer than ${Duration.format(Duration.fromInputUnsafe(timeout))}`)
+          TestFailure.TimedOut.make({ timeout: Duration.fromInputUnsafe(timeout), phase: "file" })
         )
     }).pipe(Stream.provideService(Clock.Clock, liveClock))
     return timed.pipe(
@@ -314,7 +316,10 @@ const runJob = (
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ?
           Stream.failCause(cause as Cause.Cause<never>) :
-          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", job: index, id, cause, timestamp }]))
+          stamped((timestamp) => [
+            ...open.end(timestamp),
+            { _tag: "FileFailed", job: index, id, cause: TestFailure.fromCause(cause), timestamp }
+          ]))
     ),
     Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", job: index, id, timestamp }]))
   )

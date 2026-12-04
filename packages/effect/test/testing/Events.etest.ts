@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Duration, Effect, Schema } from "effect"
 import { RpcSerialization } from "effect/rpc"
-import { Test, TestAnnotation, TestEvent, TestResult } from "effect/testing"
+import { Test, TestAnnotation, TestEvent, TestFailure, TestResult } from "effect/testing"
 import { nodesOf, renderTree, trace } from "./support.ts"
 
 const jsonCodec = RpcSerialization.json.codecFor
@@ -262,7 +262,7 @@ export default Test.root("Events")(function*() {
           _tag: "SuiteFailed",
           id: "0",
           labels: ["root", "math"],
-          cause: Cause.fail(new Error("cleanup exploded")),
+          cause: Cause.fail(TestFailure.UnexpectedError.make({ message: "cleanup exploded" })),
           timestamp: 1004
         },
         check: (decoded) =>
@@ -270,7 +270,9 @@ export default Test.root("Events")(function*() {
             assert.strictEqual(decoded._tag, "SuiteFailed")
             if (decoded._tag !== "SuiteFailed") return
             assert.strictEqual(decoded.id, "0")
-            assert.include(Cause.pretty(decoded.cause), "cleanup exploded")
+            assert.deepStrictEqual(TestFailure.failures(decoded.cause), [
+              TestFailure.UnexpectedError.make({ message: "cleanup exploded" })
+            ])
           })
       },
       {
@@ -316,7 +318,7 @@ export default Test.root("Events")(function*() {
           _tag: "TestEnded",
           id: "0/1",
           labels: ["root", "fails"],
-          result: TestResult.failed(Cause.fail(new Error("assertion mismatch"))),
+          result: TestResult.failed(Cause.fail(TestFailure.AssertionFailed.make({ message: "assertion mismatch" }))),
           duration: Duration.millis(7),
           annotations: TestAnnotation.empty,
           timestamp: 1004
@@ -327,7 +329,9 @@ export default Test.root("Events")(function*() {
             if (decoded._tag !== "TestEnded") return
             assert.strictEqual(decoded.result._tag, "Failed")
             if (decoded.result._tag !== "Failed") return
-            assert.include(Cause.pretty(decoded.result.cause), "assertion mismatch")
+            assert.deepStrictEqual(TestFailure.failures(decoded.result.cause), [
+              TestFailure.AssertionFailed.make({ message: "assertion mismatch" })
+            ])
           })
       }
     ]
@@ -359,21 +363,25 @@ export default Test.root("Events")(function*() {
       },
       {
         name: "Failed with an Error cause",
-        result: TestResult.failed(Cause.fail(new Error("expected 4"))),
+        result: TestResult.failed(Cause.fail(TestFailure.AssertionFailed.make({ message: "expected 4" }))),
         check: (decoded) => {
           assert.strictEqual(decoded._tag, "Failed")
           if (decoded._tag !== "Failed") return
-          const pretty = Cause.pretty(decoded.cause)
-          assert.include(pretty, "expected 4")
+          assert.deepStrictEqual(TestFailure.failures(decoded.cause), [
+            TestFailure.AssertionFailed.make({ message: "expected 4" })
+          ])
         }
       },
       {
         name: "Failed with a defect cause",
-        result: TestResult.failed(Cause.die("unexpected defect")),
+        result: TestResult.failed(Cause.die(TestFailure.UnexpectedError.make({ message: "unexpected defect" }))),
         check: (decoded) => {
           assert.strictEqual(decoded._tag, "Failed")
           if (decoded._tag !== "Failed") return
-          assert.include(Cause.pretty(decoded.cause), "unexpected defect")
+          assert.isTrue(Cause.hasDies(decoded.cause))
+          assert.deepStrictEqual(TestFailure.failures(decoded.cause), [
+            TestFailure.UnexpectedError.make({ message: "unexpected defect" })
+          ])
         }
       }
     ]
@@ -428,7 +436,7 @@ export default Test.root("Events")(function*() {
             _tag: "FileFailed",
             job: 0,
             id: "a.etest.ts",
-            cause: Cause.fail(new Error("worker crashed")),
+            cause: Cause.fail(TestFailure.WorkerFailed.make({ message: "worker crashed" })),
             timestamp: 30
           }
           const decoded = yield* roundTripJson(TestEvent.FileFailed, event)
@@ -436,7 +444,9 @@ export default Test.root("Events")(function*() {
           assert.strictEqual(decoded.job, 0)
           assert.strictEqual(decoded.id, "a.etest.ts")
           assert.strictEqual(decoded.timestamp, 30)
-          assert.include(Cause.pretty(decoded.cause), "worker crashed")
+          assert.deepStrictEqual(TestFailure.failures(decoded.cause), [
+            TestFailure.WorkerFailed.make({ message: "worker crashed" })
+          ])
         })
       },
       {

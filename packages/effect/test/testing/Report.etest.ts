@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
-import { Cause, Effect, Stream } from "effect"
-import { Test, TestAnnotation, type TestEvent, TestExecutor, TestReport } from "effect/testing"
+import { Effect, Stream } from "effect"
+import { Test, TestAnnotation, type TestEvent, TestExecutor, TestFailure, TestReport } from "effect/testing"
 
 // A suite with a passing, a failing and an ignored test, a nested suite whose
 // cleanup fails, and a hook that logs
@@ -50,7 +50,11 @@ export default Test.root("TestReport")(function*() {
         ["setting up"]
       )
       const nested = TestReport.suite(report, ["math", "nested"])!
-      assert.strictEqual(Cause.squash(nested.failure!), "cleanup boom")
+      const failure = TestFailure.failures(nested.failure!)[0]
+      assert.strictEqual(failure?._tag, "UnexpectedError")
+      if (failure?._tag === "UnexpectedError") {
+        assert.strictEqual(failure.message, "cleanup boom")
+      }
     })
 
     yield* Test.test("a test that did not run has no result, and the annotations it was declared with")(

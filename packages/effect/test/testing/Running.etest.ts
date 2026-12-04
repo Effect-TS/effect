@@ -1,24 +1,12 @@
 import { assert } from "@effect/vitest"
-import {
-  Cause,
-  Clock,
-  Console,
-  Context,
-  Deferred,
-  Duration,
-  Effect,
-  Fiber,
-  Layer,
-  Option,
-  Schema,
-  Stream
-} from "effect"
+import { Cause, Clock, Console, Context, Deferred, Duration, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import {
   Test,
   TestAnnotation,
   TestClock,
   TestConsole,
   TestExecutor,
+  TestFailure,
   TestLogger,
   TestReport,
   TestServices
@@ -393,6 +381,8 @@ export default Test.root("Running")(function*() {
         const report = yield* Test.run(spec)
         assert.deepStrictEqual(outcomes(report), { t: expected })
         if (expected === "Failed") {
+          const item = TestFailure.failures(failureOf(TestReport.test(report, ["t"])?.result).cause)[0]
+          assert.deepStrictEqual(item, TestFailure.FailingTestPassed.make({}))
           assert.include(failureText(TestReport.test(report, ["t"])), "Expected the test to fail")
         }
       })
@@ -620,13 +610,12 @@ export default Test.root("Running")(function*() {
   })
 
   yield* Test.suite("failOnNoTests")(function*() {
-    yield* Test.test("specs that define no tests fail with NoTestsError")(function*() {
+    yield* Test.test("specs that define no tests fail with NoTestsFound")(function*() {
       const report = yield* Test.run(Test.suite("empty")([]))
       assert.strictEqual(report.summary.failed, 1)
       const failure = TestReport.suite(report, "")?.failure
       assert.isDefined(failure)
-      const error = Option.getOrUndefined(Cause.findErrorOption(failure))
-      assert.isTrue(error instanceof TestExecutor.NoTestsError)
+      assert.deepStrictEqual(TestFailure.failures(failure!), [TestFailure.NoTestsFound.make({})])
     })
 
     yield* Test.test("failOnNoTests: false allows specs with no tests")(function*() {

@@ -1,7 +1,14 @@
 import { assert } from "@effect/vitest"
-import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option } from "effect"
-import { Test, TestClock, TestReport, TestServices, TestSettings } from "effect/testing"
+import { type Cause, Clock, Context, Deferred, Duration, Effect, Layer } from "effect"
+import { Test, TestClock, TestFailure, TestReport, TestServices, TestSettings } from "effect/testing"
 import { failureOf, makeNotes, outcomes } from "./support.ts"
+
+const timedOutOf = (cause: Cause.Cause<TestFailure.TestFailure> | undefined): TestFailure.TimedOut => {
+  assert.isDefined(cause)
+  const failure = TestFailure.failures(cause!)[0]
+  assert.strictEqual(failure?._tag, "TimedOut")
+  return failure as TestFailure.TimedOut
+}
 
 class Resource extends Context.Service<Resource, { readonly name: string }>()("Resource") {}
 
@@ -63,12 +70,11 @@ export default Test.root("Timeouts")(function*() {
     ]
 
     for (const [where, labels, spec] of rows) {
-      yield* Test.test(`a run's timeout fails with Timeout of … exceeded when time goes in ${where}`)(function*() {
+      yield* Test.test(`a run's timeout fails with TimedOut (phase: "test") when time goes in ${where}`)(function*() {
         const report = yield* Test.run(spec)
-        const error = Option.getOrUndefined(
-          Cause.findErrorOption(failureOf(TestReport.test(report, labels)?.result).cause)
-        )
-        assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
+        const failure = timedOutOf(failureOf(TestReport.test(report, labels)?.result).cause)
+        assert.strictEqual(failure.phase, "test")
+        assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
       })
     }
 
@@ -83,10 +89,9 @@ export default Test.root("Timeouts")(function*() {
       ])
 
       const report = yield* Test.run(spec)
-      const error = Option.getOrUndefined(
-        Cause.findErrorOption(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
-      )
-      assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 45ms exceeded")
+      const failure = timedOutOf(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
+      assert.strictEqual(failure.phase, "test")
+      assert.isTrue(Duration.equals(failure.timeout, Duration.millis(45)))
     })
 
     yield* Test.test("afterEach gets as long again as the run")(function*() {
@@ -135,14 +140,13 @@ export default Test.root("Timeouts")(function*() {
     ]
 
     for (const [where, makeSpec] of cleanupRows) {
-      yield* Test.test(`a run fails with Timeout of … exceeded when ${where} hangs`)(function*() {
+      yield* Test.test(`a run fails with TimedOut (phase: "cleanup") when ${where} hangs`)(function*() {
         const gate = yield* Deferred.make<void>()
         const report = yield* Test.run(makeSpec(gate))
-        const error = Option.getOrUndefined(
-          Cause.findErrorOption(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
-        )
+        const failure = timedOutOf(failureOf(TestReport.test(report, ["s", "t"])?.result).cause)
         yield* Deferred.succeed(gate, undefined)
-        assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
+        assert.strictEqual(failure.phase, "cleanup")
+        assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
       })
     }
 
@@ -162,11 +166,10 @@ export default Test.root("Timeouts")(function*() {
         )
 
         const elapsed = (yield* Clock.currentTimeMillis) - start
-        const error = Option.getOrUndefined(
-          Cause.findErrorOption(failureOf(TestReport.test(report, ["t"])?.result).cause)
-        )
+        const failure = timedOutOf(failureOf(TestReport.test(report, ["t"])?.result).cause)
         assert.strictEqual(clockInside, 0)
-        assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
+        assert.strictEqual(failure.phase, "test")
+        assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
         assert.isAtLeast(elapsed, 15)
         assert.isBelow(elapsed, 500)
       }
@@ -198,20 +201,16 @@ export default Test.root("Timeouts")(function*() {
     ]
 
     for (const [where, makeSpec] of setupRows) {
-      yield* Test.test(`setup timeout fails with … exceeded while setting up when ${where} hangs`)(function*() {
+      yield* Test.test(`setup timeout fails with TimedOut (phase: "setup") when ${where} hangs`)(function*() {
         const { note, notes } = makeNotes()
         const report = yield* Test.run(makeSpec(note))
         assert.deepStrictEqual(notes, [])
 
         assert.deepStrictEqual(outcomes(report), { "s › a": "Failed", "s › b": "Failed" })
         for (const label of ["a", "b"]) {
-          const error = Option.getOrUndefined(
-            Cause.findErrorOption(failureOf(TestReport.test(report, ["s", label])?.result).cause)
-          )
-          assert.strictEqual(
-            Cause.isTimeoutError(error) ? error.message : undefined,
-            "Timeout of 25ms exceeded while setting up"
-          )
+          const failure = timedOutOf(failureOf(TestReport.test(report, ["s", label])?.result).cause)
+          assert.strictEqual(failure.phase, "setup")
+          assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
         }
       })
     }
@@ -248,7 +247,7 @@ export default Test.root("Timeouts")(function*() {
     ]
 
     for (const [where, makeSpec] of teardownRows) {
-      yield* Test.test(`cleanup timeout fails the suite with … exceeded while cleaning up when ${where} hangs`)(
+      yield* Test.test(`cleanup timeout fails the suite with TimedOut (phase: "cleanup") when ${where} hangs`)(
         function*() {
           const gate = yield* Deferred.make<void>()
           const report = yield* Test.run(makeSpec(gate))
@@ -256,13 +255,9 @@ export default Test.root("Timeouts")(function*() {
 
           assert.strictEqual(TestReport.test(report, ["s", "t"])?.result?._tag, "Succeeded")
           assert.strictEqual(report.summary.failed, 1)
-          const failure = TestReport.suite(report, ["s"])?.failure
-          assert.isDefined(failure)
-          const error = Option.getOrUndefined(Cause.findErrorOption(failure))
-          assert.strictEqual(
-            Cause.isTimeoutError(error) ? error.message : undefined,
-            "Timeout of 25ms exceeded while cleaning up"
-          )
+          const failure = timedOutOf(TestReport.suite(report, ["s"])?.failure)
+          assert.strictEqual(failure.phase, "cleanup")
+          assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
         }
       )
     }
@@ -287,10 +282,9 @@ export default Test.root("Timeouts")(function*() {
         "outer › inherits": "Succeeded",
         "outer › fast › short": "Failed"
       })
-      const error = Option.getOrUndefined(
-        Cause.findErrorOption(failureOf(TestReport.test(report, ["outer", "fast", "short"])?.result).cause)
-      )
-      assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 20ms exceeded")
+      const failure = timedOutOf(failureOf(TestReport.test(report, ["outer", "fast", "short"])?.result).cause)
+      assert.strictEqual(failure.phase, "test")
+      assert.isTrue(Duration.equals(failure.timeout, Duration.millis(20)))
     })
 
     const nonBlockingRows: ReadonlyArray<readonly [string, (gate: Deferred.Deferred<void>) => Test.Spec<never>]> = [
@@ -360,10 +354,9 @@ export default Test.root("Timeouts")(function*() {
       ])
 
       const report = yield* Test.run(spec, { settings: { timeout: Duration.millis(500) } })
-      const error = Option.getOrUndefined(
-        Cause.findErrorOption(failureOf(TestReport.test(report, ["outer", "inner", "t"])?.result).cause)
-      )
-      assert.strictEqual(Cause.isTimeoutError(error) ? error.message : undefined, "Timeout of 25ms exceeded")
+      const failure = timedOutOf(failureOf(TestReport.test(report, ["outer", "inner", "t"])?.result).cause)
+      assert.strictEqual(failure.phase, "test")
+      assert.isTrue(Duration.equals(failure.timeout, Duration.millis(25)))
     })
 
     yield* Test.test("a nearer longer timeout wins over a shorter suite and run timeout")(function*() {

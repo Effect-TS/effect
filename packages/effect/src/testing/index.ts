@@ -63,6 +63,12 @@ export * as TestExecutor from "./TestExecutor.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestFailure from "./TestFailure.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestLoader from "./TestLoader.ts"
 
 /**

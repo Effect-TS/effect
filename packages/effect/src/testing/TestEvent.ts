@@ -229,8 +229,9 @@ export interface SuiteEnded<out A = TestAnnotation.AnnotationMap>
 }
 
 /**
- * A suite failed as a whole, without running its tests: the specs of a run
- * define no tests (`TestExecutor.NoTestsError`).
+ * A suite failed as a whole, such as during cleanup, while making or releasing
+ * a dynamic spec, or when the specs of a run define no tests
+ * (`TestFailure.NoTestsFound`).
  *
  * @stability unstable
  * @category events
@@ -244,8 +245,9 @@ export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
 })
 
 /**
- * A suite failed as a whole, without running its tests: the specs of a run
- * define no tests (`TestExecutor.NoTestsError`).
+ * A suite failed as a whole, such as during cleanup, while making or releasing
+ * a dynamic spec, or when the specs of a run define no tests
+ * (`TestFailure.NoTestsFound`).
  *
  * @stability unstable
  * @category events

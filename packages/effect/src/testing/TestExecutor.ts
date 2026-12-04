@@ -26,7 +26,6 @@ import * as Clock from "../Clock.ts"
 import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
-import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -47,6 +46,7 @@ import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
 import type * as TestEvent from "./TestEvent.ts"
+import * as TestFailure from "./TestFailure.ts"
 import * as TestLogger from "./TestLogger.ts"
 import * as TestResult from "./TestResult.ts"
 import * as TestServices from "./TestServices.ts"
@@ -225,7 +225,7 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec.An
  * - `bail`: after this many failed tests and suites, nothing new starts. What
  *   is already running finishes and is reported.
  * - `failOnNoTests`: specs that define no tests, such as a test file that
- *   exports none, fail with a {@link NoTestsError}. On by default. Specs whose
+ *   exports none, fail with `TestFailure.NoTestsFound`. On by default. Specs whose
  *   tests are all left out by `select` do not fail: they define tests.
  * - `settings`: overrides of the settings every test starts with
  *   (`TestSettings.defaults`), which the overrides of each test, set by
@@ -321,7 +321,7 @@ interface Position {
   readonly run: RunState
   // Set beneath a suite whose `shared` layer or `beforeAll` failed: nothing
   // beneath runs, and every test fails with this
-  readonly setupFailure: Cause.Cause<unknown> | undefined
+  readonly setupFailure: Cause.Cause<TestFailure.TestFailure> | undefined
 }
 
 const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= run.bail
@@ -330,7 +330,7 @@ const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= r
 const resultOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Result =>
   Exit.isSuccess(exit)
     ? exit.value
-    : Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(exit.cause))
+    : Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(TestFailure.fromCause(exit.cause)))
 
 // How a test's runs went: the recorder of the run going on, which decides the
 // result when it is the last, and how often the test was retried and repeated
@@ -429,12 +429,12 @@ const suiteContext = (
 // `Effect.forkChild` end with it, for at most `timeout` on the live clock,
 // whatever clock `effect` runs with. The fiber is detached from the caller,
 // so a timeout can return without waiting for it to finish interrupting;
-// interrupting the caller interrupts it and waits for it. The timeout's
-// error says what it ended when given `during`.
+// interrupting the caller interrupts it and waits for it. On timeout, fails
+// with `TestFailure.TimedOut` tagged with `phase`.
 const attempt = <A>(
   effect: Effect.Effect<A, unknown, any>,
   timeout: Duration.Duration,
-  during?: string
+  phase: TestFailure.TimeoutPhase
 ): Effect.Effect<Exit.Exit<A, unknown>, never, any> =>
   Effect.uninterruptibleMask((restore) =>
     Effect.flatMap(Effect.forkDetach(restore(effect), { startImmediately: true }), (fiber) => {
@@ -450,11 +450,7 @@ const attempt = <A>(
           onNone: () =>
             Effect.as(
               Effect.forkDetach(Fiber.interrupt(fiber)),
-              Exit.fail(
-                new Cause.TimeoutError(
-                  `Timeout of ${Duration.format(timeout)} exceeded${during === undefined ? "" : ` while ${during}`}`
-                )
-              )
+              Exit.fail(TestFailure.TimedOut.make({ timeout, phase }))
             )
         }))
       )
@@ -466,7 +462,7 @@ const attempt = <A>(
 const runAfters = (
   afters: Array<Effect.Effect<unknown, unknown, any>>,
   timeout: Duration.Duration,
-  during?: string
+  phase: TestFailure.TimeoutPhase
 ): Effect.Effect<Exit.Exit<void, unknown>, never, any> =>
   attempt(
     Effect.interruptible(Effect.gen(function*() {
@@ -478,7 +474,7 @@ const runAfters = (
       if (cause.reasons.length > 0) return yield* Effect.failCause(cause)
     })),
     timeout,
-    during
+    phase
   )
 
 // A scope beneath the one in place, for what is released within a timeout:
@@ -504,7 +500,7 @@ const withAfters = <A>(
     Effect.gen(function*() {
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
       const exit = yield* Effect.exit(restore(main(afters)))
-      const ended = yield* runAfters(afters, timeout)
+      const ended = yield* runAfters(afters, timeout, "cleanup")
       const cause = Cause.combine(
         Exit.isFailure(exit) ? exit.cause : Cause.empty,
         Exit.isFailure(ended) ? ended.cause : Cause.empty
@@ -571,17 +567,18 @@ const runOnce = (
                 const own = next(at.suite.memoMap)
                 const built = yield* buildLayer(testCase.config.layer, context, own)
                 context = Context.add(Context.merge(context, built), Layer.CurrentMemoMap, own)
-                return yield* attempt(Effect.provide(testCase.body, context), Duration.infinity)
+                return yield* attempt(Effect.provide(testCase.body, context), Duration.infinity, "test")
               }))
               if (Exit.isFailure(ended)) return yield* Effect.failCause(ended.cause)
             }),
-            settings.timeout
+            settings.timeout,
+            "test"
           )
           if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
           return TestResult.succeeded
         }), settings.timeout),
       acquired.abandon
-    ))).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause))))
+    ))).pipe(Effect.catchCause((cause) => Effect.fail(TestResult.failed(TestFailure.fromCause(cause)))))
 
 // Whether everything beneath a suite is ignored now (`isIgnoredNow`): then it
 // sets nothing up. A test or dynamic spec that undoes the suite's `ignore`
@@ -601,7 +598,7 @@ const isIgnored = (path: Path, run: RunState): Effect.Effect<boolean, TestResult
   return ignore === undefined || typeof ignore === "boolean"
     ? Effect.succeed(ignore === true)
     : Effect.provide(ignore, run.live).pipe(
-      Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause)))
+      Effect.catchCause((cause) => Effect.fail(TestResult.failed(TestFailure.fromCause(cause))))
     )
 }
 
@@ -615,7 +612,7 @@ const expectFailure = (
     onSuccess: (success) =>
       success._tag === "Ignored"
         ? Effect.succeed(success)
-        : Effect.fail(TestResult.failed(Cause.die(new Error("Expected the test to fail, but it passed"))))
+        : Effect.fail(TestResult.failed(Cause.fail(TestFailure.FailingTestPassed.make({}))))
   })
 
 // Runs a test as often as its retries and repeats say. Each run starts
@@ -761,7 +758,8 @@ const parentOf = (id: string): string => id.includes("/") ? id.slice(0, id.lastI
 // failed, or making or releasing fails, the suite it is in fails.
 const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
-  const failSuite = (cause: Cause.Cause<unknown>) => run.emit({ _tag: "SuiteFailed", id: parentOf(id), labels, cause })
+  const failSuite = (cause: Cause.Cause<TestFailure.TestFailure>) =>
+    run.emit({ _tag: "SuiteFailed", id: parentOf(id), labels, cause })
   if (isIgnoredNow(path)) return Effect.void
   if (at.setupFailure !== undefined) return failSuite(at.setupFailure)
   const settings = TestSettings.override(run.settings, overridesOf(path))
@@ -777,20 +775,20 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
         Effect.provideService(Scope.Scope, acquired.scope)
       ),
       settings.timeout,
-      "making a dynamic spec"
+      "setup"
     )
     if (Exit.isFailure(made)) {
       yield* acquired.abandon
-      return yield* failSuite(made.cause)
+      return yield* failSuite(TestFailure.fromCause(made.cause))
     }
     // ignored by an `ignore` Effect: it made nothing
     if (made.value !== undefined) {
       yield* run.emit({ _tag: "Discovered", root: discover(made.value, id, labels, path, run.selection) })
       yield* walk(made.value, at)
     }
-    const released = yield* attempt(acquired.release, settings.timeout, "releasing a dynamic spec")
+    const released = yield* attempt(acquired.release, settings.timeout, "cleanup")
     yield* acquired.abandon
-    if (Exit.isFailure(released)) yield* failSuite(released.cause)
+    if (Exit.isFailure(released)) yield* failSuite(TestFailure.fromCause(released.cause))
   }))
 }
 
@@ -827,16 +825,20 @@ const setUp = (
           }
         }).pipe(Effect.provideService(Scope.Scope, acquired.scope)),
         settings.timeout,
-        "setting up"
+        "setup"
       )
-      yield* Exit.isFailure(before) ? walk({ ...inner, setupFailure: before.cause }) : walk(inner)
+      yield* Exit.isFailure(before)
+        ? walk({ ...inner, setupFailure: TestFailure.fromCause(before.cause) })
+        : walk(inner)
       const after = yield* runAfters(
         afters.map(Effect.provideService(Scope.Scope, acquired.scope)),
         settings.timeout,
-        "cleaning up"
+        "cleanup"
       )
       yield* acquired.abandon
-      if (Exit.isFailure(after)) yield* run.emit({ _tag: "SuiteFailed", id, labels, cause: after.cause })
+      if (Exit.isFailure(after)) {
+        yield* run.emit({ _tag: "SuiteFailed", id, labels, cause: TestFailure.fromCause(after.cause) })
+      }
     }).pipe(
       Effect.provideService(TestAnnotation.CurrentRecorder, suite.recorder),
       Effect.provideService(TestSettings.CurrentSettings, settings)
@@ -931,19 +933,6 @@ const walk = (spec: Test.Spec.Any, at: Position): Effect.Effect<void, never, any
   }
 }
 
-/**
- * Specs define no tests (`RunOptions.failOnNoTests`).
- *
- * @stability unstable
- * @category errors
- * @since 4.1.8
- */
-export class NoTestsError extends Data.TaggedError("NoTestsError")<{}> {
-  override get message(): string {
-    return "no tests are defined"
-  }
-}
-
 // Whether `spec` has a test
 const definesTests = (spec: Test.Spec.Any): boolean => {
   switch (spec._tag) {
@@ -967,7 +956,7 @@ const walkSpecs = (
       [
         { _tag: "Discovered", root: { _tag: "Suite", id: "", labels: [], selected: true, children: [] } },
         { _tag: "SuiteStarted", id: "", labels: [] },
-        { _tag: "SuiteFailed", id: "", labels: [], cause: Cause.fail(new NoTestsError()) },
+        { _tag: "SuiteFailed", id: "", labels: [], cause: Cause.fail(TestFailure.NoTestsFound.make({})) },
         { _tag: "SuiteEnded", id: "", labels: [], annotations: TestAnnotation.empty }
       ] as const,
       (event) => Effect.suspend(() => emit(stamp(event))),

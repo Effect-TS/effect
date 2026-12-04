@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 import { Cause, Config, Context, Effect, Inspectable, Layer, Option, Schema } from "effect"
-import { Test, TestAnnotation, TestReport } from "effect/testing"
+import { Test, TestAnnotation, TestFailure, TestReport } from "effect/testing"
 import { failureOf, failureText, makeNotes, nodesOf, outcomes, renderTree } from "./support.ts"
 
 class Ping extends Context.Service<Ping, string>()("Ping") {
@@ -312,14 +312,19 @@ export default Test.root("Specs")(function*() {
 
     yield* Test.suite("failing, dying and interrupting bodies fail with their cause")(function*() {
       const cases: ReadonlyArray<
-        readonly [string, Effect.Effect<void, string>, (cause: Cause.Cause<unknown>) => void]
+        readonly [string, Effect.Effect<void, string>, (cause: Cause.Cause<TestFailure.TestFailure>) => void]
       > = [
         [
           "a typed failure",
           Effect.fail("expected error"),
           (cause) => {
             assert.isTrue(Cause.hasFails(cause))
-            assert.deepStrictEqual(Cause.findErrorOption(cause), Option.some("expected error"))
+            const failure = Option.getOrUndefined(Cause.findErrorOption(cause))
+            assert.strictEqual(failure?._tag, "UnexpectedError")
+            if (failure?._tag === "UnexpectedError") {
+              assert.strictEqual(failure.message, "expected error")
+              assert.deepStrictEqual(failure.value, TestFailure.toValue("expected error"))
+            }
           }
         ],
         [
@@ -327,7 +332,12 @@ export default Test.root("Specs")(function*() {
           Effect.die(new Error("unexpected crash")),
           (cause) => {
             assert.isTrue(Cause.hasDies(cause))
-            assert.include(Cause.pretty(cause), "unexpected crash")
+            const failure = TestFailure.failures(cause)[0]
+            assert.strictEqual(failure?._tag, "UnexpectedError")
+            if (failure?._tag === "UnexpectedError") {
+              assert.strictEqual(failure.message, "unexpected crash")
+              assert.strictEqual(failure.name, "Error")
+            }
           }
         ],
         [
@@ -335,6 +345,7 @@ export default Test.root("Specs")(function*() {
           Effect.interrupt,
           (cause) => {
             assert.isTrue(Cause.hasInterrupts(cause))
+            assert.deepStrictEqual(TestFailure.failures(cause), [])
           }
         ]
       ]

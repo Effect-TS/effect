@@ -1,6 +1,14 @@
 import { assert } from "@effect/vitest"
-import { Cause, Config, Context, Deferred, Effect, Layer, Option } from "effect"
-import { Test, TestAnnotation, type TestEvent, TestExecutor, TestReport, TestSettings } from "effect/testing"
+import { Config, Context, Deferred, Duration, Effect, Layer, Option } from "effect"
+import {
+  Test,
+  TestAnnotation,
+  type TestEvent,
+  TestExecutor,
+  TestFailure,
+  TestReport,
+  TestSettings
+} from "effect/testing"
 import { makeNotes, outcomes, outputOf, renderTree, trace } from "./support.ts"
 
 class Shared extends Context.Service<Shared, { readonly id: number }>()("Shared") {}
@@ -76,24 +84,30 @@ export default Test.root("Dynamic specs")(function*() {
       [
         "another dynamic spec",
         Test.dynamic(Effect.succeed(Test.dynamic(Effect.succeed(Test.test("t")(Effect.void))))),
-        "Test.dynamic made a Dynamic, but a dynamic spec makes a suite or a test"
+        "a Dynamic"
       ],
       [
         "an array of tests",
         Test.dynamic(Effect.succeed([Test.test("t")(Effect.void)] as unknown as Test.Spec<never>)),
-        "Test.dynamic made object, but a dynamic spec makes a suite or a test"
+        "Case"
       ]
     ]
 
-    for (const [name, dynamic, message] of notMade) {
-      yield* Test.test(`making ${name} fails the suite it is in with a defect, and runs nothing`)(function*() {
-        const report = yield* Test.run(Test.suite("root")([dynamic]))
-        assert.deepStrictEqual(report.tests, [])
-        const failure = TestReport.suite(report, "")?.failure
-        assert.isDefined(failure)
-        const defect = Cause.squash(failure)
-        assert.strictEqual(defect instanceof Error ? defect.message : undefined, message)
-      })
+    for (const [name, dynamic, expectedGiven] of notMade) {
+      yield* Test.test(`making ${name} fails the suite it is in with InvalidSpec (DynamicResult), and runs nothing`)(
+        function*() {
+          const report = yield* Test.run(Test.suite("root")([dynamic]))
+          assert.deepStrictEqual(report.tests, [])
+          const failure = TestReport.suite(report, "")?.failure
+          assert.isDefined(failure)
+          const item = TestFailure.failures(failure!)[0]
+          assert.strictEqual(item?._tag, "InvalidSpec")
+          if (item?._tag === "InvalidSpec") {
+            assert.strictEqual(item.rule, "DynamicResult")
+            assert.include(item.given, expectedGiven)
+          }
+        }
+      )
     }
   })
 
@@ -276,7 +290,12 @@ export default Test.root("Dynamic specs")(function*() {
       )
       const failure = TestReport.suite(report, "")?.failure
       assert.isDefined(failure)
-      assert.include(Cause.pretty(failure), "Timeout of 25ms exceeded while making a dynamic spec")
+      const item = TestFailure.failures(failure!)[0]
+      assert.strictEqual(item?._tag, "TimedOut")
+      if (item?._tag === "TimedOut") {
+        assert.strictEqual(item.phase, "setup")
+        assert.isTrue(Duration.equals(item.timeout, Duration.millis(25)))
+      }
     })
 
     yield* Test.test("releasing is bounded by the timeout again, and fails the suite it is in")(function*() {
@@ -294,7 +313,12 @@ export default Test.root("Dynamic specs")(function*() {
       assert.deepStrictEqual(outcomes(report), { "root › t": "Succeeded" })
       const failure = TestReport.suite(report, "")?.failure
       assert.isDefined(failure)
-      assert.include(Cause.pretty(failure), "Timeout of 25ms exceeded while releasing a dynamic spec")
+      const item = TestFailure.failures(failure!)[0]
+      assert.strictEqual(item?._tag, "TimedOut")
+      if (item?._tag === "TimedOut") {
+        assert.strictEqual(item.phase, "cleanup")
+        assert.isTrue(Duration.equals(item.timeout, Duration.millis(25)))
+      }
     })
   })
 
@@ -321,7 +345,7 @@ export default Test.root("Dynamic specs")(function*() {
         assert.deepStrictEqual(TestReport.suite(report, "0")?.labels, ["root", "inner"])
         const failure = TestReport.suite(report, "0")?.failure
         assert.isDefined(failure)
-        assert.include(Cause.pretty(failure), "maker boom")
+        assert.include(TestFailure.failures(failure!).map(TestFailure.message).join("\n"), "maker boom")
         assert.strictEqual(report.summary.failed, 1)
       }
     )
@@ -338,7 +362,7 @@ export default Test.root("Dynamic specs")(function*() {
       assert.deepStrictEqual(outcomes(report), { "root › t": "Succeeded" })
       const failure = TestReport.suite(report, "")?.failure
       assert.isDefined(failure)
-      assert.include(Cause.pretty(failure), "release boom")
+      assert.include(TestFailure.failures(failure!).map(TestFailure.message).join("\n"), "release boom")
     })
 
     const setups: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
@@ -364,7 +388,7 @@ export default Test.root("Dynamic specs")(function*() {
           assert.deepStrictEqual(report.tests, [])
           const failure = TestReport.suite(report, "")?.failure
           assert.isDefined(failure)
-          assert.include(Cause.pretty(failure), "setup boom")
+          assert.include(TestFailure.failures(failure!).map(TestFailure.message).join("\n"), "setup boom")
         }
       )
     }

@@ -23,6 +23,7 @@ import type * as Duration from "../Duration.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import type * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestEvent from "./TestEvent.ts"
+import type * as TestFailure from "./TestFailure.ts"
 import type * as TestResult from "./TestResult.ts"
 
 /**
@@ -68,7 +69,7 @@ export interface Suite {
   readonly id: string
   readonly labels: ReadonlyArray<string>
   readonly status: "pending" | "excluded" | "running" | "ended" | "failed" | "skipped"
-  readonly failure: Cause.Cause<unknown> | undefined
+  readonly failure: Cause.Cause<TestFailure.TestFailure> | undefined
   readonly annotations: TestAnnotation.Encoded
   readonly codecFor: RpcSerialization.CodecFor
   readonly startedAt: number | undefined
@@ -96,7 +97,7 @@ export interface File {
   readonly file: string | undefined
   readonly project: string | undefined
   readonly status: "queued" | "running" | "passed" | "failed" | "skipped"
-  readonly failure: Cause.Cause<unknown> | undefined
+  readonly failure: Cause.Cause<TestFailure.TestFailure> | undefined
   readonly root: TestEvent.Node<TestAnnotation.Encoded> | undefined
   readonly suites: ReadonlyMap<string, Suite>
   readonly tests: ReadonlyMap<string, Test>

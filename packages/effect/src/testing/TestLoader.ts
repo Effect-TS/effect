@@ -26,9 +26,14 @@
  */
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
+import * as Inspectable from "../Inspectable.ts"
 import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import * as Test from "./Test.ts"
+import * as TestFailure from "./TestFailure.ts"
+
+const InvalidSpecMarker = "~effect/testing/TestFailure/InvalidSpec"
+const LoadErrorMarker = "~effect/testing/TestLoader/LoadError"
 
 /**
  * The worker imports the module at `url` with its own module loader, such as
@@ -100,8 +105,16 @@ export type Answer = typeof Answer.Type
  */
 export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestLoader/LoadError")("LoadError", {
   specifier: Schema.String,
-  cause: Schema.Defect({ includeStack: true })
+  cause: TestFailure.FailureFromUnknown
 }) {
+  /**
+   * Marks this value as a load error for failure classification.
+   *
+   * @stability unstable
+   * @since 4.1.8
+   */
+  readonly [LoadErrorMarker] = LoadErrorMarker
+
   override get message(): string {
     return `could not load ${this.specifier}`
   }
@@ -173,7 +186,16 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
 export const fromModule = (module: object): Test.Root => {
   const specs: unknown = (module as { readonly default?: unknown }).default
   if (Test.isRoot(specs)) return specs
-  throw new TypeError("The default export of a test file must be made by Test.root")
+  const error = new TypeError("The default export of a test file must be made by Test.root")
+  Object.defineProperty(error, InvalidSpecMarker, {
+    value: {
+      rule: "DefaultExport",
+      given: Test.isSpec(specs) ? `a ${specs._tag}` : Inspectable.toStringUnknown(specs)
+    },
+    enumerable: false,
+    configurable: true
+  })
+  throw error
 }
 
 /**

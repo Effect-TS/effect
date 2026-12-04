@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
 import { Cause, Duration, Effect } from "effect"
 import { RpcSerialization } from "effect/rpc"
-import { Test, TestAnnotation, TestEvent, type TestExecutor, TestResult, TestState } from "effect/testing"
+import { Test, TestAnnotation, TestEvent, type TestExecutor, TestFailure, TestResult, TestState } from "effect/testing"
 
 const codecFor = RpcSerialization.json.codecFor
 
@@ -395,7 +395,7 @@ export default Test.root("State")(function*() {
               _tag: "TestEnded",
               id: "0",
               labels: ["fails"],
-              result: TestResult.failed(Cause.fail("bad")),
+              result: TestResult.failed(Cause.fail(TestFailure.UnexpectedError.make({ message: "bad" }))),
               duration: Duration.zero,
               annotations: {},
               timestamp: 2
@@ -413,7 +413,13 @@ export default Test.root("State")(function*() {
           { _tag: "FileStarted", job: 0, id: "f.etest.ts", timestamp: 1 },
           fileEvent({ _tag: "SuiteStarted", id: "", labels: ["s"], timestamp: 2 }, 0, "f.etest.ts"),
           fileEvent(
-            { _tag: "SuiteFailed", id: "", labels: ["s"], cause: Cause.fail("afterAll"), timestamp: 3 },
+            {
+              _tag: "SuiteFailed",
+              id: "",
+              labels: ["s"],
+              cause: Cause.fail(TestFailure.UnexpectedError.make({ message: "afterAll" })),
+              timestamp: 3
+            },
             0,
             "f.etest.ts"
           ),
@@ -426,7 +432,13 @@ export default Test.root("State")(function*() {
         name: "a failed file fails the file and is listed as a File failure",
         events: [
           { _tag: "FileStarted", job: 0, id: "f.etest.ts", timestamp: 1 },
-          { _tag: "FileFailed", job: 0, id: "f.etest.ts", cause: Cause.fail("load failed"), timestamp: 2 },
+          {
+            _tag: "FileFailed",
+            job: 0,
+            id: "f.etest.ts",
+            cause: Cause.fail(TestFailure.UnexpectedError.make({ message: "load failed" })),
+            timestamp: 2
+          },
           { _tag: "FileEnded", job: 0, id: "f.etest.ts", timestamp: 3 }
         ],
         expectedTag: "File"
@@ -494,7 +506,7 @@ export default Test.root("State")(function*() {
             _tag: "TestEnded",
             id: "2",
             labels: ["s", "f"],
-            result: TestResult.failed(Cause.fail("t")),
+            result: TestResult.failed(Cause.fail(TestFailure.UnexpectedError.make({ message: "t" }))),
             duration: Duration.zero,
             annotations: {},
             timestamp: 6
@@ -503,13 +515,25 @@ export default Test.root("State")(function*() {
           "a.etest.ts"
         ),
         fileEvent(
-          { _tag: "SuiteFailed", id: "", labels: ["s"], cause: Cause.fail("suite"), timestamp: 7 },
+          {
+            _tag: "SuiteFailed",
+            id: "",
+            labels: ["s"],
+            cause: Cause.fail(TestFailure.UnexpectedError.make({ message: "suite" })),
+            timestamp: 7
+          },
           0,
           "a.etest.ts"
         ),
         { _tag: "FileEnded", job: 0, id: "a.etest.ts", timestamp: 8 },
         { _tag: "FileStarted", job: 1, id: "b.etest.ts", timestamp: 9 },
-        { _tag: "FileFailed", job: 1, id: "b.etest.ts", cause: Cause.fail("file"), timestamp: 10 },
+        {
+          _tag: "FileFailed",
+          job: 1,
+          id: "b.etest.ts",
+          cause: Cause.fail(TestFailure.UnexpectedError.make({ message: "file" })),
+          timestamp: 10
+        },
         { _tag: "FileEnded", job: 1, id: "b.etest.ts", timestamp: 11 },
         { _tag: "RunEnded", timestamp: 12 }
       ])
@@ -546,7 +570,7 @@ export default Test.root("State")(function*() {
         assert.isNumber(test.endedAt)
         assert.strictEqual(test.result?._tag, "Failed")
         if (test.result?._tag === "Failed") {
-          assert.include(Cause.pretty(test.result.cause), "db down")
+          assert.include(TestFailure.failures(test.result.cause).map(TestFailure.message).join("\n"), "db down")
         }
       }
     })
@@ -606,7 +630,7 @@ export default Test.root("State")(function*() {
       const suite = state.files.get(0)!.suites.get("")!
       assert.strictEqual(suite.status, "failed")
       assert.isDefined(suite.failure)
-      assert.include(Cause.pretty(suite.failure!), "cleanup broke")
+      assert.include(TestFailure.failures(suite.failure!).map(TestFailure.message).join("\n"), "cleanup broke")
 
       const output = yield* TestAnnotation.decode(suite.annotations, TestAnnotation.output, suite.codecFor)
       assert.deepStrictEqual(
@@ -649,7 +673,7 @@ export default Test.root("State")(function*() {
             _tag: "TestEnded",
             id: "0",
             labels: ["math", "adds"],
-            result: TestResult.failed(Cause.fail("boom")),
+            result: TestResult.failed(Cause.fail(TestFailure.UnexpectedError.make({ message: "boom" }))),
             duration: Duration.millis(5),
             annotations: {},
             timestamp: 9

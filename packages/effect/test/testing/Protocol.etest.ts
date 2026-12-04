@@ -1,7 +1,7 @@
 import { assert } from "@effect/vitest"
-import { Cause, Duration, Effect, Layer, Option, Queue, Stream } from "effect"
+import { Duration, Effect, Layer, Option, Queue, Stream } from "effect"
 import { RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
-import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestAnnotation, TestExecutor, TestFailure, TestLoader, TestRpc, TestRunner } from "effect/testing"
 import { Worker, WorkerRunner } from "effect/workers"
 import annotatedRoot, { queries } from "./fixtures/protocol/annotated-specs.ts"
 import { observedSettings } from "./fixtures/protocol/settings-specs.ts"
@@ -200,7 +200,10 @@ export default Test.root("Protocol")(function*() {
         const remoteFailed = remote.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
         assert.isDefined(remoteFailed)
         if (remoteFailed?._tag === "TestEnded" && remoteFailed.result._tag === "Failed") {
-          assert.include(Cause.pretty(remoteFailed.result.cause), "worker boom")
+          assert.include(
+            TestFailure.failures(remoteFailed.result.cause).map(TestFailure.message).join("\n"),
+            "worker boom"
+          )
         }
       })
 

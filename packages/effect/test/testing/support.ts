@@ -3,7 +3,7 @@
 // to compare. Public API only.
 import { assert } from "@effect/vitest"
 import { Cause, Effect } from "effect"
-import { TestAnnotation, type TestEvent, type TestReport, type TestResult } from "effect/testing"
+import { TestAnnotation, type TestEvent, TestFailure, type TestReport, type TestResult } from "effect/testing"
 
 /**
  * How each test of a report that ran ended, by its labels joined with ` › `;
@@ -48,7 +48,11 @@ export const failureOf = (result: TestResult.Result | undefined): TestResult.Fai
  *
  * Neither `TestReport` nor `TestResult` renders a failure as text.
  */
-export const failureText = (test: TestReport.Test | undefined): string => Cause.pretty(failureOf(test?.result).cause)
+export const failureText = (test: TestReport.Test | undefined): string => {
+  const cause = failureOf(test?.result).cause
+  const items = TestFailure.failures(cause)
+  return items.length === 0 ? Cause.pretty(cause) : items.map(TestFailure.message).join("\n")
+}
 
 /**
  * What a test or a suite logged, as `LEVEL message` lines.

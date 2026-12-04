@@ -42,6 +42,8 @@ export type ArbitraryValues<Arbs extends Arbitraries> = {
     : never
 }
 
+const CheckErrorMarker = "~effect/testing/TestProperty/CheckError"
+
 /**
  * A property checked with {@link check} does not hold.
  *
@@ -69,6 +71,21 @@ export class CheckError extends Data.TaggedError("CheckError")<{
       `Replay: ${result.replay}`
     ].join("\n")
   }
+}
+
+Object.defineProperty(CheckError.prototype, CheckErrorMarker, {
+  value: {},
+  enumerable: false,
+  configurable: true
+})
+
+const markCheckError = (error: CheckError, site: Error): CheckError => {
+  Object.defineProperty(error, CheckErrorMarker, {
+    value: { result: error.result, site },
+    enumerable: false,
+    configurable: true
+  })
+  return error
 }
 
 const toArbitrary = (input: Schema.Schema<any> | Arbitrary.Arbitrary<any>): Arbitrary.Arbitrary<any> =>
@@ -141,29 +158,37 @@ export const check: {
   arbitraries: Arbitraries,
   property: (values: any) => unknown,
   options?: Arbitrary.CheckOptions
-): Effect.Effect<void, CheckError, any> =>
-  Effect.suspend(() => {
+): Effect.Effect<void, CheckError, any> => {
+  // Capture the call site lazily (no stack formatting unless the check fails)
+  const site = new Error()
+  return Effect.suspend(() => {
     const arbitrary = Arbitrary.all(
       Array.isArray(arbitraries)
         ? arbitraries.map(toArbitrary)
         : Object.fromEntries(Object.entries(arbitraries).map(([key, input]) => [key, toArbitrary(input)]))
     )
     return Effect.flatMap(
-      Effect.flatMap(Effect.service(TestSettings.CurrentSettings), (settings) =>
-        Arbitrary.checkEffect(arbitrary, (values) =>
-          evaluate(property, values), {
-          runs: settings.runs,
-          maxShrinks: settings.shrinks,
-          size: settings.size,
-          ...options
-        })),
+      Effect.flatMap(
+        Effect.service(TestSettings.CurrentSettings),
+        (settings) =>
+          Arbitrary.checkEffect(arbitrary, (values) => evaluate(property, values), {
+            runs: settings.runs,
+            maxShrinks: settings.shrinks,
+            size: settings.size,
+            ...options
+          })
+      ),
       (result) =>
         result._tag === "Passed"
           ? Effect.void
           : Effect.fail(
-            result._tag === "Falsified" && result.failure._tag === "PropertyError"
-              ? new CheckError({ result, cause: Cause.squash(result.failure.error as Cause.Cause<unknown>) })
-              : new CheckError({ result })
+            markCheckError(
+              result._tag === "Falsified" && result.failure._tag === "PropertyError"
+                ? new CheckError({ result, cause: Cause.squash(result.failure.error as Cause.Cause<unknown>) })
+                : new CheckError({ result }),
+              site
+            )
           )
     )
   })
+}

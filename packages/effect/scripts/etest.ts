@@ -12,7 +12,7 @@
 //
 // The files run on workers in this process (`TestRpc.layerWorkersInProcess`).
 import { Cause, Effect } from "effect"
-import { TestRpc, TestRunner, type TestState } from "effect/testing"
+import { TestFailure, TestRpc, TestRunner, type TestState } from "effect/testing"
 import { globSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
@@ -35,17 +35,50 @@ const files = globSync("packages/**/test/**/*.etest.ts", {
 // A fixture with one passing and one failing test
 const canary: TestRunner.Job = { id: `${root}packages/effect/test/testing/fixtures/math-specs.ts` }
 
+const formatFailure = (failure: TestFailure.TestFailure, indent = ""): string => {
+  const lines: Array<string> = []
+  const msg = TestFailure.message(failure)
+  const header = failure._tag === "UnexpectedError" && failure.name !== undefined
+    ? msg.length > 0 ? `${failure.name}: ${msg}` : failure.name
+    : msg
+  lines.push(`${indent}${header}`)
+  if ("location" in failure && failure.location !== undefined) {
+    lines.push(`${indent}  at ${failure.location.file}:${failure.location.line}:${failure.location.column}`)
+  }
+  if (failure._tag === "AssertionFailed") {
+    if (failure.expected !== undefined) lines.push(`${indent}  expected: ${failure.expected.text}`)
+    if (failure.actual !== undefined) lines.push(`${indent}  actual:   ${failure.actual.text}`)
+  }
+  if ("stack" in failure && failure.stack !== undefined) {
+    lines.push(...failure.stack.split("\n").map((line) => `${indent}  ${line}`))
+  }
+  if (failure._tag === "PropertyFailed" && failure.result._tag === "Falsified" && failure.result.cause !== undefined) {
+    lines.push(`${indent}  cause:`)
+    lines.push(formatCause(failure.result.cause, `${indent}    `))
+  } else if ("cause" in failure && failure.cause !== undefined) {
+    lines.push(`${indent}  cause:`)
+    lines.push(formatFailure(failure.cause, `${indent}    `))
+  }
+  return lines.join("\n")
+}
+
+const formatCause = (cause: Cause.Cause<TestFailure.TestFailure>, indent = ""): string => {
+  const items = TestFailure.failures(cause)
+  if (items.length === 0) return Cause.pretty(cause)
+  return items.map((item) => formatFailure(item, indent)).join("\n")
+}
+
 const describeFailure = (failure: TestState.Failure): string => {
   const file = failure.file.file ?? failure.file.id
   switch (failure._tag) {
     case "Test":
       return `✗ ${file} › ${failure.test.labels.join(" › ")}\n${
-        failure.test.result?._tag === "Failed" ? Cause.pretty(failure.test.result.cause) : ""
+        failure.test.result?._tag === "Failed" ? formatCause(failure.test.result.cause) : ""
       }`
     case "Suite":
-      return `✗ ${file} › ${failure.suite.labels.join(" › ")}\n${Cause.pretty(failure.suite.failure!)}`
+      return `✗ ${file} › ${failure.suite.labels.join(" › ")}\n${formatCause(failure.suite.failure!)}`
     case "File":
-      return `✗ ${file}\n${Cause.pretty(failure.file.failure!)}`
+      return `✗ ${file}\n${formatCause(failure.file.failure!)}`
   }
 }
 
