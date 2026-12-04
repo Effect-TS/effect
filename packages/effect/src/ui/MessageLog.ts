@@ -115,6 +115,7 @@ export type FailedIn =
   | "send"
   | "shares"
   | "shared"
+  | "props"
 
 /**
  * Which Command run an entry is about: the `seq` of the entry that issued it
@@ -146,7 +147,8 @@ export interface Issued {
  * reader's `onChange` for its provider's shared value: the name the reader's
  * `reads` lists the provider under, the provider's path, and the provider's entry
  * that last changed the value. `Collected` is a provider's `collects.onChange` for
- * a change in its readers' reports. `Mount` is an
+ * a change in its readers' reports. `Props` is a message from `onPropsChange`;
+ * the preceding `PropsChanged` entry records the new props. `Mount` is an
  * `onMount` result, pointing at its `MountStarted` entry and carrying the
  * mount's name and the args its element last rendered with. `Dispatch` is
  * a message sent from outside the tree, such as `TestHost`'s `root.send`.
@@ -185,6 +187,7 @@ export type Source =
     readonly seq: number
   }
   | { readonly _tag: "Collected" }
+  | { readonly _tag: "Props" }
   | {
     readonly _tag: "Mount"
     /** The `seq` of this mount's `MountStarted` entry. */
@@ -1139,6 +1142,7 @@ const SourceWire = Schema.Union([
     seq: Schema.Number
   }),
   Schema.TaggedStruct("Collected", {}),
+  Schema.TaggedStruct("Props", {}),
   Schema.TaggedStruct("Mount", {
     name: Schema.String,
     seq: Schema.Number,

@@ -12,6 +12,7 @@ import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Scope from "../../Scope.ts"
 import type * as Component from "../Component.ts"
 import type * as Steps from "../testing/Steps.ts"
+import { propsEqual } from "./equal.ts"
 import { isWatchKey } from "./queries.ts"
 import * as engine from "./story.ts"
 
@@ -190,13 +191,15 @@ export abstract class Cursor {
     return state
   }
   props(next: unknown): this {
+    const previous = this.state.props
+    const props = typeof next === "function" ? next(previous) : next
+    // Preserve the previous props object, matching the runtime.
+    if (propsEqual(previous, props)) return this.act("props", "acting", (state) => state)
+    const message = this.state.component.onPropsChange?.(props, previous)
     return this.act(
       "props",
-      "acting",
-      (state) =>
-        engine.update(state, {
-          props: typeof next === "function" ? next(state.props) : next
-        })
+      message === undefined ? "acting" : "message",
+      (state) => engine.dispatch(engine.update(state, { props }), message)
     )
   }
   subscription(key: string, message: unknown): this {

@@ -792,6 +792,32 @@ describe("Story", () => {
         )
       }))
 
+    it.effect("props sends the onPropsChange message for props that differ, and keeps equal ones out", () =>
+      Effect.gen(function*() {
+        const seen: Array<unknown> = []
+        const Draft = Component.define({
+          name: "Draft",
+          props: Schema.Struct({ value: Schema.String }),
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          onPropsChange: (props, previous) => {
+            seen.push(previous)
+            return `${previous.value}>${props.value}`
+          },
+          init: ($) => $.props.value,
+          update: (_, message) => message,
+          view: (h, model) => h.el("span", model)
+        })
+        const first = { value: "a" }
+        const story = yield* Story.make(Draft, first)
+        story.props({ value: "a" })
+        assert.strictEqual(story.model, "a")
+        story.props({ value: "b" })
+        assert.strictEqual(story.model, "a>b")
+        assert.strictEqual(seen[0], first)
+      }))
+
     it.effect("given takes an updater and keeps the results, and loaded throws for a name that isn't a query", () =>
       Effect.gen(function*() {
         const story = yield* Story.make(users.RenameForm, { id: "1" })
