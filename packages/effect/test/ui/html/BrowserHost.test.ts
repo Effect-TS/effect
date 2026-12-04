@@ -1204,6 +1204,29 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(app.textContent).toBe(nine.join(""))
       }).pipe(Effect.scoped))
 
+    it.effect("details in a named group are each made, so one the browser closed as it was inserted isn't copied", () =>
+      Effect.gen(function*() {
+        // Chromium closes the second as it joins the first's group. A copy of it would keep `open` off the third,
+        // which writes the same `open`. happy-dom has no named groups, so no copy is taken at all.
+        const names = ["group", "group", "other"]
+        const Rows = Html.component({ name: "NamedDetails", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(names.map((name) => h.details.attr("name", name).attr("open", "")))
+        })
+        const cloneNode = Node.prototype.cloneNode
+        let copied = 0
+        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
+          if (this.nodeName === "DETAILS") copied++
+          return cloneNode.call(this, deep)
+        }
+        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect(copied).toBe(0)
+        expect(app.querySelectorAll("details[open]").length).toBe(3)
+      }).pipe(Effect.scoped))
+
     it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
       Effect.gen(function*() {
         const seen: Array<boolean> = []

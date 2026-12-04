@@ -150,9 +150,10 @@ interface HostOptions {
 
 // Copying nodes is the same as making them but for a custom element (a tag with a `-`), whose constructor
 // and callbacks would run in another order, a form, which the host registers as it is made and whose controls
-// can shadow its `firstChild`, a script, which a copy of one that ran doesn't run, and an element that loads
-// its source as soon as it is set, which a copy would load before its own.
-const uncopied = /-|^(form|script|img|image|input|audio|video)$/i
+// can shadow its `firstChild`, a script, which a copy of one that ran doesn't run, a details, which the browser
+// closes as it is inserted into a named group with one open, and an element that loads its source as soon as it
+// is set, which a copy would load before its own.
+const uncopied = /-|^(form|script|details|img|image|input|audio|video)$/i
 
 /** @internal */
 export const makeHost = (
