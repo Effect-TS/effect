@@ -1877,8 +1877,8 @@ const scheme = /^[a-z][a-z\d+.-]*:/i
 const scriptScheme = /^[\u0000-\u0020]*(?:javascript|vbscript):/i
 
 /**
- * Whether a browser would run `href` as script. Like the URL parser, this
- * ignores leading C0 controls and spaces, and tabs and newlines anywhere.
+ * Checks for script schemes after ignoring leading C0 controls and spaces,
+ * and tabs, carriage returns and line feeds anywhere, as URL parsing does.
  */
 const isScriptUrl = (href: string): boolean => scriptScheme.test(href.replace(/[\t\n\r]/g, ""))
 
@@ -2548,7 +2548,6 @@ const build = (
       if (target !== index) history.go(target - index)
       return "navigated"
     }
-    // Script URLs would run in the page, so they're ignored before a block hears them.
     const load = (href: string): Outcome => {
       if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Load", href })
