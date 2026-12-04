@@ -205,11 +205,6 @@ const deactivateUsers = Effect.fn("deactivateUsers")(function*(before: Date) {
 - `.raw` resolves to `unknown`, so cast it to `PgConnection.Result`.
 - The statement's own span has ended by the time `.raw` returns, so record the
   count on a span you own, as `Effect.fn` does above.
-- `command` is the first word of the tag (`CREATE TABLE` gives `"CREATE"`), and
-  `rowCount` is `0` for commands that report no count.
-- `.raw` skips the client's transforms. Identifiers from `sql("firstName")`,
-  `sql.insert` and `sql.update` are sent as written, and `RETURNING` rows keep
-  the server's column names. With `transformQueryNames`, use
-  `sql.queryTextValues(...statement.compile())` instead: it returns `command`
-  and `rowCount` with the values as text.
-- `sql.batch` and `.stream` do not expose statement metadata.
+- `.raw` skips the client's name transforms. With `transformQueryNames`, pass
+  `...statement.compile()` to `queryTextValues` instead; its result also has
+  `command` and `rowCount`.
