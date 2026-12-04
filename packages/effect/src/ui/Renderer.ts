@@ -769,9 +769,10 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
  * **Gotchas**
  *
  * `before` must only read: sending a message or writing to the host from it
- * is unsupported. `after` may do both. A write from it first runs the other
- * hooks' `after`, then starts a new pair. Outside a mounted tree, this
- * registers nothing.
+ * is unsupported. `after` may do both. A renderer write from it, such as a
+ * render a message triggers, first runs the other hooks' `after`, then starts
+ * a new pair. Direct writes to the host, such as setting `scrollTop`, are not
+ * bracketed. Outside a mounted tree, this registers nothing.
  *
  * **Example** (Animating moved rows)
  *

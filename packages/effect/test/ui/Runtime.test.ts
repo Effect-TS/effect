@@ -8477,7 +8477,7 @@ describe("Runtime", () => {
 
     it.effect("Renderer.onFlush gives every hook its after before a render from an after starts the next pair", () => {
       const events: Array<string> = []
-      let send: (() => void) | undefined
+      let send: ((name: string) => void) | undefined
       const Watch = Mount.make("Watch", { args: { name: Schema.String } }, (_node, { name }) =>
         Renderer.onFlush({
           before: () => {
@@ -8485,10 +8485,7 @@ describe("Runtime", () => {
           },
           after: () => {
             events.push(`${name}:after`)
-            if (name !== "B") return
-            const next = send
-            send = undefined
-            next?.()
+            send?.(name)
           }
         }).pipe(Effect.as(Component.noop)))
       const ChildMsg = UiSchema.TaggedEnum({ Read: {} })
@@ -8519,8 +8516,11 @@ describe("Runtime", () => {
       return Effect.gen(function*() {
         const root = yield* TestHost.mount(Parent, {})
         yield* TestHost.settle
-        // B's first `after` renders the parent before the child's message, before A's `after`.
-        send = () => {
+        // Each hook's first `after` renders the parent before the child's message.
+        // B's runs A's `after` first, so A's write starts the next pair inside B's.
+        const once = new Set(["A", "B"])
+        send = (name) => {
+          if (!once.delete(name)) return
           root.send(ParentMsg.Inc())
           Locator.fire(root.get(Locator.tag("button")), "click")
         }

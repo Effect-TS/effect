@@ -34,6 +34,8 @@ class Flushes implements Kernel.Flushes {
     // A write from an `after` or a `committed` callback ends the last pair
     // first, so each hook gets its `after` before its next `before`.
     this.flushed()
+    // An `after` that wrote opened the pair already.
+    if (this.open !== undefined) return
     const open = this.open = this.hooks
     // A write outside a flush still gets the flush that commits it.
     Kernel.wake(this.tree)
