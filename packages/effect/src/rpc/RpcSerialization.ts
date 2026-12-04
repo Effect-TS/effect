@@ -611,16 +611,10 @@ function encodeJsonRpcMessage(
     }
     case "Defect": {
       const error = jsonRpcDecodeError(response.defect)
-      if (error || strict) return { jsonrpc: "2.0", id: null, error: error ?? internalError }
       return {
         jsonrpc: "2.0",
         id: null,
-        error: {
-          _tag: "Defect",
-          code: -32603,
-          message: "Internal error",
-          data: response.defect
-        }
+        error: error ?? (strict ? internalError : { _tag: "Defect", ...internalError, data: response.defect })
       }
     }
     case "ClientProtocolError":
