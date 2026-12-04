@@ -614,11 +614,11 @@ function encodeJsonRpcMessage(
       if (error || strict) return { jsonrpc: "2.0", id: null, error: error ?? internalError }
       return {
         jsonrpc: "2.0",
-        id: jsonRpcInternalError,
+        id: null,
         error: {
           _tag: "Defect",
-          code: 1,
-          message: "A defect occurred",
+          code: -32603,
+          message: "Internal error",
           data: response.defect
         }
       }
