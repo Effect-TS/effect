@@ -27,7 +27,9 @@ const templates: ReadonlyArray<Template.Template> = [{
 // Records the install it is asked to run, and exits with `exitCode`.
 const install = Effect.fnUntraced(function*(exitCode: number) {
   const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped()
+  // The package name comes from the directory name.
+  const directory = `${yield* fs.makeTempDirectoryScoped()}/My App`
+  yield* fs.makeDirectory(directory)
   const spawned: Array<ChildProcess.StandardCommand> = []
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
@@ -62,10 +64,12 @@ const install = Effect.fnUntraced(function*(exitCode: number) {
 })
 
 describe("create-effect-ui", () => {
-  it.effect("lets Yarn create the lockfile of a new project", () =>
+  it.effect("writes a new project and lets Yarn create its lockfile", () =>
     Effect.gen(function*() {
-      const { run, spawned } = yield* install(0)
+      const fs = yield* FileSystem.FileSystem
+      const { directory, run, spawned } = yield* install(0)
       assert.isTrue(Exit.isSuccess(yield* run(["--package-manager", "yarn"])))
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(`${directory}/package.json`)), { name: "my-app" })
       assert.deepStrictEqual(spawned[0]!.options.env, { YARN_ENABLE_IMMUTABLE_INSTALLS: "false" })
       assert.isTrue(spawned[0]!.options.extendEnv)
     }).pipe(Effect.scoped, Effect.provide([NodeFileSystem.layer, Path.layer])))
