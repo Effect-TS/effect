@@ -320,6 +320,21 @@ const mousedown = (target: Element) => {
   target.dispatchEvent(event)
   return event
 }
+// A mouse at `y`, still unless `y` changes. Only over, out and move bubble.
+const pointerAt = (
+  target: Element,
+  type: "pointerover" | "pointerenter" | "pointerleave" | "pointermove",
+  y: number
+) =>
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: type === "pointerover" || type === "pointermove",
+      pointerType: "mouse",
+      clientX: 50,
+      clientY: y
+    })
+  )
+const highlighted = () => document.getElementById(input().getAttribute("aria-activedescendant") ?? "")?.dataset.testid
 const type = (value: string) => {
   const target = input()
   target.focus()
@@ -555,10 +570,6 @@ describe("Combobox in a document", { concurrent: false }, () => {
       input().focus()
       keydown(input(), "ArrowDown")
       yield* tick
-      const highlighted = () =>
-        document.getElementById(
-          input().getAttribute("aria-activedescendant") ?? ""
-        )?.dataset.testid
       assert.strictEqual(highlighted(), "apple")
       byId("field").style.direction = "rtl"
       yield* tick
@@ -745,4 +756,32 @@ describe("Combobox in a document", { concurrent: false }, () => {
         "RequestedInputValue \"\" input-clear"
       ])
     }).pipe(Effect.scoped))
+
+  for (const inline of [false, true]) {
+    it.effect(`${inline ? "inline" : "popup"}: a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it`, () =>
+      Effect.gen(function*() {
+        yield* mountPage({ inline })
+        input().focus()
+        keydown(input(), "ArrowDown")
+        yield* tick
+        // The list appears under a still pointer. Chromium sends over and
+        // enter, Safari a move at the same spot too.
+        pointerAt(item("banana"), "pointerover", 20)
+        pointerAt(item("banana"), "pointerenter", 20)
+        pointerAt(item("banana"), "pointermove", 20)
+        yield* tick
+        assert.strictEqual(highlighted(), "apple")
+        // Scrolling to the next item brings another under the pointer.
+        keydown(input(), "ArrowDown")
+        yield* tick
+        pointerAt(item("banana"), "pointerleave", 20)
+        pointerAt(item("grape"), "pointerover", 20)
+        pointerAt(item("grape"), "pointerenter", 20)
+        yield* tick
+        assert.strictEqual(highlighted(), "apricot")
+        pointerAt(item("grape"), "pointermove", 24)
+        yield* tick
+        assert.strictEqual(highlighted(), "grape")
+      }).pipe(Effect.scoped))
+  }
 })
