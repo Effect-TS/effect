@@ -11,7 +11,7 @@
  * Hidden elements (the `hidden` attribute or property, `aria-hidden="true"`,
  * `<input type="hidden">`) and their descendants are excluded from role
  * queries, as are inert elements and the content of a closed `<details>`
- * outside its first `<summary>`. `hidden: true` includes them all, but does
+ * outside its first `<summary>` child. `hidden: true` includes them, but does
  * not make inert elements interactive.
  *
  * Inertness comes from `inert` on an element or ancestor, or being outside

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`HtmlLocator` role queries now treat collapsed content in a closed `<details>` (outside its first direct `<summary>`) as hidden unless `{ hidden: true }` is passed.
+`HtmlLocator` role queries now exclude content inside a closed `<details>` outside its first `<summary>` child. Pass `{ hidden: true }` to include collapsed content.

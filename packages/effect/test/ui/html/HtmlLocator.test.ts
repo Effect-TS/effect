@@ -107,7 +107,7 @@ describe("HtmlLocator", () => {
         .toHaveLength(5)
     })
 
-    it("a closed details hides everything outside its first summary unless asked for", () => {
+    it("excludes collapsed details content unless hidden is true", () => {
       const closed = el(
         "details",
         {},
