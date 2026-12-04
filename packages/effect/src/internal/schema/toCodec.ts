@@ -44,10 +44,32 @@ function withoutConstructorDefault(context: SchemaAST.Context): SchemaAST.Contex
     new SchemaAST.Context(context.isOptional, context.isMutable, undefined, context.annotations)
 }
 
-function validateCanonicalObjectPropertyNames(ast: SchemaAST.Objects): void {
-  if (ast.propertySignatures.some((ps) => typeof ps.name !== "string")) {
-    throw new globalThis.Error("Objects property names must be strings", { cause: ast })
+function canonicalizeObjectPropertyNames(ast: SchemaAST.Objects): SchemaAST.Objects {
+  const propertySignatures = SchemaAST.mapOrSame(ast.propertySignatures, (ps) => {
+    if (typeof ps.name === "symbol") {
+      throw new globalThis.Error("Objects property names must be strings", { cause: ast })
+    }
+    return typeof ps.name === "number" ? new SchemaAST.PropertySignature(String(ps.name), ps.type) : ps
+  })
+  if (propertySignatures === ast.propertySignatures) return ast
+
+  const names = new Set<PropertyKey>()
+  for (const { name } of propertySignatures) {
+    if (names.has(name)) {
+      throw new globalThis.Error(`Duplicate canonical property name: ${JSON.stringify(name)}`, { cause: ast })
+    }
+    names.add(name)
   }
+
+  return new SchemaAST.Objects(
+    propertySignatures,
+    ast.indexSignatures,
+    ast.annotations,
+    ast.checks,
+    ast.encoding,
+    ast.context,
+    ast.encodingChecks
+  )
 }
 
 function makeReorder(getPriority: (ast: SchemaAST.AST) => number) {
@@ -99,10 +121,8 @@ function toCodecJsonASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => S
     case "Symbol":
     case "BigInt":
       return ast.toCodecStringTree()
-    case "Objects": {
-      validateCanonicalObjectPropertyNames(ast)
-      return ast.recur(recur, SchemaAST.parameterFromString)
-    }
+    case "Objects":
+      return canonicalizeObjectPropertyNames(ast).recur(recur, SchemaAST.parameterFromString)
     case "Union": {
       const sortedTypes = toCodecJsonReorder(ast.types)
       if (sortedTypes !== ast.types) {
@@ -223,10 +243,8 @@ function toCodecStringTreeASTStep(
     case "Symbol":
     case "BigInt":
       return ast.toCodecStringTree()
-    case "Objects": {
-      validateCanonicalObjectPropertyNames(ast)
-      return ast.recur(recur, SchemaAST.parameterFromString)
-    }
+    case "Objects":
+      return canonicalizeObjectPropertyNames(ast).recur(recur, SchemaAST.parameterFromString)
     case "Union": {
       const sortedTypes = toStringTreeReorder(ast.types)
       if (sortedTypes !== ast.types) {
