@@ -580,21 +580,14 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
     }
     case "Defect": {
       const name = hasProperty(response.defect, "name") ? response.defect.name : undefined
-      const error = name === "NdjsonDecodeError"
-        ? { code: -32700, message: "Parse error" }
-        : name === "JsonRpcDecodeError"
-        ? { code: -32600, message: "Invalid Request" }
-        : undefined
-      if (error) return { jsonrpc: "2.0", id: null, error }
       return {
         jsonrpc: "2.0",
         id: null,
-        error: {
-          _tag: "Defect",
-          code: -32603,
-          message: "Internal error",
-          data: response.defect
-        }
+        error: name === "NdjsonDecodeError"
+          ? { code: -32700, message: "Parse error" }
+          : name === "JsonRpcDecodeError"
+          ? { code: -32600, message: "Invalid Request" }
+          : { _tag: "Defect", code: -32603, message: "Internal error", data: response.defect }
       }
     }
     case "ClientProtocolError":
