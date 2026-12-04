@@ -257,6 +257,7 @@ describe("Autocomplete", () => {
       scene.props({ ...both, value: "ap" })
       assert.strictEqual(shownText(scene), "ap")
       scene.props({ ...base, open: true })
+      scene.mounted(tracked(scene), sent("MovedPointer"))
       scene.fire(item("banana"), "pointerenter").emitted(
         highlighted("banana", 2, "pointer")
       )
@@ -285,6 +286,7 @@ describe("Autocomplete", () => {
       )
       assert.strictEqual(shownText(scene), "Apricot")
       assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
+      scene.mounted(tracked(scene), sent("MovedPointer"))
       scene.fire(item("grape"), "pointerenter").emitted(
         highlighted("grape", 2, "pointer")
       )

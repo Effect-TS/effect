@@ -403,7 +403,7 @@ export type AutocompleteMode = typeof AutocompleteMode.Type
  *   False when left out.
  * - `keepHighlight`: the highlight stays when the pointer leaves the
  *   list. False when left out.
- * - `highlightItemOnHover`: the pointer highlights the item it's over.
+ * - `highlightItemOnHover`: moving the pointer highlights the item it's over.
  *   True when left out.
  * - `loopFocus`: the arrow keys go past the ends of the list and around.
  *   True when left out.

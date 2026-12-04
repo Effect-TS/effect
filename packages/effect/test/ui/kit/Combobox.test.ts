@@ -428,6 +428,7 @@ describe("Combobox", () => {
         sent("ShowedPopup")
       )
       scene.fire(input, "mousedown", pointer("mouse")).expectIgnored()
+      scene.mounted(tracked(scene), sent("MovedPointer"))
       scene.fire(item("banana"), "pointerenter").emitted(
         highlighted("banana", 2, "pointer")
       )

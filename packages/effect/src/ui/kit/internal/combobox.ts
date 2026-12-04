@@ -30,7 +30,7 @@ import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direct
 import { byAttribute, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
-import { methodOf, onHover } from "./interaction.ts"
+import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
 import { grouped, valued } from "./list.ts"
 import { holdLayer, nextLayerOrder } from "./modal.ts"
 import { listenOutside, releasedOutside } from "./outside.ts"
@@ -189,7 +189,8 @@ export const Message = UiSchema.TaggedEnum({
   RequestedChipRemoval: { value: Schema.String, reason: ChangeReason },
   PressedChipArrow: { key: Schema.String },
   EnteredItem: { value: Schema.String },
-  LeftItem: {},
+  LeftItem: { value: Schema.String },
+  MovedPointer: {},
   PressedItem: { value: Schema.String },
   ReleasedItem: { value: Schema.String, button: Schema.Number },
   ClickedItem: { value: Schema.String, pointerType: Schema.String },
@@ -216,6 +217,8 @@ export const Model = Schema.Struct({
   focusLeft: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  pointer: Schema.Boolean,
+  hovered: Schema.NullOr(Schema.String),
   autoFirst: Schema.Boolean,
   saved: Schema.NullOr(Schema.String),
   queryChanged: Schema.Boolean,
@@ -245,6 +248,8 @@ export const init = (): Model => ({
   focusLeft: false,
   active: null,
   activeByKey: false,
+  pointer: false,
+  hovered: null,
   autoFirst: false,
   saved: null,
   queryChanged: false,
@@ -431,6 +436,7 @@ const highlight = <E, V extends string>(
     active: value,
     activeByKey: byKey,
     autoFirst: false,
+    ...(reason === "pointer" ? {} : { pointer: false }),
     completion
   })
   const after = highlightedOf(next.model, props, shown)
@@ -450,7 +456,10 @@ const unhighlight = <E, V extends string>(
   listed = step.model
 ): Step<E> =>
   step.model.active === null && !step.model.autoFirst
-    ? step.evolve({ activeByKey: false })
+    ? step.evolve({
+      activeByKey: false,
+      ...(reason === "pointer" ? {} : { pointer: false })
+    })
     : highlight(step, props, shownOf(listed, props), null, reason)
 
 const open = <E, V extends string>(
@@ -486,6 +495,8 @@ const open = <E, V extends string>(
     openMethod: method,
     closeMethod: null,
     focusLeft: false,
+    pointer: false,
+    hovered: null,
     pressedItem: null,
     typeahead: Typeahead.reset,
     pressing: reason === "trigger-press" && props.inputInPopup === true &&
@@ -543,6 +554,8 @@ const dismiss = <E, V extends string>(
   return next.evolve({
     closeMethod: method,
     focusLeft,
+    pointer: false,
+    hovered: null,
     pressing: false,
     completion: null
   })
@@ -675,7 +688,7 @@ const edit = <E, V extends string>(
   const auto = autoOf(props)
   const navigable = navigableOf(props)
   const inPopup = props.inputInPopup === true
-  let next = step
+  let next = step.evolve({ pointer: false })
   if (composing) {
     if (value === "" && props.openOnInputClick === false && !inPopup) {
       next = dismiss(next, props, "input-clear", null)
@@ -798,6 +811,7 @@ const pressInputKey = <E, V extends string>(
 const ListArgs = Schema.Struct({
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
+  watchPointer: Schema.Boolean,
   query: Schema.String,
   virtualized: Schema.Boolean,
   owner: Schema.String,
@@ -1088,6 +1102,14 @@ const watch = (
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("mousedown", onMouseDown, { signal })
         node.addEventListener("keydown", onKeyDown, { signal })
+        watchPointerMoves(node, signal, (event) => {
+          if (
+            current.open && current.list.watchPointer &&
+            !blocking.owns(node, event.target)
+          ) {
+            send(Message.MovedPointer())
+          }
+        })
         hold()
         raiseAbove(node)
         if (current.open) opening()
@@ -1143,15 +1165,39 @@ const TrackComboboxList = Mount.makeStream(
   { args: { list: ListArgs, css: Schema.Boolean } },
   (node: HTMLElement, args, changes) =>
     Stream.callback<Message>((queue) => {
+      let current = args
+      const send = (message: Message) => Queue.offerUnsafe(queue, message)
       const follow = following(node.ownerDocument, () => node)
-      return watchDirectionWhile(
-        node,
-        args,
-        changes,
-        (rtl) => Queue.offerUnsafe(queue, Message.FoundDirection({ rtl }))
-      ).pipe(
-        Effect.andThen(Effect.sync(() => follow(args.list))),
-        Effect.andThen(Effect.forkScoped(Stream.runForEach(changes, (next) => Effect.sync(() => follow(next.list)))))
+      const controller = new AbortController()
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          watchPointerMoves(node, controller.signal, () => {
+            if (current.list.watchPointer) send(Message.MovedPointer())
+          })
+          follow(args.list)
+        }).pipe(
+          Effect.tap(() =>
+            Effect.forkScoped(
+              Stream.runForEach(
+                changes,
+                (next) =>
+                  Effect.sync(() => {
+                    current = next
+                    follow(next.list)
+                  })
+              )
+            )
+          ),
+          Effect.tap(() =>
+            watchDirectionWhile(
+              node,
+              args,
+              changes,
+              (rtl) => send(Message.FoundDirection({ rtl }))
+            )
+          )
+        ),
+        () => Effect.sync(() => controller.abort())
       )
     })
 )
@@ -1379,8 +1425,27 @@ export const make = <P, E, V extends string = string>(
     },
     RequestedChipRemoval: ($, { reason, value }) => removeChip($, s($), value, reason),
     PressedChipArrow: ($, { key }) => open($, s($), "list-navigation", "keyboard", key),
-    EnteredItem: ($, { value }) => hover($, s($), value),
-    LeftItem: ($) => hover($, s($), null),
+    EnteredItem: ($, { value }) => {
+      const next = $.evolve({ hovered: value })
+      return next.model.pointer ? hover(next, s($), value) : next
+    },
+    LeftItem: ($, { value }) => {
+      if ($.model.hovered !== value) return $.model
+      const next = $.evolve({ hovered: null })
+      return next.model.pointer ? hover(next, s($), null) : next
+    },
+    MovedPointer: ($) => {
+      const props = s($)
+      if ($.model.pointer || !navigableOf(props)) return $.model
+      const hovered = $.model.hovered
+      const present = hovered !== null &&
+        shownOf($.model, props).some((item) => item.value === hovered)
+      const next = $.evolve({
+        pointer: true,
+        hovered: present ? hovered : null
+      })
+      return present ? hover(next, props, hovered) : next
+    },
     PressedItem: ($, { value }) => $.evolve({ pressedItem: value }),
     ReleasedItem: ($, { button, value }) => {
       const props = s($)
@@ -1398,7 +1463,13 @@ export const make = <P, E, V extends string = string>(
     ShowedPopup: ($) =>
       $.evolve(
         s($).open
-          ? { mounted: true, closeMethod: null, focusLeft: false }
+          ? {
+            mounted: true,
+            closeMethod: null,
+            focusLeft: false,
+            pointer: false,
+            hovered: null
+          }
           : { mounted: true }
       ),
     RenderedFirstFrame: ($) => s($).open ? $.evolve({ started: true }) : $.model,
@@ -1411,6 +1482,8 @@ export const make = <P, E, V extends string = string>(
       const closed = unhighlight($, props, "none").evolve({
         mounted: false,
         started: false,
+        pointer: false,
+        hovered: null,
         queryChanged: false,
         closeQuery: null,
         pressedItem: null,
@@ -1501,6 +1574,7 @@ export const make = <P, E, V extends string = string>(
     const listArgs: ListArgs = {
       active: highlighted === null ? null : itemId(highlighted),
       scroll: model.activeByKey,
+      watchPointer: hovers && !model.pointer,
       query: props.inputValue,
       virtualized: props.virtualized === true,
       owner,
@@ -1985,7 +2059,7 @@ export const make = <P, E, V extends string = string>(
           "data-disabled": flag(off)
         }),
         () => hovers ? Message.EnteredItem({ value }) : undefined,
-        () => hovers ? Message.LeftItem() : undefined
+        () => hovers ? Message.LeftItem({ value }) : undefined
       )
         .on("mousedown", Message.PressedItem({ value }), {
           preventDefault: "always"
