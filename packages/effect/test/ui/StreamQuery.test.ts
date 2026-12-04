@@ -260,6 +260,25 @@ describe("Stream queries", () => {
       streams[2].fail("down")
       yield* flush
       assert.deepStrictEqual(b.seen, ["v1", "v1 waiting", "Failure(down) previous"])
+
+      // A watcher that throws on the completion notice doesn't strand a joined get.
+      const cache = Query.internals(yield* Query.Cache)
+      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
+      let armed = false
+      const handle = cache.watch(Query.defOf(GetNote), { id: "3" }, fetcher, () => {
+        if (armed) throw new Error("watcher")
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+      yield* flush
+      streams[3].emit("v1")
+      yield* flush
+      streams[3].reconnect()
+      const joined = yield* Effect.forkScoped(GetNote.get({ id: "3" }))
+      yield* flush
+      armed = true
+      streams[3].end()
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(joined)).title, "v1")
     }).pipe(provide)
   })
 

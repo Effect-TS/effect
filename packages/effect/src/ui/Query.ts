@@ -5182,10 +5182,14 @@ const liveOps: LiveOps = {
           const joined = Array.from(entry.waiters)
           const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
           entry.waiters.clear()
-          env.afterFetch(entry, false, undefined)
-          // No element is left to confirm a patch: a watched entry reopens.
-          if (entry.patches.length > 0) env.invalidateEntry(entry)
-          for (const waiter of joined) waiter.resume(exit)
+          try {
+            env.afterFetch(entry, false, undefined)
+            // No element is left to confirm a patch: a watched entry reopens.
+            if (entry.patches.length > 0) env.invalidateEntry(entry)
+          } finally {
+            // Nothing else can reach them: the record has left the entry.
+            for (const waiter of joined) waiter.resume(exit)
+          }
           return Effect.void
         })
       ),
