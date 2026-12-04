@@ -980,4 +980,51 @@ describe("EntityManager", () => {
       assert.deepStrictEqual(JSON.parse(original.replies[0]).values, [1])
       assert.deepStrictEqual(duplicate, original)
     }))
+
+  it.effect("cancels an unacknowledged non-persisted stream after its idle timeout", () =>
+    Effect.gen(function*() {
+      let emitted = 0
+      let finalized = 0
+      const entity = Entity.make("AbandonedStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Stream.iterate(1, (n) => n + 1).pipe(
+              Stream.rechunk(1),
+              Stream.tap(() => Effect.sync(() => emitted++)),
+              Stream.ensuring(Effect.sync(() => finalized++))
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, manager, waitUntilFibers } = yield* makeMailbox("abandoned", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
+
+      yield* TestClock.adjust("4 minutes")
+      yield* settle
+      assert.strictEqual(finalized, 0)
+
+      yield* TestClock.adjust("1 minute")
+      yield* settle
+      assert.strictEqual(finalized, 1)
+      assert.strictEqual(emitted, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+      assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
+    }))
 })

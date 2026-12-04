@@ -530,6 +530,8 @@ export interface EntityManager {
   readonly saveKeepAlive: (wanted: boolean) => Effect.Effect<void>
 }
 
+const streamAckTimeout = "5 minutes"
+
 const success = (requestId: string, replies: ReadonlyArray<string>): EntityInvokeResult => ({
   _tag: "Success",
   requestId,
@@ -805,6 +807,17 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       )
     )
 
+  const beginCancel = (session: Session): void => {
+    // Keep ownership through handler finalization and the terminal write.
+    // A failed write must leave the row owned rather than replayable.
+    session.cancelling = true
+    if (session.ack !== undefined) {
+      Deferred.doneUnsafe(session.ack.deferred, Effect.void)
+      session.ack = undefined
+    }
+    Queue.endUnsafe(session.queue)
+  }
+
   const finishCancel = (storageRequestId: string, session: Session): Effect.Effect<void> =>
     Effect.andThen(
       session.fiber === undefined ? Effect.void : Fiber.interrupt(session.fiber),
@@ -951,12 +964,35 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       if (reply._tag === "Chunk") {
         const acknowledged = Deferred.makeUnsafe<void>()
-        session.ack = { replyId: String(reply.id), deferred: acknowledged }
+        const ack = { replyId: String(reply.id), deferred: acknowledged }
+        session.ack = ack
         // A false offer means the session was interrupted and the queue
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
-        if (offered) yield* permit.pause(Deferred.await(acknowledged))
-        else session.ack = undefined
+        if (offered) {
+          const awaitAck = persisted || uninterruptible
+            ? Deferred.await(acknowledged)
+            : Effect.timeoutOrElse(Deferred.await(acknowledged), {
+              duration: streamAckTimeout,
+              orElse: () =>
+                Effect.uninterruptibleMask((restore) =>
+                  Effect.suspend(() => {
+                    if (session.ack !== ack) return session.cancelling ? restore(Effect.never) : Effect.void
+                    beginCancel(session)
+                    return Effect.flatMap(
+                      Effect.forkDetach(finishCancel(requestId, session)),
+                      (cancel) => {
+                        options.waitUntil(Fiber.await(cancel))
+                        return restore(Effect.never)
+                      }
+                    )
+                  })
+                )
+            })
+          yield* permit.pause(awaitAck)
+        } else {
+          session.ack = undefined
+        }
       } else {
         yield* Queue.offer(queue, { text: encoded, terminal: true })
       }
@@ -1318,6 +1354,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
           return takeReply(requestId, session)
         }
         if (session === undefined) return resumeAcknowledged(requestId)
+        if (!session.persisted) return Effect.succeed([])
         // A session this ack does not match may be a replay that has not saved
         // its next reply yet; the caller will not ask again, so wait for it.
         return Effect.flatten(awaitStoredReply(requestId, session))
@@ -1342,14 +1379,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         Deferred.doneUnsafe(waiter.deferred, Effect.die(new Error("Delayed entity request interrupted")))
       }
       if (session === undefined) return Effect.void
-      // Keep ownership through handler finalization and the terminal write.
-      // A failed write must leave the row owned rather than replayable.
-      session.cancelling = true
-      if (session.ack !== undefined) {
-        Deferred.doneUnsafe(session.ack.deferred, Effect.void)
-        session.ack = undefined
-      }
-      Queue.endUnsafe(session.queue)
+      beginCancel(session)
       return finishCancel(storageRequestId, session)
     })
 
