@@ -82,4 +82,41 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(100)
   const returned = await page.evaluate(() => document.getElementById("root").shadowRoot.activeElement?.id ?? null)
   expect(returned === "trigger", "A shadow root pick's dialog on the page gives focus back to the trigger", returned)
+
+  // Opened on a selected item far down the list, the list scrolls and the
+  // scroll arrows appear around it. That redraw lands before the page can
+  // compare list nodes, so watch for removed options instead. Focus has to
+  // stay on the selected one.
+  await page.goto(url + "select.html?scroll")
+  await page.evaluate(() => {
+    globalThis.dropped = 0
+    new MutationObserver((records) => {
+      for (const { removedNodes } of records) {
+        for (const node of removedNodes) {
+          if (node.nodeType === 1 && (node.matches("[role=option]") || node.querySelector("[role=option]"))) {
+            globalThis.dropped++
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  await page.locator("#trigger").focus()
+  await page.keyboard.press("Enter")
+  await page.locator("[data-select-scroll-arrow=up]").waitFor()
+  await page.waitForTimeout(100)
+  const kept = await page.evaluate(() => ({
+    dropped: globalThis.dropped,
+    focused: document.activeElement.getAttribute("role") === "option"
+      ? document.activeElement.textContent
+      : document.activeElement.localName
+  }))
+  expect(
+    kept.dropped === 0 && kept.focused === "Item 60",
+    "Enter on a scrolled list keeps its options and focus on Item 60 as the scroll arrows appear",
+    kept
+  )
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  const picked = await page.locator("#trigger").textContent()
+  expect(picked === "Item 61", "ArrowDown and Enter then pick Item 61", picked)
 }, { root: import.meta.dirname })

@@ -62,6 +62,56 @@ const Page = Html.component({
     })
 })
 
+// The reported layout: a selected item far enough down that the list opens
+// scrolled, with scroll arrows drawn around the list.
+const scrollItems = Array.from({ length: 80 }, (_, i) => ({ value: "item-" + i, label: "Item " + i }))
+
+const ScrollMessage = UiSchema.TaggedEnum({
+  RequestedOpen: {},
+  RequestedClose: {},
+  Picked: { value: Schema.String }
+})
+
+const ScrollPage = Html.component({
+  name: "ScrollPage",
+  model: Schema.Struct({ open: Schema.Boolean, value: Schema.String }),
+  message: ScrollMessage
+}).make({
+  init: () => ({ open: false, value: "item-60" }),
+  update: {
+    RequestedOpen: ($) => ({ ...$.model, open: true }),
+    RequestedClose: ($) => ({ ...$.model, open: false }),
+    Picked: ($, { value }) => ({ ...$.model, value })
+  },
+  view: (h, model) =>
+    Select(h, {
+      props: { open: model.open, value: model.value, items: scrollItems, id: "trigger" },
+      onEmit: {
+        RequestedOpen: () => ScrollMessage.RequestedOpen(),
+        RequestedClose: () => ScrollMessage.RequestedClose(),
+        Picked: ({ value }) => typeof value === "string" ? ScrollMessage.Picked({ value }) : undefined,
+        Settled: () => undefined
+      },
+      view: (select) =>
+        h.div.class("scroll").children(
+          select.trigger(h.button).children(select.value(h.span)),
+          select.positioner(h.div).children(
+            select.popup(h.div.class("popup")).children(
+              select.scrollUpArrow({ element: h.div })?.children("▲"),
+              select.list(h.div.class("list")).children(
+                ...scrollItems.map(({ label, value }) =>
+                  select.item({ element: h.div, value }).children(
+                    select.itemText(h.div).children(label)
+                  )
+                )
+              ),
+              select.scrollDownArrow({ element: h.div })?.children("▼")
+            )
+          )
+        )
+    })
+})
+
 const search = new URLSearchParams(location.search)
 const root = document.getElementById("root")!
 
@@ -101,19 +151,21 @@ if (search.has("dialog")) {
   )
 }
 
-BrowserHost.mount(
-  Page,
-  { decline: search.has("decline") },
-  search.has("shadow")
-    ? root.attachShadow({ mode: "open" }).appendChild(
-      document.createElement("div")
-    )
-    : root
-).pipe(
-  // An unbundled dev build can outrun the default 5ms budget and defer the
-  // open past the press. A long budget opens it within the mousedown, as a
-  // production build does.
-  Layer.provide(HtmlScheduler.layer({ budget: "1 second" })),
-  Layer.launch,
-  Effect.runFork
-)
+;(search.has("scroll")
+  ? BrowserHost.mount(ScrollPage, {}, root)
+  : BrowserHost.mount(
+    Page,
+    { decline: search.has("decline") },
+    search.has("shadow")
+      ? root.attachShadow({ mode: "open" }).appendChild(
+        document.createElement("div")
+      )
+      : root
+  )).pipe(
+    // An unbundled dev build can outrun the default 5ms budget and defer the
+    // open past the press. A long budget opens it within the mousedown, as a
+    // production build does.
+    Layer.provide(HtmlScheduler.layer({ budget: "1 second" })),
+    Layer.launch,
+    Effect.runFork
+  )
