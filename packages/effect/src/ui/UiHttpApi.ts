@@ -132,15 +132,6 @@ interface Slots {
 }
 
 /**
- * The derived args of an endpoint's query or Command.
- *
- * @stability experimental
- * @category utility types
- * @since 4.2.1
- */
-export type Args<Ep extends HttpApiEndpoint.ConstraintRequest> = Schema.Struct<ArgsFields<Ep>>["Type"]
-
-/**
  * The decoded success of an endpoint.
  *
  * @stability experimental
@@ -158,8 +149,7 @@ export type Success<Ep extends HttpApiEndpoint.ConstraintRequest> = Ep["~Success
  * @since 4.2.1
  */
 export type Error<Ep extends HttpApiEndpoint.ConstraintRequest> =
-  | Ep["~Error"]["Type"]
-  | HttpApiMiddleware.Error<Ep["~Middleware"]>
+  | HttpApiEndpoint.Errors<Ep>
   | HttpApiClientError.HttpApiClientError
 
 /**
@@ -187,7 +177,7 @@ type Derivable<Ep extends HttpApiEndpoint.ConstraintRequest> = [
 /** The services the client method needs, captured by the Layer. */
 type Services<Ep extends HttpApiEndpoint.ConstraintRequest> =
   | HttpApiEndpoint.ClientServices<Ep>
-  | HttpApiMiddleware.ErrorServicesDecode<Ep["~Middleware"]>
+  | HttpApiEndpoint.ErrorServicesDecode<Ep>
 
 /** `args` with `request` replace the derived args, and an unrepresentable payload needs them. */
 type ArgsGiven<Ep extends HttpApiEndpoint.ConstraintRequest, Args> = [Args] extends [never]
@@ -240,22 +230,21 @@ interface Resolved {
   readonly error: ReadonlyArray<Schema.Top>
 }
 
+const fail = (message: string): never => {
+  throw new globalThis.Error(`UiHttpApi: ${message}`)
+}
+
 const resolve = (api: HttpApi.Top, group: string, endpoint: string): Resolved => {
-  const g = Object.hasOwn(api.groups, group) ? api.groups[group] : undefined
-  if (g === undefined) throw new globalThis.Error(`UiHttpApi: ${api.identifier} has no group "${group}"`)
-  const ep = Object.hasOwn(g.endpoints, endpoint) ? g.endpoints[endpoint] : undefined
-  if (ep === undefined) throw new globalThis.Error(`UiHttpApi: group "${group}" has no endpoint "${endpoint}"`)
-  const name = `${group}.${endpoint}`
+  const g = Object.hasOwn(api.groups, group) ? api.groups[group] : fail(`${api.identifier} has no group "${group}"`)
+  const ep = Object.hasOwn(g.endpoints, endpoint)
+    ? g.endpoints[endpoint]
+    : fail(`group "${group}" has no endpoint "${endpoint}"`)
   const success = HttpApiEndpoint.getSuccessSchemas(ep)
   const error = HttpApiEndpoint.getErrorSchemas(ep)
-  for (const schema of [...success, ...error]) {
-    if (
-      HttpApiSchema.isStreamSchema(schema) || HttpApiSchema.isUpgrade(schema) || HttpApiSchema.isWithHeaders(schema)
-    ) {
-      throw new globalThis.Error(
-        `UiHttpApi: ${name} has a streaming, Upgrade or WithHeaders response, which a query or Command can't hold`
-      )
-    }
+  const unsupported = (schema: Schema.Top) =>
+    HttpApiSchema.isStreamSchema(schema) || HttpApiSchema.isUpgrade(schema) || HttpApiSchema.isWithHeaders(schema)
+  if (success.some(unsupported) || error.some(unsupported)) {
+    fail(`${group}.${endpoint} has a streaming, Upgrade or WithHeaders response, which a query or Command can't hold`)
   }
   return {
     endpoint: ep,
@@ -273,23 +262,13 @@ const argsOf = (endpoint: HttpApiEndpoint.Top): Schema.Struct<Schema.Struct.Fiel
   if (endpoint.payload.size > 0) {
     for (const { encoding } of endpoint.payload.values()) {
       if (encoding._tag === "Stream" || encoding._tag === "Multipart") {
-        throw new globalThis.Error(
-          `UiHttpApi: ${endpoint.identifier} has a multipart or streaming payload: pass args and request`
-        )
+        fail(`${endpoint.identifier} has a multipart or streaming payload: pass args and request`)
       }
     }
     fields.payload = Schema.toType(Schema.Union(HttpApiEndpoint.getPayloadSchemas(endpoint)))
   }
   if (endpoint.headers) fields.headers = Schema.toType(endpoint.headers)
   return Schema.Struct(fields)
-}
-
-const argsFor = (resolved: Resolved, args: unknown, request: unknown) => {
-  if (args === undefined) return argsOf(resolved.endpoint)
-  if (typeof request !== "function") {
-    throw new globalThis.Error(`UiHttpApi: ${resolved.endpoint.identifier} has args without a request function`)
-  }
-  return args
 }
 
 const errorOf = (resolved: Resolved, clientError: Schema.Top | undefined): Schema.Top =>
@@ -299,24 +278,34 @@ const errorOf = (resolved: Resolved, clientError: Schema.Top | undefined): Schem
     HttpApiClientError.HttpApiClientError
   ])
 
-const layerOf = (
-  Base: { readonly toLayer: (build: Effect.Effect<(args: any) => Effect.Effect<any, any, any>, never, any>) => any },
-  resolved: Resolved,
-  client: Context.Key<any, any>,
-  request: ((args: unknown) => object) | undefined
-) =>
-  Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
-    const method = resolved.method(Context.get(context, client))
-    // The body runs in the caller's fiber, so the services the client needs come from the Layer's context.
-    return (args: object) =>
-      HttpApiClientError.wrap(
-        Effect.updateContext(
-          // Other response modes would bypass the success and error schemas.
-          method({ ...(request === undefined ? args : request(args)), responseMode: "decoded-only" }),
-          (current) => Context.merge(context, current)
-        )
-      )
-  }))
+/** Builds a `Query.Service` or `Command.Service` class from the endpoint, with a `layer` that calls the client. */
+const make = (service: (name: string, options: any) => any, name: string, options: any, isCommand: boolean) => {
+  const { api, client, clientError, endpoint, group, request, runGroup, ...rest } = options
+  const resolved = resolve(api, group, endpoint)
+  if (rest.args !== undefined && typeof request !== "function") {
+    fail(`${endpoint} has args without a request function`)
+  }
+  const Base = service(name, {
+    ...rest,
+    group: runGroup,
+    args: rest.args ?? argsOf(resolved.endpoint),
+    success: resolved.success,
+    error: errorOf(resolved, clientError)
+  })
+  return Object.assign(Base, {
+    layer: Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
+      const method = resolved.method(Context.get(context, client))
+      // A Command's body runs in the issuing fiber, so the services the client needs come from the Layer's context.
+      // `Query.toLayer` already does this for a fetch.
+      const provide = (current: Context.Context<never>) => Context.merge(context, current)
+      return (args: object) => {
+        // Other response modes would bypass the success and error schemas.
+        const effect = method({ ...(request === undefined ? args : request(args)), responseMode: "decoded-only" })
+        return HttpApiClientError.wrap(isCommand ? Effect.updateContext(effect, provide) : effect)
+      }
+    }))
+  })
+}
 
 /**
  * The args, success and error schemas of an endpoint, for a hand-written
@@ -486,19 +475,7 @@ export const QueryService = <Self>() =>
     Schema.Codec<Error<Endpoint<Groups, G, E>> | CE["Type"]>
   >
   & { readonly layer: Layer.Layer<Self, never, ClientId | Services<Endpoint<Groups, G, E>>> } =>
-{
-  const resolved = resolve(options.api as any, options.group as string, options.endpoint as string)
-  const { api: _api, client, clientError, endpoint: _endpoint, group: _group, request, ...rest } = options as any
-  const Base = Query.Service<any>()(name, {
-    ...rest,
-    args: argsFor(resolved, options.args, request),
-    success: resolved.success,
-    error: errorOf(resolved, clientError)
-  } as any) as any
-  return class extends Base {
-    static readonly layer = layerOf(Base, resolved, client, request)
-  } as any
-}
+  make(Query.Service<any>(), name, options, false)
 
 type QueryArgs<
   Ep extends HttpApiEndpoint.ConstraintRequest,
@@ -580,21 +557,7 @@ export const CommandService = <Self>() =>
     GroupBy
   >
   & { readonly layer: Layer.Layer<Self, never, ClientId | Services<Endpoint<Groups, G, E>>> } =>
-{
-  const resolved = resolve(options.api as any, options.group as string, options.endpoint as string)
-  const { api: _api, client, clientError, endpoint: _endpoint, group: _group, request, runGroup, ...rest } =
-    options as any
-  const Base = Command.Service<any>()(key, {
-    ...rest,
-    group: runGroup,
-    args: argsFor(resolved, options.args, request),
-    success: resolved.success,
-    error: errorOf(resolved, clientError)
-  } as any) as any
-  return class extends Base {
-    static readonly layer = layerOf(Base, resolved, client, request)
-  } as any
-}
+  make(Command.Service<any>(), key, options, true)
 
 type CommandIn<Ep extends HttpApiEndpoint.ConstraintRequest, In> = [In] extends [never] ? Schema.Struct<ArgsFields<Ep>>
   : In

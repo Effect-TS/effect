@@ -51,15 +51,17 @@ import * as Schema from "../Schema.ts"
  * @since 4.2.1
  */
 export class HttpApiClientError extends Schema.TaggedError<HttpApiClientError>()("HttpApiClientError", {
-  kind: Schema.Literals([
-    "TransportError",
-    "EncodeError",
-    "InvalidUrlError",
-    "StatusCodeError",
-    "DecodeError",
-    "EmptyBodyError",
-    "SchemaError"
-  ]),
+  kind: Schema.Literals(
+    [
+      "TransportError",
+      "EncodeError",
+      "InvalidUrlError",
+      "StatusCodeError",
+      "DecodeError",
+      "EmptyBodyError",
+      "SchemaError"
+    ] satisfies ReadonlyArray<HttpClientError.HttpClientErrorReason["_tag"] | "SchemaError">
+  ),
   status: Schema.optional(Schema.Int)
 }) {
   override get message(): string {
