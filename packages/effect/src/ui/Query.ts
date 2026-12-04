@@ -1335,7 +1335,7 @@ export interface StreamService<
  * - The stream stays open while the entry exists: it closes when the entry
  *   is collected, `idleTimeToLive` after it was last watched or asked for.
  * - `invalidate` closes the stream, waits for its cleanup, and a watched
- *   entry opens a new one.
+ *   entry or one with a waiting `get` opens a new one.
  * - `reactivityKeys` has the same effect as calling `invalidate(args)` when a
  *   matching key is published. Use it for changes the stream can't observe
  *   (such as a session or filter change); to rerun a read on publication
@@ -1343,9 +1343,9 @@ export interface StreamService<
  *   `reactivityKeys`.
  * - A typed failure is stored over the last value and closes the stream.
  *   It reopens when the entry is requested again.
- * - A stream that retries its own transport calls `reconnecting` when it
- *   drops: the entry keeps its last value with `waiting` until the next
- *   element.
+ * - A stream that retries its own transport can run `reconnecting` when the
+ *   connection drops. Watchers keep the last value with `waiting: true`;
+ *   the next element clears `waiting`.
  * - Completion keeps the last value. The stream reopens when the entry is
  *   requested again, or immediately if the entry is watched and has a patch.
  * - A stream that ends before its first element is a defect.
@@ -1466,13 +1466,14 @@ export const StreamService: <Self>() => <
   ))
 
 /**
- * Marks the entry of the running stream function as reconnecting: watchers see
- * its last value with `waiting` until the stream's next element.
+ * Marks the running stream query's entry as reconnecting. Watchers keep the
+ * last value with `waiting: true` until the next element or the stream ends.
  *
  * **When to use**
  *
  * Use when a `StreamService` stream function retries its own transport and
- * its connection drops, so the last value may be out of date.
+ * its connection drops, so the last value may be out of date. This effect
+ * marks the entry; the stream function handles retries.
  *
  * **Details**
  *
@@ -1481,7 +1482,8 @@ export const StreamService: <Self>() => <
  *   `invalidate` restarts it, and an entry no one watches is collected after
  *   `idleTimeToLive`.
  * - A typed failure is stored over the last value and closes the stream, as
- *   usual. A stream that completes keeps its last value.
+ *   usual. Completion clears `waiting` and returns the last value to waiting
+ *   `get` callers.
  * - It does nothing before the first element, in a `get` that calls the
  *   stream function for its callers alone, and in a server render.
  *
@@ -1489,10 +1491,10 @@ export const StreamService: <Self>() => <
  *
  * - It must run on the stream's own fibers. Called anywhere else, such as from
  *   a connection shared through a layer, it does nothing.
- * - Only an element clears `waiting`. A source that resumes from a cursor and
- *   has nothing new should send its current value on reconnect.
+ * - While the stream stays open, only an element clears `waiting`. A source
+ *   that resumes from a cursor without new data should emit its current value.
  *
- * **Example** (A note that reconnects with a backoff)
+ * **Example** (Retry a note subscription every second)
  *
  * ```ts
  * import { Schedule, Schema, Stream } from "effect"
@@ -5131,7 +5133,6 @@ const confirmHeld = (entry: Entry): void => {
 const liveOps: LiveOps = {
   body: (env, entry, fetch, build) => {
     const stream: Stream.Stream<any, any> = build.fetcher(entry.args) as any
-    // The stream stays open: only the view's `waiting` and `get` see it.
     const reconnect = (): void => {
       if (entry.live !== fetch || fetch.reconnecting) return
       fetch.reconnecting = true
@@ -5149,7 +5150,7 @@ const liveOps: LiveOps = {
               env.save(entry, result)
               entry.result = result
               confirmHeld(entry)
-              // The `get`s that joined a reconnect resume before any watcher can add one for a successor.
+              // Resume current callers before watchers can join a replacement stream.
               const joined = fetch.reconnecting
               if (joined) {
                 fetch.reconnecting = undefined
@@ -5176,9 +5177,9 @@ const liveOps: LiveOps = {
             return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
           }
           if (entry.live !== fetch) return Effect.void
-          // Completion keeps the last value. The record leaves first, so a `get` made from here on reopens.
+          // Detach before callbacks so new reads reopen the stream.
           entry.live = undefined
-          // The `get`s that joined a reconnect take the value it ended on, whatever the watchers do next.
+          // Capture callers and their result before notifying watchers.
           const joined = Array.from(entry.waiters)
           const exit = Exit.succeed((entry.result as AsyncResult.Success<any, any>).value)
           entry.waiters.clear()
@@ -5187,7 +5188,7 @@ const liveOps: LiveOps = {
             // No element is left to confirm a patch: a watched entry reopens.
             if (entry.patches.length > 0) env.invalidateEntry(entry)
           } finally {
-            // Nothing else can reach them: the record has left the entry.
+            // A throwing watcher must not strand these detached callers.
             for (const waiter of joined) waiter.resume(exit)
           }
           return Effect.void
@@ -5534,7 +5535,7 @@ const buildCache = (
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
-  /** The server value. `waiting` means a stored fetch is in flight, not a list's append, or a stream reconnects. */
+  /** The server value, waiting during a fetch or stream reconnection but not a list append. */
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
     const waiting = entry.fetch !== undefined
       ? !entry.fetch.append
@@ -6034,7 +6035,7 @@ const buildCache = (
     exit: Exit.Exit<any, any>
   ): void => {
     if (disposed) return
-    // Failed after its first element: it settles as a fetch's failure does. Its completion is the stream body's.
+    // Stream failures settle like fetch failures; the stream body handles completion.
     if (entry.live === fetch) entry.live = undefined
     else if (entry.fetch !== fetch) return
     entry.kept = false
@@ -6597,7 +6598,6 @@ const buildCache = (
     entry.deferred = undefined
     entry.deferredParent = undefined
     entry.deferredWatcher = undefined
-    // A live stream closes, and a watched entry, or one with `get`s waiting on a reconnect, opens another.
     if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {

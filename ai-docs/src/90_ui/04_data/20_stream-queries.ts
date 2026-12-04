@@ -10,11 +10,9 @@ import { Component, Query, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { applyChange, LiveNote, NoteSync, type SyncDisconnected } from "./fixtures/NoteSync.ts"
 
-// A stream that retries its own connection calls `Query.reconnecting` when it
-// drops: watchers keep the last value with `waiting` until the next element,
-// instead of a Failure. Retry before the fold, so the Snapshot sent on
-// reconnect folds into the rows already held and unchanged rows keep their
-// objects.
+// Run `Query.reconnecting` when the connection drops to keep the last value
+// visible with `waiting: true`. The next element clears `waiting`.
+// Retry before the fold so each new Snapshot preserves unchanged row objects.
 export const reconnect = <A>(changes: Stream.Stream<A, SyncDisconnected>): Stream.Stream<A> =>
   changes.pipe(
     Stream.tapError(() => Query.reconnecting),

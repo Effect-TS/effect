@@ -18,7 +18,6 @@ export type NoteChange =
   | { readonly _tag: "Upsert"; readonly row: LiveNote }
   | { readonly _tag: "Delete"; readonly id: string }
 
-// The connection to the sync engine dropped.
 export class SyncDisconnected extends Data.TaggedError("SyncDisconnected") {}
 
 // The client of a sync engine, such as one over a WebSocket.

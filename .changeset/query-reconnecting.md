@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `Query.reconnecting`, which a stream query's stream function calls when its connection drops to keep the last value shown with `waiting` until the next element.
+Add `Query.reconnecting` so stream queries can keep the last value visible with `waiting: true` while retrying a connection.
