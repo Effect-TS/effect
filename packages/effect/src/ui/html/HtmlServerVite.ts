@@ -199,6 +199,7 @@ interface LoadContext {
 
 interface OutputFile {
   readonly fileName: string
+  readonly originalFileNames?: ReadonlyArray<string> | undefined
   readonly isEntry?: boolean
   readonly code?: string
   readonly source?: string | Uint8Array
@@ -245,6 +246,7 @@ interface Environment {
     readonly cacheDir: string
     readonly build: {
       readonly outDir: string
+      readonly write?: boolean | undefined
       readonly watch?: unknown
       readonly rolldownOptions?: {
         readonly output?:
@@ -525,12 +527,15 @@ export const plugin = (options: Options): Plugin => {
           }
         }
       }
-      const emitted = asBundles(await builder.build(client))[0]?.output.find((file) => file.fileName === "index.html")
-        ?.source
+      const sourceTemplate = path.resolve(client.config.root, "index.html")
+      const emitted = asBundles(await builder.build(client))[0]?.output.find((file) =>
+        file.fileName === "index.html" &&
+        file.originalFileNames?.some((name) => path.resolve(client.config.root, name) === sourceTemplate)
+      )?.source
       templateFile = path.join(outDir, "index.html")
       templateEmbedded = false
       const bundles = asBundles(await builder.build(ssr))
-      if (serverDirs !== undefined) {
+      if (serverDirs !== undefined && ssr.config.build.write !== false) {
         await Promise.all([
           ...bundles.map((bundle, index) => {
             const bundleEntry = bundle.output.find((file) => file.isEntry)!
@@ -540,7 +545,7 @@ export const plugin = (options: Options): Plugin => {
               declaration
             )
           }),
-          templateEmbedded && emitted !== undefined
+          templateEmbedded && emitted !== undefined && client.config.build.write !== false
             ? removeTemplate(templateFile, emitted)
             : undefined
         ])
@@ -603,10 +608,14 @@ export const plugin = (options: Options): Plugin => {
  * replaced with a finished page (no marker) in the bundle.
  */
 const removeTemplate = async (file: string, emitted: string | Uint8Array): Promise<void> => {
-  const html = typeof emitted === "string" ? emitted : new TextDecoder().decode(emitted)
-  if (!html.includes("<!--app-html-->")) return
-  const written = await fs.readFile(file, "utf8").catch(() => undefined)
-  if (written === html) await fs.rm(file, { force: true })
+  const expected = typeof emitted === "string"
+    ? Buffer.from(emitted)
+    : Buffer.from(emitted.buffer, emitted.byteOffset, emitted.byteLength)
+  if (!expected.includes("<!--app-html-->")) return
+  const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (written?.equals(expected)) await fs.rm(file, { force: true })
 }
 
 const resolvedOutDirs = (environment: Environment): ReadonlyArray<string> => {

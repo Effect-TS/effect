@@ -31,6 +31,15 @@ const deferred = () => {
   return { promise, resolve }
 }
 
+const emptyPrerender: Plugin = {
+  name: "virtual-empty-prerender",
+  resolveId: (id) => id === "virtual:empty-prerender" ? "\0virtual:empty-prerender" : undefined,
+  load: (id) =>
+    id === "\0virtual:empty-prerender"
+      ? "export { default } from \"/src/entry.server.ts\"\nexport const prerender = []"
+      : undefined
+}
+
 describe("HtmlServerVite.plugin", () => {
   it(
     "renders pages through the server entry in dev and leaves modules to Vite",
@@ -275,14 +284,7 @@ describe("HtmlServerVite.plugin", () => {
           config({
             build: { outDir: bundleClient, emptyOutDir: true },
             plugins: [
-              {
-                name: "virtual-empty-prerender",
-                resolveId: (id) => id === "virtual:empty-prerender" ? "\0virtual:empty-prerender" : undefined,
-                load: (id) =>
-                  id === "\0virtual:empty-prerender"
-                    ? "export { default } from \"/src/entry.server.ts\"\nexport const prerender = []"
-                    : undefined
-              },
+              emptyPrerender,
               plugin({ entry: "virtual:empty-prerender", serverOutDir: bundleServer }),
               {
                 name: "custom-index-generate",
@@ -301,6 +303,43 @@ describe("HtmlServerVite.plugin", () => {
         await bundleBuilder.buildApp()
 
         expect(await fs.readFile(path.join(bundleClient, "index.html"), "utf8")).toBe(landing)
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
+    "keeps an existing index.html when build.write is false",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      const index = path.join(clientOutDir, "index.html")
+      try {
+        const seedBuilder = await createBuilder(
+          config({
+            build: { outDir: clientOutDir, emptyOutDir: true },
+            plugins: [emptyPrerender, plugin({ entry: "virtual:empty-prerender" })]
+          })
+        )
+        await seedBuilder.buildApp()
+        const seeded = await fs.readFile(index, "utf8")
+
+        const noWriteBuilder = await createBuilder(
+          config({
+            build: { outDir: clientOutDir, emptyOutDir: false, write: false },
+            environments: { ssr: { build: { write: false } } },
+            plugins: [
+              emptyPrerender,
+              plugin({ entry: "virtual:empty-prerender", serverOutDir })
+            ]
+          })
+        )
+        await noWriteBuilder.buildApp()
+
+        expect(await fs.readFile(index, "utf8")).toBe(seeded)
       } finally {
         await fs.rm(dir, { recursive: true, force: true })
       }
