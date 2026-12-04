@@ -98,6 +98,7 @@ describe("Accordion", () => {
         started: true,
         ending: true,
         size: null,
+        measurementId: 0,
         instant: false,
         openOnLoad: false
       })

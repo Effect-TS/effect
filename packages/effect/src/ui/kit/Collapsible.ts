@@ -246,7 +246,7 @@ type Size = typeof Size.Type
 
 const CollapsibleMessage = UiSchema.TaggedEnum({
   ClickedTrigger: {},
-  MeasuredPanel: { size: Size },
+  MeasuredPanel: { size: Size, measurementId: Schema.Number },
   RenderedFirstFrame: {},
   RenderedSize: {},
   FinishedTransition: { open: Schema.Boolean },
@@ -261,6 +261,7 @@ const CollapsibleModel = Schema.Struct({
   started: Schema.Boolean,
   ending: Schema.Boolean,
   size: Schema.NullOr(Size),
+  measurementId: Schema.Number,
   instant: Schema.Boolean,
   openOnLoad: Schema.Boolean
 })
@@ -301,6 +302,7 @@ const TrackPanelArgs = {
   open: Schema.Boolean,
   mounted: Schema.Boolean,
   started: Schema.Boolean,
+  measurementId: Schema.Number,
   holdExit: Schema.Boolean,
   hiddenUntilFound: Schema.Boolean
 }
@@ -324,10 +326,15 @@ const TrackPanel = Mount.makeStream(
         )
       }
       let current: TrackPanelArgs = args
+      let measurementId = args.measurementId
+      let closingMeasurementId: number | undefined
       const send = (message: CollapsibleMessage) => Queue.offerUnsafe(queue, message)
+      const sendMeasurement = (measurementId: number) =>
+        send(CollapsibleMessage.MeasuredPanel({ size: measure(node), measurementId }))
 
       const opened = () => {
-        send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
+        closingMeasurementId = undefined
+        sendMeasurement(++measurementId)
         twoFrames(() => {
           if (current.open && !current.started) {
             send(CollapsibleMessage.RenderedFirstFrame())
@@ -335,10 +342,9 @@ const TrackPanel = Mount.makeStream(
         })
       }
       const closed = () => {
-        send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        twoFrames(() => {
-          if (!current.open) send(CollapsibleMessage.RenderedSize())
-        })
+        step++
+        closingMeasurementId = ++measurementId
+        sendMeasurement(closingMeasurementId)
       }
 
       // The browser removes `hidden` as it reveals a match, behind the renderer's
@@ -379,6 +385,13 @@ const TrackPanel = Mount.makeStream(
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
         else if (previous.open && !next.open) closed()
+        else if (!next.open && next.measurementId === closingMeasurementId) {
+          // Counting frames before this measurement commits can skip the height transition.
+          closingMeasurementId = undefined
+          twoFrames(() => {
+            if (!current.open) send(CollapsibleMessage.RenderedSize())
+          })
+        }
         transition.follow(previous, next)
       }
 
@@ -454,6 +467,7 @@ export const Collapsible = Html.component({
     started: $.props.open,
     ending: false,
     size: null,
+    measurementId: 0,
     instant: false,
     openOnLoad: $.props.open
   }),
@@ -467,12 +481,13 @@ export const Collapsible = Html.component({
             reason: "trigger-press"
           })
         ),
-    MeasuredPanel: ($, { size }) =>
+    MeasuredPanel: ($, { size, measurementId }) =>
       $.evolve(
         $.props.open
-          ? { size, mounted: true, ending: false }
+          ? { size, measurementId, mounted: true, ending: false }
           : {
             size,
+            measurementId,
             mounted: true,
             ending: false,
             instant: false,
@@ -593,6 +608,7 @@ export const Collapsible = Html.component({
             open,
             mounted: model.ending,
             started: model.started,
+            measurementId: model.measurementId,
             holdExit: props.holdExit === true,
             hiddenUntilFound
           })
