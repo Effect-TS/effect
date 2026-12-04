@@ -356,6 +356,14 @@ export default Test.root("Services")(function*() {
       assert.deepStrictEqual(entriesInBody, ["Info live info", "Warn live warn"])
       assert.deepStrictEqual(outputOf(testOf(run, "live-logs")), ["Info live info", "Warn live warn"])
     })
+
+    yield* Test.test({ label: "reading the TestConsole of a live test dies, saying why", layer: TestServices.live })(
+      function*() {
+        const exit = yield* Effect.exit(TestConsole.logLines)
+        assert.isTrue(Exit.hasDies(exit))
+        assert.include(String(Exit.isFailure(exit) && exit.cause), "the current Console is not a TestConsole")
+      }
+    )
   })
 
   yield* Test.suite("suite and shared services")(function*() {

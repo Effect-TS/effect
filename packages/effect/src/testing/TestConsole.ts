@@ -174,6 +174,9 @@ export declare namespace TestConsole {
   }
 }
 
+// The consoles `make` created, which `testConsoleWith` reads
+const testConsoles = new WeakSet<object>()
+
 /**
  * Creates a new TestConsole instance that captures all console output.
  * The returned TestConsole implements the Console interface and provides
@@ -221,7 +224,7 @@ export const make = Effect.gen(function*() {
   const lines = (method: TestConsole.Method) =>
     Effect.sync(() => Array.flatMap(entries, (entry) => entry.method === method ? entry.parameters : []))
 
-  return {
+  const testConsole = {
     assert: createEntryUnsafe("assert"),
     clear: createEntryUnsafe("clear"),
     count: createEntryUnsafe("count"),
@@ -248,6 +251,8 @@ export const make = Effect.gen(function*() {
     debugLines: lines("debug"),
     traceLines: lines("trace")
   } as TestConsole
+  testConsoles.add(testConsole)
+  return testConsole
 })
 
 /**
@@ -257,6 +262,11 @@ export const make = Effect.gen(function*() {
  * **When to use**
  *
  * Use to access the provided test console service inside an effect.
+ *
+ * **Details**
+ *
+ * It dies when the current `Console` is not a test console, as when running
+ * live. The accessors below read it the same way.
  *
  * **Example** (Accessing the test console service)
  *
@@ -289,7 +299,11 @@ export const make = Effect.gen(function*() {
  * @since 4.0.0
  */
 export const testConsoleWith = <A, E, R>(f: (console: TestConsole) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Console.consoleWith((console) => f(console as TestConsole))
+  Console.consoleWith((console) =>
+    testConsoles.has(console)
+      ? f(console as TestConsole)
+      : Effect.die(new Error("TestConsole: the current Console is not a TestConsole, as when running live"))
+  )
 
 /**
  * Creates a `Layer` which constructs a `TestConsole`.
