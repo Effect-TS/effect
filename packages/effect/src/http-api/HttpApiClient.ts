@@ -507,7 +507,7 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
         const encodePayload = Arr.isArrayNonEmpty(payloadSchemas) ?
           Schema.encodeUnknownEffect(
             HttpMethod.hasBody(endpoint.method)
-              ? getEncodePayloadSchema(payloadSchemas, endpoint.method)
+              ? getEncodePayloadSchema(payloadSchemas, endpoint)
               : Schema.Union(payloadSchemas),
             parseOptions.payload
           ) :
@@ -1665,11 +1665,48 @@ function makeStreamPayloadEncoder(
     )
 }
 
+const encodeEmptyBody = SchemaTransformation.transformEffect<any, HttpBody.HttpBody>({
+  decode(input, options) {
+    return Effect.fail(
+      new SchemaIssue.Forbidden({ message: "Encode only schema" }, input, options)
+    )
+  },
+  encode() {
+    return Effect.succeed(HttpBody.empty)
+  }
+})
+
+const emptyBodyFromUndefined: Schema.Top = $HttpBody.pipe(
+  Schema.decodeTo(Schema.Undefined, encodeEmptyBody)
+)
+
+const noContentBodyFromPayloadCache = new WeakMap<SchemaAST.AST, Schema.Top>()
+
+function getEncodeNoContentPayloadSchema(schema: Schema.Top): Schema.Top {
+  const ast = schema.ast
+  if (SchemaAST.isVoid(ast)) {
+    return emptyBodyFromUndefined
+  }
+  const cached = noContentBodyFromPayloadCache.get(ast)
+  if (cached !== undefined) {
+    return cached
+  }
+  const out = $HttpBody.pipe(Schema.decodeTo(schema, encodeEmptyBody))
+  noContentBodyFromPayloadCache.set(ast, out)
+  return out
+}
+
 function getEncodePayloadSchema(
-  schemas: readonly [Schema.Constraint, ...Array<Schema.Constraint>],
-  method: HttpMethod.HttpMethod
+  schemas: readonly [Schema.Top, ...Array<Schema.Top>],
+  endpoint: HttpApiEndpoint.Top
 ): Schema.Top {
-  return Schema.Union(schemas.map((s) => getEncodePayloadSchemaFromBody(s, method)))
+  return Schema.Union(
+    schemas.map((s) =>
+      HttpApiEndpoint.isNoContentPayload(endpoint, s)
+        ? getEncodeNoContentPayloadSchema(s)
+        : getEncodePayloadSchemaFromBody(s, endpoint.method)
+    )
+  )
 }
 
 const bodyFromPayloadCache = new WeakMap<SchemaAST.AST, Schema.Top>()
@@ -1683,10 +1720,9 @@ function getEncodePayloadSchemaFromBody(
   if (cached !== undefined) {
     return cached
   }
-  const isNoContent = HttpApiSchema.isNoContent(ast)
-  const encoding = isNoContent ? undefined : HttpApiSchema.getPayloadEncoding(ast, method)
+  const encoding = HttpApiSchema.getPayloadEncoding(ast, method)
   const out = $HttpBody.pipe(Schema.decodeTo(
-    isNoContent && SchemaAST.isVoid(ast) ? Schema.Undefined : schema,
+    schema,
     SchemaTransformation.transformEffect<unknown, HttpBody.HttpBody>({
       decode(input, options) {
         return Effect.fail(
@@ -1694,9 +1730,6 @@ function getEncodePayloadSchemaFromBody(
         )
       },
       encode(t, options) {
-        if (encoding === undefined) {
-          return Effect.succeed(HttpBody.empty)
-        }
         switch (encoding._tag) {
           case "Multipart":
             return Effect.fail(

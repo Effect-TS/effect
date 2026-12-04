@@ -394,6 +394,15 @@ export interface HttpApiEndpoint<
   >
 }
 
+const noContentPayloads = new WeakMap<PayloadMap, ReadonlySet<Schema.Top>>()
+
+/**
+ * @internal
+ */
+export function isNoContentPayload(endpoint: Top, schema: Schema.Top): boolean {
+  return noContentPayloads.get(endpoint.payload)?.has(schema) ?? false
+}
+
 /**
  * @internal
  */
@@ -1433,6 +1442,7 @@ function getPayload(
     : [(Schema.Struct(payload as any)).pipe(HttpApiSchema.asFormUrlEncoded())]
   const transform = disableCodecs ? identity : transformPayload
   let hasStream = false
+  let noContent: Set<Schema.Top> | undefined
 
   for (const schema of schemas) {
     if (HttpApiSchema.isStreamSchema(schema)) {
@@ -1458,6 +1468,11 @@ function getPayload(
     const encoding = HttpApiSchema.getPayloadEncoding(schema.ast, method)
     const contentType = MediaType.normalize(encoding.contentType)
     const existing = result.get(contentType)
+    const transformed = transform(schema, method)
+    if (hasBody(method) && AST.isVoid(AST.toEncoded(schema.ast))) {
+      noContent ??= new Set()
+      noContent.add(transformed)
+    }
     if (existing) {
       if (existing.encoding._tag === "Stream") {
         throw new Error(`Cannot combine buffered and streaming payloads for content-type: ${encoding.contentType}`)
@@ -1468,10 +1483,13 @@ function getPayload(
       if (existing.encoding._tag === "Multipart") {
         throw new Error(`Multiple multipart payloads for content-type: ${encoding.contentType}`)
       }
-      existing.schemas.push(transform(schema, method))
+      existing.schemas.push(transformed)
     } else {
-      result.set(contentType, { encoding, schemas: [transform(schema, method)] })
+      result.set(contentType, { encoding, schemas: [transformed] })
     }
+  }
+  if (noContent !== undefined) {
+    noContentPayloads.set(result as PayloadMap, noContent)
   }
   return result as PayloadMap
 }

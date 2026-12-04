@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
-import { Cause, Effect, Exit, Fiber, Redacted, Schema, Stream, Tracer } from "effect"
+import { Cause, Effect, Exit, Fiber, Redacted, Schema, SchemaTransformation, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
 import { type HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import {
@@ -1591,6 +1591,46 @@ describe("HttpApiClient", () => {
       }
       assert.strictEqual(omitted._tag, "Empty")
       assert.ok(Exit.isFailure(exit) && Schema.isSchemaError(Cause.squash(exit.cause)))
+    }))
+
+  it.effect("encodes a payload codec targeting Void using its wire schema", () =>
+    Effect.gen(function*() {
+      const Ping = Schema.String.pipe(
+        Schema.decodeTo(
+          Schema.Void,
+          SchemaTransformation.transform<void, string>({
+            decode: () => undefined,
+            encode: () => "ping"
+          })
+        )
+      )
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(
+          HttpApiEndpoint.post("ping", "/ping", {
+            payload: Ping
+          })
+        )
+      )
+      const bodies: Array<HttpBody.HttpBody> = []
+      const client = yield* HttpApiClient.makeWith(Api, {
+        baseUrl: "http://test",
+        httpClient: HttpClient.make((request) =>
+          Effect.sync(() => {
+            bodies.push(request.body)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+          })
+        )
+      })
+
+      yield* client.group.ping({ payload: undefined })
+
+      assert.strictEqual(bodies.length, 1)
+      const [body] = bodies
+      assert.strictEqual(body._tag, "Uint8Array")
+      if (body._tag === "Uint8Array") {
+        assert.strictEqual(body.contentType, "application/json")
+        assert.strictEqual(new TextDecoder().decode(body.body), `"ping"`)
+      }
     }))
 
   it.effect("encodes path parameters when executing requests", () =>
