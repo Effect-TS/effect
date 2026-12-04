@@ -13,6 +13,13 @@ describe("McpTest", () => {
     expect(McpTest.makeClient(Layer.empty, { protocols, protocolVersion: "2025-11-25" })).type.toBeAssignableTo<
       Effect.Effect<McpTest.Client<"2025-11-25">, any, any>
     >()
+    const requested = hole<"2025-11-25" | undefined>()
+    expect(McpTest.makeClient(Layer.empty, { protocols, protocolVersion: requested })).type.toBeAssignableTo<
+      Effect.Effect<McpTest.Client<"2026-07-28" | "2025-11-25">, any, any>
+    >()
+    expect(McpTest.makeClient(Layer.empty, { protocols, protocolVersion: requested })).type.not.toBeAssignableTo<
+      Effect.Effect<McpTest.Client<"2025-11-25">, any, any>
+    >()
 
     const modern = hole<McpTest.Client<"2026-07-28">>()
     expect(modern.callTool({ name: "tool", requestState: "step-1", inputResponses: {} })).type.toBe<

@@ -168,12 +168,14 @@ export const makeClient: <
   RA = never,
   RE = never,
   RR = never,
-  const Version extends Protocols[number]["protocolVersion"] = Protocols[0]["protocolVersion"]
+  const Version extends Protocols[number]["protocolVersion"] | undefined = undefined
 >(
   registrations: Layer.Layer<RA, RE, RR>,
   options: {
     readonly protocols: Protocols
-    readonly protocolVersion?: Version | undefined
+    // Kept without `| undefined` so a possibly undefined argument keeps
+    // `undefined` in `Version`, which selects the first adapter at runtime.
+    readonly protocolVersion?: Version
     readonly name?: string | undefined
     readonly version?: string | undefined
     readonly instructions?: string | undefined
@@ -182,7 +184,7 @@ export const makeClient: <
     readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
   }
 ) => Effect.Effect<
-  Client<Version>,
+  Client<Exclude<Version, undefined> | (undefined extends Version ? Protocols[0]["protocolVersion"] : never)>,
   Cause.IllegalArgumentError | RE,
   | Scope.Scope
   | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
