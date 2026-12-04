@@ -308,6 +308,8 @@ const TrackPanelArgs = {
 
 type TrackPanelArgs = Schema.Struct<typeof TrackPanelArgs>["Type"]
 
+const closedAtSize = (args: TrackPanelArgs): boolean => !args.open && args.sized
+
 const TrackPanel = Mount.makeStream(
   "TrackPanel",
   { args: TrackPanelArgs },
@@ -373,12 +375,10 @@ const TrackPanel = Mount.makeStream(
         current = next
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
-        else if (previous.open && !next.open) {
-          send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        }
+        else if (previous.open && !next.open) send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
         // The ending style waits for the measured size to reach the page, or a
         // height transition would start from `auto`.
-        if (!next.open && next.sized && (previous.open || !previous.sized)) {
+        if (closedAtSize(next) && !closedAtSize(previous)) {
           twoFrames(() => {
             if (!current.open) send(CollapsibleMessage.RenderedSize())
           })
