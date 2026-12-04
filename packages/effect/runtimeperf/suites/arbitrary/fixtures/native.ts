@@ -93,6 +93,26 @@ export const coldRegExpFirstSample = () => ({
   validate: validateRegExpValues(1)
 })
 
+const fixedRecordSample = (keyCount: number) => {
+  const key = Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(8))
+  const schema = Schema.Record(key, Schema.Null).check(
+    Schema.isMinProperties(keyCount),
+    Schema.isMaxProperties(keyCount)
+  )
+  const program = Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, size: keyCount, seed })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (values: ReadonlyArray<Record<string, null>>) => {
+      assert.equal(values.length, 1)
+      assert.equal(Object.keys(values[0]).length, keyCount)
+      assert.ok(Schema.is(schema)(values[0]))
+    }
+  }
+}
+
+export const recordSample4Keys = () => fixedRecordSample(4)
+export const recordSample512Keys = () => fixedRecordSample(512)
+
 export const regExpGrowingSizes = () => {
   const pattern = /^[a-z]+(?:\.[a-z]+)*$/
   const schema = Schema.String.check(Schema.isPattern(pattern))

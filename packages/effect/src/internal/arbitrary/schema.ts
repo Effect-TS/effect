@@ -1667,6 +1667,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)
             }
             return Effect.gen(function*() {
+              const indexKeys = new Set<PropertyKey>()
               for (let position = 0; position < indexCount; position++) {
                 const futureReserved = (indexCount - position - 1) * minimumIndexCost
                 const eligible = indexes.filter((index) =>
@@ -1688,10 +1689,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   const normalized = normalizePropertyKeySample(keyAttempt)
                   if (normalized === undefined) return Model.discarded
                   keySample = normalized
-                  if (
-                    !propertyNames.has(keySample.value) &&
-                    !entries.some((entry) => entry.key === keySample.value)
-                  ) break
+                  if (!propertyNames.has(keySample.value) && !indexKeys.has(keySample.value)) break
                   if (retries++ >= 10) return Model.discarded
                   state.budget.remaining = budget
                   keyAttempt = yield* Model.toEffectGeneration(
@@ -1702,6 +1700,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   Model.generateWithReservedBudget(index.valueForKey(keySample.value), state, futureReserved)
                 )
                 if (value._tag === "Discarded") return Model.discarded
+                indexKeys.add(keySample.value)
                 entries.push({ key: keySample.value, keySample, sample: value, removable: true })
               }
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)

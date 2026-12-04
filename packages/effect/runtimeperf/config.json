@@ -36,6 +36,34 @@
                 "String"
               ],
               "size": 100
+            },
+            {
+              "name": "record-sample-4-keys-native",
+              "export": "recordSample4Keys",
+              "scenario": "arbitrary-record-sample-4-keys",
+              "operation": "sample-record",
+              "family": "record-keys",
+              "path": "valid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Null"
+              ],
+              "size": 4
+            },
+            {
+              "name": "record-sample-512-keys-native",
+              "export": "recordSample512Keys",
+              "scenario": "arbitrary-record-sample-512-keys",
+              "operation": "sample-record",
+              "family": "record-keys",
+              "path": "valid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Null"
+              ],
+              "size": 512
             }
           ]
         }

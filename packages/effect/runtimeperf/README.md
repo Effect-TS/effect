@@ -153,6 +153,9 @@ starts from the same explicit sequence in both engines, using a fixed seed for n
 fast-check. Base/head validation preserves the failure without requiring identical shrunk outputs, so its timing also
 reflects changes in how much of the shrink tree is explored. The runtime regression tests assert the smaller result.
 
+The `arbitrary-scaling` suite also measures generating records with exactly 4 or 512 distinct keys.
+Both cases use eight-character string keys and null values to exercise duplicate-key checks at each size.
+
 The regular-expression fixtures validate the same language, and both fixed-seed warm fixtures must reach multiple
 lengths and every alternative family. Their exact distributions remain implementation-defined, so cross-library
 timings are diagnostic while base/head comparisons protect the cost of each implementation's established behavior.

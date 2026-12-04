@@ -60,7 +60,7 @@ describe("runtimeperf registry", () => {
   it("keeps Arbitrary scaling diagnostics Effect-only", () => {
     const { fixtures } = loadRegistry()
     const diagnostics = fixtures.filter((fixture) => fixture.suite === "arbitrary-scaling")
-    assert.deepEqual(diagnostics.map((fixture) => fixture.name), ["regexp-growing-sizes-native"])
+    assert.deepEqual(diagnostics.map((fixture) => fixture.name), ["regexp-growing-sizes-native", "record-sample-4-keys-native", "record-sample-512-keys-native"])
     assert.ok(diagnostics.every((fixture) => fixture.implementation === "effect"))
   })
 
