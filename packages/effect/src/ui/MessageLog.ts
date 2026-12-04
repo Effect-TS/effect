@@ -1212,7 +1212,8 @@ export const Wire = Schema.Union([
       "interval",
       "invalidation",
       "loadMore",
-      "reset"
+      "reset",
+      "reconnect"
     ]),
     restart: Schema.Boolean,
     inWindow: Schema.Boolean,
