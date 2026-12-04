@@ -2168,7 +2168,14 @@ export const sort: {
   <A extends B, B>(self: Iterable<A>, O: Order.Order<B>): Array<A>
 } = dual(2, <A extends B, B>(self: Iterable<A>, O: Order.Order<B>): Array<A> => {
   const out = Array.from(self)
-  out.sort(O)
+  if (!(out as ReadonlyArray<unknown>).includes(undefined)) {
+    return out.sort(O)
+  }
+  // Native sort skips the comparator for undefined elements.
+  const entries = out.map((value) => ({ value })).sort((a, b) => O(a.value, b.value))
+  for (let i = 0; i < entries.length; i++) {
+    out[i] = entries[i].value
+  }
   return out
 })
 

@@ -538,6 +538,11 @@ describe("Array", () => {
       deepStrictEqual(Arr.sort(Num.Order)(new Set([1, 3, 2])), [1, 2, 3])
     })
 
+    it("sort compares undefined using the supplied Order", () => {
+      const order = Order.mapInput(Num.Order, (n: number | undefined) => n ?? 0)
+      deepStrictEqual(Arr.sort([2, undefined, -1], order), [-1, undefined, 2])
+    })
+
     it("zip", () => {
       deepStrictEqual(pipe(new Set([]), Arr.zip(new Set(["a", "b", "c", "d"]))), [])
       deepStrictEqual(pipe(new Set([1, 2, 3]), Arr.zip(new Set([]))), [])
@@ -1144,6 +1149,7 @@ describe("Array", () => {
     ]
 
     deepStrictEqual(Arr.sortBy()(xs), xs)
+    deepStrictEqual(Arr.sortBy()([2, undefined, 1]), [2, undefined, 1])
     deepStrictEqual(sortByNameByAge([]), [])
     deepStrictEqual(sortByNameByAge(xs), [
       { a: "a", b: 1, c: true },
