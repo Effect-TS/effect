@@ -119,7 +119,8 @@
  * disabled ones included, and typing moves to the next item whose label
  * starts with what's typed. Enter and Space pick the highlighted item.
  * On a submenu trigger, the arrow key towards the submenu in the parent's
- * direction, Enter and Space open it, and in the submenu the arrow key
+ * direction, Enter and Space open it. The opening arrow also moves focus
+ * into a submenu already opened by hovering. In the submenu the arrow key
  * back in the submenu's direction closes it. Escape
  * closes the popup, or with `closeParentOnEsc` the whole menu, and Tab
  * closes it and moves focus on from the trigger.
@@ -1953,6 +1954,12 @@ const watch = (
       } else if (!previous.open && next.open) {
         opening()
       } else if (
+        next.open && next.nested && next.initialFocus &&
+        next.openMethod === "keyboard" && previous.openMethod !== "keyboard"
+      ) {
+        if (next.active === null && input() === null) focusWith(popup(), true)
+        else focusActive(true, true)
+      } else if (
         next.open &&
         (next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
@@ -2726,10 +2733,28 @@ export const Menu = Html.component({
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)
-      if ($.props.open || parent === undefined || disabledOf($)) return $.model
+      if (parent === undefined || disabledOf($)) return $.model
       const reason = key === keys(parent.orientation, parent.rtl).open
         ? "list-navigation"
         : "trigger-press"
+      if ($.props.open) {
+        return reason === "list-navigation"
+          ? commit(
+            $,
+            $.model,
+            UiStruct.evolve($.model, {
+              active: firstEnabled(visibleOf($.props))?.value ?? null,
+              activeByKey: true,
+              openMethod: "keyboard",
+              reason,
+              keyboard: true,
+              hovering: false,
+              stick: false
+            }),
+            "keyboard"
+          )
+          : $.model
+      }
       return open($.model, $, reason, "keyboard", "submenu", null)
     },
     PressedKey: ($, { action, key }) => pressKey($.model, $, key, action),
