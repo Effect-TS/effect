@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Array.sort`, `Array.sortBy`, and `TxPriorityQueue` to honor the supplied ordering for `undefined` elements.
+Fix `Array.sort` and the APIs built on it (`Array.sortBy`, `Chunk.sort`, `TxPriorityQueue`) to honor the supplied ordering for `undefined` elements.

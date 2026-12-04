@@ -2169,10 +2169,8 @@ export const sort: {
 } = dual(2, <A extends B, B>(self: Iterable<A>, O: Order.Order<B>): Array<A> => {
   const out = Array.from(self)
   // Native sort moves `undefined` to the end without calling the comparator,
-  // so box the elements when one is present
-  return out.includes(undefined as A)
-    ? out.map((a) => [a] as const).sort(([a], [b]) => O(a, b)).map(([a]) => a)
-    : out.sort(O)
+  // so box the elements via `sortWith` when one is present
+  return out.includes(undefined as A) ? sortWith(out, identity, O) : out.sort(O)
 })
 
 /**
