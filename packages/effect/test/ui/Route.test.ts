@@ -423,34 +423,62 @@ describe("Route", () => {
     )
   })
 
-  it("never parses or prints protocol-relative paths or dot-segment traversals", () => {
+  it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
     const routes = makeRoutes()
-    // Raw // collapses empty segments and redirects to a single leading slash.
     const collapsed = Option.getOrThrow(routes.resolve("//evil.com/"))
     assert.strictEqual(collapsed.redirected, true)
     assert.strictEqual(routes.print(collapsed.route), "/evil.com")
 
-    // Encoded slashes or dot segments in a rest param do not match.
-    assert.isTrue(Option.isNone(routes.resolve("/%2Fevil.com/")))
-    assert.isTrue(Option.isNone(routes.resolve("/%2Fevil.com%2Fphish/")))
-    assert.isTrue(Option.isNone(routes.resolve("/files/..%2F..%2Fadmin/")))
+    // Encoded leading slashes and dot segments fall back to the catch-all without redirecting.
+    for (const url of ["/%2Fevil.com/", "/%2Fevil.com%2Fphish/", "/files/..%2F..%2Fadmin/", "/people/%2E%2E/"]) {
+      const resolved = Option.getOrThrow(routes.resolve(url))
+      assert.isFalse(resolved.redirected)
+      assert.isTrue(resolved.notFound)
+    }
+    const noCatchAll = Route.union({
+      Files: Route.make("/files/*")
+    })
+    assert.isTrue(Option.isNone(noCatchAll.resolve("/files/..%2F..%2Fadmin/")))
 
-    // Printing a rest param with leading slashes or dot segments stays safe.
-    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    // Ordinary :param values with encoded slashes still match and round-trip.
+    assert.deepStrictEqual(parse(routes, "/people/%2Fevil.com"), {
+      _tag: "PersonBySlug",
+      params: { slug: "/evil.com" },
+      search: {}
+    })
     assert.strictEqual(
-      routes.Files.href({ params: { "*": "../../admin" } }),
-      "/files/%2E%2E/%2E%2E/admin"
+      routes.PersonBySlug.href({ params: { slug: "/evil.com" } }),
+      "/people/%2Fevil.com"
     )
 
-    // Empty leading params never produce //next.
+    // Printing strips empty and dot segments so printed URLs stay on-origin and inside the base.
     const repoRoutes = Route.union({
       Repo: Route.make("/:org/:repo", {
         params: { org: Schema.String, repo: Schema.String }
       })
     })
-    assert.strictEqual(
-      repoRoutes.Repo.href({ params: { org: "", repo: "evil.com" } }),
-      "/evil.com"
-    )
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
+    assert.strictEqual(repoRoutes.Repo.href({ params: { org: "", repo: "evil.com" } }), "/evil.com")
+    routes.setBase("/en")
+    const filesHref = routes.Files.href({ params: { "*": "../../admin" } })
+    assert.strictEqual(filesHref, "/en/files/admin")
+    assert.strictEqual(new URL(filesHref, "https://app.example").pathname, "/en/files/admin")
+    routes.setBase("")
+
+    // Router canonicalisation stays on-origin for raw // and backslash paths.
+    const searchRoutes = Route.union({
+      NotFound: Route.make("/*", {
+        search: { page: Schema.optional(Schema.Int) }
+      })
+    })
+    const doubleSlash = Router.memoryHistory("//evil.com")
+    const backslash = Router.memoryHistory("/\\evil.com?page=abc&keep=1")
+    return Effect.gen(function*() {
+      yield* Effect.scoped(Effect.provide(Effect.void, Router.make({ routes: searchRoutes, history: doubleSlash })))
+      yield* Effect.scoped(Effect.provide(Effect.void, Router.make({ routes: searchRoutes, history: backslash })))
+      assert.deepStrictEqual(doubleSlash.entries(), ["/evil.com"])
+      assert.deepStrictEqual(backslash.entries(), ["/%5Cevil.com?keep=1"])
+    })
   })
 })

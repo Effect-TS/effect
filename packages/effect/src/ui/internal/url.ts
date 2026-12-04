@@ -68,28 +68,45 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
     ? url
     : `${url}${url.includes("?") ? "&" : "?"}${pairs.join("&")}`
 
+const dotSegment = /^(?:\.|%2e){1,2}$/i
+// oxlint-disable-next-line no-control-regex
+const unsafePath = /[\u0000-\u001f\\]/
+
+const isSafeLocalPath = (path: string): boolean => {
+  if (!path.startsWith("/") || path.startsWith("//") || unsafePath.test(path)) {
+    return false
+  }
+  for (const segment of path.slice(1).split("/")) {
+    if (dotSegment.test(segment)) return false
+  }
+  return true
+}
+
 /**
  * The URL a resolved one is replaced with, on the server and in the Router: a redirect or a
  * trailing slash becomes the printed route, and search params dropped as invalid are removed, the
- * others kept as written. Anything else keeps its URL.
+ * others kept as written. Anything else keeps its URL, falling back to the printed path if the
+ * raw path could leave the origin or traverse out of the base.
  *
  * @internal
  */
-const safeLocalUrl = (url: string): string =>
-  url.startsWith("#") ? url : url.replace(/^\/+/, "/")
-
 export const canonical = (
   routes: Route.AnyUnion,
   resolved: Route.Resolved<{ readonly _tag: string }>,
   url: string
 ): string => {
-  if (resolved.redirected) return safeLocalUrl(routes.print(resolved.route))
+  if (resolved.redirected) return routes.print(resolved.route)
   const at = url.indexOf("?")
-  if (at < 0 || resolved.invalid.length === 0) return safeLocalUrl(url)
-  return safeLocalUrl(
-    withPairs(
-      url.slice(0, at),
-      pairsWithout(url, new Set(resolved.invalid))
-    )
+  const path = at < 0 ? url : url.slice(0, at)
+  const safePath = url.startsWith("#") || isSafeLocalPath(path)
+    ? path
+    : routes.printPath(resolved.route)
+  if (at < 0) return safePath
+  if (resolved.invalid.length === 0) {
+    return safePath === path ? url : `${safePath}${url.slice(at)}`
+  }
+  return withPairs(
+    safePath,
+    pairsWithout(url, new Set(resolved.invalid))
   )
 }
