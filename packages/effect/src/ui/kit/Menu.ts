@@ -1129,7 +1129,7 @@ const typeKey = (model: MenuModel, $: MenuUpdate, key: string) => {
   const from = model.active === null
     ? -1
     : items.findIndex((item) => item.value === model.active)
-  const { index, state } = Typeahead.step(model.typeahead, key, items, from)
+  const { index, state } = Typeahead.step(model.typeahead, key, items, from, { includeDisabled: true })
   const item = items[index]
   const moved = item === undefined
     ? {}
