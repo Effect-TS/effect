@@ -5,6 +5,7 @@ import {
   checkKeys,
   checkPaths,
   checkPlaced,
+  checkPropsSent,
   checkRemounts,
   checkShown,
   dev,
@@ -355,8 +356,6 @@ export interface Tree {
     | undefined
   transitions?: Transitions | undefined
   shared?: unknown
-  /** How many times each instance's `onPropsChange` sent a message in this flush. */
-  propsSent?: Map<Instance, number> | undefined
   drew?: boolean | undefined
   holds?:
     | ((child: Instance, inst: Instance, view: View.Child<any, any>) => boolean)
@@ -985,7 +984,6 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
     }
   }
   tree.scheduled = tree.flushing = false
-  tree.propsSent = undefined
   // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
   tree.committed = undefined
@@ -1783,8 +1781,8 @@ export const applyProps = (inst: Instance, props: unknown): boolean => {
   return !inst.closed
 }
 
-// Sends before the sync, so queries and Subscriptions key from the Model that answered the props. The
-// owner is mid-render or mid-sync, so nothing above needs rendering first.
+// Sends before the sync, so queries and Subscriptions key from the Model that answered the props. New props
+// come from a render, a sync or `setProps`, so nothing above needs rendering first.
 const propsChanged = (
   inst: Instance,
   onPropsChange: (props: unknown, previous: unknown) => unknown,
@@ -1793,38 +1791,16 @@ const propsChanged = (
   let message: unknown
   try {
     message = onPropsChange(inst.props, previous)
+    if (dev && message !== undefined) checkPropsSent(inst)
   } catch (error) {
     return fail(inst, "props", Cause.die(error))
   }
-  const tree = inst.tree
-  tree.entered++
-  try {
-    if (message !== undefined && countProps(inst) && deliver(inst, message, propsSource)) return
-    if (!inst.closed) inst.component["~sync"]?.(inst)
-  } finally {
-    leave(tree)
+  if (!(message !== undefined && deliver(inst, message, propsSource)) && !inst.closed) {
+    inst.component["~sync"]?.(inst)
   }
 }
 
 const propsSource = { _tag: "Props" } as const
-
-const countProps = (inst: Instance): boolean => {
-  const sent = inst.tree.propsSent ??= new Map()
-  const count = (sent.get(inst) ?? 0) + 1
-  sent.set(inst, count)
-  if (count <= 100) return true
-  fail(
-    inst,
-    "props",
-    Cause.die(
-      new Error(
-        inst.path +
-          " sent an onPropsChange message 100 times in one flush. A message that makes the parent change the props again loops: answer with a Model that settles."
-      )
-    )
-  )
-  return false
-}
 
 /** @internal */
 export const patchChild = (
@@ -2247,9 +2223,8 @@ export const mount = (
   return {
     instance,
     send: (message, source) => send(instance, message, source),
-    setProps: (props) => {
-      if (applyProps(instance, props)) markDirty(instance)
-    },
+    // Entered, so the Commands an `onPropsChange` message issues start once the instance has synced.
+    setProps: (props) => enter(tree, () => applyProps(instance, props) && markDirty(instance)),
     close: () => {
       if (tree.closed) return
       tree.closed = true
