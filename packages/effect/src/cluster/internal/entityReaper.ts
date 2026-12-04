@@ -19,7 +19,6 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }> = []
-    // Open while an entity may be resident
     const latch = Latch.makeUnsafe()
 
     const register = (options: {
@@ -50,7 +49,7 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
             )
           }
         }
-        // Activations reopen the latch synchronously, so this check cannot miss one
+        // Check and close without yielding to avoid losing an activation's wakeup.
         if (registered.every(({ servers }) => servers.size === 0)) latch.closeUnsafe()
       }
     }).pipe(Effect.forkScoped)

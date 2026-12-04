@@ -87,7 +87,7 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     yield* TestClock.adjust("30 seconds")
     assert.strictEqual((yield* liveLocks).length, 1)
 
-    // Preserves fixed 30s cadence when the previous refresh takes 8s to return
+    // The 8-second delay must not shift the next refresh past 60 seconds.
     yield* expireLock
     yield* TestClock.adjust("30 seconds")
     assert.strictEqual((yield* liveLocks).length, 1)
