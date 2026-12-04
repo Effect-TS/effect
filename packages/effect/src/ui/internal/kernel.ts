@@ -44,12 +44,13 @@ export interface Host<N = any> {
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
+  /** Returns `false` when it writes another value than `value`, such as for a blocked URL, so a list doesn't copy `node`. */
   readonly setAttr: (
     node: N,
     name: string,
     value: string | undefined,
     previous?: string | undefined
-  ) => void
+  ) => boolean | void
   readonly normalizeAttrs?:
     | ((
       node: N,
@@ -1608,17 +1609,24 @@ const refresh = (receiver: Instance, placed: Placed): void => {
   }
 }
 
-// The attribute values written while a list may copy its items, in order (see `creator`), and those of the
-// item being copied, with how many of them its copy has passed.
-let written: Array<string> | undefined
-let held: ReadonlyArray<string> = []
-let heldAt = 0
+/**
+ * The attribute values an item of a list that copies writes, in order (see `creator`): `out` takes them,
+ * `from` holds those of the item it copies, `at` counts how many of those its copy has passed, and `bad`
+ * is set when the host didn't take one as given, so the item isn't copied.
+ */
+interface Fill {
+  readonly out: Array<string>
+  readonly from: ReadonlyArray<string>
+  at: number
+  bad: boolean
+}
 
 const setAttrs = (
   host: Host,
   node: unknown,
   attrs: Readonly<Record<string, string>>,
-  copy?: unknown
+  copy?: unknown,
+  fill?: Fill
 ): void => {
   if (attrs === View.noFields) return
   if (host.normalizeAttrs !== undefined) {
@@ -1626,10 +1634,10 @@ const setAttrs = (
   }
   for (const name in attrs) {
     const value = attrs[name]
-    written?.push(value)
+    fill?.out.push(value)
     // A copy holds the attributes the item it copies wrote, so it skips those it writes the same.
-    const previous = copy ? held[heldAt++] : undefined
-    if (previous !== value) host.setAttr(node, name, value, previous)
+    const previous = copy ? fill!.from[fill!.at++] : undefined
+    if (previous !== value && host.setAttr(node, name, value, previous) === false && fill) fill.bad = true
   }
 }
 
@@ -1646,11 +1654,13 @@ const setProps = (
 // copy of that one's nodes, writing its texts and attributes as `create` would but for the attribute values
 // that item wrote already.
 
-/** The names of `attrs`, in writing order. */
-const names = (attrs: Readonly<Record<string, string>>): string => {
-  let out = ""
-  for (const name in attrs) out += name + " "
-  return out
+/** Whether `a` and `b` have attributes of the same names, in the same writing order. */
+const sameNames = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
+  const names: Array<string> = []
+  for (const name in a) names.push(name)
+  let index = 0
+  for (const name in b) if (names[index++] !== name) return false
+  return index === names.length
 }
 
 /**
@@ -1668,18 +1678,18 @@ const alike = (host: Host, a: View.Node<any, any>, b: View.Node<any, any>, copy:
     if (!alike(host, a.children[index]!, b.children[index]!, copy)) return false
   }
   return !!(copy || host.copies!(a.tag) && a.props === View.noFields && !a.mount && !a.owned?.length) &&
-    names(a.attrs) === names(b.attrs)
+    sameNames(a.attrs, b.attrs)
 }
 
 /** Creates new items under `parent`, in order, making each alike the one before from a copy of its nodes. */
-const creator = (inst: Instance, parent: unknown): (view: View.Node<any, any>) => Rec => {
+const creator = (inst: Instance, parent: unknown, outer?: Fill): (view: View.Node<any, any>) => Rec => {
   const host = inst.tree.host
   // Read once: hydration takes the served nodes, so it swaps in a host without one until its build returns.
   const clone = host.clone
   // The record of the last item, the copy it was made from, if `host` gave one, and the attribute values it wrote.
   let last: Rec | undefined
   let copy: unknown
-  let values: Array<string> = []
+  let values: ReadonlyArray<string> = []
   // Items that aren't alike the one before in a row, after two of which, as in a list of two kinds of item
   // taking turns, the rest are made without looking for a copy. A parent whose nodes aren't copied stops it too.
   let misses = clone ? 0 : 2
@@ -1692,20 +1702,16 @@ const creator = (inst: Instance, parent: unknown): (view: View.Node<any, any>) =
         if (!next) misses = 2
       } else misses++
     }
-    if (misses > 1) return create(inst, view, parent)
+    if (misses > 1) return create(inst, view, parent, undefined, outer)
     // An item made inside another's adds its values to the outer item's too.
-    const outer = written
-    const from = outer ? outer.length : 0
-    written = outer ?? []
-    held = values
-    heldAt = 0
-    try {
-      last = create(inst, view, parent, copy = next)
-    } finally {
-      values = outer ? written.slice(from) : written
-      written = outer
-    }
-    return last
+    const out = outer ? outer.out : []
+    const start = out.length
+    const fill: Fill = { out, from: values, at: 0, bad: false }
+    const rec = create(inst, view, parent, copy = next, fill)
+    values = outer ? out.slice(start) : out
+    if (fill.bad && outer) outer.bad = true
+    last = fill.bad ? undefined : rec
+    return rec
   }
 }
 
@@ -1714,18 +1720,26 @@ const createKids = (
   inst: Instance,
   node: unknown,
   views: ReadonlyArray<View.Node<any, any>>,
-  copy?: unknown
+  copy?: unknown,
+  fill?: Fill
 ): Array<Rec> | undefined => {
   if (views.length === 0) return
   const host = inst.tree.host
   const kids: Array<Rec> = new Array(views.length)
-  const next = copy || views.length < 2 ? undefined : creator(inst, node)
+  const next = copy || views.length < 2 ? undefined : creator(inst, node, fill)
   let kid = copy && host.firstOf!(node)
   for (let index = 0; index < views.length; index++) {
     if (copy) {
-      kids[index] = create(inst, views[index]!, node, kid)
+      kids[index] = create(inst, views[index]!, node, kid, fill)
       kid = host.nextOf(kid)
-    } else place(host, node, kids[index] = next ? next(views[index]!) : create(inst, views[index]!, node), null)
+    } else {
+      place(
+        host,
+        node,
+        kids[index] = next ? next(views[index]!) : create(inst, views[index]!, node, undefined, fill),
+        null
+      )
+    }
   }
   return kids
 }
@@ -1740,7 +1754,8 @@ export const create = (
   inst: Instance,
   view: View.Node<any, any>,
   parent?: unknown,
-  copy?: unknown
+  copy?: unknown,
+  fill?: Fill
 ): Rec => {
   const host = inst.tree.host
   switch (view._tag) {
@@ -1750,10 +1765,10 @@ export const create = (
     case "Element": {
       if (view.owned?.length) view = owned(inst, view, view.owned)
       const node = copy ?? host.createElement(view.tag, view.props, parent)
-      setAttrs(host, node, view.attrs, copy)
+      setAttrs(host, node, view.attrs, copy, fill)
       const views = view.children
       if (dev && views.length > 1) checkKeys(inst.path, views)
-      const kids = createKids(inst, node, views, copy)
+      const kids = createKids(inst, node, views, copy, fill)
       if (view.props !== View.noFields) setProps(host, node, view.props)
       host.made?.(node, inst)
       const rec = new Rec(view, node, kids, inst)

@@ -862,19 +862,15 @@ export const makeHost = (
         if (normalized !== "popover") inPlace.set(node, value ?? null)
         return
       }
-      if (
-        value !== undefined &&
-        url.blockedAttribute(element.localName, normalized, value)
-      ) {
-        value = undefined
-      }
+      const blocked = value !== undefined && url.blockedAttribute(element.localName, normalized, value)
+      if (blocked) value = undefined
       if (
         normalized !== "style" || element.style === undefined ||
         element.getAttribute("style") === (previous ?? null)
       ) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
-        return
+        return !blocked
       }
       const style = element.style
       const before = scratch ??= document.createElement("div").style

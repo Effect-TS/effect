@@ -1388,6 +1388,64 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect([...app.querySelectorAll("ul > li")].map((li) => li.getAttribute("title"))).toEqual(nine)
       }).pipe(Effect.scoped))
 
+    it.effect("an element alike the one before gets its own attributes when a root is mounted while the one before is built", () =>
+      Effect.gen(function*() {
+        const Inner = Html.component({ name: "Inner", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(h.div.attr("title", "B"), h.div.attr("title", "B"))
+        })
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        const inner = document.createElement("div")
+        const attrs = {
+          get title() {
+            Effect.runSync(Scope.provide(BrowserHost.mountEffect(Inner, {}, inner), scope))
+            return "A"
+          }
+        }
+        const Rows = Html.component({ name: "MountInGetter", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.section(View.withFields(h.div, { elementAttrs: attrs }) as typeof h.div, h.div.attr("title", "B"))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect(inner.querySelectorAll("div[title=B]").length).toBe(2)
+        expect([...app.querySelectorAll("div")].map((div) => div.getAttribute("title"))).toEqual(["A", "B"])
+      }).pipe(Effect.scoped))
+
+    it.effect("an element whose attribute names join to those of the one before isn't copied from it", () =>
+      Effect.gen(function*() {
+        const Rows = Html.component({ name: "JoinedNames", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(h.div.attr("id", "x").attr("title", "t"), h.div.attr("id title", "v"))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("div")].map((div) => div.getAttributeNames())).toEqual([["id", "title"], []])
+      }).pipe(Effect.scoped))
+
+    it.effect("elements alike those before them, some with a blocked URL, keep the order fresh writes give", () =>
+      Effect.gen(function*() {
+        const hrefs = ["javascript:alert(1)", "/ok", "javascript:alert(2)", "/ok", "/ok"]
+        const Rows = Html.component({ name: "BlockedUrls", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => {
+            const link = (href: string, index: number) => h.a.attr("href", href).attr("title", String(index))
+            // Alike links, then alike rows holding one.
+            return h.div(h.p(hrefs.map(link)), h.ul(hrefs.map((href, index) => h.li(link(href, index), h.span))))
+          }
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        const names = hrefs.map((href) => href === "/ok" ? ["href", "title"] : ["title"])
+        expect([...app.querySelectorAll("a")].map((a) => a.getAttributeNames())).toEqual([...names, ...names])
+      }).pipe(Effect.scoped))
+
     it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
       Effect.gen(function*() {
         if (customElements.get("x-marks-first") === undefined) {
