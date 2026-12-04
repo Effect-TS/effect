@@ -57,6 +57,7 @@ describe("Select", () => {
             expect(select.label(h.div)).type.toBe<Div>()
             expect(select.positioner(h.div)).type.toBe<Div>()
             expect(select.popup(h.div)).type.toBe<Div>()
+            expect(select.list(h.div)).type.toBe<Div>()
             expect(select.item({ element: h.div, value: "light" })).type.toBe<
               Div
             >()

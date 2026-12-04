@@ -42,7 +42,7 @@
  * `itemIndicator` and the scroll arrows return `undefined` while they're
  * hidden; a `keepMounted` field keeps the indicator and the scroll arrows
  * drawn. Every `item` value has to be in `items`, and `item` keys its
- * element with the value.
+ * element with the value; `list` and the scroll arrows key theirs too.
  *
  * In a `Field`, wrap the trigger and the positioner in `field.focusWithin`
  * and draw the trigger with `field.member`, so focus moving into the popup
@@ -222,6 +222,7 @@ import {
   fallbackLabelledBy,
   flag,
   idSelector,
+  type Keyed,
   type Named,
   ownStyle,
   separatorAttrs,
@@ -1831,7 +1832,7 @@ export const makeSelect = <V extends string>(
               : own
           }))
 
-      const list = p.part("div", (b) => {
+      const listPart = p.part("div", (b) => {
         listed = true
         const own = listbox(b).attr("id", listId)
         return aligned
@@ -1843,6 +1844,10 @@ export const makeSelect = <V extends string>(
           )
           : own.forward(named)
       })
+      const list = View.wrapPart(
+        listPart,
+        <B extends Keyed<"div">>(element: B): ReturnType<B["attr"]> => listPart(element.key(listId))
+      )
 
       const arrowStyle = Positioning.arrowStyle(side)
       const arrowPart = p.part("div", (b) =>
@@ -1933,6 +1938,7 @@ export const makeSelect = <V extends string>(
       const scrollArrow = (direction: "up" | "down") => {
         const visible = (direction === "up" ? model.scrollUp : model.scrollDown) && !touch &&
           shown
+        const key = p.id("scroll-arrow", direction)
         const part = p.part("div", (b) =>
           b.attrs({
             "aria-hidden": "true",
@@ -1949,13 +1955,13 @@ export const makeSelect = <V extends string>(
             ))
         return View.wrapPart(
           part,
-          <B extends View.PartTarget<"div">>(
+          <B extends Keyed<"div">>(
             { element, keepMounted }: {
               readonly element: B
               readonly keepMounted?: boolean | undefined
             }
           ): ReturnType<B["attr"]> | undefined => {
-            const applied = part(element)
+            const applied = part(element.key(key))
             return visible || keepMounted === true ? applied : undefined
           }
         )

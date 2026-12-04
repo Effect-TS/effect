@@ -119,4 +119,15 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.keyboard.press("Enter")
   const picked = await page.locator("#trigger").textContent()
   expect(picked === "Item 61", "ArrowDown and Enter then pick Item 61", picked)
+
+  // Scrolling to the bottom hides the down arrow; a sibling after it must keep its node.
+  await page.keyboard.press("Enter")
+  await page.locator("[data-select-scroll-arrow=down]").waitFor()
+  await page.evaluate(() => {
+    globalThis.footer = document.getElementById("footer")
+  })
+  await page.keyboard.press("End")
+  await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
+  const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
+  expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
 }, { root: import.meta.dirname })

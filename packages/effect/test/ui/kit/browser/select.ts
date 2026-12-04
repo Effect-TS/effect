@@ -105,7 +105,8 @@ const ScrollPage = Html.component({
                   )
                 )
               ),
-              select.scrollDownArrow({ element: h.div })?.children("▼")
+              select.scrollDownArrow({ element: h.div })?.children("▼"),
+              h.div.attr("id", "footer").children("Footer")
             )
           )
         )
