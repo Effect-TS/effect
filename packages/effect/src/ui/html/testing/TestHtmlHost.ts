@@ -9,8 +9,20 @@
  *
  * Removing the focused element or making it unfocusable clears focus
  * without events on its tree's next commit. Restoring the element does
- * not restore focus. Other operations are no-ops: `measure` returns a
- * zero-sized box; `requestSubmit` and `showPicker` return `false`.
+ * not restore focus.
+ *
+ * On watched roots, showing a `dialog` through `.modal(true)` or `.open(true)`
+ * moves focus at commit to its first focusable descendant with `autofocus`,
+ * else its first focusable descendant, else the dialog itself. Closing,
+ * removing or switching the mode of a shown dialog restores focus to the
+ * element that had focus when it opened (for modal dialogs, or when focus
+ * is inside a non-modal dialog) if that element can still take focus.
+ * `HtmlPlay` watches its root for the play's scope, including dialogs
+ * already open at mount. With `TestHost.mount` alone, a tree is watched
+ * after the first `HtmlCommand.focus` into it (adopting already-open
+ * dialogs without moving focus) while it holds focus or a shown dialog.
+ * Other operations are no-ops: `measure` returns a zero-sized box;
+ * `requestSubmit` and `showPicker` return `false`.
  *
  * `HtmlPlay` creates this host when no `Html.Host` is provided. Provide
  * `layer()` alongside `TestHost.layer()` to use it with `TestHost.mount`
@@ -133,6 +145,57 @@ const contains = (
   node: TestHost.TestElement | undefined
 ): boolean => node !== undefined && play.ancestors(node).includes(at)
 
+const rootOf = (
+  node: TestHost.TestElement | undefined
+): TestHost.TestElement | undefined => {
+  if (node === undefined) return undefined
+  const root = play.ancestors(node).at(-1)
+  return root?.tag === "#root" ? root : undefined
+}
+
+const hasAutofocus = (node: TestHost.TestElement): boolean =>
+  node.props.autofocus === true ||
+  (node.props.autofocus === undefined && node.attrs.autofocus !== undefined)
+
+const showingDialogs = (
+  root: TestHost.TestElement
+): Map<TestHost.TestElement, boolean> => {
+  const out = new Map<TestHost.TestElement, boolean>()
+  const walk = (node: TestHost.TestElement) => {
+    for (const child of node.children) {
+      if (!("tag" in child)) continue
+      const element = child as TestHost.TestElement
+      const open = element.props.open
+      if (element.tag === "dialog" && (open === true || open === "modal")) {
+        out.set(element, open === "modal")
+      }
+      walk(element)
+    }
+  }
+  walk(root)
+  return out
+}
+
+const dialogTarget = (dialog: TestHost.TestElement): TestHost.TestElement => {
+  let first: TestHost.TestElement | undefined
+  const walk = (
+    node: TestHost.TestElement
+  ): TestHost.TestElement | undefined => {
+    for (const child of node.children) {
+      if (!("tag" in child)) continue
+      const element = child as TestHost.TestElement
+      if (canFocus(element)) {
+        if (hasAutofocus(element)) return element
+        first ??= element
+      }
+      const found = walk(element)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return walk(dialog) ?? first ?? dialog
+}
+
 /**
  * Creates a test host with focus tracking and optional operation overrides.
  *
@@ -142,24 +205,138 @@ const contains = (
  */
 export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
   let active: TestHost.TestElement | undefined
-  let offCommit: (() => void) | undefined
+  let activeRoot: TestHost.TestElement | undefined
   let pointer = false
-  const set = (to: TestHost.TestElement | undefined) => {
-    offCommit?.()
-    active = to
-    // Clear stale focus on commit, even if no test reads it between renders.
-    offCommit = to === undefined
-      ? undefined
-      : onCommit.get(play.ancestors(to).at(-1)!)?.(activeElement)
+  const roots = new Map<
+    TestHost.TestElement,
+    { readonly off: () => void; pinned: number }
+  >()
+  const shown = new Map<TestHost.TestElement, {
+    readonly root: TestHost.TestElement
+    readonly modal: boolean
+    readonly previous: TestHost.TestElement | undefined
+  }>()
+  const hasShown = (root: TestHost.TestElement): boolean => {
+    for (const record of shown.values()) {
+      if (record.root === root) return true
+    }
+    return false
+  }
+  const prune = (root: TestHost.TestElement) => {
+    const entry = roots.get(root)
+    if (
+      entry === undefined || entry.pinned > 0 || activeRoot === root ||
+      hasShown(root)
+    ) return
+    entry.off()
+    roots.delete(root)
   }
   const activeElement = () => {
-    if (active !== undefined && !canFocus(active)) set(undefined)
+    if (active !== undefined && !canFocus(active)) {
+      const previousRoot = activeRoot
+      active = undefined
+      activeRoot = undefined
+      if (previousRoot !== undefined) prune(previousRoot)
+    }
     return active
   }
-  const move = (to: TestHost.TestElement | undefined): boolean | undefined => {
-    const from = activeElement()
+  const commit = (root: TestHost.TestElement, adopt: boolean) => {
+    const now = showingDialogs(root)
+    if (adopt) {
+      for (const [dialog, modal] of now) {
+        if (!shown.has(dialog)) {
+          shown.set(dialog, { root, modal, previous: undefined })
+        }
+      }
+      activeElement()
+      prune(root)
+      return
+    }
+    // Defer newly-opening modals so closing dialogs and earlier modals in
+    // document order see the tree before later modals make it inert.
+    const deferred: Array<TestHost.TestElement> = []
+    for (const [dialog, modal] of now) {
+      if (modal && shown.get(dialog)?.modal !== true) {
+        dialog.props.open = false
+        deferred.push(dialog)
+      }
+    }
+    try {
+      for (const [dialog, record] of Array.from(shown).reverse()) {
+        if (record.root !== root || now.get(dialog) === record.modal) continue
+        shown.delete(dialog)
+        const from = rootOf(active) !== undefined ? active : undefined
+        if (
+          record.previous !== undefined &&
+          (record.modal || contains(dialog, active)) &&
+          canFocus(record.previous)
+        ) {
+          move(record.previous, from)
+        }
+      }
+      activeElement()
+      for (const [dialog, modal] of now) {
+        if (shown.has(dialog)) continue
+        const from = activeElement()
+        if (modal) dialog.props.open = "modal"
+        shown.set(dialog, { root, modal, previous: from })
+        move(dialogTarget(dialog), from)
+      }
+    } finally {
+      for (const dialog of deferred) dialog.props.open = "modal"
+    }
+    activeElement()
+    prune(root)
+  }
+  const ensure = (
+    root: TestHost.TestElement,
+    adopt: boolean,
+    pin: boolean
+  ) => {
+    let entry = roots.get(root)
+    if (entry !== undefined) {
+      if (pin) entry.pinned++
+      return entry
+    }
+    const subscribe = onCommit.get(root)
+    if (subscribe === undefined) return undefined
+    entry = { off: subscribe(() => commit(root, false)), pinned: pin ? 1 : 0 }
+    roots.set(root, entry)
+    commit(root, adopt)
+    return entry
+  }
+  const watch = (root: TestHost.TestElement): (() => void) => {
+    const entry = ensure(root, false, true)
+    if (entry === undefined) return () => {}
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      entry.pinned--
+      if (entry.pinned > 0) return
+      for (const [dialog, record] of shown) {
+        if (record.root === root) shown.delete(dialog)
+      }
+      if (activeRoot === root) {
+        active = undefined
+        activeRoot = undefined
+      }
+      entry.off()
+      roots.delete(root)
+    }
+  }
+  const move = (
+    to: TestHost.TestElement | undefined,
+    from = activeElement()
+  ): boolean | undefined => {
     if (from === to || (to !== undefined && !canFocus(to))) return undefined
-    set(to)
+    const previousRoot = activeRoot
+    active = to
+    activeRoot = rootOf(to)
+    if (activeRoot !== undefined) ensure(activeRoot, true, false)
+    if (previousRoot !== undefined && previousRoot !== activeRoot) {
+      prune(previousRoot)
+    }
     let handled: boolean | undefined
     const fire = (
       node: TestHost.TestElement,
@@ -200,7 +377,8 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     input: (next) => {
       pointer = next
     },
-    move
+    move: (to) => move(to),
+    watch
   })
   return host
 }
