@@ -760,12 +760,13 @@ const TrackDialog = Mount.makeStream(
           return
         }
         const edge = event.shiftKey ? first : last
-        // A programmatically focused element can sit beyond the tab stops.
-        const pastEdge = isHTMLElement(focused) && root.contains(focused) &&
-          focused.hasAttribute("tabindex") && focused.tabIndex < 0 &&
+        if (
+          focused === null || !node.contains(focused) || focused === edge ||
           (focused.compareDocumentPosition(edge) &
-            (event.shiftKey ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING)) !== 0
-        if (!node.contains(focused) || focused === edge || pastEdge || (event.shiftKey && focused === root)) {
+              (event.shiftKey
+                ? Node.DOCUMENT_POSITION_FOLLOWING
+                : Node.DOCUMENT_POSITION_PRECEDING)) !== 0
+        ) {
           const to = event.shiftKey ? last : first
           if (takes(to, true)) return event.preventDefault()
           // Chromium can't focus a `<details>` without a summary from script,

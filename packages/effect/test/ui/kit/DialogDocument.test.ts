@@ -1066,7 +1066,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
-  it.effect("Tab wraps from programmatically focused elements at the edges", () =>
+  it.effect("Tab wraps from static focus targets at the dialog edges and preserves order between controls", () =>
     Effect.gen(function*() {
       yield* mountPage({})
       const first = byId("first")
@@ -1076,12 +1076,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const end = document.createElement("div")
       wrapper.tabIndex = middle.tabIndex = end.tabIndex = -1
       first.before(wrapper)
-      wrapper.append(first)
-      second.before(middle)
-      second.after(end)
+      wrapper.append(first, middle, second, end)
 
       wrapper.focus()
-      assert.strictEqual(document.activeElement, wrapper)
+      assert.isFalse(tab())
       assert.isTrue(tab(true))
       assert.strictEqual(document.activeElement, second)
 
@@ -1090,7 +1088,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isFalse(tab(true))
 
       end.focus()
-      assert.strictEqual(document.activeElement, end)
+      assert.isFalse(tab(true))
       assert.isTrue(tab())
       assert.strictEqual(document.activeElement, first)
     }))
@@ -1101,7 +1099,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* mountPage({})
       const popup = document.querySelector(".popup-a")!
       for (
-        const [html, wraps] of [
+        const [html, tabbable] of [
           ["<div contenteditable></div>", true],
           ["<div contenteditable=\"true\"></div>", true],
           ["<div contenteditable=\"plaintext-only\"></div>", true],
@@ -1113,9 +1111,9 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ) {
         popup.insertAdjacentHTML("beforeend", html)
         const last = popup.lastElementChild as HTMLElement
-        last.focus()
-        assert.strictEqual(tab(), wraps, html)
-        if (wraps) assert.strictEqual(document.activeElement?.id, "first", html)
+        byId("first").focus()
+        assert.isTrue(tab(true), html)
+        assert.strictEqual(document.activeElement === last, tabbable, html)
         last.remove()
       }
       // When script can't focus the disclosure, the wrap leaves the move to the browser.
