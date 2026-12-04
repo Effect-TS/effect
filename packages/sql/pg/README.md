@@ -180,3 +180,36 @@ const program = Effect.gen(function*() {
 ```
 
 Inside `withTransaction` it runs on the transaction's connection.
+
+## Statement metadata
+
+A plain statement resolves to its rows, so an `UPDATE` without `RETURNING`
+gives `[]` whether it changed no rows or many. Run it with `.raw` to get the
+full `PgConnection.Result`, which includes `command` and `rowCount` from the
+server's command tag:
+
+```ts
+import { PgClient, type PgConnection } from "@effect/sql-pg"
+import { Effect } from "effect"
+
+const deactivateUsers = Effect.fn("deactivateUsers")(function*(before: Date) {
+  const sql = yield* PgClient.PgClient
+  const result = (yield* sql`UPDATE users SET active = false WHERE last_seen < ${before}`.raw) as PgConnection.Result
+  // result.command: "UPDATE"
+  // result.rowCount: 0 when nothing matched
+  yield* Effect.annotateCurrentSpan("rows_affected", result.rowCount)
+  return result.rowCount
+})
+```
+
+- `.raw` resolves to `unknown`, so cast it to `PgConnection.Result`.
+- The statement's own span has ended by the time `.raw` returns, so record the
+  count on a span you own, as `Effect.fn` does above.
+- `command` is the first word of the tag (`CREATE TABLE` gives `"CREATE"`), and
+  `rowCount` is `0` for commands that report no count.
+- `.raw` skips the client's transforms. Identifiers from `sql("firstName")`,
+  `sql.insert` and `sql.update` are sent as written, and `RETURNING` rows keep
+  the server's column names. With `transformQueryNames`, use
+  `sql.queryTextValues(...statement.compile())` instead: it returns `command`
+  and `rowCount` with the values as text.
+- `sql.batch` and `.stream` do not expose statement metadata.
