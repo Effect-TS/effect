@@ -782,6 +782,36 @@ describe("Combobox in a document", { concurrent: false }, () => {
         pointerAt(item("grape"), "pointermove", 24)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
+        // Typing puts the list back under keyboard control while the pointer stays
+        // on the same item; the first move within that item highlights it again.
+        type("a")
+        yield* tick
+        keydown(input(), "ArrowDown")
+        keydown(input(), "ArrowDown")
+        yield* tick
+        assert.strictEqual(highlighted(), "apricot")
+        pointerAt(item("grape"), "pointermove", 28)
+        yield* tick
+        assert.strictEqual(highlighted(), "grape")
       }).pipe(Effect.scoped))
   }
+
+  it.effect("with the input in the popup, moving over the input leaves the list under keyboard control", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ inputInPopup: true })
+      byId("trigger").focus()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      pointerAt(input(), "pointerover", 10)
+      pointerAt(input(), "pointermove", 14)
+      yield* tick
+      pointerAt(item("banana"), "pointerover", 20)
+      pointerAt(item("banana"), "pointerenter", 20)
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      pointerAt(item("banana"), "pointermove", 24)
+      yield* tick
+      assert.strictEqual(highlighted(), "banana")
+    }).pipe(Effect.scoped))
 })

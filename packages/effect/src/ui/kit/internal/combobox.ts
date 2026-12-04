@@ -27,7 +27,7 @@ import {
 } from "./attributes.ts"
 import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./blocker.ts"
 import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
-import { byAttribute, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
+import { byAttribute, elementOf, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
 import { methodOf, onHover, watchPointerMoves } from "./interaction.ts"
@@ -190,7 +190,7 @@ export const Message = UiSchema.TaggedEnum({
   PressedChipArrow: { key: Schema.String },
   EnteredItem: { value: Schema.String },
   LeftItem: { value: Schema.String },
-  MovedPointer: {},
+  MovedPointer: { value: Schema.NullOr(Schema.String) },
   PressedItem: { value: Schema.String },
   ReleasedItem: { value: Schema.String, button: Schema.Number },
   ClickedItem: { value: Schema.String, pointerType: Schema.String },
@@ -218,7 +218,6 @@ export const Model = Schema.Struct({
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
   pointer: Schema.Boolean,
-  hovered: Schema.NullOr(Schema.String),
   autoFirst: Schema.Boolean,
   saved: Schema.NullOr(Schema.String),
   queryChanged: Schema.Boolean,
@@ -249,7 +248,6 @@ export const init = (): Model => ({
   active: null,
   activeByKey: false,
   pointer: false,
-  hovered: null,
   autoFirst: false,
   saved: null,
   queryChanged: false,
@@ -496,7 +494,6 @@ const open = <E, V extends string>(
     closeMethod: null,
     focusLeft: false,
     pointer: false,
-    hovered: null,
     pressedItem: null,
     typeahead: Typeahead.reset,
     pressing: reason === "trigger-press" && props.inputInPopup === true &&
@@ -555,7 +552,6 @@ const dismiss = <E, V extends string>(
     closeMethod: method,
     focusLeft,
     pointer: false,
-    hovered: null,
     pressing: false,
     completion: null
   })
@@ -811,7 +807,6 @@ const pressInputKey = <E, V extends string>(
 const ListArgs = Schema.Struct({
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
-  watchPointer: Schema.Boolean,
   query: Schema.String,
   virtualized: Schema.Boolean,
   owner: Schema.String,
@@ -1102,14 +1097,6 @@ const watch = (
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("mousedown", onMouseDown, { signal })
         node.addEventListener("keydown", onKeyDown, { signal })
-        watchPointerMoves(node, signal, (event) => {
-          if (
-            current.open && current.list.watchPointer &&
-            !blocking.owns(node, event.target)
-          ) {
-            send(Message.MovedPointer())
-          }
-        })
         hold()
         raiseAbove(node)
         if (current.open) opening()
@@ -1162,7 +1149,13 @@ const TrackCombobox = Mount.makeStream(
 
 const TrackComboboxList = Mount.makeStream(
   "TrackComboboxList",
-  { args: { list: ListArgs, css: Schema.Boolean } },
+  {
+    args: {
+      list: Schema.NullOr(ListArgs),
+      css: Schema.Boolean,
+      watchPointer: Schema.Boolean
+    }
+  },
   (node: HTMLElement, args, changes) =>
     Stream.callback<Message>((queue) => {
       let current = args
@@ -1171,8 +1164,15 @@ const TrackComboboxList = Mount.makeStream(
       const controller = new AbortController()
       return Effect.acquireRelease(
         Effect.sync(() => {
-          watchPointerMoves(node, controller.signal, () => {
-            if (current.list.watchPointer) send(Message.MovedPointer())
+          watchPointerMoves(node, controller.signal, (event) => {
+            if (!current.watchPointer) return
+            const target = elementOf(event.target)
+            if (target?.closest("[role=listbox],[role=grid]") !== node) return
+            const item = target.closest("[data-combobox-item]")
+            const value = item?.closest("[role=listbox],[role=grid]") === node
+              ? item.getAttribute("data-combobox-item")
+              : null
+            send(Message.MovedPointer({ value }))
           })
           follow(args.list)
         }).pipe(
@@ -1425,26 +1425,16 @@ export const make = <P, E, V extends string = string>(
     },
     RequestedChipRemoval: ($, { reason, value }) => removeChip($, s($), value, reason),
     PressedChipArrow: ($, { key }) => open($, s($), "list-navigation", "keyboard", key),
-    EnteredItem: ($, { value }) => {
-      const next = $.evolve({ hovered: value })
-      return next.model.pointer ? hover(next, s($), value) : next
-    },
-    LeftItem: ($, { value }) => {
-      if ($.model.hovered !== value) return $.model
-      const next = $.evolve({ hovered: null })
-      return next.model.pointer ? hover(next, s($), null) : next
-    },
-    MovedPointer: ($) => {
+    EnteredItem: ($, { value }) => $.model.pointer ? hover($, s($), value) : $.model,
+    LeftItem: ($, { value }) => $.model.pointer && $.model.active === value ? hover($, s($), null) : $.model,
+    MovedPointer: ($, { value }) => {
       const props = s($)
       if ($.model.pointer || !navigableOf(props)) return $.model
-      const hovered = $.model.hovered
-      const present = hovered !== null &&
-        shownOf($.model, props).some((item) => item.value === hovered)
-      const next = $.evolve({
-        pointer: true,
-        hovered: present ? hovered : null
-      })
-      return present ? hover(next, props, hovered) : next
+      const next = $.evolve({ pointer: true })
+      return value !== null &&
+          shownOf($.model, props).some((item) => item.value === value)
+        ? hover(next, props, value)
+        : next
     },
     PressedItem: ($, { value }) => $.evolve({ pressedItem: value }),
     ReleasedItem: ($, { button, value }) => {
@@ -1463,13 +1453,7 @@ export const make = <P, E, V extends string = string>(
     ShowedPopup: ($) =>
       $.evolve(
         s($).open
-          ? {
-            mounted: true,
-            closeMethod: null,
-            focusLeft: false,
-            pointer: false,
-            hovered: null
-          }
+          ? { mounted: true, closeMethod: null, focusLeft: false, pointer: false }
           : { mounted: true }
       ),
     RenderedFirstFrame: ($) => s($).open ? $.evolve({ started: true }) : $.model,
@@ -1483,7 +1467,6 @@ export const make = <P, E, V extends string = string>(
         mounted: false,
         started: false,
         pointer: false,
-        hovered: null,
         queryChanged: false,
         closeQuery: null,
         pressedItem: null,
@@ -1574,7 +1557,6 @@ export const make = <P, E, V extends string = string>(
     const listArgs: ListArgs = {
       active: highlighted === null ? null : itemId(highlighted),
       scroll: model.activeByKey,
-      watchPointer: hovers && !model.pointer,
       query: props.inputValue,
       virtualized: props.virtualized === true,
       owner,
@@ -2031,8 +2013,14 @@ export const make = <P, E, V extends string = string>(
         "aria-readonly": readOnly ? "true" : undefined,
         "data-empty": flag(listEmpty)
       }).forward(labelledBy)
-      return inline
-        ? decorated.onMount(TrackComboboxList({ list: listArgs, css }))
+      return inline || hovers
+        ? decorated.onMount(
+          TrackComboboxList({
+            list: inline ? listArgs : null,
+            css: inline && css,
+            watchPointer: hovers && !model.pointer
+          })
+        )
         : decorated
     })
 
@@ -2052,6 +2040,7 @@ export const make = <P, E, V extends string = string>(
         b.attrs({
           id: itemId(value),
           role: grid ? "gridcell" : "option",
+          "data-combobox-item": value,
           "aria-selected": selectable ? `${selected}` : undefined,
           "aria-disabled": off ? "true" : undefined,
           "data-selected": flag(selected),
