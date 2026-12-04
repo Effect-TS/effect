@@ -270,6 +270,7 @@ describe("service extraction types", () => {
 
   it("accepts a layer that provides nothing, such as the live services, on every spec", () => {
     expect(Test.test({ label: "t", layer: TestServices.live })(Effect.void)).type.toBe<Test.Spec<never, never>>()
+    expect(Test.fn({ label: "f", layer: TestServices.live })(() => {})).type.toBe<Test.Spec<never, never>>()
     expect(Test.suite({ label: "s", layer: TestServices.live })([Test.test("t")(Effect.void)])).type.toBe<
       Test.Spec<never, never>
     >()
@@ -281,5 +282,10 @@ describe("service extraction types", () => {
         yield* Test.test("t")(Effect.service(A))
       })
     ).type.toBe<Test.Root>()
+  })
+
+  it("takes a layer on a plain function test, whose needs it keeps", () => {
+    expect(Test.fn({ label: "f", layer: layerAFromB })(() => {})).type.toBe<Test.Spec<B, never>>()
+    expect(Test.fn("f")(() => {})).type.toBe<Test.Spec<never, never>>()
   })
 })

@@ -313,6 +313,18 @@ export default Test.root("Specs")(function*() {
           assert.include(failureText(run, run.tests[0].id), message)
         })
       }
+
+      yield* Test.test("the layer of its options is built around the function")(function*() {
+        const { note, notes } = makeNotes()
+        const fixture = Layer.effectDiscard(Effect.acquireRelease(note("built"), () => note("released")))
+        const run = yield* runSpec(
+          Test.fn({ label: "with layer", layer: fixture })(() => {
+            notes.push("body")
+          })
+        )
+        assert.deepStrictEqual(outcomes(run), { "with layer": "Succeeded" })
+        assert.deepStrictEqual(notes, ["built", "body", "released"])
+      })
     })
 
     yield* Test.suite("failing, dying and interrupting bodies fail with their cause")(function*() {

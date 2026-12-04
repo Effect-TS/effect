@@ -649,7 +649,8 @@ export const test = <L extends Layer.Any = never>(labelOrOptions: string | TestO
 /**
  * Creates a test from its label, or its options, and then a plain or `async`
  * function, and waits for the Promise it returns. A function that throws or
- * rejects fails the test.
+ * rejects fails the test. A `layer` of its options is built around it, as
+ * around any test, for what the layer does, such as running live.
  *
  * **Example** (Plain and async tests)
  *
@@ -669,7 +670,8 @@ export const test = <L extends Layer.Any = never>(labelOrOptions: string | TestO
  * @since 4.1.8
  */
 export const fn =
-  (labelOrOptions: string | TestOptions) => <Out extends void | PromiseLike<unknown>>(f: () => Out): Spec<never> =>
+  <L extends Layer.Any = never>(labelOrOptions: string | TestOptions<L>) =>
+  <Out extends void | PromiseLike<unknown>>(f: () => Out): Provided<never, never, never, L> =>
     test(labelOrOptions)(Effect.suspend(() => {
       const out = f()
       return Predicate.isPromiseLike(out) ? Effect.asVoid(Effect.promise(() => out)) : Effect.void
