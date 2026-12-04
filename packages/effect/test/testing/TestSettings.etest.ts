@@ -94,6 +94,7 @@ export default Test.root("TestSettings")(function*() {
           Test.test("d")(Effect.void)
         ]),
         Test.dynamic("a dynamic suite")(Effect.never),
+        Test.dynamic("a dynamic release")(Effect.as(hangs, [Test.test("made")(Effect.void)])),
         // a nearer timeout is the suite's own too, and the one of its tests
         Test.suite({ label: "raised", timeout: "1 minute", shared: Layer.effectDiscard(Effect.sleep(30)) })([
           Test.test("e")(Effect.void)
@@ -115,6 +116,8 @@ export default Test.root("TestSettings")(function*() {
       "test d: Succeeded",
       "suite a release: Timeout of 20ms exceeded while cleaning up",
       "suite a dynamic suite: Timeout of 20ms exceeded while setting up",
+      "test made: Succeeded",
+      "suite a dynamic release: Timeout of 20ms exceeded while cleaning up",
       "test e: Succeeded"
     ])
     assert.deepStrictEqual(ran, ["afterAll before the release"])

@@ -746,58 +746,103 @@ const walkGroup = (
   })
 }
 
-// A dynamic suite that could not make its spec: discovered without tests,
-// and failed with `cause`
-const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<void> => {
+// A dynamic suite that failed with `cause` without what it made running:
+// started, failed and ended, with what it recorded
+const failDynamic = (
+  at: Position,
+  cause: Cause.Cause<unknown>,
+  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
+): Effect.Effect<void> => {
   const { id, labels, run } = at
   return Effect.forEach(
     [
-      { _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } },
       { _tag: "SuiteStarted", id, labels },
       { _tag: "SuiteFailed", id, labels, cause },
-      { _tag: "SuiteEnded", id, labels, annotations: TestAnnotation.empty }
+      { _tag: "SuiteEnded", id, labels, annotations }
     ] as const,
     run.emit,
     { discard: true }
   )
 }
 
-// Makes a dynamic suite's spec, with what the suite it is in runs with, the
-// `shared` layers above it and its own, within its timeout, in a scope
-// that stays open until what it made has run. What it logs is recorded on
-// that suite.
+// A dynamic suite is discovered without tests until it has made them
+const discoverEmpty = (at: Position): Effect.Effect<void> =>
+  at.run.emit({
+    _tag: "Discovered",
+    root: { _tag: "Suite", id: at.id, labels: at.labels, selected: true, children: [] }
+  })
+
+// Makes a dynamic suite's suite and walks it. It is a suite of the one it is
+// in: it runs with what that one's `shared` layers provide and its own, a
+// logger and a console of its own, and records on itself. Making it is its
+// setup, within its timeout, and releasing what that acquired its cleanup,
+// within its timeout again, once what it made has run. The suite it made
+// takes its place, at its id, and is the same suite: it records on it too.
 const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
   // discovered with no children already
   if (isIgnoredNow(path)) return Effect.void
-  if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
+  if (at.setupFailure !== undefined) {
+    return Effect.andThen(discoverEmpty(at), failDynamic(at, at.setupFailure))
+  }
   const settings = TestSettings.override(run.settings, overridesOf(path))
-  const made = Effect.gen(function*() {
-    if (yield* isIgnored(path, run)) return undefined
-    // it is in the suite above it, with a `shared` layer of its own
-    const memoMap = Layer.forkMemoMapUnsafe(at.suite.memoMap)
-    const shared = yield* buildLayer(spec.config.shared, suiteContext(run, at.suite, at.suites), memoMap)
-    const suite: SuiteState = { ...at.suite, shared, memoMap }
-    const suites = [...at.suites, suite]
-    const made = yield* Effect.provide(spec.make, suiteContext(run, suite, suites))
-    return { made, suite, suites }
-  }).pipe(
-    Effect.provideService(TestAnnotation.CurrentRecorder, at.suite.recorder),
-    Effect.provideService(TestSettings.CurrentSettings, settings)
-  )
-  return Effect.scoped(Effect.flatMap(
-    attempt(made, settings.timeout, "setting up"),
-    Exit.match({
-      onFailure: (cause) => failDynamic(at, cause),
-      // what it made takes its place, at its id; an ignored one made nothing
-      onSuccess: (result) =>
-        result === undefined
-          ? run.emit({ _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } })
-          : run.emit({ _tag: "Discovered", root: discover(result.made, id, labels, path, run.selection) }).pipe(
-            Effect.andThen(walkSelected(result.made, { ...at, suite: result.suite, suites: result.suites }))
-          )
-    })
-  ))
+  return Effect.scoped(Effect.gen(function*() {
+    const state = yield* makeSuiteState(at.suite.memoMap)
+    const acquired = yield* forkScope
+    const made = yield* attempt(
+      Effect.gen(function*() {
+        if (yield* isIgnored(path, run)) return undefined
+        const shared = yield* buildLayer(spec.config.shared, suiteContext(run, state, at.suites), state.memoMap)
+        const suite: SuiteState = { ...state, shared }
+        const suites = [...at.suites, suite]
+        const made = yield* Effect.provide(spec.make, suiteContext(run, suite, suites))
+        return { made, suite, suites }
+      }).pipe(
+        Effect.provideService(TestAnnotation.CurrentRecorder, state.recorder),
+        Effect.provideService(TestSettings.CurrentSettings, settings),
+        Effect.provideService(Scope.Scope, acquired.scope)
+      ),
+      settings.timeout,
+      "setting up"
+    )
+    if (Exit.isFailure(made)) {
+      yield* acquired.abandon
+      return yield* Effect.andThen(discoverEmpty(at), failDynamic(at, made.cause, state.recorder.annotations()))
+    }
+    // an ignored one made nothing
+    if (made.value === undefined) return yield* discoverEmpty(at)
+    const { suite, suites } = made.value
+    yield* run.emit({ _tag: "Discovered", root: discover(made.value.made, id, labels, path, run.selection) })
+    let released: Exit.Exit<void, unknown> | undefined
+    const release = Effect.suspend(() =>
+      Effect.flatMap(attempt(acquired.release, settings.timeout, "cleaning up"), (exit) => {
+        released = exit
+        return acquired.abandon
+      })
+    )
+    yield* walkSuite(
+      made.value.made,
+      { ...at, suite, suites },
+      // the same suite, with the `shared` layer and the layers that it has itself
+      { ...suite, shared: Context.empty(), memoMap: Layer.forkMemoMapUnsafe(suite.memoMap) },
+      // released before the suite ends, which fails when that fails
+      Effect.andThen(
+        release,
+        Effect.suspend(() =>
+          released !== undefined && Exit.isFailure(released)
+            ? run.emit({ _tag: "SuiteFailed", id, labels, cause: released.cause })
+            : Effect.void
+        )
+      )
+    )
+    // the suite did not run: nothing beneath was selected, or the run bailed
+    if (released === undefined) {
+      yield* release
+      if (released !== undefined && Exit.isFailure(released)) {
+        yield* failDynamic(at, (released as Exit.Failure<void, unknown>).cause, state.recorder.annotations())
+      }
+    }
+  }))
 }
 
 // Sets a suite up around what `walk` runs beneath it, once, within its
@@ -850,27 +895,41 @@ const setUp = (
   )
 }
 
+// Walks a suite that has a selected test, with the state `suite`: sets it up
+// around its children when it has a `shared` layer or `all` hooks, and runs
+// `after` once they have run, before it ends.
+const walkSuite = (
+  spec: Test.Suite<any, any>,
+  at: Position,
+  suite: SuiteState,
+  after?: Effect.Effect<void, never, any>
+): Effect.Effect<void, never, any> => {
+  if (at.run.selection !== undefined && !hasSelected(spec, at.id, at.labels, at.path, at.run.selection)) {
+    return Effect.void
+  }
+  const inner: Position = {
+    ...at,
+    labels: labelsOf(at.labels, spec.label),
+    path: [...at.path, spec.config],
+    suites: [...at.suites, suite],
+    suite,
+    concurrency: spec.config.concurrency ?? at.concurrency
+  }
+  const hooks = spec.config.hooks.filter((hook) => hook._tag === "All")
+  const entries = spec.children.map((child, index) => [String(index), child] as const)
+  const setsUp = (hooks.length > 0 || spec.config.shared !== undefined) && at.setupFailure === undefined &&
+    !isIgnoredNow(inner.path)
+  return walkGroup(entries, inner, (walk) => {
+    const walked = setsUp ? setUp(spec.config, hooks, inner, walk) : walk(inner)
+    return after === undefined ? walked : Effect.andThen(walked, after)
+  })
+}
+
 const walk = (spec: Test.Spec.Any, at: Position): Effect.Effect<void, never, any> => {
   const { id, run } = at
   switch (spec._tag) {
     case "Suite":
-      return Effect.flatMap(makeSuiteState(at.suite.memoMap), (suite) => {
-        const inner: Position = {
-          ...at,
-          labels: labelsOf(at.labels, spec.label),
-          path: [...at.path, spec.config],
-          suites: [...at.suites, suite],
-          suite,
-          concurrency: spec.config.concurrency ?? at.concurrency
-        }
-        const hooks = spec.config.hooks.filter((hook) => hook._tag === "All")
-        const entries = spec.children.map((child, index) => [String(index), child] as const)
-        const setsUp = hooks.length > 0 || spec.config.shared !== undefined
-        if (!setsUp || at.setupFailure !== undefined || isIgnoredNow(inner.path)) {
-          return walkGroup(entries, inner)
-        }
-        return walkGroup(entries, inner, (walk) => setUp(spec.config, hooks, inner, walk))
-      })
+      return Effect.flatMap(makeSuiteState(at.suite.memoMap), (suite) => walkSuite(spec, at, suite))
     case "Dynamic":
       return Effect.suspend(() =>
         hasBailed(run) ? Effect.void : makeDynamic(spec, {

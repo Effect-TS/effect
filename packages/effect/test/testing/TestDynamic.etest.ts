@@ -191,7 +191,7 @@ export default Test.root("Test.dynamic")(function*() {
     assert.deepStrictEqual((ended as TestEvent.TestEnded).labels, ["fixtures", "files", "x"])
   })
 
-  yield* Test.test("a test it makes replaces the suite it was discovered as")(function*() {
+  yield* Test.test("a test it makes is the only test of the suite it is")(function*() {
     const events = yield* eventsOf(
       Test.suite("s")([
         Test.dynamic("once")(Effect.succeed(Test.test("only")(Effect.void)))
@@ -200,9 +200,11 @@ export default Test.root("Test.dynamic")(function*() {
     assert.deepStrictEqual(events.map(describeEvent), [
       "Discovered { {0 …}}",
       "SuiteStarted ",
-      "Discovered 0",
-      "TestStarted 0",
-      "TestEnded 0 Succeeded",
+      "Discovered {0 0/0}",
+      "SuiteStarted 0",
+      "TestStarted 0/0",
+      "TestEnded 0/0 Succeeded",
+      "SuiteEnded 0",
       "SuiteEnded "
     ])
     const run = events.map((event): TestEvent.RunEvent => ({
@@ -213,11 +215,50 @@ export default Test.root("Test.dynamic")(function*() {
       codecFor: RpcSerialization.json.codecFor
     }))
     const file = run.reduce(TestState.update, TestState.empty).files.get(0)!
-    assert.deepStrictEqual([...file.suites.keys()], [""])
+    assert.deepStrictEqual([...file.suites.keys()], ["", "0"])
     assert.deepStrictEqual([...file.tests.values()].map((test) => [test.labels, test.status]), [
       [["s", "once", "only"], "passed"]
     ])
   })
+
+  yield* Test.test("what it logs, and what its shared layer logs, is recorded on it, not on the suite it is in")(
+    function*() {
+      const outputOf = (events: ReadonlyArray<TestEvent.Event>, id: string) =>
+        events.flatMap((event) =>
+          event._tag === "SuiteEnded" && event.id === id
+            ? TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => entry.message)
+            : []
+        )
+      const shared = Layer.effectDiscard(Effect.log("shared built"))
+      const made = Test.dynamic({ label: "fixtures", shared })(function*() {
+        yield* Effect.log("making")
+        return Test.suite("files")([
+          Test.beforeAll(Effect.log("before all")),
+          Test.test("x")(Effect.log("in the test"))
+        ])
+      })
+      const within = yield* eventsOf(Test.suite("s")([made]))
+      assert.deepStrictEqual(outputOf(within, "0"), ["shared built", "making", "before all"])
+      assert.deepStrictEqual(outputOf(within, ""), [])
+      // with no suite around it
+      assert.deepStrictEqual(outputOf(yield* eventsOf(made), ""), ["shared built", "making", "before all"])
+      const one = Test.dynamic("one")(Effect.as(Effect.log("making one"), Test.test("x")(Effect.void)))
+      assert.deepStrictEqual(outputOf(yield* eventsOf(one), ""), ["making one"])
+      // one that fails has what it logged next to its failure
+      const broken = Test.dynamic("broken")(Effect.andThen(Effect.log("about to fail"), Effect.fail("no fixtures")))
+      const failed = yield* eventsOf(Test.suite("s")([broken]))
+      assert.deepStrictEqual(failed.map(describeEvent), [
+        "Discovered { {0 …}}",
+        "SuiteStarted ",
+        "Discovered {0}",
+        "SuiteStarted 0",
+        "SuiteFailed 0",
+        "SuiteEnded 0",
+        "SuiteEnded "
+      ])
+      assert.deepStrictEqual(outputOf(failed, "0"), ["about to fail"])
+    }
+  )
 
   yield* Test.test("without a label, adds none")(function*() {
     const events = yield* eventsOf(

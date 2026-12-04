@@ -246,12 +246,12 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
  * clock and random generator, the environment variables of the suite's
  * settings (`env`) and the `shared` layers above it, never with a `layer`,
  * which exists only in a run. On one suite, `layer` is built with what
- * `shared` provides. Hooks and dynamic suites are the suite's too, and see
- * `shared` layers only.
+ * `shared` provides. Hooks are the suite's too, and see `shared` layers
+ * only, as does what makes a dynamic suite.
  *
- * What a suite runs itself, its `shared` layer, its hooks and its dynamic
- * suites, logs to a logger of the suite and writes to a `TestConsole` of the
- * suite, which its hooks can read (`TestLogger.entries`,
+ * What a suite runs itself, its `shared` layer, its hooks and, for a dynamic
+ * suite, what makes it, logs to a logger of the suite and writes to a
+ * `TestConsole` of the suite, which its hooks can read (`TestLogger.entries`,
  * `TestConsole.logLines`). The logs are recorded on the suite
  * (`TestEvent.SuiteEnded`), those of its `beforeEach` and `afterEach` hooks
  * too, for every test they ran around: none of them is on a test.
@@ -374,9 +374,9 @@ export interface Case<out R = never, out S = never> extends Spec.Proto<R, S> {
 }
 
 /**
- * A spec made when the run reaches it, by an `Effect` that runs once, in a
- * `Scope` that stays open until what it made has run. What it makes takes its
- * place in the tree, under its label when it has one.
+ * A suite made when the run reaches it, by an `Effect` that runs once, in a
+ * `Scope` that stays open until what it made has run. The suite it makes
+ * takes its place in the tree, under its label when it has one.
  *
  * @stability unstable
  * @category models
@@ -385,7 +385,7 @@ export interface Case<out R = never, out S = never> extends Spec.Proto<R, S> {
 export interface Dynamic<out R = never, out S = never> extends Spec.Proto<R, S> {
   readonly _tag: "Dynamic"
   readonly label: string | undefined
-  readonly make: Effect.Effect<Spec.Any, unknown, any>
+  readonly make: Effect.Effect<Suite<any, any>, unknown, any>
 }
 
 /**
@@ -874,15 +874,17 @@ const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any
     label: options.label,
     make: Effect.map(
       Effect.isEffect(maker) ? maker : Effect.gen(maker),
-      (made): Spec.Any => isSpec(made) ? made : makeSuite({}, Array.from(made))
+      // a suite it made is the suite; anything else is what the suite holds
+      (made): Suite<any, any> =>
+        isSpec(made) ? made._tag === "Suite" ? made : makeSuite({}, [made]) : makeSuite({}, Array.from(made))
     ),
     config: configure(emptyConfig, options)
   })
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
- * reaches it, under a label and with options when given them first: one spec,
- * or an iterable of specs, which form a group.
+ * reaches it, under a label and with options when given them first: a
+ * suite, or one spec or an iterable of specs, which form one.
  *
  * **Details**
  *
@@ -890,9 +892,12 @@ const makeDynamic = (options: SuiteOptions<any, any>, maker: Maker): Dynamic<any
  * and random generator and the `shared` layers of the suites above it and
  * its own, which what it makes shares, in a `Scope` that stays open until
  * what it made has run. It sees no `layer`: its own is built for every run
- * of the tests it makes. What it makes takes its place in the tree, its
- * tests are discovered then (`TestEvent.Discovered`), and the configuration
- * above it applies to them. When it fails, the suite fails.
+ * of the tests it makes. It is a suite, which starts and ends
+ * (`TestEvent.SuiteStarted`) whatever it makes: the suite it makes takes its
+ * place in the tree, its tests are discovered then
+ * (`TestEvent.Discovered`), and the configuration above it applies to them.
+ * What it logs, and what its `shared` layer logs, is recorded on it. When it
+ * fails, the suite fails.
  *
  * **Example** (A test for each fixture)
  *
