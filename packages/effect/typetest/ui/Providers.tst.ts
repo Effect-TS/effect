@@ -158,6 +158,18 @@ describe("Component.provide with providers", () => {
         .make({ init: () => null, update: ($) => $.model })
     expect(Component.provide).type.toBeCallableWith([named("A"), named("B")])
   })
+
+  it("rejects a provider with events, alone or with props", () => {
+    const Emitting = Component.define({
+      name: "Emitting",
+      model: Schema.Null,
+      message: Schema.Never,
+      events: SidebarMessage,
+      shares: () => true
+    }).make({ init: () => null, update: ($) => $.model })
+    expect(Component.provide).type.not.toBeCallableWith([Emitting])
+    expect(Component.provide).type.not.toBeCallableWith(Shell, [{ provider: Emitting, props: () => ({}) }])
+  })
 })
 
 describe("Component.provide with provider props", () => {
