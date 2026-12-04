@@ -1,13 +1,14 @@
 /**
  * Queries and Commands defined from an `HttpApi` endpoint.
  *
- * `QueryService` and `CommandService` take an API, a client service, and a
- * group and endpoint name. They derive the args, success and error schemas
- * from the endpoint and come with a `layer` that calls the client. A
- * transport or decode failure reaches the query or Command as
- * `HttpApiClientError`, which holds only the failure's kind and the
- * response status, so a server render never writes a host, URL or response
- * body into the page, and the browser decodes the same value the server held.
+ * **Details**
+ *
+ * `QueryService` and `CommandService` derive args, success and error schemas
+ * from an endpoint. Their generated `layer` calls the supplied client service.
+ * Transport and decode failures become `HttpApiClientError` values before
+ * reaching the query or Command, exposing only the failure kind and optional
+ * HTTP status. Declared endpoint and middleware errors pass through unchanged;
+ * their schemas must be safe to expose in a server-rendered page.
  *
  * **Example** (A query and a Command from one API)
  *
@@ -80,7 +81,7 @@ import * as Command from "./Command.ts"
 import * as Query from "./Query.ts"
 
 /**
- * The endpoint of an API's groups with the given group and endpoint names.
+ * Selects an endpoint by its group and endpoint names.
  *
  * @stability experimental
  * @category utility types
@@ -97,8 +98,8 @@ type Unsupported =
   | HttpApiSchema.WithHeaders<any, any>
 
 /**
- * The names of a group's endpoints whose success and errors a query or
- * Command can hold: not streamed, not an upgrade and not `WithHeaders`.
+ * Names the endpoints whose success and error schemas contain no streams,
+ * upgrades or `WithHeaders` responses.
  *
  * @stability experimental
  * @category utility types
@@ -112,9 +113,8 @@ export type Supported<Groups extends HttpApiGroup.Constraint, G extends string> 
     : never
 
 /**
- * The fields of the args an endpoint's query or Command derives:
- * `params`, `query`, `payload` and `headers`, whichever it declares, each
- * holding the decoded value its client method takes.
+ * Schema fields for the endpoint's declared `params`, `query`, `payload`
+ * and `headers`, using the decoded types accepted by its client method.
  *
  * @stability experimental
  * @category utility types
@@ -153,7 +153,7 @@ export type Error<Ep extends HttpApiEndpoint.ConstraintRequest> =
   | HttpApiClientError.HttpApiClientError
 
 /**
- * The request an endpoint's client method takes, which `request` returns.
+ * The client request returned by a custom `request` function.
  *
  * @stability experimental
  * @category utility types
@@ -184,7 +184,6 @@ type ArgsGiven<Ep extends HttpApiEndpoint.ConstraintRequest, Args> = [Args] exte
   ? Derivable<Ep> extends true ? {} : { readonly args: {}; readonly request: (args: never) => unknown }
   : { readonly request: (args: never) => unknown }
 
-/** A client error from middleware needs a Schema that covers it. */
 type ClientErrorGiven<Ep extends HttpApiEndpoint.ConstraintRequest, CE extends Schema.Top> =
   [HttpApiMiddleware.ClientError<Ep["~Middleware"]>] extends [never] ? {}
     : [HttpApiMiddleware.ClientError<Ep["~Middleware"]>] extends [CE["Type"]] ? { readonly clientError: CE }
@@ -195,22 +194,13 @@ interface Unsatisfiable {
 }
 
 /**
- * The options every endpoint-derived query or Command takes.
+ * Identifies the API endpoint and the service holding its client.
  *
  * **Details**
  *
- * - `api` is the `HttpApi` the endpoint belongs to, which the schemas come
- *   from.
- * - `client` is the service holding the API's client, such as a
- *   `Context.Service` built with `HttpApiClient.make`. Its base URL, client
- *   transforms and middleware stay where they're configured.
- * - `group` and `endpoint` name the endpoint. A top-level group's endpoint
- *   is named the same way.
- * - `args` with `request` replace the derived args: `args` declares the args
- *   Schema and `request` maps args to the client method's request. An endpoint
- *   with a multipart or streaming payload needs them.
- * - `clientError` is a Schema for the client errors of an endpoint's
- *   middleware, which the types require when it has any.
+ * `group` and `endpoint` select the endpoint, including for top-level groups.
+ * `client` supplies the configured `HttpApiClient`, including its base URL,
+ * transforms and middleware.
  *
  * @stability experimental
  * @category models
@@ -249,7 +239,7 @@ const resolve = (api: HttpApi.Top, group: string, endpoint: string): Resolved =>
   return {
     endpoint: ep,
     method: (client) => (g.topLevel ? client : client[group])[endpoint],
-    // The type side: an endpoint's response codecs can't tell apart errors that encode alike, such as two empty bodies.
+    // Preserve decoded values: distinct errors can share an HTTP encoding, such as an empty body.
     success: Schema.toType(Schema.Union(success)),
     error: error.map(Schema.toType)
   }
@@ -272,14 +262,13 @@ const argsOf = (endpoint: HttpApiEndpoint.Top): Schema.Struct<Schema.Struct.Fiel
 }
 
 const errorOf = (resolved: Resolved, clientError: Schema.Top | undefined): Schema.Top =>
-  // First, so a broad endpoint or client error Schema can't decode it into a plain object.
+  // Give the tagged class precedence over broad schemas that would decode it as a plain object.
   Schema.Union([
     HttpApiClientError.HttpApiClientError,
     ...resolved.error,
     ...(clientError === undefined ? [] : [Schema.toType(clientError)])
   ])
 
-/** Builds a `Query.Service` or `Command.Service` class from the endpoint, with a `layer` that calls the client. */
 const make = (service: (name: string, options: any) => any, name: string, options: any, isCommand: boolean) => {
   const { api, client, clientError, endpoint, group, request, runGroup, ...rest } = options
   const resolved = resolve(api, group, endpoint)
@@ -298,8 +287,8 @@ const make = (service: (name: string, options: any) => any, name: string, option
   return Object.assign(Base, {
     layer: Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
       const method = resolved.method(Context.get(context, client))
-      // A Command's body runs in the issuing fiber, so the services the client needs come from the Layer's context.
-      // `Query.toLayer` already does this for a fetch.
+      // Commands need the layer's services at execution time; issuing-fiber services take precedence.
+      // Query.toLayer already supplies its fetch context.
       const provide = (current: Context.Context<never>) => Context.merge(context, current)
       return (args: object) => {
         // Other response modes would bypass the success and error schemas.
@@ -311,19 +300,19 @@ const make = (service: (name: string, options: any) => any, name: string, option
 }
 
 /**
- * The args, success and error schemas of an endpoint, for a hand-written
- * query or Command such as an `InfiniteService`.
+ * Derives args, success and error schemas for a hand-written query or Command,
+ * such as an `InfiniteService`. Supply `api`, `group` and `endpoint`.
  *
  * **Details**
  *
- * `args` is a struct of the endpoint's `params`, `query`, `payload` and
- * `headers`, whichever it declares. `error` is a union of the endpoint's
- * errors, its middleware's errors, `clientError` and `HttpApiClientError`.
- * The options are those of `QueryService` that name the endpoint, without
- * `client`. Each is the
- * decoded side of the endpoint's schema, so it encodes to JSON, not to the
- * HTTP wire format. Pair them with `HttpApiClientError.wrap` on the client
- * call.
+ * `args` contains the endpoint's declared `params`, `query`, `payload` and
+ * `headers`. `error` combines `HttpApiClientError`, endpoint and middleware
+ * errors, and the supplied `clientError` schema. Middleware with client errors
+ * requires a `clientError` schema covering those errors.
+ *
+ * The schemas describe decoded values, not the HTTP wire format. Use
+ * `Schema.toCodecJson` to derive JSON codecs. Wrap the client call with
+ * `HttpApiClientError.wrap` to match the error schema.
  *
  * **Gotchas**
  *
@@ -367,25 +356,20 @@ export const schemas = <
  * Defines a query service class from an `HttpApi` endpoint, with a `layer`
  * that calls it through the client service.
  *
- * **When to use**
- *
- * Use to load data from an `HttpApi` endpoint. For an infinite or streaming
- * query, write it by hand with `schemas` and `HttpApiClientError.wrap`.
- *
  * **Details**
  *
- * The class is a `Query.Service`. Its args are `{ params, query, payload,
- * headers }`, whichever the endpoint declares, as its client method takes
- * them, unless `args` and `request` replace them. Its success is the
- * endpoint's, and its error is the union of the endpoint's errors, its
- * middleware's errors, `clientError` and `HttpApiClientError`.
+ * The class extends `Query.Service`. By default, args contain the endpoint's
+ * declared `params`, `query`, `payload` and `headers` as decoded values.
+ * Supply `args` and a `request` function to map custom args to a client request.
+ * Both are required for multipart or streaming payloads.
  *
- * The static `layer` requires only the client service. Every transport or
- * decode failure becomes an `HttpApiClientError` before it's stored, so the
- * server render and the browser render the same error. `toLayer` still
- * builds a fake.
+ * Success and error schemas are derived as in `schemas`. Supply `clientError`
+ * when the endpoint's middleware declares client errors.
+ * Transport and decode failures become `HttpApiClientError` before storage.
  *
- * Every other option is `Query.Service`'s.
+ * The static `layer` requires the client service and any services needed by
+ * the client call or error decoding. Use `toLayer` to supply a test handler.
+ * Cache and reactivity options follow `Query.Service`.
  *
  * **Gotchas**
  *
@@ -489,24 +473,18 @@ type QueryArgs<
  * Defines a Command service class from an `HttpApi` endpoint, with a
  * `layer` that calls it through the client service.
  *
- * **When to use**
- *
- * Use to change data through an `HttpApi` endpoint, such as a `POST` or a
- * `DELETE`, from a component.
- *
  * **Details**
  *
- * The class is a `Command.Service` whose body returns the endpoint's
- * success. Its args, error and `layer` are those of `QueryService`, and
- * `invalidates`, `optimistic`, `writes` and `mode` are
- * `Command.Service`'s. `runGroup` is `Command.Service`'s `group`, the args
- * fields that split runs into groups, renamed because `group` names the API
- * group. Its error is never `never`, so `make` issues an
- * `Unmatched` Command: map both channels with `Command.match`.
+ * The class extends `Command.Service` and returns the endpoint's decoded
+ * success value. Args, error handling, layer requirements and definition-time
+ * errors follow `QueryService`.
  *
- * **Gotchas**
+ * `invalidates`, `optimistic`, `writes` and `mode` follow `Command.Service`.
+ * `runGroup` selects the args fields used to group runs, corresponding to
+ * `Command.Service`'s `group` option; `group` here names the API group.
  *
- * The definition throws in the same cases as `QueryService`'s.
+ * Since the error type includes `HttpApiClientError`, `make` returns an
+ * `Unmatched` Command. Handle success and failure with `Command.match`.
  *
  * @stability experimental
  * @category constructors

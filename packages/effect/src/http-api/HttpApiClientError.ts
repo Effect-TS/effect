@@ -1,15 +1,14 @@
 /**
- * A public form of the transport and decode failures of a generated
- * `HttpApiClient` call.
+ * Converts transport and decode failures from an `HttpApiClient` call to
+ * errors that can be serialized without exposing request or response details.
  *
- * An `HttpApiClient` method fails with the endpoint's declared errors, plus
- * `HttpClientError` and `Schema.SchemaError`. Those two carry the request,
- * the response and the received body, so they can't be sent to a browser or
- * rebuilt in one. `wrap` replaces them with `HttpApiClientError`, which keeps
- * only the failure's kind and the response status, and leaves every other
- * error as it is.
+ * **Details**
  *
- * **Example** (Exposing a client call's failures safely)
+ * `wrap` replaces `HttpClientError` and `Schema.SchemaError` with
+ * `HttpApiClientError`, keeping only the failure kind and any response status.
+ * Other errors pass through unchanged; their schemas must be safe to expose.
+ *
+ * **Example** (Wrapping transport and decode failures)
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -36,15 +35,14 @@ import * as HttpClientError from "../http/HttpClientError.ts"
 import * as Schema from "../Schema.ts"
 
 /**
- * A failed `HttpApiClient` call that has no declared error: a transport,
- * request or response failure (`kind` is the `HttpClientError` reason), or
- * a success or error body that didn't decode (`kind` is `"SchemaError"`).
+ * A transport or decode failure containing only its tag, kind and optional
+ * HTTP status. The encoded error contains no URL, headers, body or cause.
  *
  * **Details**
  *
- * `status` is the response status when there was a response. It holds
- * nothing else, so its encoded form is safe to send to a browser, and
- * `message` is the same on the server and in the browser.
+ * `kind` is the `HttpClientError` reason tag or `"SchemaError"`.
+ * `status` is present when the wrapped `HttpClientError` has a response.
+ * The `message` getter derives the same text before and after serialization.
  *
  * @stability unstable
  * @category errors
@@ -76,9 +74,9 @@ export class HttpApiClientError extends Schema.TaggedError<HttpApiClientError>()
  *
  * **Gotchas**
  *
- * An error status whose body doesn't decode fails the call with both an
- * `HttpClientError` and a `SchemaError`. The result fails with one
- * `HttpApiClientError`, of kind `"StatusCodeError"` with the status.
+ * When an error response body fails to decode, the client combines a
+ * `StatusCodeError` with the decode failure. This wrapper selects the
+ * `StatusCodeError` and preserves its HTTP status.
  *
  * @stability unstable
  * @category combinators
