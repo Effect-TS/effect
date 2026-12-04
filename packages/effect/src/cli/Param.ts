@@ -1390,8 +1390,6 @@ export const mapTryCatch: {
   )
 })
 
-const isMissingParam = (error: CliError.CliError) => error._tag === "MissingOption" || error._tag === "MissingArgument"
-
 /**
  * Makes a flag or positional argument optional.
  *
@@ -1423,7 +1421,11 @@ export const optional = <Kind extends ParamKind, A>(
   const parse: Parse<Option.Option<A>> = (args) =>
     param.parse(args).pipe(
       Effect.map(([leftover, value]) => [leftover, Option.some(value)] as const),
-      Effect.catchIf(isMissingParam, () => Effect.succeed([args.arguments, Option.none()] as const))
+      // Catch both MissingOption (for flags) and MissingArgument (for positional arguments)
+      Effect.catchTags({
+        MissingOption: () => Effect.succeed([args.arguments, Option.none()] as const),
+        MissingArgument: () => Effect.succeed([args.arguments, Option.none()] as const)
+      })
     )
   return Object.assign(Object.create(Proto), {
     _tag: "Optional",
@@ -2204,12 +2206,12 @@ export const orElseResult: {
 // Parsing Utilities
 // =============================================================================
 
-const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, primaryError: CliError.CliError) => {
-  const alternative = parse(args)
-  return isMissingParam(primaryError)
-    ? alternative
-    : Effect.catchIf(alternative, isMissingParam, () => Effect.fail(primaryError))
-}
+// An absent alternate must not hide why the primary param failed, otherwise
+// a default could replace invalid input.
+const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, error: CliError.CliError): ReturnType<Parse<A>> =>
+  error._tag === "MissingOption" || error._tag === "MissingArgument"
+    ? parse(args)
+    : Effect.catchTag(parse(args), ["MissingOption", "MissingArgument"], () => Effect.fail(error))
 
 const parsePositional: <A>(
   name: string,
