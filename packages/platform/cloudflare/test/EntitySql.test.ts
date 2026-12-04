@@ -54,9 +54,11 @@ const registration: EntityRegistration = {
           if (payload.fail) return yield* Effect.fail("rejected")
           return payload.ids.length
         })).pipe(Effect.catchTag("SqlError", Effect.die)),
+      // `note_id` reaches the handler as `noteId` through the
+      // registration's `transformResultNames`.
       List: () =>
-        sql<{ readonly id: string }>`SELECT id FROM notes ORDER BY id`.pipe(
-          Effect.map((rows) => rows.map((row) => row.id)),
+        sql<{ readonly noteId: string }>`SELECT id AS note_id FROM notes ORDER BY id`.pipe(
+          Effect.map((rows) => rows.map((row) => row.noteId)),
           Effect.orDie
         ),
       Audit: ({ payload }) =>
@@ -67,53 +69,34 @@ const registration: EntityRegistration = {
     })
   }).pipe(Effect.orDie) as unknown as EntityRegistration["build"],
   options: undefined,
-  context: Context.make(SqlClient.SqlClient, appSql)
-}
-
-// Reads its rows through `transformResultNames`, configured by
-// `durableObjectSqlClient`.
-const Columns = Entity.make("Columns", [Rpc.make("Keys", { success: Schema.Array(Schema.String) })])
-
-const columnsRegistration: EntityRegistration = {
-  entity: Columns,
-  keepAliveHeartbeat: 30_000,
-  build: Effect.gen(function*() {
-    const sql = yield* CloudflareCluster.DurableObjectSqlClient
-    yield* sql`CREATE TABLE IF NOT EXISTS note (created_at INTEGER NOT NULL)`
-    yield* sql`INSERT INTO note (created_at) VALUES (1)`
-    return Columns.of({
-      Keys: () => sql`SELECT created_at FROM note`.pipe(Effect.map((rows) => Object.keys(rows[0])), Effect.orDie)
-    })
-  }).pipe(Effect.orDie) as unknown as EntityRegistration["build"],
-  options: undefined,
-  context: Context.empty(),
+  context: Context.make(SqlClient.SqlClient, appSql),
   durableObjectSqlClient: {
     transformResultNames: (name) => name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase())
   }
 }
 
-const addressFor = (entityId: string, entityType: string) =>
+const addressFor = (entityId: string) =>
   EntityAddress.make({
     shardId: ShardId.make("default", 1),
-    entityType: EntityType.make(entityType),
+    entityType: EntityType.make(Notes.type),
     entityId: EntityId.make(entityId)
   })
 
 let requestCount = 0
 const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${String(requestCount++).padStart(12, "0")}`
 
-const makeNotes = Effect.fnUntraced(function*(entityId: string, entityType: string = Notes.type) {
+const makeNotes = Effect.fnUntraced(function*(entityId: string) {
   const database = yield* Effect.acquireRelease(
     Effect.sync(() => new DatabaseSync(":memory:")),
     (database) => Effect.sync(() => database.close())
   )
   const storage = new SqliteStorage(database)
   ensureEntityStorage(storage.sql)
-  const address = addressFor(entityId, entityType)
+  const address = addressFor(entityId)
   const manager = makeEntityManager({
     storage: storage as unknown as DurableObjectStorage,
     address,
-    entityName: `${entityType.length}:${entityType}${entityId}`,
+    entityName: `${Notes.type.length}:${Notes.type}${entityId}`,
     keepAlive: makeEntityKeepAlive({
       startHold: () => Promise.resolve(),
       wanted: false,
@@ -127,7 +110,7 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string, entityType: stri
   })
 
   const ask = Effect.fnUntraced(function*(
-    tag: string,
+    tag: "Save" | "List" | "Audit",
     payload: unknown,
     requestId = nextRequestId()
   ) {
@@ -146,8 +129,7 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string, entityType: stri
     save: (ids: ReadonlyArray<string>, options?: { readonly fail?: boolean; readonly requestId?: string }) =>
       ask("Save", { ids, fail: options?.fail ?? false }, options?.requestId),
     list: Effect.map(ask("List", null), (exit) => exit._tag === "Success" ? exit.value : exit),
-    audit: (id: string) => ask("Audit", { id }),
-    ask
+    audit: (id: string) => ask("Audit", { id })
   }
 })
 
@@ -168,20 +150,11 @@ describe("Entity DurableObjectSqlClient", () => {
       assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
     }))
 
-  it.effect("configures the client with the registration's durableObjectSqlClient options", () =>
-    Effect.gen(function*() {
-      const columns = yield* makeNotes("c1", Columns.type)
-
-      assert.deepStrictEqual(yield* columns.ask("Keys", null), { _tag: "Success", value: ["createdAt"] })
-    }))
-
   beforeAll(() => {
     assert.isTrue(registerEntity(Notes.type, registration))
-    assert.isTrue(registerEntity(Columns.type, columnsRegistration))
   })
   afterAll(() => {
     unregisterEntity(Notes.type, registration)
-    unregisterEntity(Columns.type, columnsRegistration)
     Effect.runSync(Scope.close(appScope, Exit.void))
     appDatabase.close()
   })
