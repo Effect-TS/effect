@@ -75,6 +75,7 @@
 import * as Arr from "../Array.ts"
 import * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
+import * as Option from "../Option.ts"
 import * as Schema from "../Schema.ts"
 import * as Component from "./Component.ts"
 import type * as Head from "./Head.ts"
@@ -94,6 +95,8 @@ import type * as View from "./View.ts"
  */
 export interface Entry<A> {
   readonly id: number
+  /** The history index, when it differs from the entry's position in the stack. */
+  readonly index?: number
   readonly route: A
 }
 
@@ -104,7 +107,8 @@ export interface Entry<A> {
  * @category schemas
  * @since 4.2.0
  */
-export const Entry = <S extends Schema.Top>(route: S) => Schema.Struct({ id: Schema.Number, route })
+export const Entry = <S extends Schema.Top>(route: S) =>
+  Schema.Struct({ id: Schema.Number, index: Schema.optionalKey(Schema.Number), route })
 
 /**
  * The entries up to the current one, the current one last. There's always
@@ -218,9 +222,12 @@ export const layer = (options: Options): Layer.Layer<Router.Services> =>
 export const props = <U extends Router.Routes>(
   routes: U
 ): Effect.Effect<{ readonly stack: Stack<U["Type"]> }, never, Router.Router> =>
-  Effect.map(Router.currentRoute(routes), (route) => ({
-    stack: [{ id: 0, route }]
-  }))
+  Effect.map(Router.Router, (router) => {
+    const location = router.location()
+    const route =
+      (router.routes === routes ? location.route : Option.getOrThrow(routes.parse(location.url))) as U["Type"]
+    return { stack: [location.index === 0 ? { id: 0, route } : { id: 0, index: location.index, route }] }
+  })
 
 /**
  * The Subscription that reports each navigation to a root holding a stack.
@@ -265,13 +272,16 @@ export const follow = <U extends Router.Routes>(
   navigation: Navigation<U["Type"]>
 ): Stack<U["Type"]> => {
   const { index, route } = navigation
-  const at = stack[index]
+  const offset = stack.findIndex((entry, i) => (entry.index ?? i) >= index)
+  const end = offset === -1 ? stack.length : offset
+  const entry = stack[end]
+  const at = entry !== undefined && (entry.index ?? end) === index ? entry : undefined
   const same = at !== undefined && at.route._tag === route._tag &&
     routes.printPath(at.route) === routes.printPath(route)
   const id = same
     ? at.id
     : Math.max(navigation.id, ...stack.map((entry) => entry.id + 1))
-  return Arr.append(stack.slice(0, index), { id, route })
+  return Arr.append(stack.slice(0, end), index === end ? { id, route } : { id, index, route })
 }
 
 type Draw = (
