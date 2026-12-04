@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "Snake in the terminal, with DevToolsHeadless",
+  "imports": {
+    "#domain/*": "./src/domain/*.ts"
+  },
   "scripts": {
     "start": "node --experimental-ffi src/main.ts",
     "start:bun": "bun src/main.ts"
@@ -12,11 +16,11 @@
     "@effect/ui-devtools": "workspace:*",
     "@effect/ui-opentui": "workspace:*",
     "@opentui/core": "^0.9.12",
-    "effect": "workspace:*",
-    "snake": "workspace:*"
+    "effect": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "workspace:*",
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "vitest": "^5.1.2"
   }
 }

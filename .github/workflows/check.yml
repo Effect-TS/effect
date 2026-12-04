@@ -358,3 +358,21 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run browser checks
         run: pnpm check-browser
+
+  # Every example scaffolded by create-effect-ui must install, type check, test,
+  # lint and build as a standalone project, against this checkout's packages.
+  scaffold:
+    name: Scaffold
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install dependencies
+        uses: ./.github/actions/setup
+      - run: pnpm build
+      - name: Verify the examples with pnpm
+        run: node packages/ui/create/scripts/verify.ts
+      - name: Verify an example with npm
+        run: node packages/ui/create/scripts/verify.ts --package-manager npm counter

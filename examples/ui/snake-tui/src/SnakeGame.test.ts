@@ -1,8 +1,8 @@
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { SnakeGameMessage } from "snake/SnakeGameLogic"
 import { SnakeGame } from "./SnakeGame.ts"
+import { SnakeGameMessage } from "./SnakeGameLogic.ts"
 
 describe("SnakeGame TUI", () => {
   it.effect("starts on space, turns on arrows, advances on tick, and quits on q", () =>

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "An Expo app on @effect/ui-native for iOS and Android",
   "main": "src/main.ts",
   "scripts": {
     "start": "expo start --dev-client",
@@ -19,6 +20,7 @@
     "react-native": "0.88.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "@types/react": "~19.3.0"
   }
 }
