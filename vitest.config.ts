@@ -207,7 +207,6 @@ export default defineConfig({
       ),
       ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
       ...project("@effect/vitest", "packages/vitest"),
-      ...project("@effect/test", "packages/test", isNode),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),
