@@ -257,6 +257,15 @@ const Settle = Command.make(
   () => Effect.as(Effect.sleep(scrollEndDelay), Message.Settled())
 )
 
+// After a scroll past every rendered row, this full-content view gives native
+// an anchor whose origin stays at 0, even after Android recycles it.
+// `pointerEvents: "none"` prevents Fabric from flattening it and lets touches through.
+const extent = View.toNode(
+  new Native.ViewElement<never, never, Native.ViewEvents, "view">("view")
+    .key("virtual-list:extent")
+    .style({ position: "absolute", inset: 0, pointerEvents: "none" })
+)
+
 const withDefaults = (props: VirtualListProps): VirtualListProps => ({
   ...props,
   initialCount: props.initialCount ?? 10,
@@ -798,6 +807,9 @@ export const VirtualList = Native.component({
     ) => {
       const out: Array<View.Node<Msg, R>> = []
       const before = spacer("before", plan.before + reserveOf(props), true)
+      const after = spacer("after", plan.after)
+      // At the end of the list, let native anchor on a visible footer.
+      const end = anchored && plan.after > 0 ? [extent, after] : [after]
       let k = 0
       for (const child of children) {
         const item = child._tag === "Element" &&
@@ -810,11 +822,9 @@ export const VirtualList = Native.component({
           k++
         }
         out.push(child)
-        if (item && k === plan.items.length) {
-          out.push(spacer("after", plan.after))
-        }
+        if (item && k === plan.items.length) out.push(...end)
       }
-      if (k === 0) out.push(before, spacer("after", plan.after))
+      if (k === 0) out.push(before, ...end)
       return out
     }
 
