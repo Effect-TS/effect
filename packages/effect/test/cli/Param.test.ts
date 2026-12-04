@@ -120,6 +120,31 @@ describe("Param", () => {
       assert.deepStrictEqual(result, Result.fail("https://example.com"))
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("orElse and orElseResult keep the primary error when the alternate is absent", () =>
+    Effect.gen(function*() {
+      const port = Flag.Int("port")
+      const listenPort = () => Flag.Int("listen-port")
+      for (
+        const flag of [
+          Flag.orElse(port, listenPort).pipe(Flag.withDefault(8080)),
+          Flag.orElseResult(port, listenPort).pipe(Flag.map(Result.merge), Flag.withDefault(8080))
+        ]
+      ) {
+        const parse = (flags: Record<string, Array<string>>) => flag.parse({ flags, arguments: [] })
+
+        const invalid = yield* Effect.flip(parse({ port: ["wrong"] }))
+        assert.instanceOf(invalid, CliError.InvalidValue)
+        assert.strictEqual(invalid.option, "port")
+
+        const bothInvalid = yield* Effect.flip(parse({ port: ["wrong"], "listen-port": ["bad"] }))
+        assert.instanceOf(bothInvalid, CliError.InvalidValue)
+        assert.strictEqual(bothInvalid.option, "listen-port")
+
+        assert.strictEqual((yield* parse({}))[1], 8080)
+        assert.strictEqual((yield* parse({ port: ["wrong"], "listen-port": ["13"] }))[1], 13)
+      }
+    }).pipe(Effect.provide(TestLayer)))
+
   it("preserves __proto__ as an own makeSingle option", () => {
     const value = { polluted: true }
     const param = Param.makeSingle({
