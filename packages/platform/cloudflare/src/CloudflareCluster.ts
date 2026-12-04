@@ -145,7 +145,7 @@ export const clusterCronSingletonName = (name: string): string => `ClusterCron/$
  * it is not a liveness check.
  *
  * `durableObjectSqlClient` configures each entity's `DurableObjectSqlClient`,
- * such as `transformResultNames` and `transformQueryNames`. The adapter
+ * including the `transformResultNames` and `transformQueryNames` options. The adapter
  * supplies the storage.
  *
  * @stability experimental

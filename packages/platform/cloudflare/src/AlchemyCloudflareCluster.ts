@@ -122,8 +122,7 @@ export interface MakeOptions<ROut, E, RIn> {
    */
   readonly keepAliveHeartbeat?: Duration.Input | undefined
   /**
-   * Options for each entity's `DurableObjectSqlClient`, as in
-   * `CloudflareCluster.LayerOptions`.
+   * Options for each entity's `DurableObjectSqlClient`. The adapter supplies the storage.
    */
   readonly durableObjectSqlClient?: CloudflareCluster.LayerOptions["durableObjectSqlClient"]
   /**

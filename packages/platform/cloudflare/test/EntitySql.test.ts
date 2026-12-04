@@ -54,8 +54,6 @@ const registration: EntityRegistration = {
           if (payload.fail) return yield* Effect.fail("rejected")
           return payload.ids.length
         })).pipe(Effect.catchTag("SqlError", Effect.die)),
-      // `note_id` reaches the handler as `noteId` through the
-      // registration's `transformResultNames`.
       List: () =>
         sql<{ readonly noteId: string }>`SELECT id AS note_id FROM notes ORDER BY id`.pipe(
           Effect.map((rows) => rows.map((row) => row.noteId)),

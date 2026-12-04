@@ -17,7 +17,6 @@ export interface EntityRegistration {
   readonly context: Context.Context<never>
   /** Interval of the keep-alive heartbeat alarm, in milliseconds. */
   readonly keepAliveHeartbeat: number
-  /** Options for the entity's `DurableObjectSqlClient`. */
   readonly durableObjectSqlClient?: LayerOptions["durableObjectSqlClient"]
 }
 
