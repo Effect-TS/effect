@@ -40,7 +40,10 @@ import * as Predicate from "../Predicate.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import { SingleShotGen } from "../Utils.ts"
+import type * as TestEvent from "./TestEvent.ts"
+import * as TestExecutor from "./TestExecutor.ts"
 import * as TestProperty from "./TestProperty.ts"
+import * as TestReport from "./TestReport.ts"
 import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
@@ -1112,3 +1115,58 @@ export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * @since 4.1.8
  */
 export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(Effect.void, body)
+
+// -----------------------------------------------------------------------------
+// Running
+// -----------------------------------------------------------------------------
+
+/**
+ * Runs specs in this process and returns what they reported, as data
+ * (`TestReport.Report`): the tree as it ran, with each test's result and
+ * each suite's failure and output, and the summary.
+ *
+ * **Details**
+ *
+ * It runs them as `TestExecutor.run` does, with the same options, and needs
+ * what they need. `onEvent` sees each event as it happens.
+ *
+ * **Example** (Running a spec)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test, TestReport } from "effect/testing"
+ *
+ * const program = Effect.gen(function*() {
+ *   const report = yield* Test.run(Test.suite("math")([
+ *     Test.test("adds")(Effect.void),
+ *     Test.test("divides")(Effect.fail("not a number"))
+ *   ]))
+ *   report.summary.failed // => 1
+ *   TestReport.test(report, "math › divides")?.result?._tag // => "Failed"
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export const run = <S extends TestExecutor.Specs>(
+  specs: S,
+  options?: TestExecutor.RunOptions & TestExecutor.ServicesOptions & {
+    readonly onEvent?: ((event: TestEvent.Event) => Effect.Effect<void>) | undefined
+  }
+): Effect.Effect<TestReport.Report, never, TestExecutor.SpecsServices<S>> =>
+  Effect.suspend(() => {
+    const events: Array<TestEvent.Event> = []
+    const onEvent = options?.onEvent
+    return Effect.map(
+      TestExecutor.run(specs, {
+        ...options,
+        onEvent: (event) => {
+          events.push(event)
+          return onEvent === undefined ? Effect.void : onEvent(event)
+        }
+      }),
+      () => TestReport.fromEvents(events)
+    )
+  })

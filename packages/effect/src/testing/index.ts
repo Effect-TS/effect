@@ -87,6 +87,12 @@ export * as TestRandom from "./TestRandom.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestReport from "./TestReport.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestResult from "./TestResult.ts"
 
 /**

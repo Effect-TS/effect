@@ -34,6 +34,7 @@ import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
 import * as Random from "../Random.ts"
 import * as References from "../References.ts"
@@ -41,7 +42,7 @@ import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
-import * as Test from "./Test.ts"
+import type * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
@@ -200,9 +201,12 @@ const mayBeSelected = (selection: Selection, id: string): boolean =>
 
 const childId = (parent: string, key: string | number) => parent === "" ? `${key}` : `${parent}/${key}`
 
+// `Test.isSpec`, by the type id of a spec, as `Test` imports this module
+const isSpec = (u: unknown): u is Test.Spec.Any => Predicate.hasProperty(u, "~effect/testing/Test/Spec")
+
 // The children of the root group when specs are given by name.
 const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec.Any]> | undefined =>
-  Test.isSpec(specs) ? undefined : Object.entries(specs)
+  isSpec(specs) ? undefined : Object.entries(specs)
 
 // -----------------------------------------------------------------------------
 // Running
