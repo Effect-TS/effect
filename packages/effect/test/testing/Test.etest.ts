@@ -618,45 +618,63 @@ export default Test.root("Test")(function*() {
       assert.notStrictEqual(hookConsole, testConsole)
     })
 
-    yield* Test.test("what an each-hook logs is recorded on the test, and what the suite runs itself on the suite")(
+    yield* Test.test("what a suite runs itself, its hooks included, is recorded on the suite, not on a test")(
       function*() {
         const hookSaw: Array<ReadonlyArray<string>> = []
+        const messages = (entries: ReadonlyArray<TestAnnotation.OutputEntry>) => entries.map((entry) => entry.message)
         const spec = Test.suite({ label: "s", shared: Layer.effectDiscard(Effect.logInfo("shared built")) })([
           Test.beforeAll(Effect.logInfo("beforeAll")),
           Test.beforeEach(Effect.logInfo("beforeEach")),
           Test.afterEach(function*() {
             yield* Effect.logInfo("afterEach")
-            // the logs of the suite, not those of the test
-            hookSaw.push((yield* TestLogger.entries).map((entry) => entry.message))
-            // and of what is recorded on the test, only what the hooks recorded
+            // the logs of the suite, and what is recorded on it: nothing of the test
+            hookSaw.push(messages(yield* TestLogger.entries))
             const recorded = (yield* TestAnnotation.CurrentRecorder).annotations()
-            hookSaw.push(TestAnnotation.get(recorded, TestAnnotation.output).map((entry) => entry.message))
+            hookSaw.push(messages(TestAnnotation.get(recorded, TestAnnotation.output)))
           }),
           Test.afterAll(Effect.logInfo("afterAll")),
           Test.test("t")(function*() {
             yield* Effect.logInfo("test")
-            assert.deepStrictEqual((yield* TestLogger.entries).map((entry) => entry.message), ["test"])
+            assert.deepStrictEqual(messages(yield* TestLogger.entries), ["test"])
           })
         ])
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         const outputOf = (event: TestEvent.Event | undefined) =>
           event !== undefined && (event._tag === "TestEnded" || event._tag === "SuiteEnded")
-            ? TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => entry.message)
+            ? messages(TestAnnotation.get(event.annotations, TestAnnotation.output))
             : undefined
         const test = events.find((event) => event._tag === "TestEnded")
         assert.strictEqual((test as TestEvent.TestEnded).result._tag, "Succeeded")
-        assert.deepStrictEqual(outputOf(test), ["beforeEach", "test", "afterEach"])
-        assert.deepStrictEqual(outputOf(events.find((event) => event._tag === "SuiteEnded")), [
-          "shared built",
-          "beforeAll",
-          "afterAll"
-        ])
-        assert.deepStrictEqual(hookSaw, [
-          ["shared built", "beforeAll", "beforeEach", "afterEach"],
-          ["beforeEach", "afterEach"]
-        ])
+        assert.deepStrictEqual(outputOf(test), ["test"])
+        const ofSuite = ["shared built", "beforeAll", "beforeEach", "afterEach"]
+        assert.deepStrictEqual(outputOf(events.find((event) => event._tag === "SuiteEnded")), [...ofSuite, "afterAll"])
+        assert.deepStrictEqual(hookSaw, [ofSuite, ofSuite])
       }
     )
+
+    yield* Test.test("an each-hook records on the suite it is in, whatever suite the test is in")(function*() {
+      const spec = Test.suite("outer")([
+        Test.beforeEach(Effect.logInfo("outer hook")),
+        Test.suite("inner")([
+          Test.beforeEach(Effect.logInfo("inner hook")),
+          Test.test("a")(Effect.void),
+          Test.test("b")(Effect.void)
+        ])
+      ])
+      const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+      const suites = events.flatMap((event) =>
+        event._tag === "SuiteEnded"
+          ? [[
+            event.labels.join(" › "),
+            TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => entry.message)
+          ]]
+          : []
+      )
+      assert.deepStrictEqual(suites, [
+        ["outer › inner", ["inner hook", "inner hook"]],
+        ["outer", ["outer hook", "outer hook"]]
+      ])
+    })
 
     yield* Test.test("what a failing setup logged is on its suite, and its cause on every test beneath")(function*() {
       const spec = Test.suite("s")([
@@ -744,6 +762,57 @@ export default Test.root("Test")(function*() {
       const spec = Test.suite({ label: "s", layer: ticking })([ticks(3), ticks(1)])
       assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
     })
+
+    yield* Test.test("a layer a shared layer above built is that instance wherever it is built again beneath")(
+      function*() {
+        class Db extends Context.Service<Db, { readonly id: number }>()("Db") {}
+        class Repo extends Context.Service<Repo, { readonly id: number; readonly db: number }>()("Repo") {}
+        let dbs = 0
+        let repos = 0
+        const db = Layer.sync(Db, () => ({ id: ++dbs }))
+        const repo = Layer.effect(Repo, Effect.map(Effect.service(Db), (db) => ({ id: ++repos, db: db.id })))
+        // as an application has it: the repository with its database
+        const live = Layer.provideMerge(repo, db)
+        const seen: Array<string> = []
+        const see = Effect.fnUntraced(function*(what: string) {
+          seen.push(`${what}: repo ${(yield* Repo).id} on db ${(yield* Repo).db}, db ${(yield* Db).id}`)
+        })
+        const spec = Test.suite({ label: "s", shared: db })([
+          Test.suite({ label: "a suite's layer", layer: live })([Test.test("a")(see("a")), Test.test("b")(see("b"))]),
+          Test.test({ label: "a test's layer", layer: live })(see("c")),
+          Test.suite({ label: "a shared layer beneath", shared: live })([Test.test("d")(see("d"))]),
+          Test.test("built by the test")(Effect.provide(see("e"), live)),
+          Test.test({ label: "fresh", layer: Layer.fresh(live) })(see("f"))
+        ])
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 6)
+        assert.deepStrictEqual(seen, [
+          "a: repo 1 on db 1, db 1",
+          "b: repo 2 on db 1, db 1",
+          "c: repo 3 on db 1, db 1",
+          "d: repo 4 on db 1, db 1",
+          "e: repo 5 on db 1, db 1",
+          "f: repo 6 on db 2, db 2"
+        ])
+      }
+    )
+
+    yield* Test.test("nothing but what a shared layer built is reused: every run builds its layers again")(
+      function*() {
+        class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
+        class Repo extends Context.Service<Repo, { readonly db: string }>()("Repo") {}
+        const db = (name: string) => Layer.succeed(Db, { name })
+        const repo = Layer.effect(Repo, Effect.map(Effect.service(Db), ({ name }) => ({ db: name })))
+        const seen: Array<string> = []
+        const see = (what: string) => Effect.map(Effect.service(Repo), (repo) => seen.push(`${what}: ${repo.db}`))
+        // the same layer again in a suite beneath, over another database
+        const spec = Test.suite({ label: "sqlite", layer: Layer.provideMerge(repo, db("sqlite")) })([
+          Test.test("a")(see("a")),
+          Test.suite({ label: "postgres", layer: Layer.provideMerge(repo, db("postgres")) })([Test.test("b")(see("b"))])
+        ])
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+        assert.deepStrictEqual(seen, ["a: sqlite", "b: postgres"])
+      }
+    )
 
     yield* Test.test("a suite's shared layer that fails to build fails every test beneath")(function*() {
       const spec = Test.suite({ label: "s", shared: Layer.effect(Counter, Effect.fail("no counter")) })([

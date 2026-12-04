@@ -188,7 +188,8 @@ export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
 /**
  * A group finished running, however it ended, with what was recorded on it:
  * what the suite ran itself logged (`TestAnnotation.output`), its `shared`
- * layer, its `beforeAll` and `afterAll` hooks and the dynamic suites in it.
+ * layer, its hooks, those around each test included, and the dynamic suites
+ * in it.
  *
  * **Details**
  *

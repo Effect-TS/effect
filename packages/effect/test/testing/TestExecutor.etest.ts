@@ -35,8 +35,15 @@ class Store extends Context.Service<Store, {
 
 const endedOf = (events: ReadonlyArray<TestEvent.Event>, id: string) =>
   events.find((event) => event._tag === "TestEnded" && event.id === id) as TestEvent.TestEnded
-const outputOf = (event: TestEvent.TestEnded) =>
+const outputOf = (event: TestEvent.TestEnded | TestEvent.SuiteEnded) =>
   TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => `${entry.level} ${entry.message}`)
+
+// How the suite with the id `id` ended
+const suiteEndedOf = (events: ReadonlyArray<TestEvent.Event>, id: string): TestEvent.SuiteEnded => {
+  const ended = events.find((event) => event._tag === "SuiteEnded" && event.id === id)
+  assert.isDefined(ended)
+  return ended as TestEvent.SuiteEnded
+}
 
 // ids: "0" db suite (with a hook) > "0/0" a; "1" b; "2" more > "2/0" c, "2/1" d
 const tagged = (log: Array<string>) =>
@@ -605,7 +612,7 @@ export default Test.root("TestExecutor")(function*() {
       assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
     })
 
-    yield* Test.test("the output of a failing hook goes with the test it fails")(function*() {
+    yield* Test.test("the output of a failing hook goes on its suite, and its failure on the test")(function*() {
       const spec = Test.suite("s")([
         Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database"))),
         Test.test("a")(Effect.void)
@@ -613,7 +620,8 @@ export default Test.root("TestExecutor")(function*() {
       const events = yield* Stream.runCollect(TestExecutor.stream(spec))
       const ended = endedOf(events, "0")
       assert.strictEqual(ended.result._tag, "Failed")
-      assert.deepStrictEqual(outputOf(ended), ["Info connecting"])
+      assert.deepStrictEqual(outputOf(ended), [])
+      assert.deepStrictEqual(outputOf(suiteEndedOf(events, "")), ["Info connecting"])
     })
 
     yield* Test.test("a run can give its tests other services than the default, which its hooks do not get")(
@@ -632,7 +640,7 @@ export default Test.root("TestExecutor")(function*() {
         // a hook logs to the logger of its suite, whatever the tests run with
         const failed = yield* Stream.runCollect(TestExecutor.stream(hooked, { services: silent }))
         assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
-        assert.deepStrictEqual(outputOf(endedOf(failed, "0")), ["Info connecting"])
+        assert.deepStrictEqual(outputOf(suiteEndedOf(failed, "")), ["Info connecting"])
       }
     )
 

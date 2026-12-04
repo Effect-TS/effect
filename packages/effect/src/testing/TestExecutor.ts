@@ -290,18 +290,29 @@ interface RunState {
   readonly emit: (event: Unstamped) => Effect.Effect<void>
 }
 
+// What a suite holds while it runs
+interface SuiteState {
+  // what its `shared` layer provides
+  readonly shared: Context.Context<never>
+  // the layers its `shared` layer and those above it built: a layer among
+  // them is that instance wherever it is built again beneath
+  readonly memoMap: Layer.MemoMap
+  // its logger and console, which keep what it runs itself logs and writes
+  readonly environment: Context.Context<never>
+  // what it runs itself records on it
+  readonly recorder: TestAnnotation.Recorder
+}
+
 interface Position {
   readonly id: string
   readonly labels: ReadonlyArray<string>
   // the configuration of the suites above, the outermost first
   readonly path: Path
-  // what the `shared` layer of each of them provides, by its position in `path`
-  readonly layers: ReadonlyArray<Context.Context<never>>
-  // the logger and console of each of them, by its position in `path`
-  readonly environments: ReadonlyArray<Context.Context<never>>
-  // those of the suite this is in, and what records what that suite runs itself
-  readonly environment: Context.Context<never>
-  readonly recorder: TestAnnotation.Recorder
+  // what each of them holds, by its position in `path`
+  readonly suites: ReadonlyArray<SuiteState>
+  // that of the suite this is in: the last of them, or, with none, what holds
+  // the specs of a run
+  readonly suite: SuiteState
   readonly concurrency: Types.Concurrency
   readonly run: RunState
   // Set beneath a suite whose `shared` layer or `beforeAll` failed: nothing
@@ -342,23 +353,23 @@ const recordedOf = (annotations: TestAnnotation.AnnotationMap, runs: Runs): Test
 const buildServices = (run: RunState): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
   Layer.build(Layer.fresh(run.services))
 
-// What `layer` provides, built with `context`, on its own, for as long as the
-// scope lasts
+// What `layer` provides, built with `context` into `memoMap`, for as long as
+// the scope lasts
 const buildLayer = (
   layer: Layer.Layer<any, any, any> | undefined,
-  context: Context.Context<never>
+  context: Context.Context<never>,
+  memoMap: Layer.MemoMap
 ): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
   layer === undefined
     ? Effect.succeed(Context.empty())
-    : Effect.provide(Layer.build(Layer.fresh(layer)), context) as Effect.Effect<
-      Context.Context<never>,
-      unknown,
-      Scope.Scope
-    >
+    : Effect.provide(
+      Effect.flatMap(Effect.scope, (scope) => Layer.buildWithMemoMap(layer, memoMap, scope)),
+      context
+    ) as Effect.Effect<Context.Context<never>, unknown, Scope.Scope>
 
-// What the `shared` layers of a path provide, the nearest winning
-const layersOf = (layers: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
-  layers.reduce((context, built) => Context.merge(context, built), Context.empty())
+// What the `shared` layers of suites provide, the nearest winning
+const sharedOf = (suites: ReadonlyArray<SuiteState>): Context.Context<never> =>
+  suites.reduce((context, suite) => Context.merge(context, suite.shared), Context.empty())
 
 // The default clock, console and random generator: the live ones, set here
 // so that what a suite runs gets them whatever runs the specs, a test included
@@ -367,25 +378,36 @@ const liveServices: Context.Context<never> = Context.make(Clock.Clock, liveClock
   Context.add(Random.Random, Random.Random.defaultValue())
 ) as Context.Context<never>
 
-// The logger and the console of a suite, which keep what the suite runs
-// itself logs and writes
-const makeEnvironment: Effect.Effect<Context.Context<never>> = Effect.map(
-  Effect.all([TestLogger.make, TestConsole.make]),
-  ([logger, console]) =>
-    Context.make(Logger.CurrentLoggers, new Set([logger])).pipe(
-      Context.add(Console.Console, console)
-    ) as Context.Context<never>
-)
+// What a suite holds when the run reaches it, before its `shared` layer is
+// built: a logger and a console of its own, and a memo map that reads the
+// one above
+const makeSuiteState = (above: Layer.MemoMap): Effect.Effect<SuiteState> =>
+  Effect.map(
+    Effect.all([TestLogger.make, TestConsole.make]),
+    ([logger, console]): SuiteState => ({
+      shared: Context.empty(),
+      memoMap: Layer.forkMemoMapUnsafe(above),
+      environment: Context.make(Logger.CurrentLoggers, new Set([logger])).pipe(
+        Context.add(Console.Console, console)
+      ) as Context.Context<never>,
+      recorder: TestAnnotation.makeRecorder()
+    })
+  )
 
-// What a suite runs itself with, its `shared` layer, its hooks and its
+// What `suite` runs itself with, its `shared` layer, its hooks and its
 // dynamic suites: the live clock and random generator, the environment
 // variables of its settings, its logger and console, and what the `shared`
-// layers provide
+// layers of `suites` provide. A layer it builds itself is the instance a
+// `shared` layer built, when it is among them.
 const suiteContext = (
   run: RunState,
-  environment: Context.Context<never>,
-  layers: ReadonlyArray<Context.Context<never>>
-): Context.Context<never> => Context.merge(Context.merge(run.live, environment), layersOf(layers))
+  suite: SuiteState,
+  suites: ReadonlyArray<SuiteState>
+): Context.Context<never> =>
+  Context.merge(
+    Context.add(Context.merge(run.live, suite.environment), Layer.CurrentMemoMap, suite.memoMap),
+    sharedOf(suites)
+  )
 
 // Runs `effect` on a fiber of its own, so that the fibers it forks with
 // `Effect.forkChild` end with it, for at most `timeout` on the live clock,
@@ -458,28 +480,15 @@ const withAfters = <A>(
     })
   )
 
-// What the `each` hooks of a run record with: it goes on the test, and they
-// read back only what they recorded themselves
-const hookRecorder = (recorder: TestAnnotation.Recorder): TestAnnotation.Recorder => {
-  const own = TestAnnotation.makeRecorder()
-  return {
-    record: (annotation, value) => {
-      own.record(annotation, value)
-      recorder.record(annotation, value)
-    },
-    annotations: own.annotations
-  }
-}
-
 // One run of a test. First the `before` of the `each` hooks of the suites
 // above it, the outermost first, each with what its suite runs with, its
 // `shared` layers and the settings of that suite, never what the test runs
-// with. Then, in a scope of its own, the test's services, the layers of the
-// suites above it, each built for this run with what is above it, and its
-// own, and its body, on a fiber of its own. All of that within the test's
-// timeout. Then, however it ended and once the layers are released, the
-// `after` of the hooks, within the timeout again, and what the hooks
-// acquired is released.
+// with, and recording on that suite. Then, in a scope of its own, the test's
+// services, the layers of the suites above it, each built for this run with
+// what is above it, and its own, and its body, on a fiber of its own. All of
+// that within the test's timeout. Then, however it ended and once the layers
+// are released, the `after` of the hooks, within the timeout again, and what
+// the hooks acquired is released.
 const runOnce = (
   testCase: Test.Case<any, any>,
   path: Path,
@@ -488,19 +497,19 @@ const runOnce = (
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
-      const { environments, layers, run } = at
-      const recorder = hookRecorder(yield* Effect.service(TestAnnotation.CurrentRecorder))
+      const { run, suites } = at
       const exit = yield* attempt(
         Effect.gen(function*() {
-          for (let index = 0; index < layers.length; index++) {
+          for (let index = 0; index < suites.length; index++) {
             const hooks = path[index].hooks.filter((hook) => hook._tag === "Each")
             if (hooks.length === 0) continue
-            const context = suiteContext(run, environments[index], layers.slice(0, index + 1))
+            const suite = suites[index]
+            const context = suiteContext(run, suite, suites.slice(0, index + 1))
             const within = TestSettings.override(run.settings, overridesOf(path.slice(0, index + 1)))
             const hooked = (effect: Effect.Effect<unknown, unknown, any>) =>
               Effect.provide(effect, context).pipe(
                 Effect.provideService(TestSettings.CurrentSettings, within),
-                Effect.provideService(TestAnnotation.CurrentRecorder, recorder)
+                Effect.provideService(TestAnnotation.CurrentRecorder, suite.recorder)
               )
             for (const hook of hooks) {
               yield* hooked(hook.before)
@@ -508,12 +517,18 @@ const runOnce = (
             }
           }
           const ended = yield* Effect.scoped(Effect.gen(function*() {
+            // every layer of the run is built on its own, into a memo map that
+            // reads what the `shared` layers at and above it built, and so is
+            // what the body builds
+            const own = (memoMap: Layer.MemoMap) => Layer.forkMemoMapUnsafe(memoMap)
             let context = yield* buildServices(run)
-            for (let index = 0; index < layers.length; index++) {
-              context = Context.merge(context, layers[index])
-              context = Context.merge(context, yield* buildLayer(path[index].layer, context))
+            for (let index = 0; index < suites.length; index++) {
+              context = Context.merge(context, suites[index].shared)
+              const built = yield* buildLayer(path[index].layer, context, own(suites[index].memoMap))
+              context = Context.merge(context, built)
             }
-            context = Context.merge(context, yield* buildLayer(testCase.config.layer, context))
+            const built = yield* buildLayer(testCase.config.layer, context, own(at.suite.memoMap))
+            context = Context.add(Context.merge(context, built), Layer.CurrentMemoMap, at.suite.memoMap)
             return yield* attempt(Effect.provide(testCase.body, context), Duration.infinity)
           }))
           if (Exit.isFailure(ended)) return yield* Effect.failCause(ended.cause)
@@ -664,7 +679,8 @@ const walkGroup = (
   around: (walk: (at: Position) => Effect.Effect<void, never, any>) => Effect.Effect<void, never, any> = (walk) =>
     walk(at)
 ): Effect.Effect<void, never, any> => {
-  const { id, labels, path, recorder, run } = at
+  const { id, labels, path, run } = at
+  const recorder = at.suite.recorder
   const selection = run.selection
   const children = selection === undefined
     ? entries
@@ -718,12 +734,15 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
   const settings = TestSettings.override(run.settings, overridesOf(path))
   const made = Effect.gen(function*() {
     if (yield* isIgnored(path, run)) return undefined
-    const shared = yield* buildLayer(spec.config.shared, suiteContext(run, at.environment, at.layers))
-    const layers = [...at.layers, shared]
-    const made = yield* Effect.provide(spec.make, suiteContext(run, at.environment, layers))
-    return { made, layers }
+    // it is in the suite above it, with a `shared` layer of its own
+    const memoMap = Layer.forkMemoMapUnsafe(at.suite.memoMap)
+    const shared = yield* buildLayer(spec.config.shared, suiteContext(run, at.suite, at.suites), memoMap)
+    const suite: SuiteState = { ...at.suite, shared, memoMap }
+    const suites = [...at.suites, suite]
+    const made = yield* Effect.provide(spec.make, suiteContext(run, suite, suites))
+    return { made, suite, suites }
   }).pipe(
-    Effect.provideService(TestAnnotation.CurrentRecorder, at.recorder),
+    Effect.provideService(TestAnnotation.CurrentRecorder, at.suite.recorder),
     Effect.provideService(TestSettings.CurrentSettings, settings)
   )
   return Effect.scoped(Effect.flatMap(
@@ -735,13 +754,7 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
         result === undefined
           ? run.emit({ _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } })
           : run.emit({ _tag: "Discovered", root: discover(result.made, id, labels, path, run.selection) }).pipe(
-            Effect.andThen(
-              walkSelected(result.made, {
-                ...at,
-                layers: result.layers,
-                environments: [...at.environments, at.environment]
-              })
-            )
+            Effect.andThen(walkSelected(result.made, { ...at, suite: result.suite, suites: result.suites }))
           )
     })
   ))
@@ -759,8 +772,7 @@ const setUp = (
   at: Position,
   walk: (at: Position) => Effect.Effect<void, never, any>
 ): Effect.Effect<void, never, any> => {
-  const { environment, id, labels, path, recorder, run } = at
-  const above = at.layers.slice(0, -1)
+  const { id, labels, path, run, suite, suites } = at
   const settings = TestSettings.override(run.settings, overridesOf(path))
   return Effect.scoped(
     Effect.gen(function*() {
@@ -768,10 +780,11 @@ const setUp = (
       let inner = at
       const before = yield* attempt(
         Effect.gen(function*() {
-          const shared = yield* buildLayer(config.shared, suiteContext(run, environment, above))
-          inner = { ...at, layers: [...above, shared] }
+          const shared = yield* buildLayer(config.shared, suiteContext(run, suite, suites), suite.memoMap)
+          const built: SuiteState = { ...suite, shared }
+          inner = { ...at, suite: built, suites: [...suites.slice(0, -1), built] }
           if (hooks.length === 0) return
-          const context = suiteContext(run, environment, inner.layers)
+          const context = suiteContext(run, built, inner.suites)
           for (const hook of hooks) {
             yield* Effect.provide(hook.before, context)
             afters.push(Effect.provide(hook.after, context))
@@ -784,7 +797,7 @@ const setUp = (
       const after = yield* runAfters(afters, settings.setupTimeout, "Setup timeout")
       if (Exit.isFailure(after)) yield* run.emit({ _tag: "SuiteFailed", id, labels, cause: after.cause })
     }).pipe(
-      Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
+      Effect.provideService(TestAnnotation.CurrentRecorder, suite.recorder),
       Effect.provideService(TestSettings.CurrentSettings, settings)
     )
   )
@@ -794,15 +807,13 @@ const walk = (spec: Test.Spec.Any, at: Position): Effect.Effect<void, never, any
   const { id, run } = at
   switch (spec._tag) {
     case "Suite":
-      return Effect.flatMap(makeEnvironment, (environment) => {
+      return Effect.flatMap(makeSuiteState(at.suite.memoMap), (suite) => {
         const inner: Position = {
           ...at,
           labels: labelsOf(at.labels, spec.label),
           path: [...at.path, spec.config],
-          layers: [...at.layers, Context.empty()],
-          environments: [...at.environments, environment],
-          environment,
-          recorder: TestAnnotation.makeRecorder(),
+          suites: [...at.suites, suite],
+          suite,
           concurrency: spec.config.concurrency ?? at.concurrency
         }
         const hooks = spec.config.hooks.filter((hook) => hook._tag === "All")
@@ -914,7 +925,10 @@ const walkSpecs = (
       { discard: true }
     )
   }
-  return Effect.flatMap(Effect.all([TestEnvironment.make, makeEnvironment]), ([configProvider, environment]) => {
+  // Specs get a layer memo map of their own, not that of whatever hosts the
+  // run, which would hand their `Layer.build`s the host's own instances
+  const memoMap = Layer.makeMemoMapUnsafe()
+  return Effect.flatMap(Effect.all([TestEnvironment.make, makeSuiteState(memoMap)]), ([configProvider, suite]) => {
     const run: RunState = {
       services: options?.services ?? TestServices.layer,
       live: Context.add(liveServices, ConfigProvider.ConfigProvider, configProvider),
@@ -934,26 +948,22 @@ const walkSpecs = (
       id: "",
       labels: [],
       path: [],
-      layers: [],
-      environments: [],
-      // those of specs given by name, which form a group without a suite
-      environment,
-      recorder: TestAnnotation.makeRecorder(),
+      suites: [],
+      // what holds specs given by name, which form a group without a suite
+      suite,
       concurrency: options?.concurrency ?? 1,
       run,
       setupFailure: undefined
     }
-    // Specs get their own stack frames and layer memo map, not those of whatever
-    // hosts the run, such as an RPC handler: its stack frames would annotate every
-    // cause they create, and its memo map would hand their `Layer.build`s the
-    // host's own instances
+    // Specs get their own stack frames, not those of whatever hosts the run,
+    // such as an RPC handler, which would annotate every cause they create
     const root = entries === undefined
       ? discover(specs as Test.Spec.Any, "", [], [], run.selection)
       : discoverGroup(entries, "", [], [], run.selection)
     return run.emit({ _tag: "Discovered", root }).pipe(
       Effect.andThen(entries === undefined ? walkSelected(specs as Test.Spec.Any, at) : walkGroup(entries, at)),
       Effect.provideService(References.CurrentStackFrame, undefined),
-      Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
+      Effect.provideService(Layer.CurrentMemoMap, memoMap)
     )
   })
 }
@@ -1013,8 +1023,8 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  * Each run of a test gets its own `Scope`, services and layers, and its
  * `each` hooks around it, which run with what their suite runs with. The
  * `shared` layer of a suite is built and its `all` hooks run once, when the
- * run reaches it, and what they log is recorded on the suite
- * (`TestEvent.SuiteEnded`); when one fails, every test
+ * run reaches it. What a suite's layer and hooks log is recorded on the
+ * suite (`TestEvent.SuiteEnded`); when its setup fails, every test
  * beneath fails with its cause. `onEvent` sees every event as it happens,
  * starting with `TestEvent.Discovered`, and every start is followed by its end,
  * even when the run is interrupted.

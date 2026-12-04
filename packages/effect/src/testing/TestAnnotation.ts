@@ -435,10 +435,10 @@ export const OutputEntry = Schema.Struct({
 export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
 
 /**
- * The output captured while a test ran: every log, in order, those of its
- * `beforeEach` and `afterEach` hooks included. A suite has one too: the logs
- * of what it ran itself, its `shared` layer, its `beforeAll` and `afterAll`
- * hooks and the dynamic suites in it (`TestEvent.SuiteEnded`).
+ * The output captured while a test ran: every log, in order. A suite has
+ * one too: the logs of what it ran itself, its `shared` layer, its hooks,
+ * those around each test included, and the dynamic suites in it
+ * (`TestEvent.SuiteEnded`).
  *
  * **Details**
  *

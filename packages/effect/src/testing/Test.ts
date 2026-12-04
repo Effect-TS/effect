@@ -171,9 +171,14 @@ const emptyConfig: Config = {
  * is built with the layers above it, so it can need what they provide. A
  * test sees its test services, the layers of the suites above it over them,
  * from the outermost, and its own layer over all of them: the nearest layer
- * that provides a service wins. Every build is on its own: a layer that
- * holds another builds an instance of it, and one that needs a service uses
- * the one above.
+ * that provides a service wins.
+ *
+ * Every run builds its layers again, and nothing one of them built is
+ * reused by another, but for what a `shared` layer above built: a layer
+ * that is, or holds, a layer a `shared` layer above it built gets that
+ * instance, as it would in an application, whether it needs the service or
+ * holds its layer. So does a layer the test builds itself
+ * (`Effect.provide`). `Layer.fresh` builds one of its own instead.
  *
  * The layers of a run are built once its `beforeEach` hooks have run, the
  * outermost suite's first, and released before its `afterEach` hooks run: no
@@ -248,8 +253,8 @@ export interface TestOptions<L extends Layer.Any = never> extends Options<L> {
  * suites, logs to a logger of the suite and writes to a `TestConsole` of the
  * suite, which its hooks can read (`TestLogger.entries`,
  * `TestConsole.logLines`). The logs are recorded on the suite
- * (`TestEvent.SuiteEnded`), and those of a `beforeEach` or `afterEach` hook
- * on the test it ran for.
+ * (`TestEvent.SuiteEnded`), those of its `beforeEach` and `afterEach` hooks
+ * too, for every test they ran around: none of them is on a test.
  *
  * A service of a `shared` layer that reads the clock when it is called uses
  * the clock of the test calling it; what it does while it is built, such as
@@ -1031,7 +1036,7 @@ const makeHook = <S>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hoo
  * its body too when it failed. The hooks of the outermost suite run first,
  * each suite's in the order they were given, before the layers of the run
  * are built; `after` runs in the reverse order, once they are released.
- * What they log is recorded on the test.
+ * What they log is recorded on the suite, as what its other hooks log.
  *
  * @stability unstable
  * @category hooks
