@@ -63,7 +63,11 @@ export const attributes = (
  * @internal
  */
 export const styleText = (css: string): string =>
-  css.replace(/\r\n?/g, "\n").replaceAll("\u0000", "\uFFFD").replace(/<\/style/gi, (end) => `<\\${end.slice(1)}`)
+  css.replace(
+    // oxlint-disable-next-line no-control-regex
+    /\r\n?|\u0000|<\/style/gi,
+    (match) => match[0] === "<" ? `<\\${match.slice(1)}` : match === "\u0000" ? "\uFFFD" : "\n"
+  )
 
 /** The head with no entries. @internal */
 export const empty: HtmlHead.HtmlHead = emptyHtml
