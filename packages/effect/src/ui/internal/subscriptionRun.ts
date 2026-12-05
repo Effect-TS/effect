@@ -242,12 +242,8 @@ const start = (
   )
   // A message `attach` emits can stop this Subscription before it's attached.
   if (!current()) {
-    try {
-      attached?.close()
-    } finally {
-      hold(inst, [fork(tree, context, Scope.close(scope, Exit.void))])
-    }
-    return
+    hold(inst, [fork(tree, context, Scope.close(scope, Exit.void))])
+    return attached?.close()
   }
   running.attached = attached
   const fiber = fork(
