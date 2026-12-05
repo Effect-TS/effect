@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `McpTest` clients on MCP `2026-07-28` dying when a tool or prompt pauses for input; `callTool` and `getPrompt` now fail with `McpSchema.InputRequired` and accept `inputResponses` and `requestState` to resume.
+On MCP `2026-07-28`, `McpTest.callTool` and `McpTest.getPrompt` now fail with `McpSchema.InputRequired` instead of a decoding defect when a handler pauses for input. Callers can resume by passing `inputResponses` and the unchanged `requestState`.

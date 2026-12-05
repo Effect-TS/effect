@@ -44,10 +44,10 @@ import * as McpServer from "./McpServer.ts"
  * encoding, in delivery order. Server-to-client requests (elicitation, sampling, roots) are
  * rejected with a method-not-found error.
  *
- * `Version` is the protocol version the client speaks. On `2026-07-28`,
- * `callTool` and `getPrompt` fail with `McpSchema.InputRequired` when the
- * handler pauses for client input; retry with `inputResponses` and the
- * unchanged `requestState` to continue.
+ * On `2026-07-28`, `callTool` and `getPrompt` fail with `McpSchema.InputRequired`
+ * when a handler pauses for input. The error carries `inputRequests` and
+ * `requestState`. To resume, call the method again with `inputResponses` and
+ * the unchanged `requestState`.
  *
  * @stability unstable
  * @category models
@@ -190,7 +190,6 @@ type InputContinuation<Version> = [Version] extends [McpProtocol.StatefulProtoco
  * @since 4.0.0
  */
 export const makeClient: {
-  // Without a version the client speaks the first adapter's version.
   <
     const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
     RA = never,
@@ -210,7 +209,6 @@ export const makeClient: {
     registrations: Layer.Layer<RA, RE, RR>,
     options: MakeClientOptions<Protocols> & { readonly protocolVersion: Version }
   ): MakeClientEffect<Version, Protocols, RE, RR>
-  // A possibly undefined version may fall back to the first adapter's version.
   <
     const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
     RA = never,
@@ -404,8 +402,7 @@ const serialization = RpcSerialization.jsonRpc()
 
 const defaultClientInfo: McpSchema.Implementation = { name: "McpTest", version: "1.0.0" }
 
-// The version-neutral `tools/call` and `prompts/get` schemas cannot carry a
-// `2026-07-28` input pause or its continuation, so the client widens both.
+// The shared RPC schemas omit input pauses and continuation fields needed by `2026-07-28`.
 const InputRequiredResult = Schema.Struct({
   resultType: Schema.Literal("input_required"),
   inputRequests: Schema.optional(Schema.Record(Schema.String, McpSchema.McpInputRequest)),
