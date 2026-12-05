@@ -1119,4 +1119,32 @@ describe("PgPool SCRAM credential isolation", () => {
       const dynamicError = yield* Effect.flip(dynamicPool.get)
       assert.strictEqual(dynamicError.reason._tag, "AuthenticationError")
     })))
+
+  it.effect("binds cached salted passwords to the credential that produced them", () =>
+    Effect.scoped(Effect.gen(function*() {
+      const stream = scramServer("secret")
+      const authFails = Effect.fnUntraced(function*(options: PgPool.Config) {
+        const pool = yield* PgPool.make(options)
+        const error = yield* Effect.flip(pool.get)
+        assert.strictEqual(error.reason._tag, "AuthenticationError")
+      })
+
+      // As a URL the secret is "secret"; as a literal password it is the whole string.
+      const url = Redacted.make("postgres://test:secret@localhost/db")
+      yield* (yield* PgPool.make({ url, maxConnections: 1, stream })).get
+      yield* authFails({ username: "test", password: url, maxConnections: 1, stream })
+
+      // A getter must supply the credential and the cache key from the same read.
+      const secret = Redacted.make("secret")
+      yield* (yield* PgPool.make({ username: "test", password: secret, maxConnections: 1, stream })).get
+      let reads = 0
+      yield* authFails({
+        username: "test",
+        get password() {
+          return reads++ === 0 ? Redacted.make("wrong") : secret
+        },
+        maxConnections: 1,
+        stream
+      })
+    })))
 })

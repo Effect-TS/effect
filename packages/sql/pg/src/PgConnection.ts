@@ -2426,10 +2426,6 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
-// Keyed by the static Redacted password or URL so a derived key never outlives
-// the secret it came from and misses when the config supplies a new one.
-const scramCache = new WeakMap<Redacted.Redacted, PgAuth.ScramSaltedPassword>()
-
 const connect = (
   config: ResolvedConfig,
   resolvedPassword: string | undefined,
@@ -2533,16 +2529,12 @@ const connect = (
           if (scram === undefined || scram._tag !== "ScramFirst") {
             return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
           }
-          const next = PgAuth.scramContinue(
-            scram,
-            message.data,
-            config.scramCacheKey && scramCache.get(config.scramCacheKey)
-          )
+          const next = PgAuth.scramContinue(scram, message.data, config.scramSlot?.current)
           if (EffectResult.isFailure(next)) {
             return failAuth(next.failure, "PgConnection: SCRAM authentication failed")
           }
-          if (config.scramCacheKey !== undefined) {
-            scramCache.set(config.scramCacheKey, next.success.saltedPassword)
+          if (config.scramSlot !== undefined) {
+            config.scramSlot.current = next.success.saltedPassword
           }
           scram = next.success.state
           socket.write(PgProtocol.encodeSASLResponse({ data: next.success.response }))

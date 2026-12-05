@@ -317,6 +317,10 @@ const scramContinueUnsafe = (
  * iteration count, PBKDF2 derivation is skipped and the supplied value is
  * reused. The returned `saltedPassword` is the value used for this exchange.
  *
+ * The caller must only pass a `saltedPassword` derived from the same password
+ * as `state`. This function checks the salt and iteration count but cannot
+ * check the password, so a value derived from another password is used as-is.
+ *
  * @stability unstable
  * @category SCRAM
  * @since 4.0.0
