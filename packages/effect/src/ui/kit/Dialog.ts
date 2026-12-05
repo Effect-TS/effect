@@ -285,6 +285,7 @@ import {
   deepest,
   focusable,
   focusedOf,
+  focusVisible,
   isElement,
   isHTMLElement,
   listenTrees,
@@ -739,6 +740,8 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
+      // Where the last press landed: its target and caret position.
+      let pressedIn: ReadonlyArray<Node | null> = []
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.defaultPrevented || !current.open) return
         const target = event.target as Node | null
@@ -783,12 +786,16 @@ const TrackDialog = Mount.makeStream(
           (shift ? focused === first || focused === root : focused === last)
         // Static content, such as a wrapper given initial focus, isn't a stop,
         // so the browser can move out of the dialog from it, and in Firefox
-        // after a click on it, from outside. A custom element may hold focus
-        // in a closed shadow root.
+        // after a click on it, from outside. Any host may hold focus in a
+        // closed shadow root, so the element must be known to hold focus
+        // itself: it shows a ring, which a host with focus inside never does,
+        // it's the initial focus, or a press landed on its own content.
         if (
           !edge && isHTMLElement(focused) && !items.includes(focused) &&
           focused.tabIndex < 0 && focused.hasAttribute("tabindex") &&
-          focused.shadowRoot === null && !focused.localName.includes("-")
+          focused.shadowRoot === null && !focused.localName.includes("-") &&
+          (focusVisible(focused) || focused.hasAttribute("autofocus") ||
+            pressedIn.some((at) => at !== focused && focused.contains(at)))
         ) {
           const position = shift
             ? Node.DOCUMENT_POSITION_PRECEDING
@@ -870,6 +877,9 @@ const TrackDialog = Mount.makeStream(
       const onPointerDown = (event: PointerEvent) => {
         pressed = undefined
         const target = event.target as Node | null
+        // The caret position is outside a closed root a press landed in.
+        const at = document.caretPositionFromPoint?.(event.clientX, event.clientY)
+        pressedIn = [target, at?.offsetNode ?? null]
         const out = target !== null && outside(target)
         ignored = target !== null && current.open && !out && !node.contains(target)
           ? target
