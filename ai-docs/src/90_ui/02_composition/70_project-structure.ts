@@ -29,9 +29,9 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   server/NotesApi.ts          the JSON API the Notes service calls
 //
 // `domain/`, `components/`, `kit/`, `pages/` and `server/` are the same
-// in every app. Every other folder under `src/` is a slice. A slice holds
-// services and the queries that read them, and nothing else. There is no
-// top-level `services/` or `queries/`, and no `shared/`.
+// in every app. Every other folder under `src/` is a slice: a flat folder
+// holding only services and queries. There is no top-level `services/`,
+// `queries/` or `shared/`.
 //
 // A slice is named after one thing in its code, in lower case with hyphens
 // between words. Take the first of these that the slice has:
@@ -42,46 +42,42 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   2. The domain type its queries return, in the plural: `Person` gives
 //      `people/`.
 //
-// You can grep the code for the name. A screen, a workflow, a team or a
-// catch-all (`dashboard/`, `checkout/`, `admin/`, `core/`, `shared/`) is
-// never a slice. If the name would be one of the five fixed folders, rename
-// the code.
+// Don't name slices after screens, workflows, teams or catch-all categories
+// (`dashboard/`, `checkout/`, `admin/`, `core/`). If the name matches one
+// of the five fixed folders, rename the code.
 //
-// A service starts a slice. A service that only one slice uses lives in that
-// slice instead, and the slice keeps the name of the service the rest of the
-// app uses (`notes/Notes.ts` and the `notes/NoteDrafts.ts` it reads).
+// A service starts a slice unless only one other slice uses it. In that
+// case, put it in that slice and keep the slice's name. For example:
+// `notes/Notes.ts` reads the helper service `notes/NoteDrafts.ts`.
 //
-// The app's one client for its server, when every slice calls through it
-// (an RPC client, an `HttpApi` client, a socket), is a slice like any other:
-// `api/ApiClient.ts`, with its connection errors in the same file. The slice
-// also holds queries about the connection itself
-// (`api/GetConnectionStatus.ts`), and nothing about the app's data. A
-// service wraps the client only when it adds something of its own: state, a
-// copy kept on the device, several calls that belong in one step. Otherwise
-// no service is written, and queries and Commands call the client directly.
+// The shared server client is an ordinary slice: `api/ApiClient.ts`, with
+// its connection errors in the same file. This slice holds connection
+// queries such as `api/GetConnectionStatus.ts`, but no app data queries.
+// Wrap the client in a service only when it adds behavior. For example:
+// state, a local copy of data or several calls that belong in one step.
+// Otherwise queries and Commands call the client directly.
 //
-// A query goes in the slice of the service it reads. Calling the API client
-// doesn't count. When that leaves no service, or services from more than one
-// slice, the query goes in the slice named after the domain type it returns.
-// A slice has no subfolders.
+// To place a query, exclude the API client from the services it reads. If
+// the remaining services belong to one slice, put the query there. If none
+// remain, or they span several slices, use the plural of the returned
+// domain type as the slice name.
 //
-// Every component lives in the top-level `components/`, whatever it
-// imports. One with several files of its own gets a subfolder named after
-// it, in lower case with hyphens between words
-// (`components/sharing-panel/SharingPanel.ts`).
+// Every component lives in `components/`, regardless of its imports. A
+// component with several files gets a subfolder named after it, in lower
+// case with hyphens (`components/sharing-panel/SharingPanel.ts`).
 //
 // `domain/` starts flat, and grows a subfolder only once it is hard to scan,
 // and only for several files. The subfolder is named after the main type in
-// the group (`domain/orders/Order.ts`, `OrderLine.ts`). `pages/` mirrors
-// the URL. A test sits next to the file it tests.
+// the group (`domain/orders/Order.ts`, `OrderLine.ts`). A test sits next to
+// the file it tests.
 //
 // Imports point one way, wherever the file lives:
 //
 //   domain ← slices (services ← queries) ← components ← pages ← App.ts, entries
 //
-// A slice can import another slice, but never in a circle: if `orders/`
-// imports `api/`, nothing in `api/` imports `orders/`. `domain/`
-// imports only `domain/` and packages. `kit/` imports no app code, and
+// Slices can import each other without forming cycles. For example: if
+// `orders/` imports `api/`, `api/` must not import `orders/`, even indirectly.
+// `domain/` imports only `domain/` and packages. `kit/` imports no app code, and
 // components and pages can import it. `server/` imports `domain` and the
 // slices' services. Only `App.ts` imports pages. An RPC group or `HttpApi`
 // that a service and the server both import is a Schema, so it goes in
