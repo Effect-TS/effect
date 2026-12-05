@@ -135,12 +135,17 @@ const frames = Effect.acquireRelease(
   Effect.sync(() => {
     const original = window.requestAnimationFrame
     let queued: Array<FrameRequestCallback> = []
+    let onSchedule: (() => void) | undefined
     window.requestAnimationFrame = (f) => {
+      onSchedule?.()
       queued.push(f)
       return queued.length
     }
     return {
       original,
+      observeRequests: (observe: () => void) => {
+        onSchedule = observe
+      },
       next: Effect.gen(function*() {
         const run = queued
         queued = []
@@ -198,6 +203,26 @@ const mountPage = Effect.fnUntraced(
 )
 
 describe("Collapsible in a document", { concurrent: false }, () => {
+  it.effect("starts counting close frames after committing the measured height", () =>
+    Effect.gen(function*() {
+      const scheduledHeights: Array<string> = []
+      const height = () => byId("panel").style.getPropertyValue("--collapsible-panel-height")
+      const { next, observeRequests } = yield* frames
+      yield* mountPage({ initialOpen: true, holdExit: true })
+      assert.strictEqual(height(), "auto")
+
+      observeRequests(() => scheduledHeights.push(height()))
+      byId("trigger").click()
+      yield* tick
+      assert.strictEqual(height(), "120px")
+      assert.deepStrictEqual(scheduledHeights, ["120px"])
+
+      yield* next
+      assert.isFalse(byId("panel").hasAttribute("data-ending-style"))
+      yield* next
+      assert.isTrue(byId("panel").hasAttribute("data-ending-style"))
+    }))
+
   it.effect("opens and closes with measured sizes, respects holdExit, and starts settled when open on load", () =>
     Effect.gen(function*() {
       const { finish } = yield* animations

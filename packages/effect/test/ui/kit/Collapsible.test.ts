@@ -36,6 +36,7 @@ const parts = (props: CollapsibleProps) =>
       started: false,
       ending: false,
       size: null,
+      measurementId: 0,
       instant: false,
       openOnLoad: false
     },
