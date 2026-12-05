@@ -289,8 +289,7 @@ const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
   reader.tag(node) === "details" && !reader.flag(node, "open")
 
 /**
- * The first direct `summary` element under `node`, seeing through transparent
- * non-element wrappers such as scene slots.
+ * Finds the first direct `summary`, treating scene slots as transparent.
  */
 const firstSummary = <N>(reader: Reader<N>, node: N): N | undefined => {
   for (const child of reader.children(node)) {
@@ -1016,7 +1015,6 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
       notShown(reader, at)
     ) return false
     if (i === 0 || !isClosedDetails(reader, at)) return true
-    // Everything before `at` in the path is inside it.
     const summary = firstSummary(reader, at)
     return summary !== undefined && path.includes(summary)
   })
