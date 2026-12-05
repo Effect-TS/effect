@@ -495,6 +495,13 @@ describe("Schema", () => {
       expect(schema.schema).type.toBe<Schema.FiniteFromString>()
       expect(schema.annotate({})).type.toBe<Schema.toType<Schema.FiniteFromString>>()
     })
+
+    it("requires a defaulted field when decoding its type projection", () => {
+      const count = Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0)))
+      const projected = Schema.Struct({ count: Schema.toType(count) })
+
+      expect(Schema.decodeSync(projected)).type.not.toBeCallableWith({})
+    })
   })
 
   describe("encodedCodec", () => {
@@ -510,6 +517,20 @@ describe("Schema", () => {
       expect(schema.schema).type.toBe<Schema.FiniteFromString>()
       expect(schema.annotate({})).type.toBe<Schema.toEncoded<Schema.FiniteFromString>>()
     })
+  })
+
+  it("toType and toEncoded take field optionality and mutability from the projected side", () => {
+    const count = Schema.mutableKey(Schema.Number).pipe(
+      Schema.decodeTo(Schema.Number),
+      Schema.withDecodingDefaultKey(Effect.succeed(0))
+    )
+    const schema = Schema.Struct({ count, reversed: Schema.flip(count) })
+
+    const decoded = schema.mapFields(Struct.map(Schema.toType))
+    expect(decoded.Encoded).type.toBe<{ readonly count: number; reversed?: number }>()
+
+    const encoded = schema.mapFields(Struct.map(Schema.toEncoded))
+    expect(encoded.Type).type.toBe<{ count?: number; readonly reversed: number }>()
   })
 
   describe("toCodecJson", () => {
