@@ -1,6 +1,6 @@
 import * as Schema from "../../../Schema.ts"
 import type * as Html from "../../html/Html.ts"
-import { isHTMLElement } from "./dom.ts"
+import { elementOf, isHTMLElement } from "./dom.ts"
 
 export const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 
@@ -39,6 +39,36 @@ export const onHover = <Msg, B extends Hovered<Msg>>(
     "pointerleave",
     ignoringTouch(leave)
   )
+
+/**
+ * Watches `node` for real non-touch pointer movement until `signal` aborts.
+ * Records the pointer position on entry (`pointerover` from outside `node`) and
+ * on `pointermove`, and calls `moved` when a non-touch `pointermove` lands at a
+ * different position.
+ */
+export const watchPointerMoves = (
+  node: HTMLElement,
+  signal: AbortSignal,
+  moved: (event: PointerEvent) => void
+): void => {
+  let last: Point | null = null
+  const options = { passive: true, signal }
+  node.addEventListener("pointerover", (event) => {
+    if (!isHover(event)) return
+    const from = elementOf(event.relatedTarget)
+    if (last === null || from === null || !node.contains(from)) {
+      last = { x: event.clientX, y: event.clientY }
+    }
+  }, options)
+  node.addEventListener("pointermove", (event) => {
+    if (!isHover(event)) return
+    const x = event.clientX
+    const y = event.clientY
+    const changed = last !== null && (last.x !== x || last.y !== y)
+    last = { x, y }
+    if (changed) moved(event)
+  }, options)
+}
 
 export const methodOf = (
   pointerType: string
