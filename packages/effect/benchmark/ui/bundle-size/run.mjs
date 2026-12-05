@@ -138,6 +138,25 @@ async function checkMenu(chunks) {
   })
 }
 
+async function checkChart(chunks) {
+  await inWindow(async (window, document) => {
+    document.body.innerHTML = "<div id=\"app\"></div>"
+    await evaluate(window, chunks)
+    const bars = () => document.querySelectorAll("#app rect").length
+    assert.equal(bars(), 4, "the bar chart did not draw its bars")
+    assert.deepEqual(
+      [...document.querySelectorAll("#app text")].map((tick) => tick.textContent),
+      ["0", "10", "20", "30", "40", "50"],
+      "the value axis did not draw its ticks"
+    )
+    const line = document.querySelectorAll("#app path")[1]
+    assert.match(line?.getAttribute("d") ?? "", /^M[\d.,]+(C[\d., ]+){3}$/, "the line is not smoothed")
+    document.querySelector("#app button").click()
+    await window.happyDOM.waitUntilComplete()
+    assert.equal(bars(), 5, "the chart did not redraw with the new value")
+  })
+}
+
 async function bundle(root, input, check) {
   // `mode` and `format` are Vite's defaults, pinned because the report states them.
   const { output } = await build({
@@ -177,29 +196,30 @@ function install(root, packed, name) {
 }
 
 const benchmark = (file) => path.join(import.meta.dirname, file)
-const single = (file) => (root) => {
-  const input = path.join(root, file)
-  fs.copyFileSync(benchmark(file), input)
-  return { root, input }
-}
 const apps = [
   {
     name: "counter",
     variant: "",
     check: checkCounter,
-    prepare: single("counter.ts")
+    file: "counter.ts"
   },
   {
     name: "features",
     variant: "",
     check: checkFeatures,
-    prepare: single("features.ts")
+    file: "features.ts"
   },
   {
     name: "menu",
     variant: "",
     check: checkMenu,
-    prepare: single("menu.ts")
+    file: "menu.ts"
+  },
+  {
+    name: "chart",
+    variant: "",
+    check: checkChart,
+    file: "chart.ts"
   }
 ].filter((app) => only === undefined || only.includes(app.name))
 for (const name of only ?? []) {
@@ -217,13 +237,26 @@ async function measure() {
   const root = fs.mkdtempSync(path.join(tmpdir(), "ui-bundle-size-"))
   try {
     install(root, pack(effectDir, root), "effect")
+    const { exports } = JSON.parse(
+      fs.readFileSync(path.join(root, "node_modules/effect/package.json"), "utf8")
+    )
     const baselineInput = path.join(root, "effect-only.ts")
     fs.copyFileSync(benchmark("effect-only.ts"), baselineInput)
     const baseline = await bundle(root, baselineInput, checkBaseline)
     const results = []
     for (const app of apps) {
-      const { input, root: appRoot } = app.prepare(root)
-      const size = await bundle(appRoot, input, app.check)
+      // Older base revisions may lack an entry point; still measure the other apps.
+      const source = fs.readFileSync(benchmark(app.file), "utf8")
+      const missing = [...source.matchAll(/from "effect\/([^"]+)"/g)]
+        .map((match) => "./" + match[1])
+        .find((entry) => !(entry in exports))
+      if (missing !== undefined) {
+        console.error("Skipping " + app.name + ": the package has no " + missing)
+        continue
+      }
+      const input = path.join(root, app.file)
+      fs.writeFileSync(input, source)
+      const size = await bundle(root, input, app.check)
       results.push({
         name: app.name,
         variant: app.variant,
