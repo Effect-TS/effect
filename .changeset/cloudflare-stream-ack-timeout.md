@@ -2,4 +2,4 @@
 "@effect/platform-cloudflare": patch
 ---
 
-Cancel unacknowledged non-persisted entity streams after 5 minutes so abandoned handlers run their finalizers, and fail client streams with `PersistenceError` on an empty acknowledgement reply.
+Cancel non-persisted, interruptible entity streams when a chunk goes unacknowledged for 5 minutes, running the handler's finalizers. Fail client streams with `PersistenceError` when an acknowledgement returns no replies.

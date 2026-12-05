@@ -211,9 +211,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
-      // The server sees each handler's result before it takes a permit; wrapper
-      // flags are recorded here so the request skips the entity permit or the
-      // chunk acknowledgement timeout.
+      // Capture wrapper flags before the server takes a permit or writes a chunk.
       const serverHandlers: Record<string, (payload: any, options: { readonly requestId: any }) => any> = {}
       for (const tag of Object.keys(handlers)) {
         const handler = handlers[tag]
@@ -972,11 +970,10 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
               ? awaitAck
               : Effect.timeoutOrElse(awaitAck, {
                 duration: streamAckTimeout,
-                // Failing the chunk write interrupts the handler, and the
-                // ended queue lets the session close when the handler exits.
                 orElse: () => {
                   if (session.ack !== ack) return session.cancelling ? Effect.interrupt : Effect.void
                   session.ack = undefined
+                  // Preserve normal queue completion, then discard buffered chunks for cleanup.
                   Queue.endUnsafe(queue)
                   Queue.shutdownUnsafe(queue)
                   return Effect.interrupt
