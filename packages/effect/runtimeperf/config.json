@@ -1320,6 +1320,15 @@
               "size": 2
             },
             {
+              "name": "template-literal-prefixed-number-with-unit",
+              "export": "templateLiteralPrefixedNumberWithUnit",
+              "scenario": "template-literal-prefixed-number-with-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "Literal", "Number", "String"],
+              "path": "valid",
+              "size": 3
+            },
+            {
               "name": "template-literal-backtracking-valid",
               "export": "templateLiteralBacktrackingValid",
               "scenario": "template-literal-backtracking-valid",

@@ -1590,8 +1590,10 @@ export const TemplateLiteral: new(
   }
   /** @internal */
   getParser(compile: SchemaParser.Compiler): SchemaParser.Parser {
-    const tuple = new Arrays(false, this.encodedParts.map(plainPartFromString), [])
-    const parser = compile(decodeTo(string, tuple, templateLiteralTransformation(this)))
+    const link = new Link(string, templateLiteralTransformation(this))
+    const parser = compile(
+      new Arrays(false, this.encodedParts.map(plainPartFromString), [], undefined, undefined, [link])
+    )
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       const result = parser(input, options)
@@ -4960,16 +4962,14 @@ function segmentTemplateLiteralParts(
   const parts = ast.encodedParts
   const literals = ast.literals
   const inputLength = input.length
-  for (let i = 0; i < literals.length; i++) {
-    const literal = literals[i]
+  for (const literal of literals) {
     if (literal && !input.includes(literal)) return undefined
   }
   if (ast.suffixLengths[0] > inputLength) return undefined
 
   const out = new Array<string>(parts.length)
   let failures: Set<number> | undefined
-  let attemptsLeft = parts.length
-  let flat = false
+  let attemptsLeft = Math.max(16, parts.length)
   function go(i: number, pos: number): boolean {
     if (i === parts.length) return pos === inputLength
     if (failures?.has(i * (inputLength + 1) + pos)) return false
@@ -4992,11 +4992,9 @@ function segmentTemplateLiteralParts(
       const anchor = literals[i + 1]
       let end = anchor === undefined ? maximumEnd : input.lastIndexOf(anchor, maximumEnd)
       while (end >= pos) {
-        // Give short, greedy matches one candidate per part on average. Bound
-        // these attempts across the whole search, including recursive calls.
+        // Keep short matches on the greedy path. Share the limit across recursive calls.
         if (--attemptsLeft < 0) {
-          flat = FlatTemplate.isFlat(ast)
-          if (flat) return false
+          if (FlatTemplate.isFlat(ast)) return false
           attemptsLeft = Infinity // The general search handles all other part types and checks.
         }
         const s = input.slice(pos, end)
@@ -5013,7 +5011,12 @@ function segmentTemplateLiteralParts(
     return false
   }
   if (go(0, 0)) return out
-  return flat ? FlatTemplate.segment(FlatTemplate.makeSteps(ast), input) : undefined
+  if (attemptsLeft < 0) {
+    // The greedy pass already verified every literal before the first variable part.
+    const prefix = literals.slice(0, literals.indexOf(undefined)) as Array<string>
+    return FlatTemplate.segment(FlatTemplate.makeSteps(ast, prefix.length), input, prefix)
+  }
+  return undefined
 }
 
 /** @internal */

@@ -5,18 +5,18 @@ import * as FlatTemplate from "effect/internal/schema/templateLiteral"
 describe("TemplateLiteral", () => {
   it("bounds the number of whole-prefix checks independently of the input length", () => {
     let checks = 0
-    const number = new Proxy(new SchemaAST.Number(), {
-      get(target, key, receiver) {
-        if (key === "matchPart") checks++
-        return Reflect.get(target, key, receiver)
+    class CountedNumber extends SchemaAST.Number {
+      override matchPart(input: string, options: SchemaAST.ParseOptions) {
+        checks++
+        return super.matchPart(input, options)
       }
-    })
-    const template = new SchemaAST.TemplateLiteral([number, new SchemaAST.String()])
+    }
+    const template = new SchemaAST.TemplateLiteral([new CountedNumber(), new SchemaAST.String()])
     for (const length of [8, 64, 512]) {
       checks = 0
       const input = "12" + " units".repeat(length)
       assert.strictEqual(template.matchPart(input, {}), input)
-      assert.isAtMost(checks, template.parts.length)
+      assert.isAtMost(checks, Math.max(16, template.parts.length))
     }
   })
 
@@ -26,11 +26,11 @@ describe("TemplateLiteral", () => {
       const prefix = "section::".repeat(length)
       const input = prefix + "::123"
       let visits = 0
-      const steps = FlatTemplate.makeSteps(template).map((step): typeof step => (...args) => {
+      const steps = FlatTemplate.makeSteps(template, 0).map((step): typeof step => (...args) => {
         visits++
         return step(...args)
       })
-      assert.deepStrictEqual(FlatTemplate.segment(steps, input), [prefix, "::", "12", "3"])
+      assert.deepStrictEqual(FlatTemplate.segment(steps, input, []), [prefix, "::", "12", "3"])
       assert.isAtMost(visits, steps.length * (input.length + 1))
     }
   })
@@ -130,6 +130,19 @@ describe("TemplateLiteral", () => {
 })
 
 describe("TemplateLiteralParser", () => {
+  it("keeps every fixed prefix part when a longer unit requires the fallback", () => {
+    const parse = Schema.decodeUnknownSync(
+      Schema.TemplateLiteralParser(["📦", "", "weight/", Schema.Number, Schema.String])
+    )
+    assert.deepStrictEqual(parse("📦weight/12.5 kilograms per shipment"), [
+      "📦",
+      "",
+      "weight/",
+      12.5,
+      " kilograms per shipment"
+    ])
+  })
+
   it("keeps the longest string capture that leaves room for every separator", () => {
     const parse = Schema.decodeUnknownSync(
       Schema.TemplateLiteralParser([Schema.String, "::", Schema.String, "", "::end", Schema.String])
@@ -162,7 +175,7 @@ describe("TemplateLiteralParser", () => {
         const input = first + second
         const matched = Schema.Number.ast.matchPart(input, {}) !== undefined
         assert.deepStrictEqual(
-          FlatTemplate.segment(FlatTemplate.makeSteps(single), input),
+          FlatTemplate.segment(FlatTemplate.makeSteps(single, 0), input, []),
           matched ? [input] : undefined,
           JSON.stringify(input)
         )

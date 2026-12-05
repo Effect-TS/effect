@@ -47,9 +47,9 @@ function numberStep(): Step {
 }
 
 /** Builds fresh state for one right-to-left scan. @internal */
-export function makeSteps(ast: TemplateLiteral): ReadonlyArray<Step> {
+export function makeSteps(ast: TemplateLiteral, first: number): ReadonlyArray<Step> {
   const steps: Array<Step> = []
-  for (let i = ast.encodedParts.length - 1; i >= 0; i--) {
+  for (let i = ast.encodedParts.length - 1; i >= first; i--) {
     steps.push((_, next, pos) => next && { end: pos, next })
     const literal = ast.literals[i]
     if (literal !== undefined) {
@@ -73,19 +73,18 @@ export function makeSteps(ast: TemplateLiteral): ReadonlyArray<Step> {
 }
 
 /** @internal */
-export function segment(steps: ReadonlyArray<Step>, input: string): Array<string> | undefined {
+export function segment(steps: ReadonlyArray<Step>, input: string, out: Array<string>): Array<string> | undefined {
   // Read backwards so each step already knows which suffix it can leave.
   // Steps retain only the boundaries needed by the next input position.
   const end = input.length
+  let start = out.join("").length
   let match: Match
-  for (let pos = end; pos >= 0; pos--) {
+  for (let pos = end; pos >= start; pos--) {
     match = pos === end ? { end } : undefined
     const char = input.charAt(pos)
     for (const step of steps) match = step(char, match, pos)
   }
   if (!match) return undefined
-  const out: Array<string> = []
-  let start = 0
   while (match.next) {
     out.push(input.slice(start, match.end))
     start = match.end

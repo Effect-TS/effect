@@ -75,16 +75,34 @@ export const templateLiteralLinearInvalid = decodeParserCase(
   false
 )
 
-export const templateLiteralAdjacentNumbersValid = decodeParserCase(
-  Schema.TemplateLiteralParser([Schema.String, "/", Schema.Number, Schema.Number]),
+const templateLiteralParserCase = (parts, input, expected) => () => {
+  const decode = SchemaParser.decodeUnknownExit(Schema.TemplateLiteralParser(parts))
+  return {
+    run: () => decode(input),
+    validate: (result) => {
+      assert.equal(result._tag, "Success")
+      assert.deepEqual(result.value, expected)
+    }
+  }
+}
+
+export const templateLiteralAdjacentNumbersValid = templateLiteralParserCase(
+  [Schema.String, "/", Schema.Number, Schema.Number],
   "events/daily/1234",
-  true
+  ["events/daily", "/", 123, 4]
 )
 
-export const templateLiteralNumberWithUnit = decodeParserCase(
-  Schema.TemplateLiteralParser([Schema.Number, Schema.String]),
+export const templateLiteralNumberWithUnit = templateLiteralParserCase(
+  [Schema.Number, Schema.String],
   "12.5 kilograms",
-  true
+  [12.5, " kilograms"]
+)
+
+const weightPrefix = "warehouse/receiving/measurements/weight/"
+export const templateLiteralPrefixedNumberWithUnit = templateLiteralParserCase(
+  [weightPrefix, Schema.Number, Schema.String],
+  weightPrefix + "12.5 kilograms",
+  [weightPrefix, 12.5, " kilograms"]
 )
 
 const templateLiteralBacktracking = Schema.TemplateLiteralParser([
