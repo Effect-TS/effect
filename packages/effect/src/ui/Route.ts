@@ -553,15 +553,14 @@ const printSearch = (search: unknown): string => {
   return parts.length === 0 ? "" : `?${parts.join("&")}`
 }
 
+const prefixOf = (base: string): string => base.endsWith("/") ? base.slice(0, -1) : base
+
 const normaliseBase = (base: string): string => {
-  if (/^(\/?$|\.|\/[/\\]|\\|[a-z][\w+.-]*:)/i.test(base)) return ""
+  if (/^(\.|[a-z][\w+.-]*:)/i.test(base)) return ""
   if (base.startsWith("#")) return "#"
   const normalised = base.startsWith("/") ? base : `/${base}`
-  const body = (normalised.endsWith("/") ? normalised.slice(0, -1) : normalised).slice(1)
-  return body !== "" && body.split("/").every(isSafePathSegment) ? normalised : ""
+  return prefixOf(normalised).slice(1).split("/").every(isSafePathSegment) ? normalised : ""
 }
-
-const prefixOf = (base: string): string => base.endsWith("/") ? base.slice(0, -1) : base
 
 // ---------------------------------------------------------------------------
 // Unions
@@ -608,16 +607,9 @@ const matchShape = (
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index]!
     if (segment._tag === "Rest") {
-      const rest = input.slice(index)
-      if (
-        rest.some((part) =>
-          part.startsWith("/") ||
-          part.split("/").some((sub) => sub === "." || sub === "..")
-        )
-      ) {
-        return undefined
-      }
-      params["*"] = rest.join("/")
+      const rest = input.slice(index).join("/")
+      if (rest !== "" && rest.split("/").some(isDotOrEmpty)) return undefined
+      params["*"] = rest
       return params
     }
     const part = input[index]
@@ -922,7 +914,7 @@ const build = (
       const params = route.decodeParams(raw)
       if (Option.isNone(params)) continue
       const decodedSearch = route.decodeSearch(search)
-      if (Option.isNone(decodedSearch)) return route === notFound ? Option.none() : fallback()
+      if (Option.isNone(decodedSearch)) return fallback()
       return Option.some({
         route: {
           _tag: route.tag,
