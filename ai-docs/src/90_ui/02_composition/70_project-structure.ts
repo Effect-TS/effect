@@ -75,10 +75,10 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 //   domain ← slices (services ← queries) ← components ← pages ← App.ts, entries
 //
-// Slices can import each other without forming cycles. For example: if
-// `orders/` imports `api/`, `api/` must not import `orders/`, even indirectly.
-// `domain/` imports only `domain/` and packages. `kit/` imports no app code, and
-// components and pages can import it. `server/` imports `domain` and the
+// Slices can import each other without forming cycles: if `orders/`
+// imports `api/`, `api/` must not import `orders/`, even indirectly.
+// `domain/` imports only `domain/` and packages. `kit/` imports no app
+// code, and components and pages can import it. `server/` imports `domain` and the
 // slices' services. Only `App.ts` imports pages. An RPC group or `HttpApi`
 // that a service and the server both import is a Schema, so it goes in
 // `domain/`.
