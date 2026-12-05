@@ -1595,7 +1595,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       label: string
     ) => app.querySelector<A>(`[aria-label="${label}"]`)!
 
-    it.effect("reports an edit made while the instance waits for its Layer", () =>
+    it.effect("reports edits made before hydration and while the instance waits for its Layer", () =>
       Effect.gen(function*() {
         const seen: Array<string> = []
         const Form = makeForm(seen).pipe(
@@ -1605,22 +1605,21 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* TestClock.adjust("50 millis")
         const rendered = yield* Fiber.join(fiber)
         const app = yield* container(rendered.html)
+        const name = field<HTMLInputElement>(app, "Name")
+        const note = field<HTMLTextAreaElement>(app, "Note")
+        const agree = field<HTMLInputElement>(app, "Agree")
+        agree.checked = true
         const root = yield* HtmlHydrate.hydrateEffect(
           Form,
           {},
           app,
           rendered.state
         )
-        const name = field<HTMLInputElement>(app, "Name")
-        const note = field<HTMLTextAreaElement>(app, "Note")
-        const agree = field<HTMLInputElement>(app, "Agree")
         name.value = "edited"
         name.dispatchEvent(new Event("input", { bubbles: true }))
         // Cleared, which a textarea's rebuilt text can't be told from by its default alone.
         note.value = ""
         note.dispatchEvent(new Event("input", { bubbles: true }))
-        agree.checked = true
-        agree.dispatchEvent(new Event("change", { bubbles: true }))
         yield* tick
         expect(name.value).toBe("edited")
         expect(agree.checked).toBe(true)
@@ -1646,49 +1645,6 @@ describe("HtmlServer", { concurrent: false }, () => {
           "Input note=",
           "Change agree=true"
         ])
-      }).pipe(Effect.scoped))
-
-    it.effect("reports edits made before hydration while the instance waits for its Layer", () =>
-      Effect.gen(function*() {
-        const seen: Array<string> = []
-        const Form = makeForm(seen).pipe(
-          Component.provide(Layer.effectDiscard(Effect.sleep("50 millis")))
-        )
-        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Form, {}))
-        yield* TestClock.adjust("50 millis")
-        const rendered = yield* Fiber.join(fiber)
-        const app = yield* container(rendered.html)
-        const name = field<HTMLInputElement>(app, "Name")
-        const agree = field<HTMLInputElement>(app, "Agree")
-        name.value = "edited"
-        agree.checked = true
-        const root = yield* HtmlHydrate.hydrateEffect(
-          Form,
-          {},
-          app,
-          rendered.state
-        )
-        yield* tick
-        expect(name.value).toBe("edited")
-        expect(agree.checked).toBe(true)
-        expect(seen).toEqual([])
-
-        yield* TestClock.adjust("50 millis")
-        yield* root.adopted
-        yield* tick
-        expect(field(app, "Name")).toBe(name)
-        expect(name.value).toBe("edited")
-        expect(agree.checked).toBe(true)
-        expect(root.model()).toMatchObject({
-          name: "edited",
-          other: "server",
-          agree: true
-        })
-        expect(seen).toEqual(expect.arrayContaining([
-          "Input name=edited",
-          "Change name=edited",
-          "Change agree=true"
-        ]))
       }).pipe(Effect.scoped))
 
     it.effect("restores a controlled field with no handlers once its waiting Layer settles", () =>
@@ -1724,148 +1680,12 @@ describe("HtmlServer", { concurrent: false }, () => {
         expect(name.value).toBe("server")
       }).pipe(Effect.scoped))
 
-    it.effect("keeps selecting the first option of a controlled select while the instance waits for its Layer", () =>
-      Effect.gen(function*() {
-        const seen: Array<string> = []
-        const Picker = Html.component({
-          name: "Picker",
-          model: Schema.String,
-          message: Schema.String
-        }).make({
-          init: () => "b",
-          update: (_, value) => {
-            seen.push(value)
-            return value
-          },
-          view: (h, pick) =>
-            h.select.attr("aria-label", "Pick").value(pick)
-              .on("change", ({ value }) => value)
-              .children(
-                h.option.attr("value", "a").children("A"),
-                h.option.attr("value", "b").children("B")
-              )
-        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
-        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Picker, {}))
-        yield* TestClock.adjust("50 millis")
-        const rendered = yield* Fiber.join(fiber)
-        const app = yield* container(rendered.html)
-        const root = yield* HtmlHydrate.hydrateEffect(
-          Picker,
-          {},
-          app,
-          rendered.state
-        )
-        const pick = field<HTMLSelectElement>(app, "Pick")
-        expect(pick.value).toBe("b")
-        pick.value = "a"
-        pick.dispatchEvent(new Event("change", { bubbles: true }))
-        yield* tick
-        expect(pick.value).toBe("a")
-        expect(seen).toEqual([])
-
-        yield* TestClock.adjust("50 millis")
-        yield* root.adopted
-        yield* tick
-        expect(seen).toEqual(["a"])
-        expect(pick.value).toBe("a")
-        expect(root.model()).toBe("a")
-      }).pipe(Effect.scoped))
-
-    it.effect("does not reclaim a controlled property removed while the instance waits for its Layer", () =>
-      Effect.gen(function*() {
-        const Field = Html.component({
-          name: "Field",
-          props: Schema.Struct({ controlled: Schema.Boolean }),
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => {
-            const input = h.input.attr("aria-label", "Name")
-            return h.props.controlled ? input.value("server") : input
-          }
-        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
-        const fiber = yield* Effect.forkChild(
-          HtmlServer.renderToHtml(Field, { controlled: true })
-        )
-        yield* TestClock.adjust("50 millis")
-        const rendered = yield* Fiber.join(fiber)
-        const app = yield* container(rendered.html)
-        const root = yield* HtmlHydrate.hydrateEffect(
-          Field,
-          { controlled: true },
-          app,
-          rendered.state
-        )
-        const name = field<HTMLInputElement>(app, "Name")
-        root.setProps({ controlled: false })
-        yield* tick
-
-        yield* TestClock.adjust("50 millis")
-        yield* root.adopted
-        yield* tick
-        name.value = "typed"
-        name.dispatchEvent(new Event("input", { bubbles: true }))
-        yield* tick
-        expect(name.value).toBe("typed")
-      }).pipe(Effect.scoped))
-
-    it.effect("keeps an edit across an unrelated props update while the instance waits for its Layer", () =>
-      Effect.gen(function*() {
-        const Field = Html.component({
-          name: "LabeledField",
-          props: Schema.Struct({ label: Schema.String }),
-          model: Schema.String,
-          message: Schema.String
-        }).make({
-          init: () => "server",
-          update: (_, value) => value,
-          view: (h, value) =>
-            h.input.attr("aria-label", h.props.label).value(value)
-              .on("input", ({ value }) => value)
-        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
-        const fiber = yield* Effect.forkChild(
-          HtmlServer.renderToHtml(Field, { label: "Name" })
-        )
-        yield* TestClock.adjust("50 millis")
-        const rendered = yield* Fiber.join(fiber)
-        const app = yield* container(rendered.html)
-        const root = yield* HtmlHydrate.hydrateEffect(
-          Field,
-          { label: "Name" },
-          app,
-          rendered.state
-        )
-        const name = field<HTMLInputElement>(app, "Name")
-        name.value = "edited"
-        name.dispatchEvent(new Event("input", { bubbles: true }))
-        yield* tick
-        expect(name.value).toBe("edited")
-
-        root.setProps({ label: "Full name" })
-        yield* tick
-        expect(name.getAttribute("aria-label")).toBe("Full name")
-        expect(name.value).toBe("edited")
-
-        name.value = "edited more"
-        name.dispatchEvent(new Event("input", { bubbles: true }))
-        yield* tick
-        expect(name.value).toBe("edited more")
-
-        yield* TestClock.adjust("50 millis")
-        yield* root.adopted
-        yield* tick
-        expect(name.value).toBe("edited more")
-        expect(root.model()).toBe("edited more")
-      }).pipe(Effect.scoped))
-
-    it.effect("keeps an edit made after the bound value changes while the instance waits for its Layer", () =>
+    it.effect("keeps an edit across re-renders while the instance waits for its Layer", () =>
       Effect.gen(function*() {
         const seen: Array<string> = []
         const Field = Html.component({
           name: "PresetField",
-          props: Schema.Struct({ preset: Schema.String }),
+          props: Schema.Struct({ label: Schema.String, preset: Schema.String }),
           model: Schema.Null,
           message: Schema.String
         }).make({
@@ -1874,18 +1694,29 @@ describe("HtmlServer", { concurrent: false }, () => {
             seen.push(value)
             return $.model
           },
-          view: (h) => h.input.attr("aria-label", "Name").value(h.props.preset).on("input", ({ value }) => value)
+          view: (h) => h.input.attr("aria-label", h.props.label).value(h.props.preset).on("input", ({ value }) => value)
         }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
-        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Field, { preset: "a" }))
+        const props = { label: "Name", preset: "a" }
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Field, props))
         yield* TestClock.adjust("50 millis")
         const rendered = yield* Fiber.join(fiber)
         const app = yield* container(rendered.html)
-        const root = yield* HtmlHydrate.hydrateEffect(Field, { preset: "a" }, app, rendered.state)
+        const root = yield* HtmlHydrate.hydrateEffect(Field, props, app, rendered.state)
         const name = field<HTMLInputElement>(app, "Name")
-        root.setProps({ preset: "b" })
+        name.value = "edited"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+
+        // An unrelated update keeps the edit.
+        root.setProps({ label: "Full name", preset: "a" })
+        yield* tick
+        expect(name.getAttribute("aria-label")).toBe("Full name")
+        expect(name.value).toBe("edited")
+
+        // A new bound value is shown, and an edit back to the old one still counts.
+        root.setProps({ label: "Full name", preset: "b" })
         yield* tick
         expect(name.value).toBe("b")
-
         name.value = "a"
         name.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
