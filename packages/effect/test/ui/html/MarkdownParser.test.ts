@@ -733,7 +733,7 @@ describe("parseMarkdownLenient", () => {
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
-    // Catch rescans of a line's indentation for each open list item.
+    // Catch repeated indentation scans across nested list items.
     const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
     let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
     for (let depth = 0; depth < 99; depth++) {

@@ -490,8 +490,8 @@ export const parse = (
   let partialTab = false
 
   const current = (): BlockNode => tip ?? document
-  // Reuse the scan while `offset` stays within the same leading whitespace run.
   const findNextNonspace = () => {
+    // The next nonspace column stays valid while consuming this whitespace run.
     if (offset <= nextNonspace) {
       indent = nextNonspaceColumn - column
       indented = indent >= 4
