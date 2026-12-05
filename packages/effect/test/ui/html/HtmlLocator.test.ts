@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import type { Html } from "effect/ui/html"
+import { Effect, Schema } from "effect"
+import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Confirm } from "./fixtures/confirm.ts"
@@ -323,6 +323,74 @@ describe("HtmlLocator", () => {
           "closed"
         )
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+    it.effect("a closed details hides content outside its first summary unless asked for, respecting open precedence and slots", () =>
+      Effect.gen(function*() {
+        const Disclosure = Html.component({
+          name: "Disclosure",
+          model: Schema.Boolean,
+          message: Schema.Never,
+          slots: ["header"]
+        }).make({
+          init: () => false,
+          update: ($) => $.model,
+          view: (h, open) => h.details.open(open).children(h.slots.header, h.button("Delete"))
+        })
+        const scene = yield* HtmlScene.make(Disclosure, {}, {
+          slots: (h) => ({
+            header: [h.summary(h.button("Toggle")), h.button("Slot body")]
+          })
+        })
+        const details = scene.root
+        const slot = details.children![0]!
+        const summary = slot.children![0]!
+        const toggle = scene.get(HtmlLocator.role("button", { name: "Toggle" }))
+        const slotBody = scene.get(
+          HtmlLocator.role("button", { name: "Slot body", hidden: true })
+        )
+        expect(HtmlLocator.isRendered([toggle, summary, slot, details])).toBe(true)
+        expect(HtmlLocator.isRendered([slotBody, slot, details])).toBe(false)
+        scene
+          .expect(HtmlLocator.role("group")).toExist()
+          .expect(HtmlLocator.role("button", { name: "Slot body" })).toBeAbsent()
+          .expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent()
+          .given(true)
+          .expect(HtmlLocator.role("button", { name: "Slot body" })).toExist()
+          .expect(HtmlLocator.role("button", { name: "Delete" })).toExist()
+
+        const tree = el(
+          "div",
+          {},
+          el(
+            "details",
+            {},
+            el("div", {}, el("summary", {}, el("button", {}, text("Nested")))),
+            el(
+              "summary",
+              {},
+              el(
+                "details",
+                {},
+                el("summary", {}, el("button", {}, text("Inner summary"))),
+                el("button", {}, text("Inner body"))
+              )
+            ),
+            el("summary", {}, el("button", {}, text("Second"))),
+            el("details", { open: "" }, el("button", {}, text("Open in closed")))
+          ),
+          el("details", { hidden: "" }, el("summary", {}, el("button", {}, text("Hidden")))),
+          el("details", { open: "" }, el("button", {}, text("Attr open"))),
+          {
+            tag: "details",
+            attrs: { open: "" },
+            props: { open: false },
+            children: [el("button", {}, text("Prop closed"))]
+          }
+        )
+        expect(
+          HtmlLocator.queryAllByRole(tree, "button").map((node) => HtmlLocator.nameOf(tree, node))
+        ).toEqual(["Inner summary", "Attr open"])
+      }))
   })
 
   describe("names", () => {
