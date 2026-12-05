@@ -240,6 +240,16 @@ const start = (
     enter,
     () => drawn(inst)
   )
+  // A message `attach` emits can stop this Subscription before it's attached.
+  if (!current()) {
+    try {
+      attached?.close()
+    } finally {
+      // After `close`, so a detach callback can still use the scope's resources.
+      hold(inst, [fork(tree, context, Scope.close(scope, Exit.void))])
+    }
+    return
+  }
   running.attached = attached
   const fiber = fork(
     tree,
