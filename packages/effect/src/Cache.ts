@@ -450,40 +450,45 @@ const runLookup = <Key, A, E, R>(
 ): Effect.Effect<A, E> => {
   const clock = fiber.getRef(effect.ClockRef)
   const entry = new EntryImpl<A, E>(fiber)
-  let ttl: Duration.Duration | undefined
   entry.onInterrupt = () => removeEntry(self, key, entry)
-  // Observers run after forked children shut down, so the entry stays joinable until then.
-  entry.fiber.addObserver((exit) => {
-    // Release the key once the lookup can no longer be interrupted.
-    entry.onInterrupt = undefined
-    if (ttl === undefined || effect.exitHasInterrupts(exit)) {
-      removeEntry(self, key, entry)
-    } else if (Duration.isZero(ttl)) {
-      if (existing) MutableHashMap.remove(self.map, key)
-      else removeEntry(self, key, entry)
-    } else {
-      if (Duration.isFinite(ttl)) {
-        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-      }
-      if (existing) {
-        MutableHashMap.set(self.map, key, entry)
-        checkCapacity(self)
-      }
-    }
-  })
   if (!existing) {
     MutableHashMap.set(self.map, key, entry)
   }
   // Join before invoking or evaluating lookup so synchronous re-entry cannot abandon it.
   const joined = entry.await(fiber)
+  const finalize = (exit: Exit.Exit<A, E>): void => {
+    // Release the key once the lookup can no longer be interrupted.
+    entry.onInterrupt = undefined
+    if (effect.exitHasInterrupts(exit)) {
+      removeEntry(self, key, entry)
+      return
+    }
+    let ttl: Duration.Duration
+    try {
+      ttl = self.timeToLive(exit, key)
+    } catch (defect) {
+      removeEntry(self, key, entry)
+      throw defect
+    }
+    if (Duration.isZero(ttl)) {
+      if (existing) MutableHashMap.remove(self.map, key)
+      else removeEntry(self, key, entry)
+      return
+    }
+    if (Duration.isFinite(ttl)) {
+      entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+    }
+    if (existing) {
+      MutableHashMap.set(self.map, key, entry)
+      checkCapacity(self)
+    }
+  }
   let lookup: Effect.Effect<A, E, R>
   try {
-    // Compute TTL inside the lookup so a throwing timeToLive fails every waiter.
-    lookup = effect.onExitPrimitive(self.lookup(key), (exit) => {
-      if (!effect.exitHasInterrupts(exit)) ttl = self.timeToLive(exit, key)
-      return undefined
-    })
+    lookup = effect.onFiberExit(self.lookup(key), entry.fiber, finalize)
   } catch (error) {
+    entry.onInterrupt = undefined
+    removeEntry(self, key, entry)
     lookup = core.exitDie(error)
   }
   entry.fiber.evaluate(lookup as any)

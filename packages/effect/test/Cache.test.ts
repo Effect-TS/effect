@@ -792,27 +792,33 @@ describe("Cache", () => {
           })
       )
 
-      it.effect("keeps a zero-TTL lookup joinable while its forked child is finalizing", () =>
+      it.effect("waits for forked child finalizers before computing and applying TTL", () =>
         Effect.gen(function*() {
           let lookups = 0
+          let finalized = false
           const finalizing = yield* Deferred.make<void>()
           const gate = yield* Deferred.make<void>()
-          const cache = yield* Cache.make({
-            capacity: 10,
-            timeToLive: Duration.zero,
-            lookup: Effect.fnUntraced(function*(_key: string) {
+          const cache = yield* Cache.makeWith(
+            Effect.fnUntraced(function*(_key: string) {
               const count = ++lookups
               yield* Effect.never.pipe(
                 Effect.onInterrupt(() =>
                   Deferred.succeed(finalizing, undefined).pipe(
-                    Effect.andThen(Deferred.await(gate))
+                    Effect.andThen(Deferred.await(gate)),
+                    Effect.andThen(Effect.sync(() => {
+                      finalized = true
+                    }))
                   )
                 ),
                 Effect.forkChild({ startImmediately: true })
               )
               return count
-            })
-          })
+            }),
+            {
+              capacity: 10,
+              timeToLive: () => finalized ? Duration.zero : Duration.infinity
+            }
+          )
 
           const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
           yield* Deferred.await(finalizing)
