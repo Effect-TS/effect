@@ -339,7 +339,7 @@ class Provide {
     const release = () => this.releaseRetired()
     whenSettled(own, release, release)
     this.start(own, "Rebuilding", unsettled)
-    inst.component["~sync"]?.(inst)
+    inst.component["~sync"]?.(inst, undefined, undefined, true)
   }
   swap(): boolean {
     const inst = this.inst
