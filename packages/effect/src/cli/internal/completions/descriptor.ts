@@ -11,7 +11,7 @@ import type * as GlobalFlag from "../../GlobalFlag.ts"
 import * as Param from "../../Param.ts"
 import * as Primitive from "../../Primitive.ts"
 import { toImpl } from "../command.ts"
-import { getGlobalFlagsForCommandTree } from "../help.ts"
+import { dedupeGlobalFlags, getGlobalFlagsForCommandTree } from "../help.ts"
 import * as Parser from "../parser.ts"
 
 // ---------------------------------------------------------------------------
@@ -104,19 +104,6 @@ const repeatableSingles = (
   }
 }
 
-const dedupeGlobalFlags = (
-  flags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>
-): ReadonlyArray<GlobalFlag.GlobalFlag<any>> => {
-  const seen = new Set<GlobalFlag.GlobalFlag<any>>()
-  const deduped: Array<GlobalFlag.GlobalFlag<any>> = []
-  for (const flag of flags) {
-    if (seen.has(flag)) continue
-    seen.add(flag)
-    deduped.push(flag)
-  }
-  return deduped
-}
-
 const resolveInRegistries = (
   token: Parser.FlagToken,
   registries: ReadonlyArray<Parser.FlagRegistry>
@@ -128,11 +115,6 @@ const resolveInRegistries = (
   return undefined
 }
 
-const rawNegationOf = (single: Param.Single<"flag", unknown>): string | undefined =>
-  single.primitiveType._tag !== "Boolean" || single.negation === false
-    ? undefined
-    : single.negation ?? `no-${single.name}`
-
 const buildResolvedFlag = (
   single: Param.Single<"flag", unknown>,
   repeatable: boolean,
@@ -140,30 +122,22 @@ const buildResolvedFlag = (
 ): Completions.FlagDescriptor | undefined => {
   if (single.hidden) return undefined
 
-  const owns = (token: Parser.FlagToken, negated: boolean): boolean => {
+  // Whether the parser resolves this spelling to `single` in these scopes.
+  const owns = (spelling: string, short: boolean, negated: boolean): boolean => {
+    const token: Parser.FlagToken = short
+      ? { _tag: "ShortOption", flag: spelling, raw: `-${spelling}` }
+      : { _tag: "LongOption", name: spelling, raw: `--${spelling}` }
     const resolved = resolveInRegistries(token, registries)
     return resolved !== undefined && resolved.param === single && resolved.negated === negated
   }
 
-  const availablePositive: Array<{ readonly spelling: string; readonly short: boolean }> = []
-  if (owns({ _tag: "LongOption", name: single.name, raw: `--${single.name}` }, false)) {
-    availablePositive.push({ spelling: single.name, short: false })
-  }
-  for (const alias of single.aliases) {
-    const isShort = alias.length === 1
-    const token: Parser.FlagToken = isShort
-      ? { _tag: "ShortOption", flag: alias, raw: `-${alias}` }
-      : { _tag: "LongOption", name: alias, raw: `--${alias}` }
-    if (owns(token, false)) {
-      availablePositive.push({ spelling: alias, short: isShort })
-    }
-  }
+  const availablePositive = [
+    { spelling: single.name, short: false },
+    ...single.aliases.map((alias) => ({ spelling: alias, short: alias.length === 1 }))
+  ].filter(({ short, spelling }) => owns(spelling, short, false))
 
-  const rawNegation = rawNegationOf(single)
-  const availableNegation =
-    rawNegation !== undefined && owns({ _tag: "LongOption", name: rawNegation, raw: `--${rawNegation}` }, true)
-      ? rawNegation
-      : undefined
+  const rawNegation = Parser.negatedName(single)
+  const availableNegation = rawNegation !== undefined && owns(rawNegation, false, true) ? rawNegation : undefined
 
   if (availablePositive.length === 0) {
     if (availableNegation === undefined) return undefined

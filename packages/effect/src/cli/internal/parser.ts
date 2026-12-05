@@ -231,8 +231,10 @@ const makeCursor = (tokens: ReadonlyArray<Token>): TokenCursor => {
 /**
  * Long name that sets a boolean flag to `false`, or `undefined` when the flag
  * has no negated form.
+ *
+ * @internal
  */
-const negatedName = (param: FlagParam): string | undefined =>
+export const negatedName = (param: FlagParam): string | undefined =>
   !Primitive.isBoolean(param.primitiveType) || param.negation === false
     ? undefined
     : param.negation ?? `no-${param.name}`
