@@ -1319,12 +1319,13 @@ describe("Built-in global flags", () => {
 
     const descriptor = Completions.fromCommand(app, { builtIns: GlobalFlag.BuiltIns })
 
-    // Root: --verbose claims -v, built-in --version drops -v, subcommand's --region does not leak
+    // Root: --verbose claims -v, built-in --version drops -v, subcommand's --region does not leak,
+    // and release's global --no-help claims --no-help in the tree-wide registry (so Help drops negation)
     assert.deepStrictEqual(
       descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
       [
         ["verbose", ["v"], "Boolean", undefined, undefined],
-        ["help", ["h"], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", false, undefined],
         ["version", [], "Boolean", undefined, undefined],
         ["wizard", [], "Boolean", undefined, undefined],
         ["completions", [], "Choice", undefined, undefined],
@@ -1366,17 +1367,35 @@ describe("Built-in global flags", () => {
       assert.notMatch(script, shell === "fish" ? /-s x\b/ : /(?<=[\s'"(|])-x\b/, shell)
     }
 
-    // Hidden local flag is omitted from completions but still claims -v from built-in Version
+    // Hidden local flag is omitted from completions but still claims -v from built-in Version;
+    // Help also drops --no-help here because release's global --no-help owns it tree-wide
     const secretDesc = descriptor.subcommands[1]
     assert.deepStrictEqual(
-      secretDesc.flags.map((flag) => [flag.name, flag.aliases] as const),
+      secretDesc.flags.map((flag) => [flag.name, flag.aliases, flag.negation] as const),
       [
-        ["help", ["h"]],
-        ["version", []],
-        ["wizard", []],
-        ["completions", []],
-        ["log-level", []]
+        ["help", ["h"], false],
+        ["version", [], undefined],
+        ["wizard", [], undefined],
+        ["completions", [], undefined],
+        ["log-level", [], undefined]
       ]
+    )
+
+    // Ancestor shared registries are resolved outer-to-inner: root's --no-cache
+    // negation wins over a middle command's shared --no-cache choice flag
+    const leaf = Command.make("leaf")
+    const mid = Command.make("mid").pipe(
+      Command.withSharedFlags({ noCache: Flag.Literals("no-cache", ["warm", "cold"]).pipe(Flag.optional) }),
+      Command.withSubcommands([leaf])
+    )
+    const tiered = Command.make("root").pipe(
+      Command.withSharedFlags({ cache: Flag.Boolean("cache").pipe(Flag.withDefault(true)) }),
+      Command.withSubcommands([mid])
+    )
+    const leafDesc = Completions.fromCommand(tiered).subcommands[0].subcommands[0]
+    assert.deepStrictEqual(
+      leafDesc.flags.map((flag) => [flag.name, flag.type._tag, flag.negation] as const),
+      [["cache", "Boolean", undefined]]
     )
   })
 })

@@ -174,7 +174,7 @@ export const fromCommand = (
   options?: {
     readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any>> | undefined
   } | undefined
-): CommandDescriptor => Descriptor.fromCommand(command, [], options?.builtIns)
+): CommandDescriptor => Descriptor.fromCommand(command, options?.builtIns)
 
 /**
  * Generates a shell completion script for a command descriptor.
