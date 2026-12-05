@@ -306,9 +306,9 @@ export const write = (
                 stateCodecOf(inst.component as unknown as Component.Any)
                   .redacted
               ) warnRedacted(inst, ctx)
-              else if (exit !== undefined) {
+              else if (exit !== undefined && !isRedacted(exit.cause)) {
                 warnUnencoded(inst, ctx, exit.cause)
-                if (!isRedacted(exit.cause)) onUnencoded?.(path, exit.cause)
+                onUnencoded?.(path, exit.cause)
               }
               deferredPaths.push(path)
               under = true
