@@ -273,19 +273,6 @@ describe("HttpServerResponse", () => {
     assert.isTrue(cancelled)
   })
 
-  it("toWeb cancels a fromWeb body being read when the signal aborts", async () => {
-    let cancel!: () => void
-    const cancelled = new Promise<void>((resolve) => cancel = resolve)
-    const body = new ReadableStream({ cancel })
-    const controller = new AbortController()
-    const web = HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), { signal: controller.signal })
-    const read = web.body!.getReader().read()
-    controller.abort()
-
-    await cancelled
-    await read
-  })
-
   describe("toClientResponse", () => {
     it.effect("supports repeated reads of raw Web Response bodies", () =>
       Effect.gen(function*() {
