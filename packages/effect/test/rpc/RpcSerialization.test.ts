@@ -193,13 +193,18 @@ describe("RpcSerialization", () => {
         assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
 
-      it("preserves a protocol defect", () => {
+      it("encodes a protocol defect as an internal error without a request id", () => {
         const response: RpcMessage.ResponseDefectEncoded = {
           _tag: "Defect",
           defect: { message: "protocol failed" }
         }
         const encoded = serialization.makeUnsafe().encode(response)
         assert.isDefined(encoded)
+        assert.deepStrictEqual(JSON.parse(encoded as string), {
+          jsonrpc: "2.0",
+          id: null,
+          error: { _tag: "Defect", code: -32603, message: "Internal error", data: { message: "protocol failed" } }
+        })
         assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
     })
