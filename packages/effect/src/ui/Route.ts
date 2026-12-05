@@ -608,7 +608,9 @@ const matchShape = (
     const segment = segments[index]!
     if (segment._tag === "Rest") {
       const rest = input.slice(index).join("/")
-      if (rest !== "" && rest.split("/").some(isDotOrEmpty)) return undefined
+      if (rest.startsWith("/") || rest.split("/").some((part) => part === "." || part === "..")) {
+        return undefined
+      }
       params["*"] = rest
       return params
     }
