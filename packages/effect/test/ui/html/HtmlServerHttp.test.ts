@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
 import { Route } from "effect/ui"
-import { Html, type HtmlServer } from "effect/ui/html"
+import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { App, AppRoute, People } from "./fixtures/routed.ts"
 
@@ -196,5 +196,38 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     assert.strictEqual(other.base(), "/next/")
     await second!.dispose()
     assert.strictEqual(other.base(), "")
+  })
+
+  it("reads a per-request HtmlServer.Nonce provided by middleware", async () => {
+    const HomeRoute = Route.union({ Home: Route.make("/") })
+    const Styled = Html.component({
+      name: "Styled",
+      props: Schema.Struct({ route: HomeRoute }),
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      head: () => [HtmlHead.style(".hero{opacity:1}")],
+      view: (h) => h.h1("Home")
+    })
+    let count = 0
+    const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
+      Effect.suspend(() =>
+        Effect.provideService(httpEffect, HtmlServer.Nonce, `req-${++count}`)
+      )
+    ).layer
+    const styledPages = layerHttp(Styled, { routes: HomeRoute, document }).pipe(
+      Layer.provide(NonceMiddleware)
+    )
+    const { dispose, handler } = HttpRouter.toWebHandler(styledPages, { disableLogger: true })
+    try {
+      const first = await handler(new Request("http://localhost/"))
+      const second = await handler(new Request("http://localhost/"))
+      assert.include(await first.text(), "<style nonce=\"req-1\" data-eui>.hero{opacity:1}</style>")
+      assert.include(await second.text(), "<style nonce=\"req-2\" data-eui>.hero{opacity:1}</style>")
+    } finally {
+      await dispose()
+    }
   })
 })

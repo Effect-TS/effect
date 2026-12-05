@@ -31,7 +31,7 @@ import {
   UiSchema,
   View
 } from "effect/ui"
-import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
+import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Story, TestHost } from "effect/ui/testing"
 import { describe, vi } from "vitest"
@@ -3452,6 +3452,62 @@ describe("HtmlServer", { concurrent: false }, () => {
         "/List: the client rebuilt the server's nodes instead of adopting them, starting at <li>"
       )
     })))
+
+  it.effect("renders deduplicated style tags with escaped CSP nonces from option or Reference", () =>
+    Effect.gen(function*() {
+      const Appear = Html.component({
+        name: "Appear",
+        props: Schema.Struct({ css: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ props }) => [HtmlHead.style(props.css)],
+        parts: (p) => ({ root: p.part((b) => b.attr("data-appear", "")) })
+      })
+      const Page = Html.component({
+        name: "StyledPage",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: () => [
+          HtmlHead.link({ rel: "stylesheet", href: "/app.css" }),
+          HtmlHead.jsonLd({ "@type": "WebPage" }),
+          // A style built without `HtmlHead.style` is still escaped by the server.
+          HtmlHead.reduce((below) => ({
+            ...below,
+            styles: [...below.styles, { _tag: "Style", css: ".r{content:'</STYLE>'}\r\n", key: undefined }]
+          }))
+        ],
+        view: (h) =>
+          h.main(
+            Appear(h, { key: "a", props: { css: ".appear{opacity:0}" }, view: (a) => a.root(h.h1).children("A") }),
+            Appear(h, { key: "b", props: { css: ".appear{opacity:0}" }, view: (a) => a.root(h.p).children("B") })
+          )
+      })
+
+      const withOption = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0\"n<c&e" })
+      expect(withOption.head).toBe(
+        "<link rel=\"stylesheet\" href=\"/app.css\" data-eui>" +
+          "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.appear{opacity:0}</style>" +
+          "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.r{content:'<\\/STYLE>'}\n</style>" +
+          "<script type=\"application/ld+json\" data-eui>{\"@type\":\"WebPage\"}</script>"
+      )
+
+      const withRef = yield* HtmlServer.renderToHtml(Page, {}).pipe(
+        Effect.provideService(HtmlServer.Nonce, "ref-nonce")
+      )
+      expect(withRef.head).toContain("<style nonce=\"ref-nonce\" data-eui>")
+      const optionWins = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "opt-nonce" }).pipe(
+        Effect.provideService(HtmlServer.Nonce, "ref-nonce")
+      )
+      expect(optionWins.head).toContain("<style nonce=\"opt-nonce\" data-eui>")
+      expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
+      expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
+    }))
 })
 
 /** A query that counts its fetches and fails for id 404, and an `Item` that watches it by its props. */

@@ -468,13 +468,16 @@ export const htmlHead = (head: unknown): Head.HtmlHead => {
     : { ...Head.empty, title: value?.title }
 }
 
-/** @internal */
-export const headTags = (head: Head.HtmlHead): string => {
+/** `nonce` signs the `<style>` tags, the only ones CSP gates. @internal */
+export const headTags = (head: Head.HtmlHead, nonce?: string | undefined): string => {
   let out = head.title === undefined
     ? ""
     : `<title ${Head.marker}>${escapeText(head.title)}</title>`
   for (const entry of head.meta) out += tag("meta", Head.attributes(entry))
   for (const entry of head.links) out += tag("link", Head.attributes(entry))
+  // Canonicalized again, since a reduce or a literal entry can skip `HtmlHead.style`.
+  const styleTag = tag("style", nonce ? [["nonce", nonce]] : [])
+  for (const entry of head.styles) out += `${styleTag}${headAttributes.styleText(entry.css)}</style>`
   // The JSON is canonical, with `<` escaped, so it can't end the script.
   for (const entry of head.jsonLd) {
     out += `${tag("script", [["type", "application/ld+json"]])}${entry.json}</script>`

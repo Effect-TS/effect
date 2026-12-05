@@ -55,5 +55,19 @@ export const attributes = (
   return out
 }
 
+/**
+ * A style's canonical text: `</style` in any case becomes the CSS escape `<\/style`, so it can't end
+ * the tag, and CR and NUL become what the HTML parser turns them into, so the server's tag reads
+ * back as this text. Idempotent, so serializers apply it to entries built without `HtmlHead.style`.
+ *
+ * @internal
+ */
+export const styleText = (css: string): string =>
+  css.replace(
+    // oxlint-disable-next-line no-control-regex
+    /\r\n?|\u0000|<\/style/gi,
+    (match) => match[0] === "<" ? `<\\${match.slice(1)}` : match === "\u0000" ? "\uFFFD" : "\n"
+  )
+
 /** The head with no entries. @internal */
 export const empty: HtmlHead.HtmlHead = emptyHtml

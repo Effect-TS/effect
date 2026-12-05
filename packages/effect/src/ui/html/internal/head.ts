@@ -10,21 +10,23 @@ type Warn = (message: string) => void
 
 const ldType = "application/ld+json"
 
-/** A tag's signature: its name, its attributes but the marker, and a script's text. */
+/**
+ * A tag's signature: its name, its attributes but the marker and `nonce`, and its text. The browser
+ * hides a nonce from the attribute, and the entries carry none.
+ */
 const signatureOf = (element: Element): string => {
   const attributes: Array<string> = []
   for (const attribute of element.attributes) {
-    if (attribute.name !== headAttributes.marker) {
+    if (attribute.name !== headAttributes.marker && attribute.name !== "nonce") {
       attributes.push(`${attribute.name}=${attribute.value}`)
     }
   }
   attributes.sort()
-  const text = element.localName === "script" ? element.textContent ?? "" : ""
-  return `${element.localName}\u0000${attributes.join("\u0000")}\u0000${text}`
+  return `${element.localName}\u0000${attributes.join("\u0000")}\u0000${element.textContent ?? ""}`
 }
 
 interface Wanted {
-  readonly tag: "meta" | "link" | "script"
+  readonly tag: "meta" | "link" | "style" | "script"
   readonly attributes: ReadonlyArray<readonly [string, string]>
   readonly text: string
   readonly signature: string
@@ -51,8 +53,18 @@ const wanted = (
 const wantedOf = (head: Head.HtmlHead): Array<Wanted> => [
   ...head.meta.map((entry) => wanted("meta", headAttributes.attributes(entry), "")),
   ...head.links.map((entry) => wanted("link", headAttributes.attributes(entry), "")),
+  ...head.styles.map((entry) => wanted("style", [], headAttributes.styleText(entry.css))),
   ...head.jsonLd.map((entry) => wanted("script", [["type", ldType]], entry.json))
 ]
+
+/** The nonce of the first element matching `selector` that has one, or `""`. */
+const firstNonce = (document: Document, selector: string): string => {
+  for (const element of document.querySelectorAll(selector)) {
+    const nonce = (element as HTMLElement).nonce || element.getAttribute("nonce")
+    if (nonce) return nonce
+  }
+  return ""
+}
 
 const quote = (value: string): string => value.replace(/["\\]/g, (char) => `\\${char}`)
 
@@ -116,6 +128,8 @@ export const makeSync = (
     html.original.set(name, shellValue(html, name))
   }
   let owned: Map<string, Array<Element>> | undefined
+  /** The server style's nonce, read before that tag can be removed. */
+  let styleNonce = ""
   let titleOwned = false
 
   const index = () => {
@@ -123,7 +137,7 @@ export const makeSync = (
     const out = new Map<string, Array<Element>>()
     for (
       const element of document.head.querySelectorAll(
-        `meta[${headAttributes.marker}], link[${headAttributes.marker}], script[${headAttributes.marker}]`
+        `meta[${headAttributes.marker}], link[${headAttributes.marker}], style[${headAttributes.marker}], script[${headAttributes.marker}]`
       )
     ) {
       const signature = signatureOf(element)
@@ -298,6 +312,7 @@ export const makeSync = (
     if (owned === undefined) {
       checkShell(head)
       owned = index()
+      styleNonce = firstNonce(document, `style[${headAttributes.marker}]`)
     }
 
     if (head.title !== undefined) {
@@ -324,6 +339,11 @@ export const makeSync = (
           tag.setAttribute(name, value)
         }
         tag.setAttribute(headAttributes.marker, "")
+        if (want.tag === "style") {
+          // Under a nonce-only `style-src` the tag needs the page's nonce, which only the property exposes.
+          const nonce = styleNonce || firstNonce(document, "[nonce]")
+          if (nonce !== "") (tag as HTMLElement).nonce = nonce
+        }
         if (want.text !== "") tag.textContent = want.text
       }
       tags.push(tag)

@@ -251,6 +251,7 @@ const compareHeads = (
           JSON.stringify(HtmlHead.attributes(entry))
         ] as const
       ),
+      ...head.styles.map((entry) => [HtmlHead.identity(entry), entry.css] as const),
       ...head.jsonLd.map((entry) => [HtmlHead.identity(entry), entry.json] as const)
     ])
   const a = entries(serverHead)
