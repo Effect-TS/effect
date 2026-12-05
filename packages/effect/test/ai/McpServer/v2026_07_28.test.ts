@@ -937,6 +937,11 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
                 }]
               }
             },
+            uuid: {
+              type: "string",
+              format: "uuid",
+              enum: ["550e8400-e29b-41d4-a716-446655440000"]
+            },
             combinedSingle: {
               type: "string",
               enum: ["a"],
@@ -953,6 +958,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }
         }
         const malformedSchemas: ReadonlyArray<Record<string, unknown>> = [
+          { type: "object", properties: { bad: { type: "string", format: "uuid" } } },
           { type: "object", properties: { bad: { type: "string", oneOf: [{ const: "a" }] } } },
           { type: "object", properties: { bad: { type: "string", oneOf: [{ const: 123, title: "A" }] } } },
           { type: "object", properties: { bad: { type: "string", enum: ["a"], enumNames: [123] } } },

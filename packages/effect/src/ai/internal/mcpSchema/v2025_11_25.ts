@@ -284,8 +284,9 @@ const EnumOption = openStruct({
   title: Schema.String
 })
 
-// Covers plain strings and every single-select enum variant: definitions are
-// open, so one struct validates whichever enum keywords are present.
+const forbidden = Schema.optionalKey(Schema.Never)
+
+// Enum fields must not fall through to the open plain-string schema unvalidated.
 const StringSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
@@ -293,11 +294,31 @@ const StringSchema = openStruct({
   minLength: optional(Schema.Int),
   maxLength: optional(Schema.Int),
   format: optional(Schema.Literals(["email", "uri", "date", "date-time"])),
-  enum: optional(Schema.Array(Schema.String)),
-  enumNames: optional(Schema.Array(Schema.String)),
-  oneOf: optional(Schema.Array(EnumOption)),
-  default: optional(Schema.String)
+  default: optional(Schema.String),
+  enum: forbidden,
+  oneOf: forbidden
 })
+
+const singleSelectFields = {
+  type: Schema.Literal("string"),
+  title: optional(Schema.String),
+  description: optional(Schema.String),
+  enumNames: optional(Schema.Array(Schema.String)),
+  default: optional(Schema.String)
+}
+
+const SingleSelectEnumSchema = Schema.Union([
+  openStruct({
+    ...singleSelectFields,
+    enum: Schema.Array(Schema.String),
+    oneOf: optional(Schema.Array(EnumOption))
+  }),
+  openStruct({
+    ...singleSelectFields,
+    enum: optional(Schema.Array(Schema.String)),
+    oneOf: Schema.Array(EnumOption)
+  })
+])
 
 const NumberSchema = openStruct({
   type: Schema.Literals(["number", "integer"]),
@@ -337,6 +358,7 @@ const MultiSelectEnumSchema = openStruct({
 
 const PrimitiveSchemaDefinition = Schema.Union([
   StringSchema,
+  SingleSelectEnumSchema,
   NumberSchema,
   BooleanSchema,
   MultiSelectEnumSchema
