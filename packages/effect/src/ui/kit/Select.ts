@@ -42,7 +42,7 @@
  * `itemIndicator` and the scroll arrows return `undefined` while they're
  * hidden; a `keepMounted` field keeps the indicator and the scroll arrows
  * drawn. Every `item` value has to be in `items`, and `item` keys its
- * element with the value.
+ * element with the value; `list` and the scroll arrows key theirs too.
  *
  * In a `Field`, wrap the trigger and the positioner in `field.focusWithin`
  * and draw the trigger with `field.member`, so focus moving into the popup
@@ -1324,6 +1324,9 @@ const alignedBox =
 
 const scrolling = "position:relative;max-height:100%;overflow-x:hidden;overflow-y:auto;scrollbar-width:none"
 
+const withKey = <B>(builder: B, key: string): B =>
+  (builder as unknown as View.ElementBuilder<any, any, any, any>).key(key) as unknown as B
+
 /**
  * Creates a select whose selected values, items, `item` and `itemIndicator`
  * parts and `Picked` event use the supplied string-valued schema. Autofill
@@ -1831,7 +1834,7 @@ export const makeSelect = <V extends string>(
               : own
           }))
 
-      const list = p.part("div", (b) => {
+      const listPart = p.part("div", (b) => {
         listed = true
         const own = listbox(b).attr("id", listId)
         return aligned
@@ -1843,6 +1846,10 @@ export const makeSelect = <V extends string>(
           )
           : own.forward(named)
       })
+      const list = View.wrapPart(
+        listPart,
+        <B extends View.PartTarget<"div">>(element: B): ReturnType<B["attr"]> => withKey(listPart(element), listId)
+      )
 
       const arrowStyle = Positioning.arrowStyle(side)
       const arrowPart = p.part("div", (b) =>
@@ -1956,7 +1963,7 @@ export const makeSelect = <V extends string>(
             }
           ): ReturnType<B["attr"]> | undefined => {
             const applied = part(element)
-            return visible || keepMounted === true ? applied : undefined
+            return visible || keepMounted === true ? withKey(applied, p.id("scroll-arrow", direction)) : undefined
           }
         )
       }
