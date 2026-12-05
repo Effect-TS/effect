@@ -440,17 +440,19 @@ describe("Route", () => {
     assert.isFalse(dotParam.redirected)
     assert.isTrue(dotParam.notFound)
 
-    // Rest params preserve non-leading encoded slashes while rejecting leading ones.
+    // Rest params preserve non-leading encoded slashes while rejecting segments starting with /.
     for (
-      const [url, tag, captured] of [
-        ["/files/a%2F", "Files", "a/"],
-        ["/files/a%2F%2Fb", "Files", "a//b"],
-        ["/files/%2Fevil.com", "NotFound", "files//evil.com"]
+      const [url, tag, captured, redirected] of [
+        ["/files/a%2F", "Files", "a/", false],
+        ["/files/a%2F%2Fb", "Files", "a//b", false],
+        ["/files/a/%2Fb", "NotFound", "files/a//b", false],
+        ["/files/%2Fb/", "NotFound", "files//b", false]
       ] as const
     ) {
       const resolved = Option.getOrThrow(routes.resolve(url))
       assert.strictEqual(resolved.route._tag, tag)
       assert.strictEqual((resolved.route.params as { readonly "*": string })["*"], captured)
+      assert.strictEqual(resolved.redirected, redirected)
     }
 
     // Catch-all fallback decodes required search fields instead of bypassing search decoding.

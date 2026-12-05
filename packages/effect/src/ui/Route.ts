@@ -607,11 +607,16 @@ const matchShape = (
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index]!
     if (segment._tag === "Rest") {
-      const rest = input.slice(index).join("/")
-      if (rest.startsWith("/") || rest.split("/").some((part) => part === "." || part === "..")) {
+      const rest = input.slice(index)
+      if (
+        rest.some((part) =>
+          part.startsWith("/") ||
+          part.split("/").some((sub) => sub === "." || sub === "..")
+        )
+      ) {
         return undefined
       }
-      params["*"] = rest
+      params["*"] = rest.join("/")
       return params
     }
     const part = input[index]
