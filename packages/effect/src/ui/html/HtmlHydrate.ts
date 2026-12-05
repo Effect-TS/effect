@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, type DeliveryTracker, deliveryOf, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
+import { attributeOf, deliveryOf, type DeliveryTracker, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
