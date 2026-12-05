@@ -111,9 +111,9 @@ const buildResolvedFlag = (
 ): Completions.FlagDescriptor | undefined => {
   if (single.hidden) return undefined
 
-  // Whether the parser resolves this spelling to `single` in the last
-  // registry, which declares it. Registries are in parser lookup order, so a
-  // flag object reused by an earlier scope is emitted by that scope instead.
+  // Registries follow parser lookup order; the last declares `single`.
+  // An earlier match suppresses this spelling, even when both scopes reuse
+  // the same flag object, so a reused flag is not offered twice.
   const owns = (spelling: string, short: boolean, negated: boolean): boolean => {
     const token: Parser.FlagToken = short
       ? { _tag: "ShortOption", flag: spelling, raw: `-${spelling}` }
@@ -288,18 +288,12 @@ export const fromCommand = (
 }
 
 /**
- * Formats a flag's primary name with `-` when `flag.short` is `true` and `--`
- * otherwise.
- *
  * @internal
  */
 export const primaryFlagForm = (flag: Completions.FlagDescriptor): string =>
   flag.short === true ? `-${flag.name}` : `--${flag.name}`
 
 /**
- * Formats a flag alias with `-` for single-character aliases and `--` for
- * longer aliases.
- *
  * @internal
  */
 export const aliasForm = (alias: string): string => alias.length === 1 ? `-${alias}` : `--${alias}`

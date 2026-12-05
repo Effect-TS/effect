@@ -81,15 +81,12 @@ const flagSpecs = (flag: Completions.FlagDescriptor): Array<string> => {
   const action = optional ? `:${valueAction(flag.type)}` : valueAction(flag.type)
   const excl = flag.repeatable === true ? "*" : `(${allForms(flag).join(" ")})`
 
-  // Primary name
   specs.push(`'${excl}${primaryFlagForm(flag)}${valueSuffix}${desc}${action}'`)
 
-  // Aliases
   for (const alias of flag.aliases) {
     specs.push(`'${excl}${aliasForm(alias)}${valueSuffix}${desc}${action}'`)
   }
 
-  // Boolean negation
   const negation = negatedName(flag)
   if (negation !== undefined) {
     const negDesc = flag.description ? `[${escapeZshExplanation(`Disable ${flag.name}`)}]` : ""

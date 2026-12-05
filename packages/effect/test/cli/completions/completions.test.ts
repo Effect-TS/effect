@@ -1298,15 +1298,15 @@ describe("Built-in global flags", () => {
     const forms = (descriptor: Completions.CommandDescriptor) =>
       descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.negation, flag.short] as const)
 
-    // --verbose claims -v; hidden --debug is omitted; release's global flags stay scoped to release
+    // --verbose takes -v from the built-in --version flag at the root.
     assert.deepStrictEqual(forms(root), [
       ["verbose", ["v"], undefined, undefined],
       ["help", ["h"], undefined, undefined],
       ["version", [], undefined, undefined]
     ])
 
-    // Local --version leaves built-in Version only -v; local --cache leaves the
-    // global only its negation --x; the shared --tag object is offered once
+    // Local --version leaves the built-in -v and --no-version available.
+    // Local --cache leaves only the global flag's negation, --x.
     const releaseDesc = root.subcommands[0]
     assert.deepStrictEqual(forms(releaseDesc), [
       ["version", [], undefined, undefined],
