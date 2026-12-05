@@ -30,9 +30,7 @@ export interface ScramSlot {
   current: ScramSaltedPassword | undefined
 }
 
-// One slot per static secret, so a derived key never outlives the secret it came
-// from. URLs and literal passwords get separate slots because the same wrapper
-// yields a different password in each role.
+// Separate slots: the same wrapper yields different passwords as a URL and as a literal.
 const passwordSlots = new WeakMap<Redacted.Redacted, ScramSlot>()
 const urlSlots = new WeakMap<Redacted.Redacted, ScramSlot>()
 

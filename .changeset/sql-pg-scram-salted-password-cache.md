@@ -2,4 +2,4 @@
 "@effect/sql-pg": patch
 ---
 
-Reuse the SCRAM-SHA-256 salted password across connections sharing a static `Redacted` password or URL, avoiding repeated PBKDF2 derivation while keeping full per-connection proof and server verification.
+Reuse SCRAM-SHA-256 salted passwords across connections sharing a static `Redacted` password or URL when the server salt and iteration count match. Each connection still generates its own client proof and verifies the server signature.

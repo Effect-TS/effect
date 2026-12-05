@@ -1063,7 +1063,6 @@ describe("PgPool SCRAM credential isolation", () => {
         assert.strictEqual(error.reason._tag, "AuthenticationError")
       })
 
-      // Replacing the password misses the cache.
       const config: { username: string; password: Redacted.Redacted; maxConnections: number; stream: () => Duplex } = {
         username: "test",
         password: secret,
@@ -1093,7 +1092,6 @@ describe("PgPool SCRAM credential isolation", () => {
       yield* (yield* PgPool.make({ url, maxConnections: 1, stream })).get
       yield* authFails(yield* PgPool.make({ username: "test", password: url, maxConnections: 1, stream }))
 
-      // Effect passwords are resolved per connection and never cached.
       const passwords = [secret, Redacted.make("wrong")]
       const dynamic = yield* PgPool.make({
         username: "test",
