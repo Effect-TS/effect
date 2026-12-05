@@ -975,9 +975,10 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
                 // Failing the chunk write interrupts the handler, and the
                 // ended queue lets the session close when the handler exits.
                 orElse: () => {
-                  if (session.ack !== ack) return Effect.void
+                  if (session.ack !== ack) return session.cancelling ? Effect.interrupt : Effect.void
                   session.ack = undefined
                   Queue.endUnsafe(queue)
+                  Queue.shutdownUnsafe(queue)
                   return Effect.interrupt
                 }
               })
