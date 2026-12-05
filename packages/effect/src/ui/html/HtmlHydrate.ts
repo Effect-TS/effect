@@ -413,7 +413,11 @@ const between = (
       // the server's text keeps it. Some DOMs move the cursor anyway.
       const { selectionStart, selectionEnd, selectionDirection } = field
       field.value = value
-      if (field.selectionStart !== selectionStart || field.selectionEnd !== selectionEnd) {
+      if (
+        field.selectionStart !== selectionStart ||
+        field.selectionEnd !== selectionEnd ||
+        field.selectionDirection !== selectionDirection
+      ) {
         field.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
       }
     }
