@@ -1,19 +1,11 @@
-import { memoize } from "../../Function.ts"
 import type { TemplateLiteral } from "../../SchemaAST.ts"
-
-/** @internal */
-export const isFlat = memoize((ast: TemplateLiteral) =>
-  ast.encodedParts.every((part) =>
-    !part.checks && (part._tag === "String" || part._tag === "Number" || part._tag === "Literal")
-  )
-)
 
 interface Boundary {
   readonly end: number
   readonly next?: Boundary | undefined
 }
 type Match = Boundary | undefined
-type Step = (char: string, suffix: Match, pos: number) => Match
+type Step = (char: string, suffix: Match, pos: number, input: string) => Match
 
 function numberStep(): Step {
   // Each value is the furthest boundary that can still match the rest of the
@@ -47,21 +39,19 @@ function numberStep(): Step {
 }
 
 /** Builds fresh state for one right-to-left scan. @internal */
-export function makeSteps(ast: TemplateLiteral, first: number): ReadonlyArray<Step> {
+export function makeSteps(ast: TemplateLiteral): ReadonlyArray<Step> {
   const steps: Array<Step> = []
-  for (let i = ast.encodedParts.length - 1; i >= first; i--) {
+  for (let i = ast.encodedParts.length - 1; i >= 0; i--) {
     steps.push((_, next, pos) => next && { end: pos, next })
     const literal = ast.literals[i]
     if (literal !== undefined) {
-      for (let j = literal.length - 1; j >= 0; j--) {
-        const expected = literal[j]
-        let previous: Match
-        steps.push((char, suffix) => {
-          const match = char === expected ? previous : undefined
-          previous = suffix
-          return match
-        })
-      }
+      const pending = new Array<Match>(literal.length)
+      steps.push((_, suffix, pos, input) => {
+        // Keep the suffix that starts one literal-width after this position.
+        pending.push(suffix)
+        const match = pending.shift()
+        return input.startsWith(literal, pos) ? match : undefined
+      })
     } else if (ast.encodedParts[i]._tag === "Number") {
       steps.push(numberStep())
     } else {
@@ -73,16 +63,17 @@ export function makeSteps(ast: TemplateLiteral, first: number): ReadonlyArray<St
 }
 
 /** @internal */
-export function segment(steps: ReadonlyArray<Step>, input: string, out: Array<string>): Array<string> | undefined {
+export function segment(steps: ReadonlyArray<Step>, input: string): Array<string> | undefined {
   // Read backwards so each step already knows which suffix it can leave.
   // Steps retain only the boundaries needed by the next input position.
   const end = input.length
-  let start = out.join("").length
+  const out: Array<string> = []
+  let start = 0
   let match: Match
   for (let pos = end; pos >= start; pos--) {
     match = pos === end ? { end } : undefined
     const char = input.charAt(pos)
-    for (const step of steps) match = step(char, match, pos)
+    for (const step of steps) match = step(char, match, pos, input)
   }
   if (!match) return undefined
   while (match.next) {

@@ -3,6 +3,20 @@ import { Context, Effect, Schema, SchemaAST, SchemaGetter, SchemaTransformation 
 import * as FlatTemplate from "effect/internal/schema/templateLiteral"
 
 describe("TemplateLiteral", () => {
+  it("uses the same snapshot for decoding and representation after the source parts change", () => {
+    const parts: Array<SchemaAST.AST> = [new SchemaAST.Literal("A")]
+    const schema = Schema.make<Schema.Codec<string>>(new SchemaAST.TemplateLiteral(parts))
+    parts[0] = new SchemaAST.Literal("B")
+    parts.push(new SchemaAST.Number())
+
+    assert.deepStrictEqual(
+      Schema.toRepresentation(schema),
+      Schema.toRepresentation(Schema.TemplateLiteral(["A"]))
+    )
+    assert.strictEqual(Schema.decodeUnknownSync(schema)("A"), "A")
+    assert.isFalse(Schema.is(schema)("B1"))
+  })
+
   it("bounds the number of whole-prefix checks independently of the input length", () => {
     let checks = 0
     class CountedNumber extends SchemaAST.Number {
@@ -16,7 +30,7 @@ describe("TemplateLiteral", () => {
       checks = 0
       const input = "12" + " units".repeat(length)
       assert.strictEqual(template.matchPart(input, {}), input)
-      assert.isAtMost(checks, Math.max(16, template.parts.length))
+      assert.isAtMost(checks, template.parts.length * 2)
     }
   })
 
@@ -26,13 +40,35 @@ describe("TemplateLiteral", () => {
       const prefix = "section::".repeat(length)
       const input = prefix + "::123"
       let visits = 0
-      const steps = FlatTemplate.makeSteps(template, 0).map((step): typeof step => (...args) => {
+      const steps = FlatTemplate.makeSteps(template).map((step): typeof step => (...args) => {
         visits++
         return step(...args)
       })
-      assert.deepStrictEqual(FlatTemplate.segment(steps, input, []), [prefix, "::", "12", "3"])
+      assert.deepStrictEqual(FlatTemplate.segment(steps, input), [prefix, "::", "12", "3"])
       assert.isAtMost(visits, steps.length * (input.length + 1))
     }
+  })
+
+  it("bounds whole-suffix checks when the final number does not match", () => {
+    let checks = 0
+    class CountedNumber extends SchemaAST.Number {
+      override matchPart(input: string, options: SchemaAST.ParseOptions) {
+        checks++
+        return super.matchPart(input, options)
+      }
+    }
+    const template = new SchemaAST.TemplateLiteral([new SchemaAST.String(), new CountedNumber()])
+    for (const length of [8, 32, 64]) {
+      checks = 0
+      assert.isUndefined(template.matchPart("section ".repeat(length) + "label", {}))
+      assert.isAtMost(checks, 16)
+    }
+  })
+
+  it("keeps numeric captures when a number node has no prefix matcher", () => {
+    const number = Schema.make<Schema.Number>(Object.assign(new SchemaAST.Number(), { getPrefixEnd: undefined }))
+    const parse = Schema.decodeUnknownSync(Schema.TemplateLiteralParser([number, number, Schema.String]))
+    assert.deepStrictEqual(parse("12.34 kilograms per shipment"), [12.3, 4, " kilograms per shipment"])
   })
 
   it("uses the same numeric splits when selecting record keys", () => {
@@ -175,7 +211,7 @@ describe("TemplateLiteralParser", () => {
         const input = first + second
         const matched = Schema.Number.ast.matchPart(input, {}) !== undefined
         assert.deepStrictEqual(
-          FlatTemplate.segment(FlatTemplate.makeSteps(single, 0), input, []),
+          FlatTemplate.segment(FlatTemplate.makeSteps(single), input),
           matched ? [input] : undefined,
           JSON.stringify(input)
         )
