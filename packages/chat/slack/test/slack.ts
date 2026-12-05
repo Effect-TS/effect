@@ -10,7 +10,8 @@ const tim = "U080YLYB277"
  * records every view it opens. `interactions` is the conformance hook: it
  * builds Slack's `block_actions` and `view_submission` payloads from what
  * was posted and opened, and a slash command's form fields, and sends them
- * through `SlackChat.interaction`. A command's
+ * through `SlackChat.interaction`. Posts keep their metadata, which reads
+ * return in full only with `include_all_metadata`. A command's
  * `response_url` answers `ok`. `refuseFiles` makes the next file upload
  * fail.
  */
@@ -20,6 +21,12 @@ export const makeSlack = () => {
   let next = 1794600000
   let viewCount = 0
   let refuse = false
+
+  /** A message as a read returns it: without `include_all_metadata`, metadata keeps only its `event_type`. */
+  const read = (message: any, params: Record<string, string>) =>
+    message.metadata === undefined || params.include_all_metadata === "true"
+      ? message
+      : { ...message, metadata: { event_type: message.metadata.event_type } }
 
   const fake = makeFake({
     "auth.test": authTest,
@@ -35,7 +42,8 @@ export const makeSlack = () => {
         app_id: appId,
         team,
         text: params.text,
-        blocks: JSON.parse(params.blocks)
+        blocks: JSON.parse(params.blocks),
+        ...(params.metadata === undefined ? {} : { metadata: JSON.parse(params.metadata) })
       })
       return { ok: true, channel: params.channel, ts }
     },
@@ -49,7 +57,9 @@ export const makeSlack = () => {
     "chat.delete": (params) => messages.delete(params.ts) ? { ok: true } : { ok: false, error: "message_not_found" },
     "conversations.replies": (params) => {
       const message = messages.get(params.ts)
-      return message === undefined ? { ok: false, error: "thread_not_found" } : { ok: true, messages: [message] }
+      return message === undefined
+        ? { ok: false, error: "thread_not_found" }
+        : { ok: true, messages: [read(message, params)] }
     },
     "views.open": (params) => {
       const view = { ...JSON.parse(params.view), id: "V" + ++viewCount }
@@ -58,7 +68,9 @@ export const makeSlack = () => {
     },
     "conversations.history": (params) => ({
       ok: true,
-      messages: [...messages.values()].filter((message) => message.channel === params.channel).reverse()
+      messages: [...messages.values()].filter((message) => message.channel === params.channel).reverse().map((
+        message
+      ) => read(message, params))
     }),
     "files.getUploadURLExternal": { ok: true, upload_url: "https://files.slack.test/upload/F1", file_id: "F1" },
     "files.completeUploadExternal": () =>

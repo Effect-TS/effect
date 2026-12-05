@@ -29,7 +29,7 @@ import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Stream from "../Stream.ts"
 import type { Capability } from "./ChatError.ts"
-import { ChatError, TooLarge } from "./ChatError.ts"
+import { ChatError, TooLarge, Unsupported } from "./ChatError.ts"
 import type { ThreadKind } from "./ChatEvent.ts"
 import type { Defer } from "./ChatInteraction.ts"
 import type { Attachment, ChatMessage, ReplyTo } from "./ChatMessage.ts"
@@ -80,6 +80,8 @@ import { RetriesDisabled } from "./internal/retries.ts"
  *   opens a modal.
  * - `limits.followUpAge` is there exactly when `commands` is: how long after
  *   a command its `followUp` still works.
+ * - `limits.keyLength` is there exactly when `postKey` is: the maximum
+ *   length of a post's `key`, in UTF-16 code units.
  *
  * **Gotchas**
  *
@@ -111,6 +113,8 @@ export interface Descriptor {
     readonly modalFields?: number | undefined
     /** How long after a command its `followUp` still works. */
     readonly followUpAge?: Duration.Duration | undefined
+    /** Maximum length of a post's `key`, in UTF-16 code units. */
+    readonly keyLength?: number | undefined
   }
 }
 
@@ -190,6 +194,12 @@ export interface User {
  *   with `TooLarge` without calling the platform. Mentions in it notify nobody.
  * - A `post` shows no link preview unless requested through the adapter's
  *   scoped `withPostOptions`. This rule does not cover edits or native streams.
+ * - A post's `key` is stored with the message and read back as
+ *   `ChatMessage.key`. After an uncertain failure, look for it in a
+ *   `forward` `history` read from a message known to precede the post.
+ *   A miss leaves delivery uncertain. Reusing a key creates a separate
+ *   message; it does not deduplicate posts. Adapters validate keys with
+ *   `checkKey` before posting.
  * - `fetchMessage` fails with `NotFound` for a message that is gone.
  * - `history` pages lazily. `backward` runs newest to oldest, `forward`
  *   oldest to newest, and `from` is exclusive. A thread's oldest message is its
@@ -229,6 +239,7 @@ export interface Ops {
     readonly replyTo?: ReplyTo | undefined
     readonly files?: ReadonlyArray<File> | undefined
     readonly actions?: ReadonlyArray<Action> | undefined
+    readonly key?: string | undefined
   }) => Effect.Effect<Posted, ChatError>
   readonly edit: (
     thread: ChatThread,
@@ -293,6 +304,9 @@ export interface Ops {
  *   absent for a reply's first message. It tells the adapter which reply the
  *   stream belongs to, so state kept per reply, such as a rate limit's
  *   backoff, carries over a rotation and never passes to another reply.
+ * - `start` stores `key` with the message, as `post` does. If the native
+ *   stream cannot store a key, the adapter fails with `Unsupported` so
+ *   `ChatMarkdown.stream` can fall back to posting and editing.
  *
  * @stability unstable
  * @category models
@@ -304,6 +318,7 @@ export interface NativeStream {
     readonly replyTo?: ReplyTo | undefined
     readonly recipient?: string | undefined
     readonly continues?: string | undefined
+    readonly key?: string | undefined
   }) => Effect.Effect<Posted, ChatError>
   readonly append: (
     thread: ChatThread,
@@ -406,6 +421,37 @@ export const checkMessageLength = (
       reason: new TooLarge({ subject: "text", detail: "message_too_long" })
     })
   )
+
+/**
+ * Validates a key against the adapter's descriptor. An absent key passes.
+ * A supplied key fails with `Unsupported` naming `postKey` when the
+ * capability is absent, or `TooLarge` when it exceeds `limits.keyLength`.
+ *
+ * **When to use**
+ *
+ * Use when implementing `post` or `NativeStream.start`, before calling the platform.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const checkKey = (
+  descriptor: Descriptor,
+  op: string,
+  key: string | undefined
+): Effect.Effect<void, ChatError> => {
+  if (key === undefined) return Effect.void
+  if (!descriptor.capabilities.has("postKey")) {
+    return Effect.fail(
+      new ChatError({ platform: descriptor.platform, op, reason: new Unsupported({ capability: "postKey" }) })
+    )
+  }
+  return key.length > (descriptor.limits.keyLength ?? 0)
+    ? Effect.fail(
+      new ChatError({ platform: descriptor.platform, op, reason: new TooLarge({ detail: "key_too_long" }) })
+    )
+    : Effect.void
+}
 
 const maxRetries = 3
 const baseDelay = Duration.millis(500)

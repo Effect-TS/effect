@@ -22,7 +22,8 @@ const portable = (name: string) =>
   name === "unsupported/selects" ||
   name === "unsupported/modals" ||
   name === "unsupported/commands" ||
-  name === "unsupported/ephemeral"
+  name === "unsupported/ephemeral" ||
+  name === "unsupported/postKey"
 
 const rules = (discord: ReturnType<typeof makeDiscord>) =>
   conformance({

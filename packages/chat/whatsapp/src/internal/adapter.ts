@@ -1,4 +1,11 @@
-import { type ChatAdapter, checkMessageLength, type Descriptor, type File, type Posted } from "effect/chat/ChatAdapter"
+import {
+  type ChatAdapter,
+  checkKey,
+  checkMessageLength,
+  type Descriptor,
+  type File,
+  type Posted
+} from "effect/chat/ChatAdapter"
 import {
   type ChatError,
   type ChatErrorReason,
@@ -162,6 +169,7 @@ export const make = (options: {
   const post: ChatAdapter["post"] = Effect.fnUntraced(function*(thread, content) {
     const op = "post"
     const user = yield* resolve(op, thread)
+    yield* checkKey(descriptor, op, content.key)
     const actions = content.actions ?? []
     const postOptions = yield* CurrentPostOptions
     const plan = Actions.plan(actions, postOptions)

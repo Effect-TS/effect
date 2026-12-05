@@ -60,6 +60,8 @@ export type Retry = typeof Retry.Type
  * - `commands` is slash commands arriving, and `followUp` working.
  * - `ephemeral` is a command's answer that only the person who ran it sees.
  *   A platform with `commands` and without it refuses a private answer.
+ * - `postKey` is a caller's `key` on a post, stored with the message and
+ *   read back as `ChatMessage.key`.
  *
  * @stability unstable
  * @category schemas
@@ -73,6 +75,7 @@ export const Capability = Schema.Literals([
   "download",
   "files",
   "replyTo",
+  "postKey",
   "startThread",
   "getThread",
   "opener",

@@ -384,7 +384,7 @@ describe("delete", () => {
 describe("nativeStream", () => {
   const ts = "1794509111.134189"
 
-  it.effect("is unsupported off a thread, without a recipient, or when turned off", () =>
+  it.effect("is unsupported off a thread, without a recipient, with a key, or when turned off", () =>
     run(
       makeFake({}),
       Effect.gen(function*() {
@@ -392,6 +392,7 @@ describe("nativeStream", () => {
         const cases = [
           native.start(channelThread, { markdown: "x", recipient: "U1" }),
           native.start(replyThread, { markdown: "x" }),
+          native.start(replyThread, { markdown: "x", recipient: "U1", key: "k" }),
           native.start(replyThread, { markdown: "x", recipient: "U1" }).pipe(
             SlackChat.withPostOptions({ nativeStream: false })
           )

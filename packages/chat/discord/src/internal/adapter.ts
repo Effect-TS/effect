@@ -4,6 +4,7 @@ import type * as Discord from "dfx/types"
 import * as Cache from "effect/Cache"
 import {
   type ChatAdapter,
+  checkKey,
   checkMessageLength,
   type Descriptor,
   type File,
@@ -252,6 +253,7 @@ export const make = Effect.fnUntraced(function*(options: {
   const post: ChatAdapter["post"] = Effect.fnUntraced(function*(thread, content) {
     const op = "post"
     const channelId = yield* resolve(op, thread)
+    yield* checkKey(descriptor, op, content.key)
     const postOptions = yield* CurrentPostOptions
     const body = yield* messageBody(op, content, postOptions)
     const files = content.files ?? []

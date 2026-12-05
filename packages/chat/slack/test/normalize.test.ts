@@ -109,6 +109,13 @@ describe("normalize", () => {
     })
   })
 
+  it("reads a key from the adapter's metadata on the bot's own messages only", () => {
+    const metadata = { event_type: "effect_chat_post", event_payload: { key: "outbox-1" } }
+    const message = { ts: "1794509003.000007", text: "hi", metadata }
+    assert.strictEqual(normalize({ ...message, user: botUserId }).message.key, "outbox-1")
+    assert.isFalse("key" in normalize({ ...message, user: "U080YLYB277" }).message)
+  })
+
   it("drops other subtypes and other workspaces", () => {
     const message = { ts: "1794509003.000005", user: "U080YLYB277", text: "<@U0CCLMD4S1L>" }
     assert.deepStrictEqual(SlackChat.normalize(messageEnvelope({ ...message, subtype: "channel_join" }), context), [])

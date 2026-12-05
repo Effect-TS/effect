@@ -155,6 +155,22 @@ export class ChatMarkdownError<E = never> extends Data.TaggedError("ChatMarkdown
  * - `onPart` runs for every message the call creates, the overflow file
  *   included, uninterruptibly once its post returns, so an interrupt can
  *   neither lose an id nor post the message twice. It has to be quick.
+ * - `key` is stored on every message the call creates, without a part
+ *   index. A `forward` `history` read returns them in `Result.parts` order.
+ *   Choose a key unique to the reply.
+ *
+ * **Gotchas**
+ *
+ * To recover an uncertain chat write, inspect `cause.error.op`:
+ *
+ * - After `post` or `nativeStream.start`, search history for the key after
+ *   the last message in `posted`. If `posted` is empty, start from a
+ *   message known to precede the reply.
+ * - After `edit`, fetch the last message in `posted` by id.
+ *
+ * A history or fetch miss leaves delivery uncertain; it does not mean
+ * resending is safe. To send the remaining text, use the same key and
+ * prepend `remainingFence` and a newline to `remaining` when the fence is set.
  *
  * @stability unstable
  * @category models
@@ -162,6 +178,7 @@ export class ChatMarkdownError<E = never> extends Data.TaggedError("ChatMarkdown
  */
 export interface Options<R> {
   readonly replyTo?: ReplyTo | undefined
+  readonly key?: string | undefined
   readonly maxParts?: number | undefined
   readonly overflow?: "fail" | { readonly file: { readonly name: string } } | undefined
   readonly minWriteInterval?: Duration.Duration | undefined
@@ -516,6 +533,7 @@ const reply = <E, R, R2>(options: ReplyOptions<E, R, R2>): Effect.Effect<Result,
 
     /** Only the reply's first message replies to `replyTo`. */
     const firstReplyTo = () => parts.length === 0 && options.replyTo !== undefined ? { replyTo: options.replyTo } : {}
+    const keyed = options.key === undefined ? {} : { key: options.key }
 
     /** The open fence at `index` of the input, read from the current part's complete lines. */
     const fenceAtInput = (part: Current, index: number): Fence | undefined => {
@@ -697,6 +715,7 @@ const reply = <E, R, R2>(options: ReplyOptions<E, R, R2>): Effect.Effect<Result,
           chat.post(thread, {
             markdown,
             ...firstReplyTo(),
+            ...keyed,
             ...(files === undefined ? {} : { files }),
             ...(withActions ? { actions } : {})
           }),
@@ -731,7 +750,7 @@ const reply = <E, R, R2>(options: ReplyOptions<E, R, R2>): Effect.Effect<Result,
     /** Posts a message after the text that is not part of it: the unattached note, or the actions alone. */
     const postAfter = (text: string, withActions: boolean): Effect.Effect<void, never, R2> => {
       const part = (posted: Posted) => partOf(posted, text, "", "text", "post")
-      const post = chat.post(thread, { markdown: text, ...(withActions ? { actions } : {}) })
+      const post = chat.post(thread, { markdown: text, ...keyed, ...(withActions ? { actions } : {}) })
       return Effect.flatMap(
         create(post, part, (exit) => {
           if (Exit.isSuccess(exit)) return void parts.push(part(exit.value))
@@ -909,6 +928,7 @@ const reply = <E, R, R2>(options: ReplyOptions<E, R, R2>): Effect.Effect<Result,
             native!.start(thread, {
               markdown,
               ...firstReplyTo(),
+              ...keyed,
               ...(parts.length === 0 ? {} : { continues: parts[parts.length - 1].messageId }),
               recipient: options.recipient
             }),
@@ -1074,7 +1094,7 @@ const reply = <E, R, R2>(options: ReplyOptions<E, R, R2>): Effect.Effect<Result,
         // Attach consumer files to the final message.
         const attempt = (markdown: string, files: ReadonlyArray<File>, fallback: boolean) =>
           create(
-            chat.post(thread, { markdown, files: [file, ...files], ...(hasActions ? { actions } : {}) }),
+            chat.post(thread, { markdown, files: [file, ...files], ...keyed, ...(hasActions ? { actions } : {}) }),
             part(markdown),
             (exit) => {
               if (Exit.isSuccess(exit)) {
@@ -1322,7 +1342,8 @@ export const post = <R = never>(
  * - With a `recipient` and an adapter that has a native stream, the reply is
  *   written by native appends. Otherwise, or when the first native start fails
  *   with `Unsupported`, it posts and then edits. The result and the span say
- *   which ran.
+ *   which ran. This fallback also applies when the native stream cannot
+ *   store a supplied `key`.
  * - On an adapter without `edit` the reply is buffered instead: each part is
  *   posted once, when it rolls over or the reply ends, with transport
  *   `post`. Nothing shows until then. An upstream failure or an interrupt
