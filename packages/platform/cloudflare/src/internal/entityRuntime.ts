@@ -80,7 +80,7 @@ interface ServerHandle {
 interface ServerRequest {
   readonly envelope: Envelope.Request.Any
   readonly discard: boolean
-  readonly respond: (reply: Reply.Reply<any>) => Effect.Effect<void>
+  readonly respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>
   readonly progress: {
     lastSentChunk: Option.Option<Reply.Chunk<any>>
     sequence: number
@@ -92,6 +92,7 @@ interface ServerRequest {
   started: boolean
   interrupted: boolean
   fork: boolean
+  uninterruptible: boolean
 }
 
 /** @internal */
@@ -138,7 +139,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
           sequence: progress.sequence++,
           values: response.values as any
         })
-        return request.respond(reply).pipe(
+        return request.respond(reply, request.uninterruptible).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               progress.lastSentChunk = Option.some(reply)
@@ -210,16 +211,19 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
-      // The server sees each handler's result before it takes a permit; a
-      // forked result is marked here so its request skips the entity permit.
+      // Capture wrapper flags before the server takes a permit or writes a chunk.
       const serverHandlers: Record<string, (payload: any, options: { readonly requestId: any }) => any> = {}
       for (const tag of Object.keys(handlers)) {
         const handler = handlers[tag]
         serverHandlers[tag] = (request, { requestId }) => {
           const result = handler(request)
-          if (Rpc.isWrapper(result as object) && (result as Rpc.Wrapper<unknown>).fork) {
+          if (Rpc.isWrapper(result as object)) {
+            const wrapper = result as Rpc.Wrapper<unknown>
             const pending = serverRequests.get(Number(requestId))
-            if (pending !== undefined) pending.fork = true
+            if (pending !== undefined) {
+              if (wrapper.fork) pending.fork = true
+              if (wrapper.uninterruptible) pending.uninterruptible = true
+            }
           }
           return result
         }
@@ -371,7 +375,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit = makeHandlerPermit(handlerSemaphore)
   ): Effect.Effect<void> =>
     Effect.uninterruptibleMask((restore) =>
@@ -387,7 +391,7 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     envelope: Envelope.Request.Any,
     lastSentChunk: Option.Option<Reply.Chunk<any>>,
     discard: boolean,
-    respond: (reply: Reply.Reply<any>) => Effect.Effect<void>,
+    respond: (reply: Reply.Reply<any>, uninterruptible?: boolean) => Effect.Effect<void>,
     permit: HandlerPermit
   ) {
     const rpc = registration.entity.protocol.requests.get(envelope.tag) as Rpc.AnyWithProps | undefined
@@ -425,7 +429,8 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
         finished: Deferred.makeUnsafe(),
         started: false,
         interrupted: false,
-        fork: false
+        fork: false,
+        uninterruptible: false
       }, permit)
     ).pipe(
       Effect.withSpan("CloudflareCluster.handler", {
@@ -529,6 +534,8 @@ export interface EntityManager {
   /** Writes the keep-alive flag and moves the alarm to match it. */
   readonly saveKeepAlive: (wanted: boolean) => Effect.Effect<void>
 }
+
+const streamAckTimeout = "5 minutes"
 
 const success = (requestId: string, replies: ReadonlyArray<string>): EntityInvokeResult => ({
   _tag: "Success",
@@ -943,7 +950,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       return Effect.succeed([])
     }
     const permit = makeHandlerPermit(entityRuntime.handlerSemaphore)
-    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>) {
+    const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>, handlerUninterruptible = false) {
       const encoded = yield* encodeReplyFor(registration, rpc, reply)
       if (persisted) {
         yield* Effect.orDie(write(saveReply(sql, encoded)))
@@ -951,12 +958,31 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       if (reply._tag === "Chunk") {
         const acknowledged = Deferred.makeUnsafe<void>()
-        session.ack = { replyId: String(reply.id), deferred: acknowledged }
+        const ack = { replyId: String(reply.id), deferred: acknowledged }
+        session.ack = ack
         // A false offer means the session was interrupted and the queue
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
-        if (offered) yield* permit.pause(Deferred.await(acknowledged))
-        else session.ack = undefined
+        if (offered) {
+          const awaitAck = Deferred.await(acknowledged)
+          yield* permit.pause(
+            persisted || uninterruptible || handlerUninterruptible
+              ? awaitAck
+              : Effect.timeoutOrElse(awaitAck, {
+                duration: streamAckTimeout,
+                orElse: () => {
+                  if (session.ack !== ack) return session.cancelling ? Effect.interrupt : Effect.void
+                  session.ack = undefined
+                  // Preserve normal queue completion, then discard buffered chunks for cleanup.
+                  Queue.endUnsafe(queue)
+                  Queue.shutdownUnsafe(queue)
+                  return Effect.interrupt
+                }
+              })
+          )
+        } else {
+          session.ack = undefined
+        }
       } else {
         yield* Queue.offer(queue, { text: encoded, terminal: true })
       }
@@ -1318,6 +1344,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
           return takeReply(requestId, session)
         }
         if (session === undefined) return resumeAcknowledged(requestId)
+        if (!session.persisted) return Effect.succeed([])
         // A session this ack does not match may be a replay that has not saved
         // its next reply yet; the caller will not ask again, so wait for it.
         return Effect.flatten(awaitStoredReply(requestId, session))

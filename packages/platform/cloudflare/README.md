@@ -313,6 +313,10 @@ existing objects or remove unrestricted twins with the same name.
 - Prefer a tell when no response is needed. For durable long waits, prefer a
   workflow with `DurableClock` and `DurableDeferred`.
 - Stream asks with a future `DeliverAt` are outside v1.
+- Non-persisted, interruptible streams cancel and run their finalizers if a
+  chunk goes unacknowledged for 5 minutes; a late acknowledgement then fails
+  with `PersistenceError`. Use `Persisted` for streams that must outlive a
+  stalled consumer.
 
 ## Handler concurrency
 
