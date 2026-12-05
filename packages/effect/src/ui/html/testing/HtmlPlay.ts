@@ -133,8 +133,10 @@ type PressDetails = Partial<
  * targets.
  *
  * Focus is tracked by the `TestHtmlHost` provided, or one the Play makes
- * when no `Html.Host` is provided. With another `Html.Host`, `focus`, `blur`
- * and `toBeFocused` fail and `press` goes to the document.
+ * when no `Html.Host` is provided, including focus moving into and returning
+ * from dialogs shown through `.modal(true)` or `.open(true)`. With another
+ * `Html.Host`, `focus`, `blur` and `toBeFocused` fail and `press` goes to
+ * the document.
  *
  * @stability experimental
  * @category models
@@ -665,11 +667,17 @@ const start = (start: Play.Start, caller: Function) =>
     start,
     bubbles: (event) => !ownEvents.has(event),
     refuse: (element, step) => defaults.refusal(step, internal.ancestors(element)),
-    steps: (driver) =>
-      Effect.map(
-        Effect.service(Services),
-        (services) => htmlSteps(driver, services)
-      ),
+    steps: Effect.fnUntraced(function*(driver) {
+      const services = yield* Services
+      const { focus } = services
+      if (focus !== undefined) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => focus.watch(driver.root.container)),
+          (unwatch) => Effect.sync(unwatch)
+        )
+      }
+      return htmlSteps(driver, services)
+    }),
     around: Effect.fnUntraced(function*<A, R>(
       run: Effect.Effect<A, Play.StepError, R>
     ) {
