@@ -30,7 +30,9 @@ const drawn = (inst: Kernel.Instance): boolean => {
 }
 
 const runningOf = new WeakMap<Kernel.Instance, Map<string, Running>>()
-const keptOf = new WeakMap<Kernel.Instance, ReadonlyArray<Subscription.Subscription<any, any>>>()
+// The latest declaration by key, in declared order, and what a swap restarts.
+const declaredOf = new WeakMap<Kernel.Instance, Map<string, Subscription.Subscription<any, any>>>()
+const keptOf = new WeakMap<Kernel.Instance, Map<string, Subscription.Subscription<any, any>>>()
 
 const stop = (running: Running): void => {
   running.attached?.close()
@@ -44,7 +46,7 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
     const kept = keptOf.get(inst)
     if (kept === undefined) return
     keptOf.delete(inst)
-    return begin(inst, runningOf.get(inst)!, kept)
+    return begin(inst, runningOf.get(inst)!, kept.values())
   }
   keptOf.delete(inst)
   const server = inst.tree.host.server
@@ -118,10 +120,10 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
       hold(inst, waits)
     })
     ;(inst.swaps ??= []).push((waits) => {
-      const keep = (inst.component as { readonly "~queries"?: unknown })["~queries"] === undefined && made.size > 0
-      const kept: Array<Subscription.Subscription<any, any>> | undefined = keep ? [] : undefined
+      if ((inst.component as { readonly "~queries"?: unknown })["~queries"] === undefined && made.size > 0) {
+        keptOf.set(inst, declaredOf.get(inst)!)
+      }
       for (const [key, running] of made) {
-        kept?.push(running.latest)
         inst.tree.log?.(inst, {
           _tag: "SubscriptionStopped",
           key,
@@ -129,10 +131,10 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
           deps: running.deps
         })
       }
-      if (kept !== undefined) keptOf.set(inst, kept)
       stopAll(made, waits)
     })
   }
+  declaredOf.set(inst, byKey)
   const log = inst.tree.log
   let added: Array<Subscription.Subscription<any, any>> | undefined
   for (const [key, running] of subscriptions) {
@@ -166,7 +168,7 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
 const begin = (
   inst: Kernel.Instance,
   subscriptions: Map<string, Running>,
-  added: ReadonlyArray<Subscription.Subscription<any, any>>
+  added: Iterable<Subscription.Subscription<any, any>>
 ): void => {
   const began: Array<Running> = []
   for (const subscription of added) {

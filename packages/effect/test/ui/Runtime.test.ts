@@ -7917,6 +7917,39 @@ describe("Runtime", () => {
         assert.deepStrictEqual(attached, ["a@a", "b@a", "a@b"])
         assert.strictEqual(root.text(), "b:false")
       })))
+
+    it.effect("a key change restarts Subscriptions in their latest declared order", () =>
+      provideHost(Effect.gen(function*() {
+        const attached: Array<string> = []
+        const Watching = Component.define({
+          name: "Watching",
+          props: Schema.Struct({ room: Schema.String }),
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, active) => active,
+          subscriptions: ({ props }) =>
+            (props.room === "a" ? ["a", "b"] : ["b", "a"]).map((name) =>
+              Subscription.direct<null, boolean, Greeter>(name, undefined, null, (context) => {
+                attached.push(`${name}@${Context.get(context, Greeter).room}`)
+                return () => {}
+              })
+            ),
+          view: (h) => h.text(h.props.room)
+        })
+        const root = yield* TestHost.mount(
+          Component.provide(Watching, {
+            key: (props) => props.room,
+            layer: (room) => Layer.succeed(Greeter, { room })
+          }),
+          { room: "a" }
+        )
+        yield* TestHost.settle
+        root.setProps({ room: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(attached, ["a@a", "b@a", "b@b", "a@b"])
+      })))
   })
 
   it.effect("each provided Layer build is stamped with the flush it began in", () =>
