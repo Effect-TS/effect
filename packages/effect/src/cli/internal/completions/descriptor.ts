@@ -104,17 +104,6 @@ const repeatableSingles = (
   }
 }
 
-const resolveInRegistries = (
-  token: Parser.FlagToken,
-  registries: ReadonlyArray<Parser.FlagRegistry>
-): Parser.ResolvedFlag | undefined => {
-  for (const registry of registries) {
-    const resolved = Parser.resolveFlag(token, registry)
-    if (resolved !== undefined) return resolved
-  }
-  return undefined
-}
-
 const buildResolvedFlag = (
   single: Param.Single<"flag", unknown>,
   repeatable: boolean,
@@ -122,13 +111,20 @@ const buildResolvedFlag = (
 ): Completions.FlagDescriptor | undefined => {
   if (single.hidden) return undefined
 
-  // Whether the parser resolves this spelling to `single` in these scopes.
+  // Whether the parser resolves this spelling to `single` in the last
+  // registry, which declares it. Registries are in parser lookup order, so a
+  // flag object reused by an earlier scope is emitted by that scope instead.
   const owns = (spelling: string, short: boolean, negated: boolean): boolean => {
     const token: Parser.FlagToken = short
       ? { _tag: "ShortOption", flag: spelling, raw: `-${spelling}` }
       : { _tag: "LongOption", name: spelling, raw: `--${spelling}` }
-    const resolved = resolveInRegistries(token, registries)
-    return resolved !== undefined && resolved.param === single && resolved.negated === negated
+    for (let i = 0; i < registries.length; i++) {
+      const resolved = Parser.resolveFlag(token, registries[i])
+      if (resolved !== undefined) {
+        return i === registries.length - 1 && resolved.param === single && resolved.negated === negated
+      }
+    }
+    return false
   }
 
   const availablePositive = [

@@ -1415,4 +1415,12 @@ describe("Built-in global flags", () => {
       assert.deepStrictEqual(desc.flags.map((flag) => flag.name), ["out", "dest", "file", "url"])
     }
   })
+
+  it("emits a flag object shared by local and global scopes once, from the winning scope", () => {
+    const tag = Flag.String("tag").pipe(Flag.optional)
+    const app = Command.make("app", { tag }).pipe(
+      Command.withGlobalFlags([GlobalFlag.Setting("tag")({ flag: tag })])
+    )
+    assert.deepStrictEqual(Completions.fromCommand(app).flags.map((flag) => flag.name), ["tag"])
+  })
 })
