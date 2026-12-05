@@ -1302,11 +1302,14 @@ describe("Built-in global flags", () => {
     const Cache = GlobalFlag.Setting("cache")({
       flag: Flag.Boolean("cache").pipe(Flag.withNegation("x"), Flag.withDefault(true))
     })
+    const NoHelp = GlobalFlag.Setting("no-help")({
+      flag: Flag.Literals("no-help", ["brief", "full"]).pipe(Flag.optional)
+    })
     const release = Command.make("release", {
       version: Flag.String("version"),
       cache: Flag.String("cache"),
       one: Flag.Boolean("1")
-    }).pipe(Command.withGlobalFlags([Region, Cache]))
+    }).pipe(Command.withGlobalFlags([Region, Cache, NoHelp]))
     const secret = Command.make("secret", {
       value: Flag.String("value").pipe(Flag.withAlias("v"), Flag.withHidden)
     })
@@ -1330,7 +1333,8 @@ describe("Built-in global flags", () => {
     )
 
     // Subcommand: local --version shadows --version while built-in -v / --no-version remain;
-    // local --cache shadows --cache while global negation --x remains long; primary --1 stays long
+    // local --cache shadows --cache while global negation --x remains long; primary --1 stays long;
+    // global --no-help primary name beats built-in Help's --no-help negation and retains its choices
     const releaseDesc = descriptor.subcommands[0]
     assert.deepStrictEqual(
       releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
@@ -1338,16 +1342,18 @@ describe("Built-in global flags", () => {
         ["version", [], "String", undefined, undefined],
         ["cache", [], "String", undefined, undefined],
         ["1", [], "Boolean", undefined, undefined],
-        ["help", ["h"], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", false, undefined],
         ["v", [], "Boolean", "no-version", true],
         ["wizard", [], "Boolean", undefined, undefined],
         ["completions", [], "Choice", undefined, undefined],
         ["log-level", [], "Choice", undefined, undefined],
         ["region", [], "Choice", undefined, undefined],
-        ["x", [], "Boolean", false, undefined]
+        ["x", [], "Boolean", false, undefined],
+        ["no-help", [], "Choice", undefined, undefined]
       ]
     )
     assert.strictEqual(releaseDesc.flags[4].description, "Show version information")
+    assert.deepStrictEqual(releaseDesc.flags[10].type, { _tag: "Choice", values: ["brief", "full"] })
 
     // Promoted short alias renders as -v, while single-char primary (--1) and negation (--x) stay long
     for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {

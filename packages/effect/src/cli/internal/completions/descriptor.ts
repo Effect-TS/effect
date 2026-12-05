@@ -138,108 +138,123 @@ export const fromCommand = (
     }
   }
 
-  const addFlag = (
-    single: Param.Single<"flag", unknown>,
-    repeatable: boolean,
-    isLocal: boolean
-  ): void => {
-    const rawNegation = single.primitiveType._tag !== "Boolean" || single.negation === false
+  const rawNegationOf = (single: Param.Single<"flag", unknown>): string | undefined =>
+    single.primitiveType._tag !== "Boolean" || single.negation === false
       ? undefined
       : single.negation ?? `no-${single.name}`
 
-    if (isLocal) {
-      recordDirect(single.name)
-      for (const alias of single.aliases) {
-        recordDirect(alias)
-      }
-      if (rawNegation !== undefined) {
-        seenLong.add(rawNegation)
-      }
-      // Omit hidden flags from completion scripts after recording the spellings
-      // they occupy so globals do not advertise forms the parser consumes locally.
-      if (single.hidden) return
-      flags.push({
-        name: single.name,
-        aliases: single.aliases,
-        description: Option.getOrUndefined(single.description),
-        type: toFlagType(single),
-        optionalValue: single.optionalValue !== undefined,
-        repeatable,
-        negation: single.negation
-      })
-      return
-    }
-
-    const availablePositive: Array<{ readonly spelling: string; readonly short: boolean }> = []
-    if (!seenLong.has(single.name)) {
-      recordDirect(single.name)
-      availablePositive.push({ spelling: single.name, short: false })
-    }
+  const addLocal = (single: Param.Single<"flag", unknown>, repeatable: boolean): void => {
+    const rawNegation = rawNegationOf(single)
+    recordDirect(single.name)
     for (const alias of single.aliases) {
-      const isShort = alias.length === 1
-      if (isShort ? seenShort.has(alias) : seenLong.has(alias)) continue
       recordDirect(alias)
-      availablePositive.push({ spelling: alias, short: isShort })
     }
-    const availableNegation = rawNegation !== undefined && !seenLong.has(rawNegation)
-      ? rawNegation
-      : undefined
-    if (availableNegation !== undefined) {
-      seenLong.add(availableNegation)
+    if (rawNegation !== undefined) {
+      seenLong.add(rawNegation)
     }
-
+    // Omit hidden flags from completion scripts after recording the spellings
+    // they occupy so globals do not advertise forms the parser consumes locally.
     if (single.hidden) return
-
-    if (availablePositive.length === 0) {
-      if (availableNegation === undefined) return
-      flags.push({
-        name: availableNegation,
-        aliases: [],
-        description: Option.isSome(single.description) ? `Disable ${single.name}` : undefined,
-        type: { _tag: "Boolean" },
-        optionalValue: false,
-        repeatable,
-        negation: false
-      })
-      return
-    }
-
-    const [primary, ...rest] = availablePositive
-    const negation = availableNegation === undefined
-      ? (rawNegation === undefined ? single.negation : false)
-      : primary.spelling === single.name && !primary.short
-      ? single.negation
-      : availableNegation
-
     flags.push({
-      name: primary.spelling,
-      aliases: rest.map((entry) => entry.spelling),
+      name: single.name,
+      aliases: single.aliases,
       description: Option.getOrUndefined(single.description),
       type: toFlagType(single),
       optionalValue: single.optionalValue !== undefined,
       repeatable,
-      negation,
-      ...(primary.short ? { short: true } : {})
+      negation: single.negation
     })
+  }
+
+  // Match the parser's resolveFlag precedence within a shared registry scope:
+  // primary names first, then long negations, then aliases.
+  const addScope = (
+    entries: ReadonlyArray<readonly [Param.Single<"flag", unknown>, boolean]>
+  ): void => {
+    const resolved = entries.map(([single, repeatable]) => ({
+      single,
+      repeatable,
+      rawNegation: rawNegationOf(single),
+      hasPrimary: false,
+      aliases: [] as Array<{ readonly spelling: string; readonly short: boolean }>,
+      negation: undefined as string | undefined
+    }))
+
+    for (const entry of resolved) {
+      if (!seenLong.has(entry.single.name)) {
+        recordDirect(entry.single.name)
+        entry.hasPrimary = true
+      }
+    }
+
+    for (const entry of resolved) {
+      if (entry.rawNegation !== undefined && !seenLong.has(entry.rawNegation)) {
+        seenLong.add(entry.rawNegation)
+        entry.negation = entry.rawNegation
+      }
+    }
+
+    for (const entry of resolved) {
+      for (const alias of entry.single.aliases) {
+        const isShort = alias.length === 1
+        if (isShort ? seenShort.has(alias) : seenLong.has(alias)) continue
+        recordDirect(alias)
+        entry.aliases.push({ spelling: alias, short: isShort })
+      }
+    }
+
+    for (const entry of resolved) {
+      const { rawNegation, repeatable, single } = entry
+      if (single.hidden) continue
+
+      const availablePositive: Array<{ readonly spelling: string; readonly short: boolean }> = [
+        ...(entry.hasPrimary ? [{ spelling: single.name, short: false }] : []),
+        ...entry.aliases
+      ]
+
+      if (availablePositive.length === 0) {
+        if (entry.negation === undefined) continue
+        flags.push({
+          name: entry.negation,
+          aliases: [],
+          description: Option.isSome(single.description) ? `Disable ${single.name}` : undefined,
+          type: { _tag: "Boolean" },
+          optionalValue: false,
+          repeatable,
+          negation: false
+        })
+        continue
+      }
+
+      const [primary, ...rest] = availablePositive
+      const negation = entry.negation === undefined
+        ? (rawNegation === undefined ? single.negation : false)
+        : primary.spelling === single.name && !primary.short
+        ? single.negation
+        : entry.negation
+
+      flags.push({
+        name: primary.spelling,
+        aliases: rest.map((alias) => alias.spelling),
+        description: Option.getOrUndefined(single.description),
+        type: toFlagType(single),
+        optionalValue: single.optionalValue !== undefined,
+        repeatable,
+        negation,
+        ...(primary.short ? { short: true } : {})
+      })
+    }
   }
 
   // Match help's precedence: local flags first, then ancestors root to leaf,
   // then active global flags (built-ins ahead of declarations).
   for (const flag of config.flags) {
     for (const [single, repeatable] of repeatableSingles(flag)) {
-      addFlag(single, repeatable, true)
+      addLocal(single, repeatable)
     }
   }
-  for (const flag of inheritedFlags) {
-    for (const [single, repeatable] of repeatableSingles(flag)) {
-      addFlag(single, repeatable, false)
-    }
-  }
-  for (const globalFlag of activeGlobalFlags) {
-    for (const [single, repeatable] of repeatableSingles(globalFlag.flag)) {
-      addFlag(single, repeatable, false)
-    }
-  }
+  addScope(inheritedFlags.flatMap((flag) => repeatableSingles(flag)))
+  addScope(activeGlobalFlags.flatMap((globalFlag) => repeatableSingles(globalFlag.flag)))
 
   const args: Array<Completions.ArgumentDescriptor> = []
   for (const arg of config.arguments) {
