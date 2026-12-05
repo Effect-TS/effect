@@ -129,7 +129,7 @@ const schemaError = (f: () => unknown): Schema.SchemaError => {
   throw new Error("expected SchemaError")
 }
 
-// The suite is CPU-bound, so concurrency only stretches wall-clock time and delays yielding Effect tests.
+// Run tests sequentially so synchronous tests cannot delay the event-loop turns needed by yielding Effect tests.
 describe("SchemaBinary", { concurrent: false }, () => {
   // Rows whose present optional fields differ, shared by the row-run shape
   // tests in both wire modes.
