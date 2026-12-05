@@ -197,8 +197,17 @@ const buildResolvedFlag = (
   }
 }
 
+type FlagEntries = ReadonlyArray<readonly [Param.Single<"flag", unknown>, boolean]>
+
 interface AncestorScope {
-  readonly entries: ReadonlyArray<readonly [Param.Single<"flag", unknown>, boolean]>
+  readonly entries: FlagEntries
+  readonly registry: Parser.FlagRegistry
+}
+
+interface GlobalScope {
+  // Extracted once per flag: `orElse` alternatives build new params on every
+  // call, and registry resolution matches params by identity.
+  readonly entries: ReadonlyMap<GlobalFlag.GlobalFlag<any>, FlagEntries>
   readonly registry: Parser.FlagRegistry
 }
 
@@ -206,7 +215,7 @@ const buildDescriptor = (
   cmd: Command.Any,
   ancestorScopes: ReadonlyArray<AncestorScope>,
   globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
-  treeGlobalRegistry: Parser.FlagRegistry
+  globalScope: GlobalScope
 ): Completions.CommandDescriptor => {
   const impl = toImpl(cmd)
   const config = impl.config
@@ -234,9 +243,9 @@ const buildDescriptor = (
     }
   }
 
-  const globalRegistries = [...ancestorRegistries, localRegistry, treeGlobalRegistry]
+  const globalRegistries = [...ancestorRegistries, localRegistry, globalScope.registry]
   for (const globalFlag of activeGlobalFlags) {
-    for (const [single, repeatable] of repeatableSingles(globalFlag.flag)) {
+    for (const [single, repeatable] of globalScope.entries.get(globalFlag)!) {
       const descriptor = buildResolvedFlag(single, repeatable, globalRegistries)
       if (descriptor !== undefined) flags.push(descriptor)
     }
@@ -275,7 +284,7 @@ const buildDescriptor = (
       // Omit unlisted subcommands from completion scripts so tab-completion in
       // the shell does not advertise commands that are absent from --help.
       if (subcommand.unlisted) continue
-      const descriptor = buildDescriptor(subcommand, childAncestorScopes, activeGlobalFlags, treeGlobalRegistry)
+      const descriptor = buildDescriptor(subcommand, childAncestorScopes, activeGlobalFlags, globalScope)
       subcommands.push(descriptor)
       if (subcommand.alias && subcommand.alias !== subcommand.name) {
         subcommands.push({ ...descriptor, name: subcommand.alias })
@@ -299,11 +308,13 @@ export const fromCommand = (
   cmd: Command.Any,
   builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>> = []
 ): Completions.CommandDescriptor => {
-  const treeGlobalParams = getGlobalFlagsForCommandTree(cmd, builtIns)
-    .flatMap((flag) => Param.extractSingleParams(flag.flag))
-    .filter(Param.isFlagParam)
-  const treeGlobalRegistry = Parser.createFlagRegistry(treeGlobalParams)
-  return buildDescriptor(cmd, [], builtIns, treeGlobalRegistry)
+  const entries = new Map(
+    getGlobalFlagsForCommandTree(cmd, builtIns).map((flag) => [flag, repeatableSingles(flag.flag)] as const)
+  )
+  const registry = Parser.createFlagRegistry(
+    [...entries.values()].flatMap((flagEntries) => flagEntries.map(([single]) => single))
+  )
+  return buildDescriptor(cmd, [], builtIns, { entries, registry })
 }
 
 /**

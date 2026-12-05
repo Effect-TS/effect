@@ -1398,4 +1398,21 @@ describe("Built-in global flags", () => {
       [["cache", "Boolean", undefined]]
     )
   })
+
+  it("includes lazy orElse alternatives of declared and configured global flags", () => {
+    const Source = GlobalFlag.Setting("source")({
+      flag: Flag.String("file").pipe(Flag.orElse(() => Flag.String("url")), Flag.optional)
+    })
+    const Target = GlobalFlag.Setting("target")({
+      flag: Flag.String("out").pipe(Flag.orElse(() => Flag.String("dest")), Flag.optional)
+    })
+    const app = Command.make("app").pipe(
+      Command.withGlobalFlags([Source]),
+      Command.withSubcommands([Command.make("sub")])
+    )
+    const descriptor = Completions.fromCommand(app, { builtIns: [Target] })
+    for (const desc of [descriptor, descriptor.subcommands[0]]) {
+      assert.deepStrictEqual(desc.flags.map((flag) => flag.name), ["out", "dest", "file", "url"])
+    }
+  })
 })
