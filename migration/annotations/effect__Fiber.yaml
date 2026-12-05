@@ -11,8 +11,8 @@ effect/Fiber#done:
   replacement: "Effect.runFork"
   note: "Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required."
 effect/Fiber#dumpAll:
-  replacement: "none"
-  note: "Fiber dump and global diagnostic APIs were removed; retain explicit fibers and inspect id and pollUnsafe where needed."
+  replacement: "FiberDiagnostics.snapshot"
+  note: "The runtime no longer keeps a global fiber registry; install a `FiberDiagnostics` (a Supervisor) with `Effect.withSupervisor` or `Supervisor.layer`, then list the fibers it sees, and what each one waits on, with `FiberDiagnostics.snapshot`."
 effect/Fiber#fail:
   replacement: "Effect.runFork(Effect.fail(error))"
   note: "Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required."
