@@ -953,11 +953,7 @@ export const flush = (
   }
 }
 
-/**
- * Runs `work` and then one flush, with no flush scheduled in between.
- *
- * @internal
- */
+/** @internal */
 export const flushAfter = (tree: Tree, work: () => void): void => {
   tree.scheduled = true
   try {
@@ -1521,7 +1517,7 @@ export const settle = (
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   const host = owner.tree.host
-  // Scheduled first, so mounts on the new nodes start once they are placed.
+  // Queue mounts until after node placement.
   wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot

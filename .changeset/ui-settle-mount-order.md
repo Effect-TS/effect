@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `effect/ui` asynchronous children and failure fallbacks running element mounts before their nodes are placed in the host.
+Fix initially open `Dialog` components rendered by `Component.lazy` ignoring pointer input on first open. The dialog now accepts input while the background stays inert.
