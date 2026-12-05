@@ -9504,9 +9504,101 @@ Expected a value between -2147483648 and 2147483647`
 
       const decoding = asserts.decoding()
       await decoding.succeed({ c: "1", b: "b" }, new A({ a: 1, b: "b" }))
+      await decoding.fail(
+        { c: "many", b: "b" },
+        `Expected a finite number
+  at ["c"]`
+      )
 
       const encoding = asserts.encoding()
       await encoding.succeed(new A({ a: 1, b: "b" }), { c: "1", b: "b" })
+    })
+
+    it("reports field decoding failures at the encoded key", async () => {
+      const schema = Schema.Struct({
+        limit: Schema.FiniteFromString,
+        paging: Schema.Struct({
+          limit: Schema.FiniteFromString
+        })
+      }).pipe(Schema.encodeKeys({ limit: "page_size", paging: "page_info" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      await decoding.fail(
+        { page_size: "many", page_info: { limit: "1" } },
+        `Expected a finite number
+  at ["page_size"]`
+      )
+      await decoding.fail(
+        { page_info: { limit: "1" } },
+        `Missing key
+  at ["page_size"]`
+      )
+
+      const decodingAll = asserts.decoding({ parseOptions: { errors: "all" } })
+      await decodingAll.fail(
+        { page_size: "many", page_info: { limit: "bad" } },
+        `Expected a finite number
+  at ["page_size"]
+Expected a finite number
+  at ["page_info"]["limit"]`
+      )
+    })
+
+    it("does not remap encoded-side failures when keys are swapped", async () => {
+      const schema = Schema.Struct({
+        a: Schema.FiniteFromString,
+        b: Schema.String
+      }).pipe(Schema.encodeKeys({ a: "b", b: "a" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      await decoding.fail(
+        { b: 5, a: "ok" },
+        `Expected string
+  at ["b"]`
+      )
+      await decoding.fail(
+        { b: "many", a: "ok" },
+        `Expected a finite number
+  at ["b"]`
+      )
+    })
+
+    it("preserves catchEncoding fallback on renamed structs", () => {
+      const schema = Schema.Struct({ limit: Schema.FiniteFromString }).pipe(
+        Schema.encodeKeys({ limit: "page_size" }),
+        Schema.catchEncoding(() => Effect.succeed(Option.some({ page_size: "0" })))
+      )
+
+      deepStrictEqual(Schema.encodeSync(schema)({ limit: Infinity }), { page_size: "0" })
+    })
+
+    it("remaps pointers returned by struct filters", async () => {
+      const base = Schema.Struct({ limit: Schema.Number, undefined: Schema.String })
+      const pointer = new SchemaIssue.Pointer(["limit"], new SchemaIssue.InvalidValue({ message: "bad" }))
+      const unionAst = new SchemaAST.Union([SchemaAST.string])
+      const schema = base.check(
+        Schema.makeFilter((value) => {
+          if (value.limit === 0) return pointer
+          if (value.limit === 1) return new SchemaIssue.Encoding(base.ast, pointer)
+          if (value.limit === 2) return new SchemaIssue.AnyOf(unionAst, [pointer])
+          if (value.limit === 3) return new SchemaIssue.Pointer([], pointer)
+          if (value.limit === 4) return new SchemaIssue.Pointer([], new SchemaIssue.InvalidValue({ message: "root" }))
+          return undefined
+        })
+      ).pipe(Schema.encodeKeys({ limit: "page_size", undefined: "wire" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      for (const page_size of [0, 1, 2, 3]) {
+        await decoding.fail(
+          { page_size, wire: "ok" },
+          `bad
+  at ["page_size"]`
+        )
+      }
+      await decoding.fail({ page_size: 4, wire: "ok" }, "root")
     })
 
     it("renames only enumerable own string and symbol field definitions", () => {
