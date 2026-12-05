@@ -590,6 +590,13 @@ describe("DateTime", () => {
       assertSome(DateTime.zoneFromString("+0530"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
       assertSome(DateTime.zoneFromString("-0530"), DateTime.zoneMakeOffset(-5.5 * 60 * 60 * 1000))
     })
+
+    it("rejects out-of-range and unanchored offsets", () => {
+      assertSome(DateTime.zoneFromString("+23:59"), DateTime.zoneMakeOffset((23 * 60 + 59) * 60 * 1000))
+      for (const zone of ["+24:00", "+25:00", "+05:60", "-99:99", "GMT+2400", "+foo+03:00", "GMT-x+03:00"]) {
+        assertNone(DateTime.zoneFromString(zone))
+      }
+    })
   })
 
   describe("zoneMakeNamed", () => {

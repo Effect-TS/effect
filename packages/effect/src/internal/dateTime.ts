@@ -506,11 +506,12 @@ export const zoneMakeLocal = (): DateTime.TimeZone.Named => {
 }
 
 const offsetZoneRegExp = /^(?:GMT)?[+-]/
+const fullOffsetZoneRegExp = /^(?:GMT)?[+-]\d{2}:?\d{2}$/
 
 /** @internal */
 export const zoneFromString = (zone: string): Option.Option<DateTime.TimeZone> => {
   if (offsetZoneRegExp.test(zone)) {
-    const offset = parseOffset(zone)
+    const offset = fullOffsetZoneRegExp.test(zone) ? parseOffset(zone) : null
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset))
   }
   return zoneMakeNamed(zone)
@@ -921,6 +922,9 @@ const parseOffset = (offset: string): number | null => {
     return null
   }
   const [, sign, hours, minutes] = match
+  if (Number(hours) > 23 || Number(minutes) > 59) {
+    return null
+  }
   return (sign === "+" ? 1 : -1) * (Number(hours) * 60 + Number(minutes)) * 60 * 1000
 }
 
