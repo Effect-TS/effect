@@ -96,19 +96,26 @@ const optionDisabled = (option: HTMLOptionElement): boolean =>
   (option.parentElement?.localName === "optgroup" &&
     option.parentElement.hasAttribute("disabled"))
 
-const selectionChanged = (select: HTMLSelectElement): boolean => {
+const defaultSelection = (select: HTMLSelectElement): ReadonlyArray<HTMLOptionElement> => {
   const options = Array.from(select.options)
-  const marked = options.map((option) => option.hasAttribute("selected"))
-  if (select.multiple) {
-    return options.some((option, i) => option.selected !== marked[i])
+  const marked = options.filter((option) => option.hasAttribute("selected"))
+  if (select.multiple) return marked
+  if (marked.length > 0) return [marked[marked.length - 1]!]
+  if (select.size > 1) return []
+  const first = options.find((option) => !optionDisabled(option))
+  return first === undefined ? [] : [first]
+}
+
+const currentSelection = (select: HTMLSelectElement): ReadonlyArray<HTMLOptionElement> =>
+  Array.from(select.options).filter((option) => option.selected)
+
+const sameSelection = (select: HTMLSelectElement, expected: ReadonlyArray<HTMLOptionElement>): boolean => {
+  let matched = 0
+  for (const option of select.options) {
+    if (!option.selected) continue
+    if (expected[matched++] !== option) return false
   }
-  const last = marked.lastIndexOf(true)
-  const index = last !== -1
-    ? last
-    : select.size > 1
-    ? -1
-    : options.findIndex((option) => !optionDisabled(option))
-  return options.some((option, i) => option.selected !== (i === index))
+  return matched === expected.length
 }
 
 /** The control an option's change is reported on and held for: its `select`, if it has one. */
@@ -120,9 +127,11 @@ const controlOf = (node: Node): Element =>
 class Edits {
   readonly adopted = new WeakSet<Node>()
   readonly defaults = new WeakMap<Node, string>()
+  readonly selectDefaults = new WeakMap<Node, ReadonlyArray<HTMLOptionElement>>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Array<Array<unknown>>>()
+  readonly held = new WeakMap<Node, Set<string>>()
   hold(
     env: Kernel.Env,
     batch: Array<unknown>,
@@ -132,13 +141,23 @@ class Edits {
     value: unknown
   ): void {
     written.get(node)?.delete(name)
-    this.edited.delete(controlOf(node))
+    const control = controlOf(node)
+    this.edited.delete(control)
+    if (control.localName === "select" && !this.wasChanged(control)) {
+      this.selectDefaults.set(control, currentSelection(control as HTMLSelectElement))
+    }
+    let names = this.held.get(node)
+    if (names === undefined) this.held.set(node, names = new Set())
+    names.add(name)
     if (batch.length === 0) {
       let batches = this.waiting.get(env)
       if (batches === undefined) this.waiting.set(env, batches = [])
       batches.push(batch)
     }
     batch.push(inst, node, name, value)
+  }
+  patched(node: Node, name: string): void {
+    this.held.get(node)?.delete(name)
   }
   reclaim(
     env: Kernel.Env,
@@ -147,14 +166,16 @@ class Edits {
   ): boolean {
     if (batch.length === 0) return false
     const props = batch.splice(0)
+    let reclaimed = false
     for (let index = 0; index < props.length; index += 4) {
       const inst = props[index] as Kernel.Instance
       const node = props[index + 1] as Node
       const name = props[index + 2] as string
-      if (inst.closed || inst.env !== env || written.get(node)?.has(name) === true) continue
+      if (this.held.get(node)?.delete(name) !== true || inst.closed || inst.env !== env) continue
       write(node, name, props[index + 3])
+      reclaimed = true
     }
-    return true
+    return reclaimed
   }
   control(
     env: Kernel.Env,
@@ -174,6 +195,11 @@ class Edits {
     if (tag === "textarea") {
       this.defaults.set(node, (node as HTMLTextAreaElement).defaultValue)
       this.changedBefore.set(node, this.changed(node as Element))
+    } else if (tag === "select") {
+      const select = node as HTMLSelectElement
+      const baseline = defaultSelection(select)
+      this.selectDefaults.set(node, baseline)
+      this.changedBefore.set(node, !sameSelection(select, baseline))
     }
   }
   changed(control: Element): boolean {
@@ -185,8 +211,10 @@ class Edits {
           ? field.checked !== field.defaultChecked
           : field.value !== (this.defaults.get(field) ?? field.defaultValue)
       }
-      case "select":
-        return selectionChanged(control as HTMLSelectElement)
+      case "select": {
+        const select = control as HTMLSelectElement
+        return !sameSelection(select, this.selectDefaults.get(select) ?? defaultSelection(select))
+      }
       default:
         return false
     }
@@ -276,7 +304,8 @@ const between = (
   edges: ReadonlyArray<Node>,
   holds: Map<Node, Held>,
   edits: Edits,
-  writeProp: (node: Node, name: string, value: unknown) => void
+  writeProp: (node: Node, name: string, value: unknown) => void,
+  watch: () => void
 ): hydrateRun.Adopting<Node> => {
   const waited = new Map<Kernel.Env, Array<unknown>>()
   let at = start
@@ -557,6 +586,7 @@ const between = (
     setProp(node, name, value) {
       const entry = building(node)
       if (entry === undefined || entry.written) {
+        edits.patched(node, name)
         return writeProp(node, name, value)
       }
       // A controlled property keeps the attribute the server wrote for it.
@@ -592,6 +622,7 @@ const between = (
             writeProp(node, name, value)
             // A waiting instance can't follow an edit, so its control is the user's until it's live.
             if (name === user && value !== undefined) {
+              watch()
               let batch = waited.get(env)
               if (batch === undefined) waited.set(env, batch = [])
               edits.hold(env, batch, inst, node, name, value)
@@ -741,10 +772,20 @@ const between = (
 export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
   const holds = new Map<Node, Held>()
   const edits = new Edits()
+  const rawSetProp = base.setProp
+  let watching = false
+  const watch = () => {
+    if (watching) return
+    watching = true
+    ;(base as { setProp: Kernel.Host<Node>["setProp"] }).setProp = (node, name, value) => {
+      edits.patched(node, name)
+      rawSetProp(node, name, value)
+    }
+  }
   const writeProp = (node: Node, name: string, value: unknown): void => {
     if (edits.keeps(node, name, value)) {
-      keeping(node, name, value, () => base.setProp(node, name, value))
-    } else base.setProp(node, name, value)
+      keeping(node, name, value, () => rawSetProp(node, name, value))
+    } else rawSetProp(node, name, value)
   }
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
@@ -760,7 +801,8 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
         [open, close],
         holds,
         edits,
-        writeProp
+        writeProp,
+        watch
       ),
     resume(placeholder) {
       const held = holds.get(placeholder)
@@ -777,7 +819,8 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
           [],
           holds,
           edits,
-          writeProp
+          writeProp,
+          watch
         )
         : between(
           base,
@@ -790,7 +833,8 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
           ],
           holds,
           edits,
-          writeProp
+          writeProp,
+          watch
         )
     },
     live(nodes) {

@@ -1724,6 +1724,93 @@ describe("HtmlServer", { concurrent: false }, () => {
         expect(name.value).toBe("server")
       }).pipe(Effect.scoped))
 
+    it.effect("keeps selecting the first option of a controlled select while the instance waits for its Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Picker = Html.component({
+          name: "Picker",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "b",
+          update: (_, value) => {
+            seen.push(value)
+            return value
+          },
+          view: (h, pick) =>
+            h.select.attr("aria-label", "Pick").value(pick)
+              .on("change", ({ value }) => value)
+              .children(
+                h.option.attr("value", "a").children("A"),
+                h.option.attr("value", "b").children("B")
+              )
+        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Picker, {}))
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(
+          Picker,
+          {},
+          app,
+          rendered.state
+        )
+        const pick = field<HTMLSelectElement>(app, "Pick")
+        expect(pick.value).toBe("b")
+        pick.value = "a"
+        pick.dispatchEvent(new Event("change", { bubbles: true }))
+        yield* tick
+        expect(pick.value).toBe("a")
+        expect(seen).toEqual([])
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(seen).toEqual(["a"])
+        expect(pick.value).toBe("a")
+        expect(root.model()).toBe("a")
+      }).pipe(Effect.scoped))
+
+    it.effect("does not reclaim a controlled property removed while the instance waits for its Layer", () =>
+      Effect.gen(function*() {
+        const Field = Html.component({
+          name: "Field",
+          props: Schema.Struct({ controlled: Schema.Boolean }),
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => {
+            const input = h.input.attr("aria-label", "Name")
+            return h.props.controlled ? input.value("server") : input
+          }
+        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        const fiber = yield* Effect.forkChild(
+          HtmlServer.renderToHtml(Field, { controlled: true })
+        )
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(
+          Field,
+          { controlled: true },
+          app,
+          rendered.state
+        )
+        const name = field<HTMLInputElement>(app, "Name")
+        root.setProps({ controlled: false })
+        yield* tick
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        name.value = "typed"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        expect(name.value).toBe("typed")
+      }).pipe(Effect.scoped))
+
     it.effect("reports edits made before the client mounts: a checkbox and a focused field", () =>
       Effect.gen(function*() {
         const seen: Array<string> = []
