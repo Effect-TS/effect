@@ -433,6 +433,82 @@ describe("Cache", () => {
           assert.strictEqual(lookupCount, 2)
         }))
 
+      it.effect("concurrent access - invalidate during a lookup's synchronous start is not lost", () =>
+        Effect.gen(function*() {
+          let lookupCount = 0
+          const started = yield* Deferred.make<void>()
+          const gate = yield* Deferred.make<void>()
+          const cache = yield* Cache.make<string, number>({
+            capacity: 10,
+            lookup: (_key) =>
+              Effect.sync(() => ++lookupCount).pipe(
+                // Resumes the test fiber at once, while Cache.get is still starting this lookup
+                Effect.tap(() => Deferred.succeed(started, undefined)),
+                Effect.tap(() => Deferred.await(gate))
+              )
+          })
+
+          const fiber1 = yield* Cache.get(cache, "test").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          yield* Cache.invalidate(cache, "test")
+          const fiber2 = yield* Cache.get(cache, "test").pipe(Effect.forkChild)
+          yield* Effect.yieldNow
+          yield* Deferred.succeed(gate, undefined)
+          const result1 = yield* Fiber.join(fiber1)
+          const result2 = yield* Fiber.join(fiber2)
+
+          assert.strictEqual(result1, 1)
+          assert.strictEqual(result2, 2)
+          assert.strictEqual(lookupCount, 2)
+        }))
+
+      it.effect("concurrent access - a get made during a lookup's synchronous start joins it", () =>
+        Effect.gen(function*() {
+          let lookupCount = 0
+          const started = yield* Deferred.make<void>()
+          const gate = yield* Deferred.make<void>()
+          const cache = yield* Cache.make<string, number>({
+            capacity: 10,
+            lookup: (_key) =>
+              Effect.sync(() => ++lookupCount).pipe(
+                Effect.tap(() => Deferred.succeed(started, undefined)),
+                Effect.tap(() => Deferred.await(gate))
+              )
+          })
+
+          const fiber1 = yield* Cache.get(cache, "test").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          // Released by another fiber once this one is suspended in Cache.get
+          yield* Effect.yieldNow.pipe(Effect.andThen(Deferred.succeed(gate, undefined)), Effect.forkChild)
+          const result2 = yield* Cache.get(cache, "test")
+          const result1 = yield* Fiber.join(fiber1)
+
+          assert.strictEqual(result1, 1)
+          assert.strictEqual(result2, 1)
+          assert.strictEqual(lookupCount, 1)
+        }))
+
+      it.effect("a lookup that invalidates its own key is not stored", () =>
+        Effect.gen(function*() {
+          const invalidated = yield* Deferred.make<void>()
+          let cache!: Cache.Cache<string, number>
+          cache = yield* Cache.make<string, number>({
+            capacity: 10,
+            lookup: (key) =>
+              Cache.invalidate(cache, key).pipe(
+                Effect.andThen(Deferred.succeed(invalidated, undefined)),
+                Effect.andThen(Effect.never)
+              )
+          })
+
+          const fiber = yield* Cache.get(cache, "test").pipe(Effect.forkChild)
+          yield* Deferred.await(invalidated)
+          yield* Effect.yieldNow
+
+          assert.strictEqual(yield* Cache.has(cache, "test"), false)
+          yield* Fiber.interrupt(fiber)
+        }))
+
       it.effect("concurrent access - interrupting the first consumer does not interrupt the second", () =>
         Effect.gen(function*() {
           const lookupStarted = yield* Latch.make()
@@ -992,6 +1068,37 @@ describe("Cache", () => {
     })
 
     describe("refresh", () => {
+      it.effect("concurrent access - invalidate during a refresh's synchronous start is not lost", () =>
+        Effect.gen(function*() {
+          let lookupCount = 0
+          const started = yield* Deferred.make<void>()
+          const gate = yield* Deferred.make<void>()
+          const cache = yield* Cache.make<string, number>({
+            capacity: 10,
+            lookup: (_key) =>
+              Effect.sync(() => ++lookupCount).pipe(
+                Effect.tap((n) =>
+                  n === 1
+                    ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(gate)))
+                    : Effect.void
+                )
+              )
+          })
+
+          const fiber1 = yield* Cache.refresh(cache, "test").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          yield* Cache.invalidate(cache, "test")
+          const fiber2 = yield* Cache.get(cache, "test").pipe(Effect.forkChild)
+          yield* Effect.yieldNow
+          yield* Deferred.succeed(gate, undefined)
+          const result1 = yield* Fiber.join(fiber1)
+          const result2 = yield* Fiber.join(fiber2)
+
+          assert.strictEqual(result1, 1)
+          assert.strictEqual(result2, 2)
+          assert.strictEqual(lookupCount, 2)
+        }))
+
       it.effect("refresh existing key invokes lookup again", () =>
         Effect.gen(function*() {
           let counter = 0

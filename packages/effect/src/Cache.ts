@@ -444,9 +444,8 @@ export const get: {
         }
       }
       const clock = fiber.getRef(effect.ClockRef)
-      const entry = new EntryImpl(fiber, self.lookup(key))
+      const entry = new EntryImpl<A, E>(fiber)
       entry.onInterrupt = () => removeEntry(self, key, entry)
-      let skipCache = false
       entry.fiber.addObserver((exit) => {
         // Release the key once the lookup can no longer be interrupted.
         entry.onInterrupt = undefined
@@ -456,19 +455,17 @@ export const get: {
         }
         const ttl = self.timeToLive(exit, key)
         if (Duration.isZero(ttl)) {
-          skipCache = true
           removeEntry(self, key, entry)
         } else if (Duration.isFinite(ttl)) {
           entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
         }
       })
-      const exit = entry.fiber.pollUnsafe()
-      if (!skipCache && (exit === undefined || !effect.exitHasInterrupts(exit))) {
-        MutableHashMap.set(self.map, key, entry)
-      }
+      // Store first so whatever the lookup does synchronously sees this entry.
+      MutableHashMap.set(self.map, key, entry)
       if (Number.isFinite(self.capacity)) {
         checkCapacity(self)
       }
+      entry.start(self.lookup(key))
       return entry.await(fiber)
     })
 )
@@ -481,11 +478,17 @@ class EntryImpl<A, E> implements Entry<A, E> {
 
   constructor(
     parent: Fiber.Fiber<unknown, unknown>,
-    valueEffect: Effect.Effect<A, E, any>
+    valueEffect?: Effect.Effect<A, E, any>
   ) {
-    this.fiber = effect.forkUnsafe(parent, valueEffect, true, true)
+    this.fiber = valueEffect === undefined
+      ? effect.forkUnstartedUnsafe(parent, true)
+      : effect.forkUnsafe(parent, valueEffect, true, true)
     this.awaiters = 0
     this.expiresAt = undefined
+  }
+
+  start(valueEffect: Effect.Effect<A, E, any>): void {
+    ;(this.fiber as effect.FiberImpl<A, E>).evaluate(valueEffect as any)
   }
 
   await(fiber?: Fiber.Fiber<unknown, unknown>): Effect.Effect<A, E> {
@@ -1202,7 +1205,7 @@ export const refresh: {
   <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): Effect.Effect<A, E, R> =>
     core.withFiber((fiber) => {
       const clock = fiber.getRef(effect.ClockRef)
-      const entry = new EntryImpl(fiber, self.lookup(key))
+      const entry = new EntryImpl<A, E>(fiber)
       entry.onInterrupt = () => removeEntry(self, key, entry)
       const existing = getImpl(self, key, fiber, false) !== undefined
       if (!existing) {
@@ -1230,6 +1233,8 @@ export const refresh: {
           checkCapacity(self)
         }
       })
+      // Start last, as in `get`.
+      entry.start(self.lookup(key))
       return entry.await(fiber)
     })
 )
