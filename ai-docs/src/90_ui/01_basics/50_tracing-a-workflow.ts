@@ -5,7 +5,7 @@
  * `withParentSpan`.
  */
 import { Note } from "#domain/Note"
-import { Notes } from "#notes/services/Notes"
+import { Notes } from "#notes/Notes"
 import { Effect, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

@@ -1,7 +1,7 @@
-import { Icon } from "#components/Icon"
 import type { Name, Scenario } from "#domain/scenarios"
 import type { Html } from "effect/ui/html"
 import { Button, RadioGroup } from "effect/ui/kit"
+import { Icon } from "../Icon.ts"
 
 const control = [
   "inline-flex cursor-pointer items-center justify-center gap-1.5",
