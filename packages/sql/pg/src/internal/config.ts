@@ -45,9 +45,8 @@ const keepAliveMillis = (input: Duration.Input): number | undefined => {
 
 export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, SqlError> =>
   Effect.suspend(() => {
-    const urlOption = options.url
-    const parsed: EffectResult.Result<UrlConfig, SqlError> = urlOption !== undefined
-      ? parseUrl(Redacted.value(urlOption))
+    const parsed: EffectResult.Result<UrlConfig, SqlError> = options.url !== undefined
+      ? parseUrl(Redacted.value(options.url))
       : EffectResult.succeed({})
     if (EffectResult.isFailure(parsed)) return Effect.fail(parsed.failure)
     const url = parsed.success
@@ -94,7 +93,6 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
         return Effect.fail(configError(`Startup parameter "${name}" must not contain NUL`))
       }
     }
-    const passwordOption = options.password
     return Effect.succeed<ResolvedConfig>({
       host,
       port,
@@ -102,12 +100,13 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
       ssl: options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false),
       sslOptional: options.ssl === undefined && url.ssl === "prefer",
       username,
-      password: passwordOption ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
-      scramCacheKey: passwordOption !== undefined
-        ? Effect.isEffect(passwordOption) ? undefined : passwordOption
-        : url.password !== undefined
-        ? urlOption
-        : undefined,
+      password: options.password ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
+      // A stable identity for the static secret; URL passwords are keyed by the URL.
+      scramCacheKey: options.password === undefined
+        ? url.password !== undefined ? options.url : undefined
+        : Effect.isEffect(options.password)
+        ? undefined
+        : options.password,
       connectTimeout: Duration.fromInputUnsafe(options.connectTimeout ?? url.connectTimeout ?? Duration.seconds(5)),
       keepAlive,
       startupParameters,
