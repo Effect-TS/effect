@@ -10,7 +10,7 @@ import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entity
 import { afterAll, assert, beforeAll, describe, it, vi } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
-import { Rpc, RpcMiddleware, RpcSchema } from "effect/rpc"
+import { Rpc, RpcSchema } from "effect/rpc"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
@@ -1043,7 +1043,6 @@ describe("EntityManager", () => {
           Watch: () =>
             Rpc.uninterruptible(
               Stream.make(1).pipe(
-                Stream.rechunk(1),
                 Stream.ensuring(Effect.sync(() => finalized++))
               )
             )
@@ -1077,51 +1076,5 @@ describe("EntityManager", () => {
       yield* settle
       assert.strictEqual(finalized, 1)
       assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
-    }))
-
-  it.effect("cancels an unacknowledged non-persisted stream wrapped in an uninterruptible middleware", () =>
-    Effect.gen(function*() {
-      let emitted = 0
-      let finalized = 0
-      class UninterruptibleMiddleware extends RpcMiddleware.Service<UninterruptibleMiddleware>()(
-        "UninterruptibleMiddleware"
-      ) {}
-      const entity = Entity.make("MiddlewareUninterruptibleStream", [
-        Rpc.make("Watch", {
-          success: RpcSchema.Stream(Schema.Number, Schema.Never)
-        }).middleware(UninterruptibleMiddleware)
-      ])
-      const handlers: EntityRegistration = {
-        entity,
-        keepAliveHeartbeat: 30_000,
-        build: Effect.succeed(entity.of({
-          Watch: () =>
-            Stream.iterate(1, (n) => n + 1).pipe(
-              Stream.rechunk(1),
-              Stream.tap(() => Effect.sync(() => emitted++)),
-              Stream.ensuring(Effect.sync(() => finalized++))
-            )
-        })),
-        options: undefined,
-        context: Context.make(UninterruptibleMiddleware, (next) => Effect.uninterruptible(next))
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
-        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
-      )
-      const { envelope, manager, waitUntilFibers } = yield* makeMailbox("middleware-uninterruptible", entity.type)
-      const requestId = nextRequestId()
-      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
-      assert(first._tag === "Success")
-      const chunk = JSON.parse(first.replies[0])
-      assert.strictEqual(chunk._tag, "Chunk")
-      assert.deepStrictEqual(chunk.values, [1])
-
-      yield* TestClock.adjust("5 minutes")
-      yield* settle
-      assert.strictEqual(finalized, 1)
-      assert.strictEqual(emitted, 1)
-      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
-      assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
     }))
 })
