@@ -85,8 +85,8 @@ import type * as Subscription from "./Subscription.ts"
 import type * as View from "./View.ts"
 
 /**
- * An entry of a stack: an `id` that stays the same while the entry is in
- * the stack, its route, and its history entry's `index`.
+ * A stack entry with a stable `id`. If `index` is omitted, `follow` uses
+ * the entry's stack position as its history index.
  *
  * @stability experimental
  * @category models
@@ -272,7 +272,7 @@ export const follow = <U extends Router.Routes>(
   navigation: Navigation<U["Type"]>
 ): Stack<U["Type"]> => {
   const { index, route } = navigation
-  // Entries restored from before entries recorded their index use their position.
+  // Older saved entries have no history index.
   const at = stack.find((entry, i) => (entry.index ?? i) === index)
   const same = at !== undefined && at.route._tag === route._tag &&
     routes.printPath(at.route) === routes.printPath(route)

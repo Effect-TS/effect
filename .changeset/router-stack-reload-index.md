@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `RouterStack.follow` retaining popped screens when the app mounts on a browser history entry with a non-zero index. Each stack entry now records its optional history `index` so navigation trims and matches entries by history position.
+Fix `RouterStack.follow` after reloading on a later browser history entry: Back now unmounts the popped screen, and Replace updates the current screen without growing the stack.
