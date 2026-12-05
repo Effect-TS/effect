@@ -62,10 +62,9 @@ const Page = Html.component({
     })
 })
 
-// The reported layout: a selected item far enough down that the list opens
-// scrolled, with scroll arrows drawn around the list.
 const scrollItems = Array.from({ length: 80 }, (_, i) => ({ value: "item-" + i, label: "Item " + i }))
 
+// Use divs for the list and arrows to exercise same-tag sibling matching.
 const ScrollPage = Html.component({
   name: "ScrollPage",
   model: Schema.Struct({ open: Schema.Boolean }),

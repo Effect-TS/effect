@@ -83,8 +83,6 @@ await run("select", async ({ browser, expect, failures, url }) => {
   const returned = await page.evaluate(() => document.getElementById("root").shadowRoot.activeElement?.id ?? null)
   expect(returned === "trigger", "A shadow root pick's dialog on the page gives focus back to the trigger", returned)
 
-  // Opened on a selected item far down the list, the list scrolls and the
-  // scroll arrows appear around it. Focus has to stay on the selected item.
   await page.goto(url + "select.html?scroll")
   await page.locator("#trigger").focus()
   await page.keyboard.press("Enter")
@@ -95,7 +93,6 @@ await run("select", async ({ browser, expect, failures, url }) => {
   )
   expect(kept === "Item 60", "Enter on a scrolled list keeps focus on Item 60 as the scroll arrows appear", kept)
 
-  // Scrolling to the bottom hides the down arrow; a sibling after it must keep its node.
   await page.evaluate(() => {
     globalThis.footer = document.getElementById("footer")
   })
