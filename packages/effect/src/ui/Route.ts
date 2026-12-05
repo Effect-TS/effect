@@ -519,21 +519,23 @@ type RawSearch = Record<string, string | Array<string>>
 
 /**
  * Parses a query string. A pair whose key fails percent-decoding is skipped, since it can't name a
- * declared field. A key with any value that fails is left out and added to `malformed`.
+ * declared field. A key with any value that fails is left out of `search` and listed in `malformed`.
  */
-const parseSearch = (input: string, malformed: Set<string>): RawSearch => {
+const parseSearch = (input: string): {
+  readonly search: RawSearch
+  readonly malformed: ReadonlySet<string>
+} => {
   // No prototype, so keys such as `constructor` or `__proto__` are plain search keys.
   const search: RawSearch = Object.create(null)
-  if (input === "") return search
+  const malformed = new Set<string>()
   for (const pair of input.split("&")) {
     if (pair === "") continue
     const at = pair.indexOf("=")
     const key = decodeSearchComponent(at < 0 ? pair : pair.slice(0, at))
-    if (key === undefined || malformed.has(key)) continue
+    if (key === undefined) continue
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
     if (value === undefined) {
       malformed.add(key)
-      delete search[key]
       continue
     }
     const found = Object.hasOwn(search, key) ? search[key] : undefined
@@ -541,7 +543,8 @@ const parseSearch = (input: string, malformed: Set<string>): RawSearch => {
     else if (typeof found === "string") search[key] = [found, value]
     else found.push(value)
   }
-  return search
+  for (const key of malformed) delete search[key]
+  return { search, malformed }
 }
 
 const printSearch = (search: unknown): string => {
@@ -725,10 +728,8 @@ const decodeSearch = (
     if (Option.isNone(decoded) && typeof raw === "string") {
       decoded = field.decode({ [field.key]: [raw] })
     }
-    if (Option.isNone(decoded) && raw !== undefined) {
+    if ((Option.isNone(decoded) && raw !== undefined) || malformed.has(field.key)) {
       decoded = field.decode({})
-      invalid.push(field.key)
-    } else if (malformed.has(field.key)) {
       invalid.push(field.key)
     }
     if (Option.isNone(decoded)) return Option.none()
@@ -863,16 +864,14 @@ const build = (
     while (end > 1 && path[end - 1] === "/") end--
     const trimmed = path.slice(0, end)
     const input: Array<string> = []
-    let malformed = false
+    let malformedPath = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
         const decoded = decodeComponent(part)
-        if (decoded === undefined) malformed = true
+        if (decoded === undefined) malformedPath = true
         input.push(decoded ?? part)
       }
     }
-    const malformedSearch = new Set<string>()
-    const search = parseSearch(searchString, malformedSearch)
     const fallback = (): Option.Option<Resolved<any>> =>
       notFound === undefined ? Option.none() : Option.some({
         route: union.make(
@@ -886,7 +885,8 @@ const build = (
         notFound: true,
         invalid: []
       })
-    if (malformed) return fallback()
+    if (malformedPath) return fallback()
+    const { malformed, search } = parseSearch(searchString)
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -902,7 +902,7 @@ const build = (
       const route = entry.route!
       const params = route.decodeParams(raw)
       if (Option.isNone(params)) continue
-      const decodedSearch = route.decodeSearch(search, malformedSearch)
+      const decodedSearch = route.decodeSearch(search, malformed)
       if (Option.isNone(decodedSearch)) return fallback()
       return Option.some({
         route: {
