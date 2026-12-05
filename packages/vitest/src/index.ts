@@ -72,6 +72,8 @@ export declare namespace Vitest {
     : A extends Arbitrary.Arbitrary<infer T> ? T
     : never
 
+  type ArbitraryValues<Arbs extends Arbitraries> = { [K in keyof Arbs]: ArbitraryValue<Arbs[K]> }
+
   /**
    * Effect test registration API with modifiers and property testing.
    *
@@ -117,16 +119,14 @@ export declare namespace Vitest {
         E,
         R,
         [
-          {
-            [K in keyof Arbs]: ArbitraryValue<Arbs[K]>
-          },
+          ArbitraryValues<Arbs>,
           V.TestContext
         ]
       >,
       timeout?:
         | number
         | V.TestOptions & {
-          arbitrary?: Arbitrary.CheckOptions
+          arbitrary?: Arbitrary.CheckOptions<NoInfer<ArbitraryValues<Arbs>>>
         }
     ) => void
   }
@@ -174,15 +174,13 @@ export declare namespace Vitest {
       name: string,
       arbitraries: Arbs,
       self: (
-        properties: {
-          [K in keyof Arbs]: ArbitraryValue<Arbs[K]>
-        },
+        properties: ArbitraryValues<Arbs>,
         ctx: V.TestContext
       ) => boolean | void,
       timeout?:
         | number
         | V.TestOptions & {
-          arbitrary?: Arbitrary.CheckOptions
+          arbitrary?: Arbitrary.CheckOptions<NoInfer<ArbitraryValues<Arbs>>>
         }
     ) => void
   }

@@ -452,6 +452,20 @@ it.prop(
   ({ text, count }) => typeof text === "string" && Number.isInteger(count)
 )
 
+describe("explicit property examples", () => {
+  const seen: Array<string> = []
+  afterAll(() => assert.deepStrictEqual(seen, ["example", "generated"]))
+
+  it.prop(
+    "runs a known input before generated inputs",
+    [Arbitrary.Constant<string>("generated")],
+    ([value]) => {
+      seen.push(value)
+    },
+    { arbitrary: { examples: [["example"]], runs: 2 } }
+  )
+})
+
 let mixedTupleRuns = 0
 let mixedRecordRuns = 0
 afterAll(() => {
