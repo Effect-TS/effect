@@ -7576,6 +7576,40 @@ Expected a value between -2147483648 and 2147483647`
       )
     })
 
+    it("strict encoding ignores fields added by class initializers", async () => {
+      class Ticket extends Schema.Class<Ticket>("Ticket")({
+        title: Schema.String
+      }) {
+        reads = 1
+      }
+      const parseOptions = { onExcessProperty: "error" } as const
+      const ticket = Schema.decodeUnknownSync(Ticket)({ title: "draft" }, parseOptions)
+
+      deepStrictEqual(Schema.encodeSync(Ticket)(ticket, parseOptions), { title: "draft" })
+      await new TestSchema.Asserts(Ticket).decoding({ parseOptions }).fail(
+        { title: "draft", reads: 1 },
+        `Expected no excess property
+  at ["reads"]`
+      )
+    })
+
+    it("strict encoding stops at the first invalid field", async () => {
+      class Pair extends Schema.Class<Pair>("Pair")({
+        a: Schema.String,
+        b: Schema.String
+      }) {
+        override get b(): string {
+          throw new Error("should not be read")
+        }
+      }
+      const invalid = Object.assign(Object.create(Pair.prototype), { a: 1 })
+      await new TestSchema.Asserts(Pair).encoding({ parseOptions: { onExcessProperty: "error" } }).fail(
+        invalid,
+        `Expected string
+  at ["a"]`
+      )
+    })
+
     it("annotate", async () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.String
