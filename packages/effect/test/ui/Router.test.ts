@@ -1454,7 +1454,6 @@ describe("Router", { concurrent: false }, () => {
       const state = base.current().state
       assert.deepStrictEqual(left, [0])
 
-      // A repeated notification for the same unmatched index does not leave again.
       notify!("/unknown", state)
       assert.deepStrictEqual(left, [0])
     }).pipe(

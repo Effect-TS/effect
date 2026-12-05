@@ -108,7 +108,6 @@ const ListApp = Html.component({
     })
 })
 
-/** Lets popstate, the render flush, Commands and the announcement frame run. */
 const Draft = Html.component({
   name: "Draft",
   model: Schema.String,
@@ -119,6 +118,7 @@ const Draft = Html.component({
   view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
 })
 
+/** Lets popstate, the render flush, Commands and the announcement frame run. */
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
 const container = Effect.acquireRelease(

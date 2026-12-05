@@ -2091,7 +2091,7 @@ const build = (
       options.onLeave?.(index)
       if (restore) snapshots.set(index, snapshot())
     }
-    /** Drops the snapshots of the entries a new one at `from` replaces. */
+    // A push replaces forward entries and their snapshots.
     const prune = (from: number) => {
       for (const key of snapshots.keys()) {
         if (key >= from) snapshots.delete(key)
