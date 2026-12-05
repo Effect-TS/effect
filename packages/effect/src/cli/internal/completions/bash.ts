@@ -197,20 +197,19 @@ const valueCompletion = (
 
 const generateFunction = (
   descriptor: Completions.CommandDescriptor,
-  parentPath: ReadonlyArray<string>,
+  currentPath: ReadonlyArray<string>,
   lines: Array<string>,
   helpers: Helpers
 ): void => {
-  const currentPath = [...parentPath, descriptor.name]
   const funcName = `_${currentPath.map(sanitizeFunctionName).join("_")}`
 
   lines.push(`${funcName}()`)
   lines.push(`{`)
   lines.push(`  local cur prev words cword i`)
-  lines.push(parentPath.length === 0 ? `  local _command_index=0` : `  local _command_index="$1"`)
+  lines.push(currentPath.length === 1 ? `  local _command_index=0` : `  local _command_index="$1"`)
   // Keep values containing COMP_WORDBREAKS characters in one word.
   lines.push(`  _init_completion -n "$COMP_WORDBREAKS" || return`)
-  if (parentPath.length === 0) {
+  if (currentPath.length === 1) {
     // Subcommand functions inherit this through Bash's dynamic scope.
     lines.push(`  local _comp_word="$2"`)
   }
@@ -338,7 +337,7 @@ const generateFunction = (
 
   // Recurse into subcommands
   for (const sub of descriptor.subcommands) {
-    generateFunction(sub, currentPath, lines, helpers)
+    generateFunction(sub, [...currentPath, sub.name], lines, helpers)
   }
 }
 
@@ -394,7 +393,7 @@ export const generate = (
 
   choicesHelper(helpers.choices, lines)
   pathsHelper(helpers, lines)
-  generateFunction(descriptor, [], lines, helpers)
+  generateFunction(descriptor, [executableName], lines, helpers)
 
   lines.push(`complete -F _${safeName} ${escapeForBash(executableName)}`)
   lines.push(`###-end-${escapeForBash(executableName)}-completions-###`)
