@@ -11,6 +11,7 @@ import type * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import * as Scheduler from "../../Scheduler.ts"
+import type * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
@@ -1038,6 +1039,7 @@ export const prerender = (
     readonly includeProps?: boolean | undefined
     readonly sink?: services.ServerSink | undefined
     readonly onFinish?: ((cache: queryCore.Cache) => void) | undefined
+    readonly onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined
   }
 ): Effect.Effect<Renderer.Prerendered<any>> =>
   withProps(rootProps, (props) =>
@@ -1091,7 +1093,8 @@ export const prerender = (
           options.key,
           options.includeProps === true
             ? yield* serialize.encodeProps(instance, props, ctx)
-            : undefined
+            : undefined,
+          options.onUnencoded
         )
         return {
           nodes,
