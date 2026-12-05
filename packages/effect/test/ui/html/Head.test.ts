@@ -409,7 +409,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0nce" })
       document.head.innerHTML = `<base href="/app/" data-eui><style nonce="">.shell{}</style>${rendered.head}`
       // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
-      // An earlier shell style carries an unrelated nonce, so the server style is the only source of the style one.
+      // The managed server style's nonce must take precedence over the shell's.
       const shellStyle = document.head.querySelector("style:not([data-eui])") as HTMLStyleElement
       shellStyle.nonce = "other"
       const base = document.head.querySelector("base")
@@ -430,15 +430,12 @@ describe("BrowserHost head", { concurrent: false }, () => {
       yield* root.adopted
       yield* tick
       expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
-      // A marked tag the head can't produce is left alone.
       expect(base?.isConnected).toBe(true)
 
-      // Removing one of the two contributors retains the adopted server node.
       root.send({ count: 1, extra: false })
       yield* tick
       expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
 
-      // Removing the last contributor removes the server style node.
       root.send({ count: 0, extra: false })
       yield* tick
       expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)

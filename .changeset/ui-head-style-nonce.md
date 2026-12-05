@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `HtmlHead.style` for deduplicated inline `<style>` head entries, signed on the server with a CSP nonce from `HtmlServer.renderToHtml`'s `nonce` option or the `HtmlServer.Nonce` reference.
+Add `HtmlHead.style` for deduplicated inline styles with server CSP nonces supplied through `HtmlServer.renderToHtml`'s `nonce` option or `HtmlServer.Nonce`. Hydration reuses server styles and retains their nonce for client-created styles.

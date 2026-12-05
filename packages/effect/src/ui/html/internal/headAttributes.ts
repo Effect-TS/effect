@@ -56,9 +56,8 @@ export const attributes = (
 }
 
 /**
- * A style's canonical text: `</style` in any case becomes the CSS escape `<\/style`, so it can't end
- * the tag, and CR and NUL become what the HTML parser turns them into, so the server's tag reads
- * back as this text. Idempotent, so serializers apply it to entries built without `HtmlHead.style`.
+ * Escape style end tags and normalize CR and NUL for HTML parsing.
+ * Idempotent so serializers can also normalize entries built without `HtmlHead.style`.
  *
  * @internal
  */

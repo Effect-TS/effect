@@ -125,9 +125,8 @@ export const Static: Context.Reference<boolean> = Context.Reference<boolean>(
  *
  * **When to use**
  *
- * Use when the render takes no per-request options, as with
- * `HtmlServerHttp.layerHttp`. Provide it per request from the middleware
- * that sets the `Content-Security-Policy` header.
+ * Use with `HtmlServerHttp.layerHttp` to provide a nonce per request from
+ * the middleware that sets the `Content-Security-Policy` header.
  *
  * @stability experimental
  * @category references
@@ -175,8 +174,8 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * `RouteMismatch`. When `options.static` is omitted, it reads `Static`.
  * The default is `false`, for per-request HTML whose entries hydrate fresh.
  *
- * `nonce` is the request's CSP nonce, put on every `HtmlHead.style` tag in
- * `head` and left out when empty. When it's omitted, it reads `Nonce`.
+ * `options.nonce` sets the CSP nonce on head `<style>` tags. When omitted
+ * or `undefined`, it falls back to `Nonce`; `""` suppresses the attribute.
  *
  * Use distinct `key` options when rendering the same root component more than
  * once in one document. Each key sets the root's path to `/<name>[<key>]`

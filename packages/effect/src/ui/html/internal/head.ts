@@ -11,8 +11,8 @@ type Warn = (message: string) => void
 const ldType = "application/ld+json"
 
 /**
- * A tag's signature: its name, its attributes but the marker and `nonce`, and its text. The browser
- * hides a nonce from the attribute, and the entries carry none.
+ * Match by tag, text and attributes except the marker and nonce.
+ * Browsers hide nonce attributes, and head entries carry no nonce.
  */
 const signatureOf = (element: Element): string => {
   const attributes: Array<string> = []
@@ -57,7 +57,6 @@ const wantedOf = (head: Head.HtmlHead): Array<Wanted> => [
   ...head.jsonLd.map((entry) => wanted("script", [["type", ldType]], entry.json))
 ]
 
-/** The nonce of the first element matching `selector` that has one, or `""`. */
 const firstNonce = (document: Document, selector: string): string => {
   for (const element of document.querySelectorAll(selector)) {
     const nonce = (element as HTMLElement).nonce || element.getAttribute("nonce")
@@ -340,7 +339,6 @@ export const makeSync = (
         }
         tag.setAttribute(headAttributes.marker, "")
         if (want.tag === "style") {
-          // Under a nonce-only `style-src` the tag needs the page's nonce, which only the property exposes.
           const nonce = styleNonce || firstNonce(document, "[nonce]")
           if (nonce !== "") (tag as HTMLElement).nonce = nonce
         }

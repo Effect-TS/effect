@@ -138,9 +138,9 @@ export interface Link {
  *
  * **Details**
  *
- * `css` is the canonical text: `</style` in any case rewritten to
- * `<\/style`, `\r\n` and `\r` to `\n`, and NUL to U+FFFD, so it can't end
- * the tag and reads back from the document as written.
+ * `css` escapes `</style` case-insensitively as `<\/style`, normalizes
+ * CRLF and CR to LF, and replaces NUL with U+FFFD. This prevents premature
+ * tag closure and preserves the text through HTML parsing.
  *
  * @stability experimental
  * @category models
@@ -335,7 +335,7 @@ export const link = (
 }
 
 /**
- * Adds an inline `<style>`.
+ * Creates an inline stylesheet entry for the document head.
  *
  * **When to use**
  *
@@ -345,14 +345,16 @@ export const link = (
  *
  * **Details**
  *
- * It's identified by `key`, else by its canonical text, so instances that
- * contribute the same CSS share one tag. A key makes it one slot whose text
- * can change: siblings that use one key with different CSS conflict. The
- * server signs it with `HtmlServer.renderToHtml`'s `nonce`. A tag the
- * browser host creates takes the server style's nonce, else that of the
- * first element in the document with one.
+ * Entries share one tag per `key`, or per canonical CSS text without a key.
+ * Siblings contributing different CSS under the same key conflict.
  *
- * **Example** (Keyframes from a headless component)
+ * `HtmlServer.renderToHtml` applies its `nonce` option or `HtmlServer.Nonce`.
+ * Hydration reuses matching server tags until their last contributor leaves.
+ * Client-created styles use the first nonempty nonce from a managed server
+ * style, retained after its removal. Without one, each new style takes the
+ * first nonempty nonce in the document at creation time.
+ *
+ * **Example** (A keyframes entry)
  *
  * ```ts import.meta.vitest
  * import { HtmlHead } from "effect/ui/html"
