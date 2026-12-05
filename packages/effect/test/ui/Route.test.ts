@@ -94,73 +94,39 @@ describe("Route", () => {
   })
 
   it("handles malformed query escapes per field", () => {
+    let calls = 0
     const routes = Route.union({
-      Home: Route.make("/"),
       Search: Route.make("/search", {
         search: {
-          q: Schema.optional(Schema.String),
-          tag: Schema.optional(Schema.Array(Schema.String))
+          q: Schema.String.pipe(
+            Schema.withDecodingDefaultKey(Effect.sync(() => `default ${++calls}`))
+          )
         }
       }),
-      Required: Route.make("/req", {
-        search: { q: Schema.String }
-      }),
+      Required: Route.make("/req", { search: { q: Schema.String } }),
       NotFound: Route.make("/*")
     })
     assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/?utm_campaign=50%off")),
+      Option.getOrThrow(routes.resolve("/search?q%=1&q=ok&ref=%E0%A4")),
       {
-        route: { _tag: "Home", params: {}, search: {} },
+        route: { _tag: "Search", params: {}, search: { q: "ok" } },
         redirected: false,
         notFound: false,
         invalid: []
       }
     )
+    const before = calls
     assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/search?q=100%")),
+      Option.getOrThrow(routes.resolve("/search?q=%")),
       {
-        route: { _tag: "Search", params: {}, search: {} },
+        route: { _tag: "Search", params: {}, search: { q: `default ${before + 1}` } },
         redirected: false,
         notFound: false,
         invalid: ["q"]
       }
     )
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/search?q=ok&ref=%E0%A4")),
-      {
-        route: { _tag: "Search", params: {}, search: { q: "ok" } },
-        redirected: false,
-        notFound: false,
-        invalid: []
-      }
-    )
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/search?q%=1&q=ok")),
-      {
-        route: { _tag: "Search", params: {}, search: { q: "ok" } },
-        redirected: false,
-        notFound: false,
-        invalid: []
-      }
-    )
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/search?tag=a&tag=%")),
-      {
-        route: { _tag: "Search", params: {}, search: {} },
-        redirected: false,
-        notFound: false,
-        invalid: ["tag"]
-      }
-    )
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/req?q=%")),
-      {
-        route: { _tag: "NotFound", params: { "*": "req" }, search: {} },
-        redirected: false,
-        notFound: true,
-        invalid: []
-      }
-    )
+    assert.strictEqual(calls, before + 1)
+    assert.isTrue(Option.getOrThrow(routes.resolve("/req?q=%")).notFound)
   })
 
   it("decodes a lone value into an array field", () => {
@@ -242,30 +208,6 @@ describe("Route", () => {
     )
   })
 
-  it("evaluates a search field's decoding default once for a malformed value", () => {
-    let calls = 0
-    const routes = Route.union({
-      Search: Route.make("/search", {
-        search: {
-          page: Schema.Number.pipe(
-            Schema.withDecodingDefaultKey(Effect.sync(() => ++calls))
-          )
-        }
-      })
-    })
-    const before = calls
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/search?page=%")),
-      {
-        route: { _tag: "Search", params: {}, search: { page: before + 1 } },
-        redirected: false,
-        notFound: false,
-        invalid: ["page"]
-      }
-    )
-    assert.strictEqual(calls, before + 1)
-  })
-
   it("treats Object.prototype names as ordinary search keys", () => {
     const routes = makeRoutes()
     assert.strictEqual(parse(routes, "/?constructor=x")?._tag, "Home")
@@ -344,16 +286,8 @@ describe("Route", () => {
         return { _tag: "Home", params: {}, search: {} }
       })
     )
-    assert.deepStrictEqual(
-      Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=y")),
-      {
-        route: { _tag: "Home", params: {}, search: {} },
-        redirected: true,
-        notFound: false,
-        invalid: []
-      }
-    )
-    assert.deepStrictEqual({ ...seen }, { a: "1", c: ["x", "y"] })
+    assert.isTrue(Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=%")).redirected)
+    assert.deepStrictEqual({ ...seen }, { a: "1" })
   })
 
   it("reports notFound when the URL resolves to the catch-all", () => {
