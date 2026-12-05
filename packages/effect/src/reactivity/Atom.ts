@@ -1145,12 +1145,8 @@ const makeFnSync = <Arg, A>(f: (arg: Arg, get: FnContext) => A, options?: {
     return hasInitialValue ? f(arg, get) : Option.some(f(arg, get))
   }, function(ctx, arg) {
     batch(() => {
-      try {
-        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
-      } finally {
-        // the call runs even when invalidating the previous one fails
-        ctx.refreshSelf()
-      }
+      ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg as Arg])
+      ctx.refreshSelf()
     })
   })
 }
@@ -1308,18 +1304,14 @@ function makeResultFn<Arg, E, A>(
     arg: Arg | Reset | Interrupt
   ) {
     batch(() => {
-      try {
-        if (arg === Reset) {
-          ctx.set(argAtom, [0, undefined as any])
-        } else if (arg === Interrupt) {
-          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
-        } else {
-          ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
-        }
-      } finally {
-        // the call runs even when invalidating the previous one fails
-        ctx.refreshSelf()
+      if (arg === Reset) {
+        ctx.set(argAtom, [0, undefined as any])
+      } else if (arg === Interrupt) {
+        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, Interrupt])
+      } else {
+        ctx.set(argAtom, [ctx.get(argAtom)[0] + 1, arg])
       }
+      ctx.refreshSelf()
     })
   }
   return [read, write, argAtom] as const
@@ -2230,9 +2222,10 @@ export const optimisticFn: {
  *
  * Atoms made stale by the callback are rebuilt, and listeners notified, after
  * the callback completes, so dependent updates observe the final batched state.
- * A lazy atom without active listeners or active non-lazy dependents is not
- * rebuilt: it stays stale until it is next read, as outside a batch. An atom
- * whose own write refreshes it, such as an `Atom.fn`, is still rebuilt.
+ * A lazy atom is rebuilt only if, when the batch commits, it has active
+ * listeners or active non-lazy dependents, or the callback wrote to it, as a
+ * call to an `Atom.fn` does. Otherwise it stays stale until it is next read, as
+ * it would outside a batch.
  *
  * @stability unstable
  * @category batching

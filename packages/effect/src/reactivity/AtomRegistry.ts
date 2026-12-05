@@ -447,7 +447,19 @@ class RegistryImpl implements AtomRegistry {
   }
 
   set<R, W>(atom: Atom.Writable<R, W>, value: W): void {
-    atom.write(this.ensureNode(atom).writeContext, value)
+    this.write(atom, this.ensureNode(atom), value)
+  }
+
+  // A write asks for the atom's value: a batch's commit rebuilds a written atom
+  // that it finds stale, as it does an observed one. This is how a call to an
+  // `Atom.fn` runs when nothing subscribes to it.
+  write<R, W>(atom: Atom.Writable<R, W>, node: NodeImpl<R>, value: W): void {
+    batchState.written.add(node)
+    try {
+      atom.write(node.writeContext, value)
+    } finally {
+      if (batchState.depth === 0) batchState.written.delete(node)
+    }
   }
 
   setSerializable(key: string, encoded: unknown): void {
@@ -457,13 +469,13 @@ class RegistryImpl implements AtomRegistry {
   modify<R, W, A>(atom: Atom.Writable<R, W>, f: (_: R) => [returnValue: A, nextValue: W]): A {
     const node = this.ensureNode(atom)
     const result = f(node.value())
-    atom.write(node.writeContext, result[1])
+    this.write(atom, node, result[1])
     return result[0]
   }
 
   update<R, W>(atom: Atom.Writable<R, W>, f: (_: R) => W): void {
     const node = this.ensureNode(atom)
-    atom.write(node.writeContext, f(node.value()))
+    this.write(atom, node, f(node.value()))
   }
 
   refresh = <A>(atom: Atom.Atom<A>): void => {
@@ -957,10 +969,7 @@ class NodeImpl<A> {
   }
 
   propagate(): void {
-    // a batch defers to its commit the rebuild of an observed node, or of one
-    // whose running build read a changed parent; a node nothing observes stays
-    // stale until read, as outside a batch
-    if (batchState.phase === BatchPhase.collect && (this.building || this.isObserved)) {
+    if (batchState.phase === BatchPhase.collect) {
       if (this.building) {
         this.invalidatedDuringBuild = true
       }
@@ -1294,13 +1303,7 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
-    // an atom refreshed by its own write is rebuilt at the batch commit even
-    // when nothing observes it, which is how a call to an `Atom.fn` runs. It is
-    // queued first, so a failure while invalidating cannot drop the rebuild.
-    if (batchState.phase === BatchPhase.collect) {
-      batchState.stale.push(this.node)
-    }
-    this.node.invalidate()
+    return this.node.invalidate()
   }
 }
 
@@ -1329,7 +1332,8 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
-  notify: new Set<NodeImpl<any>>()
+  notify: new Set<NodeImpl<any>>(),
+  written: new Set<NodeImpl<any>>()
 }
 
 /**
@@ -1369,6 +1373,7 @@ export function batch(f: () => void): void {
     } while (i < stale.length)
     batchState.stale = []
     notify.clear()
+    batchState.written.clear()
   }
   batchState.depth--
   batchState.phase = previousPhase
@@ -1384,5 +1389,11 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  node.value()
+  if (node.isObserved || batchState.written.has(node)) {
+    node.value()
+  } else {
+    // nothing waits for the value, so the node stays stale until read, as
+    // outside a batch; its children are queued in turn
+    node.invalidateChildren()
+  }
 }
