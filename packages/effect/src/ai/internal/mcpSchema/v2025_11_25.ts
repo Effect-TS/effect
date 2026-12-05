@@ -276,32 +276,30 @@ export class ListRoots extends Rpc.make("roots/list", {
   payload: Schema.UndefinedOr(Previous.RequestMeta)
 }) {}
 
-const forbidden = Schema.optionalKey(Schema.Never)
-
 const openStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.StructWithRest(Schema.Struct(fields), [UnknownObject])
 
-/**
- * @internal
- */
-export const StringSchema = openStruct({
+const EnumOption = openStruct({
+  const: Schema.String,
+  title: Schema.String
+})
+
+// Covers plain strings and every single-select enum variant: definitions are
+// open, so one struct validates whichever enum keywords are present.
+const StringSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   minLength: optional(Schema.Int),
   maxLength: optional(Schema.Int),
   format: optional(Schema.Literals(["email", "uri", "date", "date-time"])),
-  default: optional(Schema.String),
-  // Keep malformed enum definitions from falling through to sibling open schemas.
-  enum: forbidden,
-  enumNames: forbidden,
-  oneOf: forbidden
+  enum: optional(Schema.Array(Schema.String)),
+  enumNames: optional(Schema.Array(Schema.String)),
+  oneOf: optional(Schema.Array(EnumOption)),
+  default: optional(Schema.String)
 })
 
-/**
- * @internal
- */
-export const NumberSchema = openStruct({
+const NumberSchema = openStruct({
   type: Schema.Literals(["number", "integer"]),
   title: optional(Schema.String),
   description: optional(Schema.String),
@@ -310,126 +308,38 @@ export const NumberSchema = openStruct({
   default: optional(Schema.Finite)
 })
 
-/**
- * @internal
- */
-export const BooleanSchema = openStruct({
+const BooleanSchema = openStruct({
   type: Schema.Literal("boolean"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   default: optional(Schema.Boolean)
 })
 
-const EnumOption = openStruct({
-  const: Schema.String,
-  title: Schema.String
-})
-
-/**
- * @internal
- */
-export const UntitledSingleSelectEnumSchema = openStruct({
-  type: Schema.Literal("string"),
-  title: optional(Schema.String),
-  description: optional(Schema.String),
-  enum: Schema.Array(Schema.String),
-  enumNames: optional(Schema.Array(Schema.String)),
-  oneOf: optional(Schema.Array(EnumOption)),
-  default: optional(Schema.String)
-})
-
-/**
- * @internal
- */
-export const TitledSingleSelectEnumSchema = openStruct({
-  type: Schema.Literal("string"),
-  title: optional(Schema.String),
-  description: optional(Schema.String),
-  oneOf: Schema.Array(EnumOption),
-  enum: optional(Schema.Array(Schema.String)),
-  enumNames: optional(Schema.Array(Schema.String)),
-  default: optional(Schema.String)
-})
-
-/**
- * @internal
- */
-export const SingleSelectEnumSchema = Schema.Union([
-  UntitledSingleSelectEnumSchema,
-  TitledSingleSelectEnumSchema
-])
-
-/**
- * @internal
- */
-export const UntitledMultiSelectEnumSchema = openStruct({
+const MultiSelectEnumSchema = openStruct({
   type: Schema.Literal("array"),
   title: optional(Schema.String),
   description: optional(Schema.String),
   minItems: optional(Schema.Int),
   maxItems: optional(Schema.Int),
-  items: openStruct({
-    type: Schema.Literal("string"),
-    enum: Schema.Array(Schema.String),
-    anyOf: optional(Schema.Array(EnumOption))
-  }),
+  items: Schema.Union([
+    openStruct({
+      type: Schema.Literal("string"),
+      enum: Schema.Array(Schema.String),
+      anyOf: optional(Schema.Array(EnumOption))
+    }),
+    openStruct({
+      enum: optional(Schema.Array(Schema.String)),
+      anyOf: Schema.Array(EnumOption)
+    })
+  ]),
   default: optional(Schema.Array(Schema.String))
 })
 
-/**
- * @internal
- */
-export const TitledMultiSelectEnumSchema = openStruct({
-  type: Schema.Literal("array"),
-  title: optional(Schema.String),
-  description: optional(Schema.String),
-  minItems: optional(Schema.Int),
-  maxItems: optional(Schema.Int),
-  items: openStruct({
-    anyOf: Schema.Array(EnumOption),
-    enum: optional(Schema.Array(Schema.String))
-  }),
-  default: optional(Schema.Array(Schema.String))
-})
-
-/**
- * @internal
- */
-export const MultiSelectEnumSchema = Schema.Union([
-  UntitledMultiSelectEnumSchema,
-  TitledMultiSelectEnumSchema
-])
-
-/**
- * @internal
- */
-export const LegacyTitledEnumSchema = openStruct({
-  type: Schema.Literal("string"),
-  title: optional(Schema.String),
-  description: optional(Schema.String),
-  enum: Schema.Array(Schema.String),
-  enumNames: optional(Schema.Array(Schema.String)),
-  oneOf: optional(Schema.Array(EnumOption)),
-  default: optional(Schema.String)
-})
-
-/**
- * @internal
- */
-export const EnumSchema = Schema.Union([
-  LegacyTitledEnumSchema,
-  SingleSelectEnumSchema,
-  MultiSelectEnumSchema
-])
-
-/**
- * @internal
- */
-export const PrimitiveSchemaDefinition = Schema.Union([
-  EnumSchema,
+const PrimitiveSchemaDefinition = Schema.Union([
   StringSchema,
   NumberSchema,
-  BooleanSchema
+  BooleanSchema,
+  MultiSelectEnumSchema
 ])
 
 /**
