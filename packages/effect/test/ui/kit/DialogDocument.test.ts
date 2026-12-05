@@ -1093,10 +1093,17 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.isTrue(tab())
       assert.strictEqual(document.activeElement, first)
 
-      // A custom element may hold a stop in a closed shadow root.
-      end.after(document.createElement("x-editor"))
+      // A custom element may hold a stop in a closed shadow root, so the
+      // browser moves, and a stop at the popup's far edge wraps.
+      const popup = end.parentElement!
+      end.after(document.createElement("x-icon"))
       end.focus()
       assert.isFalse(tab())
+      const bound = popup.lastElementChild as HTMLElement
+      assert.strictEqual(bound.tabIndex, 0)
+      bound.focus()
+      assert.strictEqual(document.activeElement, first)
+      assert.isFalse(bound.isConnected)
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>

@@ -266,7 +266,16 @@ import * as Html from "../html/Html.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
-import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } from "./internal/attributes.ts"
+import {
+  type Attributed,
+  attrOf,
+  flag,
+  idOf,
+  noSelect,
+  visuallyHidden,
+  withStyle,
+  withTokens
+} from "./internal/attributes.ts"
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
@@ -787,13 +796,32 @@ const TrackDialog = Mount.makeStream(
           const ahead = (element: Element) => (focused.compareDocumentPosition(element) & position) !== 0
           // A shadow host may hold stops script can't see, so the browser
           // moves from a stop in place of the static content.
-          edge = !items.some(ahead) &&
-            !Array.from(root.querySelectorAll("*")).some((element) =>
+          const stopAhead = items.some(ahead)
+          const hostAhead = !stopAhead &&
+            Array.from(root.querySelectorAll("*")).some((element) =>
               (element.shadowRoot !== null || element.localName.includes("-")) &&
               !element.contains(focused) && !inNested(node, element) &&
               ahead(element)
             )
-          if (!edge && stopBy(focused, "before")) return
+          edge = !stopAhead && !hostAhead
+          if (!edge && stopBy(focused, "before")) {
+            // The host may hold no stop, so a stop at the popup's far edge
+            // takes the move out and wraps.
+            if (hostAhead) {
+              const bound = document.createElement("span")
+              bound.tabIndex = 0
+              bound.setAttribute("aria-hidden", "true")
+              bound.style.cssText = visuallyHidden
+              bound.addEventListener("focus", () => {
+                bound.remove()
+                const to = shift ? last : first
+                if (!takes(to, true)) handOff(root, true)
+              }, { once: true })
+              root[shift ? "prepend" : "append"](bound)
+              frame(() => bound.remove())
+            }
+            return
+          }
         }
         if (!edge) return
         const to = shift ? last : first
