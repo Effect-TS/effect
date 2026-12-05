@@ -118,6 +118,22 @@ export const radioGroup = (
   ).filter((other) => other.name === radio.name && other.form === radio.form)
 }
 
+// The property the user changes on `node`, if it's a control.
+/** @internal */
+export const userProp = (node: globalThis.Node): string | undefined => {
+  switch ((node as globalThis.Element).localName) {
+    case "input": {
+      const type = (node as HTMLInputElement).type
+      return type === "checkbox" || type === "radio" ? "checked" : "value"
+    }
+    case "textarea":
+    case "select":
+      return "value"
+    case "option":
+      return "selected"
+  }
+}
+
 const canonicalAttrs = (
   attrs: Readonly<Record<string, string>>
 ): Readonly<Record<string, string>> => {
@@ -139,16 +155,6 @@ type Recorded = Record<symbol, Kernel.Rec | undefined>
 
 /** @internal */
 export const written = new WeakMap<globalThis.Node, Map<string, unknown>>()
-
-/** @internal */
-export interface DeliveryTracker {
-  readonly watch: (node: globalThis.Node) => void
-  readonly unwatch: (node: globalThis.Node) => void
-  readonly seen: (node: globalThis.Node, type: string) => boolean
-}
-
-/** @internal */
-export const deliveryOf = new WeakMap<Kernel.Host<globalThis.Node>["setEvents"], DeliveryTracker>()
 
 const plain = new WeakMap<globalThis.Node, Map<string, unknown>>()
 
@@ -645,23 +651,12 @@ export const makeHost = (
     }
   }
 
-  const watched = new WeakSet<globalThis.Node>()
+  // For each tracked control, the handler its last `input` and `change` reached, and its value then.
   const delivered = new WeakMap<globalThis.Node, Map<string, readonly [globalThis.Node, unknown]>>()
-  const snapshotOf = (node: globalThis.Node): unknown => {
-    const element = node as HTMLInputElement
-    switch (element.localName) {
-      case "input":
-        return element.type === "checkbox" || element.type === "radio"
-          ? element.checked
-          : element.value
-      case "textarea":
-        return element.value
-      case "select":
-        return (node as HTMLSelectElement).multiple
-          ? Array.from((node as HTMLSelectElement).options, (option) => option.selected).join(",")
-          : element.value
-    }
-  }
+  const snapshotOf = (node: globalThis.Node): unknown =>
+    (node as globalThis.Element).localName === "select" && (node as HTMLSelectElement).multiple
+      ? Array.from((node as HTMLSelectElement).options, (option) => option.selected).join(",")
+      : (node as any)[userProp(node)!]
   const handlerOf = (target: globalThis.Node, type: string): globalThis.Node | undefined => {
     for (
       let node: globalThis.Node | null = target;
@@ -682,20 +677,14 @@ export const makeHost = (
     let node: Node
     const payload = () => payloadFor(node)
     const from = own ? Math.max(path.indexOf(event.target as Node), 0) : 0
-    const target = event.type === "input" || event.type === "change"
-      ? (path[0] ?? event.target as Node | null)
-      : null
-    const tracking = target !== null && watched.has(target)
-    const snapshot = tracking ? snapshotOf(target) : undefined
+    const target = path[0] ?? event.target as Node
+    const seen = event.type === "input" || event.type === "change" ? delivered.get(target) : undefined
+    const snapshot = seen === undefined ? undefined : snapshotOf(target)
     for (let index = from; index < path.length; index++) {
       node = path[index]!
       if (node === container) break
       if (dispatch(node, event.type, payload, event)) {
-        if (tracking) {
-          let map = delivered.get(target!)
-          if (map === undefined) delivered.set(target!, map = new Map())
-          map.set(event.type, [node, snapshot])
-        }
+        seen?.set(event.type, [node, snapshot])
         return true
       }
       if (own) break
@@ -868,10 +857,17 @@ export const makeHost = (
     transition.finished.catch(ignore)
   }
 
-  const host: Kernel.Host<globalThis.Node> & {
-    readonly dispose: () => void
-    readonly pause: (on: boolean) => void
-  } = {
+  return {
+    track(node, on) {
+      if (on) delivered.set(node, new Map())
+      else delivered.delete(node)
+    },
+    replay(node, type) {
+      const last = delivered.get(node)?.get(type)
+      if (last === undefined || last[0] !== handlerOf(node, type) || last[1] !== snapshotOf(node)) {
+        node.dispatchEvent(new Event(type, { bubbles: true }))
+      }
+    },
     createElement(tag, _props, parent) {
       if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
       const element = document.createElement(tag)
@@ -1158,16 +1154,4 @@ export const makeHost = (
       }
     }
   }
-  deliveryOf.set(host.setEvents, {
-    watch: (node) => watched.add(node),
-    unwatch: (node) => {
-      watched.delete(node)
-      delivered.delete(node)
-    },
-    seen: (node, type) => {
-      const entry = delivered.get(node)?.get(type)
-      return entry !== undefined && entry[0] === handlerOf(node, type) && entry[1] === snapshotOf(node)
-    }
-  })
-  return host
 }

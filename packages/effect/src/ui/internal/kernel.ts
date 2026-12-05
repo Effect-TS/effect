@@ -59,6 +59,10 @@ export interface Host<N = any> {
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   readonly form?: ((node: N) => void) | undefined
+  /** Starts or stops noting the handler each `input` and `change` on `node` reaches. */
+  readonly track?: ((node: N, on: boolean) => void) | undefined
+  /** Fires a bubbling `type` at `node`, unless its handler already got one for the current value. */
+  readonly replay?: ((node: N, type: string) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void

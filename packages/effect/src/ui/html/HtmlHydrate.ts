@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, deliveryOf, type DeliveryTracker, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
+import { attributeOf, inSvg, isRadio, radioGroup, userProp, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -76,21 +76,6 @@ const changeOnBlur: ReadonlySet<string> = new Set([
   "number"
 ])
 
-/** The property the user changes on `node`, if it's a control. */
-const userProp = (node: Node): string | undefined => {
-  switch ((node as Element).localName) {
-    case "input": {
-      const type = (node as HTMLInputElement).type
-      return type === "checkbox" || type === "radio" ? "checked" : "value"
-    }
-    case "textarea":
-    case "select":
-      return "value"
-    case "option":
-      return "selected"
-  }
-}
-
 const optionDisabled = (option: HTMLOptionElement): boolean =>
   option.disabled ||
   (option.parentElement?.localName === "optgroup" &&
@@ -137,10 +122,10 @@ class Edits {
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
   readonly watch: (env: Kernel.Env) => void
-  readonly delivery: DeliveryTracker | undefined
-  constructor(watch: (env: Kernel.Env) => void, delivery: DeliveryTracker | undefined) {
+  readonly host: Kernel.Host<Node>
+  constructor(watch: (env: Kernel.Env) => void, host: Kernel.Host<Node>) {
     this.watch = watch
-    this.delivery = delivery
+    this.host = host
   }
   take(node: Node, tag: string): void {
     if (
@@ -193,23 +178,16 @@ class Edits {
     return true
   }
   check(control: Element, controlled = this.controlled.has(control)): void {
-    if (
-      this.adopted.has(control) &&
-      control.localName !== "option" &&
-      !controlled &&
-      !this.edited.has(control) &&
-      this.wasChanged(control)
-    ) this.edited.add(control)
+    if (!controlled && !this.edited.has(control) && this.wasChanged(control)) this.edited.add(control)
   }
   defer(env: Kernel.Env, control: Element, inst: Kernel.Instance): void {
-    if (!this.adopted.has(control) || control.localName === "option") return
     let pending = this.waiting.get(env)
     if (pending === undefined) {
       this.waiting.set(env, pending = new Map())
       this.watch(env)
     }
     pending.set(control, inst)
-    this.delivery?.watch(control)
+    this.host.track?.(control, true)
   }
   flush(env: Kernel.Env): void {
     const pending = this.waiting.get(env)
@@ -219,30 +197,22 @@ class Edits {
       if (env.cause !== undefined) return
       for (const [control, inst] of pending) {
         if (inst.closed || !control.isConnected) continue
-        const name = userProp(control)
-        if (name === undefined) continue
-        const values = written.get(control)
-        if (values?.has(name) === true) {
-          this.keeps(control, name, values.get(name))
-        } else if (control.localName === "select") {
-          let controlled = false
-          for (const option of (control as HTMLSelectElement).options) {
-            const optionValues = written.get(option)
-            if (optionValues?.has("selected") === true) {
-              controlled = true
-              this.keeps(option, "selected", optionValues.get("selected"))
-            }
+        // A select is controlled by its value or by its options' selection.
+        const nodes = control.localName === "select" ? [control, ...(control as HTMLSelectElement).options] : [control]
+        let controlled = false
+        for (const node of nodes) {
+          const name = userProp(node)!
+          const values = written.get(node)
+          if (values?.has(name) === true) {
+            controlled = true
+            this.keeps(node, name, values.get(name))
           }
-          if (!controlled) this.check(control, false)
-        } else {
-          this.check(control, false)
         }
+        if (!controlled) this.check(control, false)
       }
       this.report()
     } finally {
-      if (this.delivery !== undefined) {
-        for (const control of pending.keys()) this.delivery.unwatch(control)
-      }
+      for (const control of pending.keys()) this.host.track?.(control, false)
     }
   }
   report(): void {
@@ -252,19 +222,16 @@ class Edits {
     for (const control of controls) {
       const field = control as HTMLInputElement
       if (!field.isConnected || (isRadio(field) && !field.checked)) continue
-      if (this.delivery?.seen(field, "input") !== true) {
-        field.dispatchEvent(new Event("input", { bubbles: true }))
-      }
+      this.replay(field, "input")
       // A focused text field gets no `change`: the browser fires it when focus leaves.
       const typing = field.localName === "textarea" ||
         (field.localName === "input" && changeOnBlur.has(field.type))
-      if (
-        (!typing || field.ownerDocument.activeElement !== field) &&
-        this.delivery?.seen(field, "change") !== true
-      ) {
-        field.dispatchEvent(new Event("change", { bubbles: true }))
-      }
+      if (!typing || field.ownerDocument.activeElement !== field) this.replay(field, "change")
     }
+  }
+  replay(field: Element, type: string): void {
+    if (this.host.replay !== undefined) this.host.replay(field, type)
+    else field.dispatchEvent(new Event(type, { bubbles: true }))
   }
 }
 
@@ -632,8 +599,10 @@ const between = (
             writeProp(node, props[index] as string, props[index + 1], waiting)
           }
         }
-        if (waiting) edits.defer(inst.env, element, inst)
-        else edits.check(element)
+        if (edits.adopted.has(element) && element.localName !== "option") {
+          if (waiting) edits.defer(inst.env, element, inst)
+          else edits.check(element)
+        }
       }
       if (
         (node as Element).localName === "form" &&
@@ -769,7 +738,7 @@ const between = (
 /** @internal */
 export const adopt: hydrateRun.Adopt<Node> = (base, container, path, watch) => {
   const holds = new Map<Node, Held>()
-  const edits = new Edits(watch, deliveryOf.get(base.setEvents))
+  const edits = new Edits(watch, base)
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
   const close = open === null ? null : closeOf(open, path)
