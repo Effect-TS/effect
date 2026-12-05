@@ -897,10 +897,9 @@ const deferredInterruptCont: any = {
 // must be a power of two
 const maxInlineSteps = 32
 
-/** @internal */
-export const fiberMiddleware = {
+const fiberMiddleware = {
   interruptChildren: undefined as
-    | (<A, E>(fiber: FiberImpl<any, any>, exit: Exit.Exit<A, E>) => Effect.Effect<A, E> | undefined)
+    | (<A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A, E>) => Effect.Effect<A, E> | undefined)
     | undefined
 }
 
@@ -911,7 +910,7 @@ const fiberStackAnnotations = (fiber: Fiber.Fiber<any, any>) => {
   return Context.makeUnsafe(annotations)
 }
 
-const fiberInterruptChildren = <A, E>(fiber: FiberImpl<any, any>, exit: Exit.Exit<A, E>) => {
+const fiberInterruptChildren = <A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A, E>) => {
   if (fiber._children === undefined || fiber._children.size === 0) {
     return undefined
   }

@@ -450,64 +450,43 @@ const runLookup = <Key, A, E, R>(
 ): Effect.Effect<A, E> => {
   const clock = fiber.getRef(effect.ClockRef)
   const entry = new EntryImpl<A, E>(fiber)
+  let ttl: Duration.Duration | undefined
   entry.onInterrupt = () => removeEntry(self, key, entry)
+  // Observers run after forked children shut down, so the entry stays joinable until then.
+  entry.fiber.addObserver((exit) => {
+    // Release the key once the lookup can no longer be interrupted.
+    entry.onInterrupt = undefined
+    if (ttl === undefined || effect.exitHasInterrupts(exit)) {
+      removeEntry(self, key, entry)
+    } else if (Duration.isZero(ttl)) {
+      if (existing) MutableHashMap.remove(self.map, key)
+      else removeEntry(self, key, entry)
+    } else {
+      if (Duration.isFinite(ttl)) {
+        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+      }
+      if (existing) {
+        MutableHashMap.set(self.map, key, entry)
+        checkCapacity(self)
+      }
+    }
+  })
   if (!existing) {
     MutableHashMap.set(self.map, key, entry)
   }
   // Join before invoking or evaluating lookup so synchronous re-entry cannot abandon it.
   const joined = entry.await(fiber)
-  let valueEffect: Effect.Effect<A, E, R>
+  let lookup: Effect.Effect<A, E, R>
   try {
-    valueEffect = self.lookup(key)
+    // Compute TTL inside the lookup so a throwing timeToLive fails every waiter.
+    lookup = effect.onExitPrimitive(self.lookup(key), (exit) => {
+      if (!effect.exitHasInterrupts(exit)) ttl = self.timeToLive(exit, key)
+      return undefined
+    })
   } catch (error) {
-    entry.onInterrupt = undefined
-    removeEntry(self, key, entry)
-    entry.fiber.evaluate(core.exitDie(error) as any)
-    throw error
+    lookup = core.exitDie(error)
   }
-  const finalize = (exit: Exit.Exit<A, E>): void => {
-    // Release the key once the lookup can no longer be interrupted.
-    entry.onInterrupt = undefined
-    if (effect.exitHasInterrupts(exit)) {
-      removeEntry(self, key, entry)
-      return
-    }
-    let ttl: Duration.Duration
-    try {
-      ttl = self.timeToLive(exit, key)
-    } catch (defect) {
-      removeEntry(self, key, entry)
-      throw defect
-    }
-    if (Duration.isZero(ttl)) {
-      if (existing) MutableHashMap.remove(self.map, key)
-      else removeEntry(self, key, entry)
-      return
-    }
-    if (Duration.isFinite(ttl)) {
-      entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-    }
-    if (existing) {
-      MutableHashMap.set(self.map, key, entry)
-      checkCapacity(self)
-    }
-  }
-  entry.fiber.evaluate(
-    effect.onExitPrimitive(
-      valueEffect,
-      (exit) => {
-        // Match FiberImpl child shutdown: stay uninterruptible and wait for forked children before applying TTL.
-        entry.fiber.interruptible = false
-        const interruptChildren = effect.fiberMiddleware.interruptChildren?.(entry.fiber, effect.exitVoid)
-        if (interruptChildren !== undefined) {
-          return effect.flatMap(interruptChildren, () => effect.sync(() => finalize(exit)))
-        }
-        finalize(exit)
-        return undefined
-      },
-      true
-    ) as any
-  )
+  entry.fiber.evaluate(lookup as any)
   if (!existing) {
     checkCapacity(self)
   }
