@@ -2091,6 +2091,12 @@ const build = (
       options.onLeave?.(index)
       if (restore) snapshots.set(index, snapshot())
     }
+    /** Drops the snapshots of the entries a new one at `from` replaces. */
+    const prune = (from: number) => {
+      for (const key of snapshots.keys()) {
+        if (key >= from) snapshots.delete(key)
+      }
+    }
     const report = (
       problem: SnapshotWriteFailed | PatchSearchLostBlock | HistoryWriteFailed
     ) => {
@@ -2418,9 +2424,7 @@ const build = (
           })
         } else flush()
         index++
-        for (const key of snapshots.keys()) {
-          if (key >= index) snapshots.delete(key)
-        }
+        prune(index)
         history.push(href, writeState({ index }))
       }
       set(
@@ -2559,12 +2563,11 @@ const build = (
         }
         return
       }
-      const target = entry?.index ?? index + 1
-      const action = entry === undefined ? "push" : "pop"
-      if (entry === undefined) {
-        for (const key of snapshots.keys()) {
-          if (key >= target) snapshots.delete(key)
-        }
+      const pushed = entry === undefined
+      const target = pushed ? index + 1 : entry.index
+      const action = pushed ? "push" : "pop"
+      if (pushed) {
+        prune(target)
         replaceNow(href, writeState({ index: target }))
       }
       const [url, hash] = split(href)
@@ -2585,16 +2588,11 @@ const build = (
         }
         return
       }
-      if (Option.isNone(found) || printed === undefined) {
-        if (target !== index) leave()
-        index = target
-        return
-      }
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
         const moved = hash !== current.hash
-        if (action === "push") leave()
+        if (pushed) leave()
         else if (moved) options.onLeave?.(index)
         index = target
         current = { ...current, hash, index, action }
@@ -2604,6 +2602,8 @@ const build = (
       }
       leave()
       index = target
+      // An entry outside the routes still moves the index, but not the location.
+      if (Option.isNone(found) || printed === undefined) return
       const saved = restore
         ? snapshots.get(target) ?? entry?.snapshot
         : undefined
