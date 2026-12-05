@@ -236,7 +236,9 @@ export type TooltipAlign = typeof TooltipAlign.Type
  *   positioner and the triangle between them before the tooltip closes, 0
  *   by default.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
- *   the element activates on, closes the tooltip, true by default.
+ *   the element activates on, closes the tooltip, true by default. When
+ *   `false`, the trigger registers no `click` or `mousedown` handler, leaving
+ *   clicks to the trigger element or its nearest clickable ancestor.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the
  *   tooltip open, and the positioner takes no pointer events.
  * - `describesTrigger`: makes the popup the trigger's accessible description
@@ -843,8 +845,8 @@ export const Tooltip = Html.component({
       placed(builder).attr("data-instant", instantBy ?? undefined)
     const trigger = p.part(
       ["button", "a"],
-      (b) =>
-        onHover(
+      (b) => {
+        const part = onHover(
           b.attrs({
             "data-popup-open": flag(shown),
             "data-trigger-disabled": flag(p.props.disabled),
@@ -853,14 +855,18 @@ export const Tooltip = Html.component({
           TooltipMessage.EnteredTrigger(),
           TooltipMessage.LeftTrigger()
         )
-          .on("mousedown", TooltipMessage.PressedTrigger())
-          .on("click", TooltipMessage.ClickedTrigger())
           .on(
             "focus",
             ({ focusVisible }: Html.FocusPayload) => TooltipMessage.FocusedTrigger({ visible: focusVisible })
           )
           .on("blur", TooltipMessage.BlurredTrigger())
           .attr("data-tooltip-trigger", triggerId)
+        return p.props.closeOnClick === false
+          ? part
+          : part
+            .on("mousedown", TooltipMessage.PressedTrigger())
+            .on("click", TooltipMessage.ClickedTrigger())
+      }
     )
     const style = Positioning.positionerStyle(tracked.positionMethod) +
       (p.props.disableHoverablePopup === true ? ";pointer-events:none" : "")
