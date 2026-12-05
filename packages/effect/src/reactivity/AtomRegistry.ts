@@ -447,7 +447,21 @@ class RegistryImpl implements AtomRegistry {
   }
 
   set<R, W>(atom: Atom.Writable<R, W>, value: W): void {
-    atom.write(this.ensureNode(atom).writeContext, value)
+    this.write(atom, this.ensureNode(atom), value)
+  }
+
+  // A write asks for the atom's value: a batch's commit rebuilds a stale atom
+  // that is being written, or that the batch has written, as it does an
+  // observed atom. This is how a call to an `Atom.fn` runs when nothing
+  // subscribes to it.
+  write<R, W>(atom: Atom.Writable<R, W>, node: NodeImpl<R>, value: W): void {
+    node.writing++
+    if (batchState.depth > 0) batchState.written.add(node)
+    try {
+      atom.write(node.writeContext, value)
+    } finally {
+      node.writing--
+    }
   }
 
   setSerializable(key: string, encoded: unknown): void {
@@ -457,13 +471,13 @@ class RegistryImpl implements AtomRegistry {
   modify<R, W, A>(atom: Atom.Writable<R, W>, f: (_: R) => [returnValue: A, nextValue: W]): A {
     const node = this.ensureNode(atom)
     const result = f(node.value())
-    atom.write(node.writeContext, result[1])
+    this.write(atom, node, result[1])
     return result[0]
   }
 
   update<R, W>(atom: Atom.Writable<R, W>, f: (_: R) => W): void {
     const node = this.ensureNode(atom)
-    atom.write(node.writeContext, f(node.value()))
+    this.write(atom, node, f(node.value()))
   }
 
   refresh = <A>(atom: Atom.Atom<A>): void => {
@@ -714,6 +728,8 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   failed = false
+  // writes to this node that are running
+  writing = 0
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -1320,7 +1336,9 @@ export const batchState = {
   phase: BatchPhase.disabled as BatchPhase,
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
-  notify: new Set<NodeImpl<any>>()
+  notify: new Set<NodeImpl<any>>(),
+  // nodes written during the batch
+  written: new Set<NodeImpl<any>>()
 }
 
 /**
@@ -1360,6 +1378,7 @@ export function batch(f: () => void): void {
     } while (i < stale.length)
     batchState.stale = []
     notify.clear()
+    batchState.written.clear()
   }
   batchState.depth--
   batchState.phase = previousPhase
@@ -1375,5 +1394,11 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  node.value()
+  if (node.isObserved || node.writing > 0 || batchState.written.has(node)) {
+    node.value()
+  } else {
+    // nothing waits for the value, so the node stays stale until read, as
+    // outside a batch; its children are queued in turn
+    node.invalidateChildren()
+  }
 }

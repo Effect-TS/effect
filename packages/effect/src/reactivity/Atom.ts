@@ -2220,8 +2220,13 @@ export const optimisticFn: {
  *
  * **Details**
  *
- * Stale nodes are rebuilt and listeners are notified after the callback completes,
- * so dependent updates observe the final batched state.
+ * Atoms made stale by the callback are rebuilt, and listeners notified, after
+ * the callback completes, so dependent updates observe the final batched state.
+ * When the commit reaches a stale lazy atom, it rebuilds it only if the atom
+ * is observed, meaning it has a listener or a dependent that is non-lazy or
+ * itself observed, or if a write to it is running or has already been made in
+ * the batch, as a call to an `Atom.fn` does. Otherwise the atom stays stale
+ * until it is next read, as it would outside a batch.
  *
  * @stability unstable
  * @category batching
