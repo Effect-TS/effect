@@ -1,4 +1,4 @@
-import { Effect, Redacted, Schema } from "effect"
+import { Effect, Latch, Redacted, Schema } from "effect"
 import { Command, Component, MessageLog, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -14,6 +14,9 @@ export const EditorMessage = UiSchema.TaggedEnum({
   ReceivedPresence: { viewers: Schema.Number },
   CompletedFocusBody: {}
 })
+
+// n1's save finishes when `play` opens this, after n2's save has started.
+const n1Saved = Latch.makeUnsafe(false)
 
 class SaveNote extends Command.Service<SaveNote>()(
   "notes/SaveNote",
@@ -33,7 +36,7 @@ class SaveNote extends Command.Service<SaveNote>()(
       yield* wait(15)
       return Effect.fn("Notes.save")(function*({ noteId }) {
         yield* Effect.withSpan(
-          wait(noteId === "n1" ? 40 : 100_000),
+          noteId === "n1" ? n1Saved.await : wait(100_000),
           "PUT /notes/" + noteId
         )
         return EditorMessage.SucceededSaveNote({
@@ -146,6 +149,7 @@ const Workspace = Html.component({
 export type Capture = "interrupted" | "open" | "closed" | "switched"
 
 export const play = Effect.fnUntraced(function*(capture: Capture) {
+  yield* Latch.close(n1Saved)
   const app = document.body.appendChild(document.createElement("div"))
   yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
   yield* BrowserHost.mountEffect(Workspace, {}, app)
@@ -163,7 +167,9 @@ export const play = Effect.fnUntraced(function*(capture: Capture) {
   HtmlLocator.type(body("n2"), "Follow the command")
   yield* wait(20)
   HtmlLocator.click(button("Save n2"))
-  yield* wait(120)
+  yield* wait(20)
+  yield* Latch.open(n1Saved)
+  yield* wait(100)
   if (capture === "interrupted") {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
     yield* wait(60)
