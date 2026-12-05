@@ -5004,7 +5004,7 @@ function segmentTemplateLiteralParts(
       }
     } else {
       let maximumEnd = inputLength - ast.suffixLengths[i + 1]
-      if (part._tag === "Number" && !part.checks && part.getPrefixEnd) {
+      if (part._tag === "Number" && parts[i + 1]._tag === "String" && part.getPrefixEnd) {
         if (!canMatch()) return false
         maximumEnd = Math.min(maximumEnd, part.getPrefixEnd(input, pos))
       }
