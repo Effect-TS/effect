@@ -13,7 +13,10 @@ const Message = UiSchema.TaggedEnum({ Set: { props: Schema.Unknown } })
 
 const setup = async (
   initial: VirtualListProps,
-  device = Native.Device.defaultValue()
+  { device = Native.Device.defaultValue(), footer }: {
+    readonly device?: Native.Device
+    readonly footer?: number
+  } = {}
 ) => {
   const Screen = Native.component({
     name: "Screen",
@@ -37,7 +40,9 @@ const setup = async (
             list.items.map((index) =>
               list.item({ element: h.view.key("row" + index), index })
                 .children(h.text.children(String(index)))
-            )
+            ),
+            footer !== undefined &&
+              h.view.key("footer").style({ height: footer }).children(h.text.children("footer"))
           )
       })
   })
@@ -56,7 +61,7 @@ const setup = async (
       : n.children.map(textOf).join("")
   // The content's children: text, a row's index, or a spacer's size.
   const children = () =>
-    content().children.map((n) =>
+    content().children.filter((n) => n.props.position !== "absolute").map((n) =>
       n.children.length === 0
         ? "s" + String(n.props.height ?? n.props.width)
         : textOf(n)
@@ -108,7 +113,8 @@ const setup = async (
     setProps,
     events,
     scrolls,
-    row
+    row,
+    textOf
   }
 }
 
@@ -221,7 +227,7 @@ describe("VirtualList", () => {
     const scrollTo = {
       target: Virtualizer.ScrollTarget.Offset({ offset: 240059.43 })
     }
-    const list = await setup({ count: 7000, itemSize: 40, scrollTo }, device)
+    const list = await setup({ count: 7000, itemSize: 40, scrollTo }, { device })
     await list.layOut()
     const target = 20 + 240059.43
     assert.strictEqual(list.scrolls().at(-1), target)
@@ -347,6 +353,59 @@ describe("VirtualList", () => {
     await list.settle()
     await list.scrollTo(2821, 40820)
     assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
+    await list.close()
+  })
+
+  it("keeps native's anchor in place after a scroll past every rendered row, and on a footer as rows above it grow", async () => {
+    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+    const list = await setup({ keys, itemSize: 40 }, { footer: 600 })
+    let grown = -1
+    const sizeOf = (n: FakeFabric.ShadowNode) => {
+      const text = list.textOf(n)
+      if (n.props.height !== undefined) return Number(n.props.height)
+      if (text === "header") return 20
+      const index = Number(text)
+      return (index % 5 === 0 ? 90 : 40) + (index === grown ? 80 : 0)
+    }
+    // Model Fabric flattening the empty spacers but keeping the extent.
+    const frames = () => {
+      let y = 0
+      const flow = list.content().children.map((n) => {
+        if (n.props.position === "absolute") return [n, undefined] as const
+        const start = y
+        y += sizeOf(n)
+        return [n, [start, y] as const] as const
+      })
+      return new Map(
+        flow.filter(([n]) =>
+          n.children.length > 0 || n.props.pointerEvents === "none" ||
+          Object.keys(n.props).some((key) => key.startsWith("on"))
+        ).map(([n, frame]) => [n.tag, frame ?? [Number(n.props.inset), y - Number(n.props.inset)] as const])
+      )
+    }
+    // Native adjusts the offset by the anchor's movement. Android recycling
+    // resets a deleted anchor's origin to 0.
+    const anchored = async (offset: number, change: () => Promise<void>) => {
+      const all = [...frames()]
+      const [tag, [start]] = all.find(([, [, end]]) => end > offset) ?? all.at(-1)!
+      await change()
+      return (frames().get(tag)?.[0] ?? 0) - start
+    }
+    await list.layOut()
+    await list.scrollTo(2020, 40620)
+    // One scroll from row 50 to row 498, past every rendered row: the new
+    // window has one more 90-point row, which moves the footer down 50.
+    const offset = 20 + 498 * 40
+    assert.strictEqual(await anchored(offset, () => list.scrollTo(offset, 40620)), 0)
+    assert.include(list.children(), " 498 ")
+    await list.scrollTo(40120, 40620)
+    const footer = frames().get(list.content().children.at(-1)!.tag)![0]
+    assert.strictEqual(
+      await anchored(footer + 100, async () => {
+        grown = 998
+      }),
+      80
+    )
     await list.close()
   })
 
