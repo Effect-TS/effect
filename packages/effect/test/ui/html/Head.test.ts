@@ -415,11 +415,12 @@ describe("BrowserHost head", { concurrent: false }, () => {
 
       const rendered = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0nce" })
       expect(rendered.failures).toEqual([])
-      document.head.innerHTML = `<meta property="csp-nonce" nonce="">${rendered.head}`
+      document.head.innerHTML = `<base href="/app/" data-eui><style nonce="">.shell{}</style>${rendered.head}`
       // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
-      // The meta carries an unrelated nonce, so the server style is the only source of the style one.
-      const nonceMeta = document.head.querySelector("meta[property='csp-nonce']") as HTMLElement
-      nonceMeta.nonce = "other"
+      // An earlier shell style carries an unrelated nonce, so the server style is the only source of the style one.
+      const shellStyle = document.head.querySelector("style:not([data-eui])") as HTMLStyleElement
+      shellStyle.nonce = "other"
+      const base = document.head.querySelector("base")
       const serverStyle = document.head.querySelector("style[data-eui]") as HTMLStyleElement
       expect(serverStyle).not.toBeNull()
       serverStyle.setAttribute("nonce", "")
@@ -437,7 +438,10 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
       yield* root.adopted
       yield* tick
-      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+      expect(document.head.querySelector("style[data-eui]")).toBe(serverStyle)
+      expect(document.head.querySelectorAll("style[data-eui]").length).toBe(1)
+      // A marked tag the head can't produce is left alone.
+      expect(base?.isConnected).toBe(true)
 
       // Removing one of the two contributors retains the adopted server node.
       root.send(Action.SetCount({ count: 1 }))

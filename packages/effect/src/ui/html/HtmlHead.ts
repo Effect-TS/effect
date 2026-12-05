@@ -349,8 +349,8 @@ export const link = (
  * contribute the same CSS share one tag. A key makes it one slot whose text
  * can change: siblings that use one key with different CSS conflict. The
  * server signs it with `HtmlServer.renderToHtml`'s `nonce`. A tag the
- * browser host creates takes the nonce the page's styles had at its first
- * sync, else that of the first element with one.
+ * browser host creates takes the server style's nonce, else that of the
+ * first element in the document with one.
  *
  * **Example** (Keyframes from a headless component)
  *

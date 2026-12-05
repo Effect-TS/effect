@@ -128,7 +128,7 @@ export const makeSync = (
     html.original.set(name, shellValue(html, name))
   }
   let owned: Map<string, Array<Element>> | undefined
-  /** The nonce for created styles, read before any server style is removed. */
+  /** The server style's nonce, read before that tag can be removed. */
   let styleNonce = ""
   let titleOwned = false
 
@@ -137,7 +137,7 @@ export const makeSync = (
     const out = new Map<string, Array<Element>>()
     for (
       const element of document.head.querySelectorAll(
-        `[${headAttributes.marker}]:not(title)`
+        `meta[${headAttributes.marker}], link[${headAttributes.marker}], style[${headAttributes.marker}], script[${headAttributes.marker}]`
       )
     ) {
       const signature = signatureOf(element)
@@ -312,7 +312,7 @@ export const makeSync = (
     if (owned === undefined) {
       checkShell(head)
       owned = index()
-      styleNonce = firstNonce(document, "style[nonce]") || firstNonce(document, "[nonce]")
+      styleNonce = firstNonce(document, `style[${headAttributes.marker}]`)
     }
 
     if (head.title !== undefined) {
@@ -341,7 +341,8 @@ export const makeSync = (
         tag.setAttribute(headAttributes.marker, "")
         if (want.tag === "style") {
           // Under a nonce-only `style-src` the tag needs the page's nonce, which only the property exposes.
-          if (styleNonce !== "") (tag as HTMLElement).nonce = styleNonce
+          const nonce = styleNonce || firstNonce(document, "[nonce]")
+          if (nonce !== "") (tag as HTMLElement).nonce = nonce
         }
         if (want.text !== "") tag.textContent = want.text
       }
