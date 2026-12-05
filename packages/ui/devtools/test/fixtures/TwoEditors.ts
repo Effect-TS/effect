@@ -16,7 +16,7 @@ export const EditorMessage = UiSchema.TaggedEnum({
 })
 
 // n1's save finishes when `play` opens this, after n2's save has started.
-let n1Saved = Latch.makeUnsafe(false)
+const n1Saved = Latch.makeUnsafe(false)
 
 class SaveNote extends Command.Service<SaveNote>()(
   "notes/SaveNote",
@@ -149,7 +149,7 @@ const Workspace = Html.component({
 export type Capture = "interrupted" | "open" | "closed" | "switched"
 
 export const play = Effect.fnUntraced(function*(capture: Capture) {
-  n1Saved = Latch.makeUnsafe(false)
+  yield* Latch.close(n1Saved)
   const app = document.body.appendChild(document.createElement("div"))
   yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
   yield* BrowserHost.mountEffect(Workspace, {}, app)
