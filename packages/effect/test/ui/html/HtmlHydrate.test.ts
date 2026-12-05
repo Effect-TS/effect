@@ -886,6 +886,33 @@ describe("HtmlHydrate", () => {
         assert.strictEqual(app.querySelector("form"), served)
         assert.isFalse(submitted(served))
       }).pipe(Effect.scoped))
+
+    it.effect("keep an adopted controlled textarea's value and FormData entry", () =>
+      Effect.gen(function*() {
+        const Post = Html.component({
+          name: "Post",
+          model: Schema.Struct({ body: Schema.String }),
+          message: Schema.Never
+        }).make({
+          init: () => ({ body: "My existing post" }),
+          update: ($) => $.model,
+          view: (h, model) => h.form(h.textarea.attr("name", "body").value(model.body))
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Post, {})
+        const state = JSON.parse(HtmlServer.serializeState(rendered.state))
+        const app = yield* container(rendered.html)
+        const form = app.querySelector("form")!
+        const textarea = app.querySelector("textarea")!
+        assert.strictEqual(textarea.value, "My existing post")
+        const root = yield* HtmlHydrate.hydrateEffect(Post, {}, app, state, {
+          head: false
+        })
+        yield* root.adopted
+        assert.strictEqual(app.querySelector("textarea"), textarea)
+        assert.strictEqual(textarea.value, "My existing post")
+        assert.strictEqual(new FormData(form).get("body"), "My existing post")
+        assert.strictEqual(root.model()!.body, "My existing post")
+      }).pipe(Effect.scoped))
   })
 
   describe("setProps", () => {

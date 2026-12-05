@@ -402,7 +402,26 @@ const between = (
   const writeProp = (node: Node, name: string, value: unknown): void => {
     if (edits.keeps(node, name, value)) {
       keeping(node, name, value, () => base.setProp(node, name, value))
-    } else base.setProp(node, name, value)
+      return
+    }
+    const field = node as HTMLTextAreaElement
+    if (
+      name === "value" && field.localName === "textarea" &&
+      edits.adopted.has(field) && field.value === value
+    ) {
+      // Assigning even the same value sets the textarea's dirty value flag,
+      // so removing server-rendered child text cannot clear its live value.
+      const { selectionStart, selectionEnd, selectionDirection } = field
+      field.value = value
+      if (
+        field.selectionStart !== selectionStart ||
+        field.selectionEnd !== selectionEnd ||
+        field.selectionDirection !== selectionDirection
+      ) {
+        field.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      }
+    }
+    base.setProp(node, name, value)
   }
 
   const complete = (
