@@ -1686,7 +1686,9 @@ function getEncodePayloadSchemaFromBody(
   const isNoContent = HttpApiSchema.isNoContentPayload(ast)
   const encoding = isNoContent ? undefined : HttpApiSchema.getPayloadEncoding(ast, method)
   const out = $HttpBody.pipe(Schema.decodeTo(
-    isNoContent && SchemaAST.isVoid(ast) ? Schema.Undefined : schema,
+    isNoContent && SchemaAST.isVoid(ast)
+      ? Schema.make(new SchemaAST.Undefined(ast.annotations, ast.checks, ast.encoding, ast.context))
+      : schema,
     SchemaTransformation.transformEffect<unknown, HttpBody.HttpBody>({
       decode(input, options) {
         return Effect.fail(

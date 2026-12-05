@@ -1633,6 +1633,41 @@ describe("HttpApiClient", () => {
       }
     }))
 
+  it.effect("runs checks on NoContent payloads", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(
+          HttpApiEndpoint.post("echo", "/echo", {
+            payload: [
+              HttpApiSchema.NoContent.check(Schema.makeFilter(() => false)),
+              Schema.Struct({ name: Schema.String })
+            ]
+          })
+        )
+      )
+      const bodies: Array<HttpBody.HttpBody> = []
+      const client = yield* HttpApiClient.makeWith(Api, {
+        baseUrl: "http://test",
+        httpClient: HttpClient.make((request) =>
+          Effect.sync(() => {
+            bodies.push(request.body)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+          })
+        )
+      })
+
+      const exit = yield* Effect.exit(client.group.echo({ payload: undefined }))
+      yield* client.group.echo({ payload: { name: "x" } })
+
+      assert.ok(Exit.isFailure(exit) && Schema.isSchemaError(Cause.squash(exit.cause)))
+      assert.strictEqual(bodies.length, 1)
+      const [body] = bodies
+      assert.strictEqual(body._tag, "Uint8Array")
+      if (body._tag === "Uint8Array") {
+        assert.strictEqual(new TextDecoder().decode(body.body), `{"name":"x"}`)
+      }
+    }))
+
   it.effect("encodes path parameters when executing requests", () =>
     Effect.gen(function*() {
       const Api = HttpApi.make("Api")
