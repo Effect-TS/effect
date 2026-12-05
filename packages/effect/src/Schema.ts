@@ -30,6 +30,7 @@ import * as Signature_ from "./crypto/Signature.ts"
 import * as Data from "./Data.ts"
 import * as DateTime from "./DateTime.ts"
 import type { Differ } from "./Differ.ts"
+import * as Dimension_ from "./Dimension.ts"
 import * as Duration_ from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import * as Base64 from "./encoding/Base64.ts"
@@ -50,6 +51,7 @@ import { NodeInspectSymbol } from "./Inspectable.ts"
 import * as core from "./internal/core.ts"
 import { effectIsExit } from "./internal/effect.ts"
 import * as InternalGraph from "./internal/graph.ts"
+import * as uncheckedQuantity from "./internal/quantity.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
 import * as InternalMake from "./internal/schema/make.ts"
@@ -77,6 +79,7 @@ import * as Option_ from "./Option.ts"
 import * as Order from "./Order.ts"
 import * as Pipeable from "./Pipeable.ts"
 import * as Predicate from "./Predicate.ts"
+import * as Quantity_ from "./Quantity.ts"
 import * as Rational_ from "./Rational.ts"
 import * as Redacted_ from "./Redacted.ts"
 import * as RegExp_ from "./RegExp.ts"
@@ -17213,6 +17216,561 @@ export interface SemVerRangeFromString extends decodeTo<SemVerRange, String> {
 export const SemVerRangeFromString: SemVerRangeFromString = SemVerRangeString.pipe(
   decodeTo(SemVerRange, semVerRangeFromString)
 )
+
+// -----------------------------------------------------------------------------
+// Dimension and Quantity schemas
+// -----------------------------------------------------------------------------
+
+const resultStringTransformation = <A>(
+  parse: (input: string) => Result_.Result<A, { readonly message: string }>,
+  format: (value: A) => Result_.Result<string, { readonly message: string }>
+): SchemaTransformation.Transformation<A, string> =>
+  SchemaTransformation.transformEffect({
+    decode: (input, options) =>
+      Effect.mapErrorEager(
+        Effect.fromResult(parse(input)),
+        (error) => new SchemaIssue.InvalidValue({ message: error.message }, input, options)
+      ),
+    encode: (value, options) =>
+      Effect.mapErrorEager(
+        Effect.fromResult(format(value)),
+        (error) => new SchemaIssue.InvalidValue({ message: error.message }, value, options)
+      )
+  })
+const dimensionFromString = resultStringTransformation(
+  Dimension_.parse,
+  (dimension: Dimension_.Dimension) => Result_.succeed(Dimension_.format(dimension))
+)
+const DimensionString = String.annotate({ expected: "a string that will be decoded as a Dimension" })
+const DimensionArbitrary = Record(
+  Literals(["A", "kg", "m", "s", "EUR"]),
+  Int.check(isBetween({ minimum: -3, maximum: 3 }))
+)
+/**
+ * Type-level representation of {@link Dimension}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Dimension extends declare<Dimension_.Dimension> {
+  readonly "Rebuild": Dimension
+}
+/**
+ * Schema for `Dimension` values.
+ *
+ * **Details**
+ *
+ * The JSON and StringTree codecs encode a dimension as its normal form
+ * (`"EUR·seat^-1"`).
+ *
+ * @see {@link DimensionFromString} for parsing dimension strings
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const Dimension: Dimension = declare(
+  Dimension_.isDimension,
+  {
+    representation: {
+      id: "effect/schema/Dimension",
+      payload: null
+    },
+    expected: "Dimension",
+    toCodecArbitrary: () =>
+      linkDecoding<Dimension_.Dimension>()(
+        DimensionArbitrary,
+        SchemaGetter.transform(
+          // Generated exponents: valid names and integers
+          Dimension_.fromExponents as (exponents: Dimension_.Exponents) => Dimension_.Dimension
+        )
+      ),
+    toCodecJson: () => link<Dimension_.Dimension>()(DimensionString, dimensionFromString),
+    toFormatter: () => Dimension_.format
+  }
+)
+/**
+ * Type-level representation of {@link DimensionFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface DimensionFromString extends decodeTo<Dimension, String> {
+  readonly "Rebuild": DimensionFromString
+}
+/**
+ * Schema that parses the normal form of a dimension (`"kg·m·s^-2"`) into a
+ * `Dimension`.
+ *
+ * **Details**
+ *
+ * Decodes with `Dimension.parse` and encodes with `Dimension.format`.
+ *
+ * @see {@link Dimension} for validating values that are already dimensions
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const DimensionFromString: DimensionFromString = DimensionString.pipe(
+  decodeTo(Dimension, dimensionFromString)
+)
+// Bounds on decoded quantities, so that untrusted input cannot make arithmetic build huge numbers
+const quantityBound = 1000
+// An amount's text has digits: an empty text is no zero
+const QuantityAmount = String.check(isPattern(/\d/)).pipe(decodeTo(BigDecimal, bigDecimalFromString))
+const QuantityParts = Struct({
+  // Bounded in normal form, the form the amount's text is written and read in: `10^999` at scale -5 is written
+  // `1e+1004`, refused when read, so refused when written
+  amount: QuantityAmount.check(makeFilter((stored: BigDecimal_.BigDecimal) => {
+    const amount = BigDecimal_.normalize(stored)
+    const digits = amount.value.toString()
+    return Math.abs(amount.scale) <= quantityBound && digits.length - (digits[0] === "-" ? 1 : 0) <= quantityBound
+      ? undefined
+      : `an amount of at most ${quantityBound} digits, with an exponent of at most ${quantityBound} in absolute value`
+  })),
+  dimension: Dimension,
+  scale: Int.check(isBetween({ minimum: -quantityBound, maximum: quantityBound })),
+  // The unit's factor besides its power of ten, `n` or `n/d`; absent for a power of ten
+  factor: optionalKey(
+    String.check(isPattern(new globalThis.RegExp(`^[1-9][0-9]{0,${quantityBound}}(/[1-9][0-9]{0,${quantityBound}})?$`)))
+  )
+})
+// The unit `numerator / denominator × 10^scale` of the dimension's base unit, made with public operations
+const unitFromParts = (dimension: Dimension_.Dimension, scale: number, factor: string | undefined): Quantity_.Unit => {
+  // The scale and factors were checked by the parts' schema
+  const unit = Quantity_.makeUnit(dimension, Quantity_.toScale(scale) as Quantity_.Scale)
+  if (factor === undefined) return unit
+  const [numerator, denominator = "1"] = factor.split("/")
+  const by = (n: string, of: Quantity_.Unit) =>
+    Quantity_.defineUnit(Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), of)) as Quantity_.Unit
+  return Quantity_.divideUnit(by(numerator, unit), by(denominator, Quantity_.one)) as Quantity_.Unit
+}
+const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
+  decode: (parts) => Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor)),
+  encode: (quantity) => {
+    const unit = quantity.unit
+    const parts = { amount: quantity.amount, dimension: unit.dimension, scale: unit.scale }
+    const one = globalThis.BigInt(1)
+    if (unit.denominator === one) return unit.numerator === one ? parts : { ...parts, factor: `${unit.numerator}` }
+    // A fraction is written whole and reduced, at scale 0: `5/18` rather than `25/9` at scale -1
+    const ten = globalThis.BigInt(10)
+    let p = unit.numerator
+    let q = unit.denominator
+    if (unit.scale >= 0) p *= ten ** globalThis.BigInt(unit.scale)
+    else q *= ten ** globalThis.BigInt(-unit.scale)
+    let a = p
+    let b = q
+    while (b !== globalThis.BigInt(0)) [a, b] = [b, a % b]
+    return { ...parts, scale: 0, factor: `${p / a}/${q / a}` }
+  }
+})
+// Quantities within a check's bounds, generated in the bounds' unit rather than filtered from random ones;
+// the bounds' dimension fixes the dimension. Bounds not exact in that unit are rounded inwards.
+const boundedQuantityArbitrary = (
+  constraint: Annotations.ToArbitrary.GenerationConstraint<Quantity_.Quantity>,
+  fixed?: Quantity_.Unit
+) => {
+  const unit = fixed ?? (constraint.minimum ?? constraint.maximum)!.unit
+  const inUnit = (bound: Quantity_.Quantity, mode: "ceil" | "floor") => {
+    const exact = uncheckedQuantity.convert(bound, unit)
+    return typeof exact !== "string"
+      ? exact.amount
+      : uncheckedQuantity.convertRounded(bound, unit, { scale: 12, mode }).amount
+  }
+  const checks: Array<SchemaAST.Check<BigDecimal_.BigDecimal>> = []
+  if (constraint.minimum !== undefined) {
+    const minimum = inUnit(constraint.minimum, "ceil")
+    checks.push(
+      constraint.exclusiveMinimum ? isGreaterThanBigDecimal(minimum) : isGreaterThanOrEqualToBigDecimal(minimum)
+    )
+  }
+  if (constraint.maximum !== undefined) {
+    const maximum = inUnit(constraint.maximum, "floor")
+    checks.push(constraint.exclusiveMaximum ? isLessThanBigDecimal(maximum) : isLessThanOrEqualToBigDecimal(maximum))
+  }
+  const amount = checks.length === 0
+    ? BigDecimal
+    : BigDecimal.check(...(checks as [SchemaAST.Check<BigDecimal_.BigDecimal>]))
+  return linkDecoding<Quantity_.Quantity>()(
+    amount,
+    SchemaGetter.transform((a: BigDecimal_.BigDecimal) => Quantity_.make(a, unit))
+  )
+}
+
+/**
+ * Type-level representation of {@link Quantity}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Quantity extends declare<Quantity_.Quantity> {
+  readonly "Rebuild": Quantity
+}
+/**
+ * Schema for `Quantity` values of any dimension.
+ *
+ * **Details**
+ *
+ * The JSON codec encodes a quantity as its amount, its dimension's normal
+ * form, and its unit's scale, so no vocabulary is needed:
+ * `{ "amount": "1.5", "dimension": "EUR", "scale": 3 }`. A unit whose factor
+ * is not a power of ten adds the rest of its factor: a mile is
+ * `{ "dimension": "m", "scale": -3, "factor": "1609344" }`, a kilometre per
+ * hour `{ "dimension": "m·s^-1", "scale": 0, "factor": "5/18" }`.
+ *
+ * **Example** (Quantities of one dimension)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension, Quantity, Schema } from "effect"
+ *
+ * const Price = Schema.Quantity.pipe(Schema.refine(Quantity.hasDimension(Dimension.make("EUR"))))
+ * ```
+ *
+ * @see {@link QuantityFromString} for parsing text through a vocabulary
+ * @see {@link Quantity_.hasDimension} for restricting the dimension
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const Quantity: Quantity = declare(
+  Quantity_.isQuantity,
+  {
+    representation: {
+      id: "effect/schema/Quantity",
+      payload: null
+    },
+    expected: "Quantity",
+    toCodecArbitrary: ({ constraint }) =>
+      constraint?.minimum !== undefined || constraint?.maximum !== undefined
+        ? boundedQuantityArbitrary(constraint)
+        : linkDecoding<Quantity_.Quantity>()(
+          Struct({
+            ...QuantityParts.fields,
+            scale: Int.check(isBetween({ minimum: -6, maximum: 6 })),
+            // Factors every amount of which has a finite decimal in the base unit, so text codecs can write it
+            factor: optionalKey(Literals(["6", "36", "1609344", "3048"]))
+          }),
+          SchemaGetter.transform((parts) =>
+            Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor))
+          )
+        ),
+    toCodecJson: () => link<Quantity_.Quantity>()(QuantityParts, quantityFromParts),
+    toFormatter: () => Quantity_.format
+  }
+)
+// A bound's check, failing quantities of another dimension than the bound's: `Quantity.Order` orders dimensions
+// first, so `> 1 m` alone would hold for every time
+const ofBoundDimension = (
+  check: SchemaAST.Filter<Quantity_.Quantity>,
+  bounds: ReadonlyArray<Quantity_.Quantity>
+): SchemaAST.Filter<Quantity_.Quantity> => {
+  const dimension = bounds[0].unit.dimension
+  if (!bounds.every((b) => Dimension_.equals(b.unit.dimension, dimension))) {
+    throw new Quantity_.QuantityError({
+      message: `bounds of different dimensions: ${bounds.map((b) => Quantity_.format(b)).join(", ")}`
+    })
+  }
+  return makeFilter(
+    (input: Quantity_.Quantity, ast, options) =>
+      Dimension_.equals(input.unit.dimension, dimension)
+        ? check.run(input, ast, options) ?? true
+        : `a quantity of ${Dimension_.format(dimension) || "1"}`,
+    check.annotations
+  )
+}
+
+/**
+ * Validates that a quantity is greater than the specified quantity (exclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * A quantity of another dimension than the bound's fails the check.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isGreaterThanQuantity: (
+  exclusiveMinimum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(makeIsGreaterThan({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations), [
+    bound
+  ])
+/**
+ * Validates that a quantity is greater than or equal to the specified quantity (inclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * A quantity of another dimension than the bound's fails the check.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isGreaterThanOrEqualToQuantity: (
+  minimum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(
+    makeIsGreaterThanOrEqualTo({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations),
+    [bound]
+  )
+/**
+ * Validates that a quantity is less than the specified quantity (exclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * A quantity of another dimension than the bound's fails the check.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isLessThanQuantity: (
+  exclusiveMaximum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(makeIsLessThan({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations), [bound])
+/**
+ * Validates that a quantity is less than or equal to the specified quantity (inclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * A quantity of another dimension than the bound's fails the check.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isLessThanOrEqualToQuantity: (
+  maximum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(
+    makeIsLessThanOrEqualTo({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations),
+    [bound]
+  )
+/**
+ * Validates that a quantity is within a range, in any unit of its dimension.
+ *
+ * **Details**
+ *
+ * The minimum and maximum boundaries are inclusive by default. Pass
+ * `exclusiveMinimum` or `exclusiveMaximum` to exclude either boundary.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isBetweenQuantity: (options: {
+  readonly minimum: Quantity_.Quantity
+  readonly maximum: Quantity_.Quantity
+  readonly exclusiveMinimum?: boolean | undefined
+  readonly exclusiveMaximum?: boolean | undefined
+}, annotations?: Annotations.Filter) => SchemaAST.Filter<Quantity_.Quantity> = (options, annotations) =>
+  ofBoundDimension(
+    makeIsBetween({ order: Quantity_.Order, formatter: Quantity_.format })(options, annotations),
+    [options.minimum, options.maximum]
+  )
+/**
+ * Validates that a quantity is positive.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isPositiveQuantity = (annotations?: Annotations.Filter): SchemaAST.Filter<Quantity_.Quantity> =>
+  makeFilter((q: Quantity_.Quantity) => Quantity_.isPositive(q), { expected: "a positive quantity", ...annotations })
+/**
+ * Validates that a quantity is zero or positive.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isNonNegativeQuantity = (annotations?: Annotations.Filter): SchemaAST.Filter<Quantity_.Quantity> =>
+  makeFilter((q: Quantity_.Quantity) => !Quantity_.isNegative(q), {
+    expected: "a non-negative quantity",
+    ...annotations
+  })
+/**
+ * Type-level representation of {@link QuantityFromAmount}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface QuantityFromAmount<D extends Dimension_.Exponents>
+  extends decodeTo<declare<Quantity_.Quantity<D>>, String>
+{
+  readonly "Rebuild": QuantityFromAmount<D>
+}
+/**
+ * Creates a schema for a wire format that stores only the amount, as a
+ * decimal string, the unit being fixed by the schema: `"12.50"` in euros.
+ *
+ * **Details**
+ *
+ * Decoding reads the amount exactly; encoding writes the amount in the
+ * schema's unit, and fails rather than rounding when that unit cannot hold
+ * it exactly. The amount is a string so that no digit is lost to a binary
+ * number.
+ *
+ * **Example** (Amounts stored in euros)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension, Quantity, Schema } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const Price = Schema.QuantityFromAmount(EUR)
+ *
+ * Quantity.format(Schema.decodeUnknownSync(Price)("12.50")) // => "12.5 EUR"
+ * ```
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const QuantityFromAmount = <D extends Dimension_.Exponents>(
+  unit: Quantity_.Unit<D>
+): QuantityFromAmount<D> =>
+  String.annotate({ expected: "a decimal amount" }).pipe(
+    decodeTo(
+      declare((u: unknown): u is Quantity_.Quantity<D> =>
+        Quantity_.isQuantity(u) && Dimension_.equals(u.unit.dimension, unit.dimension), {
+        expected: `a Quantity of ${Dimension_.format(unit.dimension)}`,
+        toCodecArbitrary: ({ constraint }) =>
+          boundedQuantityArbitrary(constraint ?? {}, unit)
+      }),
+      SchemaTransformation.transformEffect<Quantity_.Quantity<D>, string>({
+        decode: (text, options) => {
+          // An empty text, or one without digits, is no zero
+          const amount = /\d/.test(text) ? BigDecimal_.fromString(text) : Option_.none()
+          return Option_.isNone(amount)
+            ? Effect.fail(new SchemaIssue.InvalidValue({ expected: "a decimal amount" }, text, options))
+            : Effect.succeed(Quantity_.make(amount.value, unit))
+        },
+        // Writes the amount exactly, or fails: an amount with no finite decimal in the unit is not rounded
+        encode: (quantity, options) => {
+          const converted = uncheckedQuantity.convert(quantity, unit)
+          return typeof converted === "string"
+            ? Effect.fail(
+              new SchemaIssue.InvalidValue(
+                { message: `${Quantity_.format(quantity)} has no finite decimal in ${Quantity_.formatUnit(unit)}` },
+                quantity,
+                options
+              )
+            )
+            : encodedAmount(quantity, converted.amount, options)
+        }
+      })
+    )
+  ) as any
+// An amount's text, or a failure when the decoder would refuse it (`BigDecimal.fromString` reads exponents in a
+// narrower range than `BigDecimal.format` writes): a writer never writes what its reader refuses
+const encodedAmount = (
+  quantity: Quantity_.Quantity,
+  amount: BigDecimal_.BigDecimal,
+  options: SchemaAST.ParseOptions
+) => {
+  const text = BigDecimal_.format(amount)
+  return Option_.isSome(BigDecimal_.fromString(text))
+    ? Effect.succeed(text)
+    : Effect.fail(
+      new SchemaIssue.InvalidValue(
+        { message: `${Quantity_.format(quantity)}: its amount ${text} would not be read back` },
+        quantity,
+        options
+      )
+    )
+}
+// Quantities a codec writes: amounts in units of its own symbols, one or two raised to powers from -3 to 3, kept
+// when the codec writes them (a unit with no finite decimal for the amount, or none the codec can name, is left out)
+const codecQuantityArbitrary = (codec: Quantity_.Codec) => {
+  const units = (codec as unknown as { readonly units: Quantity_.UnitTable }).units
+  const symbols = Object.keys(units)
+  if (symbols.length === 0) {
+    return linkDecoding<Quantity_.Quantity>()(
+      Int.check(isBetween({ minimum: -1e12, maximum: 1e12 })),
+      SchemaGetter.transform((n: number) => Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), Quantity_.one))
+    )
+  }
+  const Symbol = Literals(symbols as [string, ...Array<string>])
+  const Exponent = Literals([1, 2, 3, -1, -2, -3])
+  const raise = Quantity_.powUnit as (unit: Quantity_.Unit, n: number) => Quantity_.Unit
+  type Parts = {
+    readonly digits: number
+    readonly scale: number
+    readonly first: string
+    readonly exponent: number
+    readonly second?: { readonly symbol: string; readonly exponent: number }
+  }
+  const build = (parts: Parts): Quantity_.Quantity => {
+    const first = raise(units[parts.first], parts.exponent)
+    const unit = parts.second === undefined
+      ? first
+      : Quantity_.multiplyUnit(first, raise(units[parts.second.symbol], parts.second.exponent))
+    return Quantity_.make(BigDecimal_.make(globalThis.BigInt(parts.digits), parts.scale), unit)
+  }
+  return linkDecoding<Quantity_.Quantity>()(
+    Struct({
+      digits: Int.check(isBetween({ minimum: -1e12, maximum: 1e12 })),
+      scale: Int.check(isBetween({ minimum: -3, maximum: 6 })),
+      first: Symbol,
+      exponent: Exponent,
+      second: optionalKey(Struct({ symbol: Symbol, exponent: Exponent }))
+    }).check(
+      makeFilter((parts: Parts) =>
+        Result_.isSuccess(Quantity_.encode(build(parts), codec)) ? undefined : "a quantity the codec writes"
+      )
+    ),
+    SchemaGetter.transform(build)
+  )
+}
+
+/**
+ * Type-level representation of {@link QuantityFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface QuantityFromString extends decodeTo<Quantity, String> {
+  readonly "Rebuild": QuantityFromString
+}
+/**
+ * Creates a schema that reads a quantity from text through a vocabulary
+ * (`"12.5 k€/seat"`) and writes it back with `Quantity.encode`.
+ *
+ * **Details**
+ *
+ * Decoding fails for an invalid amount, unit, or vocabulary; encoding fails
+ * when the vocabulary cannot name the unit.
+ *
+ * Its arbitrary generates quantities the codec writes: amounts in units made
+ * of the codec's own symbols, one or two of them raised to powers from -3 to
+ * 3 (`km`, `km^2`, `km/h^2`), so that every generated value encodes and reads
+ * back.
+ *
+ * @see {@link Quantity} for a codec that needs no vocabulary
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const QuantityFromString = (codec: Quantity_.Codec): QuantityFromString =>
+  String.annotate({ expected: "a string that will be decoded as a Quantity" }).pipe(
+    decodeTo(
+      Quantity.annotate({ toCodecArbitrary: () => codecQuantityArbitrary(codec) }),
+      resultStringTransformation(Quantity_.decode(codec), Quantity_.encode(codec))
+    )
+  )
 
 /**
  * Type-level representation returned by {@link Class}.

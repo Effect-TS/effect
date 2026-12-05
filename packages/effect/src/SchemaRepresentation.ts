@@ -2011,6 +2011,32 @@ export const SemVerRangeReviver: DeclarationReviver<null> = makeFixedDeclaration
 )
 
 /**
+ * Reviver for persisted {@link Schema.Dimension} declarations.
+ *
+ * @see {@link Schema.Dimension} for the corresponding schema
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const DimensionReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
+  "effect/schema/Dimension",
+  Schema.Dimension
+)
+
+/**
+ * Reviver for persisted {@link Schema.Quantity} declarations.
+ *
+ * @see {@link Schema.Quantity} for the corresponding schema
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const QuantityReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
+  "effect/schema/Quantity",
+  Schema.Quantity
+)
+
+/**
  * Reviver for persisted {@link Schema.Rational} declarations.
  *
  * @see {@link Schema.Rational} for the corresponding schema

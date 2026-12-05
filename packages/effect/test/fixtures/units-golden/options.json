@@ -1,0 +1,62 @@
+{
+  "notation": {
+    "decimal": ".",
+    "group": "",
+    "grouping": "thousands",
+    "space": " ",
+    "position": "after",
+    "negative": "minus",
+    "fractions": false,
+    "precision": null,
+    "unit": "as-is",
+    "read": "lenient"
+  },
+  "readings": {
+    "lenient": {
+      "excessDecimals": "keep",
+      "scientific": true,
+      "timesTen": true,
+      "plus": true,
+      "unicodeMinus": true,
+      "bareFraction": true,
+      "trailingPoint": false,
+      "leadingZeros": true,
+      "extraSpace": true,
+      "attachedUnit": true,
+      "lookalikes": true,
+      "ungrouped": true,
+      "unitless": true,
+      "unitBefore": true,
+      "parentheses": false,
+      "anyCase": false,
+      "compound": false,
+      "fractions": false,
+      "spaceProduct": false,
+      "maximumExponent": 1000,
+      "maximumLength": 1000
+    },
+    "strict": {
+      "excessDecimals": "reject",
+      "scientific": false,
+      "timesTen": false,
+      "plus": false,
+      "unicodeMinus": false,
+      "bareFraction": false,
+      "trailingPoint": false,
+      "leadingZeros": false,
+      "extraSpace": false,
+      "attachedUnit": false,
+      "lookalikes": false,
+      "ungrouped": false,
+      "unitless": true,
+      "unitBefore": false,
+      "parentheses": false,
+      "anyCase": false,
+      "compound": false,
+      "fractions": false,
+      "spaceProduct": false,
+      "maximumExponent": 1000,
+      "maximumLength": 1000
+    }
+  }
+}

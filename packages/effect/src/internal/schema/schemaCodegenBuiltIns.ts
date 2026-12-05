@@ -231,6 +231,8 @@ const declarations: Record<string, DeclarationRule> = {
   "effect/schema/Result": { type: "Result.Result", arity: 2 },
   "effect/schema/SemVer": { type: "SemVer.SemVer" },
   "effect/schema/SemVerRange": { type: "SemVerRange.SemVerRange" },
+  "effect/schema/Dimension": { type: "Dimension.Dimension" },
+  "effect/schema/Quantity": { type: "Quantity.Quantity" },
   "effect/http/Cookie": { type: "Cookies.Cookie", module: "effect/http/Cookies" },
   "effect/http/Cookies": { type: "Cookies.Cookies", module: "effect/http/Cookies" },
   "effect/http/Headers": { type: "Headers.Headers", module: "effect/http/Headers" },

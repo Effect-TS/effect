@@ -1028,6 +1028,24 @@ describe("SchemaRepresentation built-in declaration revivers", () => {
     })
   })
 
+  it("revives Dimension", () => {
+    assertDeclarationReviver({
+      schema: Schema.Dimension,
+      id: "effect/schema/Dimension",
+      payload: null,
+      reviver: SchemaRepresentation.DimensionReviver
+    })
+  })
+
+  it("revives Quantity", () => {
+    assertDeclarationReviver({
+      schema: Schema.Quantity,
+      id: "effect/schema/Quantity",
+      payload: null,
+      reviver: SchemaRepresentation.QuantityReviver
+    })
+  })
+
   it("revives File", () => {
     assertDeclarationReviver({
       schema: Schema.File,
