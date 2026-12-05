@@ -745,7 +745,7 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
  *
  * **When to use**
  *
- * Use for FLIP animations or scroll anchoring to read layout before and after
+ * Use to read layout for FLIP animations or scroll anchoring before and after
  * nodes move, including nodes whose views did not re-render.
  *
  * **Details**
