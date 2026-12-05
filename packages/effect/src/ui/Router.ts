@@ -1985,7 +1985,7 @@ const commandLayers = Layer.mergeAll(
  */
 export const make = (options: Options): Layer.Layer<Services> =>
   Layer.provideMerge(
-    commandLayers,
+    Layer.fresh(commandLayers),
     Layer.effectContext(Effect.suspend(() => build(options)))
   )
 
@@ -2912,7 +2912,7 @@ const static_ = (
   options: { readonly routes: Route.AnyUnion; readonly url: string }
 ): Layer.Layer<Services> =>
   Layer.provideMerge(
-    commandLayers,
+    Layer.fresh(commandLayers),
     Layer.effect(
       Router,
       Effect.suspend(() => {
