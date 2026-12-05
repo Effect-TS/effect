@@ -208,13 +208,10 @@ describe("Dismissal in a document", { concurrent: false }, () => {
   it.effect("Tab still wraps inside a modal dialog while a dismissal layer is open", () =>
     Effect.gen(function*() {
       yield* mountPage({ refuse: true })
-      // The browser's Tab out of the popup lands on a guard at the portal's edge.
-      const [start, end] = document.querySelectorAll<HTMLElement>("[data-dialog-focus-guard]")
       byId("save").focus()
-      assert.isFalse(tab())
-      end.focus()
+      assert.isTrue(tab())
       assert.strictEqual(document.activeElement?.id, "anchor")
-      start.focus()
+      assert.isTrue(tab(true))
       assert.strictEqual(document.activeElement?.id, "save")
     }))
 

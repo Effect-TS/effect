@@ -551,6 +551,20 @@ const kept = (dialog: Element) => (element: Element): boolean =>
 
 const tabbables = (dialog: Element, root: Element): Array<HTMLElement> => tabbablesIn(root).filter(kept(dialog))
 
+// A custom element without an open shadow root may hold stops in a closed one.
+const opaque = (element: Element): boolean => element.localName.includes("-") && element.shadowRoot === null
+
+// `element`, or the shadow host holding it in `tree`.
+const hostIn = (tree: Node, element: Element): Element => {
+  let at = element
+  for (
+    let root = at.getRootNode();
+    root !== tree && "host" in root;
+    root = at.getRootNode()
+  ) at = (root as ShadowRoot).host
+  return at
+}
+
 const TrackDialogArgs = {
   modal: DialogModal,
   open: Schema.Boolean,
@@ -622,12 +636,13 @@ const TrackDialog = Mount.makeStream(
       }
       // Tab stops in Tab order, also inside open shadow roots.
       const stops = () => composedStopsIn(popup(), kept(node))
-      // Focusing a stop lets the browser move from its place with Tab.
-      const tabStop = () => {
-        const stop = document.createElement("span")
-        stop.tabIndex = -1
-        stop.addEventListener("blur", () => stop.remove(), { once: true })
-        return stop
+      // Focuses the last stop, or the first, that takes focus.
+      const wrapTo = (last: boolean) => {
+        const items = stops()
+        if (last) items.reverse()
+        if (!items.some((element) => takes(element, true))) {
+          handOff(popup(), true)
+        }
       }
       const order = nextLayerOrder()
       // A dialog takes every claim, also the ones it ignores, such as a press
@@ -742,13 +757,8 @@ const TrackDialog = Mount.makeStream(
         guard.setAttribute(focusGuard, "")
         guard.style.cssText = visuallyHidden
         guard.addEventListener("focus", () => {
-          if (!current.open) return
-          const items = stops()
           // `focusin` hasn't run yet, so `focusInside` is where focus left.
-          const to = (guard === guards[0]) === focusInside
-            ? items.at(-1)
-            : items[0]
-          if (to === undefined || !takes(to, true)) handOff(popup(), true)
+          if (current.open) wrapTo((guard === guards[0]) === focusInside)
         })
         return guard
       })
@@ -803,35 +813,77 @@ const TrackDialog = Mount.makeStream(
         ) return
         const root = popup()
         const shift = event.shiftKey
-        if (focused !== null && focused !== root && node.contains(focused)) {
-          // The browser knows the next stop, also in a shadow root, and the
-          // guards catch a move out. After a click on static content, Firefox
-          // moves from outside the dialog, so focus a stop in its place.
-          const from = focused as HTMLElement
-          if (
-            from.shadowRoot === null && !from.localName.includes("-") &&
-            from.hasAttribute("tabindex") && from.tabIndex < 0
-          ) {
-            const stop = tabStop()
-            if (shift) from.before(stop)
-            else if (from.firstChild === null) from.after(stop)
-            else from.prepend(stop)
-            if (!takes(stop)) stop.remove()
-          }
+        const items = stops()
+        const from = focused !== null && focused !== root &&
+            node.contains(focused)
+          ? deepest(focused) as HTMLElement
+          : null
+        const at = from === null ? -1 : items.indexOf(from)
+        const tree = root.getRootNode()
+        const ahead = shift
+          ? Node.DOCUMENT_POSITION_PRECEDING
+          : Node.DOCUMENT_POSITION_FOLLOWING
+        const behind = shift
+          ? Node.DOCUMENT_POSITION_FOLLOWING
+          : Node.DOCUMENT_POSITION_PRECEDING
+        // Whether `element` comes after `start` in `position`.
+        const past = (start: Element, position: number) => (element: Element) => {
+          const near = hostIn(tree, start)
+          const far = hostIn(tree, element)
+          return far !== near && !far.contains(near) &&
+            (near.compareDocumentPosition(far) & position) !== 0
+        }
+        const ordered = shift ? items.slice().reverse() : items
+        // A positive `tabindex` comes before the guards in Tab order, so
+        // move focus in script.
+        if (tabbables(node, root).some((element) => element.tabIndex > 0)) {
+          event.preventDefault()
+          const to = at !== -1
+            ? items.at((at + (shift ? -1 : 1)) % items.length)
+            : (from === null ? undefined : ordered.find(past(from, ahead))) ?? ordered[0]
+          if (to === undefined || !takes(to, true)) handOff(root, true)
           return
         }
-        const items = stops()
-        const to = shift ? items.at(-1) : items[0]
-        if (to !== undefined && !takes(to, true)) {
-          // Chromium can't focus a `<details>` without a summary from script,
-          // only with Tab. Focus an adjacent stop and let the browser handle Tab.
-          const stop = tabStop()
-          to[shift ? "after" : "before"](stop)
-          if (takes(stop)) return
-          stop.remove()
-        }
+        // The browser knows the next stop, also in a closed shadow root, and
+        // the guards catch a move out. Script handles static content.
+        if (
+          from !== null && (opaque(from) || (at === -1 && (
+            from.getRootNode() !== tree || from.shadowRoot !== null ||
+            !(from.hasAttribute("tabindex") && from.tabIndex < 0)
+          )))
+        ) return
+        const hidden = Array.from(root.querySelectorAll("*")).filter((element) =>
+          opaque(element) && kept(node)(element)
+        )
+        const next = from !== null && (
+          (at === -1
+            ? items.some(past(from, ahead))
+            : at !== (shift ? 0 : items.length - 1)) ||
+          hidden.some(past(from, ahead))
+        )
+        if (next && at !== -1) return
+        // Wrap in script, unless a closed shadow root may hold a stop past
+        // the target.
+        const to = ordered[0]
+        if (
+          !next && to !== undefined && !opaque(to) &&
+          !hidden.some(past(to, behind)) && takes(to, true)
+        ) return event.preventDefault()
+        // Otherwise focus a stop for the browser to move from: in place of
+        // static content, since after a click on it Firefox moves from
+        // outside the dialog, or at the popup's far edge. The browser then
+        // also reaches a stop script can't see or focus, such as a
+        // `<details>` without a summary in Chromium.
+        const stop = document.createElement("span")
+        stop.tabIndex = -1
+        stop.addEventListener("blur", () => stop.remove(), { once: true })
+        if (next) from.before(stop)
+        else if (root === node) guards[shift ? 1 : 0][shift ? "before" : "after"](stop)
+        else root[shift ? "append" : "prepend"](stop)
+        if (takes(stop)) return
+        stop.remove()
         event.preventDefault()
-        if (to === undefined) handOff(root, true)
+        wrapTo(shift)
       }
 
       const backdrop = `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
