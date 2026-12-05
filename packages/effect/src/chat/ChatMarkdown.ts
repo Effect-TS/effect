@@ -155,16 +155,22 @@ export class ChatMarkdownError<E = never> extends Data.TaggedError("ChatMarkdown
  * - `onPart` runs for every message the call creates, the overflow file
  *   included, uninterruptibly once its post returns, so an interrupt can
  *   neither lose an id nor post the message twice. It has to be quick.
- * - `key` goes on every message the call creates, with no part index, so a
- *   `forward` `history` read finds the keyed messages in `Result.parts`
- *   order. When the write that failed `uncertain` was a `post` or
- *   `nativeStream.start` (`cause.error.op`), a keyed message after the
- *   last of `posted`, or after a message known to precede the reply when
- *   `posted` is empty, is the uncertain part. When it was an `edit`, the
- *   message is already the last of `posted`: fetch it by id. Either way, a
- *   miss leaves the write uncertain. Text sent to carry on starts with
- *   `remainingFence` and a newline when it is set, then `remaining`, under
- *   the same key.
+ * - `key` is stored on every message the call creates, without a part
+ *   index. A `forward` `history` read returns them in `Result.parts` order.
+ *   Choose a key unique to the reply.
+ *
+ * **Gotchas**
+ *
+ * To recover an uncertain chat write, inspect `cause.error.op`:
+ *
+ * - After `post` or `nativeStream.start`, search history for the key after
+ *   the last message in `posted`. If `posted` is empty, start from a
+ *   message known to precede the reply.
+ * - After `edit`, fetch the last message in `posted` by id.
+ *
+ * A history or fetch miss leaves delivery uncertain; it does not mean
+ * resending is safe. To send the remaining text, use the same key and
+ * prepend `remainingFence` and a newline to `remaining` when the fence is set.
  *
  * @stability unstable
  * @category models
@@ -1336,8 +1342,8 @@ export const post = <R = never>(
  * - With a `recipient` and an adapter that has a native stream, the reply is
  *   written by native appends. Otherwise, or when the first native start fails
  *   with `Unsupported`, it posts and then edits. The result and the span say
- *   which ran. A native stream that cannot carry a `key` refuses a keyed
- *   start, so the reply posts and then edits.
+ *   which ran. This fallback also applies when the native stream cannot
+ *   store a supplied `key`.
  * - On an adapter without `edit` the reply is buffered instead: each part is
  *   posted once, when it rolls over or the reply ends, with transport
  *   `post`. Nothing shows until then. An upstream failure or an interrupt

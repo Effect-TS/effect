@@ -80,8 +80,8 @@ import { RetriesDisabled } from "./internal/retries.ts"
  *   opens a modal.
  * - `limits.followUpAge` is there exactly when `commands` is: how long after
  *   a command its `followUp` still works.
- * - `limits.keyLength` is there exactly when `postKey` is: the most a
- *   post's `key` may take, in UTF-16 code units.
+ * - `limits.keyLength` is there exactly when `postKey` is: the maximum
+ *   length of a post's `key`, in UTF-16 code units.
  *
  * **Gotchas**
  *
@@ -113,7 +113,7 @@ export interface Descriptor {
     readonly modalFields?: number | undefined
     /** How long after a command its `followUp` still works. */
     readonly followUpAge?: Duration.Duration | undefined
-    /** The most a post's `key` may take, in UTF-16 code units. */
+    /** Maximum length of a post's `key`, in UTF-16 code units. */
     readonly keyLength?: number | undefined
   }
 }
@@ -194,12 +194,12 @@ export interface User {
  *   with `TooLarge` without calling the platform. Mentions in it notify nobody.
  * - A `post` shows no link preview unless requested through the adapter's
  *   scoped `withPostOptions`. This rule does not cover edits or native streams.
- * - A post's `key` is an opaque label stored with the message and read back
- *   as `ChatMessage.key`, so a post that failed `uncertain` can be looked
- *   for with a `forward` `history` read from a message known to precede
- *   it. It is not an idempotency key: two posts with one key are two
- *   messages that both carry it. An adapter checks it with `checkKey`
- *   before the call.
+ * - A post's `key` is stored with the message and read back as
+ *   `ChatMessage.key`. After an uncertain failure, look for it in a
+ *   `forward` `history` read from a message known to precede the post.
+ *   A miss leaves delivery uncertain. Reusing a key creates a separate
+ *   message; it does not deduplicate posts. Adapters validate keys with
+ *   `checkKey` before posting.
  * - `fetchMessage` fails with `NotFound` for a message that is gone.
  * - `history` pages lazily. `backward` runs newest to oldest, `forward`
  *   oldest to newest, and `from` is exclusive. A thread's oldest message is its
@@ -304,9 +304,9 @@ export interface Ops {
  *   absent for a reply's first message. It tells the adapter which reply the
  *   stream belongs to, so state kept per reply, such as a rate limit's
  *   backoff, carries over a rotation and never passes to another reply.
- * - `key` on `start` is stamped as `post` stamps it. An adapter that
- *   cannot stamp a stream fails `Unsupported`, and the caller falls back to
- *   post-then-edit.
+ * - `start` stores `key` with the message, as `post` does. If the native
+ *   stream cannot store a key, the adapter fails with `Unsupported` so
+ *   `ChatMarkdown.stream` can fall back to posting and editing.
  *
  * @stability unstable
  * @category models
@@ -423,14 +423,13 @@ export const checkMessageLength = (
   )
 
 /**
- * Fails when a post's `key` cannot be stamped: `Unsupported` naming
- * `postKey` on a descriptor without it, and `TooLarge` past
- * `limits.keyLength`. An absent key passes.
+ * Validates a key against the adapter's descriptor. An absent key passes.
+ * A supplied key fails with `Unsupported` naming `postKey` when the
+ * capability is absent, or `TooLarge` when it exceeds `limits.keyLength`.
  *
  * **When to use**
  *
- * Use when implementing `post` and `NativeStream.start` in an adapter, so a
- * key the platform cannot keep fails without a call to the platform.
+ * Use when implementing `post` or `NativeStream.start`, before calling the platform.
  *
  * @stability unstable
  * @category validation

@@ -140,9 +140,8 @@ export type ReplyTo = typeof ReplyTo.Type
  * - `text` is the platform's own content string, verbatim, with mention tokens
  *   and code fences in place. One exception: Slack renders the bot's own
  *   messages with `rich_text` blocks from those blocks as Markdown.
- * - `key` is the `key` a post was sent with, on a platform with
- *   `postKey`. It is set only on the bot's own messages, from the adapter's
- *   own stamp, and an edit keeps it.
+ * - On a platform with `postKey`, `key` is the caller-supplied label read
+ *   from the adapter's metadata on the bot's own messages. Edits preserve it.
  * - `raw` is the platform's message payload, as a JSON value.
  *
  * **Gotchas**

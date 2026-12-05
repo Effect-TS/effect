@@ -478,7 +478,6 @@ export const make = (options: {
 
   // History
 
-  /** A page of a history read, with metadata so a post's key comes back. */
   const page = (op: string, method: string, body: Record<string, unknown>) => (cursor: string | undefined) =>
     call(op, method, { ...body, include_all_metadata: true, cursor }).pipe(
       Effect.map((answer) => [messages(answer), nextCursor(answer)] as const)

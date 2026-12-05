@@ -7,6 +7,5 @@
 "@effect/chat-whatsapp": patch
 ---
 
-Add a `key` option to chat posts and `ChatMarkdown`, read back as `ChatMessage.key` on Slack, so a post that failed `uncertain` can be found in `history`.
-
-Third-party adapters must refuse a keyed post with `ChatAdapter.checkKey`, or they fail the new `unsupported/postKey` conformance rule.
+Add `key` to chat posts and `ChatMarkdown` so callers can find Slack messages in history after an uncertain failure; a history miss leaves delivery uncertain.
+Third-party adapters must validate keys with `ChatAdapter.checkKey` before posting.

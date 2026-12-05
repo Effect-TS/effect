@@ -653,7 +653,7 @@ const makeFake = (options: {
     ...(capabilities.has("nativeStream") ? { nativeStream } : {}),
     post: (thread, content) => {
       const files = content.files ?? []
-      // `attempt` refuses a missing capability before a queued fault, so a refused post leaves the fault queued.
+      // Check capabilities before consuming a queued fault.
       const needs: Array<Capability> = []
       if (files.length > 0) needs.push("files")
       if (content.replyTo !== undefined) needs.push("replyTo")
@@ -1923,7 +1923,7 @@ export const conformance = (options: {
   rule("post/key", ["postKey", "fetchMessage"], (t) =>
     Effect.gen(function*() {
       const most = yield* limit(t, "keyLength")
-      // The empty key and the longest one: both are keys, and neither may be lost.
+      // Preserve both empty and maximum-length keys.
       const key = ""
       const longest = "k".repeat(most)
       const plain = yield* t.post({})
@@ -1940,7 +1940,7 @@ export const conformance = (options: {
           JSON.stringify(fetched.map((message) => message.key))
       )
       if (t.has("history")) {
-        // The read a caller recovers an uncertain post with: forward from a message before it.
+        // Search forward from a known earlier message, as in uncertain-post recovery.
         const keyed = [{ id: first.id, key }, { id: second.id, key }, { id: third.id, key: longest }]
         const history = yield* t.collect(
           t.chat.history(t.thread, { direction: "forward", from: plain.id }).pipe(

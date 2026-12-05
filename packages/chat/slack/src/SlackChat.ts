@@ -228,21 +228,21 @@ export class SlackChat extends Context.Service<SlackChat, {
  *   attach then deletes.
  * - A post with files in a Slack Connect channel is untested.
  * - `replyTo` is not supported.
- * - A post's `key` goes in the message's metadata, as `event_type`
- *   `effect_chat_post` with `{ key }` as its payload, on a post with files
- *   too. Reads ask for `include_all_metadata`, which needs no scope beyond
- *   `*:history`. `limits.keyLength` is 256. Every app and member of the
- *   workspace can read the key. Slack drops metadata that fails a schema an
- *   app manifest declares for that `event_type`, and posts the message
- *   without it. After a post with files fails `uncertain`, a key hit
- *   confirms the message, not that its files are attached.
- * - `chat.startStream` takes no metadata, so a keyed native start fails
- *   `Unsupported` and `ChatMarkdown.stream` posts and then edits.
- * - A thread reads oldest first, so a `backward` read of a thread collects
- *   the whole thread before it emits. To find a keyed post, read `forward`
- *   from a message known to precede it, capped with `Stream.take`. A
- *   commercially distributed app outside the Marketplace may read one page
- *   of 15 messages a minute.
+ * - Posts store `key` in metadata with `event_type: "effect_chat_post"`
+ *   and `event_payload: { key }`, including posts with files.
+ *   `limits.keyLength` is 256 UTF-16 code units. Reads request
+ *   `include_all_metadata`, which needs no scope beyond `*:history`.
+ *   Every app and member of the workspace can read the key.
+ * - If metadata fails the app manifest's schema for `effect_chat_post`,
+ *   Slack posts the message without it. Finding a key after an uncertain
+ *   file post confirms the message, but not its file attachments.
+ * - `chat.startStream` cannot store metadata. Keyed native starts fail
+ *   with `Unsupported`, so `ChatMarkdown.stream` posts and then edits.
+ * - Slack returns thread replies oldest first. A `backward` history read
+ *   therefore collects the whole thread before emitting. To find a keyed
+ *   post, read `forward` from a known earlier message and cap the read with
+ *   `Stream.take`. A miss leaves delivery uncertain. Commercially distributed
+ *   apps outside the Marketplace may be limited to 15 messages per minute.
  * - A message from another app or an incoming webhook (`bot_message`) has
  *   the `bot_id` as its author id. `getUser` on that id fails `NotFound`.
  * - `getUser`'s `raw` is the user from `users.info`, with its `team_id`.
