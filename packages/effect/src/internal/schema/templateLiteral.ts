@@ -12,9 +12,6 @@ const isDigit = (c: string) => c >= "0" && c <= "9"
 const isSign = (c: string) => c === "+" || c === "-"
 
 /** @internal */
-export const finitePattern = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?"
-
-/** @internal */
 export const compile = memoize((ast: TemplateLiteral): ReadonlyArray<State> | null => {
   const parts = ast.encodedParts
   if (
@@ -40,7 +37,7 @@ export const compile = memoize((ast: TemplateLiteral): ReadonlyArray<State> | nu
       const self = states.length
       next = add(() => self, next)
     } else {
-      // Each digit run in finitePattern can finish the number or continue
+      // Each digit run in SchemaAST.FINITE_PATTERN can finish the number or continue
       // into the next component. A sign alone can never finish it.
       const digits = (after = noTransition): State["consume"] => {
         const run: number = add((c) => isDigit(c) ? run : after(c), next)

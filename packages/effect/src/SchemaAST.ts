@@ -2632,7 +2632,7 @@ const addIssue = (
  * every split of a long digit run.
  * @internal
  */
-export const FINITE_PATTERN = FlatTemplate.finitePattern
+export const FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?"
 
 /**
  * Returns the object keys that match the index signature parameter schema.
