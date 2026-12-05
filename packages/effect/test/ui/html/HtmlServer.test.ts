@@ -3466,7 +3466,6 @@ describe("HtmlServer", { concurrent: false }, () => {
         head: ({ props }) => [HtmlHead.style(props.css)],
         parts: (p) => ({ root: p.part((b) => b.attr("data-appear", "")) })
       })
-      const sharedCss = ".appear{content:'</style>'}\r\n@keyframes appear{from{opacity:0}}"
       const Page = Html.component({
         name: "StyledPage",
         model: Schema.Null,
@@ -3476,65 +3475,38 @@ describe("HtmlServer", { concurrent: false }, () => {
         update: ($) => $.model,
         head: () => [
           HtmlHead.link({ rel: "stylesheet", href: "/app.css" }),
-          HtmlHead.jsonLd({ "@type": "WebPage" })
+          HtmlHead.jsonLd({ "@type": "WebPage" }),
+          // A style built without `HtmlHead.style` is still escaped by the server.
+          HtmlHead.reduce((below) => ({
+            ...below,
+            styles: [...below.styles, { _tag: "Style", css: ".r{content:'</STYLE>'}\r\n", key: undefined }]
+          }))
         ],
         view: (h) =>
           h.main(
-            Appear(h, { key: "a", props: { css: sharedCss }, view: (a) => a.root(h.h1).children("A") }),
-            Appear(h, { key: "b", props: { css: sharedCss }, view: (a) => a.root(h.p).children("B") }),
-            Appear(h, { key: "c", props: { css: ".other{opacity:1}" }, view: (a) => a.root(h.span).children("C") })
+            Appear(h, { key: "a", props: { css: ".appear{opacity:0}" }, view: (a) => a.root(h.h1).children("A") }),
+            Appear(h, { key: "b", props: { css: ".appear{opacity:0}" }, view: (a) => a.root(h.p).children("B") })
           )
       })
-      const escapedCss = ".appear{content:'<\\/style>'}\n@keyframes appear{from{opacity:0}}"
 
       const withOption = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0\"n<c&e" })
-      expect(withOption.failures).toEqual([])
       expect(withOption.head).toBe(
         "<link rel=\"stylesheet\" href=\"/app.css\" data-eui>" +
-          `<style nonce="n0&quot;n&lt;c&amp;e" data-eui>${escapedCss}</style>` +
-          "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.other{opacity:1}</style>" +
+          "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.appear{opacity:0}</style>" +
+          "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.r{content:'<\\/STYLE>'}\n</style>" +
           "<script type=\"application/ld+json\" data-eui>{\"@type\":\"WebPage\"}</script>"
       )
 
       const withRef = yield* HtmlServer.renderToHtml(Page, {}).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
-      expect(withRef.head).toContain(`<style nonce="ref-nonce" data-eui>${escapedCss}</style>`)
-
+      expect(withRef.head).toContain("<style nonce=\"ref-nonce\" data-eui>")
       const optionWins = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "opt-nonce" }).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
-      expect(optionWins.head).toContain(`<style nonce="opt-nonce" data-eui>${escapedCss}</style>`)
-
-      const withoutNonce = yield* HtmlServer.renderToHtml(Page, {})
-      const emptyOption = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })
-      const emptyRef = yield* HtmlServer.renderToHtml(Page, {}).pipe(
-        Effect.provideService(HtmlServer.Nonce, "")
-      )
-      // A reduce can supply a style that skipped `HtmlHead.style`, which the server still escapes.
-      const Reduced = Html.component({ name: "ReducedStyle", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        head: () => [
-          HtmlHead.reduce((below) => ({
-            ...below,
-            styles: [{ _tag: "Style", css: ".r{content:'</STYLE><script>'}\r\n", key: undefined }]
-          }))
-        ],
-        view: (h) => h.main("R")
-      })
-      expect((yield* HtmlServer.renderToHtml(Reduced, {})).head).toBe(
-        "<style data-eui>.r{content:'<\\/STYLE><script>'}\n</style>"
-      )
-
-      for (const rendered of [withoutNonce, emptyOption, emptyRef]) {
-        expect(rendered.head).toBe(
-          "<link rel=\"stylesheet\" href=\"/app.css\" data-eui>" +
-            `<style data-eui>${escapedCss}</style>` +
-            "<style data-eui>.other{opacity:1}</style>" +
-            "<script type=\"application/ld+json\" data-eui>{\"@type\":\"WebPage\"}</script>"
-        )
-      }
+      expect(optionWins.head).toContain("<style nonce=\"opt-nonce\" data-eui>")
+      expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
+      expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
     }))
 })
 

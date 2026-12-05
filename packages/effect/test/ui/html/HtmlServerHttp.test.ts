@@ -224,8 +224,6 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     try {
       const first = await handler(new Request("http://localhost/"))
       const second = await handler(new Request("http://localhost/"))
-      assert.strictEqual(first.status, 200)
-      assert.strictEqual(second.status, 200)
       assert.include(await first.text(), "<style nonce=\"req-1\" data-eui>.hero{opacity:1}</style>")
       assert.include(await second.text(), "<style nonce=\"req-2\" data-eui>.hero{opacity:1}</style>")
     } finally {

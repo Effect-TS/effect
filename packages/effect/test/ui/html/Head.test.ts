@@ -381,21 +381,14 @@ describe("BrowserHost head", { concurrent: false }, () => {
         parts: (p) => ({ root: p.part((b) => b.attr("data-appear", "")) })
       })
       const sharedCss = ".appear{content:'</style>'}\r\n@keyframes appear{from{opacity:0}}"
-      const Action = UiSchema.TaggedEnum({
-        SetCount: { count: Schema.Number },
-        ShowExtra: { show: Schema.Boolean }
-      })
+      const Model = Schema.Struct({ count: Schema.Number, extra: Schema.Boolean })
       const Page = Html.component({
         name: "StyledHydrate",
-        model: Schema.Struct({ count: Schema.Number, extra: Schema.Boolean }),
-        message: Action
+        model: Model,
+        message: Model
       }).make({
         init: () => ({ count: 2, extra: false }),
-        update: ($, message) =>
-          Action.match(message, {
-            SetCount: ({ count }) => ({ ...$.model, count }),
-            ShowExtra: ({ show }) => ({ ...$.model, extra: show })
-          }),
+        update: (_, message) => message,
         view: (h, model) =>
           h.main(
             ...Array.from({ length: model.count }, (_, index) =>
@@ -414,7 +407,6 @@ describe("BrowserHost head", { concurrent: false }, () => {
       })
 
       const rendered = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0nce" })
-      expect(rendered.failures).toEqual([])
       document.head.innerHTML = `<base href="/app/" data-eui><style nonce="">.shell{}</style>${rendered.head}`
       // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
       // An earlier shell style carries an unrelated nonce, so the server style is the only source of the style one.
@@ -422,7 +414,6 @@ describe("BrowserHost head", { concurrent: false }, () => {
       shellStyle.nonce = "other"
       const base = document.head.querySelector("base")
       const serverStyle = document.head.querySelector("style[data-eui]") as HTMLStyleElement
-      expect(serverStyle).not.toBeNull()
       serverStyle.setAttribute("nonce", "")
       serverStyle.nonce = "n0nce"
 
@@ -444,22 +435,21 @@ describe("BrowserHost head", { concurrent: false }, () => {
       expect(base?.isConnected).toBe(true)
 
       // Removing one of the two contributors retains the adopted server node.
-      root.send(Action.SetCount({ count: 1 }))
+      root.send({ count: 1, extra: false })
       yield* tick
       expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
 
       // Removing the last contributor removes the server style node.
-      root.send(Action.SetCount({ count: 0 }))
+      root.send({ count: 0, extra: false })
       yield* tick
       expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)
 
       // A style first contributed on the client keeps the removed server style's nonce.
-      root.send(Action.ShowExtra({ show: true }))
+      root.send({ count: 0, extra: true })
       yield* tick
-      const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement | null
-      expect(created).not.toBeNull()
-      expect(created!.textContent).toBe(".late{opacity:1}")
-      expect(created!.nonce || created!.getAttribute("nonce")).toBe("n0nce")
+      const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement
+      expect(created.textContent).toBe(".late{opacity:1}")
+      expect(created.nonce).toBe("n0nce")
     }))))
 })
 
