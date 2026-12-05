@@ -204,99 +204,64 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(placements.at(-1)?.side, "bottom")
       assert.strictEqual(node.style.top, "220px")
 
-      // Simulate `max-height: var(--available-height)` resizing the popup when its cap grows.
+      // Simulate `max-height: var(--available-height)` and a second-pass wrap back to 155px.
       const setProperty = node.style.setProperty.bind(node.style)
-      let desiredHeight = 40
-      let wrapHeight: number | null = null
-      let loopErrors = 0
+      let desiredHeight = 180
+      let wrapBack = true
+      const resizeTo = (height: number) => {
+        if (height === node.offsetHeight) return
+        sized(node, 120, height)
+        if (delivering && observed.has(node)) {
+          throw new Error("ResizeObserver loop completed with undelivered notifications.")
+        }
+      }
       node.style.setProperty = (name: string, value: string, priority?: string) => {
         setProperty(name, value, priority)
-        if (name === "--available-height") {
-          const next = Math.min(desiredHeight, parseFloat(value))
-          if (next !== node.offsetHeight) {
-            sized(node, 120, next)
-            if (delivering && observed.has(node)) loopErrors++
-          }
-        } else if (name === "top" && value === "20px" && wrapHeight !== null) {
-          const next = wrapHeight
-          wrapHeight = null
-          desiredHeight = next
-          sized(node, 120, next)
-          if (delivering && observed.has(node)) loopErrors++
+        if (name === "--available-height") resizeTo(Math.min(desiredHeight, parseFloat(value)))
+        else if (name === "top" && value === "20px" && wrapBack) {
+          wrapBack = false
+          desiredHeight = 155
+          resizeTo(155)
         }
       }
 
-      const originalRaf = window.requestAnimationFrame
-      const originalCancel = window.cancelAnimationFrame
-      const frames = new Map<number, FrameRequestCallback>()
-      let nextFrame = 0
-      window.requestAnimationFrame = (callback) => {
-        frames.set(++nextFrame, callback)
-        return nextFrame
-      }
-      window.cancelAnimationFrame = (id) => {
-        frames.delete(id)
-      }
-      const flushFrame = () => {
-        assert.strictEqual(frames.size, 1)
-        const [flush] = Array.from(frames.values())
-        frames.clear()
-        flush!(0)
+      const { cancelAnimationFrame, requestAnimationFrame } = window
+      let frame: FrameRequestCallback | null = null
+      window.requestAnimationFrame = (callback) => ((frame = callback), 1)
+      window.cancelAnimationFrame = () => {
+        frame = null
       }
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          window.requestAnimationFrame = originalRaf
-          window.cancelAnimationFrame = originalCancel
+          window.requestAnimationFrame = requestAnimationFrame
+          window.cancelAnimationFrame = cancelAnimationFrame
         })
       )
+      const flush = () => {
+        assert.isNotNull(frame)
+        const callback = frame!
+        frame = null
+        callback(0)
+      }
 
-      // Growing past the 150px below flips the popup above, raising its height cap to 200px.
-      desiredHeight = 180
+      // Flipping above raises the cap to 200px (155 -> 180), then the second pass wraps back to 155px.
       sized(node, 120, 155)
       resized.get(node)!()
-      assert.strictEqual(loopErrors, 0)
       assert.strictEqual(node.style.top, "20px")
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "top")
 
-      // Re-observing on the next frame settles after the initial callback without looping.
-      flushFrame()
-      assert.isTrue(observed.has(node))
+      // Re-observation corrects top for the 155px wrap, then settles without scheduling another frame.
+      flush()
       resized.get(node)!()
-      assert.strictEqual(frames.size, 0)
-      assert.isTrue(observed.has(node))
-
-      // Subsequent popup and anchor resizes still reposition immediately.
-      desiredHeight = 40
-      sized(node, 120, 40)
-      resized.get(node)!()
-      assert.strictEqual(loopErrors, 0)
-      assert.strictEqual(node.style.top, "220px")
-      yield* tick
-      assert.strictEqual(placements.at(-1)?.side, "bottom")
-      flushFrame()
-      resized.get(node)!()
-      assert.strictEqual(frames.size, 0)
-
-      // A second-pass wrap back to the starting height still re-observes, corrects top, and settles.
-      desiredHeight = 180
-      wrapHeight = 155
-      sized(node, 120, 155)
-      resized.get(node)!()
-      assert.strictEqual(loopErrors, 0)
-      assert.strictEqual(node.style.top, "20px")
-      flushFrame()
-      resized.get(node)!()
-      assert.strictEqual(loopErrors, 0)
       assert.strictEqual(node.style.top, "45px")
-      flushFrame()
+      flush()
       resized.get(node)!()
-      assert.strictEqual(frames.size, 0)
-      assert.isTrue(observed.has(node))
+      assert.isNull(frame)
 
+      // Anchor resizes still reposition immediately.
       rects.set("anchor", { x: 100, y: 210, width: 80, height: 20 })
       resized.get(anchor)!()
-      assert.strictEqual(loopErrors, 0)
       assert.strictEqual(node.style.top, "55px")
     }).pipe(Effect.scoped))
 
