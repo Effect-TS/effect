@@ -62,14 +62,13 @@ import { AppRoute } from "../fixtures/routes.ts"
 //
 // A query goes in the slice of the service it reads. Calling the API client
 // doesn't count. When that leaves no service, or services from more than one
-// slice, the query goes in the slice named after the domain type it returns
-// (rule 2). A slice is flat: `notes/Notes.ts`, `notes/GetNote.ts`.
+// slice, the query goes in the slice named after the domain type it returns.
+// A slice has no subfolders.
 //
 // Every component lives in the top-level `components/`, whatever it
 // imports. One with several files of its own gets a subfolder named after
 // it, in lower case with hyphens between words
-// (`components/sharing-panel/SharingPanel.ts`). No component lives in a
-// slice, and a component never starts a slice.
+// (`components/sharing-panel/SharingPanel.ts`).
 //
 // `domain/` starts flat, and grows a subfolder only once it is hard to scan,
 // and only for several files. The subfolder is named after the main type in
@@ -81,12 +80,12 @@ import { AppRoute } from "../fixtures/routes.ts"
 //   domain ← slices (services ← queries) ← components ← pages ← App.ts, entries
 //
 // A slice can import another slice, but never in a circle: if `orders/`
-// imports `api/`, nothing in `api/` imports `orders/`. A slice never
-// imports `components/` or `pages/`. `domain/` imports only `domain/` and
-// packages. `kit/` imports no app code, and components and pages can import
-// it. `server/` imports `domain` and the slices' services. Only `App.ts`
-// imports pages. An RPC group or `HttpApi` that a service and the server
-// both import is a Schema, so it goes in `domain/`.
+// imports `api/`, nothing in `api/` imports `orders/`. `domain/`
+// imports only `domain/` and packages. `kit/` imports no app code, and
+// components and pages can import it. `server/` imports `domain` and the
+// slices' services. Only `App.ts` imports pages. An RPC group or `HttpApi`
+// that a service and the server both import is a Schema, so it goes in
+// `domain/`.
 //
 // One subpath import in the app's package.json covers every folder:
 //
