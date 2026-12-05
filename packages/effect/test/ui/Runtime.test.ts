@@ -7776,9 +7776,8 @@ describe("Runtime", () => {
                 Subscription.direct<null, boolean, Greeter>(name, undefined, null, (context, { emit }) => {
                   const room = Context.get(context, Greeter).room
                   attached.push(`${name}@${room}`)
-                  // c drops a while reattaching, before a starts.
                   if (name === "c" && room === "b") emit(false)
-                  // Dropped: a has stopped by the time it cleans up.
+                  // Cleanup messages must be ignored after the subscription is removed.
                   return () => name === "a" && emit(false)
                 })
               )

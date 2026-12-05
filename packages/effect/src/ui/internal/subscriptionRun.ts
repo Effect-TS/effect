@@ -31,7 +31,7 @@ const drawn = (inst: Kernel.Instance): boolean => {
 
 interface State {
   readonly running: Map<string, Running>
-  // The latest declaration by key, in declared order.
+  // Preserve declaration order when restarting subscriptions after a Layer swap.
   declared: Map<string, Subscription.Subscription<any, any>>
 }
 
@@ -136,8 +136,8 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
   reconcile(inst, state.running, byKey)
 }
 
-// Installs every new entry before starting any, so a start that dispatches
-// and drops a later one leaves it to fail its identity check.
+// Register all entries before starting any. If a start dispatches a message that
+// removes a later entry, that entry's identity check prevents it from starting.
 const reconcile = (
   inst: Kernel.Instance,
   subscriptions: Map<string, Running>,
@@ -204,7 +204,7 @@ const stopAll = (
   made: Map<string, Running>,
   waits: Array<Fiber.Fiber<unknown, unknown>>
 ): void => {
-  // Detached first, so a cleanup that dispatches can't reach the live map.
+  // Remove entries before cleanup so their identity checks reject cleanup messages.
   const stopping = [...made.values()]
   made.clear()
   for (const running of stopping) {

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Avoid evaluating a component's `subscriptions` declaration twice when a keyed `Component.provide` swaps its `Layer`.
+Avoid evaluating `subscriptions` twice when a `Component.provide` key changes on a component without queries. Subscriptions restart against the replacement `Layer` in their latest declared order.
