@@ -49,9 +49,9 @@ export const RegistryContext = React.createContext<AtomRegistry.AtomRegistry>(At
   defaultIdleTTL: 400
 }))
 
-// Activity cleans up passive effects on hide while keeping the subtree, so
-// disposal follows an insertion effect. Before React 19.2 those are not
-// cleaned up when a suspended subtree unmounts, and Activity does not exist.
+// Insertion effects stay active while Activity hides the subtree. Fall back to
+// passive effects on React 19.0/19.1, which lack Activity and skip insertion
+// effect cleanup when a suspended subtree unmounts.
 const useUnmountEffect = "Activity" in (React as object) ? React.useInsertionEffect : React.useEffect
 
 /**
