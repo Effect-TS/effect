@@ -8561,21 +8561,26 @@ const throttleEnforceEffect = <A, E, R, E2, R2>(
     Effect.clockWith((clock) => {
       const durationMs = Duration.toMillis(Duration.fromInputUnsafe(duration))
       const max = units + burst < 0 ? Number.POSITIVE_INFINITY : units + burst
+      const readTime = durationMs > 0
+        ? () => clock.monotonicTimeNanosUnsafe()
+        : () => clock.currentTimeMillisUnsafe()
       let tokens = units
-      let timestampMs = clock.currentTimeMillisUnsafe()
+      let timestamp = readTime()
 
       return Effect.succeed(
         Effect.flatMap(pull, function loop(arr): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, E | E2, void, R | R2> {
           return Effect.flatMap(cost(arr), (weight) => {
-            const currentMs = clock.currentTimeMillisUnsafe()
-            const elapsed = currentMs - timestampMs
-            const cycles = elapsed / durationMs
+            const current = readTime()
+            const elapsedMs = typeof current === "bigint" && typeof timestamp === "bigint"
+              ? Number(current - timestamp) / 1_000_000
+              : Number(current) - Number(timestamp)
+            const cycles = elapsedMs / durationMs
             const sum = tokens + (cycles * units)
             const available = sum < 0 ? max : Math.min(sum, max)
 
             if (weight <= available) {
               tokens = available - weight
-              timestampMs = currentMs
+              timestamp = current
               return Effect.succeed(arr)
             }
 
