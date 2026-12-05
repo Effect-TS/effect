@@ -68,30 +68,21 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
     ? url
     : `${url}${url.includes("?") ? "&" : "?"}${pairs.join("&")}`
 
-const dotSegment = /^(?:\.|%2e){1,2}$/i
+// Dot segments, control characters, backslashes, query and fragment delimiters, and a trailing
+// space, which URL parsers strip before resolving dot segments.
 // oxlint-disable-next-line no-control-regex
-const unsafePath = /[\u0000-\u001f\\]/
-// oxlint-disable-next-line no-control-regex
-const unsafeSegment = /[\u0000-\u001f\\?#]/
+const unsafeSegment = /^(?:\.|%2e){1,2}$|[\u0000-\u001f\\?#]| $/i
 
 /**
- * Whether a raw path segment is non-empty, not a dot segment, and free of
- * control characters, backslashes, or query/fragment delimiters.
+ * Whether a raw path segment is non-empty and none of the above.
  *
  * @internal
  */
-export const isSafePathSegment = (segment: string): boolean =>
-  segment !== "" && !segment.endsWith(" ") && !dotSegment.test(segment) && !unsafeSegment.test(segment)
+export const isSafePathSegment = (segment: string): boolean => segment !== "" && !unsafeSegment.test(segment)
 
-const isSafeLocalPath = (path: string): boolean => {
-  if (!path.startsWith("/") || path.startsWith("//") || path.endsWith(" ") || unsafePath.test(path)) {
-    return false
-  }
-  for (const segment of path.slice(1).split("/")) {
-    if (dotSegment.test(segment)) return false
-  }
-  return true
-}
+const isSafeLocalPath = (path: string): boolean =>
+  path.startsWith("/") && !path.startsWith("//") &&
+  !path.slice(1).split("/").some((segment) => unsafeSegment.test(segment))
 
 /**
  * The URL a resolved one is replaced with, on the server and in the Router: a redirect or a
@@ -112,12 +103,7 @@ export const canonical = (
   const safePath = url.startsWith("#") || isSafeLocalPath(path)
     ? path
     : routes.printPath(resolved.route)
-  if (at < 0) return safePath
-  if (resolved.invalid.length === 0) {
-    return safePath === path ? url : `${safePath}${url.slice(at)}`
-  }
-  return withPairs(
-    safePath,
-    pairsWithout(url, new Set(resolved.invalid))
-  )
+  return at < 0 || resolved.invalid.length === 0
+    ? safePath + url.slice(path.length)
+    : withPairs(safePath, pairsWithout(url, new Set(resolved.invalid)))
 }
