@@ -1790,6 +1790,9 @@ export const makeStorageSql: (
   // rows under a fresh lock, so a settlement only matches the acquisition it
   // belongs to, even after the same store re-claims a lapsed row.
   const held = new Set<Element>()
+  // Closed while nothing is held, so an idle store does not wake every
+  // `lockRefreshInterval`
+  const holding = Latch.makeUnsafe(false)
   const refreshLocks: Effect.Effect<void, SqlError> = Effect.suspend((): Effect.Effect<void, SqlError> => {
     if (held.size === 0) return Effect.void
     const sequences = new Set<number | string>()
@@ -1861,10 +1864,29 @@ export const makeStorageSql: (
       element
     )
 
-  yield* refreshLocks.pipe(
-    Effect.tapCause(Effect.logWarning),
-    Effect.retry(Schedule.spaced(500)),
-    Effect.schedule(Schedule.fixed(lockRefreshInterval)),
+  const lockRefreshMillis = Duration.toMillis(lockRefreshInterval)
+  // Refreshes at a fixed rate while elements are held, as a lock expires
+  // relative to when the previous refresh started
+  yield* Effect.gen(function*() {
+    while (true) {
+      if (held.size === 0) {
+        while (held.size === 0) {
+          holding.closeUnsafe()
+          yield* holding.await
+        }
+        yield* Effect.sleep(lockRefreshInterval)
+        if (held.size === 0) continue
+      }
+      const startedAt = yield* Clock.currentTimeMillis
+      yield* refreshLocks.pipe(
+        Effect.tapCause(Effect.logWarning),
+        Effect.retry(Schedule.spaced(500))
+      )
+      if (held.size === 0) continue
+      const elapsed = Math.max(0, (yield* Clock.currentTimeMillis) - startedAt)
+      yield* Effect.sleep(Math.max(0, lockRefreshMillis - elapsed))
+    }
+  }).pipe(
     Effect.annotateLogs({
       package: "@effect/sql",
       module: "SqlPersistedQueue",
@@ -2022,6 +2044,7 @@ export const makeStorageSql: (
             row.lock = lock
             held.add(row)
           }
+          holding.openUnsafe()
           yield* Queue.offerAll(queue, results)
           yield* takenLatch.await
           yield* Effect.yieldNow
