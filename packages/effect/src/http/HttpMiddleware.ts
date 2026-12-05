@@ -215,8 +215,9 @@ export const TracerHeaderFilter = Context.Reference<
   defaultValue: () => constFalse
 })
 
+// The marker holds the middleware itself, so a copy on another function does not match.
 const addsNoFinalizers = <M extends HttpMiddleware>(middleware: M): M =>
-  Object.assign(middleware, { [AddsNoFinalizers]: true })
+  Object.defineProperty(middleware, AddsNoFinalizers, { value: middleware })
 
 /**
  * Middleware that logs sent HTTP responses with request method, request URL, and response status annotations.

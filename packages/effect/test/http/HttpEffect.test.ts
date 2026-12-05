@@ -2,7 +2,14 @@ import { describe, it, test } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Cause, Context, Effect, ErrorReporter, Exit, Option, References, Schema, Scope, Stream, Tracer } from "effect"
 import { identity } from "effect/Function"
-import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http"
+import {
+  HttpEffect,
+  HttpMiddleware,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerRespondable,
+  HttpServerResponse
+} from "effect/http"
 import * as Layer from "effect/Layer"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
@@ -806,10 +813,14 @@ describe("HttpEffect", () => {
           controller = c
         }
       })
-      // The middleware adds its finalizer after the response is sent.
+      // The middleware adds its finalizer after the response is sent, and copies the logger's properties.
       const handler = HttpEffect.toWebHandler(
         Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))),
-        (app) => Effect.tap(app, () => Effect.addFinalizer(() => Effect.sync(() => (finalized = true))))
+        Object.assign(
+          (app: Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, any>) =>
+            Effect.tap(app, () => Effect.addFinalizer(() => Effect.sync(() => (finalized = true)))),
+          HttpMiddleware.logger
+        )
       )
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(finalized, false)

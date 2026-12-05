@@ -432,7 +432,7 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
 {
   const resolveSymbol = Symbol.for("@effect/platform/HttpApp/resolve")
   // Other middleware can add request finalizers after the response is sent.
-  const canPassThrough = middleware === undefined || requestState.AddsNoFinalizers in middleware
+  const canPassThrough = middleware === undefined || (middleware as any)[requestState.AddsNoFinalizers] === middleware
   const httpApp = toHandled(self, (request, response) => {
     const withoutBody = request.method === "HEAD"
     let signal: AbortSignal | undefined = (request.source as globalThis.Request).signal
