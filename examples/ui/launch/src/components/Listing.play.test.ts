@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { Page } from "./counter/effect/Page.ts"
+import { Page } from "./counter-page/Page.ts"
 import { Listing } from "./Listing.ts"
 
 const snippet = (name: string): Snippet => ({
