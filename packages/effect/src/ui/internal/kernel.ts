@@ -301,7 +301,8 @@ export interface Flushes {
 }
 
 /**
- * The tree of the root a fiber runs under, for `Renderer.onFlush`.
+ * The tree of the root a fiber runs under, set by `mount` for every root,
+ * for `Renderer.onFlush`.
  *
  * @internal
  */
@@ -960,7 +961,6 @@ const byPathLength = (a: Instance, b: Instance): number => b.path.length - a.pat
 const renderDirty = (inst: Instance): void => {
   const log = inst.tree.log
   inst.tree.drew = true
-  inst.tree.flushes?.writing()
   if (log !== undefined) log(inst, rendering)
   render(inst)
   if (log !== undefined) log(inst, rendered)
@@ -1302,6 +1302,7 @@ const render = (inst: Instance): void => {
     if ((inst.at?.v as View.Child<any, any> | undefined)?.bound !== undefined) follow(inst)
     return
   }
+  inst.tree.flushes?.writing()
   const outer = slot
   const from = born.length
   const fallbacks = shown

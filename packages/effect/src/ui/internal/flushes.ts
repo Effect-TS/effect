@@ -14,50 +14,49 @@ interface Hook {
   readonly before: (() => void) | undefined
   readonly after: (() => void) | undefined
   readonly context: Context.Context<never>
-  live: boolean
+  // Whether this hook ran `before` in the current pair and its `after` is still due.
+  due: boolean
 }
 
 class Flushes implements Kernel.Flushes {
-  // Replaced, never mutated, so a pair can keep the hooks it opened with.
-  hooks: ReadonlyArray<Hook> = []
-  // The hooks of the pair a write opened, until the commit that follows.
-  open: ReadonlyArray<Hook> | undefined = undefined
-  // The hooks of a committed pair, from `next` on, whose `after` is due.
-  due: ReadonlyArray<Hook> | undefined = undefined
-  next = 0
+  // A Set visits what's added while iterating and skips what's deleted.
+  readonly hooks = new Set<Hook>()
+  // "open" from a write until the commit, then "committed" until each `after` ran.
+  phase: "idle" | "open" | "committed" = "idle"
   readonly tree: Kernel.Tree
   constructor(tree: Kernel.Tree) {
     this.tree = tree
   }
   writing(): void {
-    if (this.open !== undefined) return
     // A write from an `after` or a `committed` callback ends the last pair
-    // first, so each hook gets its `after` before its next `before`.
+    // first, so each hook gets its `after` before its next `before`. An
+    // `after` that writes opens the next pair itself.
     this.flushed()
-    // An `after` that wrote opened the pair already.
-    if (this.open !== undefined) return
-    const open = this.open = this.hooks
+    if (this.phase === "open") return
+    this.phase = "open"
     // A write outside a flush still gets the flush that commits it.
     Kernel.wake(this.tree)
-    for (let index = 0; index < open.length; index++) call(open[index]!, "before")
+    for (const hook of this.hooks) {
+      hook.due = true
+      call(hook, hook.before, "before")
+    }
   }
   committing(): void {
-    if (this.open === undefined) return
-    this.due = this.open
-    this.next = 0
-    this.open = undefined
+    if (this.phase === "open") this.phase = "committed"
   }
   flushed(): void {
-    const due = this.due
-    if (due === undefined) return
-    while (this.due === due && this.next < due.length) call(due[this.next++]!, "after")
-    if (this.due === due) this.due = undefined
+    for (const hook of this.hooks) {
+      if (this.phase !== "committed") return
+      if (!hook.due) continue
+      hook.due = false
+      call(hook, hook.after, "after")
+    }
+    if (this.phase === "committed") this.phase = "idle"
   }
 }
 
-const call = (hook: Hook, phase: "before" | "after"): void => {
-  const f = hook[phase]
-  if (!hook.live || f === undefined) return
+const call = (hook: Hook, f: (() => void) | undefined, phase: "before" | "after"): void => {
+  if (f === undefined) return
   try {
     f()
   } catch (error) {
@@ -80,15 +79,14 @@ export const onFlush = (options: {
       before: options.before,
       after: options.after,
       context: context as Context.Context<never>,
-      live: true
+      due: false
     }
-    flushes.hooks = [...flushes.hooks, hook]
+    flushes.hooks.add(hook)
     return Scope.addFinalizer(
       Context.get(context, Scope.Scope),
       Effect.sync(() => {
-        hook.live = false
-        flushes.hooks = flushes.hooks.filter((each) => each !== hook)
-        if (flushes.hooks.length === 0 && tree.flushes === flushes) tree.flushes = undefined
+        flushes.hooks.delete(hook)
+        if (flushes.hooks.size === 0) tree.flushes = undefined
       })
     )
   })
