@@ -75,6 +75,18 @@ export const templateLiteralLinearInvalid = decodeParserCase(
   false
 )
 
+export const templateLiteralAdjacentNumbersValid = decodeParserCase(
+  Schema.TemplateLiteralParser([Schema.String, "/", Schema.Number, Schema.Number]),
+  "events/daily/1234",
+  true
+)
+
+export const templateLiteralNumberWithUnit = decodeParserCase(
+  Schema.TemplateLiteralParser([Schema.Number, Schema.String]),
+  "12.5 kilograms",
+  true
+)
+
 const templateLiteralBacktracking = Schema.TemplateLiteralParser([
   Schema.String,
   ":",

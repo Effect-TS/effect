@@ -23,6 +23,7 @@ import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
 import * as InternalSchemaCause from "./internal/schema/cause.ts"
 import * as InternalParser from "./internal/schema/parser.ts"
+import * as FlatTemplate from "./internal/schema/templateLiteral.ts"
 import * as Pipeable from "./Pipeable.ts"
 import * as Predicate from "./Predicate.ts"
 import * as Result from "./Result.ts"
@@ -4967,6 +4968,8 @@ function segmentTemplateLiteralParts(
 
   const out = new Array<string>(parts.length)
   let failures: Set<number> | undefined
+  let attemptsLeft = parts.length
+  let flat: ReturnType<typeof FlatTemplate.compile> = null
   function go(i: number, pos: number): boolean {
     if (i === parts.length) return pos === inputLength
     if (failures?.has(i * (inputLength + 1) + pos)) return false
@@ -4989,6 +4992,13 @@ function segmentTemplateLiteralParts(
       const anchor = literals[i + 1]
       let end = anchor === undefined ? maximumEnd : input.lastIndexOf(anchor, maximumEnd)
       while (end >= pos) {
+        // Give short, greedy matches one candidate per part on average. Bound
+        // these attempts across the whole search, including recursive calls.
+        if (--attemptsLeft < 0) {
+          flat ??= FlatTemplate.compile(ast)
+          if (flat) return false
+          attemptsLeft = Infinity // The general search handles all other part types and checks.
+        }
         const s = input.slice(pos, end)
         if (part.matchPart(s, options) !== undefined && go(i + 1, end)) {
           out[i] = s
@@ -5002,7 +5012,8 @@ function segmentTemplateLiteralParts(
     failures.add(i * (inputLength + 1) + pos)
     return false
   }
-  return go(0, 0) ? out : undefined
+  if (go(0, 0)) return out
+  return flat ? FlatTemplate.segment(flat, input) : undefined
 }
 
 /** @internal */

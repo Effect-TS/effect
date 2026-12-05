@@ -1297,6 +1297,29 @@
               "size": 5
             },
             {
+              "name": "template-literal-adjacent-numbers-valid",
+              "export": "templateLiteralAdjacentNumbersValid",
+              "scenario": "template-literal-adjacent-numbers-valid",
+              "family": "template-literal",
+              "astTags": [
+                "TemplateLiteral",
+                "Arrays",
+                "String",
+                "Number"
+              ],
+              "path": "valid",
+              "size": 4
+            },
+            {
+              "name": "template-literal-number-with-unit",
+              "export": "templateLiteralNumberWithUnit",
+              "scenario": "template-literal-number-with-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "Number", "String"],
+              "path": "valid",
+              "size": 2
+            },
+            {
               "name": "template-literal-backtracking-valid",
               "export": "templateLiteralBacktrackingValid",
               "scenario": "template-literal-backtracking-valid",
