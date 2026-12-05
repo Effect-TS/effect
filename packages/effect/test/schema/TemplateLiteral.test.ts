@@ -1,7 +1,52 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Schema, SchemaAST, SchemaGetter, SchemaTransformation } from "effect"
+import * as FlatTemplate from "effect/internal/schema/templateLiteral"
 
 describe("TemplateLiteral", () => {
+  it("bounds the number of whole-prefix checks independently of the input length", () => {
+    let checks = 0
+    const number = new Proxy(new SchemaAST.Number(), {
+      get(target, key, receiver) {
+        if (key === "matchPart") checks++
+        return Reflect.get(target, key, receiver)
+      }
+    })
+    const template = new SchemaAST.TemplateLiteral([number, new SchemaAST.String()])
+    for (const length of [8, 64, 512]) {
+      checks = 0
+      const input = "12" + " units".repeat(length)
+      assert.strictEqual(template.matchPart(input, {}), input)
+      assert.isAtMost(checks, template.parts.length)
+    }
+  })
+
+  it("visits each matching state at most once per character", () => {
+    const template = Schema.TemplateLiteral([Schema.String, "::", Schema.Number, Schema.Number]).ast
+    const states = FlatTemplate.compile(template)!
+    let reads = 0
+    const counted = states.map((state) => ({
+      ...state,
+      consume(char: string) {
+        reads++
+        return state.consume(char)
+      }
+    }))
+    for (const length of [8, 64, 512]) {
+      const prefix = "section::".repeat(length)
+      const input = prefix + "::123"
+      reads = 0
+      assert.deepStrictEqual(FlatTemplate.segment(counted, input), [prefix, "::", "12", "3"])
+      assert.isAtMost(reads, states.length * input.length)
+    }
+  })
+
+  it("uses the same numeric splits when selecting record keys", () => {
+    const key = Schema.TemplateLiteral(["v", Schema.Number, Schema.Number])
+    const decode = Schema.decodeUnknownSync(Schema.Record(key, Schema.String))
+    const selected = { v12: "first", "v.3-4e+02": "second" }
+    assert.deepStrictEqual(decode({ ...selected, v1: false }), selected)
+  })
+
   it("constructs empty enum parts but matches no strings", () => {
     const schema = Schema.TemplateLiteral([Schema.Enum({})])
     for (const input of ["", "task", "1"]) {
@@ -90,6 +135,48 @@ describe("TemplateLiteral", () => {
 })
 
 describe("TemplateLiteralParser", () => {
+  it("keeps the longest valid split at each part", () => {
+    const parse = Schema.decodeUnknownSync(
+      Schema.TemplateLiteralParser([Schema.String, "", "::", Schema.Number, Schema.Number])
+    )
+    assert.deepStrictEqual(parse("🌐::label\n::12.34"), ["🌐::label\n", "", "::", 12.3, 4])
+    assert.deepStrictEqual(parse("::+.5-2E+03"), ["", "", "::", 0.5, -2000])
+  })
+
+  it("agrees with checked parts on numeric spellings and ambiguous splits", () => {
+    // An always-passing check gives the same language through the general matcher.
+    const checkedNumber = Schema.Number.check(Schema.makeFilter(() => true))
+    const parse = (number: typeof Schema.Number) =>
+      Schema.decodeUnknownOption(Schema.TemplateLiteralParser([number, number, Schema.String]))
+    const flat = parse(Schema.Number)
+    const general = parse(checkedNumber)
+    const spellings = [
+      "",
+      "0",
+      "12",
+      "-0",
+      "+.5",
+      "1.25",
+      "2e3",
+      "2E-3",
+      "1e+2",
+      "1e309",
+      "1.",
+      "1e",
+      "0x1",
+      "Infinity",
+      "NaN",
+      "∞",
+      "\n"
+    ]
+    for (const first of spellings) {
+      for (const second of spellings) {
+        const input = first + second
+        assert.deepStrictEqual(flat(input), general(input), JSON.stringify(input))
+      }
+    }
+  })
+
   it.effect.each(
     [
       { Numeric: 1, Text: "1" },
