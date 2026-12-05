@@ -2529,9 +2529,12 @@ const connect = (
           if (scram === undefined || scram._tag !== "ScramFirst") {
             return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
           }
-          const next = PgAuth.scramContinue(scram, message.data)
+          const next = PgAuth.scramContinue(scram, message.data, config.scramSlot?.current)
           if (EffectResult.isFailure(next)) {
             return failAuth(next.failure, "PgConnection: SCRAM authentication failed")
+          }
+          if (config.scramSlot !== undefined) {
+            config.scramSlot.current = next.success.saltedPassword
           }
           scram = next.success.state
           socket.write(PgProtocol.encodeSASLResponse({ data: next.success.response }))
