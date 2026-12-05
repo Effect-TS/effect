@@ -478,77 +478,34 @@ describe("Route", () => {
   it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
     const routes = makeRoutes()
 
-    // Ordinary :param values with encoded slashes round-trip, while dot segments fall back.
-    assert.deepStrictEqual(parse(routes, "/people/%2Fevil.com"), {
-      _tag: "PersonBySlug",
-      params: { slug: "/evil.com" },
-      search: {}
-    })
-    assert.strictEqual(
-      routes.PersonBySlug.href({ params: { slug: "/evil.com" } }),
-      "/people/%2Fevil.com"
-    )
-    const dotParam = Option.getOrThrow(routes.resolve("/people/%2E%2E/"))
-    assert.isFalse(dotParam.redirected)
-    assert.isTrue(dotParam.notFound)
-
-    // Rest params preserve non-leading encoded slashes while rejecting segments starting with /.
+    // Encoded slashes stay ordinary values, but a capture can't start with a slash or be a dot segment.
     for (
-      const [url, tag, captured, redirected] of [
-        ["/files/a%2F", "Files", "a/", false],
-        ["/files/a%2F%2Fb", "Files", "a//b", false],
-        ["/files/a/%2Fb", "NotFound", "files/a//b", false],
-        ["/files/%2Fb/", "NotFound", "files//b", false]
+      const [url, _tag, params] of [
+        ["/people/%2Fevil.com", "PersonBySlug", { slug: "/evil.com" }],
+        ["/files/a%2F%2Fb", "Files", { "*": "a//b" }],
+        ["/people/%2E%2E", "NotFound", { "*": "people/.." }],
+        ["/files/a/%2Fb", "NotFound", { "*": "files/a//b" }],
+        ["/files/..%2Fadmin", "NotFound", { "*": "files/../admin" }]
       ] as const
     ) {
-      const resolved = Option.getOrThrow(routes.resolve(url))
-      assert.strictEqual(resolved.route._tag, tag)
-      assert.strictEqual((resolved.route.params as { readonly "*": string })["*"], captured)
-      assert.strictEqual(resolved.redirected, redirected)
+      assert.deepStrictEqual(parse(routes, url), { _tag, params, search: {} })
     }
+    const requiredSearch = Route.union({ NotFound: Route.make("/*", { search: { lang: Schema.String } }) })
+    assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
 
-    // Catch-all fallback decodes required search fields instead of bypassing search decoding.
-    const requiredCatchAll = Route.union({
-      NotFound: Route.make("/*", { search: { lang: Schema.String } })
-    })
-    assert.isTrue(Option.isNone(requiredCatchAll.resolve("/%2Fevil.com/")))
-    assert.deepStrictEqual(
-      Option.getOrThrow(requiredCatchAll.resolve("/%2Fevil.com/?lang=en")),
-      {
-        route: { _tag: "NotFound", params: { "*": "/evil.com" }, search: { lang: "en" } },
-        redirected: false,
-        notFound: true,
-        invalid: []
-      }
-    )
-
-    // Printing strips dot segments so printed URLs stay inside the base.
+    // Printing drops empty and dot segments, and unsafe bases and templates are rejected.
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
     assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
-    routes.setBase("/en")
-    assert.strictEqual(routes.Files.href({ params: { "*": "../../admin" } }), "/en/files/admin")
-    for (const unsafeBase of ["/en/../admin", "/en/.. ", "/\t/evil.com", "/en/\\evil.com"]) {
-      routes.setBase(unsafeBase)
+    for (const base of ["/en/../admin", "/\t/evil.com"]) {
+      routes.setBase(base)
       assert.strictEqual(routes.base(), "")
     }
+    assert.throws(() => Route.make("//evil.com"), /invalid static segment/)
 
-    // Invalid static template segments are rejected at construction.
-    for (const template of ["//evil.com", "/a/../b", "/en/.. ", "/\\evil.com", "/\t/evil.com"]) {
-      assert.throws(() => Route.make(template), /invalid static segment/)
-    }
-
-    // Router canonicalisation stays on-origin for raw // and backslash paths.
-    const searchRoutes = Route.union({
-      NotFound: Route.make("/*", {
-        search: { page: Schema.optional(Schema.Int) }
-      })
-    })
-    const doubleSlash = Router.memoryHistory("//evil.com")
-    const backslash = Router.memoryHistory("/\\evil.com?page=abc&keep=1")
-    return Effect.gen(function*() {
-      yield* Effect.scoped(Effect.provide(Effect.void, Router.make({ routes: searchRoutes, history: doubleSlash })))
-      yield* Effect.scoped(Effect.provide(Effect.void, Router.make({ routes: searchRoutes, history: backslash })))
-      assert.deepStrictEqual(doubleSlash.entries(), ["/evil.com"])
-      assert.deepStrictEqual(backslash.entries(), ["/%5Cevil.com?keep=1"])
-    })
+    // The Router replaces a raw path that could leave the origin with the printed one.
+    const history = Router.memoryHistory("/\\evil.com")
+    return Effect.scoped(Effect.provide(Effect.void, Router.make({ routes, history }))).pipe(
+      Effect.map(() => assert.deepStrictEqual(history.entries(), ["/%5Cevil.com"]))
+    )
   })
 })

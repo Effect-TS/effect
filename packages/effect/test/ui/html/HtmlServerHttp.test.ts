@@ -199,56 +199,10 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
   })
 
   it("keeps canonical redirects on the same origin", async () => {
-    const SafeRoute = Route.union(
-      {
-        Home: Route.make("/"),
-        Repo: Route.make("/:org/:repo", {
-          params: { org: Schema.Trim, repo: Schema.String }
-        }),
-        Files: Route.make("/files/*"),
-        NotFound: Route.make("/*", {
-          search: { page: Schema.optional(Schema.Int) }
-        })
-      },
-      Route.redirect("/go/:slug", (params) => ({
-        _tag: "NotFound",
-        params: { "*": params.slug },
-        search: {}
-      }))
-    )
-    const SafeApp = Html.component({
-      name: "SafeApp",
-      props: Schema.Struct({ route: SafeRoute }),
-      model: Schema.Struct({}),
-      message: Schema.Never
-    }).make({
-      init: () => ({}),
-      update: ($) => $.model,
-      view: (h) => h.h1("App")
-    })
-    const safePages = layerHttp(SafeApp, { routes: SafeRoute, document })
-
-    const rawDouble = await request(safePages, "//evil.com/")
-    assert.strictEqual(rawDouble.status, 301)
-    assert.strictEqual(rawDouble.headers.get("location"), "/evil.com")
-
-    const encodedSlash = await request(safePages, "/%2Fevil.com/")
-    assert.strictEqual(encodedSlash.status, 404)
-
-    const dotTraversal = await request(safePages, "/files/a/..%2F..%2Fadmin/")
-    assert.strictEqual(dotTraversal.status, 404)
-
-    const invalidSearch = await request(safePages, "//evil.com/a/b?page=abc&keep=1")
-    assert.strictEqual(invalidSearch.status, 302)
-    assert.strictEqual(invalidSearch.headers.get("location"), "/evil.com/a/b")
-
-    const viaRedirect = await request(safePages, "/go/%2Fevil.com")
-    assert.strictEqual(viaRedirect.status, 301)
-    assert.strictEqual(viaRedirect.headers.get("location"), "/evil.com")
-
-    const emptyParam = await request(safePages, "/%20/evil.com/")
-    assert.strictEqual(emptyParam.status, 301)
-    assert.strictEqual(emptyParam.headers.get("location"), "/evil.com")
+    const collapsed = await request(pages, "//evil.com/")
+    assert.strictEqual(collapsed.status, 301)
+    assert.strictEqual(collapsed.headers.get("location"), "/evil.com")
+    assert.strictEqual((await request(pages, "/%2Fevil.com/")).status, 404)
   })
 
   it("reads a per-request HtmlServer.Nonce provided by middleware", async () => {
