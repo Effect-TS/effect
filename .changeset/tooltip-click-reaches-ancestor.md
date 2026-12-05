@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Stop registering `click` and `mousedown` handlers on `Tooltip`'s trigger when `closeOnClick` is `false`, so clicks can reach a clickable ancestor.
+When `closeOnClick` is `false`, `Tooltip` no longer intercepts trigger clicks, allowing the element's own click handler or its nearest clickable ancestor to handle them.
