@@ -222,7 +222,6 @@ import {
   fallbackLabelledBy,
   flag,
   idSelector,
-  type Keyed,
   type Named,
   ownStyle,
   separatorAttrs,
@@ -1325,6 +1324,9 @@ const alignedBox =
 
 const scrolling = "position:relative;max-height:100%;overflow-x:hidden;overflow-y:auto;scrollbar-width:none"
 
+const withKey = <B>(builder: B, key: string): B =>
+  (builder as unknown as View.ElementBuilder<any, any, any, any>).key(key) as unknown as B
+
 /**
  * Creates a select whose selected values, items, `item` and `itemIndicator`
  * parts and `Picked` event use the supplied string-valued schema. Autofill
@@ -1846,7 +1848,7 @@ export const makeSelect = <V extends string>(
       })
       const list = View.wrapPart(
         listPart,
-        <B extends Keyed<"div">>(element: B): ReturnType<B["attr"]> => listPart(element.key(listId))
+        <B extends View.PartTarget<"div">>(element: B): ReturnType<B["attr"]> => withKey(listPart(element), listId)
       )
 
       const arrowStyle = Positioning.arrowStyle(side)
@@ -1955,14 +1957,14 @@ export const makeSelect = <V extends string>(
             ))
         return View.wrapPart(
           part,
-          <B extends Keyed<"div">>(
+          <B extends View.PartTarget<"div">>(
             { element, keepMounted }: {
               readonly element: B
               readonly keepMounted?: boolean | undefined
             }
           ): ReturnType<B["attr"]> | undefined => {
-            const applied = part(element.key(key))
-            return visible || keepMounted === true ? applied : undefined
+            const applied = part(element)
+            return visible || keepMounted === true ? withKey(applied, key) : undefined
           }
         )
       }

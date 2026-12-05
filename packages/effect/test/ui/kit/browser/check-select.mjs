@@ -121,6 +121,7 @@ await run("select", async ({ browser, expect, failures, url }) => {
   expect(picked === "Item 61", "ArrowDown and Enter then pick Item 61", picked)
 
   // Scrolling to the bottom hides the down arrow; a sibling after it must keep its node.
+  await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
   await page.keyboard.press("Enter")
   await page.locator("[data-select-scroll-arrow=down]").waitFor()
   await page.evaluate(() => {
