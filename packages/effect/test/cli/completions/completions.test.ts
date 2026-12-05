@@ -968,6 +968,42 @@ describe("Completions", () => {
     assert.include(script, "#compdef greet")
   })
 
+  it.each(
+    [
+      ["bash", "complete -F _company_greet company-greet"],
+      ["zsh", "compdef _company_greet company-greet"]
+    ] as const
+  )("defines the executable's completion function in %s", (shell, registration) => {
+    const descriptor = Completions.fromCommand(simpleCmd)
+    const script = Completions.generate("company-greet", shell, descriptor)
+    assert.include(script.split("\n").map((line) => line.trim()), registration)
+    assert.match(script, /^_company_greet\(\)\s+\{$/m)
+  })
+
+  it.skipIf(spawnSync("zsh", ["--version"]).status !== 0)("runs consecutive Zsh completions after autoload", () => {
+    const directory = mkdtempSync(join(tmpdir(), "effect-cli-zsh-"))
+    try {
+      const descriptor = Completions.fromCommand(Command.make("server", { port: Flag.Int("port") }))
+      writeFileSync(join(directory, "_company-server"), Completions.generate("company-server", "zsh", descriptor))
+      const output = execFileSync("zsh", [
+        "-fc",
+        [
+          "fpath=(\"$1\" $fpath)",
+          "autoload -Uz compinit",
+          "compinit -D -i",
+          "_arguments() { printf \"%s\\n\" \"$@\" }",
+          "\"${_comps[company-server]}\"",
+          "\"${_comps[company-server]}\""
+        ].join("\n"),
+        "zsh",
+        directory
+      ], { encoding: "utf8" })
+      assert.lengthOf(output.match(/--port:integer:/g) ?? [], 2)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it("dispatches to fish generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "fish", desc)

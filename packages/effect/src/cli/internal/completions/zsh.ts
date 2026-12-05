@@ -113,10 +113,9 @@ const argSpec = (arg: Completions.ArgumentDescriptor): string => {
 
 const generateFunction = (
   descriptor: Completions.CommandDescriptor,
-  parentPath: ReadonlyArray<string>,
+  currentPath: ReadonlyArray<string>,
   lines: Array<string>
 ): void => {
-  const currentPath = [...parentPath, descriptor.name]
   const funcName = `_${currentPath.map(sanitize).join("_")}`
 
   lines.push(`${funcName}() {`)
@@ -201,7 +200,7 @@ const generateFunction = (
   lines.push(``)
 
   for (const sub of descriptor.subcommands) {
-    generateFunction(sub, currentPath, lines)
+    generateFunction(sub, [...currentPath, sub.name], lines)
   }
 }
 
@@ -226,13 +225,12 @@ export const generate = (
   lines.push(`#`)
   lines.push(``)
 
-  generateFunction(descriptor, [], lines)
+  generateFunction(descriptor, [executableName], lines)
 
   lines.push(`# Handle both direct invocation and autoload`)
+  lines.push(`compdef _${safeName} ${executableName}`)
   lines.push(`if [[ "\${zsh_eval_context[-1]}" == "loadautofunc" ]]; then`)
   lines.push(`  _${safeName} "$@"`)
-  lines.push(`else`)
-  lines.push(`  compdef _${safeName} ${executableName}`)
   lines.push(`fi`)
   lines.push(`###-end-${executableName}-completions-###`)
 
