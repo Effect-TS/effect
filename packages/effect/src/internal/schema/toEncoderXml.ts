@@ -88,10 +88,11 @@ function stringTreeToXml(value: Schema.StringTree, options: XmlEncoderOptions): 
 
 const xml = {
   escapeText(value: string): string {
-    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#13;")
   },
   escapeAttribute(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;")
   },
   parseTagName(name: string): { safe: string; changed: boolean } {
     const original = name
