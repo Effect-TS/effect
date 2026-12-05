@@ -537,6 +537,24 @@ const inNested = (dialog: Element, element: Element): boolean => element.parentE
 const tabbables = (dialog: Element, root: Element): Array<HTMLElement> =>
   tabbablesIn(root).filter((element) => !inNested(dialog, element))
 
+// Whether Tab from focus inside `host`'s open shadow root reaches another
+// stop inside it, or Shift+Tab reaches `host` itself, among `stops`.
+const shadowStopAhead = (
+  stops: ReadonlyArray<Element>,
+  host: Element,
+  ahead: number
+): boolean => {
+  const shadow = host.shadowRoot
+  const inner = shadow?.activeElement
+  if (shadow == null || inner == null) return false
+  if (ahead === Node.DOCUMENT_POSITION_PRECEDING && stops.includes(host)) {
+    return true
+  }
+  const inside = tabbablesIn(shadow)
+  return shadowStopAhead(inside, inner, ahead) ||
+    inside.some((stop) => (inner.compareDocumentPosition(stop) & ahead) !== 0)
+}
+
 const TrackDialogArgs = {
   modal: DialogModal,
   open: Schema.Boolean,
@@ -760,17 +778,21 @@ const TrackDialog = Mount.makeStream(
           return
         }
         const edge = event.shiftKey ? first : last
+        const ahead = event.shiftKey
+          ? Node.DOCUMENT_POSITION_PRECEDING
+          : Node.DOCUMENT_POSITION_FOLLOWING
         if (
           focused === null || !node.contains(focused) ||
-          (focused.shadowRoot?.activeElement == null && (
+          (!shadowStopAhead(items, focused, ahead) && (
             focused === edge ||
             (event.shiftKey && focused === root) ||
-            (focused.hasAttribute("tabindex") &&
-              (focused as HTMLElement).tabIndex < 0 &&
-              (focused.compareDocumentPosition(edge) &
-                  (event.shiftKey
-                    ? Node.DOCUMENT_POSITION_FOLLOWING
-                    : Node.DOCUMENT_POSITION_PRECEDING)) !== 0)
+            // From focus outside the Tab order, such as a `tabindex="-1"`
+            // wrapper or inside an open shadow root, the browser moves in
+            // document order, so wrap when no stop lies ahead.
+            ((focused.shadowRoot?.activeElement != null ||
+              (focused.hasAttribute("tabindex") &&
+                (focused as HTMLElement).tabIndex < 0)) &&
+              (focused.compareDocumentPosition(edge) & ahead) === 0)
           ))
         ) {
           const to = event.shiftKey ? last : first

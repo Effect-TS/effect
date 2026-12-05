@@ -1107,6 +1107,19 @@ describe("Dialog in a document", { concurrent: false }, () => {
         a.remove()
         host.remove()
       }
+
+      // In a trailing host, Tab moves between its controls and wraps from its last.
+      const host = document.createElement("div")
+      host.tabIndex = 0
+      const shadow = host.attachShadow({ mode: "open" })
+      const a = shadow.appendChild(document.createElement("button"))
+      const b = shadow.appendChild(document.createElement("button"))
+      end.after(host)
+      a.focus()
+      assert.isFalse(tab())
+      b.focus()
+      assert.isTrue(tab())
+      assert.strictEqual(document.activeElement, first)
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
