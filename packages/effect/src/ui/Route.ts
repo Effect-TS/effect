@@ -28,8 +28,10 @@
  * - A search field that decodes when its key is absent, such as
  *   `Schema.optional(Schema.String)` or a field with
  *   `Schema.withDecodingDefaultKey`, is treated as absent when its value
- *   fails to decode or its key is repeated. `resolve` names such keys in
- *   `invalid`, and the Router replaces the URL with one without them.
+ *   fails to decode, has a malformed percent-escape, or its key is repeated.
+ *   `resolve` names such keys in `invalid`, and the Router replaces the URL
+ *   with one without them.
+ * - A pair whose key has a malformed percent-escape is ignored.
  * - A lone value decodes into an array field, so `?tag=x` is `["x"]`.
  * - A field with a decoding default holds it when its key is absent, `make`
  *   fills it in, and `print` leaves out a param equal to it.
@@ -515,22 +517,34 @@ export const redirect = <const Path extends string>(
 
 type RawSearch = Record<string, string | Array<string>>
 
-const parseSearch = (input: string): RawSearch | undefined => {
+/**
+ * Parses a query string. A pair whose key fails percent-decoding is skipped, since it can't name a
+ * declared field. A key with any value that fails is left out of `search` and listed in `malformed`.
+ */
+const parseSearch = (input: string): {
+  readonly search: RawSearch
+  readonly malformed: ReadonlySet<string>
+} => {
   // No prototype, so keys such as `constructor` or `__proto__` are plain search keys.
   const search: RawSearch = Object.create(null)
-  if (input === "") return search
+  const malformed = new Set<string>()
   for (const pair of input.split("&")) {
     if (pair === "") continue
     const at = pair.indexOf("=")
     const key = decodeSearchComponent(at < 0 ? pair : pair.slice(0, at))
+    if (key === undefined) continue
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
-    if (key === undefined || value === undefined) return undefined
+    if (value === undefined) {
+      malformed.add(key)
+      continue
+    }
     const found = Object.hasOwn(search, key) ? search[key] : undefined
     if (found === undefined) search[key] = value
     else if (typeof found === "string") search[key] = [found, value]
     else found.push(value)
   }
-  return search
+  for (const key of malformed) delete search[key]
+  return { search, malformed }
 }
 
 const printSearch = (search: unknown): string => {
@@ -569,7 +583,8 @@ interface Entry {
       readonly tag: string
       readonly decodeParams: (raw: unknown) => Option.Option<unknown>
       readonly decodeSearch: (
-        raw: RawSearch
+        raw: RawSearch,
+        malformed: ReadonlySet<string>
       ) => Option.Option<
         { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
       >
@@ -694,13 +709,14 @@ const sameEncoded = (a: unknown, b: unknown): boolean =>
 
 /**
  * Decodes the declared fields one by one: each from its raw value, or from a lone value wrapped
- * for an array field. A value that fails, or a repeated key on a single-valued field, is treated
- * as absent when the field is optional or defaulted, and makes the URL a 404 otherwise. Absence is
- * decoded for each URL, since a default is an Effect.
+ * for an array field. A value that fails, a malformed percent-escape, or a repeated key on a
+ * single-valued field, is treated as absent when the field is optional or defaulted, and makes the
+ * URL a 404 otherwise. Absence is decoded for each URL, since a default is an Effect.
  */
 const decodeSearch = (
   fields: ReadonlyArray<SearchField>,
-  search: RawSearch
+  search: RawSearch,
+  malformed: ReadonlySet<string>
 ): Option.Option<
   { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
 > => {
@@ -712,10 +728,10 @@ const decodeSearch = (
     if (Option.isNone(decoded) && typeof raw === "string") {
       decoded = field.decode({ [field.key]: [raw] })
     }
-    if (Option.isNone(decoded) && raw !== undefined) {
-      decoded = field.decode({})
-      invalid.push(field.key)
-    }
+    // A malformed key was left out of `search`, so it has already decoded as absent.
+    const failed = Option.isNone(decoded) && raw !== undefined
+    if (failed) decoded = field.decode({})
+    if (failed || malformed.has(field.key)) invalid.push(field.key)
     if (Option.isNone(decoded)) return Option.none()
     entries.push(...Object.entries(decoded.value))
   }
@@ -774,7 +790,7 @@ const build = (
       route: {
         tag,
         decodeParams: Schema.decodeUnknownOption(paramsCodec),
-        decodeSearch: (search) => decodeSearch(searchFields, search)
+        decodeSearch: (search, malformed) => decodeSearch(searchFields, search, malformed)
       },
       redirect: undefined
     })
@@ -848,15 +864,14 @@ const build = (
     while (end > 1 && path[end - 1] === "/") end--
     const trimmed = path.slice(0, end)
     const input: Array<string> = []
-    let malformed = false
+    let malformedPath = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
         const decoded = decodeComponent(part)
-        if (decoded === undefined) malformed = true
+        if (decoded === undefined) malformedPath = true
         input.push(decoded ?? part)
       }
     }
-    const search = parseSearch(searchString)
     const fallback = (): Option.Option<Resolved<any>> =>
       notFound === undefined ? Option.none() : Option.some({
         route: union.make(
@@ -870,7 +885,8 @@ const build = (
         notFound: true,
         invalid: []
       })
-    if (malformed || search === undefined) return fallback()
+    if (malformedPath) return fallback()
+    const { malformed, search } = parseSearch(searchString)
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -886,7 +902,7 @@ const build = (
       const route = entry.route!
       const params = route.decodeParams(raw)
       if (Option.isNone(params)) continue
-      const decodedSearch = route.decodeSearch(search)
+      const decodedSearch = route.decodeSearch(search, malformed)
       if (Option.isNone(decodedSearch)) return fallback()
       return Option.some({
         route: {
@@ -951,7 +967,8 @@ const build = (
  *
  * A catch-all `"/*"` route, conventionally `NotFound`, ranks last; its tag is
  * exposed as `catchAll`. Under the route base, it handles unmatched URLs,
- * required search fields that fail to decode and malformed percent-escapes.
+ * required search fields that fail to decode and malformed percent-escapes in
+ * the path.
  * Malformed path segments stay as written in `params["*"]`. Without a catch-all,
  * `parse` returns `Option.none()` for these URLs and `catchAll` is `undefined`.
  *
