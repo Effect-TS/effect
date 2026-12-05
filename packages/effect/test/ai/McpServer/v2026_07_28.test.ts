@@ -908,5 +908,131 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }
         })
       }))
+
+    it.effect("should preserve elicitation schema extensions and reject malformed titled options", () =>
+      Effect.gen(function*() {
+        const validRequestedSchema = {
+          type: "object",
+          "x-form-ext": true,
+          properties: {
+            single: {
+              type: "string",
+              "x-ui": "cards",
+              oneOf: [{
+                const: "a",
+                title: "A",
+                description: "Option A",
+                "x-openai-thumbnail": "https://example.com/a.png"
+              }]
+            },
+            multi: {
+              type: "array",
+              items: {
+                "x-items": true,
+                anyOf: [{
+                  const: "b",
+                  title: "B",
+                  description: "Option B",
+                  "x-openai-thumbnail": "https://example.com/b.png"
+                }]
+              }
+            },
+            uuid: {
+              type: "string",
+              format: "uuid",
+              enum: ["550e8400-e29b-41d4-a716-446655440000"]
+            },
+            combinedSingle: {
+              type: "string",
+              enum: ["a"],
+              oneOf: [{ const: "a", title: "A", description: "Option A" }]
+            },
+            combinedMulti: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: ["b"],
+                anyOf: [{ const: "b", title: "B", description: "Option B" }]
+              }
+            }
+          }
+        }
+        const malformedSchemas: ReadonlyArray<Record<string, unknown>> = [
+          { type: "object", properties: { bad: { type: "string", format: "uuid" } } },
+          { type: "object", properties: { bad: { type: "string", oneOf: [{ const: "a" }] } } },
+          { type: "object", properties: { bad: { type: "string", oneOf: [{ const: 123, title: "A" }] } } },
+          { type: "object", properties: { bad: { type: "string", enum: ["a"], enumNames: [123] } } },
+          { type: "object", properties: { bad: { type: "string", enum: ["a"], oneOf: [{ const: "a" }] } } },
+          {
+            type: "object",
+            properties: { bad: { type: "string", enum: [123], oneOf: [{ const: "a", title: "A" }] } }
+          },
+          {
+            type: "object",
+            properties: {
+              bad: { type: "array", items: { type: "string", enum: ["a"], anyOf: [{ const: 123, title: "A" }] } }
+            }
+          },
+          {
+            type: "object",
+            properties: {
+              bad: { type: "array", items: { type: "string", enum: [123], anyOf: [{ const: "a", title: "A" }] } }
+            }
+          }
+        ]
+        let requestedSchema: Record<string, unknown> = validRequestedSchema
+        const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "ElicitTool", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: () =>
+              Effect.succeed(
+                new McpSchema.InputRequired({
+                  inputRequests: {
+                    choice: {
+                      method: "elicitation/create",
+                      params: { message: "Pick one", requestedSchema }
+                    }
+                  }
+                })
+              )
+          })
+        ))
+        const harness = yield* makeHttpHarness(registrations.pipe(Layer.provideMerge(makeServerLayer({
+          name: "ElicitExtensionServer",
+          protocols: [protocol]
+        }))))
+        const call = (id: string) =>
+          harness.post({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: {
+              name: "ElicitTool",
+              arguments: {},
+              _meta: { ...metadata, "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } }
+            }
+          }, headers("tools/call", "ElicitTool"))
+
+        const validResponse = yield* call("valid")
+        assert.strictEqual(validResponse.status, 200)
+        const validMessage = Schema.decodeUnknownSync(Schema.Struct({
+          result: Schema.Struct({
+            resultType: Schema.Literal("input_required"),
+            inputRequests: Schema.Record(Schema.String, Schema.Unknown)
+          })
+        }))(yield* readMcpHttpResponse(validResponse))
+        assert.deepStrictEqual(validMessage.result.inputRequests.choice, {
+          method: "elicitation/create",
+          params: { message: "Pick one", requestedSchema: validRequestedSchema }
+        })
+
+        for (const [index, malformed] of malformedSchemas.entries()) {
+          requestedSchema = malformed
+          const errorResponse = yield* call(`malformed-${index}`)
+          const error = yield* decodeError(errorResponse)
+          assert.strictEqual(error.error.code, McpSchema.INTERNAL_ERROR_CODE, JSON.stringify(malformed))
+        }
+      }))
   })
 })
