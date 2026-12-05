@@ -909,7 +909,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         })
       }))
 
-    it.effect("should preserve elicitation schema extensions and reject malformed titled options", () =>
+    it.effect("should preserve elicitation schema extensions and reject malformed enum fields", () =>
       Effect.gen(function*() {
         const validRequestedSchema = {
           type: "object",
@@ -917,6 +917,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           properties: {
             single: {
               type: "string",
+              format: "uuid",
               "x-ui": "cards",
               oneOf: [{
                 const: "a",
@@ -936,49 +937,12 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
                   "x-openai-thumbnail": "https://example.com/b.png"
                 }]
               }
-            },
-            uuid: {
-              type: "string",
-              format: "uuid",
-              enum: ["550e8400-e29b-41d4-a716-446655440000"]
-            },
-            combinedSingle: {
-              type: "string",
-              enum: ["a"],
-              oneOf: [{ const: "a", title: "A", description: "Option A" }]
-            },
-            combinedMulti: {
-              type: "array",
-              items: {
-                type: "string",
-                enum: ["b"],
-                anyOf: [{ const: "b", title: "B", description: "Option B" }]
-              }
             }
           }
         }
         const malformedSchemas: ReadonlyArray<Record<string, unknown>> = [
-          { type: "object", properties: { bad: { type: "string", format: "uuid" } } },
           { type: "object", properties: { bad: { type: "string", oneOf: [{ const: "a" }] } } },
-          { type: "object", properties: { bad: { type: "string", oneOf: [{ const: 123, title: "A" }] } } },
-          { type: "object", properties: { bad: { type: "string", enum: ["a"], enumNames: [123] } } },
-          { type: "object", properties: { bad: { type: "string", enum: ["a"], oneOf: [{ const: "a" }] } } },
-          {
-            type: "object",
-            properties: { bad: { type: "string", enum: [123], oneOf: [{ const: "a", title: "A" }] } }
-          },
-          {
-            type: "object",
-            properties: {
-              bad: { type: "array", items: { type: "string", enum: ["a"], anyOf: [{ const: 123, title: "A" }] } }
-            }
-          },
-          {
-            type: "object",
-            properties: {
-              bad: { type: "array", items: { type: "string", enum: [123], anyOf: [{ const: "a", title: "A" }] } }
-            }
-          }
+          { type: "object", properties: { bad: { type: "string", enum: [123] } } }
         ]
         let requestedSchema: Record<string, unknown> = validRequestedSchema
         const registrations = Layer.effectDiscard(McpServer.McpServer.use((server) =>

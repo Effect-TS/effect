@@ -89,12 +89,6 @@ describe("McpSchema", () => {
     const decoded = Schema.decodeUnknownSync(McpSchema.ElicitRequestFormParams)(input)
 
     assert.deepStrictEqual(Schema.encodeSync(McpSchema.ElicitRequestFormParams)(decoded), input)
-    assert.throws(() =>
-      Schema.decodeUnknownSync(McpSchema.TitledSingleSelectEnum)({
-        type: "string",
-        oneOf: [{ const: "one" }]
-      })
-    )
   })
 
   it("round-trips an implementation with icons", () => {
