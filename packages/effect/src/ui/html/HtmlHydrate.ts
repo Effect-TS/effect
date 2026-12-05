@@ -106,9 +106,6 @@ const defaultSelection = (select: HTMLSelectElement): ReadonlyArray<HTMLOptionEl
   return first === undefined ? [] : [first]
 }
 
-const currentSelection = (select: HTMLSelectElement): ReadonlyArray<HTMLOptionElement> =>
-  Array.from(select.options).filter((option) => option.selected)
-
 const sameSelection = (select: HTMLSelectElement, expected: ReadonlyArray<HTMLOptionElement>): boolean => {
   let matched = 0
   for (const option of select.options) {
@@ -124,83 +121,86 @@ const controlOf = (node: Node): Element =>
     ? (node as Element).closest("select") ?? (node as Element)
     : node as Element
 
-type HeldProp = readonly [inst: Kernel.Instance, env: Kernel.Env, value: unknown]
+/** Whether `inst` adopts the server's nodes while its Layer is still building. */
+const waits = (inst: Kernel.Instance): boolean =>
+  inst.tree.served?.(inst) !== undefined && inst.env.ctx === undefined &&
+  inst.env.cause === undefined
+
+type HeldProp = readonly [inst: Kernel.Instance, env: Kernel.Env, name: string, value: unknown]
 
 class Edits {
+  readonly base: Kernel.Host<Node>
+  readonly setProp: Kernel.Host<Node>["setProp"]
+  constructor(base: Kernel.Host<Node>) {
+    this.base = base
+    this.setProp = base.setProp
+  }
   readonly adopted = new WeakSet<Node>()
   readonly defaults = new WeakMap<Node, string>()
   readonly selectDefaults = new WeakMap<Node, ReadonlyArray<HTMLOptionElement>>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
-  readonly waiting = new WeakMap<Kernel.Env, Array<Array<unknown>>>()
-  readonly held = new WeakMap<Node, Map<string, HeldProp>>()
-  hold(
-    env: Kernel.Env,
-    batch: Array<unknown>,
-    inst: Kernel.Instance,
-    node: Node,
-    name: string,
-    value: unknown
-  ): void {
+  readonly waiting = new WeakMap<Kernel.Env, Array<Node>>()
+  readonly held = new WeakMap<Node, HeldProp>()
+  /** Releases a waiting instance's control to the user; true when it's the first held for the instance's `Env`. */
+  hold(inst: Kernel.Instance, node: Node, name: string, value: unknown): boolean {
+    if (this.base.setProp === this.setProp) {
+      // Later renders reach the host directly, so it skips a write that would undo the user's edit.
+      ;(this.base as { setProp: Kernel.Host<Node>["setProp"] }).setProp = (node, name, value) => {
+        if (!this.patched(node, name, value)) this.setProp(node, name, value)
+      }
+    }
     written.get(node)?.delete(name)
     const control = controlOf(node)
     this.edited.delete(control)
     if (control.localName === "select" && !this.wasChanged(control)) {
-      this.selectDefaults.set(control, currentSelection(control as HTMLSelectElement))
+      this.selectDefaults.set(control, Array.from((control as HTMLSelectElement).selectedOptions))
     }
-    let names = this.held.get(node)
-    if (names === undefined) this.held.set(node, names = new Map())
-    names.set(name, [inst, env, value])
-    if (batch.length === 0) {
-      let batches = this.waiting.get(env)
-      if (batches === undefined) this.waiting.set(env, batches = [])
-      batches.push(batch)
+    const env = inst.env
+    this.held.set(node, [inst, env, name, value])
+    const nodes = this.waiting.get(env)
+    if (nodes === undefined) {
+      this.waiting.set(env, [node])
+      return true
     }
-    batch.push(node, name)
+    nodes.push(node)
+    return false
   }
+  /** Whether a write keeps the hold: the instance still waits and the value is unchanged. */
   patched(node: Node, name: string, value: unknown): boolean {
-    const names = this.held.get(node)
-    const entry = names?.get(name)
-    if (entry === undefined) return false
-    const [inst, env, heldValue] = entry
+    const entry = this.held.get(node)
+    if (entry === undefined || entry[2] !== name) return false
+    const [inst, env, , held] = entry
     if (
       !inst.closed && inst.env === env &&
       env.ctx === undefined && env.cause === undefined &&
-      Object.is(heldValue, value)
+      Object.is(held, value)
     ) return true
-    names!.delete(name)
+    this.held.delete(node)
     return false
   }
-  reclaim(
-    env: Kernel.Env,
-    batch: Array<unknown>,
-    write: (node: Node, name: string, value: unknown) => void
-  ): boolean {
-    if (batch.length === 0) return false
-    const props = batch.splice(0)
+  /** Takes back the controls held for `env`, returning whether any was written. */
+  reclaim(env: Kernel.Env): boolean {
+    const nodes = this.waiting.get(env)
+    if (nodes === undefined) return false
+    this.waiting.delete(env)
     let reclaimed = false
-    for (let index = 0; index < props.length; index += 2) {
-      const node = props[index] as Node
-      const name = props[index + 1] as string
-      const names = this.held.get(node)
-      const entry = names?.get(name)
-      if (entry === undefined || entry[1] !== env) continue
-      names!.delete(name)
-      const [inst, , value] = entry
+    for (const node of nodes) {
+      const entry = this.held.get(node)
+      if (entry === undefined) continue
+      this.held.delete(node)
+      const [inst, , name, value] = entry
       if (inst.closed || inst.env !== env) continue
-      write(node, name, value)
+      this.write(node, name, value)
       reclaimed = true
     }
     return reclaimed
   }
-  control(
-    env: Kernel.Env,
-    write: (node: Node, name: string, value: unknown) => void
-  ): void {
-    const batches = this.waiting.get(env)
-    if (batches === undefined) return
-    this.waiting.delete(env)
-    for (const batch of batches) this.reclaim(env, batch, write)
+  write(node: Node, name: string, value: unknown): void {
+    if (this.patched(node, name, value)) return
+    if (this.keeps(node, name, value)) {
+      keeping(node, name, value, () => this.setProp(node, name, value))
+    } else this.setProp(node, name, value)
   }
   take(node: Node, tag: string): void {
     if (
@@ -210,13 +210,10 @@ class Edits {
     this.adopted.add(node)
     if (tag === "textarea") {
       this.defaults.set(node, (node as HTMLTextAreaElement).defaultValue)
-      this.changedBefore.set(node, this.changed(node as Element))
     } else if (tag === "select") {
-      const select = node as HTMLSelectElement
-      const baseline = defaultSelection(select)
-      this.selectDefaults.set(node, baseline)
-      this.changedBefore.set(node, !sameSelection(select, baseline))
-    }
+      this.selectDefaults.set(node, defaultSelection(node as HTMLSelectElement))
+    } else return
+    this.changedBefore.set(node, this.changed(node as Element))
   }
   changed(control: Element): boolean {
     switch (control.localName) {
@@ -319,11 +316,9 @@ const between = (
   end: Node | null,
   edges: ReadonlyArray<Node>,
   holds: Map<Node, Held>,
-  edits: Edits,
-  writeProp: (node: Node, name: string, value: unknown) => void,
-  watch: () => void
+  edits: Edits
 ): hydrateRun.Adopting<Node> => {
-  const waited = new Map<Kernel.Env, Array<unknown>>()
+  const waited: Array<Kernel.Env> = []
   let at = start
   let parent = container
   const ranges: Array<Opened> = []
@@ -602,8 +597,7 @@ const between = (
     setProp(node, name, value) {
       const entry = building(node)
       if (entry === undefined || entry.written) {
-        if (edits.patched(node, name, value)) return
-        return writeProp(node, name, value)
+        return edits.write(node, name, value)
       }
       // A controlled property keeps the attribute the server wrote for it.
       if (base.controlled?.has(name) === true) (entry.names ??= []).push(name)
@@ -612,9 +606,6 @@ const between = (
     made(node, inst) {
       if (freshDepth > 0 && fresh.delete(node)) freshDepth--
       const entry = building(node)
-      const env = inst.env
-      const waits = inst.tree.served?.(inst) !== undefined && env.ctx === undefined &&
-        env.cause === undefined
       // As on a mount, stale attributes go and properties are written before handlers.
       if (entry !== undefined) {
         entry.written = true
@@ -631,17 +622,15 @@ const between = (
           }
         }
         if (props !== undefined) {
-          const user = waits ? userProp(node) : undefined
+          let user = userProp(node)
+          if (user !== undefined && !waits(inst)) user = undefined
           for (let index = 0; index < props.length; index += 2) {
             const name = props[index] as string
             const value = props[index + 1]
-            writeProp(node, name, value)
+            edits.write(node, name, value)
             // A waiting instance can't follow an edit, so its control is the user's until it's live.
-            if (name === user && value !== undefined) {
-              watch()
-              let batch = waited.get(env)
-              if (batch === undefined) waited.set(env, batch = [])
-              edits.hold(env, batch, inst, node, name, value)
+            if (name === user && value !== undefined && edits.hold(inst, node, name, value)) {
+              waited.push(inst.env)
             }
           }
         }
@@ -650,7 +639,7 @@ const between = (
         (node as Element).localName === "form" &&
         (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
       ) {
-        if (waits) env.waiting.push(() => base.form?.(node))
+        if (waits(inst)) inst.env.waiting.push(() => base.form?.(node))
         else base.form?.(node)
       }
     },
@@ -774,12 +763,11 @@ const between = (
       for (const node of passed) node.parentNode?.removeChild(node)
       edits.report()
       // Queued after this pass's handlers, so the report reaches them.
-      for (const [env, batch] of waited) {
+      for (const env of waited.splice(0)) {
         env.waiting.push(() => {
-          if (edits.reclaim(env, batch, writeProp)) edits.report()
+          if (edits.reclaim(env)) edits.report()
         })
       }
-      waited.clear()
     }
   }
 }
@@ -787,22 +775,7 @@ const between = (
 /** @internal */
 export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
   const holds = new Map<Node, Held>()
-  const edits = new Edits()
-  const rawSetProp = base.setProp
-  let watching = false
-  const watch = () => {
-    if (watching) return
-    watching = true
-    ;(base as { setProp: Kernel.Host<Node>["setProp"] }).setProp = (node, name, value) => {
-      if (edits.patched(node, name, value)) return
-      rawSetProp(node, name, value)
-    }
-  }
-  const writeProp = (node: Node, name: string, value: unknown): void => {
-    if (edits.keeps(node, name, value)) {
-      keeping(node, name, value, () => rawSetProp(node, name, value))
-    } else rawSetProp(node, name, value)
-  }
+  const edits = new Edits(base)
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
   const close = open === null ? null : closeOf(open, path)
@@ -816,9 +789,7 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
         close,
         [open, close],
         holds,
-        edits,
-        writeProp,
-        watch
+        edits
       ),
     resume(placeholder) {
       const held = holds.get(placeholder)
@@ -834,9 +805,7 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
           held.last.nextSibling,
           [],
           holds,
-          edits,
-          writeProp,
-          watch
+          edits
         )
         : between(
           base,
@@ -848,13 +817,11 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
             held.last
           ],
           holds,
-          edits,
-          writeProp,
-          watch
+          edits
         )
     },
     live(nodes) {
-      if (nodes.length > 0) edits.control(nodes[0]![1].inst.env, writeProp)
+      if (nodes.length > 0) edits.reclaim(nodes[0]![1].inst.env)
       for (const [node, rec] of nodes) {
         const name = userProp(node)
         if (name === undefined || !edits.adopted.has(node)) continue
