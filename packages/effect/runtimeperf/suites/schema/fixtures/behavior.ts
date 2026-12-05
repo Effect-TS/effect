@@ -81,6 +81,12 @@ export const templateLiteralAdjacentNumbersValid = decodeParserCase(
   true
 )
 
+export const templateLiteralNumberWithUnit = decodeParserCase(
+  Schema.TemplateLiteralParser([Schema.Number, Schema.String]),
+  "12.5 kilograms",
+  true
+)
+
 const templateLiteralBacktracking = Schema.TemplateLiteralParser([
   Schema.String,
   ":",

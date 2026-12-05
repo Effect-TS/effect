@@ -150,28 +150,19 @@ describe("TemplateLiteralParser", () => {
       Schema.decodeUnknownOption(Schema.TemplateLiteralParser([number, number, Schema.String]))
     const flat = parse(Schema.Number)
     const general = parse(checkedNumber)
-    const spellings = [
-      "",
-      "0",
-      "12",
-      "-0",
-      "+.5",
-      "1.25",
-      "2e3",
-      "2E-3",
-      "1e+2",
-      "1e309",
-      "1.",
-      "1e",
-      "0x1",
-      "Infinity",
-      "NaN",
-      "∞",
-      "\n"
-    ]
+    const single = FlatTemplate.compile(Schema.TemplateLiteral([Schema.Number]).ast)!
+    const numbers = ["0", "12", "-0", "+.5", "1.25", "2e3", "2E-3", "1e+2", "1e309"]
+    const otherSpellings = ["", "1.", "1e", "0x1", "Infinity", "NaN", "∞", "\n"]
+    const spellings = [...numbers, ...otherSpellings]
     for (const first of spellings) {
       for (const second of spellings) {
         const input = first + second
+        const matched = Schema.Number.ast.matchPart(input, {}) !== undefined
+        assert.deepStrictEqual(
+          FlatTemplate.segment(single, input),
+          matched ? [input] : undefined,
+          JSON.stringify(input)
+        )
         assert.deepStrictEqual(flat(input), general(input), JSON.stringify(input))
       }
     }
