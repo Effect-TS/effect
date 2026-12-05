@@ -1458,6 +1458,9 @@ function getPayload(
     const encoding = HttpApiSchema.getPayloadEncoding(schema.ast, method)
     const contentType = MediaType.normalize(encoding.contentType)
     const existing = result.get(contentType)
+    const transformed = hasBody(method) && AST.isVoid(AST.toEncoded(schema.ast))
+      ? transform(schema, method).annotate({ "~httpApiNoContent": true })
+      : transform(schema, method)
     if (existing) {
       if (existing.encoding._tag === "Stream") {
         throw new Error(`Cannot combine buffered and streaming payloads for content-type: ${encoding.contentType}`)
@@ -1468,9 +1471,9 @@ function getPayload(
       if (existing.encoding._tag === "Multipart") {
         throw new Error(`Multiple multipart payloads for content-type: ${encoding.contentType}`)
       }
-      existing.schemas.push(transform(schema, method))
+      existing.schemas.push(transformed)
     } else {
-      result.set(contentType, { encoding, schemas: [transform(schema, method)] })
+      result.set(contentType, { encoding, schemas: [transformed] })
     }
   }
   return result as PayloadMap
