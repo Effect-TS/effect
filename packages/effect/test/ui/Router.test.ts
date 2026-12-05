@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -379,6 +379,35 @@ describe("Router", { concurrent: false }, () => {
         "Person"
       )
     }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/" }))))
+
+  it.effect("binds navigation commands to each Router built with the same memo map", () =>
+    Effect.gen(function*() {
+      const scope = yield* Effect.scope
+      const memoMap = yield* Layer.makeMemoMap
+      const first = setup()
+      const second = setup()
+
+      yield* Layer.buildWithMemoMap(first.layer, memoMap, scope)
+      const memory = yield* Layer.buildWithMemoMap(second.layer, memoMap, scope)
+      const staticRouter = yield* Layer.buildWithMemoMap(
+        Router.static({ routes: AppRoute, url: "/" }),
+        memoMap,
+        scope
+      )
+
+      const memoryRoot = yield* mount.pipe(Effect.provide(memory))
+      const staticRoot = yield* mount.pipe(Effect.provide(staticRouter))
+      yield* TestHost.settle
+
+      click(memoryRoot, "Person 1")
+      click(staticRoot, "Person 1")
+      yield* TestHost.settle
+
+      assert.deepStrictEqual(memoryRoot.model()?.outcomes, ["navigated"])
+      assert.deepStrictEqual(staticRoot.model()?.outcomes, ["blocked"])
+      assert.deepStrictEqual(first.history.entries(), ["/"])
+      assert.deepStrictEqual(second.history.entries(), ["/", "/people/1"])
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("navigates by Command, back and forward, and the head follows the route", () => {
     const { history, layer, settled } = setup()
