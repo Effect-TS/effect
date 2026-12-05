@@ -101,6 +101,13 @@
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
  *
+ * An index or key target takes an `offset` in pixels, which shifts the span
+ * `align` places: with `"start"`, the viewport's top is that far into the
+ * item. `Scrolled` reports the place inside an item that way, as `first`
+ * and `firstOffset`, so a list mounted again later, such as a chat opened
+ * again, comes back to it. An `Offset` target wouldn't, since it counts
+ * from the top of the list and the items above are only estimated by then.
+ *
  * `End()`, `atEnd` and `followEnd` use the `viewport` part's scroll limit,
  * including padding and content after the list. With `scrollContainer` or
  * page scrolling, they use the list's end instead.
@@ -227,7 +234,9 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
 
 /**
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
- * from the top of the list, or the end of the list.
+ * from the top of the list, or the end of the list. An item takes an
+ * `offset` in pixels, which shifts the span `align` places, so with
+ * `"start"` the viewport's top is `offset` into the item.
  *
  * @stability experimental
  * @category models
@@ -368,6 +377,11 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * `offset` measures how far the viewport's top is past the first item's top,
  * in the units of an `Offset` scroll target. `height` is the viewport's
  * height, and `length` is the list's height from its first item's top.
+ *
+ * `firstOffset` measures how far the viewport's top is past the top of
+ * `first`, in the units of the `offset` of an `Index` or `Key` scroll
+ * target, so a request for `first` with that `offset` comes back to the
+ * same place.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -1025,10 +1039,11 @@ const TrackVirtualList = Mount.makeStream(
             )
             if (item === undefined) return
             const { bottom, top } = placedAt(item)
+            const into = offset ?? 0
             scrollBy(
               Virtualizer.alignedStart(
-                top,
-                bottom,
+                top + into,
+                bottom + into,
                 view.top,
                 view.height,
                 scrollTo.align ?? "start"
@@ -1183,7 +1198,8 @@ const step = (
  *
  * History restore keeps the measured sizes and the position, so the list is
  * as tall as before when the page's scroll position comes back, and not the
- * focused item.
+ * focused item. A list mounted again without it comes back to a saved
+ * `first` and `firstOffset` with a `scrollTo` for that item and `offset`.
  *
  * @stability experimental
  * @category components

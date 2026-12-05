@@ -23,8 +23,16 @@ const padding = (element: Element, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-/** Places the list at `listTop` with `trailing` pixels after it in the scroller. */
-const layout = (page = false, listTop = 0, trailing = 0) =>
+/**
+ * Places the list at `listTop` with `trailing` pixels after it in the
+ * scroller. The item at `tall.index` is `tall.size` tall.
+ */
+const layout = (
+  page = false,
+  listTop = 0,
+  trailing = 0,
+  tall?: { readonly index: number; readonly size: number }
+) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
@@ -39,9 +47,15 @@ const layout = (page = false, listTop = 0, trailing = 0) =>
           : document.querySelector<HTMLElement>(".viewport")!
       const target = () => page ? window : scroller()
       const list = () => document.querySelector<HTMLElement>(".list")!
+      // How much taller the rendered items before `index` are than `itemSize`.
+      const extra = (index: number) =>
+        tall !== undefined && tall.index < index &&
+          list().querySelector(`.item[data-index="${tall.index}"]`) !== null
+          ? tall.size - itemSize
+          : 0
       const listHeight = () =>
         padding(list(), "start") +
-        list().querySelectorAll(".item").length * itemSize +
+        list().querySelectorAll(".item").length * itemSize + extra(Infinity) +
         padding(list(), "end")
       // Exclude virtualized rows to isolate the `contentAlignment: "end"` fill.
       const fill = () =>
@@ -59,10 +73,10 @@ const layout = (page = false, listTop = 0, trailing = 0) =>
           return rect(listTop - top(), listHeight())
         }
         if (this.classList.contains("item")) {
+          const index = Number(this.getAttribute("data-index"))
           return rect(
-            listTop - top() + fill() +
-              Number(this.getAttribute("data-index")) * itemSize,
-            itemSize
+            listTop - top() + fill() + index * itemSize + extra(index),
+            index === tall?.index ? tall.size : itemSize
           )
         }
         return original.call(this)
@@ -216,10 +230,12 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { footer = false, inline, listTop = 0, ownViewport = false, page = false, trailing }: {
+  { footer = false, inline, listTop = 0, ownViewport = false, page = false, tall, trailing }: {
     readonly footer?: boolean
     readonly listTop?: number
     readonly trailing?: number
+    /** An item taller than the others. */
+    readonly tall?: { readonly index: number; readonly size: number }
     readonly ownViewport?: boolean
     readonly page?: boolean
     /** Lays the list out sideways, in this direction. */
@@ -227,7 +243,7 @@ const Steps = Effect.fnUntraced(function*(
   } = {}
 ) {
   const geometry = yield* (inline === undefined
-    ? layout(page, listTop, trailing)
+    ? layout(page, listTop, trailing, tall)
     : sideways(inline === "rtl"))
   const events: Array<VirtualListEvents> = []
   const Message = UiSchema.TaggedEnum({ Advanced: {} })
@@ -656,6 +672,36 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), 6000)
       yield* next
       assert.strictEqual(scrollTop(), 100 * itemSize)
+    }))
+
+  it.effect("comes back to the place inside an item that Scrolled reported, in a list mounted again", () =>
+    Effect.gen(function*() {
+      const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+      const tall = { index: 100, size: 300 }
+      const place = ({ first, firstOffset }: VirtualListEvents) => [first, firstOffset]
+      const left = yield* Effect.scoped(
+        Effect.gen(function*() {
+          const { events, scrollTo, scrollTop } = yield* Steps([{ keys }], { tall })
+          scrollTo(100 * itemSize)
+          yield* tick
+          scrollTo(scrollTop() + 150)
+          document.querySelector(".viewport")!.dispatchEvent(new Event("scrollend"))
+          yield* tick
+          yield* tick
+          return events.at(-1)!
+        })
+      )
+      assert.deepStrictEqual(place(left), [100, 150])
+      assert.isFalse(left.scrolling)
+
+      const { events, item } = yield* Steps([{
+        keys,
+        scrollTo: {
+          target: VirtualListScrollTarget.Key({ key: keys[left.first]!, offset: left.firstOffset })
+        }
+      }], { tall })
+      assert.strictEqual(item(100).getBoundingClientRect().top, -150)
+      assert.deepStrictEqual(place(events.at(-1)!), [100, 150])
     }))
 
   it.effect("keeps the item in view in place when keyed items are added before it", () =>
