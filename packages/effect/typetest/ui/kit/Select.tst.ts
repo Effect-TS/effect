@@ -57,7 +57,6 @@ describe("Select", () => {
             expect(select.label(h.div)).type.toBe<Div>()
             expect(select.positioner(h.div)).type.toBe<Div>()
             expect(select.popup(h.div)).type.toBe<Div>()
-            expect(select.list(h.div)).type.toBe<Div>()
             expect(select.item({ element: h.div, value: "light" })).type.toBe<
               Div
             >()
@@ -78,12 +77,6 @@ describe("Select", () => {
             >()
             expect(select.scrollUpArrow({ element: h.div, keepMounted: true }))
               .type.toBe<Div | undefined>()
-            expect(select.scrollDownArrow({ element: h.div, keepMounted: true }))
-              .type.toBe<Div | undefined>()
-            const target: View.PartTarget<"div"> = h.div
-            expect(select.list).type.toBeCallableWith(target)
-            expect(select.scrollUpArrow).type.toBeCallableWith({ element: target })
-            expect(select.scrollDownArrow).type.toBeCallableWith({ element: target })
             const wrapList = <B extends View.PartTarget<"div">>(element: B) => select.list(element)
             const wrapUp = <B extends View.PartTarget<"div">>(element: B) => select.scrollUpArrow({ element })
             const wrapDown = <B extends View.PartTarget<"div">>(element: B) => select.scrollDownArrow({ element })

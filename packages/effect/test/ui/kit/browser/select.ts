@@ -66,30 +66,24 @@ const Page = Html.component({
 // scrolled, with scroll arrows drawn around the list.
 const scrollItems = Array.from({ length: 80 }, (_, i) => ({ value: "item-" + i, label: "Item " + i }))
 
-const ScrollMessage = UiSchema.TaggedEnum({
-  RequestedOpen: {},
-  RequestedClose: {},
-  Picked: { value: Schema.String }
-})
-
 const ScrollPage = Html.component({
   name: "ScrollPage",
-  model: Schema.Struct({ open: Schema.Boolean, value: Schema.String }),
-  message: ScrollMessage
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: Message
 }).make({
-  init: () => ({ open: false, value: "item-60" }),
+  init: () => ({ open: false }),
   update: {
-    RequestedOpen: ($) => ({ ...$.model, open: true }),
-    RequestedClose: ($) => ({ ...$.model, open: false }),
-    Picked: ($, { value }) => ({ ...$.model, value })
+    RequestedOpen: () => ({ open: true }),
+    Opened: () => ({ open: true }),
+    RequestedClose: () => ({ open: false })
   },
   view: (h, model) =>
     Select(h, {
-      props: { open: model.open, value: model.value, items: scrollItems, id: "trigger" },
+      props: { open: model.open, value: "item-60", items: scrollItems, id: "trigger" },
       onEmit: {
-        RequestedOpen: () => ScrollMessage.RequestedOpen(),
-        RequestedClose: () => ScrollMessage.RequestedClose(),
-        Picked: ({ value }) => typeof value === "string" ? ScrollMessage.Picked({ value }) : undefined,
+        RequestedOpen: () => Message.RequestedOpen(),
+        RequestedClose: () => Message.RequestedClose(),
+        Picked: () => undefined,
         Settled: () => undefined
       },
       view: (select) =>
