@@ -11,16 +11,18 @@
  * without events on its tree's next commit. Restoring the element does
  * not restore focus.
  *
- * On watched roots, showing a `dialog` through `.modal(true)` or `.open(true)`
- * moves focus at commit to its first focusable descendant with `autofocus`,
- * else its first focusable descendant, else the dialog itself. Closing,
- * removing or switching the mode of a shown dialog restores focus to the
- * element that had focus when it opened (for modal dialogs, or when focus
- * is inside a non-modal dialog) if that element can still take focus.
- * `HtmlPlay` watches its root for the play's scope, including dialogs
- * already open at mount. With `TestHost.mount` alone, a tree is watched
- * after the first `HtmlCommand.focus` into it (adopting already-open
- * dialogs without moving focus) while it holds focus or a shown dialog.
+ * On watched roots, `.modal(true)` and `.open(true)` move focus at commit.
+ * The target is the first focusable descendant with `autofocus`, falling
+ * back to the first focusable descendant, then the dialog itself.
+ * Closing, removing or changing a dialog's mode restores the previously
+ * focused element if it can still take focus. A non-modal dialog restores
+ * focus only when focus is still inside it.
+ *
+ * `HtmlPlay` watches its root for the play's scope and focuses dialogs
+ * already open at mount. With `TestHost.mount` alone, watching starts on
+ * the first `HtmlCommand.focus` into the tree and lasts while the tree has
+ * focus or an open dialog. Already-open dialogs do not move focus then.
+ *
  * Other operations are no-ops: `measure` returns a zero-sized box;
  * `requestSubmit` and `showPicker` return `false`.
  *
@@ -252,8 +254,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
       if (!saved.has(dialog)) saved.set(dialog, dialog.props.open)
       dialog.props.open = value
     }
-    // Defer newly-opening modals so closing dialogs, newly-opening non-modals,
-    // and earlier modals see the tree before later modals make it inert.
+    // Delay modal inertness so earlier transitions can still focus elements outside the dialog.
     for (const [dialog, modal] of now) {
       if (modal && shown.get(dialog)?.modal !== true) setOpen(dialog, false)
     }
@@ -276,7 +277,8 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
           move(target, rootOf(active) !== undefined ? active : undefined)
           current = active
         } else {
-          // Detached targets in a dialog still unwinding keep the restoration chain intact.
+          // BrowserHost closes dialogs before detaching them. Follow saved targets
+          // through detached dialogs here so focus can still reach the outside opener.
           const path = play.ancestors(target)
           const detached = path.at(-1)?.tag !== "#root"
           const unwinding = detached && path.some((at) => shown.get(at)?.root === root)
@@ -284,7 +286,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
         }
       }
       clearStale(root)
-      // Non-modals open first; sort is stable, so each group keeps document order.
+      // Match BrowserHost: non-modals first, then modals, each in document order.
       for (const [dialog, modal] of Array.from(now).sort((a, b) => Number(a[1]) - Number(b[1]))) {
         if (shown.has(dialog)) continue
         const from = active !== undefined && canFocus(active) ? active : undefined

@@ -2,11 +2,10 @@
 import type * as TestHost from "../../testing/TestHost.ts"
 
 /**
- * Lets `HtmlPlay` inspect focus, record pointer or keyboard input, move
- * focus through `TestHtmlHost`, and watch a mounted root for dialog focus
- * transitions. Input mode determines focus-ring visibility. `move` returns
- * whether a handler produced a message, or `undefined` if no handler
- * received a focus event. `watch` returns an unsubscribe function.
+ * Connects `HtmlPlay` to `TestHtmlHost` focus tracking. Input mode determines
+ * focus-ring visibility. `move` returns whether a handler produced a message,
+ * or `undefined` if no handler received a focus event. `watch` tracks dialog
+ * focus transitions on a mounted root until unsubscribed.
  *
  * @internal
  */

@@ -132,11 +132,9 @@ type PressDetails = Partial<
  * found. Raw events (`fire`, `fireElement`) and `blur` still reach inert
  * targets.
  *
- * Focus is tracked by the `TestHtmlHost` provided, or one the Play makes
- * when no `Html.Host` is provided, including focus moving into and returning
- * from dialogs shown through `.modal(true)` or `.open(true)`. With another
- * `Html.Host`, `focus`, `blur` and `toBeFocused` fail and `press` goes to
- * the document.
+ * `TestHtmlHost` tracks focus, including dialog opening and closing. The
+ * Play creates one when no `Html.Host` is provided. With another `Html.Host`,
+ * `focus`, `blur` and `toBeFocused` fail and `press` goes to the document.
  *
  * @stability experimental
  * @category models
