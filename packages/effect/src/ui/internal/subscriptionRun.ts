@@ -240,6 +240,8 @@ const start = (
     enter,
     () => drawn(inst)
   )
+  // A message `attach` emits can stop this Subscription before it's attached.
+  if (!current()) return attached?.close()
   running.attached = attached
   const fiber = fork(
     tree,

@@ -156,6 +156,32 @@ describe("Subscription", () => {
       assert.isUndefined(fire)
     }).pipe(Effect.provide(TestHost.layer())))
 
+  it.effect("a direct Subscription that stops itself in attach closes without starting", () =>
+    Effect.gen(function*() {
+      const events: Array<string> = []
+      const SelfStop = Component.define({
+        name: "SelfStop",
+        model: Schema.Boolean,
+        message: Schema.Boolean
+      }).make({
+        init: () => true,
+        update: (_, active) => active,
+        subscriptions: ({ model }) => [
+          model && Subscription.direct<null, boolean>("direct", undefined, null, (_ctx, { emit }) => {
+            events.push("attach")
+            emit(false)
+            return { close: () => events.push("close"), start: () => events.push("start") }
+          })
+        ],
+        view: (h, active) => h.text(String(active))
+      })
+
+      const root = yield* TestHost.mount(SelfStop, {})
+      yield* TestHost.settle
+      assert.isFalse(root.model())
+      assert.deepStrictEqual(events, ["attach", "close"])
+    }).pipe(Effect.provide(TestHost.layer())))
+
   it.effect("settle waits for a Promise-backed Subscription to emit", () =>
     Effect.gen(function*() {
       const Message = UiSchema.TaggedEnum({
