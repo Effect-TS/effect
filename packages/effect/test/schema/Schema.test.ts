@@ -9494,6 +9494,33 @@ Expected a value between -2147483648 and 2147483647`
       await encoding.succeed({ a: 1, b: 2 }, { c: "1", b: "2" })
     })
 
+    it("traverses recursive structs linearly", () => {
+      interface Node {
+        readonly a: string
+        readonly child: Node | null
+      }
+      interface NodeEncoded {
+        readonly b: string
+        readonly child: NodeEncoded | null
+      }
+      let visits = 0
+      const schema = Schema.Struct({
+        a: Schema.String.check(Schema.makeFilter(() => {
+          visits++
+          return true
+        })),
+        child: Schema.NullOr(Schema.suspend((): Schema.Codec<Node, NodeEncoded> => schema))
+      }).pipe(Schema.encodeKeys({ a: "b" }))
+      const encoded = { b: "1", child: { b: "2", child: { b: "3", child: null } } }
+      const decoded = { a: "1", child: { a: "2", child: { a: "3", child: null } } }
+
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(encoded), decoded)
+      strictEqual(visits, 3)
+      visits = 0
+      deepStrictEqual(Schema.encodeSync(schema)(decoded), encoded)
+      strictEqual(visits, 3)
+    })
+
     it("Class", async () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.FiniteFromString,

@@ -4847,10 +4847,74 @@ function projectType<A extends AST>(ast: A): A {
  */
 export const toEncoded = (ast: AST): AST => toType(flip(ast))
 
+/**
+ * A link that only renames the keys of a struct (see `Schema.encodeKeys`).
+ *
+ * @internal
+ */
+export interface KeyRename {
+  /** Decoded key to encoded key, in a prototype-free object. */
+  readonly keys: { readonly [name: PropertyKey]: PropertyKey }
+  /** Whether the link decodes, reading the encoded keys. */
+  readonly decoding: boolean
+  readonly sides: readonly [near: ReadonlyArray<PropertySignature>, far: ReadonlyArray<PropertySignature>]
+}
+
+/** @internal */
+export const keyRenames = new WeakMap<Link["transformation"], KeyRename>()
+
+function findKeyRename(near: AST, link: Link): KeyRename | undefined {
+  const rename = keyRenames.get(link.transformation)
+  if (
+    rename && !link.to.encoding &&
+    (near as Objects).propertySignatures === rename.sides[0] &&
+    (link.to as Objects).propertySignatures === rename.sides[1]
+  ) return rename
+}
+
+/**
+ * Returns a key rename eligible for single-pass parsing. `near` is the side
+ * closest to the node.
+ *
+ * Rewritten structs and checks that need encoded values require both passes.
+ *
+ * @internal
+ */
+export function getKeyRename(near: AST, link: Link): KeyRename | undefined {
+  const rename = findKeyRename(near, link)
+  if (
+    rename &&
+    !(rename.decoding && (link.to.checks || (link.to as Objects).encodingChecks || (near as Objects).encodingChecks))
+  ) return rename
+}
+
+/**
+ * The fields of the near struct of a decoding key rename under the encoded
+ * keys, with the annotations of the far struct.
+ *
+ * @internal
+ */
+export function renamedStruct(near: AST, far: AST, rename: KeyRename): Objects {
+  const { indexSignatures, propertySignatures } = near as Objects
+  return new Objects(
+    propertySignatures.map((ps) => new PropertySignature(rename.keys[ps.name] ?? ps.name, ps.type)),
+    indexSignatures,
+    far.annotations
+  )
+}
+
 function flipEncoding(ast: AST, encoding: Encoding): AST {
   let from = replaceEncoding(ast, undefined)
   const reversed = encoding.map((link) => {
     const out = new Link(flip(from), link.transformation.flip())
+    const rename = findKeyRename(from, link)
+    if (rename) {
+      keyRenames.set(out.transformation, {
+        keys: rename.keys,
+        decoding: !rename.decoding,
+        sides: [(flip(link.to) as Objects).propertySignatures, (out.to as Objects).propertySignatures]
+      })
+    }
     from = link.to
     return out
   }).reverse() as Arr.NonEmptyArray<Link>

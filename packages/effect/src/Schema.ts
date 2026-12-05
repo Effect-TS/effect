@@ -3723,17 +3723,25 @@ export function encodeKeys<
       seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
-        appliedMapping[k] = encodedKey
+        appliedMapping[k] = canonical
         reverseMapping[encodedKey] = k
       }
     }
-    return Struct(fields).pipe(decodeTo(
-      self,
-      SchemaTransformation.transform<any, any>({
-        decode: Struct_.renameKeys(reverseMapping),
-        encode: Struct_.renameKeys(appliedMapping)
+    const from = Struct(fields)
+    const transformation = SchemaTransformation.transform<any, any>({
+      decode: Struct_.renameKeys(reverseMapping),
+      encode: Struct_.renameKeys(appliedMapping)
+    })
+    const near = self.ast.encoding?.at(-1)!.to ?? self.ast
+    // Wrappers can expose `fields` without a struct AST and need both passes.
+    if (SchemaAST.isObjects(near)) {
+      SchemaAST.keyRenames.set(transformation, {
+        keys: appliedMapping,
+        decoding: true,
+        sides: [near.propertySignatures, from.ast.propertySignatures]
       })
-    )) as any
+    }
+    return from.pipe(decodeTo(self, transformation)) as any
   }
 }
 /**
