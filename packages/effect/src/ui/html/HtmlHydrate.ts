@@ -121,7 +121,6 @@ const controlOf = (node: Node): Element =>
     ? (node as Element).closest("select") ?? (node as Element)
     : node as Element
 
-/** Whether `inst` adopts the server's nodes while its Layer is still building. */
 const waits = (inst: Kernel.Instance): boolean =>
   inst.tree.served?.(inst) !== undefined && inst.env.ctx === undefined &&
   inst.env.cause === undefined
@@ -136,16 +135,15 @@ class Edits {
     this.setProp = base.setProp
   }
   readonly adopted = new WeakSet<Node>()
-  /** What a control is compared against to tell an edit, where its default attributes don't say. */
+  /** Edit baselines when default attributes no longer reflect the bound value. */
   readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Array<Node>>()
   readonly held = new WeakMap<Node, HeldProp>()
-  /** Releases a waiting instance's control to the user until `reclaim` takes it back. */
   hold(inst: Kernel.Instance, node: Node, name: string, value: unknown): void {
     if (this.base.setProp === this.setProp) {
-      // Later renders reach the host directly, so it skips a write that would undo the user's edit.
+      // Later renders bypass hydration, so intercept host writes to preserve edits.
       ;(this.base as { setProp: Kernel.Host<Node>["setProp"] }).setProp = (node, name, value) => {
         if (!this.patched(node, name, value)) this.setProp(node, name, value)
       }
@@ -158,8 +156,8 @@ class Edits {
     else nodes.push(node)
   }
   /**
-   * Stops the host restoring `name`. With `rebase`, the control's current state is its baseline; a
-   * select's, whose `selected` attributes the pass strips, is anyway unless the user changed it.
+   * Disable host restoration. Rebase after a bound-value change so later edits compare against it.
+   * Also save an unedited select's state because hydration removes its `selected` attributes.
    */
   release(node: Node, name: string, rebase: boolean): Element {
     written.get(node)?.delete(name)
@@ -171,7 +169,7 @@ class Edits {
     } else if (rebase) this.defaults.set(control, (control as any)[name])
     return control
   }
-  /** Whether the hold takes a write: while the instance waits, a new value is shown and the control stays the user's. */
+  /** Skip unchanged bindings; a new bound value replaces the edit and resets its baseline. */
   patched(node: Node, name: string, value: unknown): boolean {
     const entry = this.held.get(node)
     if (entry === undefined || entry[2] !== name) return false
@@ -190,7 +188,6 @@ class Edits {
     }
     return true
   }
-  /** Takes back `nodes` held for `env`, or all of them, returning whether any was written. */
   reclaim(env: Kernel.Env, nodes?: ReadonlyArray<Node>): boolean {
     const all = this.waiting.get(env)
     if (all === undefined) return false
@@ -643,7 +640,7 @@ const between = (
             const name = props[index] as string
             const value = props[index + 1]
             edits.write(node, name, value)
-            // A waiting instance can't follow an edit, so its control is the user's until it's live.
+            // Defer restoration and edit reporting until the instance can handle events.
             if (name === user && value !== undefined) {
               edits.hold(inst, node, name, value)
               const nodes = waited.get(inst.env)
@@ -780,8 +777,7 @@ const between = (
       }
       for (const node of passed) node.parentNode?.removeChild(node)
       edits.report()
-      // Queued after this pass's handlers, so the report reaches them. A later pass's
-      // controls wait for its own handlers.
+      // Report after this pass's handlers attach. Later passes must wait for their own handlers.
       for (const [env, nodes] of waited) {
         env.waiting.push(() => {
           if (edits.reclaim(env, nodes)) edits.report()

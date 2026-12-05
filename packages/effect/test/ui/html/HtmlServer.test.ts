@@ -1707,13 +1707,12 @@ describe("HtmlServer", { concurrent: false }, () => {
         name.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
 
-        // An unrelated update keeps the edit.
         root.setProps({ label: "Full name", preset: "a" })
         yield* tick
         expect(name.getAttribute("aria-label")).toBe("Full name")
         expect(name.value).toBe("edited")
 
-        // A new bound value is shown, and an edit back to the old one still counts.
+        // Returning to the old bound value must count as an edit against the new baseline.
         root.setProps({ label: "Full name", preset: "b" })
         yield* tick
         expect(name.value).toBe("b")
