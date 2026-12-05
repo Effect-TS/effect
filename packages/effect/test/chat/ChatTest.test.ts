@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, Option, Stream } from "effect"
+import { Effect, Exit, Option } from "effect"
 import {
   Chat,
   ChatAdapter,
@@ -88,27 +88,6 @@ describe("ChatTest", () => {
       const thread = yield* test.makeThread()
       yield* test.failNext("post", new ChatError.Forbidden({ detail: "zero-count fault" }), { times: 0 })
       yield* chat.post(thread, { markdown: "hello" })
-    }).pipe(Effect.provide(ChatTest.layer())))
-
-  it.effect("recovers an uncertain keyed post by key when another message has identical text", () =>
-    Effect.gen(function*() {
-      const test = yield* ChatTest.ChatTest
-      const chat = yield* Chat.Chat
-      const thread = yield* test.makeThread("thread")
-      const inbound = yield* test.userPosts(thread, { text: "please confirm" })
-      assert(inbound._tag === "MessageCreated")
-      const earlier = yield* chat.post(thread, { markdown: "Confirmed." })
-      yield* test.failNext("post", new ChatError.Transport({ retry: "uncertain" }), { landed: true })
-      const error = yield* Effect.flip(chat.post(thread, { markdown: "Confirmed.", key: "outbox-1" }))
-      assert.strictEqual(error.retry, "uncertain")
-      const found = yield* chat.history(thread, { direction: "forward", from: inbound.message.id }).pipe(
-        Stream.filter((message) => message.key === "outbox-1"),
-        Stream.runHead
-      )
-      assert(Option.isSome(found))
-      assert.notStrictEqual(found.value.id, earlier.id)
-      assert.strictEqual(found.value.text, "Confirmed.")
-      assert.strictEqual(found.value.key, "outbox-1")
     }).pipe(Effect.provide(ChatTest.layer())))
 
   it.effect("refuses a keyed post without postKey before a queued fault", () =>

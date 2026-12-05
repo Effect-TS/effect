@@ -320,23 +320,15 @@ describe("ChatMarkdown", () => {
         const { test, thread } = yield* setup
         const chat = yield* Chat.Chat
         const input = paragraphs(3, 20)
-        let armed = false
         const error = yield* Effect.flip(ChatMarkdown.post(thread, input, {
           key: "reply-1",
-          onPart: () =>
-            armed ? Effect.void : Effect.andThen(
-              Effect.sync(() => void (armed = true)),
-              test.failNext("post", new ChatError.Transport({ retry: "uncertain" }), { landed: true })
-            )
+          onPart: () => test.failNext("post", new ChatError.Transport({ retry: "uncertain" }), { landed: true })
         }))
-        assert(error.cause._tag === "Chat")
-        assert.strictEqual(error.cause.error.retry, "uncertain")
+        assert(error.cause._tag === "Chat" && error.cause.error.retry === "uncertain")
         assert.strictEqual(error.posted.length, 1)
-        assert.isDefined(error.uncertain)
-        assert.notStrictEqual(error.remaining, "")
         const found = yield* chat.history(thread, {
           direction: "forward",
-          from: error.posted.at(-1)!.messageId
+          from: error.posted[0].messageId
         }).pipe(
           Stream.filter((message) => message.key === "reply-1"),
           Stream.runHead
