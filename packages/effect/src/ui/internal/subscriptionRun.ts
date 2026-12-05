@@ -29,10 +29,13 @@ const drawn = (inst: Kernel.Instance): boolean => {
   return inst.tree.host.visible?.(Kernel.nodeOf(inst.rendered!)) ?? true
 }
 
-const runningOf = new WeakMap<Kernel.Instance, Map<string, Running>>()
-// The latest declaration by key, in declared order, and what a swap restarts.
-const declaredOf = new WeakMap<Kernel.Instance, Map<string, Subscription.Subscription<any, any>>>()
-const keptOf = new WeakMap<Kernel.Instance, Map<string, Subscription.Subscription<any, any>>>()
+interface State {
+  readonly running: Map<string, Running>
+  // The latest declaration by key, in declared order.
+  declared: Map<string, Subscription.Subscription<any, any>>
+}
+
+const stateOf = new WeakMap<Kernel.Instance, State>()
 
 const stop = (running: Running): void => {
   running.attached?.close()
@@ -42,13 +45,12 @@ const stop = (running: Running): void => {
 /** @internal */
 export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
   if (inst.closed || inst.tree.host.inert) return
+  let state = stateOf.get(inst)
+  // The update that changed the provided key already evaluated the declaration.
   if (swapped) {
-    const kept = keptOf.get(inst)
-    if (kept === undefined) return
-    keptOf.delete(inst)
-    return begin(inst, runningOf.get(inst)!, kept.values())
+    if (state !== undefined) reconcile(inst, state.running, state.declared)
+    return
   }
-  keptOf.delete(inst)
   const server = inst.tree.host.server
   if (
     server !== undefined &&
@@ -109,20 +111,16 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
     inst as never,
     declaration
   )
-  let subscriptions = runningOf.get(inst)
-  if (subscriptions === undefined) {
+  if (state === undefined) {
     if (byKey.size === 0) return
-    const made = subscriptions = new Map()
-    runningOf.set(inst, made)
+    const made = new Map<string, Running>()
+    stateOf.set(inst, state = { running: made, declared: byKey })
     ;(inst.closers ??= []).push(() => {
       const waits: Array<Fiber.Fiber<unknown, unknown>> = []
       stopAll(made, waits)
       hold(inst, waits)
     })
     ;(inst.swaps ??= []).push((waits) => {
-      if ((inst.component as { readonly "~queries"?: unknown })["~queries"] === undefined && made.size > 0) {
-        keptOf.set(inst, declaredOf.get(inst)!)
-      }
       for (const [key, running] of made) {
         inst.tree.log?.(inst, {
           _tag: "SubscriptionStopped",
@@ -134,9 +132,19 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
       stopAll(made, waits)
     })
   }
-  declaredOf.set(inst, byKey)
+  state.declared = byKey
+  reconcile(inst, state.running, byKey)
+}
+
+// Installs every new entry before starting any, so a start that dispatches
+// and drops a later one leaves it to fail its identity check.
+const reconcile = (
+  inst: Kernel.Instance,
+  subscriptions: Map<string, Running>,
+  byKey: Map<string, Subscription.Subscription<any, any>>
+): void => {
   const log = inst.tree.log
-  let added: Array<Subscription.Subscription<any, any>> | undefined
+  let began: Array<Running> | undefined
   for (const [key, running] of subscriptions) {
     if (byKey.has(key)) continue
     subscriptions.delete(key)
@@ -158,21 +166,7 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
       existing.attached?.update?.(subscription)
       continue
     }
-    ;(added ??= []).push(subscription)
-  }
-  if (added !== undefined) begin(inst, subscriptions, added)
-}
-
-// Installs every entry before starting any, so a start that dispatches and
-// drops a later one leaves it to fail its identity check.
-const begin = (
-  inst: Kernel.Instance,
-  subscriptions: Map<string, Running>,
-  added: Iterable<Subscription.Subscription<any, any>>
-): void => {
-  const began: Array<Running> = []
-  for (const subscription of added) {
-    const { deps, key, name } = subscription
+    const { deps, name } = subscription
     const running: Running = {
       name,
       deps,
@@ -181,9 +175,10 @@ const begin = (
       attached: undefined
     }
     subscriptions.set(key, running)
-    inst.tree.log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
-    began.push(running)
+    log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
+    ;(began ??= []).push(running)
   }
+  if (began === undefined) return
   for (const running of began) start(inst, subscriptions, running.latest.key, running)
 }
 
