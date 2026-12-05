@@ -1,6 +1,6 @@
 /**
- * Returns the original Web `Response` of a fetch-backed client response.
- * Wrappers forward it to the response they wrap.
+ * Returns the original Web `Response` of a fetch-backed client response or a
+ * `HttpServerResponse.fromWeb` body. Wrappers forward it to the response they wrap.
  *
  * @internal
  */

@@ -1,5 +1,6 @@
 import * as Headers from "../Headers.ts"
 import type * as HttpBody from "../HttpBody.ts"
+import { getWebSource } from "./webResponse.ts"
 
 /**
  * @internal
@@ -22,6 +23,17 @@ export const updateContentLength = (headers: Headers.Headers, body: HttpBody.Htt
   return contentLength === undefined
     ? Headers.remove(headers, "content-length")
     : Headers.set(headers, "content-length", contentLength.toString())
+}
+
+/**
+ * Returns the current stream of a `fromWeb` body while `new Response` can
+ * still take it, so it is neither locked nor already read.
+ *
+ * @internal
+ */
+export const getWebStream = (body: HttpBody.HttpBody): ReadableStream<Uint8Array> | undefined => {
+  const source = getWebSource(body)
+  return source?.body && !source.bodyUsed && !source.body.locked ? source.body : undefined
 }
 
 /**
