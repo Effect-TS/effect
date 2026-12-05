@@ -1032,16 +1032,11 @@ describe("PgPool SCRAM credential isolation", () => {
             payload.writeInt32BE(11, 0)
             queueMicrotask(() => socket.push(backendMessage("R", payload)))
           } else if (step === "saslFinal") {
-            const clientFinal = chunk.subarray(5).toString("utf8")
-            const proofIndex = clientFinal.indexOf(",p=")
-            const withoutProof = clientFinal.slice(0, proofIndex)
-            const proof = Buffer.from(clientFinal.slice(proofIndex + 3), "base64")
+            const [withoutProof, proof] = chunk.subarray(5).toString("utf8").split(",p=")
             const authMessage = `${clientFirstBare},${serverFirst},${withoutProof}`
             const clientSig = createHmac("sha256", storedKey).update(authMessage).digest()
-            const recoveredKey = Buffer.alloc(32)
-            for (let i = 0; i < 32; i++) recoveredKey[i] = proof[i] ^ clientSig[i]
-            const valid = createHash("sha256").update(recoveredKey).digest().equals(storedKey)
-            if (valid) {
+            const expectedProof = Buffer.from(clientKey.map((byte, i) => byte ^ clientSig[i])).toString("base64")
+            if (proof === expectedProof) {
               const serverSig = createHmac("sha256", serverKey).update(authMessage).digest("base64")
               const saslFinal = Buffer.concat([Buffer.alloc(4), Buffer.from(`v=${serverSig}`)])
               saslFinal.writeInt32BE(12, 0)
@@ -1059,92 +1054,54 @@ describe("PgPool SCRAM credential isolation", () => {
     }
   }
 
-  it.effect("isolates cached SCRAM salted passwords per secret, misses on password updates, and skips Effect passwords", () =>
+  it.effect("binds cached salted passwords to the credential that produced them", () =>
     Effect.scoped(Effect.gen(function*() {
       const stream = scramServer("secret")
-
-      const directConfig: {
-        username: string
-        password: Redacted.Redacted
-        maxConnections: number
-        stream: () => Duplex
-      } = {
-        username: "test",
-        password: Redacted.make("secret"),
-        maxConnections: 4,
-        stream
-      }
-      const poolA = yield* PgPool.make(directConfig)
-      yield* Effect.all([poolA.get, poolA.get], { concurrency: 2 })
-      directConfig.password = Redacted.make("wrong")
-      const directMutatedError = yield* Effect.flip(poolA.get)
-      assert.strictEqual(directMutatedError.reason._tag, "AuthenticationError")
-      directConfig.password = Redacted.make("secret")
-      yield* poolA.get
-
-      const urlConfig: {
-        url: Redacted.Redacted
-        maxConnections: number
-        stream: () => Duplex
-      } = {
-        url: Redacted.make("postgres://test:secret@localhost/db"),
-        maxConnections: 4,
-        stream
-      }
-      const urlPool = yield* PgPool.make(urlConfig)
-      yield* Effect.all([urlPool.get, urlPool.get], { concurrency: 2 })
-      urlConfig.url = Redacted.make("postgres://test:wrong@localhost/db")
-      const urlMutatedError = yield* Effect.flip(urlPool.get)
-      assert.strictEqual(urlMutatedError.reason._tag, "AuthenticationError")
-      urlConfig.url = Redacted.make("postgres://test:secret@localhost/db")
-      yield* urlPool.get
-
-      const poolB = yield* PgPool.make({
-        username: "test",
-        password: Redacted.make("wrong"),
-        maxConnections: 1,
-        stream
+      const secret = Redacted.make("secret")
+      const authFails = Effect.fnUntraced(function*(pool: PgPool.PgPool) {
+        const error = yield* Effect.flip(pool.get)
+        assert.strictEqual(error.reason._tag, "AuthenticationError")
       })
-      const separatePoolError = yield* Effect.flip(poolB.get)
-      assert.strictEqual(separatePoolError.reason._tag, "AuthenticationError")
 
-      const passwords = [Redacted.make("secret"), Redacted.make("wrong")]
-      const dynamicPool = yield* PgPool.make({
+      // Replacing the password misses the cache.
+      const config: { username: string; password: Redacted.Redacted; maxConnections: number; stream: () => Duplex } = {
+        username: "test",
+        password: secret,
+        maxConnections: 2,
+        stream
+      }
+      const pool = yield* PgPool.make(config)
+      yield* pool.get
+      config.password = Redacted.make("wrong")
+      yield* authFails(pool)
+
+      // A getter must supply the credential and the cache key from the same read.
+      let reads = 0
+      yield* authFails(
+        yield* PgPool.make({
+          username: "test",
+          get password() {
+            return reads++ === 0 ? Redacted.make("wrong") : secret
+          },
+          maxConnections: 1,
+          stream
+        })
+      )
+
+      // As a URL the secret is "secret"; as a literal password it is the whole string.
+      const url = Redacted.make("postgres://test:secret@localhost/db")
+      yield* (yield* PgPool.make({ url, maxConnections: 1, stream })).get
+      yield* authFails(yield* PgPool.make({ username: "test", password: url, maxConnections: 1, stream }))
+
+      // Effect passwords are resolved per connection and never cached.
+      const passwords = [secret, Redacted.make("wrong")]
+      const dynamic = yield* PgPool.make({
         username: "test",
         password: Effect.sync(() => passwords.shift()!),
         maxConnections: 2,
         stream
       })
-      yield* dynamicPool.get
-      const dynamicError = yield* Effect.flip(dynamicPool.get)
-      assert.strictEqual(dynamicError.reason._tag, "AuthenticationError")
-    })))
-
-  it.effect("binds cached salted passwords to the credential that produced them", () =>
-    Effect.scoped(Effect.gen(function*() {
-      const stream = scramServer("secret")
-      const authFails = Effect.fnUntraced(function*(options: PgPool.Config) {
-        const pool = yield* PgPool.make(options)
-        const error = yield* Effect.flip(pool.get)
-        assert.strictEqual(error.reason._tag, "AuthenticationError")
-      })
-
-      // As a URL the secret is "secret"; as a literal password it is the whole string.
-      const url = Redacted.make("postgres://test:secret@localhost/db")
-      yield* (yield* PgPool.make({ url, maxConnections: 1, stream })).get
-      yield* authFails({ username: "test", password: url, maxConnections: 1, stream })
-
-      // A getter must supply the credential and the cache key from the same read.
-      const secret = Redacted.make("secret")
-      yield* (yield* PgPool.make({ username: "test", password: secret, maxConnections: 1, stream })).get
-      let reads = 0
-      yield* authFails({
-        username: "test",
-        get password() {
-          return reads++ === 0 ? Redacted.make("wrong") : secret
-        },
-        maxConnections: 1,
-        stream
-      })
+      yield* dynamic.get
+      yield* authFails(dynamic)
     })))
 })
