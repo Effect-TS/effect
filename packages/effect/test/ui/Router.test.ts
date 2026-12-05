@@ -1228,7 +1228,7 @@ describe("Router", { concurrent: false }, () => {
         assert.strictEqual(settled.length, 2)
         assert.strictEqual(root.model()?.route._tag, "Person")
 
-        // A malformed path is the catch-all route, not a page load.
+        // A malformed path resolves to the catch-all without loading a new page.
         assert.strictEqual(yield* router.navigate("/people/%"), "navigated")
         yield* TestHost.settle
         assert.strictEqual(root.model()?.route._tag, "NotFound")

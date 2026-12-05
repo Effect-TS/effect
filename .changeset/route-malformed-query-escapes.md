@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Route.resolve` treating a URL as not found when a query pair has a malformed percent-escape; the bad pair is now ignored, or reported in `invalid` when it names an optional search field.
+Fix `Route.resolve` falling back to the catch-all for malformed percent-escapes in undeclared query parameters. Declared fields with malformed values are reported in `invalid` for URL cleanup if they can decode as absent; otherwise, resolution still falls back to the catch-all.
