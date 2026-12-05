@@ -266,7 +266,16 @@ import * as Html from "../html/Html.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
-import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } from "./internal/attributes.ts"
+import {
+  type Attributed,
+  attrOf,
+  flag,
+  idOf,
+  noSelect,
+  visuallyHidden,
+  withStyle,
+  withTokens
+} from "./internal/attributes.ts"
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
@@ -775,6 +784,30 @@ const TrackDialog = Mount.makeStream(
             stop.remove()
             event.preventDefault()
           }
+        } else if (
+          isHTMLElement(focused) && root.contains(focused) &&
+          focused.tabIndex < 0 && focused.hasAttribute("tabindex")
+        ) {
+          // Static content, such as a wrapper given initial focus, isn't a
+          // stop, so the browser can move out of the dialog from it. It may
+          // also hold focus in a closed shadow root, so the browser moves from
+          // where focus is, and a stop at the popup's far edge wraps.
+          const to = event.shiftKey ? last : first
+          // Firefox moves from the caret a click left in the static content.
+          const selection = document.getSelection()
+          if (selection?.isCollapsed && focused.contains(selection.anchorNode)) {
+            selection.removeAllRanges()
+          }
+          const bound = document.createElement("span")
+          bound.tabIndex = 0
+          bound.setAttribute("aria-hidden", "true")
+          bound.style.cssText = visuallyHidden
+          bound.addEventListener("focus", () => {
+            bound.remove()
+            if (!takes(to, true)) handOff(root, true)
+          }, { once: true })
+          root[event.shiftKey ? "prepend" : "append"](bound)
+          frame(() => bound.remove())
         }
       }
 
