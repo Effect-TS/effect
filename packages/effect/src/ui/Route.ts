@@ -515,22 +515,32 @@ export const redirect = <const Path extends string>(
 
 type RawSearch = Record<string, string | Array<string>>
 
-const parseSearch = (input: string): RawSearch | undefined => {
+interface ParsedSearch {
+  readonly values: RawSearch
+  readonly malformed: ReadonlySet<string>
+}
+
+const parseSearch = (input: string): ParsedSearch => {
   // No prototype, so keys such as `constructor` or `__proto__` are plain search keys.
-  const search: RawSearch = Object.create(null)
-  if (input === "") return search
+  const values: RawSearch = Object.create(null)
+  const malformed = new Set<string>()
+  if (input === "") return { values, malformed }
   for (const pair of input.split("&")) {
     if (pair === "") continue
     const at = pair.indexOf("=")
     const key = decodeSearchComponent(at < 0 ? pair : pair.slice(0, at))
+    if (key === undefined) continue
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
-    if (key === undefined || value === undefined) return undefined
-    const found = Object.hasOwn(search, key) ? search[key] : undefined
-    if (found === undefined) search[key] = value
-    else if (typeof found === "string") search[key] = [found, value]
+    if (value === undefined) {
+      malformed.add(key)
+      continue
+    }
+    const found = Object.hasOwn(values, key) ? values[key] : undefined
+    if (found === undefined) values[key] = value
+    else if (typeof found === "string") values[key] = [found, value]
     else found.push(value)
   }
-  return search
+  return { values, malformed }
 }
 
 const printSearch = (search: unknown): string => {
@@ -569,7 +579,7 @@ interface Entry {
       readonly tag: string
       readonly decodeParams: (raw: unknown) => Option.Option<unknown>
       readonly decodeSearch: (
-        raw: RawSearch
+        raw: ParsedSearch
       ) => Option.Option<
         { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
       >
@@ -700,14 +710,21 @@ const sameEncoded = (a: unknown, b: unknown): boolean =>
  */
 const decodeSearch = (
   fields: ReadonlyArray<SearchField>,
-  search: RawSearch
+  search: ParsedSearch
 ): Option.Option<
   { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
 > => {
   const entries: Array<[string, unknown]> = []
   const invalid: Array<string> = []
   for (const field of fields) {
-    const raw = Object.hasOwn(search, field.key) ? search[field.key] : undefined
+    if (search.malformed.has(field.key)) {
+      const decoded = field.decode({})
+      if (Option.isNone(decoded)) return Option.none()
+      invalid.push(field.key)
+      entries.push(...Object.entries(decoded.value))
+      continue
+    }
+    const raw = Object.hasOwn(search.values, field.key) ? search.values[field.key] : undefined
     let decoded = field.decode(raw === undefined ? {} : { [field.key]: raw })
     if (Option.isNone(decoded) && typeof raw === "string") {
       decoded = field.decode({ [field.key]: [raw] })
@@ -870,12 +887,12 @@ const build = (
         notFound: true,
         invalid: []
       })
-    if (malformed || search === undefined) return fallback()
+    if (malformed) return fallback()
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
       if (entry.redirect !== undefined) {
-        const route = entry.redirect.to(raw, search)
+        const route = entry.redirect.to(raw, search.values)
         return Option.some({
           route,
           redirected: true,

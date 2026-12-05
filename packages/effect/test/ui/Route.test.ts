@@ -93,6 +93,58 @@ describe("Route", () => {
     )
   })
 
+  it("handles malformed percent-escapes in search pairs per key", () => {
+    const routes = makeRoutes()
+    // Undeclared key with malformed value or malformed key is ignored.
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/?utm_campaign=50%off")),
+      {
+        route: { _tag: "Home", params: {}, search: {} },
+        redirected: false,
+        notFound: false,
+        invalid: []
+      }
+    )
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/?utm%ZZ=1")),
+      {
+        route: { _tag: "Home", params: {}, search: {} },
+        redirected: false,
+        notFound: false,
+        invalid: []
+      }
+    )
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q=ok&ref=%E0%A4")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: "ok" } },
+        redirected: false,
+        notFound: false,
+        invalid: []
+      }
+    )
+    // Optional field with malformed value is treated as absent and named in invalid.
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q=a&page=100%")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: "a" } },
+        redirected: false,
+        notFound: false,
+        invalid: ["page"]
+      }
+    )
+    // Required field with malformed value falls back to the catch-all.
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q=100%")),
+      {
+        route: { _tag: "NotFound", params: { "*": "search" }, search: {} },
+        redirected: false,
+        notFound: true,
+        invalid: []
+      }
+    )
+  })
+
   it("decodes a lone value into an array field", () => {
     const routes = Route.union({
       Tags: Route.make("/", {
