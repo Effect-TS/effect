@@ -1854,6 +1854,8 @@ export const patchChild = (
   if (shown === undefined && inst.tree.holds?.(child, inst, view) === true) {
     return old
   }
+  // Hydration replays a held view outside any render, and slot content can patch without one.
+  inst.tree.flushes?.writing()
   old.v = view
   if (shown !== undefined) {
     // The host settles a held child with the latest view.

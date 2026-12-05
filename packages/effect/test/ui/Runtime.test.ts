@@ -8430,9 +8430,22 @@ describe("Runtime", () => {
         Effect.gen(function*() {
           const list = node as TestHost.TestElement
           const rows = () => list.children.map((child) => Locator.textOf(child)).join(",")
+          const context = yield* Effect.context<Scope.Scope>()
+          // A hook registered from the first `before` starts with the next pair.
+          let late = Renderer.onFlush({
+            before: () => {
+              events.push("late:before")
+            },
+            after: () => {
+              events.push("late:after")
+            }
+          }).pipe(Effect.provideContext(context))
           yield* Renderer.onFlush({
             before: () => {
               events.push(`before:${rows()}`)
+              const register = late
+              late = Effect.void
+              Effect.runSync(register)
             },
             after: () => {
               events.push(`after:${rows()}`)
@@ -8465,7 +8478,9 @@ describe("Runtime", () => {
           "before:a,b",
           "after:a,b,c",
           "before:a,b,c",
-          "after:a,b,c,d"
+          "late:before",
+          "after:a,b,c,d",
+          "late:after"
         ])
       }).pipe(
         Effect.provide(

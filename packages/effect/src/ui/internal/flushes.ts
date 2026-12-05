@@ -36,15 +36,17 @@ class Flushes implements Kernel.Flushes {
     this.phase = "open"
     // A write outside a flush still gets the flush that commits it.
     Kernel.wake(this.tree)
+    // Marked first, so a hook registered from a `before` waits for the next pair.
+    for (const hook of this.hooks) hook.due = true
     for (const hook of this.hooks) {
-      hook.due = true
-      call(hook, hook.before, "before")
+      if (hook.due) call(hook, hook.before, "before")
     }
   }
   committing(): void {
     if (this.phase === "open") this.phase = "committed"
   }
   flushed(): void {
+    if (this.phase !== "committed") return
     for (const hook of this.hooks) {
       if (this.phase !== "committed") return
       if (!hook.due) continue
