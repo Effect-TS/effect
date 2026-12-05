@@ -68,13 +68,12 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
     ? url
     : `${url}${url.includes("?") ? "&" : "?"}${pairs.join("&")}`
 
-// Dot segments, control characters, backslashes, query and fragment delimiters, and a trailing
-// space, which URL parsers strip before resolving dot segments.
+// URL parsers can strip trailing spaces before resolving dot segments.
 // oxlint-disable-next-line no-control-regex
 const unsafeSegment = /^(?:\.|%2e){1,2}$|[\u0000-\u001f\\?#]| $/i
 
 /**
- * Whether a raw path segment is non-empty and none of the above.
+ * Checks whether a segment can appear unescaped in a route template or base path.
  *
  * @internal
  */
@@ -85,10 +84,8 @@ const isSafeLocalPath = (path: string): boolean =>
   !path.slice(1).split("/").some((segment) => unsafeSegment.test(segment))
 
 /**
- * The URL a resolved one is replaced with, on the server and in the Router: a redirect or a
- * trailing slash becomes the printed route, and search params dropped as invalid are removed, the
- * others kept as written. Anything else keeps its URL, falling back to the printed path if the
- * raw path could leave the origin or traverse out of the base.
+ * Prints redirected routes. Otherwise, replaces unsafe paths and removes invalid search
+ * parameters, preserving the remaining URL text.
  *
  * @internal
  */

@@ -478,7 +478,6 @@ describe("Route", () => {
   it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
     const routes = makeRoutes()
 
-    // Encoded slashes stay ordinary values, but a capture can't start with a slash or be a dot segment.
     for (
       const [url, _tag, params] of [
         ["/people/%2Fevil.com", "PersonBySlug", { slug: "/evil.com" }],
@@ -493,7 +492,6 @@ describe("Route", () => {
     const requiredSearch = Route.union({ NotFound: Route.make("/*", { search: { lang: Schema.String } }) })
     assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
 
-    // Printing drops empty and dot segments, and unsafe bases and templates are rejected.
     assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
     assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
     for (const base of ["/en/../admin", "/\t/evil.com"]) {
@@ -502,7 +500,6 @@ describe("Route", () => {
     }
     assert.throws(() => Route.make("//evil.com"), /invalid static segment/)
 
-    // The Router replaces a raw path that could leave the origin with the printed one.
     const history = Router.memoryHistory("/\\evil.com")
     return Effect.scoped(Effect.provide(Effect.void, Router.make({ routes, history }))).pipe(
       Effect.map(() => assert.deepStrictEqual(history.entries(), ["/%5Cevil.com"]))
