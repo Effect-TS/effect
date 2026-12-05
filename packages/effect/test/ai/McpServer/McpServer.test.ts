@@ -1983,6 +1983,9 @@ describe("McpServer", () => {
         for (const args of [{ first: 1, second: "invalid", extra: true }, { extra: true }]) {
           const error = yield* client.callTool({ name: "NonStrictTool", arguments: args }).pipe(Effect.flip)
 
+          if (error instanceof McpSchema.InputRequired) {
+            throw new Error("Expected invalid params, not an input request")
+          }
           assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           assert.include(error.message, "[\"first\"]")
           assert.include(error.message, "[\"second\"]")
@@ -2438,8 +2441,10 @@ describe("McpServer", () => {
         }).pipe(Effect.flip)
 
         assert.isFalse(handlerInvoked)
-        assert.isTrue("code" in error)
-        if ("code" in error) assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+        if (error instanceof McpSchema.InputRequired) {
+          throw new Error("Expected invalid params, not an input request")
+        }
+        assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
         assert.match(error.message, /Invalid parameters for tool 'OptionalStringTool'/)
         assert.match(error.message, /Expected string \| null/)
         assert.match(error.message, /at \["signature"\]/)
