@@ -20,9 +20,9 @@
  *   window, unless the render was `static`. A caller-only fetch, which
  *   stores nothing, is allowed;
  * - an instance was still waiting for its Layer when the budget was spent;
- * - the root failed on either side;
- * - an instance the server rendered couldn't encode its state as JSON
- *   (intentional deferrals, such as `Schema.Redacted` or client-only Layers,
+ * - the root crashed on the server or client;
+ * - a server-rendered instance's Model couldn't be encoded for hydration
+ *   (intentional deferrals, such as redacted state or client-only Layers,
  *   are allowed);
  * - a problem was reported, on either side.
  *
@@ -332,10 +332,9 @@ const stepLimit = 10_000
  *
  * **Gotchas**
  *
- * Any problem fails `ssr`, including `Command.ServerCommandIssued` and server
- * root crashes. To test those, render with `Renderer.prerender` instead; to
- * assert a client root crash during hydration, inspect the `SsrError` with
- * `Effect.flip(ssr(...))`.
+ * To test `Command.ServerCommandIssued` or a server root crash, use
+ * `Renderer.prerender`. To test a client root crash during hydration, use
+ * `Effect.flip(ssr(...))` and assert the client diagnostic in `SsrError.problems`.
  *
  * In browser tests, pages with a popover or modal dialog open in the server
  * render hydrate in an off-screen iframe, removed when the Scope closes.
@@ -494,7 +493,6 @@ export const ssr = <
     const serverHead = server.htmlHead(rendered.head)
     if (now() < start + budget) yield* TestClock.setTime(start + budget)
 
-    // The state as the client reads it from the page.
     const state = JSON.parse(
       HtmlServer.serializeState(rendered.state)
     ) as Renderer.State
