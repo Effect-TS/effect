@@ -1079,7 +1079,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       wrapper.append(first)
 
       wrapper.focus()
-      // Firefox moves from the caret a click left in the static content.
+      // Simulate the caret left by a click in Firefox.
       document.getSelection()!.collapse(wrapper.firstChild, 1)
       assert.isFalse(tab(true))
       assert.strictEqual(document.getSelection()!.rangeCount, 0)

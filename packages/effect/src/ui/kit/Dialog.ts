@@ -788,12 +788,10 @@ const TrackDialog = Mount.makeStream(
           isHTMLElement(focused) && root.contains(focused) &&
           focused.tabIndex < 0 && focused.hasAttribute("tabindex")
         ) {
-          // Static content, such as a wrapper given initial focus, isn't a
-          // stop, so the browser can move out of the dialog from it. It may
-          // also hold focus in a closed shadow root, so the browser moves from
-          // where focus is, and a stop at the popup's far edge wraps.
+          // Let the browser navigate from actual focus, which may be inside
+          // a closed shadow root. The boundary stop catches an exit.
           const to = event.shiftKey ? last : first
-          // Firefox moves from the caret a click left in the static content.
+          // Firefox navigates from the caret left by a click on static content.
           const selection = document.getSelection()
           if (selection?.isCollapsed && focused.contains(selection.anchorNode)) {
             selection.removeAllRanges()
