@@ -24,10 +24,9 @@
  */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Predicate from "effect/Predicate"
-import * as Scope from "effect/Scope"
 import type * as Http from "node:http"
 import type * as DevTools from "../DevTools.ts"
 import type * as Inspector from "../Inspector.ts"
@@ -122,8 +121,6 @@ export interface Plugin {
     options?: { readonly ssr?: boolean | undefined }
   ) => { readonly code: string; readonly map: null } | undefined
   readonly configureServer: (server: DevServer) => void
-  readonly buildStart: () => Promise<void>
-  readonly buildEnd: () => Promise<void>
   readonly transformIndexHtml: () => Promise<ReadonlyArray<HtmlTag>>
 }
 
@@ -169,6 +166,10 @@ export interface DevServer {
   readonly httpServer: {
     readonly once: (event: "close", listener: () => void) => unknown
   } | null
+  readonly ws?: {
+    listen: () => void
+    close: () => Promise<void>
+  } | undefined
   readonly middlewares: {
     readonly use: (
       handler: (
@@ -277,134 +278,10 @@ const reasonOf = (error: unknown): string =>
     ? error.cause.message
     : String(error)
 
-interface LifecycleTarget {
-  listen: (...args: ReadonlyArray<unknown>) => unknown
-  close: () => Promise<void>
-}
-
-interface Listener {
-  readonly start: () => Promise<void>
-  readonly stop: () => Promise<void>
-  readonly isBound: () => Promise<boolean>
-}
-
-const attachedListeners = new WeakMap<LifecycleTarget, Listener>()
-
-const environmentOf = (
-  context: unknown
-): { readonly name?: unknown } | undefined =>
-  Predicate.hasProperty(context, "environment") &&
-    typeof context.environment === "object" &&
-    context.environment !== null
-    ? context.environment as { readonly name?: unknown }
-    : undefined
-
-const isLifecycleTarget = (value: unknown): value is LifecycleTarget =>
-  typeof value === "object" && value !== null &&
-  Predicate.hasProperty(value, "listen") && typeof value.listen === "function" &&
-  Predicate.hasProperty(value, "close") && typeof value.close === "function"
-
-const lifecycleTargetOf = (
-  server: unknown
-): { readonly target: LifecycleTarget; readonly awaitOnRestart: boolean } | undefined => {
-  if (
-    Predicate.hasProperty(server, "environments") &&
-    Predicate.hasProperty(server.environments, "client") &&
-    isLifecycleTarget(server.environments.client)
-  ) {
-    return { target: server.environments.client, awaitOnRestart: false }
-  }
-  if (Predicate.hasProperty(server, "hot") && isLifecycleTarget(server.hot)) {
-    return { target: server.hot, awaitOnRestart: true }
-  }
-  if (Predicate.hasProperty(server, "ws") && isLifecycleTarget(server.ws)) {
-    return { target: server.ws, awaitOnRestart: true }
-  }
-  return undefined
-}
-
-const makeListener = (
-  options: Options | undefined,
-  url: string,
-  logger: DevServer["config"]["logger"] | undefined
-): Listener => {
-  let scope: Scope.Closeable | undefined
-  let starting: Promise<boolean> | undefined
-  let closing: Promise<void> | undefined
-  let started = false
-  let bound = false
-  let closed = false
-
-  const closeScope = (): Promise<void> => {
-    const current = scope
-    if (current === undefined) return Promise.resolve()
-    scope = undefined
-    bound = false
-    return Effect.runPromise(Scope.close(current, Exit.void))
-  }
-
-  return {
-    start: () => {
-      if (closed || started) return starting?.then(() => {}) ?? Promise.resolve()
-      started = true
-      const next = Scope.makeUnsafe()
-      scope = next
-      const promise = Layer.buildWithScope(DevToolsServer.layer(options), next).pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (!closed) {
-            logger?.info("Effect UI DevTools: " + url)
-            logger?.info("Effect UI DevTools MCP server: " + url + "/mcp")
-          }
-          return true
-        })),
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            if (!closed) {
-              logger?.warn(
-                "Effect UI DevTools could not start on " + url + ": " +
-                  reasonOf(Cause.squash(cause)) +
-                  ". Give DevToolsVite.plugin another port."
-              )
-            }
-            return false
-          })
-        ),
-        Effect.runPromise
-      ).then(async (ok) => {
-        if (ok && !closed) {
-          bound = true
-          return true
-        }
-        await closeScope()
-        return false
-      }).finally(() => {
-        if (starting === promise) starting = undefined
-      })
-      starting = promise
-      return promise.then(() => {})
-    },
-    stop: () => {
-      if (closing !== undefined) return closing
-      closed = true
-      closing = (async () => {
-        if (starting !== undefined) await starting
-        await closeScope()
-      })()
-      return closing
-    },
-    isBound: () =>
-      bound
-        ? Promise.resolve(true)
-        : starting !== undefined
-        ? starting
-        : Promise.resolve(false)
-  }
-}
-
 /**
- * Starts the DevTools server when `vite dev` starts or restarts, stops it
- * with the dev server, mounts the DevTools overlay by default, and turns on hot state
- * preservation across Vite reloads.
+ * Starts the DevTools server when `vite dev` starts or restarts, stops it with
+ * the dev server, mounts the DevTools overlay by default, and turns on hot
+ * state preservation across Vite reloads.
  *
  * **Details**
  *
@@ -451,12 +328,8 @@ export const plugin = (options?: Options): Plugin => {
     : {}
   const workbench = options?.workbench
   let base = "/"
-  let logger: DevServer["config"]["logger"] | undefined
+  let bound = Promise.resolve(false)
   let partial = false
-  const listeners = new Set<Listener>()
-  const byTarget = new WeakMap<object, Listener>()
-  const fallback: Array<Listener> = []
-  let latestTargetListener: Listener | undefined
   return {
     name: "effect-ui-devtools",
     apply: (_, env) =>
@@ -515,110 +388,49 @@ export const plugin = (options?: Options): Plugin => {
           }, next)
         })
       }
-      logger = server.config.logger
-      // Vite calls `environments.client.listen` (Vite 6+) or `hot.listen` /
-      // `ws.listen` (Vite 5) after the previous server's `close` completes in
-      // both HTTP and middleware mode, keeping ownership scoped to this server.
-      const lifecycle = lifecycleTargetOf(server)
-      if (lifecycle !== undefined) {
-        const { target, awaitOnRestart } = lifecycle
-        if (!byTarget.has(target)) {
-          const listener = makeListener(options, url, server.config.logger)
-          byTarget.set(target, listener)
-          attachedListeners.set(target, listener)
-          latestTargetListener = listener
-          const listen = target.listen.bind(target)
-          const close = target.close.bind(target)
-          if (awaitOnRestart) {
-            target.listen = (...args) => {
-              const result = listen(...args)
-              listeners.add(listener)
-              void listener.start()
-              return result
-            }
-            if (
-              Predicate.hasProperty(server, "restart") &&
-              typeof server.restart === "function"
-            ) {
-              const devServer = server as {
-                restart: (...args: ReadonlyArray<unknown>) => Promise<void>
-              }
-              const restart = devServer.restart.bind(devServer)
-              devServer.restart = async (...args) => {
-                await restart(...args)
-                const current = lifecycleTargetOf(server)?.target
-                if (current !== undefined) {
-                  await attachedListeners.get(current)?.isBound()
-                }
-              }
-            }
-          } else {
-            target.listen = async (...args) => {
-              listeners.add(listener)
-              await Promise.all([listen(...args), listener.start()])
-            }
-          }
-          target.close = async () => {
-            listeners.delete(listener)
-            const [result] = await Promise.allSettled([close(), listener.stop()])
-            if (result.status === "rejected") throw result.reason
-          }
-        }
+      const { logger } = server.config
+      const ws = server.ws
+      if (ws === undefined) return
+      // Vite opens its WebSocket server only after a restarted server has
+      // closed, so the DevTools server starts and stops with it.
+      const { listen, close } = ws
+      let fiber: Fiber.Fiber<void> | undefined
+      ws.listen = () => {
+        listen.call(ws)
+        if (fiber !== undefined) return
+        let settle: (ok: boolean) => void = () => {}
+        bound = new Promise((resolve) => settle = resolve)
+        fiber = Layer.build(DevToolsServer.layer(options)).pipe(
+          Effect.andThen(Effect.sync(() => {
+            settle(true)
+            logger.info("Effect UI DevTools: " + url)
+            logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
+          })),
+          Effect.andThen(Effect.never),
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              settle(false)
+              if (Cause.hasInterruptsOnly(cause)) return
+              logger.warn(
+                "Effect UI DevTools could not start on " + url + ": " +
+                  reasonOf(Cause.squash(cause)) +
+                  ". Give DevToolsVite.plugin another port."
+              )
+            })
+          ),
+          Effect.runFork
+        )
       }
+      ws.close = () =>
+        Promise.all([
+          close.call(ws),
+          fiber && Effect.runPromise(Fiber.interrupt(fiber))
+        ]).then(() => {})
     },
-    // Fallback for test doubles without Vite's lifecycle targets; in Vite 5
-    // this also awaits an already-started `hot.listen()` bind on initial start.
-    buildStart(this: unknown) {
-      const env = environmentOf(this)
-      if (env !== undefined) {
-        if (env.name !== "client" || byTarget.has(env)) return Promise.resolve()
-        const listener = makeListener(options, url, logger)
-        listeners.add(listener)
-        byTarget.set(env, listener)
-        return listener.start()
-      }
-      if (latestTargetListener !== undefined) {
-        return latestTargetListener.isBound().then(() => {})
-      }
-      const listener = makeListener(options, url, logger)
-      listeners.add(listener)
-      fallback.push(listener)
-      return listener.start()
-    },
-    buildEnd(this: unknown) {
-      const env = environmentOf(this)
-      if (env !== undefined) {
-        if (env.name !== "client") return Promise.resolve()
-        const listener = byTarget.get(env)
-        if (listener === undefined) return Promise.resolve()
-        listeners.delete(listener)
-        return listener.stop()
-      }
-      if (latestTargetListener !== undefined) return Promise.resolve()
-      const listener = fallback.shift()
-      if (listener === undefined) return Promise.resolve()
-      listeners.delete(listener)
-      return listener.stop()
-    },
-    transformIndexHtml: async (...args: ReadonlyArray<unknown>) => {
-      const ctx = args[1]
-      const target = Predicate.hasProperty(ctx, "server")
-        ? lifecycleTargetOf(ctx.server)?.target
-        : undefined
-      const scoped = target !== undefined ? byTarget.get(target) : undefined
-      let active = false
-      if (scoped !== undefined) {
-        active = await scoped.isBound()
-      } else {
-        for (const listener of listeners) {
-          if (await listener.isBound()) {
-            active = true
-            break
-          }
-        }
-      }
+    transformIndexHtml: async () => {
       const tags: Array<HtmlTag> = []
-      if (active) {
+      if (await bound) {
         tags.push({
           tag: "meta",
           attrs: {

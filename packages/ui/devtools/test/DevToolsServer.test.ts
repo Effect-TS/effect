@@ -1222,6 +1222,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
           function*(options: DevToolsVite.Options) {
             const warnings: Array<string> = []
             const plugin = DevToolsVite.plugin(options)
+            const ws = { listen: () => {}, close: () => Promise.resolve() }
             plugin.configureServer({
               config: {
                 logger: {
@@ -1230,12 +1231,13 @@ describe("DevToolsServer", { concurrent: false }, () => {
                 }
               },
               httpServer: null,
+              ws,
               middlewares: { use: () => {} },
               transformIndexHtml: async (_, html) => html
             })
             yield* Effect.acquireRelease(
-              Effect.promise(plugin.buildStart),
-              () => Effect.promise(plugin.buildEnd)
+              Effect.sync(() => ws.listen()),
+              () => Effect.promise(() => ws.close())
             )
             return { plugin, warnings }
           }
