@@ -16,6 +16,11 @@ export function ownEnumerableKeys(self: object): Array<string | symbol> {
 }
 
 /** @internal */
+export function canonicalPropertyKey(key: PropertyKey): string | symbol {
+  return typeof key === "symbol" ? key : String(key)
+}
+
+/** @internal */
 export function assignProperty(self: object, key: PropertyKey, value: unknown): void {
   if (key === "__proto__") {
     Object.defineProperty(self, key, {
