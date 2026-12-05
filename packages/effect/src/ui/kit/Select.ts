@@ -1940,7 +1940,6 @@ export const makeSelect = <V extends string>(
       const scrollArrow = (direction: "up" | "down") => {
         const visible = (direction === "up" ? model.scrollUp : model.scrollDown) && !touch &&
           shown
-        const key = p.id("scroll-arrow", direction)
         const part = p.part("div", (b) =>
           b.attrs({
             "aria-hidden": "true",
@@ -1964,7 +1963,7 @@ export const makeSelect = <V extends string>(
             }
           ): ReturnType<B["attr"]> | undefined => {
             const applied = part(element)
-            return visible || keepMounted === true ? withKey(applied, key) : undefined
+            return visible || keepMounted === true ? withKey(applied, p.id("scroll-arrow", direction)) : undefined
           }
         )
       }
