@@ -933,13 +933,60 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     occurrences.set(key, index + 1)
     return index
   }
+  const nextIslandOccurrence = (node: Island | InlineIsland) => nextOccurrence(`Island:${node.name}`)
+  const countOmitted = (nodes: ReadonlyArray<Block | Inline>): void => {
+    type Node = Block | Inline | ListItem | TableRow | TableCell
+    const pending: Array<Node> = [...nodes]
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      let children: ReadonlyArray<Node>
+      switch (node._tag) {
+        case "CodeBlock":
+          nextOccurrence("CodeBlock")
+          continue
+        case "Island":
+          nextIslandOccurrence(node)
+          children = node.blocks
+          break
+        case "InlineIsland":
+          nextIslandOccurrence(node)
+          children = node.content
+          break
+        case "List":
+          children = node.items
+          break
+        case "ListItem":
+        case "Blockquote":
+          children = node.blocks
+          break
+        case "Table":
+          pending.push(node.headerRow)
+          children = node.bodyRows
+          break
+        case "TableRow":
+          children = node.cells
+          break
+        case "TableCell":
+        case "Heading":
+        case "Paragraph":
+        case "Emphasis":
+        case "Strong":
+        case "Strikethrough":
+        case "Link":
+          children = node.content
+          break
+        default:
+          continue
+      }
+      for (const child of children) pending.push(child)
+    }
+  }
   const island = (
     node: Island | InlineIsland,
     islands: Islands<Msg, R> | undefined,
     option: "islands" | "inlineIslands",
     content: () => InlineContent<Msg, R>
   ): View.Content<Msg, R> | undefined => {
-    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
+    const occurrenceIndex = nextIslandOccurrence(node)
     const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
     if (view === undefined) {
       warnOnce(
@@ -947,6 +994,8 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         () =>
           `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
       )
+      const children = node._tag === "Island" ? node.blocks : node.content
+      countOmitted(children)
       return undefined
     }
     return view(h, node.attributes, content(), occurrenceIndex)
