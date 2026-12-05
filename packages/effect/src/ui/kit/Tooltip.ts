@@ -861,7 +861,6 @@ export const Tooltip = Html.component({
           )
           .on("blur", TooltipMessage.BlurredTrigger())
           .attr("data-tooltip-trigger", triggerId)
-        // Without handlers, the host sends clicks to a clickable ancestor.
         return p.props.closeOnClick === false
           ? part
           : part

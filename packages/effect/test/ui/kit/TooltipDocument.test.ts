@@ -527,8 +527,7 @@ describe("Tooltip in a document", { concurrent: false }, () => {
   it.effect("a click on the trigger reaches a clickable ancestor only when closeOnClick is false", () =>
     Effect.gen(function*() {
       const root = yield* mountPage()
-      // A click before the render flush still hits the previous handler, so
-      // `update` sees the new prop and must not close the tooltip.
+      // Before the render flush, the old handler still dispatches, but update must use the new props.
       root.setProps({ sideOffset: 8, disableAnchorTracking: false, closeOnClick: false })
       click(byId("trigger"))
       yield* tick
