@@ -332,9 +332,10 @@ const stepLimit = 10_000
  *
  * **Gotchas**
  *
- * Any problem fails `ssr`, including `Command.ServerCommandIssued` on the
- * server and root crashes. To test those, render with `Renderer.prerender`
- * instead.
+ * Any problem fails `ssr`, including `Command.ServerCommandIssued` and server
+ * root crashes. To test those, render with `Renderer.prerender` instead; to
+ * assert a client root crash during hydration, inspect the `SsrError` with
+ * `Effect.flip(ssr(...))`.
  *
  * In browser tests, pages with a popover or modal dialog open in the server
  * render hydrate in an off-screen iframe, removed when the Scope closes.
