@@ -1351,10 +1351,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(input().value).toBe("draft 1")
       yield* Scope.close(block, Exit.void)
 
-      // An unmatched native fragment push advances the physical history index without colliding with the next push.
+      // An unmatched native fragment push advances the physical history index and keeps its URL across a router push.
       nativeHashPush("#/unknown")
       yield* tick
-      nativeHashPush("#/people/8")
+      yield* router.push(HashRoute.Person({ params: { id: 8 } }))
       yield* tick
       expect(window.location.hash).toBe("#/people/8")
       expect(router.location().index).toBe(3)
@@ -1370,6 +1370,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       window.history.back()
       yield* tick
+      expect(window.location.hash).toBe("#/unknown")
       window.history.back()
       yield* tick
       expect(window.location.hash).toBe("#/people/1")

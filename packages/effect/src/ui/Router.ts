@@ -2418,7 +2418,7 @@ const build = (
         // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
         // memory gains the states that encode later, and a history that keeps its state by reference would too.
         if (restore) {
-          writeSnapshot(current.url + current.hash, {
+          writeSnapshot((queued ?? history.current()).url, {
             index,
             snapshot: { ...snapshots.get(index) }
           })
@@ -2588,6 +2588,12 @@ const build = (
         }
         return
       }
+      if (Option.isNone(found) || printed === undefined) {
+        // An entry outside the routes still moves the index, but not the location.
+        if (target !== index) leave()
+        index = target
+        return
+      }
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
@@ -2602,8 +2608,6 @@ const build = (
       }
       leave()
       index = target
-      // An entry outside the routes still moves the index, but not the location.
-      if (Option.isNone(found) || printed === undefined) return
       const saved = restore
         ? snapshots.get(target) ?? entry?.snapshot
         : undefined

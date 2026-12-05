@@ -1431,6 +1431,37 @@ describe("Router", { concurrent: false }, () => {
       assert.strictEqual(router.location().route._tag, "Person")
       assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
     }).pipe(Effect.provide(Router.static({ routes: AppRoute, url: "/old/4" }))))
+
+  it.effect("does not call onLeave on a repeated notification for the same unmatched entry", () => {
+    const StrictRoute = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    const left: Array<number> = []
+    let notify: ((url: string, state: unknown) => void) | undefined
+    const base = Router.memoryHistory("/")
+    const history: Router.History = {
+      ...base,
+      listen: (popped) => {
+        notify = popped
+        return base.listen(popped)
+      }
+    }
+    return Effect.gen(function*() {
+      yield* Router.Router
+      base.push("/unknown", null)
+      notify!("/unknown", null)
+      const state = base.current().state
+      assert.deepStrictEqual(left, [0])
+
+      // A repeated notification for the same unmatched index does not leave again.
+      notify!("/unknown", state)
+      assert.deepStrictEqual(left, [0])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Router.make({ routes: StrictRoute, history, onLeave: (index) => left.push(index) }))
+    )
+  })
 })
 
 describe("Router.patchSearch", { concurrent: false }, () => {
