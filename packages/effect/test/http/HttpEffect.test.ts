@@ -377,7 +377,7 @@ describe("HttpEffect", () => {
       const handler = HttpEffect.toWebHandler(
         Effect.gen(function*() {
           yield* Effect.addFinalizer(() => Effect.sync(() => events.push("scope closed")))
-          return HttpServerResponse.stream(Stream.make("body").pipe(Stream.encodeText))
+          return HttpServerResponse.fromWeb(new Response("body"))
         }),
         (app) =>
           Effect.tap(app, () =>

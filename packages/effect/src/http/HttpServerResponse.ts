@@ -1069,9 +1069,8 @@ const mergeHeaders = (target: globalThis.Headers, headers: globalThis.Headers): 
  *
  * Cookies are appended as `Set-Cookie` headers. Stream bodies are converted using
  * the supplied context, and are interrupted when `signal` aborts. A stream body
- * from `fromWeb` passes its original `ReadableStream` through instead, unless
- * it is locked or already read. It is cancelled when `signal` aborts before a
- * reader takes it; after that, the reader owns its cancellation.
+ * from `fromWeb` passes its original `ReadableStream` through instead when no
+ * `signal` is supplied, unless the stream is locked or already read.
  *
  * Bodies are omitted for statuses 204, 205, and 304, or when `withoutBody` is true
  * (for example, for HEAD responses). Statuses 204 and 205 also omit
@@ -1168,8 +1167,8 @@ export const toWeb = (
     }
     case "Stream": {
       const init = { status: response.status, statusText: response.statusText!, headers }
-      const stream = bodyInternal.getWebStream(body)
-      const passthrough = stream && webStreamResponse(stream, init, options?.signal)
+      const stream = options?.signal === undefined ? bodyInternal.getWebStream(body) : undefined
+      const passthrough = stream && webStreamResponse(stream, init)
       return passthrough || new Response(
         Stream.toReadableStreamWith(body.stream, options?.context ?? Context.empty(), { signal: options?.signal }),
         init
@@ -1179,26 +1178,12 @@ export const toWeb = (
 }
 
 // Returns undefined when the Response constructor rejects a locked or already read stream.
-const webStreamResponse = (
-  stream: ReadableStream<Uint8Array>,
-  init: ResponseInit,
-  signal: AbortSignal | undefined
-): Response | undefined => {
-  let response: Response
+const webStreamResponse = (stream: ReadableStream<Uint8Array>, init: ResponseInit): Response | undefined => {
   try {
-    response = new Response(stream, init)
+    return new Response(stream, init)
   } catch {
     return undefined
   }
-  if (signal !== undefined) {
-    // A locked stream can only be cancelled by its reader.
-    const cancel = () => {
-      if (!stream.locked) stream.cancel().catch(constVoid)
-    }
-    if (signal.aborted) cancel()
-    else signal.addEventListener("abort", cancel, { once: true })
-  }
-  return response
 }
 
 /**

@@ -23,7 +23,7 @@ import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import { nativeTracer } from "../Tracer.ts"
 import * as HttpBody from "./HttpBody.ts"
-import { type HttpMiddleware, isTracerDisabledUnsafe, tracer } from "./HttpMiddleware.ts"
+import { type HttpMiddleware, isTracerDisabledUnsafe, logger, tracer } from "./HttpMiddleware.ts"
 import { causeResponse, ClientAbort, HttpServerError, InternalError } from "./HttpServerError.ts"
 import { HttpServerRequest } from "./HttpServerRequest.ts"
 import * as Request from "./HttpServerRequest.ts"
@@ -185,7 +185,6 @@ export const toHandled = <E, R, EH, RH>(
     cause: Cause.Cause<E | EH | HttpServerError> | undefined
     finished = false
     transferred = false
-    onFinish: (() => void) | undefined = undefined
     bodyExit: Exit.Exit<unknown, unknown> | undefined = undefined
     constructor(scope: Scope.Closeable, prev: Context.Context<never>, request: HttpServerRequest) {
       super()
@@ -198,11 +197,6 @@ export const toHandled = <E, R, EH, RH>(
     // owns the exit, so the scope closes with the body's exit once both have finished.
     finish(exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> | undefined {
       this.finished = true
-      const onFinish = this.onFinish
-      if (onFinish !== undefined) {
-        this.onFinish = undefined
-        onFinish()
-      }
       if (this.transferred) {
         return this.bodyExit === undefined ? undefined : Scope.closeUnsafe(this.scope, this.bodyExit)
       }
@@ -323,11 +317,8 @@ export const scopeTransferToStream = (
   if (response.body._tag !== "Stream") {
     return response
   }
-  return transferUnsafe(Context.getUnsafe(Fiber.getCurrent()!.context, Scope.Scope) as Scope.Closeable, response)
-}
-
-const transferUnsafe = (scope: Scope.Closeable, response: HttpServerResponse): HttpServerResponse => {
-  const body = response.body as HttpBody.Stream
+  const fiber = Fiber.getCurrent()!
+  const scope = Context.getUnsafe(fiber.context, Scope.Scope) as Scope.Closeable
   scopeDisableClose(scope)
   const join: RequestScopeJoin | undefined = (scope as any)[requestScopeJoin]
   if (join !== undefined) join.transferred = true
@@ -335,11 +326,11 @@ const transferUnsafe = (scope: Scope.Closeable, response: HttpServerResponse): H
     response,
     HttpBody.stream(
       Stream.onExit(
-        body.stream,
+        response.body.stream,
         join === undefined ? (exit) => Scope.close(scope, exit) : (exit) => join.finishBody(exit)
       ),
-      body.contentType,
-      body.contentLength
+      response.body.contentType,
+      response.body.contentLength
     )
   )
 }
@@ -350,8 +341,6 @@ const scopeEjected = Symbol.for("effect/http/HttpEffect/scopeEjected")
 // body and the request frame both have to finish before the scope closes.
 interface RequestScopeJoin {
   transferred: boolean
-  // Runs once when the request finishes, before its scope is closed.
-  onFinish: (() => void) | undefined
   finishBody(exit: Exit.Exit<unknown, unknown>): Effect.Effect<void>
 }
 
@@ -422,6 +411,11 @@ export const withPreResponseHandler: {
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
  *
+ * A `HttpServerResponse.fromWeb` body is returned as its original
+ * `ReadableStream` when the request has no finalizers and the middleware is
+ * absent or `HttpMiddleware.logger`. Aborting the request does not cancel
+ * that stream; whoever reads the returned `Response` owns its cancellation.
+ *
  * @stability unstable
  * @category converting
  * @since 4.0.0
@@ -437,27 +431,21 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
   : (request: Request, context: Context.Context<ReqR>) => Promise<globalThis.Response> =>
 {
   const resolveSymbol = Symbol.for("@effect/platform/HttpApp/resolve")
+  // Other middleware can add request finalizers after the response is sent.
+  const canPassThrough = middleware === undefined || middleware === logger
   const httpApp = toHandled(self, (request, response) => {
     const withoutBody = request.method === "HEAD"
-    const resolve = (response: HttpServerResponse) =>
-      (request as any)[resolveSymbol](
-        Response.toWeb(response, { withoutBody, context, signal: (request.source as globalThis.Request).signal })
-      )
-    if (Response.omitsBody(response, withoutBody)) {
-      resolve(response)
-      return Effect.void
+    let signal: AbortSignal | undefined = (request.source as globalThis.Request).signal
+    if (!Response.omitsBody(response, withoutBody)) {
+      if (canPassThrough && !signal?.aborted && isWebStreamUnscoped(response)) {
+        // Without a signal, `toWeb` passes the Web stream through and its reader owns cancellation.
+        signal = undefined
+      } else {
+        // The transferred request scope closes when an abort interrupts the body, even if it is no longer read.
+        response = scopeTransferToStream(response)
+      }
     }
-    const scope = Context.getUnsafe(Fiber.getCurrent()!.context, Scope.Scope) as Scope.Closeable
-    const join: RequestScopeJoin | undefined = (scope as any)[requestScopeJoin]
-    if (join !== undefined && bodyInternal.getWebStream(response.body) !== undefined) {
-      // Middleware can still add finalizers, so wait for the request to finish. A Web
-      // stream passes through only when there is nothing to release after its body.
-      join.onFinish = () =>
-        resolve(scope.state._tag === "Empty" && !(scopeEjected in scope) ? response : transferUnsafe(scope, response))
-      return Effect.void
-    }
-    // The transferred request scope closes when an abort interrupts the body, even if it is no longer read.
-    resolve(scopeTransferToStream(response))
+    ;(request as any)[resolveSymbol](Response.toWeb(response, { withoutBody, context, signal }))
     return Effect.void
   }, middleware)
   return (request: Request, _context?: Context.Context<never> | undefined): Promise<globalThis.Response> =>
@@ -485,6 +473,13 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
     })
 }
 
+// A `fromWeb` body whose request scope has nothing to release once the body finishes.
+const isWebStreamUnscoped = (response: HttpServerResponse): boolean => {
+  if (bodyInternal.getWebStream(response.body) === undefined) return false
+  const scope = Context.getUnsafe(Fiber.getCurrent()!.context, Scope.Scope) as Scope.Closeable
+  return scope.state._tag === "Empty" && !(scopeEjected in scope)
+}
+
 /**
  * Converts an HTTP server effect into a Web `Request` handler using an empty base context.
  *
@@ -493,6 +488,11 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
  * The effect runs uninterruptibly by default, so aborting the request's
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
+ *
+ * A `HttpServerResponse.fromWeb` body is returned as its original
+ * `ReadableStream` when the request has no finalizers and the middleware is
+ * absent or `HttpMiddleware.logger`. Aborting the request does not cancel
+ * that stream; whoever reads the returned `Response` owns its cancellation.
  *
  * @stability unstable
  * @category converting

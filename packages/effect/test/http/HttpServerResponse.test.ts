@@ -250,20 +250,31 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
-  it.each([{ withoutBody: true }, { signal: AbortSignal.abort() }])(
-    "toWeb cancels an unread fromWeb body (%o)",
-    (options) => {
-      let cancelled = false
-      const body = new ReadableStream({
-        cancel() {
-          cancelled = true
-        }
-      })
-      HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), options)
+  it("toWeb cancels an omitted fromWeb body", () => {
+    let cancelled = false
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true
+      }
+    })
+    const web = HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), { withoutBody: true })
 
-      assert.isTrue(cancelled)
-    }
-  )
+    assert.strictEqual(web.body, null)
+    assert.isTrue(cancelled)
+  })
+
+  it("toWeb cancels a fromWeb body being read when the signal aborts", async () => {
+    let cancel!: () => void
+    const cancelled = new Promise<void>((resolve) => cancel = resolve)
+    const body = new ReadableStream({ cancel })
+    const controller = new AbortController()
+    const web = HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), { signal: controller.signal })
+    const read = web.body!.getReader().read()
+    controller.abort()
+
+    await cancelled
+    await read
+  })
 
   describe("toClientResponse", () => {
     it.effect("supports repeated reads of raw Web Response bodies", () =>
