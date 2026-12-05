@@ -196,6 +196,12 @@ const dialogTarget = (dialog: TestHost.TestElement): TestHost.TestElement => {
   return walk(dialog) ?? first ?? dialog
 }
 
+interface ShownDialog {
+  readonly root: TestHost.TestElement
+  readonly modal: boolean
+  readonly previous: TestHost.TestElement | undefined
+}
+
 /**
  * Creates a test host with focus tracking and optional operation overrides.
  *
@@ -211,11 +217,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     TestHost.TestElement,
     { readonly off: () => void; pinned: number }
   >()
-  const shown = new Map<TestHost.TestElement, {
-    readonly root: TestHost.TestElement
-    readonly modal: boolean
-    readonly previous: TestHost.TestElement | undefined
-  }>()
+  const shown = new Map<TestHost.TestElement, ShownDialog>()
   const hasShown = (root: TestHost.TestElement): boolean => {
     for (const record of shown.values()) {
       if (record.root === root) return true
@@ -245,26 +247,40 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
   }
   const commit = (root: TestHost.TestElement) => {
     const now = showingDialogs(root)
+    const saved = new Map<TestHost.TestElement, unknown>()
+    const setOpen = (dialog: TestHost.TestElement, value: unknown) => {
+      if (!saved.has(dialog)) saved.set(dialog, dialog.props.open)
+      dialog.props.open = value
+    }
     // Defer newly-opening modals so closing dialogs, newly-opening non-modals,
     // and earlier modals see the tree before later modals make it inert.
-    const deferred: Array<TestHost.TestElement> = []
     for (const [dialog, modal] of now) {
-      if (modal && shown.get(dialog)?.modal !== true) {
-        dialog.props.open = false
-        deferred.push(dialog)
-      }
+      if (modal && shown.get(dialog)?.modal !== true) setOpen(dialog, false)
+    }
+    const closing: Array<readonly [TestHost.TestElement, ShownDialog]> = []
+    for (const [dialog, record] of Array.from(shown).reverse()) {
+      if (record.root !== root || now.get(dialog) === record.modal) continue
+      closing.push([dialog, record])
+      setOpen(dialog, record.modal ? "modal" : true)
     }
     try {
-      for (const [dialog, record] of Array.from(shown).reverse()) {
-        if (record.root !== root || now.get(dialog) === record.modal) continue
+      let current = active
+      for (const [dialog, record] of closing) {
         shown.delete(dialog)
-        const from = rootOf(active) !== undefined ? active : undefined
-        if (
-          record.previous !== undefined &&
-          (record.modal || contains(dialog, active)) &&
-          canFocus(record.previous)
-        ) {
-          move(record.previous, from)
+        setOpen(dialog, false)
+        if (!record.modal && !contains(dialog, current)) continue
+        const target = record.previous
+        if (target === undefined) {
+          current = undefined
+        } else if (canFocus(target)) {
+          move(target, rootOf(active) !== undefined ? active : undefined)
+          current = active
+        } else {
+          // Detached targets in a dialog still unwinding keep the restoration chain intact.
+          const path = play.ancestors(target)
+          const detached = path.at(-1)?.tag !== "#root"
+          const unwinding = detached && path.some((at) => shown.get(at)?.root === root)
+          current = unwinding && defaults.isFocusable(path) ? target : undefined
         }
       }
       clearStale(root)
@@ -272,12 +288,15 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
       for (const [dialog, modal] of Array.from(now).sort((a, b) => Number(a[1]) - Number(b[1]))) {
         if (shown.has(dialog)) continue
         const from = active !== undefined && canFocus(active) ? active : undefined
-        if (modal) dialog.props.open = "modal"
+        setOpen(dialog, modal ? "modal" : true)
         shown.set(dialog, { root, modal, previous: from })
         move(dialogTarget(dialog), from)
       }
     } finally {
-      for (const dialog of deferred) dialog.props.open = "modal"
+      for (const [dialog, value] of saved) {
+        if (value === undefined) delete dialog.props.open
+        else dialog.props.open = value
+      }
     }
     clearStale(root)
     prune(root)

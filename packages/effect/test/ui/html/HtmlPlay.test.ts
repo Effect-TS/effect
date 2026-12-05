@@ -410,7 +410,7 @@ describe("HtmlPlay", () => {
             h.dialog.attr("aria-label", "Outer").modal(model.mode === "stacked" || model.mode === "both").children(
               h.button.on("click", "inner:open").children("Open inner")
             ),
-            h.dialog.attr("aria-label", "Inner").modal(model.inner).children(
+            h.dialog.attr("aria-label", "Inner").modal(model.mode === "stacked" && model.inner).children(
               h.button.on("click", "inner:close").children("Close inner")
             ),
             h.dialog.attr("aria-label", "Modeless").open(model.mode === "nonmodal" || model.mode === "both").children(
@@ -419,6 +419,16 @@ describe("HtmlPlay", () => {
             model.mode === "removed"
               ? h.dialog.attr("aria-label", "Mounted").modal(true).children(
                 h.input.attr("aria-label", "Temp")
+              )
+              : undefined,
+            model.mode === "pair"
+              ? h.div(
+                h.dialog.attr("aria-label", "Pair A").open(true).children(
+                  h.input.attr("aria-label", "Pair A input")
+                ),
+                h.dialog.attr("aria-label", "Pair B").open(model.inner).children(
+                  h.input.attr("aria-label", "Pair B input")
+                )
               )
               : undefined
           )
@@ -482,6 +492,14 @@ describe("HtmlPlay", () => {
       yield* p.focus(opener)
       p.root.send("removed")
       yield* p.expect(HtmlLocator.label("Temp")).toBeFocused()
+      p.root.send("closed")
+      yield* p.expect(opener).toBeFocused()
+
+      // Removing a wrapper with two open non-modal dialogs unwinds focus back to the outside opener.
+      p.root.send("pair")
+      yield* p.expect(HtmlLocator.label("Pair A input")).toBeFocused()
+      p.root.send("inner:open")
+      yield* p.expect(HtmlLocator.label("Pair B input")).toBeFocused()
       p.root.send("closed")
       yield* p.expect(opener).toBeFocused()
 
