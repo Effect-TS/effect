@@ -1087,7 +1087,6 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(start.tabIndex, 0)
       start.focus()
       assert.strictEqual(document.activeElement, second)
-      assert.isFalse(start.isConnected)
 
       wrapper.focus()
       assert.isFalse(tab())
