@@ -1832,90 +1832,45 @@ describe("RpcClient", () => {
       assert.strictEqual(error.message, "Method not found")
     }))
 
-  it.effect("sends strict JSON-RPC notifications over HTTP without expecting a reply", () =>
+  it.effect("sends strict JSON-RPC notifications over HTTP", () =>
     Effect.gen(function*() {
       const sentBodies: Array<unknown> = []
-      const httpClient = HttpClient.make((request) =>
-        Effect.sync(() => {
-          const parsed = JSON.parse((request.body as any).body as string)
-          sentBodies.push(parsed)
-          if (Array.isArray(parsed)) {
-            const replies = parsed
-              .filter((message) => Object.hasOwn(message, "id"))
-              .map((message) => ({ jsonrpc: "2.0", id: message.id, result: null }))
-            return HttpClientResponse.fromWeb(request, new Response(JSON.stringify(replies), { status: 200 }))
-          }
-          return HttpClientResponse.fromWeb(request, new Response("", { status: 202 }))
-        })
-      )
+      // Unbatched: bodies stay open, so only the response status can finish the call.
+      const makeUnbatched = (status: number) =>
+        RpcClient.make(PlainJsonRpcGroup).pipe(
+          Effect.provide(
+            makeProtocolLayerWithClient(
+              RpcSerialization.layerJsonRpc({ strict: true }),
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  sentBodies.push(JSON.parse((request.body as any).body as string))
+                  return HttpClientResponse.fromWeb(request, new Response(new ReadableStream(), { status }))
+                })
+              )
+            )
+          )
+        )
 
-      const unbatched = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
-        Effect.provide(makeProtocolLayerWithClient(RpcSerialization.layerJsonRpc({ strict: true }), httpClient))
-      )
-      assert.isUndefined(yield* unbatched.Notify({ value: "hi" }, { discard: true }))
+      const accepted = yield* makeUnbatched(202)
+      assert.isUndefined(yield* accepted.Notify({ value: "hi" }, { discard: true }))
       assert.deepStrictEqual(sentBodies[0], {
         jsonrpc: "2.0",
         method: "Notify",
         params: { value: "hi" }
       })
 
-      const batched = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
-        Effect.provide(
-          RpcClient.layerProtocolHttp({
-            url: "http://localhost/rpc",
-            batch: { window: "10 millis", maxSize: 2 }
-          }).pipe(
-            Layer.provideMerge(RpcSerialization.layerJsonRpc({ strict: true })),
-            Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, httpClient))
-          )
-        )
-      )
-      const [pingResult, notifyResult] = yield* Effect.all([
-        batched.Ping(),
-        batched.Notify({ value: "batched" }, { discard: true })
-      ], { concurrency: "unbounded" })
-      assert.isUndefined(pingResult)
-      assert.isUndefined(notifyResult)
-      assert(Array.isArray(sentBodies[1]) && sentBodies[1].length === 2)
-      const pingRequest = sentBodies[1].find((message: any) => message.method === "Ping")
-      const notifyRequest = sentBodies[1].find((message: any) => message.method === "Notify")
-      assert.isDefined(pingRequest)
-      assert.isTrue(Object.hasOwn(pingRequest, "id"))
-      assert.deepStrictEqual(notifyRequest, {
-        jsonrpc: "2.0",
-        method: "Notify",
-        params: { value: "batched" }
-      })
-    }))
-
-  it.effect("completes strict JSON-RPC notifications over HTTP on the response status", () =>
-    Effect.gen(function*() {
-      // the body is never closed, so only the status can complete the call
-      const respond = (status: number) =>
-        HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(new ReadableStream(), { status })))
-        )
-      const makeClient = (status: number) =>
-        RpcClient.make(PlainJsonRpcGroup).pipe(
-          Effect.provide(
-            makeProtocolLayerWithClient(RpcSerialization.layerJsonRpc({ strict: true }), respond(status))
-          )
-        )
-      const accepted = yield* makeClient(202)
-      assert.isUndefined(yield* accepted.Notify({ value: "hi" }, { discard: true }))
-      const rejected = yield* makeClient(503)
+      const rejected = yield* makeUnbatched(503)
       const error = yield* rejected.Notify({ value: "hi" }, { discard: true }).pipe(Effect.flip)
       assert(error.reason._tag === "HttpError")
       assert.strictEqual(error.reason.kind, "StatusCodeError")
-    }))
 
-  it.effect("completes batched strict JSON-RPC notifications before the batch body ends", () =>
-    Effect.gen(function*() {
+      // Mixed batch: the notification finishes on accepted headers while the call waits for its reply.
       let release!: () => void
-      const httpClient = HttpClient.make((request) =>
+      const batchHttpClient = HttpClient.make((request) =>
         Effect.sync(() => {
-          const ping = JSON.parse((request.body as any).body as string)
-            .find((message: any) => message.method === "Ping")
+          const parsed = JSON.parse((request.body as any).body as string)
+          sentBodies.push(parsed)
+          const ping = parsed.find((message: any) => message.method === "Ping")
           const body = new ReadableStream<Uint8Array>({
             start(controller) {
               release = () => {
@@ -1929,21 +1884,34 @@ describe("RpcClient", () => {
           return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }))
         })
       )
-      const client = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
+      const batched = yield* RpcClient.make(PlainJsonRpcGroup).pipe(
         Effect.provide(
           RpcClient.layerProtocolHttp({
             url: "http://localhost/rpc",
             batch: { window: "10 millis", maxSize: 2 }
           }).pipe(
             Layer.provideMerge(RpcSerialization.layerJsonRpc({ strict: true })),
-            Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, httpClient))
+            Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, batchHttpClient))
           )
         )
       )
-      const ping = yield* Effect.forkChild(client.Ping())
-      assert.isUndefined(yield* client.Notify({ value: "hi" }, { discard: true }))
+
+      const ping = yield* Effect.forkChild(batched.Ping())
+      assert.isUndefined(yield* batched.Notify({ value: "batched" }, { discard: true }))
       assert.isUndefined(ping.pollUnsafe())
       release()
       assert.isUndefined(yield* Fiber.join(ping))
+
+      const batchBody = sentBodies[2]
+      assert(Array.isArray(batchBody) && batchBody.length === 2)
+      const pingRequest = batchBody.find((message: any) => message.method === "Ping")
+      const notifyRequest = batchBody.find((message: any) => message.method === "Notify")
+      assert.isDefined(pingRequest)
+      assert.isTrue(Object.hasOwn(pingRequest, "id"))
+      assert.deepStrictEqual(notifyRequest, {
+        jsonrpc: "2.0",
+        method: "Notify",
+        params: { value: "batched" }
+      })
     }))
 })

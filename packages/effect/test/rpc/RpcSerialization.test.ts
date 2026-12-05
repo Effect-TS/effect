@@ -716,10 +716,8 @@ describe("RpcSerialization", () => {
         ) {
           assert.isUndefined(parser.encode(control))
         }
-      })
 
-      it(`${name} writes a batch response as one array`, () => {
-        const parser = serialization.makeUnsafe()
+        // Batched responses are emitted as one JSON-RPC array frame.
         parser.decode(
           JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "a" }, { jsonrpc: "2.0", id: 2, method: "b" }]) + delimiter
         )
