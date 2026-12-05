@@ -814,17 +814,6 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       )
     )
 
-  const beginCancel = (session: Session): void => {
-    // Keep ownership through handler finalization and the terminal write.
-    // A failed write must leave the row owned rather than replayable.
-    session.cancelling = true
-    if (session.ack !== undefined) {
-      Deferred.doneUnsafe(session.ack.deferred, Effect.void)
-      session.ack = undefined
-    }
-    Queue.endUnsafe(session.queue)
-  }
-
   const finishCancel = (storageRequestId: string, session: Session): Effect.Effect<void> =>
     Effect.andThen(
       session.fiber === undefined ? Effect.void : Fiber.interrupt(session.fiber),
@@ -977,29 +966,22 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
         if (offered) {
-          const awaitAck = persisted || uninterruptible || handlerUninterruptible
-            ? Deferred.await(acknowledged)
-            : Effect.timeoutOrElse(Deferred.await(acknowledged), {
-              duration: streamAckTimeout,
-              orElse: () =>
-                Effect.flatMap(
-                  Effect.uninterruptible(
-                    Effect.suspend(() => {
-                      if (session.ack !== ack) return Effect.succeed(session.cancelling)
-                      beginCancel(session)
-                      return Effect.map(
-                        Effect.forkDetach(finishCancel(requestId, session)),
-                        (cancel) => {
-                          options.waitUntil(Fiber.await(cancel))
-                          return true
-                        }
-                      )
-                    })
-                  ),
-                  (park) => park ? Effect.interruptible(Effect.never) : Effect.void
-                )
-            })
-          yield* permit.pause(awaitAck)
+          const awaitAck = Deferred.await(acknowledged)
+          yield* permit.pause(
+            persisted || uninterruptible || handlerUninterruptible
+              ? awaitAck
+              : Effect.timeoutOrElse(awaitAck, {
+                duration: streamAckTimeout,
+                // Failing the chunk write interrupts the handler, and the
+                // ended queue lets the session close when the handler exits.
+                orElse: () => {
+                  if (session.ack !== ack) return Effect.void
+                  session.ack = undefined
+                  Queue.endUnsafe(queue)
+                  return Effect.interrupt
+                }
+              })
+          )
         } else {
           session.ack = undefined
         }
@@ -1389,7 +1371,14 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         Deferred.doneUnsafe(waiter.deferred, Effect.die(new Error("Delayed entity request interrupted")))
       }
       if (session === undefined) return Effect.void
-      beginCancel(session)
+      // Keep ownership through handler finalization and the terminal write.
+      // A failed write must leave the row owned rather than replayable.
+      session.cancelling = true
+      if (session.ack !== undefined) {
+        Deferred.doneUnsafe(session.ack.deferred, Effect.void)
+        session.ack = undefined
+      }
+      Queue.endUnsafe(session.queue)
       return finishCancel(storageRequestId, session)
     })
 
