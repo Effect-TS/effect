@@ -288,9 +288,8 @@ export interface Slow {
 }
 
 /**
- * Brackets the renderer's writes, for `Renderer.onFlush`. `writing` runs
- * before each write to the host, `committing` before each flush's commit,
- * and `flushed` after the commit and its `committed` callbacks.
+ * Notifies `Renderer.onFlush` before renderer writes, before host commits,
+ * and after commits and their `committed` callbacks.
  *
  * @internal
  */
@@ -301,8 +300,7 @@ export interface Flushes {
 }
 
 /**
- * The tree of the root a fiber runs under, set by `mount` for every root,
- * for `Renderer.onFlush`.
+ * Set by `mount` so `Renderer.onFlush` can find the fiber's tree.
  *
  * @internal
  */

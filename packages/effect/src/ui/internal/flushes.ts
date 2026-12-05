@@ -1,6 +1,5 @@
 /**
- * The hooks of `Renderer.onFlush`. Only that function imports this module,
- * so a tree without hooks ships none of it.
+ * Kept separate from the kernel so bundlers can omit unused `Renderer.onFlush` support.
  *
  * @internal
  */
@@ -14,29 +13,26 @@ interface Hook {
   readonly before: (() => void) | undefined
   readonly after: (() => void) | undefined
   readonly context: Context.Context<never>
-  // Whether this hook ran `before` in the current pair and its `after` is still due.
+  // Eligible for the current pair, with `after` still pending.
   due: boolean
 }
 
 class Flushes implements Kernel.Flushes {
-  // A Set visits what's added while iterating and skips what's deleted.
   readonly hooks = new Set<Hook>()
-  // "open" from a write until the commit, then "committed" until each `after` ran.
   phase: "idle" | "open" | "committed" = "idle"
   readonly tree: Kernel.Tree
   constructor(tree: Kernel.Tree) {
     this.tree = tree
   }
   writing(): void {
-    // A write from an `after` or a `committed` callback ends the last pair
-    // first, so each hook gets its `after` before its next `before`. An
-    // `after` that writes opens the next pair itself.
+    // Deliver pending `after` callbacks before another write. A nested write
+    // from `after` may open the next pair before this call returns.
     this.flushed()
     if (this.phase === "open") return
     this.phase = "open"
-    // A write outside a flush still gets the flush that commits it.
+    // Schedule a commit even for writes outside a flush.
     Kernel.wake(this.tree)
-    // Marked first, so a hook registered from a `before` waits for the next pair.
+    // Freeze eligibility before callbacks can register more hooks.
     for (const hook of this.hooks) hook.due = true
     for (const hook of this.hooks) {
       if (hook.due) call(hook, hook.before, "before")

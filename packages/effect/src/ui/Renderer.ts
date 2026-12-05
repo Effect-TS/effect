@@ -740,39 +740,36 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
   input === undefined ? undefined : Duration.toMillis(input)
 
 /**
- * Registers callbacks around each render of the current tree, for as long as
- * the Scope stays open.
+ * Registers synchronous callbacks before the current tree's renderer writes
+ * and after the following commit, until the Scope closes.
  *
  * **When to use**
  *
- * Use to read layout before and after the renderer moves nodes, as a FLIP
- * animation or a scroll anchor does, including nodes that no view re-rendered.
+ * Use for FLIP animations or scroll anchoring to read layout before and after
+ * nodes move, including nodes whose views did not re-render.
  *
  * **Details**
  *
- * - `before` runs right before the renderer's first write to the host since
- *   the last commit, so the host still shows what that commit left. It covers
- *   every write, including the dirty ancestors a message renders before its
- *   `update`.
- * - `after` runs once per `before`, after the flush that follows has
- *   committed: the host's `commit`, new mounts and `onCommit` Commands have
- *   run. A render they queue gets a pair of its own. When one of them writes
- *   to the host, `after` runs right before that write instead.
- * - A flush that renders nothing runs neither. A render whose view is
- *   unchanged still runs both, since `before` comes before the diff.
- * - A registration takes effect from the next `before`, so the render that
- *   started the registering mount is never observed. Closing the Scope stops
- *   both callbacks, including an `after` still due.
- * - Both run synchronously. An error either throws is logged with
- *   `Effect.logError`.
+ * - `before` runs before the first renderer write since the last commit,
+ *   including dirty ancestors rendered before a message's `update`.
+ * - `after` runs once per pair, after the host's `commit`, new mounts and
+ *   `onCommit` Commands run. A render they queue gets its own pair. If they
+ *   trigger a renderer write, the pending `after` runs before that write.
+ * - A flush with no rendering or other renderer writes runs neither callback.
+ *   An unchanged view still runs both, since `before` runs before the diff.
+ * - Registrations join the next pair, never one already open. A hook registered
+ *   by a mount does not observe the render that started that mount.
+ * - Closing the Scope stops both callbacks, including a pending `after`.
+ *   Exceptions thrown by either callback are logged with `Effect.logError`.
  *
  * **Gotchas**
  *
- * `before` must only read: sending a message or writing to the host from it
- * is unsupported. `after` may do both. A renderer write from it, such as a
- * render a message triggers, first runs the other hooks' `after`, then starts
- * a new pair. Direct writes to the host, such as setting `scrollTop`, are not
- * bracketed. Outside a mounted tree, this registers nothing.
+ * `before` must only read; sending messages or writing to the host is unsupported.
+ * `after` may do both. A renderer write triggered by `after` runs all remaining
+ * `after` callbacks before opening the next pair. Direct host writes, such as
+ * setting `scrollTop`, do not trigger these callbacks.
+ *
+ * Outside a mounted tree, `onFlush` registers nothing.
  *
  * **Example** (Animating moved rows)
  *
