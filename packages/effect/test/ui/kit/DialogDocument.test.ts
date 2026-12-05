@@ -1066,66 +1066,37 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
-  it.effect("Tab wraps at the popup's edges in script and leaves other moves to the browser, which guards at the portal's edges catch", () =>
+  it.effect("Tab from static content wraps at the popup's edges, and otherwise moves from a stop in its place", () =>
     Effect.gen(function*() {
-      const { app } = yield* mountPage({})
+      yield* mountPage({})
       const first = byId("first")
       const second = byId("second")
-      const popup = app.querySelector<HTMLElement>(".popup-a")!
-      const wrapper = popup.insertBefore(document.createElement("div"), first)
+      const wrapper = document.createElement("div")
       const middle = document.createElement("div")
-      const host = document.createElement("div")
-      wrapper.tabIndex = middle.tabIndex = -1
-      wrapper.append(first, middle, second, host)
-      const inner = host.attachShadow({ mode: "open" }).appendChild(
-        document.createElement("button")
-      )
-      const focused = () => (host.shadowRoot!.activeElement ?? document.activeElement)!
-      const moves = (from: HTMLElement, shiftKey: boolean) => {
-        from.focus()
-        return tab(shiftKey)
-      }
-      // Static content focuses a stop in its place for the browser to move from.
-      assert.isFalse(moves(wrapper, false))
-      assert.strictEqual(focused().nextElementSibling, wrapper)
-      assert.isFalse(moves(middle, true))
-      assert.strictEqual(focused().nextElementSibling, middle)
-      assert.isFalse(moves(first, false))
-      assert.isFalse(moves(inner, true))
-      // At an edge, also on static content before it, script wraps.
-      assert.isTrue(moves(wrapper, true))
-      assert.strictEqual(focused(), inner)
-      assert.isTrue(moves(inner, false))
-      assert.strictEqual(focused(), first)
-      // A closed shadow root may hold a stop, so the browser moves, also to
-      // wrap from a stop placed at the popup's far edge.
-      const editor = popup.appendChild(document.createElement("x-editor"))
-      assert.isFalse(moves(inner, false))
-      assert.isFalse(moves(first, true))
-      assert.strictEqual(focused(), popup.lastChild)
-      editor.remove()
-      // A positive `tabindex` comes before the guards, so script moves.
-      second.tabIndex = 1
-      assert.isTrue(moves(first, true))
-      assert.strictEqual(focused(), second)
-      assert.isTrue(moves(second, true))
-      assert.strictEqual(focused(), inner)
-      second.removeAttribute("tabindex")
-      // A guard wraps a move out of the popup, and is never a destination,
-      // also without the popup element.
-      const portal = app.querySelector("[data-dialog-portal]")!
-      const start = portal.firstElementChild as HTMLElement
-      const end = portal.lastElementChild as HTMLElement
-      assert.isTrue(start.hasAttribute("data-dialog-focus-guard"))
-      assert.isTrue(end.hasAttribute("data-dialog-focus-guard"))
-      first.focus()
-      start.focus()
-      assert.strictEqual(focused(), inner)
+      const end = document.createElement("div")
+      wrapper.tabIndex = middle.tabIndex = end.tabIndex = -1
+      first.before(wrapper)
+      wrapper.append(first)
+      second.before(middle)
+      second.after(end)
+
+      wrapper.focus()
+      assert.isTrue(tab(true))
+      assert.strictEqual(document.activeElement, second)
+
+      // Firefox moves from outside the dialog after a click on static content.
+      middle.focus()
+      assert.isFalse(tab())
+      assert.strictEqual(document.activeElement?.nextElementSibling, middle)
+
       end.focus()
-      assert.strictEqual(focused(), first)
-      popup.removeAttribute("id")
-      start.focus()
-      assert.strictEqual(focused(), inner)
+      assert.isTrue(tab())
+      assert.strictEqual(document.activeElement, first)
+
+      // A custom element may hold a stop in a closed shadow root.
+      end.after(document.createElement("x-editor"))
+      end.focus()
+      assert.isFalse(tab())
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
