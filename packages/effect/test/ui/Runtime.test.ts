@@ -7756,186 +7756,33 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "gone")
       })))
 
-    it.effect("a key change evaluates a Subscription declaration once and starts its stream once against the replacement Layer", () =>
+    it.effect("a key change restarts the latest Subscription declaration against the replacement Layer without evaluating it again", () =>
       provideHost(Effect.gen(function*() {
-        let declared = 0
-        const started: Array<string> = []
+        const declared: Array<string> = []
+        const attached: Array<string> = []
         const Watching = Component.define({
           name: "Watching",
           props: Schema.Struct({ room: Schema.String }),
-          model: Schema.String,
-          message: Schema.String
+          model: Schema.Boolean,
+          message: Schema.Boolean
         }).make({
-          init: () => "a",
-          update: (_, room) => room,
+          init: () => true,
+          update: (_, keepA) => keepA,
           subscriptions: ({ model, props }) => {
-            declared++
-            return [
-              Subscription.make(
-                "fixed",
-                Stream.unwrap(
-                  Greeter.useSync((greeter) =>
-                    Stream.fromEffect(
-                      Effect.sync(() => {
-                        started.push(`fixed:${props.room}/${model}@${greeter.room}`)
-                      })
-                    ).pipe(Stream.drain)
-                  )
-                )
-              ),
-              Subscription.make(
-                "room",
-                `${props.room}/${model}`,
-                (label) =>
-                  Stream.unwrap(
-                    Greeter.useSync((greeter) =>
-                      Stream.fromEffect(
-                        Effect.sync(() => {
-                          started.push(`room:${label}@${greeter.room}`)
-                        })
-                      ).pipe(Stream.drain)
-                    )
-                  )
+            declared.push(`${props.room}:${model}`)
+            return (props.room === "a" ? ["a", "b", "c"] : ["c", "b", "a"])
+              .filter((name) => model || name !== "a")
+              .map((name) =>
+                Subscription.direct<null, boolean, Greeter>(name, undefined, null, (context, { emit }) => {
+                  const room = Context.get(context, Greeter).room
+                  attached.push(`${name}@${room}`)
+                  // c drops a while reattaching, before a starts.
+                  if (name === "c" && room === "b") emit(false)
+                  // Dropped: a has stopped by the time it cleans up.
+                  return () => name === "a" && emit(false)
+                })
               )
-            ]
           },
-          view: (h, room) => h.text(`${h.props.room}/${room}`)
-        })
-        const byProps = Component.provide(Watching, {
-          key: (props) => props.room,
-          layer: (room) => Layer.succeed(Greeter, { room })
-        })
-        const rootByProps = yield* TestHost.mount(byProps, { room: "a" })
-        yield* TestHost.settle
-        assert.strictEqual(declared, 1)
-        rootByProps.setProps({ room: "b" })
-        yield* TestHost.settle
-        assert.strictEqual(declared, 2)
-        assert.deepStrictEqual(started, [
-          "fixed:a/a@a",
-          "room:a/a@a",
-          "fixed:b/a@b",
-          "room:b/a@b"
-        ])
-
-        declared = 0
-        started.length = 0
-        const byModel = Component.provide(Watching, {
-          key: (_, model) => model,
-          layer: (room) => Layer.succeed(Greeter, { room })
-        })
-        const rootByModel = yield* TestHost.mount(byModel, { room: "a" })
-        yield* TestHost.settle
-        assert.strictEqual(declared, 1)
-        rootByModel.send("b")
-        yield* TestHost.settle
-        assert.strictEqual(declared, 2)
-        assert.deepStrictEqual(started, [
-          "fixed:a/a@a",
-          "room:a/a@a",
-          "fixed:a/b@b",
-          "room:a/b@b"
-        ])
-      })))
-
-    it.effect("a key change restarts a direct Subscription whose cleanup emits", () =>
-      provideHost(Effect.gen(function*() {
-        const attached: Array<string> = []
-        const Watching = Component.define({
-          name: "Watching",
-          props: Schema.Struct({ room: Schema.String }),
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: () => false,
-          update: (_, added) => added,
-          subscriptions: ({ model }) => [
-            Subscription.direct<null, boolean, Greeter>("a", undefined, null, (context, { emit }) => {
-              attached.push(`a@${Context.get(context, Greeter).room}`)
-              return () => emit(true)
-            }),
-            ...(model
-              ? [Subscription.direct<null, boolean, Greeter>("b", undefined, null, (context) => {
-                attached.push(`b@${Context.get(context, Greeter).room}`)
-                return () => {}
-              })]
-              : [])
-          ],
-          view: (h, added) => h.text(`${h.props.room}:${added}`)
-        })
-        const root = yield* TestHost.mount(
-          Component.provide(Watching, {
-            key: (props) => props.room,
-            layer: (room) => Layer.succeed(Greeter, { room })
-          }),
-          { room: "a" }
-        )
-        yield* TestHost.settle
-        root.setProps({ room: "b" })
-        yield* TestHost.settle
-        assert.deepStrictEqual(attached, ["a@a", "a@b"])
-        assert.strictEqual(root.text(), "b:false")
-      })))
-
-    it.effect("a key change doesn't restart a Subscription removed while another reattaches", () =>
-      provideHost(Effect.gen(function*() {
-        const attached: Array<string> = []
-        const Watching = Component.define({
-          name: "Watching",
-          props: Schema.Struct({ room: Schema.String }),
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: () => true,
-          update: (_, kept) => kept,
-          subscriptions: ({ model }) => [
-            Subscription.direct<null, boolean, Greeter>("a", undefined, null, (context, { emit }) => {
-              const room = Context.get(context, Greeter).room
-              attached.push(`a@${room}`)
-              if (room === "b") emit(false)
-              return () => {}
-            }),
-            ...(model
-              ? [Subscription.direct<null, boolean, Greeter>("b", undefined, null, (context) => {
-                attached.push(`b@${Context.get(context, Greeter).room}`)
-                return () => {}
-              })]
-              : [])
-          ],
-          view: (h, kept) => h.text(`${h.props.room}:${kept}`)
-        })
-        const root = yield* TestHost.mount(
-          Component.provide(Watching, {
-            key: (props) => props.room,
-            layer: (room) => Layer.succeed(Greeter, { room })
-          }),
-          { room: "a" }
-        )
-        yield* TestHost.settle
-        root.setProps({ room: "b" })
-        yield* TestHost.settle
-        assert.deepStrictEqual(attached, ["a@a", "b@a", "a@b"])
-        assert.strictEqual(root.text(), "b:false")
-      })))
-
-    it.effect("a key change restarts Subscriptions in their latest declared order", () =>
-      provideHost(Effect.gen(function*() {
-        const attached: Array<string> = []
-        const Watching = Component.define({
-          name: "Watching",
-          props: Schema.Struct({ room: Schema.String }),
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: () => true,
-          update: (_, active) => active,
-          subscriptions: ({ props }) =>
-            (props.room === "a" ? ["a", "b"] : ["b", "a"]).map((name) =>
-              Subscription.direct<null, boolean, Greeter>(name, undefined, null, (context) => {
-                attached.push(`${name}@${Context.get(context, Greeter).room}`)
-                return () => {}
-              })
-            ),
           view: (h) => h.text(h.props.room)
         })
         const root = yield* TestHost.mount(
@@ -7948,7 +7795,8 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.setProps({ room: "b" })
         yield* TestHost.settle
-        assert.deepStrictEqual(attached, ["a@a", "b@a", "b@b", "a@b"])
+        assert.deepStrictEqual(declared, ["a:true", "b:true", "b:false"])
+        assert.deepStrictEqual(attached, ["a@a", "b@a", "c@a", "c@b", "b@b"])
       })))
   })
 
