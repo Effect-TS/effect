@@ -1,0 +1,3 @@
+# Cases of the quantity-spec suite (profile quantity-ts) this module disagrees with, one `about` a line, each triaged:
+# a bug of the module is fixed; an inconsistency of the specification is reported there; a capability the module
+# lacks is a level of its profile.

@@ -44,6 +44,15 @@ describe("Quantity", () => {
     assertTrue(Equal.equals(Quantity.invertUnit(unit("k€")), unit("1/k€")))
   })
 
+  it("reads a denominator of several factors in parentheses (NIST SP 811, 6.1.6)", () => {
+    assertTrue(Equal.equals(unit("€/(m·m)"), unit("€/m²")))
+    assertTrue(Equal.equals(unit("k€/(m²·m)"), unit("k€·m^-3")))
+    assertTrue(Equal.equals(unit("1/(m·m)"), unit("1/m²")))
+    for (const input of ["€/(m·m", "€/m·m)", "€/((m·m))", "€/()", "(€·m)/m", "€/(m)·m", "€/(m·m)/m"]) {
+      assertTrue(Result.isFailure(Quantity.parseUnit(input, finance)), input)
+    }
+  })
+
   it("refuses unknown tokens, ambiguous division, and invalid vocabularies", () => {
     for (
       const input of ["", "mm", "k$", "m · s", "a/b·c", "m/s/s", "m/s·s", "1·m", "m/1", "m^1_0", "m^+2", "m⁻", "m^2^2"]

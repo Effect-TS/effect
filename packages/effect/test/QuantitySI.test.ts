@@ -111,6 +111,16 @@ describe("QuantitySI", () => {
       Quantity.equals(QuantityPoint.difference(c("30"), f("68")), read("10 K") as Quantity.Quantity<{ readonly K: 1 }>)
     )
   })
+
+  it("bounds no temperature scale below: the SI defines no lowest point", () => {
+    // a point below 0 K is a value (the scale's arithmetic is affine, and negative absolute temperatures are physics)
+    const below = QuantityPoint.make(BigDecimal.fromStringUnsafe("-300"), QuantitySI.celsius)
+    assertTrue(QuantityPoint.isPoint(below))
+    const k = QuantityPoint.convert(below as QuantityPoint.Point<{ readonly K: 1 }>, QuantitySI.kelvin)
+    assertTrue(QuantityPoint.isPoint(k) && Quantity.equals(QuantityPoint.absolute(k), read("-26.85 K") as any))
+    assertTrue(QuantityPoint.isPoint(QuantityPoint.make(BigDecimal.fromStringUnsafe("-1"), QuantitySI.kelvin)))
+    assertTrue(QuantityPoint.isPoint(QuantityPoint.make(BigDecimal.fromStringUnsafe("-500"), QuantitySI.fahrenheit)))
+  })
 })
 
 describe("QuantitySI compacting", () => {

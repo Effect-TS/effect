@@ -54,15 +54,18 @@ import * as QuantityPoint from "./QuantityPoint.ts"
 
 /**
  * The SI vocabulary: base dimensions, named derived units, common prefixed
- * units, and exact non-SI units.
+ * units, and exact non-SI units, as the quantity-spec specification states
+ * them (its SI vocabulary, which this one is generated from).
  *
  * @stability unstable
  * @category vocabularies
  * @since 4.2.1
  */
 export const vocabulary = /* @__PURE__ */ Quantity.vocabulary({
+  // generated from the quantity-spec SI vocabulary (scripts/quantity/generate.ts): do not edit
   m: {
     km: 3,
+    dm: -1,
     cm: -2,
     mm: -3,
     "µm": -6,
@@ -71,7 +74,8 @@ export const vocabulary = /* @__PURE__ */ Quantity.vocabulary({
     ft: "0.3048",
     yd: "0.9144",
     mi: "1609.344",
-    nmi: "1852"
+    nmi: "1852",
+    au: "149597870700"
   },
   kg: { g: -3, mg: -6, "µg": -9, t: 3, lb: "0.45359237", oz: "0.028349523125" },
   s: { ms: -3, "µs": -6, ns: -9, min: "60", h: "3600", d: "86400" },
@@ -81,7 +85,7 @@ export const vocabulary = /* @__PURE__ */ Quantity.vocabulary({
   cd: { lm: 0 },
   "1": { "%": -2, "‰": -3, ppm: -6 },
   "m^2": { ha: 4 },
-  "m^3": { L: -3, mL: -6 },
+  "m^3": { L: -3, l: -3, mL: -6 },
   "s^-1": { Hz: 0, kHz: 3, MHz: 6, GHz: 9, Bq: 0 },
   "cd·m^-2": { lx: 0 },
   "m^2·s^-2": { Gy: 0, Sv: 0 },
@@ -97,7 +101,9 @@ export const vocabulary = /* @__PURE__ */ Quantity.vocabulary({
   "kg·m^2·s^-3": { W: 0, kW: 3, MW: 6 },
   "A·s": { C: 0 },
   "A^-1·kg·m^2·s^-3": { V: 0, mV: -3, kV: 3 },
-  "A^-2·kg·m^2·s^-3": { "Ω": 0, "kΩ": 3 }
+  "A^-2·kg·m^2·s^-3": { "Ω": 0, "kΩ": 3 },
+  "m·s^-2": { Gal: -2 }
+  // end of the generated vocabulary
 })
 
 // A call rather than a property read, so that bundlers can drop it, and the vocabulary, when unused
@@ -117,8 +123,8 @@ export const units = /* @__PURE__ */ unitsOf(vocabulary)
 // Units made apart from the vocabulary, so that the scales and durations do not keep it in a bundle
 const K = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("K"))
 
-// No temperature is below absolute zero: the lowest point of every temperature scale
-const absoluteZero = /* @__PURE__ */ { lowest: /* @__PURE__ */ Quantity.make(BigDecimal.fromBigInt(BigInt(0)), K) }
+// The temperature scales have no lowest point: the SI defines none, and a point's arithmetic is affine all the way
+// down; a program that needs one makes its scale with `lowest` (QuantityPoint.makeScale)
 
 /**
  * The Kelvin scale: points of absolute temperature.
@@ -130,8 +136,7 @@ const absoluteZero = /* @__PURE__ */ { lowest: /* @__PURE__ */ Quantity.make(Big
 export const kelvin: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   K,
   Quantity.make(BigDecimal.fromBigInt(BigInt(0)), K),
-  "K",
-  absoluteZero
+  "K"
 )
 
 /**
@@ -144,8 +149,7 @@ export const kelvin: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ Qu
 export const celsius: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   K,
   Quantity.make(BigDecimal.fromStringUnsafe("273.15"), K),
-  "°C",
-  absoluteZero
+  "°C"
 )
 
 // The degree Fahrenheit: 5/9 of a kelvin
@@ -166,8 +170,7 @@ const degreeFahrenheit = /* @__PURE__ */ Quantity.divideUnit(
 export const fahrenheit: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   degreeFahrenheit,
   Quantity.make(BigDecimal.fromStringUnsafe("459.67"), degreeFahrenheit),
-  "°F",
-  absoluteZero
+  "°F"
 )
 
 const nanosecond = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("s"), -9)

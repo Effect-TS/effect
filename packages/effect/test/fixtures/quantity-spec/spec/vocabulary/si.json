@@ -1,0 +1,31 @@
+{
+  "vocabulary": [
+    { "dimension": "m", "units": [["km", 3], ["dm", -1], ["cm", -2], ["mm", -3], ["µm", -6], ["nm", -9], ["in", "0.0254"], ["ft", "0.3048"], ["yd", "0.9144"], ["mi", "1609.344"], ["nmi", "1852"], ["au", "149597870700"]] },
+    { "dimension": "kg", "units": [["g", -3], ["mg", -6], ["µg", -9], ["t", 3], ["lb", "0.45359237"], ["oz", "0.028349523125"]] },
+    { "dimension": "s", "units": [["ms", -3], ["µs", -6], ["ns", -9], ["min", "60"], ["h", "3600"], ["d", "86400"]] },
+    { "dimension": "A", "units": [["mA", -3], ["kA", 3]] },
+    { "dimension": "K", "units": [["mK", -3]] },
+    { "dimension": "mol", "units": [["mmol", -3], ["µmol", -6]] },
+    { "dimension": "cd", "units": [["lm", 0]] },
+    { "dimension": "1", "units": [["%", -2], ["‰", -3], ["ppm", -6]] },
+    { "dimension": "m^2", "units": [["ha", 4]] },
+    { "dimension": "m^3", "units": [["L", -3], ["l", -3], ["mL", -6]] },
+    { "dimension": "s^-1", "units": [["Hz", 0], ["kHz", 3], ["MHz", 6], ["GHz", 9], ["Bq", 0]] },
+    { "dimension": "cd·m^-2", "units": [["lx", 0]] },
+    { "dimension": "m^2·s^-2", "units": [["Gy", 0], ["Sv", 0]] },
+    { "dimension": "mol·s^-1", "units": [["kat", 0]] },
+    { "dimension": "A^-1·kg·s^-2", "units": [["T", 0]] },
+    { "dimension": "A^-1·kg·m^2·s^-2", "units": [["Wb", 0]] },
+    { "dimension": "A^-2·kg·m^2·s^-2", "units": [["H", 0]] },
+    { "dimension": "A^2·kg^-1·m^-2·s^4", "units": [["F", 0], ["µF", -6], ["nF", -9], ["pF", -12]] },
+    { "dimension": "A^2·kg^-1·m^-2·s^3", "units": [["S", 0]] },
+    { "dimension": "kg·m·s^-2", "units": [["N", 0], ["kN", 3]] },
+    { "dimension": "kg·m^-1·s^-2", "units": [["Pa", 0], ["hPa", 2], ["kPa", 3], ["MPa", 6], ["bar", 5]] },
+    { "dimension": "kg·m^2·s^-2", "units": [["J", 0], ["N·m", 0], ["kJ", 3], ["MJ", 6], ["Wh", "3600"], ["kWh", "3600000"]] },
+    { "dimension": "kg·m^2·s^-3", "units": [["W", 0], ["kW", 3], ["MW", 6]] },
+    { "dimension": "A·s", "units": [["C", 0]] },
+    { "dimension": "A^-1·kg·m^2·s^-3", "units": [["V", 0], ["mV", -3], ["kV", 3]] },
+    { "dimension": "A^-2·kg·m^2·s^-3", "units": [["Ω", 0], ["kΩ", 3]] },
+    { "dimension": "m·s^-2", "units": [["Gal", -2]] }
+  ]
+}

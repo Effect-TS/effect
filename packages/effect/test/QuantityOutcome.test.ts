@@ -25,11 +25,9 @@ describe("Quantity outcomes", () => {
       Quantity.prorate(metres("10"), { part: 1, whole: 0, quantum: metres("1"), mode: "half-even" }),
       "division-by-zero"
     )
-    isReason(Quantity.allocate(metres("10"), { ratios: [0, 0], quantum: metres("1") }), "division-by-zero")
   })
 
   it("non-terminating: the exact value has no finite decimal", () => {
-    isReason(Quantity.ratio(metres("1"), metres("3")), "non-terminating")
     isReason(Quantity.convert(Quantity.make(n("1"), min), h), "non-terminating")
     isReason(Quantity.decompose(metres("1"), [QuantitySI.units.ft, QuantitySI.units.in]), "non-terminating")
     // 1 °F is -17.2222… °C
@@ -41,6 +39,9 @@ describe("Quantity outcomes", () => {
 
   it("out of domain: an argument the operation is not defined for", () => {
     isReason(Quantity.defineUnit(zero), "out-of-domain")
+    // weights that are all zero distribute nothing: outside the domain, not a division
+    isReason(Quantity.allocate(metres("10"), { ratios: [0, 0], quantum: metres("1") }), "out-of-domain")
+    isReason(Quantity.allocate(metres("10"), { ratios: [], quantum: metres("1") }), "out-of-domain")
     isReason(Quantity.toScale(1.5), "out-of-domain")
     isReason(Quantity.round(metres("1"), { quantum: zero, mode: "half-even" }), "out-of-domain")
     isReason(Quantity.floor(metres("1"), metres("-1")), "out-of-domain")

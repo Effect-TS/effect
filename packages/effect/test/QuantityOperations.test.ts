@@ -29,9 +29,10 @@ const ofDecimal = (x: BigDecimal.BigDecimal): Rational =>
   x.scale >= 0 ? { n: x.value, d: pow10(x.scale) } : { n: x.value * pow10(-x.scale), d: 1n }
 
 // The value of a quantity in the base unit of its dimension
-const value = (x: Quantity.Quantity): Rational => {
+const value = (x: Quantity.Quantity, withFactor = false): Rational => {
   const a = x.amount
-  return ofDecimal(BigDecimal.make(a.value, a.scale - x.unit.scale))
+  const v = ofDecimal(BigDecimal.make(a.value, a.scale - x.unit.scale))
+  return withFactor ? { n: v.n * x.unit.numerator, d: v.d * x.unit.denominator } : v
 }
 
 const mul = (x: Rational, y: Rational): Rational => ({ n: x.n * y.n, d: x.d * y.d })
@@ -340,6 +341,35 @@ describe("Quantity operations", () => {
       const third = Quantity.divideRounded(euros("100"), q("3"), { scale: 2, mode: "half-even" })
       assertTrue(Equal.equals(third, euros("33.33")))
     })
+
+    it("rounds divideRounded to decimals of the unit asked", () => {
+      // 1 k€ / 3 €: 333.33 to 2 decimals of one, not 0.33 of the quotient's unit k€/€ (1000)
+      const r = Quantity.divideRounded(q("1 k€"), q("3 €"), { scale: 2, mode: "half-even", unit: Quantity.one })
+      assertTrue(Quantity.isDefined(r))
+      deepStrictEqual(r.amount, BigDecimal.fromStringUnsafe("333.33"))
+      assertTrue(Equal.equals(r.unit, Quantity.one))
+      // in percent: 33333.33 %
+      const percent = q("1 %").unit
+      const p = Quantity.divideRounded(q("1 k€"), q("3 €"), { scale: 2, mode: "half-even", unit: percent })
+      assertTrue(Quantity.isDefined(p))
+      deepStrictEqual(p.amount, BigDecimal.fromStringUnsafe("33333.33"))
+      // the value rounded is the exact quotient in the unit asked, by every mode and scale, whatever the operands' units
+      fc.assert(
+        fc.property(quantity, quantity, fc.integer({ min: -2, max: 8 }), mode, (x, y, scale, mode) => {
+          const r = Quantity.divideRounded(x, y, { scale, mode, unit: percent })
+          if (value(y).n === 0n) return assertUndefined(r)
+          assertTrue(Quantity.isDefined(r))
+          assertTrue(Equal.equals(r.unit, percent))
+          // x / y in %: the ratio of their values × 100
+          const k = roundRational(
+            mul(mul(div(value(x), value(y)), { n: 100n, d: 1n }), ofDecimal(BigDecimal.make(1n, -scale))),
+            mode
+          )
+          strictEqual(cmp(ofDecimal(r.amount), ofDecimal(BigDecimal.make(k, scale))), 0)
+        }),
+        runs
+      )
+    })
   })
 
   describe("ratio", () => {
@@ -348,9 +378,14 @@ describe("Quantity operations", () => {
         fc.property(quantity, quantity, fc.integer({ min: -2, max: 8 }), mode, (x, y, scale, mode) => {
           const zero = value(y).n === 0n
           const exact = zero ? undefined : div(value(x), value(y))
+          // exact, whether or not it has a finite decimal: a plain number of the dimensionless unit
           const r = Quantity.ratio(x, y)
-          if (exact === undefined || !terminates(exact)) assertUndefined(r)
-          else strictEqual(cmp(ofDecimal(defined(r)), exact), 0)
+          if (exact === undefined) assertUndefined(r)
+          else {
+            const ratio = defined(r)
+            assertTrue(Dimension.isDimensionless(ratio.unit.dimension))
+            strictEqual(cmp(value(ratio, true), exact), 0)
+          }
           const rounded = Quantity.ratioRounded(x, y, { scale, mode })
           if (exact === undefined) return assertUndefined(rounded)
           const k = roundRational(mul(exact, ofDecimal(BigDecimal.make(1n, -scale))), mode)
@@ -358,7 +393,18 @@ describe("Quantity operations", () => {
         }),
         runs
       )
-      deepStrictEqual(Quantity.ratio(euros("1.5", 3), euros("6000")), BigDecimal.make(25n, 2))
+      assertTrue(Equal.equals(
+        Quantity.ratio(euros("1.5", 3), euros("6000")),
+        Quantity.make(BigDecimal.make(25n, 2), Quantity.one)
+      ))
+      // a third, exactly: three of it are one, and rounded when asked
+      const third = defined(Quantity.ratio(euros("1"), euros("3")))
+      assertTrue(Equal.equals(Quantity.timesBigInt(third, 3n), Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)))
+      deepStrictEqual(
+        Quantity.convertRounded(third, Quantity.one, { scale: 4, mode: "half-even" }).amount,
+        BigDecimal.fromStringUnsafe("0.3333")
+      )
+      strictEqual(Quantity.convert(third, Quantity.one), "non-terminating")
       throws(() => Quantity.ratio(q("1 €") as any, q("1 seat") as any), isQuantityError)
     })
   })

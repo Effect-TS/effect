@@ -1,0 +1,41 @@
+{
+  "about": "The defining constants of the SI (capability defining-constants), exact since 2019 (NIST, Meet the constants; CODATA): each a unit whose factor is the constant's value. Bracketed names, since the Planck constant's symbol h is the hour's here; ħ = h/2π, exact in ℚ(π) (CODATA prints 1.054 571 817... × 10^-34 J s, exact).",
+  "units": {
+    "[h]": {
+      "dimension": "kg·m^2·s^-1",
+      "factor": "132521403/200000000000000000000000000000000000000000"
+    },
+    "[hbar]": {
+      "dimension": "kg·m^2·s^-1",
+      "factor": "132521403/400000000000000000000000000000000000000000·π^-1"
+    },
+    "[e]": {
+      "dimension": "A·s",
+      "factor": "801088317/5000000000000000000000000000"
+    },
+    "[k]": {
+      "dimension": "K^-1·kg·m^2·s^-2",
+      "factor": "1380649/100000000000000000000000000000"
+    },
+    "[N_A]": {
+      "dimension": "mol^-1",
+      "factor": "602214076000000000000000"
+    },
+    "[c]": {
+      "dimension": "m·s^-1",
+      "factor": "299792458"
+    },
+    "[Δν_Cs]": {
+      "dimension": "s^-1",
+      "factor": "9192631770"
+    },
+    "[K_cd]": {
+      "dimension": "cd·kg^-1·m^-2·s^3",
+      "factor": "683"
+    },
+    "eV": {
+      "dimension": "kg·m^2·s^-2",
+      "factor": "801088317/5000000000000000000000000000"
+    }
+  }
+}

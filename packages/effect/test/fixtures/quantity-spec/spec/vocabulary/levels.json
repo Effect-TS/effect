@@ -1,0 +1,31 @@
+{
+  "about": "Logarithmic levels (capability logarithmic-units). A level is a point referred to a stated reference (NIST SP 811 Table 6 note f: the nature of the quantity and the reference must be specified); a gain in dB or Np is a difference. Power levels L = 10 lg(P/P0) dB, root-power levels L = 20 lg(F/F0) dB = ln(F/F0) Np (Wikipedia, Decibel).",
+  "differences": {
+    "dB": {
+      "of": "level",
+      "per-bel": "1/10"
+    },
+    "B": {
+      "of": "level",
+      "per-bel": "1"
+    },
+    "Np": {
+      "of": "level",
+      "neper": true
+    }
+  },
+  "levels": {
+    "dBW": {
+      "kind": "power",
+      "reference": "1 W"
+    },
+    "dBm": {
+      "kind": "power",
+      "reference": "0.001 W"
+    },
+    "dBV": {
+      "kind": "root-power",
+      "reference": "1 V"
+    }
+  }
+}

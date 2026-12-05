@@ -1,0 +1,40 @@
+{
+  "profile": "urn:quantity-spec:profile:quantity-ts:0.7.0",
+  "spec": "0.7.0",
+  "about": "The TypeScript module Quantity of the Effect library (Effect-TS/effect#11368, unstable): exact decimal amounts (BigDecimal) in units with exact rational factors, dimensions in the type, partial operations returning a reason. Its amounts are decimals (decimal-amounts); its vocabulary does not tell kinds apart (dimensions-only); integer powers only (integer-exponents); no unit with a factor in π (rational-only); no complex values (no-complex); no dates (no-calendar); no logarithmic units, its points held (no-logarithmic).",
+  "operations": [
+    "sum",
+    "subtract",
+    "multiply",
+    "divide",
+    "divideRounded",
+    "pow",
+    "convert",
+    "convertRounded",
+    "compare",
+    "min",
+    "max",
+    "ratio",
+    "round",
+    "allocate",
+    "split",
+    "sumAll",
+    "roundTrip"
+  ],
+  "representations": [
+    "amount-unit-factor"
+  ],
+  "generation": {
+    "seed": 7,
+    "samples": 4
+  },
+  "levels": [
+    "decimal-amounts",
+    "dimensions-only",
+    "integer-exponents",
+    "rational-only",
+    "no-complex",
+    "no-calendar",
+    "no-logarithmic"
+  ]
+}

@@ -1,0 +1,357 @@
+{
+  "plain": {
+    "features": [
+      "lenient"
+    ],
+    "options": {}
+  },
+  "en": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": ","
+    }
+  },
+  "fr": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ",",
+      "group": " "
+    }
+  },
+  "de": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ",",
+      "group": "."
+    }
+  },
+  "ch": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": "'"
+    }
+  },
+  "si": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": " "
+    }
+  },
+  "in": {
+    "features": [
+      "indian",
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": ",",
+      "grouping": "indian"
+    }
+  },
+  "before": {
+    "features": [
+      "lenient",
+      "marks",
+      "unit-before"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": ",",
+      "position": "before"
+    }
+  },
+  "beforeParentheses": {
+    "features": [
+      "lenient",
+      "marks",
+      "parentheses",
+      "unit-before"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": ",",
+      "position": "before",
+      "negative": "parentheses"
+    }
+  },
+  "parentheses": {
+    "features": [
+      "lenient",
+      "parentheses"
+    ],
+    "options": {
+      "negative": "parentheses"
+    }
+  },
+  "tight": {
+    "features": [
+      "lenient",
+      "tight"
+    ],
+    "options": {
+      "space": ""
+    }
+  },
+  "fractions": {
+    "features": [
+      "fractions",
+      "lenient"
+    ],
+    "options": {
+      "fractions": true
+    }
+  },
+  "frFractions": {
+    "features": [
+      "fractions",
+      "lenient",
+      "marks"
+    ],
+    "options": {
+      "decimal": ",",
+      "group": " ",
+      "fractions": true
+    }
+  },
+  "deFractionsBefore": {
+    "features": [
+      "fractions",
+      "lenient",
+      "marks",
+      "parentheses",
+      "unit-before"
+    ],
+    "options": {
+      "decimal": ",",
+      "group": ".",
+      "fractions": true,
+      "position": "before",
+      "negative": "parentheses"
+    }
+  },
+  "base": {
+    "features": [
+      "lenient",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "base"
+    }
+  },
+  "compact": {
+    "features": [
+      "lenient",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "compact"
+    }
+  },
+  "preferredKmh": {
+    "features": [
+      "lenient",
+      "preferred"
+    ],
+    "options": {
+      "unit": {
+        "m·s^-1": "km/h"
+      }
+    }
+  },
+  "cents": {
+    "features": [
+      "lenient",
+      "precision"
+    ],
+    "options": {
+      "precision": {
+        "scale": 2,
+        "mode": "half-even"
+      }
+    }
+  },
+  "strict": {
+    "features": [
+      "strict"
+    ],
+    "options": {
+      "read": "strict"
+    }
+  },
+  "frStrict": {
+    "features": [
+      "marks",
+      "strict"
+    ],
+    "options": {
+      "decimal": ",",
+      "group": " ",
+      "read": "strict"
+    }
+  },
+  "compound": {
+    "features": [
+      "compound",
+      "lenient"
+    ],
+    "options": {
+      "read": {
+        "compound": true
+      }
+    }
+  },
+  "spaceProduct": {
+    "features": [
+      "lenient",
+      "space-product"
+    ],
+    "options": {
+      "read": {
+        "spaceProduct": true
+      }
+    }
+  },
+  "compoundSpaceProduct": {
+    "features": [
+      "compound",
+      "lenient",
+      "space-product"
+    ],
+    "options": {
+      "read": {
+        "compound": true,
+        "spaceProduct": true
+      }
+    }
+  },
+  "beforeFractionsSpaceProduct": {
+    "features": [
+      "fractions",
+      "lenient",
+      "space-product",
+      "unit-before"
+    ],
+    "options": {
+      "position": "before",
+      "fractions": true,
+      "read": {
+        "spaceProduct": true
+      }
+    }
+  },
+  "rejectExcess": {
+    "features": [
+      "lenient",
+      "precision"
+    ],
+    "options": {
+      "precision": {
+        "scale": 2,
+        "mode": "half-even"
+      },
+      "read": {
+        "excessDecimals": "reject"
+      }
+    }
+  },
+  "short": {
+    "features": [
+      "bounds",
+      "lenient"
+    ],
+    "options": {
+      "read": {
+        "maximumLength": 12
+      }
+    }
+  },
+  "anyCase": {
+    "features": [
+      "any-case",
+      "lenient"
+    ],
+    "options": {
+      "read": {
+        "anyCase": true
+      }
+    },
+    "valid": false
+  },
+  "strictMinuteFractions": {
+    "features": [
+      "fractions",
+      "marks",
+      "preferred",
+      "strict"
+    ],
+    "options": {
+      "decimal": ".",
+      "group": ",",
+      "fractions": true,
+      "unit": {
+        "s": "min"
+      },
+      "read": "strict"
+    }
+  },
+  "preferredInverse": {
+    "features": [
+      "lenient",
+      "preferred"
+    ],
+    "options": {
+      "unit": {
+        "s^-1": "1/s"
+      }
+    },
+    "valid": false
+  },
+  "compactWhole": {
+    "features": [
+      "lenient",
+      "precision",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "compact",
+      "precision": {
+        "scale": 0,
+        "mode": "half-even"
+      }
+    }
+  },
+  "compactTens": {
+    "features": [
+      "lenient",
+      "precision",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "compact",
+      "precision": {
+        "scale": -1,
+        "mode": "half-even"
+      }
+    },
+    "valid": false
+  }
+}

@@ -7,6 +7,7 @@
     "clean": "node scripts/clean.mjs",
     "codegen": "pnpm --recursive --parallel --filter \"./packages/**/*\" run codegen",
     "protobuf-codegen": "node packages/effect/scripts/protobuf/generate.mjs",
+    "quantity-codegen": "node packages/effect/scripts/quantity/generate.ts",
     "codemod": "node scripts/codemod.mjs",
     "check-browser": "node scripts/check-browser.mjs",
     "build": "tsc -b tsconfig.packages.json && pnpm --recursive --parallel --filter \"./packages/**/*\" run build && node scripts/copy-ai-docs.mjs",

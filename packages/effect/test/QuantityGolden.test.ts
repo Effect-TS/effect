@@ -46,8 +46,16 @@ const exact = (x: Quantity.Quantity): string => {
 
 const codecs = new Map<string, Quantity.Codec>()
 const refusedCodecs: Array<string> = []
+// The dataset states its readings in full, bounds included (exponents and lengths within 1000, below this module's
+// defaults): its texts are read under them
+const stated = (read: unknown) =>
+  read === "strict" ?
+    options.readings.strict :
+    read === "lenient" || read === undefined ?
+    options.readings.lenient :
+    { ...options.readings.lenient, ...(read as object) }
 for (const [name, { options: spec, valid }] of Object.entries<any>(json("codecs.json"))) {
-  const read = spec.read === "strict" ? Quantity.readings.strict : spec.read === "lenient" ? undefined : spec.read
+  const read = stated(spec.read)
   const made = Quantity.makeCodec(vocabulary as any, { ...spec, read } as any)
   if (valid === false) refusedCodecs.push(name)
   if (Result.isSuccess(made)) codecs.set(name, made.success as Quantity.Codec)
@@ -79,11 +87,20 @@ const inputOf = (i: any, n: number): string =>
 
 describe("Quantity against the units-golden dataset", () => {
   it("spells out the library's readings and SI vocabulary", () => {
-    deepStrictEqual(options.readings.lenient, { ...Quantity.readings.lenient })
-    deepStrictEqual(options.readings.strict, { ...Quantity.readings.strict })
-    for (const [symbol, unit] of Object.entries(QuantitySI.units)) {
-      const read = Quantity.parseUnit(symbol, vocabulary)
-      assertTrue(Result.isSuccess(read) && Quantity.UnitEquivalence(read.success, unit), symbol)
+    // the same readings, but the bounds: this module's defaults read the 10 000-digit amounts the dataset bounds out
+    const unbounded = ({ maximumExponent: _e, maximumLength: _l, ...rest }: any) => rest
+    deepStrictEqual(unbounded(options.readings.lenient), unbounded(Quantity.readings.lenient))
+    deepStrictEqual(unbounded(options.readings.strict), unbounded(Quantity.readings.strict))
+    deepStrictEqual([options.readings.lenient.maximumExponent, options.readings.lenient.maximumLength], [1000, 1000])
+    deepStrictEqual([Quantity.readings.lenient.maximumExponent, Quantity.readings.lenient.maximumLength], [
+      10000,
+      12000
+    ])
+    // every unit of the dataset's SI is QuantitySI's, with its factor; QuantitySI, generated from quantity-spec's SI,
+    // which supersedes this frozen dataset, has more (dm, l, Gal, au)
+    const ours = QuantitySI.units as Record<string, Quantity.Unit>
+    for (const [symbol, unit] of Object.entries<Quantity.Unit>(vocabulary.units as any)) {
+      assertTrue(ours[symbol] !== undefined && Quantity.UnitEquivalence(ours[symbol], unit), symbol)
     }
   })
 
@@ -255,7 +272,11 @@ describe("Quantity against the units-golden dataset", () => {
         case "max":
           return valueOf(Quantity.max(a, b))
         case "ratio":
-          return outcome(Quantity.ratio(a, b), decimalOf)
+          // the dataset's ratios are decimals: an exact ratio with no finite decimal is its non-terminating
+          return outcome(
+            Quantity.ratio(a, b),
+            (r) => outcome(Quantity.convert(r, Quantity.one), (d) => decimalOf(d.amount))
+          )
         case "pow":
           return thenIn((Quantity.pow as any)(a, c.n))
         case "round":

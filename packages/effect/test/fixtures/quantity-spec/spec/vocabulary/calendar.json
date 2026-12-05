@@ -1,0 +1,6 @@
+{
+  "about": "The calendar (capability calendars): dates are points of a one-dimensional affine space (Wikipedia, Affine space: time; a date a point, a duration a displacement), in the proleptic Gregorian calendar (leap years: divisible by 4, except centuries not divisible by 400). Days are durations of 86 400 s; months are calendar units (a year twelve of them), not fixed multiples of the second (ISO 8601: P1M could be 28, 29, 30 or 31 days). Adding months keeps the day of month, clamped to the month's last day (java.time.LocalDate.plusMonths).",
+  "units": {
+    "month": {"dimension": "month", "about": "a calendar unit, its own dimension: a year is twelve; not a multiple of the second"}
+  }
+}

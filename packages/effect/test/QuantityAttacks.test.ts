@@ -10,8 +10,10 @@ const fast = <A>(label: string, f: () => A): A => {
   assertTrue(elapsed < 200, `${label}: ${elapsed.toFixed(0)} ms`)
   return result
 }
+// A profile bounding exponents to 1000, below the default: what passes its bound is refused, fast
+const bounded1000 = Quantity.codec(V, { read: { maximumExponent: 1000 } })
 const refused = (input: string) => {
-  const result = fast(input, () => Quantity.decode(input, V))
+  const result = fast(input, () => Quantity.decode(input, bounded1000))
   assertTrue(Result.isFailure(result), `${input} was read`)
   assertTrue(/power of ten|safe integer|exponent past/.test(result.failure.message), result.failure.message)
 }
@@ -22,16 +24,19 @@ describe("Quantity under attack", () => {
     refused("1 k€^99999999·€^-99999999")
     refused("1 k€^4000000000000000·€^-4000000000000000")
     refused("1 m/%^600")
-    assertTrue(Result.isFailure(Quantity.parseUnit("%^501", V)))
-    assertTrue(Result.isSuccess(Quantity.decode("1 %^500", V)))
+    assertTrue(Result.isFailure(Quantity.parseUnit("%^501", bounded1000)))
+    assertTrue(Result.isSuccess(Quantity.decode("1 %^500", bounded1000)))
+    // the default bound, 10 000: a unit's exponent (at most 1000) keeps % within it
+    assertTrue(Result.isSuccess(Quantity.decode("1 %^1000", V)))
     assertTrue(Result.isSuccess(Quantity.decode("1 k€^2·€^-2", V)))
   })
 
   it("reads what a profile allows past the default bounds", () => {
-    const wide = Quantity.codec(V, { read: { maximumExponent: 100_000 } })
-    // a unit's power of ten past the default bound, its exponents within 1000
-    assertTrue(Result.isFailure(Quantity.decode("1 k€^900", V)))
-    assertTrue(Result.isSuccess(Quantity.decode("1 k€^900", wide)))
+    const T = Quantity.vocabulary({ EUR: { "€": 0, "T€": 12 }, "1": { "%": -2 } })
+    const wide = Quantity.codec(T, { read: { maximumExponent: 100_000 } })
+    // a unit's power of ten past the default bound (10^10800), its exponents within 1000
+    assertTrue(Result.isFailure(Quantity.decode("1 T€^900", T)))
+    assertTrue(Result.isSuccess(Quantity.decode("1 T€^900", wide)))
     // a unit's exponent is at most 1000, whatever the profile
     assertTrue(Result.isFailure(Quantity.decode("1 %^1001", wide)))
   })
@@ -208,14 +213,24 @@ describe("Quantity under attack, round 4", () => {
   it("ratio and ratioRounded of amounts far apart are fast, and exact", () => {
     const far = q(BigDecimal.make(1n, 1_000_000), "m")
     const r = fast("ratio", () => Quantity.ratio(far, one))
-    assertTrue(Quantity.isDefined(r) && BigDecimal.equals(r, BigDecimal.make(1n, 1_000_000)))
+    assertTrue(Quantity.isDefined(r) && Equal.equals(r, Quantity.make(BigDecimal.make(1n, 1_000_000), Quantity.one)))
     const rr = fast("ratioRounded", () => Quantity.ratioRounded(far, one, { scale: 3, mode: "half-even" }))
     assertTrue(Quantity.isDefined(rr) && BigDecimal.isZero(rr))
     const mixed = Quantity.ratio(q(BigDecimal.fromBigInt(3n), "mi"), q(BigDecimal.fromBigInt(2n), "km"))
-    assertTrue(Quantity.isDefined(mixed) && BigDecimal.equals(mixed, BigDecimal.fromStringUnsafe("2.414016")))
     assertTrue(
-      Quantity.ratio(q(BigDecimal.fromBigInt(1n), "km"), q(BigDecimal.fromBigInt(1n), "ft")) === "non-terminating"
+      Quantity.isDefined(mixed) &&
+        Equal.equals(mixed, Quantity.make(BigDecimal.fromStringUnsafe("2.414016"), Quantity.one))
     )
+    // 1 km / 1 ft has no finite decimal: exact all the same, 0.3048 of it is 1000
+    const kmPerFoot = fast(
+      "ratio km/ft",
+      () => Quantity.ratio(q(BigDecimal.fromBigInt(1n), "km"), q(BigDecimal.fromBigInt(1n), "ft"))
+    )
+    assertTrue(Quantity.isDefined(kmPerFoot))
+    assertTrue(Equal.equals(
+      Quantity.timesBigDecimal(kmPerFoot, BigDecimal.fromStringUnsafe("0.3048")),
+      Quantity.make(BigDecimal.fromBigInt(1000n), Quantity.one)
+    ))
   })
 
   it("convertRounded refuses a rounding scale past the digits it can align, whatever its sign", () => {

@@ -1,0 +1,25 @@
+{
+  "about": "Plane angle units (capability symbolic-factors): factors in Q(π), written as a polynomial or rational function in π (docs/capabilities.md, outcome formats). NIST SP 811 Table 6: 1° = (π/180) rad, 1′ = (1/60)° = (π/10 800) rad, 1″ = (1/60)′ = (π/648 000) rad; the radian a special name for the number one. The steradian likewise a special name for the number one (NIST SP 811 Table 3 note b), of another kind (spec/vocabulary/kinds.json).",
+  "units": {
+    "rad": {
+      "dimension": "1",
+      "factor": "1"
+    },
+    "°": {
+      "dimension": "1",
+      "factor": "1/180·π"
+    },
+    "′": {
+      "dimension": "1",
+      "factor": "1/10800·π"
+    },
+    "″": {
+      "dimension": "1",
+      "factor": "1/648000·π"
+    },
+    "sr": {
+      "dimension": "1",
+      "factor": "1"
+    }
+  }
+}

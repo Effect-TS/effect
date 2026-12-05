@@ -234,12 +234,12 @@ interface Results<A extends Exponents> {
   readonly quantity: Quantity<A>
   readonly quantities: Array<Quantity<A>>
   readonly boolean: boolean
-  readonly ratio: Outcome<BigDecimal.BigDecimal, "division-by-zero" | "non-terminating">
+  readonly ratio: Outcome<Quantity<{}>, "division-by-zero" | "out-of-range">
   readonly quotient: Outcome<readonly [quotient: bigint, remainder: Quantity<A>], "division-by-zero">
   readonly remainder: Outcome<Quantity<A>, "division-by-zero">
   readonly rounded: Outcome<Quantity<A>, "out-of-domain">
   readonly prorated: Outcome<Quantity<A>, "division-by-zero" | "out-of-domain">
-  readonly allocated: Outcome<Array<Quantity<A>>, "division-by-zero" | "out-of-domain">
+  readonly allocated: Outcome<Array<Quantity<A>>, "out-of-domain">
   readonly partitioned: Outcome<Array<Quantity<A>>, "out-of-domain">
 }
 
@@ -1782,7 +1782,8 @@ type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], un
  * Predefined reading options: `lenient`, the default, reads what people
  * type; `strict` reads only what the codec writes, refusing excess
  * decimals. Both bound exponents to
- * 1000 and texts to 1000 characters.
+ * 10000 and texts to 12000 characters: an amount of ten thousand digits
+ * reads.
  *
  * **Example** (Reading only the written form)
  *
@@ -1802,8 +1803,8 @@ type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], un
  * @since 4.2.1
  */
 export const readings: {
-  readonly lenient: Reading & { readonly maximumExponent: 1000; readonly maximumLength: 1000 }
-  readonly strict: Reading & { readonly maximumExponent: 1000; readonly maximumLength: 1000 }
+  readonly lenient: Reading & { readonly maximumExponent: 10000; readonly maximumLength: 12000 }
+  readonly strict: Reading & { readonly maximumExponent: 10000; readonly maximumLength: 12000 }
 } = {
   lenient: {
     excessDecimals: "keep",
@@ -1825,8 +1826,8 @@ export const readings: {
     compound: false,
     fractions: false,
     spaceProduct: false,
-    maximumExponent: 1000,
-    maximumLength: 1000
+    maximumExponent: 10000,
+    maximumLength: 12000
   },
   strict: {
     excessDecimals: "reject",
@@ -1848,8 +1849,8 @@ export const readings: {
     compound: false,
     fractions: false,
     spaceProduct: false,
-    maximumExponent: 1000,
-    maximumLength: 1000
+    maximumExponent: 10000,
+    maximumLength: 12000
   }
 }
 
@@ -2852,10 +2853,22 @@ const readUnitUnbounded = (lexicon: Lexicon, input: string): Unit => {
       return readProduct(lexicon, parts[0])
     case 2: {
       const [numerator, denominator] = parts
-      if (denominator.includes("·")) {
-        return invalid("a denominator is a single factor; write `a·b^-1·c^-1` instead of `a/b·c`")
-      }
+      if (numerator.includes("(") || numerator.includes(")")) return invalid("parentheses only around a denominator")
       const n = numerator === "1" ? one : readProduct(lexicon, numerator)
+      // Several factors below the solidus in parentheses, as the SI writes them (`J/(kg·K)`); none nested
+      if (denominator.startsWith("(") && denominator.endsWith(")")) {
+        const inner = denominator.slice(1, -1)
+        if (inner === "" || inner.includes("(") || inner.includes(")")) {
+          return invalid("one pair of parentheses, not empty")
+        }
+        return divideUnit(n, readProduct(lexicon, inner))
+      }
+      if (denominator.includes("(") || denominator.includes(")")) {
+        return invalid("parentheses around the whole denominator")
+      }
+      if (denominator.includes("·")) {
+        return invalid("a denominator of several factors is in parentheses: `a/(b·c)`, not `a/b·c`")
+      }
       return divideUnit(n, readFactor(lexicon, denominator))
     }
     default:
@@ -3162,7 +3175,8 @@ const divideDigits = (x: Digits, y: Digits, mode: BigDecimal.RoundingMode): Digi
 
 // Divides `x × 10^k` by `y`, rounded by `mode`; `y` is not zero
 const divideShifted = (x: Digits, k: number, y: Digits, mode: BigDecimal.RoundingMode): Digits =>
-  k >= 0 ? divideDigits(shift(x, k), y, mode) : divideDigits(x, shift(y, -k), mode)
+  // Zero divided is zero, at any distance: no power of ten is built for the divisor
+  signDigits(x) === 0 ? 0 : k >= 0 ? divideDigits(shift(x, k), y, mode) : divideDigits(x, shift(y, -k), mode)
 
 const gcdDigits = (x: Digits, y: Digits): Digits => {
   x = absDigits(x)
@@ -3353,17 +3367,20 @@ class QuantityImpl extends internal.Value {
 const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> => {
   const k = exponent + unit.scale
   // Far inside the bound no count of trailing zeros can reach it: the normal form is only worked out near it
-  if (k > halfExponent || k < -halfExponent) checkValueExponent(unit as unknown as UnitImpl, digits, exponent, k)
+  if (k > halfExponent || k < -halfExponent) {
+    // Zero has no magnitude: an exponent past the bound is brought back to it, the value unchanged
+    if (signDigits(digits) === 0) {
+      return new QuantityImpl(unit, 0, Math.sign(exponent) * Math.min(Math.abs(exponent), 2 * maximumExponent)) as any
+    }
+    checkValueExponent(unit as unknown as UnitImpl, digits, k)
+  }
   return new QuantityImpl(unit, digits, exponent) as any
 }
 
 const halfExponent = 2 ** 49
 
-const checkValueExponent = (unit: UnitImpl, digits: Digits, exponent: number, k: number): void => {
-  // Zero has no magnitude: its exponent is only kept a safe integer
-  if (signDigits(digits) === 0) {
-    if (Math.abs(exponent) <= 2 * maximumExponent) return
-  } else if (Math.abs(k + trailingZeros(multiplyDigits(digits, unit.numerator))) <= maximumExponent) return
+const checkValueExponent = (unit: UnitImpl, digits: Digits, k: number): void => {
+  if (Math.abs(k + trailingZeros(multiplyDigits(digits, unit.numerator))) <= maximumExponent) return
   throw new QuantityError({ message: `a value's exponent past ±${maximumExponent}` })
 }
 
@@ -4042,11 +4059,17 @@ export const pow: {
       if (isQuantityError(error)) return "out-of-range"
       throw error
     }
-    if (n >= 0) return unchecked(unit, digits, exponent)
-    const shift = divideExactly(1, digits)
-    return shift === undefined
-      ? quotientIn(unit, 1, digits, -exponent)
-      : unchecked(unit, quotientDigits, -exponent - shift)
+    try {
+      if (n >= 0) return unchecked(unit, digits, exponent)
+      const shift = divideExactly(1, digits)
+      return shift === undefined
+        ? quotientIn(unit, 1, digits, -exponent)
+        : unchecked(unit, quotientDigits, -exponent - shift)
+    } catch (error) {
+      // A value whose exponent passes the bound: the trailing zeros of the amount, raised
+      if (isQuantityError(error)) return "out-of-range"
+      throw error
+    }
   }
 )
 
@@ -4056,7 +4079,10 @@ export const pow: {
  *
  * **Details**
  *
- * The amount keeps `scale` decimal places and is rounded by `mode`. Returns
+ * The amount keeps `scale` decimal places and is rounded by `mode`, in the
+ * quotient's unit (the units divided), or in `unit` when given: decimals of a
+ * named unit, as `1 km / 3 m` to 2 decimals of one is `333.33`, where the
+ * quotient's unit `km/m` would keep `0.33` of its thousands. Returns
  * `"division-by-zero"` when the divisor's amount is zero.
  *
  * **Example** (A third of 100 €, to the cent)
@@ -4070,6 +4096,15 @@ export const pow: {
  *
  * const third = Quantity.divideRounded(hundred, three, { scale: 2, mode: "half-even" })
  * Quantity.isDefined(third) && Quantity.format(third) // => "33.33 EUR"
+ *
+ * // a share of one, to two decimals of the unit asked
+ * const kiloEuro = Quantity.makeUnit(Dimension.make("EUR"), 3)
+ * const share = Quantity.divideRounded(Quantity.make(BigDecimal.fromBigInt(1n), kiloEuro), hundred, {
+ *   scale: 2,
+ *   mode: "half-even",
+ *   unit: Quantity.one
+ * })
+ * Quantity.isDefined(share) && Quantity.format(share) // => "10"
  * ```
  *
  * @see {@link divide} for the exact quotient
@@ -4080,28 +4115,44 @@ export const pow: {
 export const divideRounded: {
   <B extends Exponents>(
     that: Quantity<B>,
-    rounding: Rounding
+    rounding: Rounding & { readonly unit?: Unit | undefined }
   ): <A extends Exponents>(
     self: Quantity<A>
   ) => Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     that: Quantity<B>,
-    rounding: Rounding
+    rounding: Rounding & { readonly unit?: Unit<Dimension.Divide<A, B>> | undefined }
   ): Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
 } = dual(
   3,
   (
     self: QuantityImpl,
     that: QuantityImpl,
-    rounding: Rounding
+    rounding: Rounding & { readonly unit?: Unit | undefined }
   ): Outcome<Quantity, "division-by-zero" | "out-of-range"> => {
     const scale = rounding.scale
+    const quotient = divideUnit(self.unit, that.unit)
+    const unit = rounding.unit
+    if (unit !== undefined) assertSameDimension(quotient, unit)
     if (signDigits(that.digits) === 0) return "division-by-zero"
     if (!Number.isSafeInteger(scale)) return "out-of-range"
     checkMode(rounding.mode)
-    const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
-    return unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0)
+    if (unit === undefined || unit === quotient) {
+      const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
+      return unchecked(quotient, digits, -scale || 0)
+    }
+    // The exact quotient in the unit asked, rounded once: its factor over the quotient's moves into the digits
+    const from = quotient as UnitImpl
+    const to = unit as UnitImpl
+    const k = self.exponent - that.exponent + from.scale - to.scale + scale
+    const digits = divideShifted(
+      multiplyDigits(self.digits, demote(from.numerator * to.denominator)),
+      k,
+      multiplyDigits(that.digits, demote(from.denominator * to.numerator)),
+      rounding.mode
+    )
+    return unchecked(unit, digits, -scale || 0)
   }
 )
 
@@ -4303,12 +4354,16 @@ export const timesNumber: {
 })
 
 /**
- * Divides two quantities of one dimension into a plain number, exactly.
+ * Divides two quantities of one dimension into a plain number, exactly: a
+ * quantity of the dimensionless unit.
  *
  * **Details**
  *
- * Never rounds. Returns `"division-by-zero"` when `that` is zero, and
- * `"non-terminating"` when the ratio has no finite decimal form.
+ * Never rounds, and every ratio has a value: `1 m / 3 m` is a third, held as
+ * the amount `1` in a unit of factor `1/3`, as `divide` holds its quotients.
+ * A ratio with a finite decimal is a plain decimal of `one`. Returns
+ * `"division-by-zero"` when `that` is zero, and `"out-of-range"` when the
+ * reduced denominator passes the bound of a unit's factor.
  *
  * **Example** (A share of a budget)
  *
@@ -4320,7 +4375,12 @@ export const timesNumber: {
  * const budget = Quantity.make(BigDecimal.fromBigInt(6000n), Quantity.makeUnit(EUR))
  *
  * const share = Quantity.ratio(spent, budget)
- * Quantity.isDefined(share) && BigDecimal.format(share) // => "0.25"
+ * Quantity.isDefined(share) && BigDecimal.format(share.amount) // => "0.25"
+ *
+ * // a third of the budget: exact, and its decimal only when asked for
+ * const third = Quantity.ratio(Quantity.make(BigDecimal.fromBigInt(2000n), Quantity.makeUnit(EUR)), budget)
+ * Quantity.isDefined(third) &&
+ *   BigDecimal.format(Quantity.convertRounded(third, Quantity.one, { scale: 4, mode: "half-even" }).amount) // => "0.3333"
  * ```
  *
  * @see {@link ratioRounded} to round the ratio explicitly
@@ -4334,7 +4394,8 @@ export const ratio: Binary<"ratio"> = dual(2, (self: QuantityImpl, that: Quantit
   const gap = unalignedIn(self, that)
   if (signDigits(unalignedY) === 0) return "division-by-zero"
   const k = divideExactly(unalignedX, unalignedY)
-  return k === undefined ? "non-terminating" : BigDecimal.make(toBigInt(quotientDigits), k - gap)
+  // A finite decimal: a plain decimal of `one`; else the reduced fraction, its denominator in the unit's factor
+  return k === undefined ? quotientIn(one, unalignedX, unalignedY, gap) : unchecked(one, quotientDigits, gap - k)
 })
 
 /**
@@ -4661,7 +4722,7 @@ const allocateIn = (
   self: QuantityImpl,
   ratios: ReadonlyArray<number | bigint>,
   quantum: QuantityImpl
-): Outcome<Array<Quantity>, "division-by-zero" | "out-of-domain"> => {
+): Outcome<Array<Quantity>, "out-of-domain"> => {
   const e = alignQuantum(self, quantum)
   if (e === undefined) return "out-of-domain"
   const unit = alignedUnit
@@ -4678,7 +4739,8 @@ const allocateIn = (
     weights[i] = typeof r === "bigint" ? demote(r) : r + 0
     total = addDigits(total, weights[i])
   }
-  if (signDigits(total) === 0) return "division-by-zero"
+  // Weights that are all zero (or none) distribute nothing: outside the domain
+  if (signDigits(total) === 0) return "out-of-domain"
   const negative = signDigits(units) < 0
   const size = negative ? negateDigits(units) : units
   const shares: Array<Digits> = new Array(n)
@@ -4718,7 +4780,8 @@ const allocateIn = (
  *
  * Returns `"out-of-domain"` when the quantum is not positive, when `self` is
  * not a whole number of quanta (`round` it first), or when a ratio is not a
- * non-negative integer; `"division-by-zero"` when the ratios sum to zero.
+ * non-negative integer, or when the ratios sum to zero (none, or all zero:
+ * they distribute nothing).
  *
  * **Example** (Sharing 100 € in 3 : 2 : 1, to the cent)
  *
