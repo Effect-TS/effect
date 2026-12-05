@@ -450,15 +450,19 @@ class RegistryImpl implements AtomRegistry {
     this.write(atom, this.ensureNode(atom), value)
   }
 
-  // A write asks for the atom's value: a batch's commit rebuilds a written atom
-  // that it finds stale, as it does an observed one. This is how a call to an
-  // `Atom.fn` runs when nothing subscribes to it.
+  // A write asks for the atom's value. A batch's commit rebuilds a stale atom
+  // while a write to it is running, or once the batch has written to it, as it
+  // does an observed atom: this is how a call to an `Atom.fn` runs when nothing
+  // subscribes to it. An atom that the commit has already left stale is
+  // rebuilt before the write, as it would have been had the write come first.
   write<R, W>(atom: Atom.Writable<R, W>, node: NodeImpl<R>, value: W): void {
-    batchState.written.add(node)
+    node.writing++
+    if (batchState.depth > 0) batchState.written.add(node)
     try {
+      if (batchState.passed.delete(node)) node.prepare()
       atom.write(node.writeContext, value)
     } finally {
-      if (batchState.depth === 0) batchState.written.delete(node)
+      node.writing--
     }
   }
 
@@ -493,14 +497,8 @@ class RegistryImpl implements AtomRegistry {
     if (options?.immediate) {
       f(node.value())
     } else {
-      // build the node so the listener hears its next change. A failed build
-      // is left for the next read to report; an error raised after the value
-      // is committed has no later read to report it, so it is rethrown
-      try {
-        node.value()
-      } catch (error) {
-        if ((node.state & NodeFlags.waitingForValue) === 0) throw error
-      }
+      // build the node so the listener hears its next change
+      node.prepare()
     }
     const remove = node.subscribe(function() {
       f(node._value)
@@ -726,6 +724,8 @@ class NodeImpl<A> {
   keptParents: Array<readonly [NodeImpl<any>, Lifetime<any> | undefined]> | undefined
   invalidatedDuringBuild = false
   failed = false
+  // writes to this node that are running
+  writing = 0
 
   // Every parent that holds this node as a child. A stale node keeps the
   // parents of its last build, so they are not released and their next change
@@ -774,6 +774,17 @@ class NodeImpl<A> {
   observedChanged(delta: 1 | -1): void {
     for (const parent of this.parents) {
       parent.childObserved(delta)
+    }
+  }
+
+  // Builds a stale node, so that a listener or a write meets a current one. A
+  // failed build is left for the next read to report; an error raised after
+  // the value is committed has no later read to report it, so it is rethrown.
+  prepare(): void {
+    try {
+      this.value()
+    } catch (error) {
+      if ((this.state & NodeFlags.waitingForValue) === 0) throw error
     }
   }
 
@@ -1333,7 +1344,10 @@ export const batchState = {
   depth: 0,
   stale: [] as Array<NodeImpl<any>>,
   notify: new Set<NodeImpl<any>>(),
-  written: new Set<NodeImpl<any>>()
+  // nodes written during the batch
+  written: new Set<NodeImpl<any>>(),
+  // nodes the commit has left stale
+  passed: new Set<NodeImpl<any>>()
 }
 
 /**
@@ -1374,6 +1388,7 @@ export function batch(f: () => void): void {
     batchState.stale = []
     notify.clear()
     batchState.written.clear()
+    batchState.passed.clear()
   }
   batchState.depth--
   batchState.phase = previousPhase
@@ -1389,11 +1404,12 @@ function batchRebuildNode(node: NodeImpl<any>) {
     node.state = NodeState.stale
     node.disposeLifetime()
   }
-  if (node.isObserved || batchState.written.has(node)) {
+  if (node.isObserved || node.writing > 0 || batchState.written.has(node)) {
     node.value()
   } else {
     // nothing waits for the value, so the node stays stale until read, as
     // outside a batch; its children are queued in turn
+    batchState.passed.add(node)
     node.invalidateChildren()
   }
 }
