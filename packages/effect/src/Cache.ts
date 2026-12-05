@@ -454,10 +454,9 @@ const runLookup = <Key, A, E, R>(
   if (!existing) {
     MutableHashMap.set(self.map, key, entry)
   }
-  // Join before invoking or evaluating lookup so synchronous re-entry cannot abandon it.
+  // Count the first waiter before lookup can resume other callers.
   const joined = entry.await(fiber)
   const finalize = (exit: Exit.Exit<A, E>): void => {
-    // Release the key once the lookup can no longer be interrupted.
     entry.onInterrupt = undefined
     if (effect.exitHasInterrupts(exit)) {
       removeEntry(self, key, entry)
@@ -516,13 +515,11 @@ class EntryImpl<A, E> implements Entry<A, E> {
     if (exit) return exit
     if (fiber === this.fiber) return effect.fiberJoin(this.fiber)
     this.awaiters++
-    // Register cleanup in the same evaluation as the increment, before interruption
-    // can prevent the returned join effect from starting.
+    // Register cleanup now: interruption may prevent the join effect from starting.
     effect.onExitUnsafe(fiber, () => {
       this.awaiters--
       if (this.awaiters > 0 || this.fiber.pollUnsafe()) return effect.void
-      // Detach before interrupting so new lookups do not join the abandoned fiber
-      // while its finalizers run.
+      // Remove the entry before new callers can join a fiber shutting down.
       this.onInterrupt?.()
       return effect.fiberInterrupt(this.fiber)
     })
