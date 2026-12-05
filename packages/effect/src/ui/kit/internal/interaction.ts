@@ -41,10 +41,9 @@ export const onHover = <Msg, B extends Hovered<Msg>>(
   )
 
 /**
- * Watches `node` for real non-touch pointer movement until `signal` aborts.
- * Records the pointer position on entry (`pointerover` from outside `node`) and
- * on `pointermove`, and calls `moved` when a non-touch `pointermove` lands at a
- * different position.
+ * Calls `moved` when a non-touch `pointermove` changes position within `node`,
+ * until `signal` aborts. Entry records the position without calling `moved`,
+ * so layout changes under a stationary pointer do not count as movement.
  */
 export const watchPointerMoves = (
   node: HTMLElement,

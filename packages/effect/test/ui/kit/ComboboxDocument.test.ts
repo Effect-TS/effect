@@ -750,14 +750,14 @@ describe("Combobox in a document", { concurrent: false }, () => {
         input().focus()
         keydown(input(), "ArrowDown")
         yield* tick
-        // The list appears under a still pointer. Chromium sends over and
-        // enter, Safari a move at the same spot too.
+        // Simulate the list appearing under a stationary pointer, including
+        // a pointermove at unchanged coordinates.
         mouse(item("apricot"), "mouseover", 0, 20)
         mouse(item("apricot"), "mouseenter", 0, 20)
         mouse(item("apricot"), "mousemove", 0, 20)
         yield* tick
         assert.strictEqual(highlighted(), "apple")
-        // Scrolling moves the highlighted item out from under the pointer.
+        // Simulate scrolling the highlighted item out from under the pointer.
         keydown(input(), "ArrowDown")
         yield* tick
         mouse(item("apricot"), "mouseleave", 0, 20)
@@ -768,8 +768,6 @@ describe("Combobox in a document", { concurrent: false }, () => {
         mouse(item("grape"), "mousemove", 0, 24)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
-        // Typing hands the list back to the keyboard. The first move within
-        // the same item takes the highlight again.
         type("a")
         yield* tick
         assert.isUndefined(highlighted())

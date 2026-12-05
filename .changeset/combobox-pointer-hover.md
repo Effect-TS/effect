@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Require actual pointer movement before hover highlights an item in `Combobox` and `Autocomplete`, preserving keyboard highlights when the list opens or scrolls under a stationary pointer.
+Preserve keyboard highlighting in `Combobox` and `Autocomplete` when the list opens or scrolls under a stationary pointer. Moving the pointer over the list enables hover highlighting again.
