@@ -588,10 +588,10 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
       if (error) return { jsonrpc: "2.0", id: null, error }
       return {
         jsonrpc: "2.0",
-        id: jsonRpcInternalError,
+        id: null,
         error: {
           _tag: "Defect",
-          code: 1,
+          code: jsonRpcInternalError,
           message: "A defect occurred",
           data: response.defect
         }
