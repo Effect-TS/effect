@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema, Stream } from "effect"
+import { Context, Effect, Schema, Scope, Stream } from "effect"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { TestHost } from "effect/ui/testing"
 
@@ -156,7 +156,7 @@ describe("Subscription", () => {
       assert.isUndefined(fire)
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("a direct Subscription that stops itself in attach closes without starting", () =>
+  it.effect("a direct Subscription that stops itself in attach closes its attachment and scope without starting", () =>
     Effect.gen(function*() {
       const events: Array<string> = []
       const SelfStop = Component.define({
@@ -167,8 +167,12 @@ describe("Subscription", () => {
         init: () => true,
         update: (_, active) => active,
         subscriptions: ({ model }) => [
-          model && Subscription.direct<null, boolean>("direct", undefined, null, (_ctx, { emit }) => {
+          model && Subscription.direct<null, boolean, Scope.Scope>("direct", undefined, null, (context, { emit }) => {
             events.push("attach")
+            Effect.runSync(Scope.addFinalizer(
+              Context.get(context, Scope.Scope),
+              Effect.andThen(Effect.yieldNow, Effect.sync(() => events.push("finalize")))
+            ))
             emit(false)
             return { close: () => events.push("close"), start: () => events.push("start") }
           })
@@ -179,7 +183,7 @@ describe("Subscription", () => {
       const root = yield* TestHost.mount(SelfStop, {})
       yield* TestHost.settle
       assert.isFalse(root.model())
-      assert.deepStrictEqual(events, ["attach", "close"])
+      assert.deepStrictEqual(events, ["attach", "close", "finalize"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("settle waits for a Promise-backed Subscription to emit", () =>
