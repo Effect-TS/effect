@@ -936,6 +936,19 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
                   "x-openai-thumbnail": "https://example.com/b.png"
                 }]
               }
+            },
+            combinedSingle: {
+              type: "string",
+              enum: ["a"],
+              oneOf: [{ const: "a", title: "A", description: "Option A" }]
+            },
+            combinedMulti: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: ["b"],
+                anyOf: [{ const: "b", title: "B", description: "Option B" }]
+              }
             }
           }
         }
@@ -946,8 +959,18 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           { type: "object", properties: { bad: { type: "string", enum: ["a"], oneOf: [{ const: "a" }] } } },
           {
             type: "object",
+            properties: { bad: { type: "string", enum: [123], oneOf: [{ const: "a", title: "A" }] } }
+          },
+          {
+            type: "object",
             properties: {
               bad: { type: "array", items: { type: "string", enum: ["a"], anyOf: [{ const: 123, title: "A" }] } }
+            }
+          },
+          {
+            type: "object",
+            properties: {
+              bad: { type: "array", items: { type: "string", enum: [123], anyOf: [{ const: "a", title: "A" }] } }
             }
           }
         ]

@@ -333,8 +333,8 @@ export const UntitledSingleSelectEnumSchema = openStruct({
   title: optional(Schema.String),
   description: optional(Schema.String),
   enum: Schema.Array(Schema.String),
-  enumNames: forbidden,
-  oneOf: forbidden,
+  enumNames: optional(Schema.Array(Schema.String)),
+  oneOf: optional(Schema.Array(EnumOption)),
   default: optional(Schema.String)
 })
 
@@ -346,8 +346,8 @@ export const TitledSingleSelectEnumSchema = openStruct({
   title: optional(Schema.String),
   description: optional(Schema.String),
   oneOf: Schema.Array(EnumOption),
-  enum: forbidden,
-  enumNames: forbidden,
+  enum: optional(Schema.Array(Schema.String)),
+  enumNames: optional(Schema.Array(Schema.String)),
   default: optional(Schema.String)
 })
 
@@ -371,7 +371,7 @@ export const UntitledMultiSelectEnumSchema = openStruct({
   items: openStruct({
     type: Schema.Literal("string"),
     enum: Schema.Array(Schema.String),
-    anyOf: forbidden
+    anyOf: optional(Schema.Array(EnumOption))
   }),
   default: optional(Schema.Array(Schema.String))
 })
@@ -387,7 +387,7 @@ export const TitledMultiSelectEnumSchema = openStruct({
   maxItems: optional(Schema.Int),
   items: openStruct({
     anyOf: Schema.Array(EnumOption),
-    enum: forbidden
+    enum: optional(Schema.Array(Schema.String))
   }),
   default: optional(Schema.Array(Schema.String))
 })
@@ -409,7 +409,7 @@ export const LegacyTitledEnumSchema = openStruct({
   description: optional(Schema.String),
   enum: Schema.Array(Schema.String),
   enumNames: optional(Schema.Array(Schema.String)),
-  oneOf: forbidden,
+  oneOf: optional(Schema.Array(EnumOption)),
   default: optional(Schema.String)
 })
 
