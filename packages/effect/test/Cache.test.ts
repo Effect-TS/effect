@@ -800,19 +800,18 @@ describe("Cache", () => {
           const cache = yield* Cache.make({
             capacity: 10,
             timeToLive: Duration.zero,
-            lookup: (_key: string) =>
-              Effect.gen(function*() {
-                const count = ++lookups
-                yield* Effect.never.pipe(
-                  Effect.onInterrupt(() =>
-                    Deferred.succeed(finalizing, undefined).pipe(
-                      Effect.andThen(Deferred.await(gate))
-                    )
-                  ),
-                  Effect.forkChild({ startImmediately: true })
-                )
-                return count
-              })
+            lookup: Effect.fnUntraced(function*(_key: string) {
+              const count = ++lookups
+              yield* Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Deferred.succeed(finalizing, undefined).pipe(
+                    Effect.andThen(Deferred.await(gate))
+                  )
+                ),
+                Effect.forkChild({ startImmediately: true })
+              )
+              return count
+            })
           })
 
           const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
