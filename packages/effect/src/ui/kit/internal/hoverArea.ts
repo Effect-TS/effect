@@ -19,8 +19,10 @@ export const watchHoverArea = (
   const document = node.ownerDocument
   let from: Point | null = null
   let away: boolean | null = null
-  const inside = (target: EventTarget | null) => {
-    const element = elementOf(target)
+  // At the document, `event.target` is the shadow host for anything inside a
+  // shadow root, so read the first element of the path.
+  const targetOf = (event: Event) => elementOf(event.composedPath()[0] ?? event.target)
+  const inside = (element: Element | null) => {
     return element !== null &&
       (node.contains(element) || element.closest(triggers()) !== null)
   }
@@ -32,7 +34,7 @@ export const watchHoverArea = (
   const options = { capture: true, passive: true, signal }
   document.addEventListener("pointerleave", (event) => {
     if (!isHover(event)) return
-    const trigger = elementOf(event.target)
+    const trigger = targetOf(event)
     if (trigger?.matches(triggers()) !== true) return
     const box = trigger.getBoundingClientRect()
     from = {
@@ -42,7 +44,7 @@ export const watchHoverArea = (
   }, options)
   document.addEventListener("pointermove", (event) => {
     if (!isHover(event)) return
-    if (inside(event.target)) return change(false)
+    if (inside(targetOf(event))) return change(false)
     const point = { x: event.clientX, y: event.clientY }
     if (
       from !== null && inSafeArea(point, from, node.getBoundingClientRect())

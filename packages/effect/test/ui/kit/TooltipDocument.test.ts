@@ -216,14 +216,19 @@ const Page = Html.component({
 })
 
 const mountPage = Effect.fnUntraced(
-  function*(sideOffset = 8, disableAnchorTracking = false, anchor?: string) {
+  function*(
+    sideOffset = 8,
+    disableAnchorTracking = false,
+    anchor?: string,
+    shadow?: ShadowRoot
+  ) {
     yield* popovers
     yield* geometry
     rects.set(
       "trigger",
       rects.get("trigger") ?? { x: 400, y: 700, width: 100, height: 40 }
     )
-    const app = yield* container
+    const app = shadow?.appendChild(document.createElement("div")) ?? (yield* container)
     const root = yield* BrowserHost.mountEffect(Page, {
       sideOffset,
       disableAnchorTracking,
@@ -297,6 +302,46 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       document.body.dispatchEvent(
         new MouseEvent("mousedown", { clientX: 10, clientY: 10, bubbles: true })
       )
+      yield* tick
+      assert.isFalse(open())
+    }).pipe(Effect.scoped))
+
+  it.effect("inside an open shadow root, leaving the trigger closes it, and the triangle keeps it open", () =>
+    Effect.gen(function*() {
+      rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
+      const app = yield* container
+      const host = app.appendChild(document.createElement("div"))
+      const shadow = host.attachShadow({ mode: "open" })
+      const root = yield* mountPage(8, false, undefined, shadow)
+      rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
+      const open = () => root.model()!.open
+      const trigger = shadow.getElementById("trigger")!
+      // happy-dom doesn't retarget, so the document sees the host as a browser does.
+      const send = (type: "pointerleave" | "pointermove", x: number, y: number) => {
+        const event = new PointerEvent(type, {
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse"
+        })
+        Object.defineProperty(event, "target", { get: () => host })
+        trigger.dispatchEvent(event)
+      }
+
+      send("pointermove", 430, 310)
+      send("pointerleave", 440.5, 315)
+      mouse(document.body, "mousemove", 450, 318)
+      yield* tick
+      assert.isTrue(open())
+      mouse(document.body, "mousemove", 800, 100)
+      yield* tick
+      assert.isFalse(open())
+
+      root.send(Message.RequestedOpen())
+      yield* tick
+      send("pointermove", 430, 310)
+      mouse(document.body, "mousemove", 800, 100)
       yield* tick
       assert.isFalse(open())
     }).pipe(Effect.scoped))
