@@ -285,7 +285,6 @@ import {
   deepest,
   focusable,
   focusedOf,
-  focusVisible,
   isElement,
   isHTMLElement,
   listenTrees,
@@ -740,8 +739,6 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
-      // Where the last press landed: its target and caret position.
-      let pressedIn: ReadonlyArray<Node | null> = []
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.defaultPrevented || !current.open) return
         const target = event.target as Node | null
@@ -769,73 +766,50 @@ const TrackDialog = Mount.makeStream(
         if (first === undefined || last === undefined) {
           event.preventDefault()
           handOff(root, true)
-          return
-        }
-        const shift = event.shiftKey
-        // Focuses a temporary stop next to `at` for the browser to move from.
-        const stopBy = (at: Element, where: "before" | "after"): boolean => {
+        } else if (
+          !node.contains(focused) ||
+          (event.shiftKey
+            ? focused === first || focused === root
+            : focused === last)
+        ) {
+          const to = event.shiftKey ? last : first
+          if (takes(to, true)) return event.preventDefault()
+          // Chromium can't focus a `<details>` without a summary from script,
+          // only with Tab. Focus an adjacent stop and let the browser handle Tab.
           const stop = document.createElement("span")
           stop.tabIndex = -1
-          at[where](stop)
+          to[event.shiftKey ? "after" : "before"](stop)
           stop.addEventListener("blur", () => stop.remove(), { once: true })
-          if (takes(stop)) return true
-          stop.remove()
-          return false
-        }
-        let edge = !node.contains(focused) ||
-          (shift ? focused === first || focused === root : focused === last)
-        // Static content, such as a wrapper given initial focus, isn't a stop,
-        // so the browser can move out of the dialog from it, and in Firefox
-        // after a click on it, from outside. Any host may hold focus in a
-        // closed shadow root, so the element must be known to hold focus
-        // itself: it shows a ring, which a host with focus inside never does,
-        // it's the initial focus, or a press landed on its own content.
-        if (
-          !edge && isHTMLElement(focused) && !items.includes(focused) &&
-          focused.tabIndex < 0 && focused.hasAttribute("tabindex") &&
-          focused.shadowRoot === null && !focused.localName.includes("-") &&
-          (focusVisible(focused) || focused.hasAttribute("autofocus") ||
-            pressedIn.some((at) => at !== focused && focused.contains(at)))
-        ) {
-          const position = shift
-            ? Node.DOCUMENT_POSITION_PRECEDING
-            : Node.DOCUMENT_POSITION_FOLLOWING
-          const ahead = (element: Element) => (focused.compareDocumentPosition(element) & position) !== 0
-          // A shadow host may hold stops script can't see, so the browser
-          // moves from a stop in place of the static content.
-          const stopAhead = items.some(ahead)
-          const hostAhead = !stopAhead &&
-            Array.from(root.querySelectorAll("*")).some((element) =>
-              (element.shadowRoot !== null || element.localName.includes("-")) &&
-              !element.contains(focused) && !inNested(node, element) &&
-              ahead(element)
-            )
-          edge = !stopAhead && !hostAhead
-          if (!edge && stopBy(focused, "before")) {
-            // The host may hold no stop, so a stop at the popup's far edge
-            // takes the move out and wraps.
-            if (hostAhead) {
-              const bound = document.createElement("span")
-              bound.tabIndex = 0
-              bound.setAttribute("aria-hidden", "true")
-              bound.style.cssText = visuallyHidden
-              bound.addEventListener("focus", () => {
-                bound.remove()
-                const to = shift ? last : first
-                if (!takes(to, true)) handOff(root, true)
-              }, { once: true })
-              root[shift ? "prepend" : "append"](bound)
-              frame(() => bound.remove())
-            }
-            return
+          if (!takes(stop)) {
+            stop.remove()
+            event.preventDefault()
           }
+        } else if (
+          isHTMLElement(focused) && root.contains(focused) &&
+          !items.includes(focused) && focused.tabIndex < 0 &&
+          focused.hasAttribute("tabindex")
+        ) {
+          // Static content, such as a wrapper given initial focus, isn't a
+          // stop, so the browser can move out of the dialog from it. It may
+          // also hold focus in a closed shadow root, so the browser moves from
+          // where focus is, and a stop at the popup's far edge wraps.
+          const shift = event.shiftKey
+          // Firefox moves from the caret a click left in the static content.
+          const selection = document.getSelection()
+          if (selection?.isCollapsed && focused.contains(selection.anchorNode)) {
+            selection.removeAllRanges()
+          }
+          const bound = document.createElement("span")
+          bound.tabIndex = 0
+          bound.setAttribute("aria-hidden", "true")
+          bound.style.cssText = visuallyHidden
+          bound.addEventListener("focus", () => {
+            bound.remove()
+            if (!takes(shift ? last : first, true)) handOff(root, true)
+          }, { once: true })
+          root[shift ? "prepend" : "append"](bound)
+          frame(() => bound.remove())
         }
-        if (!edge) return
-        const to = shift ? last : first
-        if (takes(to, true)) return event.preventDefault()
-        // Chromium can't focus a `<details>` without a summary from script,
-        // only with Tab. Focus an adjacent stop and let the browser handle Tab.
-        if (!stopBy(to, shift ? "after" : "before")) event.preventDefault()
       }
 
       const backdrop = `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
@@ -877,9 +851,6 @@ const TrackDialog = Mount.makeStream(
       const onPointerDown = (event: PointerEvent) => {
         pressed = undefined
         const target = event.target as Node | null
-        // The caret position is outside a closed root a press landed in.
-        const at = document.caretPositionFromPoint?.(event.clientX, event.clientY)
-        pressedIn = [target, at?.offsetNode ?? null]
         const out = target !== null && outside(target)
         ignored = target !== null && current.open && !out && !node.contains(target)
           ? target
