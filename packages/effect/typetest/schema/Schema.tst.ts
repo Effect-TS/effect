@@ -496,23 +496,11 @@ describe("Schema", () => {
       expect(schema.annotate({})).type.toBe<Schema.toType<Schema.FiniteFromString>>()
     })
 
-    it("uses decoded key optionality when projecting a field with a decoding default", () => {
+    it("requires a defaulted field when decoding its type projection", () => {
       const count = Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0)))
-      const original = Schema.Struct({ count })
       const projected = Schema.Struct({ count: Schema.toType(count) })
 
-      expect(projected.Encoded).type.toBe<typeof original.Type>()
-    })
-
-    it("uses decoded key mutability when projecting a field", () => {
-      const mutableEncoded = Schema.mutableKey(Schema.String).pipe(Schema.decodeTo(Schema.String))
-      const mutableDecoded = Schema.String.pipe(Schema.decodeTo(Schema.mutableKey(Schema.String)))
-      const projected = Schema.Struct({
-        readonlyKey: Schema.toType(mutableEncoded),
-        mutableKey: Schema.toType(mutableDecoded)
-      })
-
-      expect(projected.Encoded).type.toBe<{ readonly readonlyKey: string; mutableKey: string }>()
+      expect(Schema.decodeSync(projected)).type.not.toBeCallableWith({})
     })
   })
 
@@ -529,19 +517,20 @@ describe("Schema", () => {
       expect(schema.schema).type.toBe<Schema.FiniteFromString>()
       expect(schema.annotate({})).type.toBe<Schema.toEncoded<Schema.FiniteFromString>>()
     })
+  })
 
-    it("preserves encoded key optionality and mutability through toType", () => {
-      const count = Schema.mutableKey(Schema.Number).pipe(
-        Schema.decodeTo(Schema.Number),
-        Schema.withDecodingDefaultKey(Effect.succeed(0))
-      )
-      const original = Schema.Struct({ optional: count, required: Schema.flip(count) })
-      const projected = original.mapFields(Struct.map(Schema.toEncoded))
-      const reprojected = projected.mapFields(Struct.map(Schema.toType))
+  it("toType and toEncoded take field optionality and mutability from the projected side", () => {
+    const count = Schema.mutableKey(Schema.Number).pipe(
+      Schema.decodeTo(Schema.Number),
+      Schema.withDecodingDefaultKey(Effect.succeed(0))
+    )
+    const schema = Schema.Struct({ count, reversed: Schema.flip(count) })
 
-      expect(projected.Type).type.toBe<typeof original.Encoded>()
-      expect(reprojected.Encoded).type.toBe<typeof original.Encoded>()
-    })
+    const decoded = schema.mapFields(Struct.map(Schema.toType))
+    expect(decoded.Encoded).type.toBe<{ readonly count: number; reversed?: number }>()
+
+    const encoded = schema.mapFields(Struct.map(Schema.toEncoded))
+    expect(encoded.Type).type.toBe<{ count?: number; readonly reversed: number }>()
   })
 
   describe("toCodecJson", () => {
