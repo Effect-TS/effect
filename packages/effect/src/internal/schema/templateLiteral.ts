@@ -1,99 +1,95 @@
 import { memoize } from "../../Function.ts"
 import type { TemplateLiteral } from "../../SchemaAST.ts"
 
-interface State {
-  readonly consume: (char: string) => number
-  // Finishing records a part boundary without consuming a character.
-  readonly finish?: number | undefined
+/** @internal */
+export const isFlat = memoize((ast: TemplateLiteral) =>
+  ast.encodedParts.every((part) =>
+    !part.checks && (part._tag === "String" || part._tag === "Number" || part._tag === "Literal")
+  )
+)
+
+interface Boundary {
+  readonly end: number
+  readonly next?: Boundary | undefined
+}
+type Match = Boundary | undefined
+type Step = (char: string, suffix: Match, pos: number) => Match
+
+function numberStep(): Step {
+  // Each value is the furthest boundary that can still match the rest of the
+  // template. The digit runs follow FINITE_PATTERN in SchemaAST.
+  let exponentDigits: Match
+  let signedExponentDigits: Match
+  let exponent: Match
+  let fraction: Match
+  let unsigned: Match
+  let finish: Match
+  return (char, suffix) => {
+    let match: Match
+    if (char >= "0" && char <= "9") {
+      // Extending a run leaves a longer capture than finishing on this digit.
+      exponentDigits = signedExponentDigits = exponentDigits || finish
+      fraction = fraction || exponent || finish
+      match = unsigned = unsigned || exponent || finish
+      exponent = undefined
+    } else {
+      const sign = char === "+" || char === "-"
+      const decimal = char === "." ? fraction : undefined
+      match = sign ? unsigned : decimal
+      unsigned = decimal
+      exponent = char === "e" || char === "E" ? signedExponentDigits : undefined
+      signedExponentDigits = sign ? exponentDigits : undefined
+      exponentDigits = fraction = undefined
+    }
+    finish = suffix
+    return match
+  }
 }
 
-const noTransition: State["consume"] = () => -1
-const isDigit = (c: string) => c >= "0" && c <= "9"
-const isSign = (c: string) => c === "+" || c === "-"
-
-/** @internal */
-export const compile = memoize((ast: TemplateLiteral): ReadonlyArray<State> | null => {
-  const parts = ast.encodedParts
-  if (
-    parts.some((part) => part.checks || (part._tag !== "Literal" && part._tag !== "String" && part._tag !== "Number"))
-  ) {
-    return null
-  }
-  // State 0 accepts the whole input. Build backwards so each part's finish
-  // points to the already compiled start of the following part.
-  const states: Array<State> = [{ consume: noTransition }]
-  const add = (consume: State["consume"], finish?: number) => states.push({ consume, finish }) - 1
-  let next = 0
-  for (let i = parts.length - 1; i >= 0; i--) {
+/** Builds fresh state for one right-to-left scan. @internal */
+export function makeSteps(ast: TemplateLiteral): ReadonlyArray<Step> {
+  const steps: Array<Step> = []
+  for (let i = ast.encodedParts.length - 1; i >= 0; i--) {
+    steps.push((_, next, pos) => next && { end: pos, next })
     const literal = ast.literals[i]
     if (literal !== undefined) {
-      next = add(noTransition, next)
       for (let j = literal.length - 1; j >= 0; j--) {
-        const char = literal[j]
-        const after = next
-        next = add((c) => c === char ? after : -1)
+        const expected = literal[j]
+        let previous: Match
+        steps.push((char, suffix) => {
+          const match = char === expected ? previous : undefined
+          previous = suffix
+          return match
+        })
       }
-    } else if (parts[i]._tag === "String") {
-      const self = states.length
-      next = add(() => self, next)
+    } else if (ast.encodedParts[i]._tag === "Number") {
+      steps.push(numberStep())
     } else {
-      // Each digit run in SchemaAST.FINITE_PATTERN can finish the number or continue
-      // into the next component. A sign alone can never finish it.
-      const digits = (after = noTransition): State["consume"] => {
-        const run: number = add((c) => isDigit(c) ? run : after(c), next)
-        return (c) => isDigit(c) ? run : -1
-      }
-      const signed = (start: State["consume"]) => {
-        const unsigned = add(start)
-        return add((c) => isSign(c) ? unsigned : start(c))
-      }
-      const afterE = signed(digits())
-      const exponent = (c: string) => c === "e" || c === "E" ? afterE : -1
-      const afterDot = add(digits(exponent))
-      const integer = digits((c) => c === "." ? afterDot : exponent(c))
-      next = signed((c) => c === "." ? afterDot : integer(c))
+      let longest: Match
+      steps.push((_, suffix) => longest ??= suffix)
     }
   }
-  return states
-})
-
-interface Visit {
-  readonly state: number
-  readonly pos: number
-  // The visit at which the preceding part finished.
-  readonly previousPart: Visit | undefined
+  return steps
 }
 
 /** @internal */
-export function segment(states: ReadonlyArray<State>, input: string): Array<string> | undefined {
-  const latest = new Array<Visit | undefined>(states.length)
-  let pending: Array<Visit> = []
-  // Consuming before finishing gives the first visit to a state the greediest
-  // boundaries. Later visits at the same position have the same possible suffixes.
-  function add(state: number, pos: number, previousPart: Visit | undefined) {
-    while (state !== -1 && latest[state]?.pos !== pos) {
-      const visit: Visit = { state, pos, previousPart }
-      pending.push(visit)
-      latest[state] = visit
-      previousPart = visit
-      state = states[state].finish ?? -1
-    }
+export function segment(steps: ReadonlyArray<Step>, input: string): Array<string> | undefined {
+  // Read backwards so each step already knows which suffix it can leave.
+  // Steps retain only the boundaries needed by the next input position.
+  const end = input.length
+  let match: Match
+  for (let pos = end; pos >= 0; pos--) {
+    match = pos === end ? { end } : undefined
+    const char = input.charAt(pos)
+    for (const step of steps) match = step(char, match, pos)
   }
-  add(states.length - 1, 0, undefined)
-  for (let pos = 0; pos < input.length; pos++) {
-    const current = pending
-    pending = []
-    const char = input[pos]
-    for (const visit of current) {
-      add(states[visit.state].consume(char), pos + 1, visit.previousPart)
-    }
-    if (pending.length === 0) return undefined
-  }
-  const match = latest[0]
-  if (match?.pos !== input.length) return undefined
+  if (!match) return undefined
   const out: Array<string> = []
-  for (let part = match.previousPart; part; part = part.previousPart) {
-    out.push(input.slice(part.previousPart?.pos ?? 0, part.pos))
+  let start = 0
+  while (match.next) {
+    out.push(input.slice(start, match.end))
+    start = match.end
+    match = match.next
   }
-  return out.reverse()
+  return out
 }

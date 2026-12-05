@@ -22,21 +22,16 @@ describe("TemplateLiteral", () => {
 
   it("visits each matching state at most once per character", () => {
     const template = Schema.TemplateLiteral([Schema.String, "::", Schema.Number, Schema.Number]).ast
-    const states = FlatTemplate.compile(template)!
-    let reads = 0
-    const counted = states.map((state) => ({
-      ...state,
-      consume(char: string) {
-        reads++
-        return state.consume(char)
-      }
-    }))
     for (const length of [8, 64, 512]) {
       const prefix = "section::".repeat(length)
       const input = prefix + "::123"
-      reads = 0
-      assert.deepStrictEqual(FlatTemplate.segment(counted, input), [prefix, "::", "12", "3"])
-      assert.isAtMost(reads, states.length * input.length)
+      let visits = 0
+      const steps = FlatTemplate.makeSteps(template).map((step): typeof step => (...args) => {
+        visits++
+        return step(...args)
+      })
+      assert.deepStrictEqual(FlatTemplate.segment(steps, input), [prefix, "::", "12", "3"])
+      assert.isAtMost(visits, steps.length * (input.length + 1))
     }
   })
 
@@ -135,6 +130,14 @@ describe("TemplateLiteral", () => {
 })
 
 describe("TemplateLiteralParser", () => {
+  it("keeps the longest string capture that leaves room for every separator", () => {
+    const parse = Schema.decodeUnknownSync(
+      Schema.TemplateLiteralParser([Schema.String, "::", Schema.String, "", "::end", Schema.String])
+    )
+    assert.deepStrictEqual(parse("notes:::draft:::end::archive"), ["notes:", "::", "draft:", "", "::end", "::archive"])
+    assert.deepStrictEqual(parse("::::end"), ["", "::", "", "", "::end", ""])
+  })
+
   it("keeps the longest valid split at each part", () => {
     const parse = Schema.decodeUnknownSync(
       Schema.TemplateLiteralParser([Schema.String, "", "::", Schema.Number, Schema.Number])
@@ -150,7 +153,7 @@ describe("TemplateLiteralParser", () => {
       Schema.decodeUnknownOption(Schema.TemplateLiteralParser([number, number, Schema.String]))
     const flat = parse(Schema.Number)
     const general = parse(checkedNumber)
-    const single = FlatTemplate.compile(Schema.TemplateLiteral([Schema.Number]).ast)!
+    const single = Schema.TemplateLiteral([Schema.Number]).ast
     const numbers = ["0", "12", "-0", "+.5", "1.25", "2e3", "2E-3", "1e+2", "1e309"]
     const otherSpellings = ["", "1.", "1e", "0x1", "Infinity", "NaN", "∞", "\n"]
     const spellings = [...numbers, ...otherSpellings]
@@ -159,7 +162,7 @@ describe("TemplateLiteralParser", () => {
         const input = first + second
         const matched = Schema.Number.ast.matchPart(input, {}) !== undefined
         assert.deepStrictEqual(
-          FlatTemplate.segment(single, input),
+          FlatTemplate.segment(FlatTemplate.makeSteps(single), input),
           matched ? [input] : undefined,
           JSON.stringify(input)
         )

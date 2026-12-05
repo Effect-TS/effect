@@ -1590,7 +1590,7 @@ export const TemplateLiteral: new(
   }
   /** @internal */
   getParser(compile: SchemaParser.Compiler): SchemaParser.Parser {
-    const tuple = new Arrays(false, this.parts.map(partFromString), [])
+    const tuple = new Arrays(false, this.encodedParts.map(plainPartFromString), [])
     const parser = compile(decodeTo(string, tuple, templateLiteralTransformation(this)))
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
@@ -1598,10 +1598,10 @@ export const TemplateLiteral: new(
       if ((result as Exit.Exit<unknown, unknown>)._tag === "Success") {
         return InternalParser.sameExit
       }
-      return Effect.mapBothEager(result, {
-        onSuccess: () => input,
-        onFailure: (issue) => new SchemaIssue.Composite(this, [issue], input, options)
-      })
+      return Effect.mapEager(
+        Effect.mapErrorEager(result, (issue) => new SchemaIssue.Composite(this, [issue], input, options)),
+        () => input
+      )
     }
   }
   /** @internal */
@@ -4969,7 +4969,7 @@ function segmentTemplateLiteralParts(
   const out = new Array<string>(parts.length)
   let failures: Set<number> | undefined
   let attemptsLeft = parts.length
-  let flat: ReturnType<typeof FlatTemplate.compile> = null
+  let flat = false
   function go(i: number, pos: number): boolean {
     if (i === parts.length) return pos === inputLength
     if (failures?.has(i * (inputLength + 1) + pos)) return false
@@ -4995,7 +4995,7 @@ function segmentTemplateLiteralParts(
         // Give short, greedy matches one candidate per part on average. Bound
         // these attempts across the whole search, including recursive calls.
         if (--attemptsLeft < 0) {
-          flat ??= FlatTemplate.compile(ast)
+          flat = FlatTemplate.isFlat(ast)
           if (flat) return false
           attemptsLeft = Infinity // The general search handles all other part types and checks.
         }
@@ -5013,7 +5013,7 @@ function segmentTemplateLiteralParts(
     return false
   }
   if (go(0, 0)) return out
-  return flat ? FlatTemplate.segment(flat, input) : undefined
+  return flat ? FlatTemplate.segment(FlatTemplate.makeSteps(ast), input) : undefined
 }
 
 /** @internal */
@@ -5039,6 +5039,12 @@ export const parameterFromString = applyToSelfOrLastLinkEncodingIdempotent((ast)
     case "Union":
       return ast.recur(parameterFromString)
   }
+})
+
+// These parts have already been checked for encodings, including inside unions.
+const plainPartFromString = memoize((part: AST): AST => {
+  if (part._tag === "Union") return part.recur(plainPartFromString)
+  return "toCodecStringTree" in part ? part.toCodecStringTree() : part
 })
 
 const partFromString = applyToSelfOrLastLinkEncodingIdempotent((ast) => {
