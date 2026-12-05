@@ -275,10 +275,10 @@ export const serializeState = (state: Renderer.State): string =>
  * @since 4.2.0
  */
 export interface DocumentOptions {
-  /** The per-response nonce used in the response's CSP header. An empty value is treated as omitted. */
+  /** Nonce matching the response's CSP header. Empty values are ignored. */
   readonly nonce?: string | undefined
 
-  /** A unique placeholder in quoted attribute values in the static template, such as Vite's `html.cspNonce`. */
+  /** Unique token for nonce attributes in the static template. Use quoted attribute values. */
   readonly noncePlaceholder?: string | undefined
 }
 
@@ -298,9 +298,8 @@ export interface DocumentOptions {
  * `<script type="application/json" id="state">` before `</body>`.
  *
  * A non-empty `options.nonce` adds an escaped `nonce` attribute to the state
- * script. When `options.noncePlaceholder` is also non-empty, the escaped
- * nonce replaces that token in the static template before the rendered
- * markup, attributes or state are inserted.
+ * script and replaces any non-empty `options.noncePlaceholder` in the static
+ * template. Rendered markup, attributes and state are not substituted.
  *
  * **Gotchas**
  *
@@ -337,7 +336,6 @@ export const document = (
   rendered: Rendered<unknown>,
   options?: DocumentOptions
 ): string => {
-  // The template may use either kind of quote around attribute values.
   const nonce = options?.nonce && server.escapeAttribute(options.nonce).replaceAll("'", "&#39;")
   const placeholder = options?.noncePlaceholder
   let html = nonce && placeholder ? template.replaceAll(placeholder, () => nonce) : template
