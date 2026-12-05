@@ -26,8 +26,7 @@ export const updateContentLength = (headers: Headers.Headers, body: HttpBody.Htt
 }
 
 /**
- * Returns the current stream of a `fromWeb` body while `new Response` can
- * still take it, so it is neither locked nor already read.
+ * Returns the current `fromWeb` stream if it is unread and unlocked.
  *
  * @internal
  */

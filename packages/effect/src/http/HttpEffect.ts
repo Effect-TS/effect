@@ -411,10 +411,9 @@ export const withPreResponseHandler: {
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
  *
- * A `HttpServerResponse.fromWeb` body is returned as its original
- * `ReadableStream` when the request has no finalizers and the middleware is
- * absent or `HttpMiddleware.logger`. Aborting the request does not cancel
- * that stream; whoever reads the returned `Response` owns its cancellation.
+ * An unread, unlocked `HttpServerResponse.fromWeb` body can pass through unchanged
+ * with no request finalizers and no middleware other than `HttpMiddleware.logger`.
+ * The reader owns cancellation of that stream; aborting the request does not cancel it.
  *
  * @stability unstable
  * @category converting
@@ -438,10 +437,9 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
     let signal: AbortSignal | undefined = (request.source as globalThis.Request).signal
     if (!Response.omitsBody(response, withoutBody)) {
       if (canPassThrough && !signal?.aborted && isWebStreamUnscoped(response)) {
-        // Without a signal, `toWeb` passes the Web stream through and its reader owns cancellation.
         signal = undefined
       } else {
-        // The transferred request scope closes when an abort interrupts the body, even if it is no longer read.
+        // Aborting closes the request scope even if the reader stops reading.
         response = scopeTransferToStream(response)
       }
     }
@@ -473,7 +471,6 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
     })
 }
 
-// A usable `fromWeb` body whose request scope has nothing to release once the body finishes.
 const isWebStreamUnscoped = (response: HttpServerResponse): boolean => {
   if (bodyInternal.getWebStream(response.body) === undefined) return false
   const scope = Context.getUnsafe(Fiber.getCurrent()!.context, Scope.Scope) as Scope.Closeable
@@ -489,10 +486,9 @@ const isWebStreamUnscoped = (response: HttpServerResponse): boolean => {
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
  *
- * A `HttpServerResponse.fromWeb` body is returned as its original
- * `ReadableStream` when the request has no finalizers and the middleware is
- * absent or `HttpMiddleware.logger`. Aborting the request does not cancel
- * that stream; whoever reads the returned `Response` owns its cancellation.
+ * An unread, unlocked `HttpServerResponse.fromWeb` body can pass through unchanged
+ * with no request finalizers and no middleware other than `HttpMiddleware.logger`.
+ * The reader owns cancellation of that stream; aborting the request does not cancel it.
  *
  * @stability unstable
  * @category converting

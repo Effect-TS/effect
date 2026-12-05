@@ -25,9 +25,8 @@ export class RequestState {
 export const CurrentRequestState = Context.Service<RequestState>("effect/http/HttpEffect/CurrentRequestState")
 
 /**
- * Marks middleware that adds no request finalizers, such as
- * `HttpMiddleware.logger`, so `toWebHandler` can still pass a `fromWeb`
- * stream through. The value is the marked middleware itself.
+ * Marks middleware that adds no request finalizers, allowing Web stream passthrough.
+ * The value must be the middleware itself.
  *
  * @internal
  */

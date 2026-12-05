@@ -1069,9 +1069,9 @@ const mergeHeaders = (target: globalThis.Headers, headers: globalThis.Headers): 
  * **Details**
  *
  * Cookies are appended as `Set-Cookie` headers. Stream bodies are converted using
- * the supplied context, and are interrupted when `signal` aborts. A stream body
- * from `fromWeb` passes its original `ReadableStream` through instead when no
- * `signal` is supplied, unless the stream is locked or already read.
+ * the supplied context, and are interrupted when `signal` aborts. Without a
+ * `signal`, an unread, unlocked `fromWeb` body passes through unchanged.
+ * The reader is responsible for cancelling a passed-through stream.
  *
  * Bodies are omitted for statuses 204, 205, and 304, or when `withoutBody` is true
  * (for example, for HEAD responses). Statuses 204 and 205 also omit
@@ -1539,9 +1539,8 @@ const copyResponse = (
  * **Details**
  *
  * `Set-Cookie` headers are parsed into the response cookie collection and removed
- * from the header map. A present Web body is exposed as a stream body, and
- * `toWeb` passes the original `ReadableStream` through while the body is not
- * replaced.
+ * from the header map. A present Web body is exposed as an Effect stream.
+ * `toWeb` can reuse the original `ReadableStream`; see its passthrough conditions.
  *
  * **Gotchas**
  *
