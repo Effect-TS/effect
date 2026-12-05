@@ -492,6 +492,19 @@ describe("Route", () => {
     assert.isFalse(dotParam.redirected)
     assert.isTrue(dotParam.notFound)
 
+    // Rest params preserve non-leading encoded slashes while rejecting leading ones.
+    for (
+      const [url, tag, captured] of [
+        ["/files/a%2F", "Files", "a/"],
+        ["/files/a%2F%2Fb", "Files", "a//b"],
+        ["/files/%2Fevil.com", "NotFound", "files//evil.com"]
+      ] as const
+    ) {
+      const resolved = Option.getOrThrow(routes.resolve(url))
+      assert.strictEqual(resolved.route._tag, tag)
+      assert.strictEqual((resolved.route.params as { readonly "*": string })["*"], captured)
+    }
+
     // Catch-all fallback decodes required search fields instead of bypassing search decoding.
     const requiredCatchAll = Route.union({
       NotFound: Route.make("/*", { search: { lang: Schema.String } })
