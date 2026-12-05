@@ -696,4 +696,38 @@ Expected a value greater than 0`
       deepStrictEqual(optic.set("new error"), Result.fail("new error"))
     })
   })
+
+  describe("Option and Result methods", () => {
+    type S = { readonly o: Option.Option<number>; readonly r: Result.Result<number, number> }
+    const _s = Optic.id<S>()
+    const inputs: ReadonlyArray<S> = [
+      { o: Option.some(1), r: Result.succeed(1) },
+      { o: Option.none(), r: Result.fail(1) }
+    ]
+    const read = <A>(result: Result.Result<A, SchemaIssue.Issue>) =>
+      Result.mapError(result, SchemaIssue.defaultFormatter)
+
+    function assertSameAsCompose<A>(method: Optic.Optional<S, A>, composed: Optic.Optional<S, A>, a: A) {
+      for (const s of inputs) {
+        deepStrictEqual(read(method.getResult(s)), read(composed.getResult(s)))
+        deepStrictEqual(method.replace(a, s), composed.replace(a, s))
+        deepStrictEqual(read(method.replaceResult(a, s)), read(composed.replaceResult(a, s)))
+        deepStrictEqual(method.modify(() => a)(s), composed.modify(() => a)(s))
+      }
+    }
+
+    it("behave like composing the standalone prisms", () => {
+      assertSameAsCompose(_s.key("o").some(), _s.key("o").compose(Optic.some()), 2)
+      assertSameAsCompose(_s.key("o").none(), _s.key("o").compose(Optic.none()), undefined)
+      assertSameAsCompose(_s.key("r").success(), _s.key("r").compose(Optic.success()), 2)
+      assertSameAsCompose(_s.key("r").failure(), _s.key("r").compose(Optic.failure()), 2)
+    })
+
+    it("return a Prism on a Prism", () => {
+      deepStrictEqual(Optic.id<Option.Option<number>>().some().set(2), Option.some(2))
+      deepStrictEqual(Optic.id<Option.Option<number>>().none().set(undefined), Option.none())
+      deepStrictEqual(Optic.id<Result.Result<number, number>>().success().set(2), Result.succeed(2))
+      deepStrictEqual(Optic.id<Result.Result<number, number>>().failure().set(2), Result.fail(2))
+    })
+  })
 })

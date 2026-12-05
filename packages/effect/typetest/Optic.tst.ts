@@ -1,4 +1,4 @@
-import { Optic, type Option, pipe, Result, Schema, type SchemaIssue } from "effect"
+import { Optic, Option, pipe, Result, Schema, type SchemaIssue } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("Optic", () => {
@@ -244,6 +244,47 @@ describe("Optic", () => {
     it("failure", () => {
       const optic = Optic.id<Result.Result<number, string>>().compose(Optic.failure())
       expect(optic).type.toBe<Optic.Prism<Result.Result<number, string>, string>>()
+    })
+  })
+
+  describe("Option and Result methods", () => {
+    type S = {
+      readonly o: Option.Option<number>
+      readonly r: Result.Result<number, string>
+      readonly n: number
+    }
+    const _s = Optic.id<S>()
+
+    it("return a Prism on a Prism", () => {
+      expect(Optic.id<Option.Option<number>>().some()).type.toBe<Optic.Prism<Option.Option<number>, number>>()
+      expect(Optic.id<Option.Option<number>>().none()).type.toBe<Optic.Prism<Option.Option<number>, undefined>>()
+      expect(Optic.id<Result.Result<number, string>>().success())
+        .type.toBe<Optic.Prism<Result.Result<number, string>, number>>()
+      expect(Optic.id<Result.Result<number, string>>().failure())
+        .type.toBe<Optic.Prism<Result.Result<number, string>, string>>()
+    })
+
+    it("return an Optional on a Lens", () => {
+      expect(_s.key("o").some()).type.toBe<Optic.Optional<S, number>>()
+      expect(_s.key("o").none()).type.toBe<Optic.Optional<S, undefined>>()
+      expect(_s.key("r").success()).type.toBe<Optic.Optional<S, number>>()
+      expect(_s.key("r").failure()).type.toBe<Optic.Optional<S, string>>()
+    })
+
+    it("are rejected on a focus of another type", () => {
+      expect(_s.key("n").some).type.not.toBeCallableWith()
+      expect(_s.key("n").none).type.not.toBeCallableWith()
+      expect(_s.key("o").success).type.not.toBeCallableWith()
+      expect(_s.key("o").failure).type.not.toBeCallableWith()
+    })
+
+    it("infer under a contextual return type", () => {
+      // `compose(Optic.some())` infers `Option<never>` here
+      const focus = <T, A>(value: NoInfer<T>, optic: Optic.Optional<T, A>): A =>
+        Result.getOrThrow(optic.getResult(value))
+      const run = (f: () => void) => f
+      const s: S = { o: Option.none(), r: Result.succeed(1), n: 1 }
+      expect(run).type.toBeCallableWith(() => focus(s, _s.key("o").some()))
     })
   })
 })

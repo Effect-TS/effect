@@ -171,6 +171,7 @@ console.log(_0.replace("b", ["a"]))
 | Optional field (keep `undefined`) | `key`                                |
 | Optional field (drop `undefined`) | `optionalKey`                        |
 | Union case                        | `tag`                                |
+| `Option` or `Result` value        | `some` / `success` / `failure`       |
 | Record or array index             | `at`                                 |
 | Filter and update items           | `forEach` + `check` / `notUndefined` |
 
@@ -374,6 +375,38 @@ console.log(_a.replace(2, { _tag: "A", a: 1 }))
 console.log(_a.replace(2, { _tag: "B", b: 1 })) // no match, so no change
 // { _tag: 'B', b: 1 }
 ```
+
+### Accessing the value inside an `Option` or a `Result`
+
+Use `some` and `none` on an `Option` focus, and `success` and `failure` on a `Result` focus. Each one is shorthand for composing with the standalone prism of the same name, for example `.some()` for `.compose(Optic.some())`.
+
+**Example** (Focusing the values inside `Option` and `Result` fields)
+
+```ts
+import { Optic, Option, Result } from "effect"
+
+type Order = {
+  readonly coupon: Option.Option<string>
+  readonly payment: Result.Result<number, string>
+}
+
+const _coupon = Optic.id<Order>().key("coupon").some()
+const _amount = Optic.id<Order>().key("payment").success()
+const _error = Optic.id<Order>().key("payment").failure()
+
+const order: Order = { coupon: Option.some("SAVE10"), payment: Result.succeed(100) }
+
+console.log(_coupon.replace("SAVE20", order).coupon)
+// { _id: 'Option', _tag: 'Some', value: 'SAVE20' }
+
+console.log(_amount.modify((n) => n * 2)(order).payment)
+// { _id: 'Result', _tag: 'Success', success: 200 }
+
+console.log(Result.isFailure(_error.getResult(order))) // no match
+// true
+```
+
+`Option` and `Result` values are not plain objects, so use these methods rather than `.tag("Some").key("value")`, which can read but cannot write.
 
 ### Traversing a collection
 

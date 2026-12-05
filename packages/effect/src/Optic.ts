@@ -681,6 +681,130 @@ export interface Optional<in out S, in out A> {
   ): Optional<S, Extract<A, { readonly _tag: Tag }>>
 
   /**
+   * Focuses on the value inside an `Option.Some` focus.
+   *
+   * **Details**
+   *
+   * - On a {@link Prism}, returns a Prism.
+   * - On an {@link Optional}, returns an Optional.
+   * - Shorthand for `.compose(Optic.some())`, with the same behavior.
+   * - Available only when the focus is an `Option` (compile error otherwise).
+   *
+   * **Example** (Focusing an optional field)
+   *
+   * ```ts import.meta.vitest
+   * import { Optic, Option, Result } from "effect"
+   *
+   * type Order = { readonly coupon: Option.Option<string> }
+   *
+   * const _coupon = Optic.id<Order>().key("coupon").some()
+   *
+   * _coupon.getResult({ coupon: Option.some("SAVE10") }) // => Result.succeed("SAVE10")
+   *
+   * Result.isFailure(_coupon.getResult({ coupon: Option.none() })) // => true
+   * ```
+   *
+   * @see {@link some} — the standalone prism
+   *
+   * @since 4.2.1
+   */
+  some<S, A>(this: Prism<S, Option.Option<A>>): Prism<S, A>
+  some<S, A>(this: Optional<S, Option.Option<A>>): Optional<S, A>
+
+  /**
+   * Focuses on an `Option.None` focus, exposing `undefined`.
+   *
+   * **Details**
+   *
+   * - On a {@link Prism}, returns a Prism.
+   * - On an {@link Optional}, returns an Optional.
+   * - Shorthand for `.compose(Optic.none())`, with the same behavior.
+   * - Available only when the focus is an `Option` (compile error otherwise).
+   *
+   * **Example** (Matching an empty field)
+   *
+   * ```ts import.meta.vitest
+   * import { Optic, Option, Result } from "effect"
+   *
+   * type Order = { readonly coupon: Option.Option<string> }
+   *
+   * const _noCoupon = Optic.id<Order>().key("coupon").none()
+   *
+   * _noCoupon.getResult({ coupon: Option.none() }) // => Result.succeed(undefined)
+   *
+   * Result.isFailure(_noCoupon.getResult({ coupon: Option.some("SAVE10") })) // => true
+   * ```
+   *
+   * @see {@link none} — the standalone prism
+   *
+   * @since 4.2.1
+   */
+  none<S, A>(this: Prism<S, Option.Option<A>>): Prism<S, undefined>
+  none<S, A>(this: Optional<S, Option.Option<A>>): Optional<S, undefined>
+
+  /**
+   * Focuses on the success value of a `Result` focus.
+   *
+   * **Details**
+   *
+   * - On a {@link Prism}, returns a Prism.
+   * - On an {@link Optional}, returns an Optional.
+   * - Shorthand for `.compose(Optic.success())`, with the same behavior.
+   * - Available only when the focus is a `Result` (compile error otherwise).
+   *
+   * **Example** (Focusing a successful result)
+   *
+   * ```ts import.meta.vitest
+   * import { Optic, Result } from "effect"
+   *
+   * type Job = { readonly result: Result.Result<number, string> }
+   *
+   * const _value = Optic.id<Job>().key("result").success()
+   *
+   * _value.getResult({ result: Result.succeed(42) }) // => Result.succeed(42)
+   *
+   * Result.isFailure(_value.getResult({ result: Result.fail("boom") })) // => true
+   * ```
+   *
+   * @see {@link success} — the standalone prism
+   *
+   * @since 4.2.1
+   */
+  success<S, A, E>(this: Prism<S, Result.Result<A, E>>): Prism<S, A>
+  success<S, A, E>(this: Optional<S, Result.Result<A, E>>): Optional<S, A>
+
+  /**
+   * Focuses on the failure value of a `Result` focus.
+   *
+   * **Details**
+   *
+   * - On a {@link Prism}, returns a Prism.
+   * - On an {@link Optional}, returns an Optional.
+   * - Shorthand for `.compose(Optic.failure())`, with the same behavior.
+   * - Available only when the focus is a `Result` (compile error otherwise).
+   *
+   * **Example** (Focusing a failed result)
+   *
+   * ```ts import.meta.vitest
+   * import { Optic, Result } from "effect"
+   *
+   * type Job = { readonly result: Result.Result<number, string> }
+   *
+   * const _error = Optic.id<Job>().key("result").failure()
+   *
+   * _error.getResult({ result: Result.fail("boom") }) // => Result.succeed("boom")
+   *
+   * Result.isFailure(_error.getResult({ result: Result.succeed(42) })) // => true
+   * ```
+   *
+   * @see {@link failure} — the standalone prism
+   *
+   * @since 4.2.1
+   */
+  failure<S, A, E>(this: Prism<S, Result.Result<A, E>>): Prism<S, E>
+  failure<S, A, E>(this: Optional<S, Result.Result<A, E>>): Optional<S, E>
+
+  /**
    * Focuses on a key only if it exists (`Object.hasOwn`). Both
    * `getResult` and `replaceResult` fail when the key is absent.
    *
@@ -1048,6 +1172,18 @@ class OptionalImpl<S, A> implements Optional<S, A> {
         )
       )
     )
+  }
+  some(): any {
+    return this.compose(some())
+  }
+  none(): any {
+    return this.compose(none())
+  }
+  success(): any {
+    return this.compose(success())
+  }
+  failure(): any {
+    return this.compose(failure())
   }
   at(key: PropertyKey, ..._rest: Array<any>): any {
     const err = Result.fail(
