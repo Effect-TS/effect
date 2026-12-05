@@ -1811,6 +1811,55 @@ describe("HtmlServer", { concurrent: false }, () => {
         expect(name.value).toBe("typed")
       }).pipe(Effect.scoped))
 
+    it.effect("keeps an edit across an unrelated props update while the instance waits for its Layer", () =>
+      Effect.gen(function*() {
+        const Field = Html.component({
+          name: "LabeledField",
+          props: Schema.Struct({ label: Schema.String }),
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "server",
+          update: (_, value) => value,
+          view: (h, value) =>
+            h.input.attr("aria-label", h.props.label).value(value)
+              .on("input", ({ value }) => value)
+        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        const fiber = yield* Effect.forkChild(
+          HtmlServer.renderToHtml(Field, { label: "Name" })
+        )
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(
+          Field,
+          { label: "Name" },
+          app,
+          rendered.state
+        )
+        const name = field<HTMLInputElement>(app, "Name")
+        name.value = "edited"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        expect(name.value).toBe("edited")
+
+        root.setProps({ label: "Full name" })
+        yield* tick
+        expect(name.getAttribute("aria-label")).toBe("Full name")
+        expect(name.value).toBe("edited")
+
+        name.value = "edited more"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        expect(name.value).toBe("edited more")
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(name.value).toBe("edited more")
+        expect(root.model()).toBe("edited more")
+      }).pipe(Effect.scoped))
+
     it.effect("reports edits made before the client mounts: a checkbox and a focused field", () =>
       Effect.gen(function*() {
         const seen: Array<string> = []

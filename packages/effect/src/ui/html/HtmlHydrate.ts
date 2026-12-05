@@ -124,6 +124,8 @@ const controlOf = (node: Node): Element =>
     ? (node as Element).closest("select") ?? (node as Element)
     : node as Element
 
+type HeldProp = readonly [inst: Kernel.Instance, env: Kernel.Env, value: unknown]
+
 class Edits {
   readonly adopted = new WeakSet<Node>()
   readonly defaults = new WeakMap<Node, string>()
@@ -131,7 +133,7 @@ class Edits {
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Array<Array<unknown>>>()
-  readonly held = new WeakMap<Node, Set<string>>()
+  readonly held = new WeakMap<Node, Map<string, HeldProp>>()
   hold(
     env: Kernel.Env,
     batch: Array<unknown>,
@@ -147,17 +149,27 @@ class Edits {
       this.selectDefaults.set(control, currentSelection(control as HTMLSelectElement))
     }
     let names = this.held.get(node)
-    if (names === undefined) this.held.set(node, names = new Set())
-    names.add(name)
+    if (names === undefined) this.held.set(node, names = new Map())
+    names.set(name, [inst, env, value])
     if (batch.length === 0) {
       let batches = this.waiting.get(env)
       if (batches === undefined) this.waiting.set(env, batches = [])
       batches.push(batch)
     }
-    batch.push(inst, node, name, value)
+    batch.push(node, name)
   }
-  patched(node: Node, name: string): void {
-    this.held.get(node)?.delete(name)
+  patched(node: Node, name: string, value: unknown): boolean {
+    const names = this.held.get(node)
+    const entry = names?.get(name)
+    if (entry === undefined) return false
+    const [inst, env, heldValue] = entry
+    if (
+      !inst.closed && inst.env === env &&
+      env.ctx === undefined && env.cause === undefined &&
+      Object.is(heldValue, value)
+    ) return true
+    names!.delete(name)
+    return false
   }
   reclaim(
     env: Kernel.Env,
@@ -167,12 +179,16 @@ class Edits {
     if (batch.length === 0) return false
     const props = batch.splice(0)
     let reclaimed = false
-    for (let index = 0; index < props.length; index += 4) {
-      const inst = props[index] as Kernel.Instance
-      const node = props[index + 1] as Node
-      const name = props[index + 2] as string
-      if (this.held.get(node)?.delete(name) !== true || inst.closed || inst.env !== env) continue
-      write(node, name, props[index + 3])
+    for (let index = 0; index < props.length; index += 2) {
+      const node = props[index] as Node
+      const name = props[index + 1] as string
+      const names = this.held.get(node)
+      const entry = names?.get(name)
+      if (entry === undefined || entry[1] !== env) continue
+      names!.delete(name)
+      const [inst, , value] = entry
+      if (inst.closed || inst.env !== env) continue
+      write(node, name, value)
       reclaimed = true
     }
     return reclaimed
@@ -586,7 +602,7 @@ const between = (
     setProp(node, name, value) {
       const entry = building(node)
       if (entry === undefined || entry.written) {
-        edits.patched(node, name)
+        if (edits.patched(node, name, value)) return
         return writeProp(node, name, value)
       }
       // A controlled property keeps the attribute the server wrote for it.
@@ -778,7 +794,7 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
     if (watching) return
     watching = true
     ;(base as { setProp: Kernel.Host<Node>["setProp"] }).setProp = (node, name, value) => {
-      edits.patched(node, name)
+      if (edits.patched(node, name, value)) return
       rawSetProp(node, name, value)
     }
   }
