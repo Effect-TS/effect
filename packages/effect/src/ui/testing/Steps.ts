@@ -31,7 +31,7 @@
  *   a query with no result it would disable, or unacknowledged outputs.
  *   Before any acting step it replaces what `init` produced.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type { Pipeable } from "../../Pipeable.ts"
@@ -51,7 +51,7 @@ import type * as Query from "../Query.ts"
  * waits for the queries in `awaiting`, and under `mode: "queue"` a
  * message also waits for the earlier ones of its group.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -71,7 +71,7 @@ export interface Pending<Msg> {
  * `queries`, at the args it returned when the run resolved. A `queryMany`
  * query has one per awaited key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -85,12 +85,16 @@ export interface AwaitedQuery {
  * Immutable: every step replaces the cursor's record with a new one. Each
  * kind's record extends it with what that kind can see.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
-  readonly component: Component.Component<
+export interface Record<
+  Props,
+  Model,
+  Msg,
+  Events,
+  C = Component.Component<
     any,
     Props,
     Model,
@@ -99,9 +103,10 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
     any,
     any,
     any,
-    never,
-    Ka
+    never
   >
+> {
+  readonly component: C
   readonly props: Props
   /** Commands issued but not yet resolved, oldest first. */
   readonly pending: ReadonlyArray<Pending<Msg>>
@@ -109,7 +114,7 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
   readonly emitted: ReadonlyArray<Events>
   /**
    * The `$.send`s no `sent` step acknowledged yet, oldest first. A test
-   * runs no owner, so nothing receives them.
+   * runs no provider, so nothing receives them.
    */
   readonly sent: ReadonlyArray<Component.Send>
   /**
@@ -132,10 +137,15 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
   /** Each of the component's queries, with its `Query`'s name and the args it returns for the current Model and props. */
   readonly queryInfo: () => ReadonlyArray<QueryInfo>
   /**
-   * What the component reports to each owner its `reads` lists with a
-   * `report`, by the name it lists the owner under, from the current Model
-   * and props. An optional owner with no value given is absent, and has no
-   * report.
+   * The children the component's `children` binds for the current Model,
+   * props and query results, in the order it returns them, a `childMany`
+   * entry's in the order of its keys. Nothing starts. Throws when two share a
+   * path, which fails the instance in the runtime.
+   */
+  readonly bound: () => ReadonlyArray<BoundInfo>
+  /**
+   * Reports derived from the current Model and props, keyed by local read name.
+   * Omits optional providers with no supplied value.
    */
   readonly reports: { readonly [name: string]: unknown }
 }
@@ -145,7 +155,7 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
  * for the current Model and props, `undefined` when it is disabled. A
  * `queryMany` query's args are its unique args, in order.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -155,21 +165,56 @@ export interface QueryInfo {
   readonly args: unknown
 }
 
-/** What `$.send` takes for an owner that receives `Rcv`: nothing when it takes any message. */
+/**
+ * One child a component binds with `children`, as a test records it: the
+ * entry that binds it, the name of what it's bound to, its key, the path the
+ * runtime starts it at and the props its binding passes.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface BoundInfo {
+  /** The name of the `children` entry that binds it. */
+  readonly name: string
+  /** The name of the component, lazy component or feature it is bound to. */
+  readonly child: string
+  /** Its key: the empty string for a `Component.child` without one. */
+  readonly key: string
+  /** Its path, `<parent path>/<Name>[<key>]`, whatever place the view shows it in. */
+  readonly path: string
+  readonly props: unknown
+}
+
+/**
+ * What `expectBound` expects of one `children` entry. A `Component.child`
+ * entry is an object: `key` and `props` are checked when given. A
+ * `Component.childMany` entry lists its keys in order, each a key or an
+ * object that also checks its props.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type BoundExpected =
+  | { readonly key?: string | undefined; readonly props?: unknown }
+  | ReadonlyArray<string | { readonly key: string; readonly props?: unknown }>
+
+/** Rejects `unknown` and `any`, which cannot validate a message sent to a provider. */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 
 /**
  * The query results `given` starts from, by query name: a Success value, a
  * infinite query's page array, or a keyed query's entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type Given<C> = {
   readonly [K in keyof Component.Queries<C>]?: Component.Queries<C>[K] extends Component.QueryMany<infer R> ?
     ReadonlyArray<KeyedLoad<R>>
-    : Query.Query.Success<QueryOf<Component.Queries<C>[K]>>
+    : Query.Success<QueryOf<Component.Queries<C>[K]>>
 }
 
 // The `Query` a `queries` entry shows, for the steps that name a query.
@@ -181,20 +226,20 @@ type QueryOf<D> = D extends Component.QueryOne<infer R> ? R
  * One key of a `queryMany` query for `loadedMany`: its args and a Success
  * value or a typed failure.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type KeyedLoad<R extends Query.Query.Any> =
   | {
-    readonly args: Query.Query.Args<R>
-    readonly value: Query.Query.Success<R>
+    readonly args: Query.Args<R>
+    readonly value: Query.Success<R>
     readonly waiting?: boolean | undefined
     readonly patched?: boolean | undefined
   }
   | {
-    readonly args: Query.Query.Args<R>
-    readonly error: Query.Query.Error<R>
+    readonly args: Query.Args<R>
+    readonly error: Query.Error<R>
     readonly waiting?: boolean | undefined
   }
 
@@ -202,7 +247,7 @@ export type KeyedLoad<R extends Query.Query.Any> =
  * A pending Command's definition, or an issued Command to also match the
  * arguments.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -215,7 +260,7 @@ export type Target =
  * A stream Command's definition, or an issued stream Command: what `next` and
  * `end` take.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -227,6 +272,23 @@ export type StreamTarget =
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
+
+/**
+ * The type of `current.component` in a test. Preserves a headless component's
+ * type so the record does not expose a `view` it cannot render.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type RecordComponent<C extends AnyComponent> = C extends Component.Headless.Any ? C
+  : Record<
+    Component.Props<C>,
+    Component.Model<C>,
+    Component.Message<C>,
+    Component.Events<C>
+  >["component"]
 
 /**
  * The steps every kind of test shares. Each step runs as soon as it's
@@ -270,7 +332,7 @@ type AnyComponent =
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -295,7 +357,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    Component.KeepAliveOf<C>
+    RecordComponent<C>
   >
   /** Commands issued but not yet resolved, oldest first, after the last step. */
   readonly pending: this["current"]["pending"]
@@ -311,6 +373,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   readonly subscriptions: ReadonlyArray<string>
   /** Each of the component's queries, with its `Query`'s name and the args it returns for the current Model and props. */
   readonly queryInfo: ReadonlyArray<QueryInfo>
+  /** The children the component binds after the last step, as `current.bound()` gives them. */
+  readonly bound: ReadonlyArray<BoundInfo>
 
   /**
    * Starts from any Model. An updater is called with the current Model:
@@ -337,58 +401,57 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    * named query is disabled, or a keyed entry's args aren't ones the query
    * returns.
    *
-   * `shared` sets the values owners share, as `shared` steps would, but
+   * `shared` sets the values providers share, as `shared` steps would, but
    * sends no `onChange` message: `[[TooltipProvider, value], [ThemeProvider,
    * value]]`. Values given before and not listed are kept.
    */
-  given<const O extends ReadonlyArray<Component.Shared.Owner> = []>(
+  given<const O extends ReadonlyArray<Component.Shared.Provider> = []>(
     model:
       | Component.Model<C>
       | ((model: Component.Model<C>) => Component.Model<C>),
     queries?: Given<C>,
     shared?: {
       readonly [K in keyof O]: readonly [
-        owner: O[K],
+        provider: O[K],
         value: Component.Shared.Value<O[K]>
       ]
     }
   ): this
   /**
-   * Sets the value `owner` shares with the component, in place of the one it
-   * would see otherwise.
+   * Overrides the value `provider` shares with the component.
    *
    * **Details**
    *
-   * `owner` is a headless component with `shares`, or its `SharedKey`.
-   * The value is keyed by owner, not by a reader's local name, so one step
+   * `provider` is a headless component with `shares`, or its `SharedKey`.
+   * The value is keyed by provider, not by a reader's local name, so one step
    * reaches the scene's component and every headless child it expands. The value
    * is kept until the next `shared` step or `given` that sets one for
-   * `owner`.
+   * `provider`.
    *
-   * Without it, a reader sees the value of the nearest `owner` in the
+   * Without it, a reader sees the value of the nearest `provider` in the
    * scene's own view, or else, for an `optional` read, `undefined`, and
    * for a required one `shares({ model: init(props).model, props, reads })` with no props
-   * when every prop of `owner` is optional. Required reads of a key have no
+   * when every prop of `provider` is optional. Required reads of a key have no
    * default. If a required value is still missing, rendering throws and
    * asks for a `shared` step. Consecutive `shared` steps can supply several
-   * owners before rendering.
+   * providers before rendering.
    *
-   * When the component had a value for `owner`, given before or the
+   * When the component had a value for `provider`, given before or the
    * default of a required read, and this one differs, each `onChange` its
-   * `reads` lists for `owner` sends its message, and the step is a
-   * message step. A first value of an optional owner sends nothing: in an
-   * app the owner is found once, when the reader mounts. The test never
-   * runs `owner`'s `update`: what the component sends it must be
-   * acknowledged with `sent`, and a send to an optional owner with no value
+   * `reads` lists for `provider` sends its message, and the step is a
+   * message step. A first value of an optional provider sends nothing: in an
+   * app the provider is found once, when the reader mounts. The test never
+   * runs `provider`'s `update`: what the component sends it must be
+   * acknowledged with `sent`, and a send to an optional provider with no value
    * given is dropped.
    */
-  shared<O extends Component.Shared.Owner>(
-    owner: O,
+  shared<O extends Component.Shared.Provider>(
+    provider: O,
     value: Component.Shared.Value<O>
   ): this
   /**
-   * Changes the props. A props change never reaches `update`: it changes the
-   * view, the queries' args and the Subscription keys.
+   * Changes the props, skipping equal values. If `onPropsChange` returns a
+   * message, sends it to `update` and records a message step.
    */
   props(
     next:
@@ -449,7 +512,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loaded<N extends Component.SingleNames<Component.Queries<C>>>(
     name: N,
-    value: Query.Query.Success<QueryOf<Component.Queries<C>[N]>>,
+    value: Query.Success<QueryOf<Component.Queries<C>[N]>>,
     options?: {
       readonly waiting?: boolean | undefined
       readonly patched?: boolean | undefined
@@ -461,8 +524,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loaded<N extends Component.KeyedNames<Component.Queries<C>>>(
     name: N,
-    args: Query.Query.Args<QueryOf<Component.Queries<C>[N]>>,
-    value: Query.Query.Success<QueryOf<Component.Queries<C>[N]>>,
+    args: Query.Args<QueryOf<Component.Queries<C>[N]>>,
+    value: Query.Success<QueryOf<Component.Queries<C>[N]>>,
     options?: {
       readonly waiting?: boolean | undefined
       readonly patched?: boolean | undefined
@@ -476,14 +539,14 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loadFailed<N extends Component.SingleNames<Component.Queries<C>>>(
     name: N,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>,
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>,
     options?: { readonly waiting?: boolean | undefined }
   ): this
   /** Loads one key of a `queryMany` query with a typed failure, as `loadedMany` does with one entry. */
   loadFailed<N extends Component.KeyedNames<Component.Queries<C>>>(
     name: N,
-    args: Query.Query.Args<QueryOf<Component.Queries<C>[N]>>,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>,
+    args: Query.Args<QueryOf<Component.Queries<C>[N]>>,
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>,
     options?: { readonly waiting?: boolean | undefined }
   ): this
   /**
@@ -502,7 +565,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    */
   loadMoreFailed<N extends Component.InfiniteNames<Component.Queries<C>>>(
     name: N,
-    error: Query.Query.Error<QueryOf<Component.Queries<C>[N]>>
+    error: Query.Error<QueryOf<Component.Queries<C>[N]>>
   ): this
   /**
    * Loads several keys of a `queryMany` query in one write, as the runtime
@@ -525,11 +588,11 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   ): this
   /**
    * Acknowledges the oldest `$.send` no step acknowledged yet, after
-   * asserting it went to the nearest `owner` above with `message`,
-   * compared with the owner's `receives` Schema.
+   * asserting it went to the nearest `provider` above with `message`,
+   * compared with the provider's `receives` Schema.
    */
-  sent<O extends Component.Shared.Owner>(
-    owner: O,
+  sent<O extends Component.Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Component.Shared.Receives<O>>>
   ): this
   /**
@@ -554,12 +617,26 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   expectHas(target: Target): this
   /** Asserts that nothing is pending. */
   expectNone(): this
+  /**
+   * Asserts that the component binds exactly the children `expected`
+   * lists, by the name of their `children` entry. An entry left out, or
+   * given as `undefined`, must be unbound.
+   *
+   * **Details**
+   *
+   * A `Component.child` entry is an object, whose `key` and `props` are
+   * checked when given. A `Component.childMany` entry is the list of its
+   * keys, in order, each a key or `{ key, props }`. Props compare with the
+   * child's `props` Schema, or structurally for a lazy child whose module
+   * hasn't loaded and a feature child. A failure lists what is bound.
+   */
+  expectBound(expected: { readonly [name: string]: BoundExpected | undefined }): this
 }
 
 /**
  * Helper types for `Steps`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Steps {
@@ -567,7 +644,7 @@ export declare namespace Steps {
    * A cursor over any component, of any kind of test, for steps shared
    * across components and kinds.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */

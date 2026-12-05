@@ -1,0 +1,28 @@
+{
+  "name": "snake",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "imports": {
+    "#domain/*": "./src/domain/*.ts"
+  },
+  "exports": {
+    "./constants": "./src/constants.ts",
+    "./SnakeGame": "./src/SnakeGame.ts",
+    "./SnakeGameLogic": "./src/SnakeGameLogic.ts",
+    "./domain/*": "./src/domain/*.ts"
+  },
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@effect/ui-devtools": "workspace:*",
+    "effect": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0"
+  }
+}

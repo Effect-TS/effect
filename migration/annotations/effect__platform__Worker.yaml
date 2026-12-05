@@ -64,3 +64,6 @@
 "@effect/platform/Worker#WorkerPool.Options":
   replacement: "Parameters<typeof RpcClient.makeProtocolWorker>[0]"
   note: "Worker RPC pool sizing is configured on makeProtocolWorker or layerProtocolWorker."
+"@effect/platform/Worker#BackingWorker.Message":
+  replacement: "Worker.PlatformMessage"
+  note: "The ready/data tuple is now PlatformMessage with an unknown payload, and only platform run functions passed to Worker.makeUnsafe see it. Worker.run handlers receive the payload directly and can react to readiness with the onSpawn option."

@@ -821,8 +821,9 @@ export const filter: {
   ): Record<ReadonlyRecord.NonLiteralKey<K>, A> => {
     const out: Record<string, A> = empty()
     for (const key of keys(self)) {
-      if (predicate(self[key], key)) {
-        InternalRecord.assignProperty(out, key, self[key])
+      const value = self[key]
+      if (predicate(value, key)) {
+        InternalRecord.assignProperty(out, key, value)
       }
     }
     return out
@@ -1603,8 +1604,9 @@ export const findFirst: {
     const k = keys(self)
     for (let i = 0; i < k.length; i++) {
       const key = k[i]
-      if (f(self[key], key)) {
-        return Option.some([key, self[key]])
+      const value = self[key]
+      if (f(value, key)) {
+        return Option.some([key, value])
       }
     }
     return Option.none()

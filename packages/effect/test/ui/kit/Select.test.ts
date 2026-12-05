@@ -682,4 +682,23 @@ describe("Select", () => {
       yield* play.expect(HtmlLocator.role("option", { name: "Dark" }))
         .toBeAbsent()
     }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("deferred acceptance after mouseup keeps the selected option and openMethod", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(
+        Select,
+        { open: false, value: "dark", items },
+        standIn
+      )
+      scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
+        opened("trigger-press")
+      )
+      scene.fire(trigger, "mouseup", pointer("mouse"))
+      scene.props({ open: true, value: "dark", items }).mounted(
+        tracked(scene),
+        sent("ShowedPopup")
+      )
+      assert.strictEqual(partsOf(scene).highlighted, "dark")
+      assert.strictEqual(partsOf(scene).openMethod, "mouse")
+    }))
 })

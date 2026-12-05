@@ -4,10 +4,10 @@
  * Load a page from its own chunk with `Component.lazy`, with a fallback and
  * preloading.
  */
+import { NotesIndex } from "#pages/NotesIndex"
 import { Effect, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { NotesIndex } from "../fixtures/pages/NotesIndex.ts"
 import { AppRoute } from "../fixtures/routes.ts"
 
 // The `import()` must be the only reference to the page's module. A static
@@ -22,10 +22,15 @@ import { AppRoute } from "../fixtures/routes.ts"
 // value, as in `s.childEmit(SearchPage, event)`.
 const SearchPage = Component.lazy(
   "SearchPage",
-  () => import("../fixtures/pages/search/SearchPage.ts").then((module) => module.SearchPage)
+  () => import("#pages/search/SearchPage").then((module) => module.SearchPage)
 )
 
-// Starting the load early is a Command like any other side effect.
+// To prefetch queries too, add a handler to `Router.prefetch`:
+// `Search: (route) => [Router.page(SearchPage, { route })]`. Link intent loads
+// the module, then prefetches its queries. Provide their Layers at the
+// declaring component or above it; providing them only inside the lazy page
+// is insufficient. This example keeps the Layers in the page's chunk and
+// uses a Command to preload only the module.
 const PreloadSearch = Command.make(
   "PreloadSearch",
   {},

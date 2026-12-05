@@ -152,6 +152,17 @@ it.layer(TestHost.layer())("view", (it) => {
       )
     }))
 
+  it.effect("renders a disabled checkbox before each task list item's blocks", () =>
+    Effect.gen(function*() {
+      const html = yield* render(parseMarkdown(lines("- [ ] pending", "- [x] done")))
+
+      assert.strictEqual(
+        html,
+        "<div><ul><li><input type=\"checkbox\" disabled><p>pending</p></li>" +
+          "<li><input type=\"checkbox\" disabled checked><p>done</p></li></ul></div>"
+      )
+    }))
+
   it.effect("passes each code block its occurrence index in document order", () =>
     Effect.gen(function*() {
       const received: Array<number> = []
@@ -212,6 +223,35 @@ it.layer(TestHost.layer())("view", (it) => {
       assert.strictEqual(
         html,
         "<div><aside class=\"note-calm\"><p>Inside.</p></aside><hr><aside class=\"note-plain\"><p>Second.</p></aside></div>"
+      )
+      assert.deepStrictEqual(received, [0, 1])
+    }))
+
+  it.effect("renders inline islands, counting occurrences with block islands", () =>
+    Effect.gen(function*() {
+      const definitions = { Tip: Schema.Struct({ text: Schema.String }) }
+      const received: Array<number> = []
+      const tip: Markdown.Islands<never> = Markdown.islandsFor(definitions, {
+        Tip: (h, { text }, content, occurrenceIndex) => {
+          received.push(occurrenceIndex)
+          return h.abbr.attr("title", text).children(content)
+        }
+      })
+      const html = yield* render(
+        parseMarkdown(
+          lines(
+            "::Tip{text=\"a\"}",
+            "",
+            "Kill :Tip[the *mangler*]{text=\"b\"}."
+          ),
+          { islands: definitions, inlineIslands: definitions }
+        ),
+        { islands: tip, inlineIslands: tip }
+      )
+
+      assert.strictEqual(
+        html,
+        "<div><abbr title=\"a\"></abbr><p>Kill <abbr title=\"b\">the <em>mangler</em></abbr>.</p></div>"
       )
       assert.deepStrictEqual(received, [0, 1])
     }))

@@ -100,11 +100,17 @@
  * request waits for its target, such as the items of a list that is still
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
- * `followEnd` keeps the end in
- * view while the user is there. With `behavior: "smooth"` it glides after
- * the end, such as a streamed reply, and a wheel, a touch, a new `scrollTo`
- * or any other scroll stops it. A `scrollTo` targeting the end with
- * `behavior: "smooth"` glides the same way, even without `followEnd`.
+ *
+ * `End()`, `atEnd` and `followEnd` use the `viewport` part's scroll limit,
+ * including padding and content after the list. With `scrollContainer` or
+ * page scrolling, they use the list's end instead.
+ *
+ * `followEnd` keeps the end in view while the user is there, without pulling
+ * an external scroller back if the user has scrolled past the list. With
+ * `behavior: "smooth"` it glides as the end grows, such as a streamed reply, and
+ * a wheel, a touch, a new `scrollTo` or any other scroll stops it. A
+ * `scrollTo` targeting the end with `behavior: "smooth"` glides the same
+ * way, even without `followEnd`.
  * Both jump on initial placement, a `dataset` change or reduced motion.
  * `contentAlignment: "end"` places a list shorter than its viewport at the
  * bottom, as a chat does. These options preserve element order.
@@ -130,10 +136,11 @@
  *
  * **Styling**
  *
- * `list` writes `padding-block-start`, `padding-block-end` and
- * `overflow-anchor: none` inline, and the first item of a range kept apart
- * from the others writes `margin-block-start`: the padding and margin stand in for the items
- * left out, so pad an element around the list instead. A `<tbody>` list
+ * `viewport` and `list` disable native scroll anchoring with inline
+ * `overflow-anchor: none`. `list` also writes `padding-block-start` and
+ * `padding-block-end`, and the first item of a range kept apart from the
+ * others writes `margin-block-start`: the padding and margin stand in for the
+ * items left out, so pad an element around the list instead. A `<tbody>` list
  * writes neither and adds spacer rows instead, and with `layout: "absolute"`
  * the list writes `position: relative` and each item `position`, `inset-inline`,
  * `top` and `transform`. A horizontal list writes the inline padding and
@@ -150,10 +157,11 @@
  * - A `<tbody>` list is a single lane and can't use `layout: "absolute"`, and
  *   `layout: "absolute"` is a single lane whatever the CSS. Neither can be
  *   horizontal.
- * - Content before the list is watched for size and for the `class`, `style`,
- *   `hidden` and `open` attributes, and the elements around it for children.
- *   A change elsewhere that moves the list, such as a stylesheet loading, shows
- *   at the next scroll or resize.
+ * - The mount watches content before the list for size changes and changes
+ *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+ *   Inside the list's `viewport` part, it also watches content after the list.
+ *   Other layout changes, such as a stylesheet loading, take effect at the
+ *   next scroll or resize.
  * - On the server, and on a host that doesn't run mounts, the first
  *   `initialCount` items are rendered, or those around a `scrollTo` target.
  *
@@ -193,7 +201,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -221,7 +229,7 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
  * from the top of the list, or the end of the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -230,7 +238,7 @@ export const VirtualListScrollTarget = Virtualizer.ScrollTarget
 /**
  * Where `scrollTo` goes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -241,7 +249,7 @@ export type VirtualListScrollTarget = Virtualizer.ScrollTarget
  * leaves an item that is in full view where it is, and otherwise brings in its
  * nearest edge.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -250,7 +258,7 @@ export const VirtualListAlign = Virtualizer.Align
 /**
  * Where an item `scrollTo` goes to ends up in the viewport.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -260,7 +268,7 @@ export type VirtualListAlign = Virtualizer.Align
  * A scroll request. The list scrolls once for each request that differs from
  * the last one it received, so change `id` to go to the same target again.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -269,7 +277,7 @@ export const VirtualListScrollTo = Virtualizer.ScrollTo
 /**
  * A scroll request.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -283,7 +291,7 @@ export type VirtualListScrollTo = Virtualizer.ScrollTo
  * of an ancestor changes, so a shell that starts or stops scrolling takes or
  * gives back the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -295,7 +303,7 @@ export const VirtualListScrollContainer = Schema.Union([
 /**
  * The element that scrolls the list when no `viewport` part is applied.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -310,7 +318,7 @@ export type VirtualListScrollContainer = typeof VirtualListScrollContainer.Type
  * `overscan` 3 when omitted. `initialCount` is also what the server renders.
  * `layout: "absolute"` positions each item with a transform.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -339,7 +347,7 @@ export const VirtualListProps = Schema.Struct({
 /**
  * The props of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -351,12 +359,15 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * **Details**
  *
  * `Scrolled` reports `first` and `last`, the first and last visible items,
- * `atStart` and `atEnd`, whether the list is scrolled to its start and to
- * its end, and `scrolling`, whether it's scrolling. The end counts within
- * the `followEnd` threshold, and 1px otherwise. It also reports `offset`,
- * how far the top of the viewport is past the top of the first item, in the
- * units of an `Offset` scroll target, `height`, the viewport's height, and
- * `length`, the list's height from the top of its first item.
+ * `atStart` and `atEnd`, whether the start and end boundaries are reached,
+ * and `scrolling`, whether it's scrolling. The end boundary is the
+ * `viewport` part's scroll limit, or the list's end with `scrollContainer`
+ * or page scrolling. `atEnd` uses the `followEnd` threshold as its tolerance,
+ * or 1px by default. It stays true past the end or during an end-following glide.
+ *
+ * `offset` measures how far the viewport's top is past the first item's top,
+ * in the units of an `Offset` scroll target. `height` is the viewport's
+ * height, and `length` is the list's height from its first item's top.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -365,7 +376,7 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * scroll has ended and the list has stayed still for 100ms, so a burst of
  * wheel ticks reports one start and one end.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -374,7 +385,7 @@ export const VirtualListEvents = Virtualizer.Events
 /**
  * The events of a {@link VirtualList}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -421,6 +432,7 @@ const TrackVirtualList = Mount.makeStream(
         const window = document.defaultView!
 
         let viewport: HTMLElement | null = null
+        let ownViewport: HTMLElement | null = null
         let listening: AbortController | undefined
         let disposed = false
         let anchor: {
@@ -458,6 +470,7 @@ const TrackVirtualList = Mount.makeStream(
         let reduced: MediaQueryList | undefined
         const observed = new Set<Element>()
         const watched = new Set<Element>()
+        const framed = new Set<Element>()
 
         const itemsOf = () =>
           Array.from(
@@ -560,7 +573,7 @@ const TrackVirtualList = Mount.makeStream(
           return user
         }
         const toEnd = () => {
-          if (list === viewport) return scrollRoom(list) - scrollTop()
+          if (ownViewport !== null) return scrollRoom(ownViewport) - scrollTop()
           const { height, top } = box()
           return endOf(list.getBoundingClientRect()) - top - height
         }
@@ -630,7 +643,7 @@ const TrackVirtualList = Mount.makeStream(
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
           atEnd = glide !== 0 ||
-            length - offset - height <=
+            (ownViewport === null ? length - offset - height : toEnd()) <=
               (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
@@ -721,9 +734,19 @@ const TrackVirtualList = Mount.makeStream(
           )
         }
 
+        let resizing = false
+        let rebind: ReturnType<typeof setTimeout> | undefined
+
         const resizeObserver = typeof ResizeObserver === "undefined"
           ? null
-          : new ResizeObserver(() => sync())
+          : new ResizeObserver(() => {
+            resizing = true
+            try {
+              sync()
+            } finally {
+              resizing = false
+            }
+          })
         const mutationObserver = typeof MutationObserver === "undefined"
           ? null
           : new MutationObserver(() => sync())
@@ -746,7 +769,16 @@ const TrackVirtualList = Mount.makeStream(
             }
           }
           for (const element of next) {
-            if (!current.has(element)) {
+            if (current.has(element)) continue
+            // Defer new observations to avoid skipped targets and a browser loop error.
+            if (resizing) {
+              rebind ??= setTimeout(() => {
+                rebind = undefined
+                if (disposed) return
+                bind()
+                watchOutside()
+              }, 0)
+            } else {
               resizeObserver?.observe(element, options)
               current.add(element)
             }
@@ -755,7 +787,7 @@ const TrackVirtualList = Mount.makeStream(
 
         const watchOutside = () => {
           const ancestors: Array<Element> = []
-          const before = new Set<Element>()
+          const siblings = new Set<Element>()
           if (viewport !== list) {
             const owner = viewport ?? document.documentElement
             for (
@@ -764,18 +796,18 @@ const TrackVirtualList = Mount.makeStream(
               child = child.parentElement
             ) {
               ancestors.push(child.parentElement)
-              for (
-                let sibling = child.previousElementSibling;
-                sibling !== null;
-                sibling = sibling.previousElementSibling
-              ) {
-                before.add(sibling)
+              for (const sibling of child.parentElement.children) {
+                if (sibling === child) {
+                  if (ownViewport === null) break
+                  continue
+                }
+                siblings.add(sibling)
               }
             }
           }
-          observeOnly(watched, before)
+          observeOnly(watched, siblings, { box: "border-box" })
           structureObserver?.disconnect()
-          for (const element of before) {
+          for (const element of siblings) {
             structureObserver?.observe(element, {
               attributes: true,
               attributeFilter: layoutAttributes
@@ -791,10 +823,10 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const resolveViewport = (): HTMLElement | null => {
-          const own = list.closest<HTMLElement>(
+          ownViewport = list.closest<HTMLElement>(
             attrSelector(viewportAttr, args.id)
           )
-          if (own !== null) return own
+          if (ownViewport !== null) return ownViewport
           const container = args.scrollContainer
           if (container === null) return null
           if (container !== "nearest") {
@@ -894,12 +926,10 @@ const TrackVirtualList = Mount.makeStream(
               window.getComputedStyle(list).direction === "rtl"
             ? -1
             : 1
+          const prevOwn = ownViewport
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
-            if (viewport !== null && viewport !== list) {
-              resizeObserver?.unobserve(viewport)
-            }
             viewport = next
             look()
             listening = new AbortController()
@@ -920,10 +950,15 @@ const TrackVirtualList = Mount.makeStream(
               window.addEventListener("resize", () => sync(), options)
             } else {
               viewport.addEventListener("scroll", onScroll, options)
-              if (viewport !== list) resizeObserver?.observe(viewport)
             }
             watchOutside()
+          } else if (ownViewport !== prevOwn) {
+            watchOutside()
           }
+          observeOnly(
+            framed,
+            new Set(viewport === null || viewport === list ? [] : [viewport])
+          )
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -964,7 +999,7 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            else if (args.threshold !== null && atEnd) follow()
+            else if (args.threshold !== null && atEnd && toEnd() > -0.5) follow()
             else {
               halt()
               keepAnchor()
@@ -1038,9 +1073,7 @@ const TrackVirtualList = Mount.makeStream(
             const candidates = item === undefined
               ? []
               : [item, ...item.querySelectorAll<HTMLElement>(focusableSelector)]
-            if (viewport?.getAttribute(viewportAttr) === args.id) {
-              candidates.push(viewport)
-            }
+            if (ownViewport !== null) candidates.push(ownViewport)
             if (!candidates.some(take)) focusList()
           }
           onFocus()
@@ -1069,6 +1102,7 @@ const TrackVirtualList = Mount.makeStream(
           clearTimeout(focusTimer)
           focusTimer = setTimeout(onFocus, 0)
         }, { signal: own.signal })
+        bind()
         resizeObserver?.observe(list, { box: "border-box" })
         mutationObserver?.observe(list, {
           childList: true,
@@ -1082,6 +1116,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             clearTimeout(focusTimer)
             clearTimeout(endTimer)
+            clearTimeout(rebind)
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
@@ -1150,7 +1185,7 @@ const step = (
  * as tall as before when the page's scroll position comes back, and not the
  * focused item.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1248,11 +1283,12 @@ export const VirtualList = Html.component({
       atStart: model.position !== null && model.atStart,
       atEnd: model.position !== null && model.atEnd,
       scrolling: model.scrolling,
+      // Native anchoring on surrounding content can jump to the end before smooth followEnd runs.
       viewport: p.part(["div", "ul", "ol"], (b) =>
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
-        })),
+        }).forward(ownStyle("overflow-anchor:none"))),
       table: p.part(
         ["table", "div"],
         (b) =>

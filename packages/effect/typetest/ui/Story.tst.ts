@@ -1,5 +1,5 @@
 import { Context, Effect, type Layer, Schema, type Scope, Stream } from "effect"
-import { Command, Component, type Query, UiSchema, type View } from "effect/ui"
+import { Command, Component, type MessageLog, type Query, UiSchema, type View } from "effect/ui"
 import type { HtmlPlay, HtmlScene } from "effect/ui/html/testing"
 import type { Steps, TestHost } from "effect/ui/testing"
 import { Case, Play, Scene, Story } from "effect/ui/testing"
@@ -212,6 +212,40 @@ describe("Story", () => {
     expect(steps.send).type.not.toBeCallableWith(CounterMessage.Increment())
     const shared = <S extends Story.Steps.Any>(story: S): S => story
     expect(shared(steps)).type.toBe<Story.Steps<typeof Static>>()
+  })
+
+  it("accepts a headless component and keeps its Model and messages", () => {
+    const Message = UiSchema.TaggedEnum({ Opened: { id: Schema.String } })
+    const Provider = Component.define({
+      name: "Provider",
+      props: Schema.Struct({}),
+      model: Schema.Struct({ open: Schema.NullOr(Schema.String) }),
+      message: Message,
+      shares: { value: ({ model }) => ({ open: model.open }), receives: ["Opened"] }
+    }).make({
+      init: () => ({ open: null }),
+      update: (_, { id }) => ({ open: id })
+    })
+    const story = Story.start(Provider, {})
+    expect(story.model).type.toBe<{ readonly open: string | null }>()
+    expect(story.current.component).type.not.toHaveProperty("view")
+    expect(counter.current.component).type.toHaveProperty("view")
+    expect(story.send).type.not.toBeCallableWith({ _tag: "Other" })
+    expect(Story.make(Provider, {})).type.toBe<Effect.Effect<Story.Steps<typeof Provider>, never, Scope.Scope>>()
+    expect(Story.fromLog(Provider, []).model).type.toBe<{ readonly open: string | null }>()
+    Story.explore(Provider, {}, {
+      messages: [Message.Opened({ id: "a" })],
+      depth: 1,
+      invariant: (s) => {
+        expect(s.model).type.toBe<{ readonly open: string | null }>()
+      }
+    })
+    Story.check(Provider, {}, {
+      transition: (t) => {
+        expect(t).type.toBe<Story.Transition<{ readonly open: string | null }, typeof Message.Type>>()
+      }
+    })
+    expect(Scene.make).type.not.toBeCallableWith(Provider, {})
   })
 
   it("resolves a Command with the definition's own message", () => {
@@ -599,5 +633,19 @@ describe("transition", () => {
         expect(transition).type.toBe<Story.Transition<Model, Message>>()
       }
     })
+  })
+})
+
+describe("Story.fromLog", () => {
+  it("replays a mounted log entry without a cast", () => {
+    const log = [] as ReadonlyArray<MessageLog.Entry>
+    for (const entry of log) {
+      if (entry._tag !== "Mounted") continue
+      const replay = Story.fromLog(entry.component, log, { path: entry.path })
+      expect(replay).type.toBe<Story.Replay<unknown, unknown, unknown>>()
+    }
+    expect<Component.Headless.Any>().type.toBeAssignableTo<
+      Parameters<typeof Story.fromLog>[0]
+    >()
   })
 })

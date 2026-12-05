@@ -4,13 +4,13 @@
  * Test parts with `Story.parts`, and a headless component's wrapper in a Play.
  */
 import type { Note } from "#domain/Note"
-import { ListNotes } from "#queries/ListNotes"
+import { Listbox } from "#kit/Listbox"
+import { NoteLinkPickerEvents, NoteLinkPickerNoDeps } from "#notes/components/NoteLinkPicker"
+import { ListNotes } from "#notes/queries/ListNotes"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Story, TestHost } from "effect/ui/testing"
-import { Listbox } from "../fixtures/kit/Listbox.ts"
-import { NoteLinkPickerEvents, NoteLinkPickerNoDeps } from "../fixtures/notes/components/NoteLinkPicker.ts"
 
 const note: Note = { id: "n1", title: "Shopping", body: "Milk" }
 const recipes: Note = { id: "n2", title: "Recipes", body: "Soup" }

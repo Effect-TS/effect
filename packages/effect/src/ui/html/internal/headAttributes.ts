@@ -27,7 +27,13 @@ export const normalize = (
   return [...out]
 }
 
-/** The attributes of a meta or link tag, in a stable order, without the marker. @internal */
+/** Normalized `data-*` attributes with non-empty suffixes, excluding `data-eui`. @internal */
+export const data = (
+  record: Readonly<Record<string, string>>
+): ReadonlyArray<readonly [string, string]> =>
+  normalize(Object.entries(record)).filter(([name]) => name.length > 5 && name.startsWith("data-"))
+
+/** @internal */
 export const attributes = (
   entry: HtmlHead.Meta | HtmlHead.Link
 ): ReadonlyArray<readonly [string, string]> => {
@@ -40,8 +46,11 @@ export const attributes = (
     ]
   }
   const out: Array<readonly [string, string]> = []
-  for (const [name, value] of Object.entries(entry.attributes)) {
-    if (value !== undefined) out.push([name, value])
+  for (const [key, value] of Object.entries(entry.attributes)) {
+    const normalized = name(key)
+    if (
+      value !== undefined && normalized !== undefined && normalized !== "nonce" && !normalized.startsWith("on")
+    ) out.push([key, value])
   }
   return out
 }

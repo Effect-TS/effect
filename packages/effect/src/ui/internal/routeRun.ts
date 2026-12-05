@@ -8,6 +8,8 @@ import type * as Kernel from "./kernel.ts"
 import type * as prefetchWalk from "./prefetch.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
+import * as sharedRun from "./sharedRun.ts"
+import type { Hosted } from "./stateCodec.ts"
 import * as stateRestore from "./stateRestore.ts"
 
 /** @internal */
@@ -18,9 +20,11 @@ export interface Root {
   readonly flush: () => number
   readonly since: () => number
   readonly buildsPendingSince: (flush: number) => number
+  readonly wake: () => void
   readonly hydrated?: (() => boolean) | undefined
   readonly static?: boolean | undefined
   readonly navigated?: (() => void) | undefined
+  readonly hosted?: Hosted | undefined
 }
 
 /** @internal */
@@ -37,7 +41,8 @@ export interface Routed {
     owner: Kernel.Instance,
     rec: Kernel.Rec,
     path: string,
-    found: services.PageState
+    found: services.PageState,
+    component: unknown
   ) => () => void
   readonly attach: (instance: Kernel.Instance) => void
   readonly flushed: () => void
@@ -62,9 +67,9 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
   let instance: Kernel.Instance | undefined
   let detach: (() => void) | undefined
   const state = stateRestore.make({
-    rootPath: root.path,
     entry: hooks.entry,
     restore: hooks.restore,
+    hosted: root.hosted,
     onEncodeFailure: (inst, cause) => warnUnencoded(inst, ctx, cause),
     onAsyncEncode: (inst) => {
       warnOnce(
@@ -102,9 +107,6 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
         get failure() {
           return inst.failure
         },
-        get parent() {
-          return inst.parent === undefined ? undefined : viewOf(inst.parent)
-        },
         get env() {
           return inst.env
         },
@@ -113,7 +115,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
           return stateRestore.childrenOf(inst.rendered).map(viewOf)
         },
         born: ++made,
-        shares: undefined,
+        shared: (key) => sharedRun.peek(inst, key),
         watched: undefined
       }
       views.set(inst, view)
@@ -125,7 +127,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     walk ??= {
       now: () => Context.get(ctx, Clock.Clock).currentTimeMillisUnsafe(),
       report: (problem) => queryCore.report(ctx, problem),
-      cache: () => queryCore.loaded!.run.cacheOf(instance!),
+      cache: (envCtx) => queryCore.loaded!.run.cacheIn(instance!.tree, envCtx),
       entryKey,
       root: () => viewOf(instance!),
       since: () => ({ born: made, build: instance?.tree.builds ?? 0 }),
@@ -177,11 +179,12 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     },
     navigated: () => {
       root.navigated?.()
-      state.pop()
+      state.clear()
     },
     restored: () => {
       state.clear()
     },
+    wake: root.wake,
     still: (on) => {
       instance?.tree.transitions?.still(on)
     },

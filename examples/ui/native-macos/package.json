@@ -1,0 +1,28 @@
+{
+  "name": "native-macos",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "start": "react-native start",
+    "macos": "react-native run-macos",
+    "pods": "cd macos && pod install",
+    "bundle": "react-native bundle --platform macos --entry-file index.js --dev false --bundle-output dist/main.jsbundle --assets-dest dist"
+  },
+  "dependencies": {
+    "@effect/ui-native": "workspace:*",
+    "effect": "workspace:*",
+    "react": "19.2.0",
+    "react-native": "0.83.10",
+    "react-native-macos": "0.83.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.0",
+    "@babel/plugin-transform-export-namespace-from": "^7.25.0",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.2.0",
+    "@react-native-community/cli-platform-apple": "20.2.0",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10"
+  }
+}

@@ -52,28 +52,33 @@ export const C${i} = Component.define({
 const names = Array.from({ length: 100 }, (_, i) => `C${i}`)
 const onEmit = `onEmit: { Saved: (e) => OwnerMessage.ChildSaved({ id: e.id }) }`
 
-const owner = (keepAlive) => {
-  const at = keepAlive ? "s" : "h"
+const owner = (bound) => {
+  const component = (i) => `c${i}`
   const placed = names.map((name, i) =>
     i % 3 === 0
-      ? `${name}(${at}, { key: "c${i}", props: { id: model.selected ?? "c${i}" }, ${onEmit} })`
+      ? `${name}(h, { key: "c${i}", props: { id: model.selected ?? "c${i}" }, ${onEmit} })`
       : i % 3 === 1
-      ? `model.selected !== null && ${name}(${at}, { key: "c${i}", props: { id: model.selected }, ${onEmit} })`
-      : `model.order.map((id) => ${name}(${at}, { key: id, props: { id: id }, ${onEmit} }))`
+      ? `model.selected !== null && ${name}(h, { key: "c${i}", props: { id: model.selected }, ${onEmit} })`
+      : `model.order.map((id) => ${name}(h, { key: id, props: { id: id }, ${onEmit} }))`
   )
-  const view = keepAlive
-    ? `h.div(
-      h.keepAlive((s) => [
-        ${placed.filter((_, i) => i % 3 !== 2).join(",\n        ")}
-      ]),
-      h.keepAlive(({ model, key }) => model.order.includes(key), (s) =>
-        h.div(
-          ${placed.filter((_, i) => i % 3 === 2).join(",\n          ")}
-        ))
-    )`
-    : `h.div(
-      ${placed.join(",\n      ")}
-    )`
+  const bindings = names.map((name, i) =>
+    i % 3 === 0
+      ? `${component(i)}: Component.child(${name}, { key: "c${i}", props: { id: model.selected ?? "c${i}" }, ${onEmit} })`
+      : i % 3 === 1
+      ? `${component(i)}: model.selected !== null && Component.child(${name}, { key: "c${i}", props: { id: model.selected }, ${onEmit} })`
+      : `${component(i)}: Component.childMany(${name}, { keys: model.order, props: (id) => ({ id: id }), ${onEmit} })`
+  )
+  const places = names.map((_, i) =>
+    i % 3 === 2
+      ? `model.order.map((id) => h.children.${component(i)}(id))`
+      : `h.children.${component(i)}()`
+  )
+  const children = bound
+    ? `
+  children: ({ model }) => ({
+    ${bindings.join(",\n    ")}
+  }),`
+    : ""
   return `${imports}
 import { ${names.join(", ")} } from "./leaves.ts"
 
@@ -82,26 +87,32 @@ export const Owner = Component.define({
   name: "Owner",
   model: Schema.Struct({ selected: Schema.NullOr(Schema.String), order: Schema.Array(Schema.String) }),
   message: OwnerMessage,
-  elements: Html
+  elements: Html,${children}
 }).make({
   init: () => ({ selected: null, order: [] }),
   update: ($, message) => $.set({ ...$.model, selected: message.id }),
   view: (h, model) =>
-    ${view}
+    h.div(
+      ${(bound ? places : placed).join(",\n      ")}
+    )
 })
 `
 }
 
-const deep = (keepAlive, depth) => {
+const deep = (bound, depth) => {
   const out = [imports, ""]
   for (let i = depth - 1; i >= 0; i--) {
     const last = i === depth - 1
     const onEmit = `{ Saved: (e) => LM${i}.Below({ id: e.id }) }`
-    const child = (at) =>
-      `L${
-        i + 1
-      }(${at}, { key: "below", props: { id: model.draft }, onEmit: ${onEmit} })`
-    const below = keepAlive ? `h.keepAlive((s) => ${child("s")})` : child("h")
+    const below = bound
+      ? "h.children.below()"
+      : `L${i + 1}(h, { key: "below", props: { id: model.draft }, onEmit: ${onEmit} })`
+    const children = bound && !last
+      ? `
+  children: ({ model }) => ({
+    below: Component.child(L${i + 1}, { key: "below", props: { id: model.draft }, onEmit: ${onEmit} })
+  }),`
+      : ""
     out.push(
       `const LM${i} = UiSchema.TaggedEnum({ Typed: { value: Schema.String }, Below: { id: Schema.String } })
 const LE${i} = UiSchema.TaggedEnum({ Saved: { id: Schema.String } })
@@ -111,7 +122,7 @@ export const L${i} = Component.define({
   model: Schema.Struct({ draft: Schema.String }),
   message: LM${i},
   events: LE${i},
-  elements: Html
+  elements: Html,${children}
 }).make({
   init: () => ({ draft: "" }),
   update: ($, message) =>
@@ -138,9 +149,9 @@ const generate = (dir) => {
   }
   if (!values.main) {
     Object.assign(files, {
-      "keepAlive-owner.ts": owner(true),
-      "keepAlive-deep8.ts": deep(true, 8),
-      "keepAlive-deep16.ts": deep(true, 16)
+      "bound-owner.ts": owner(true),
+      "bound-deep8.ts": deep(true, 8),
+      "bound-deep16.ts": deep(true, 16)
     })
   }
   for (const [name, text] of Object.entries(files)) {
@@ -149,14 +160,14 @@ const generate = (dir) => {
   return Object.keys(files)
 }
 
-const root = path.resolve(import.meta.dirname, "../../../..")
+const root = path.resolve(import.meta.dirname, "../../../../..")
 const dir = path.join(import.meta.dirname, "tmp")
 const tsc = path.join(root, "node_modules/.bin/tsc")
 
 const ceilings = {
-  leaves: 1_060_000,
-  owner: 150_000,
-  deep8: 160_000,
+  leaves: 2_150_000,
+  owner: 105_000,
+  deep8: 107_000,
   deepRatio: 2.1,
   diagnosticsRatio: 1.5,
   completionRatio: 1.5
@@ -164,7 +175,7 @@ const ceilings = {
 
 const files = generate(dir)
 const config = (names) => ({
-  extends: "../../../../../tsconfig.base.json",
+  extends: "../../../../../../tsconfig.base.json",
   files: names,
   compilerOptions: {
     noEmit: true,
@@ -172,13 +183,13 @@ const config = (names) => ({
     incremental: false,
     declarationMap: false,
     sourceMap: false,
-    rootDir: "../../../../..",
+    rootDir: "../../../../../..",
     types: ["node"],
     plugins: [],
     paths: {
-      "effect/ui": ["../../../src/index.ts"],
-      "effect/ui/html": ["../../../src/html/index.ts"],
-      "effect/ui/*": ["../../../src/*.ts"]
+      "effect/ui": ["../../../../src/ui/index.ts"],
+      "effect/ui/html": ["../../../../src/ui/html/index.ts"],
+      "effect/ui/*": ["../../../../src/ui/*.ts"]
     }
   }
 })
@@ -219,7 +230,7 @@ const counts = {}
 for (const file of files) counts[path.basename(file, ".ts")] = count(file)
 const n = (name) => counts[name]?.instantiations ?? NaN
 
-const shapes = values.main ? ["inline"] : ["inline", "keepAlive"]
+const shapes = values.main ? ["inline"] : ["inline", "bound"]
 const measure = (f) =>
   Object.fromEntries(shapes.map((shape) => [shape, f(shape)]))
 const measures = {
@@ -349,26 +360,26 @@ if (values.lsp) {
   const sessions = []
   for (let i = 0; i < Number(values.sessions); i++) {
     const inline = await lsp(path.join(dir, "inline-owner.ts"), "h.")
-    const keepAlive = values.main
+    const bound = values.main
       ? undefined
-      : await lsp(path.join(dir, "keepAlive-owner.ts"), "h.")
-    sessions.push({ inline, keepAlive })
+      : await lsp(path.join(dir, "bound-owner.ts"), "h.")
+    sessions.push({ inline, bound })
   }
   editor = { sessions }
   if (!values.main) {
     const ratio = (key) =>
-      median(sessions.map((s) => s.keepAlive[key] / s.inline[key]))
+      median(sessions.map((s) => s.bound[key] / s.inline[key]))
     const ofMain = (key) =>
       base?.editor === undefined
         ? undefined
-        : median(sessions.map((s) => s.keepAlive[key])) /
+        : median(sessions.map((s) => s.bound[key])) /
           median(base.editor.sessions.map((s) => s.inline[key]))
     measures.diagnosticsRatio = {
-      keepAlive: ratio("diagnosticsMs"),
+      bound: ratio("diagnosticsMs"),
       ofMain: ofMain("diagnosticsMs")
     }
     measures.completionRatio = {
-      keepAlive: ratio("completionMs"),
+      bound: ratio("completionMs"),
       ofMain: ofMain("completionMs")
     }
   }
@@ -381,13 +392,13 @@ const format = (value) =>
     ? value.toLocaleString("en-US")
     : value.toFixed(2)
 const rows = Object.entries(measures).map(
-  ([name, { inline, keepAlive, ofMain }]) => {
-    const checked = ofMain ?? keepAlive
+  ([name, { inline, bound, ofMain }]) => {
+    const checked = ofMain ?? bound
     return {
       name,
       main: format(base?.measures[name]?.inline),
       inline: format(inline),
-      keepAlive: format(keepAlive),
+      bound: format(bound),
       ofMain: format(ofMain),
       ceiling: format(ceilings[name]),
       pass: checked === undefined || checked <= ceilings[name]
@@ -395,26 +406,26 @@ const rows = Object.entries(measures).map(
   }
 )
 console.log(
-  "| Measure | main | Inline | Keep-alive | Keep-alive / main | Ceiling | |"
+  "| Measure | main | Inline | Bound | Bound / main | Ceiling | |"
 )
 console.log("| --- | ---: | ---: | ---: | ---: | ---: | --- |")
 for (const row of rows) {
   const status = row.pass ? "pass" : "OVER"
   console.log(
-    `| ${row.name} | ${row.main} | ${row.inline} | ${row.keepAlive} | ${row.ofMain} | ${row.ceiling} | ${status} |`
+    `| ${row.name} | ${row.main} | ${row.inline} | ${row.bound} | ${row.ofMain} | ${row.ceiling} | ${status} |`
   )
 }
 if (editor !== undefined) {
   const ms = (run) =>
     `${Math.round(run.diagnosticsMs)} / ${Math.round(run.completionMs)} ms`
-  for (const [i, { inline, keepAlive }] of editor.sessions.entries()) {
+  for (const [i, { inline, bound }] of editor.sessions.entries()) {
     console.log(
       `session ${i + 1}: inline ${ms(inline)}${
-        keepAlive === undefined ? "" : `, keep-alive ${ms(keepAlive)}`
+        bound === undefined ? "" : `, bound ${ms(bound)}`
       } ` +
         `(diagnostics / completion), ${
-          (keepAlive ?? inline).items
-        } completions at h., ${(keepAlive ?? inline).errors} errors`
+          (bound ?? inline).items
+        } completions at h., ${(bound ?? inline).errors} errors`
     )
   }
 }

@@ -16,12 +16,10 @@ events to its own messages. Each component provides its own Layers with
 - **[Filling a component's slots](./40_slots.ts)**:
   Pass markup and children into a component's named slots, and when to use
   slots over headless.
-- **[Keeping children alive with h.keepAlive](./50_keep-alive.ts)**:
-  Preserve each tab's draft while hidden, and unmount its editor when the
-  tab closes.
+- **[Children that outlive the view with Component.child](./50_bound-children.ts)**:
+  Bind tab editors to the component so each keeps its draft while another
+  tab is shown, and end an editor when its tab closes.
 - **[Splitting a page into its own chunk with Component.lazy](./60_code-splitting.ts)**:
   Load a page from its own chunk with `Component.lazy`, with a fallback and
   preloading.
-- **[Organizing an Effect UI app](./70_project-structure.ts)**:
-  Folder layout, `#domain` and `#queries` imports, and where Commands and
-  Layers live.
+- **[Organizing an Effect UI app](./70_project-structure.ts)**: Folder layout, subpath imports, and where Commands and Layers live.

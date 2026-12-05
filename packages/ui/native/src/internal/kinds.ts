@@ -1,5 +1,6 @@
 import type { ScrollPayload, ViewHost, ViewKind } from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
+import { experimentalProps } from "./node.ts"
 
 const horizontal = (n: NativeNode, host: ViewHost): boolean => host.os === "android" && n.props.horizontal === true
 
@@ -88,9 +89,9 @@ const scroll: ViewKind = {
       const style = (value ?? {}) as Record<string, unknown>
       contentStyles.set(n, style)
       for (const key in was) {
-        if (!(key in style)) host.set(n.inner!, key, undefined)
+        if (!(key in style)) host.set(n.inner!, experimentalProps.get(key) ?? key, undefined)
       }
-      for (const key in style) host.set(n.inner!, key, style[key])
+      for (const key in style) host.set(n.inner!, experimentalProps.get(key) ?? key, style[key])
       direction(n, host)
     },
     keyboardShouldPersistTaps: (n, value) => persistTaps.set(n, value),
@@ -207,7 +208,12 @@ const input: ViewKind = {
 export const props = new Map<
   string,
   (node: NativeNode, value: unknown, host: ViewHost) => void
->()
+>(
+  Array.from(experimentalProps, ([from, to]) => [
+    from,
+    (n, value, host) => host.set(n, to, value)
+  ])
+)
 
 /** Called after every commit, by kit modules that follow nodes. @internal */
 export const commits = new Set<(host: ViewHost) => void>()

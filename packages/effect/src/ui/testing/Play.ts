@@ -67,7 +67,7 @@
  * }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Effect from "../../Effect.ts"
@@ -86,7 +86,7 @@ import type * as TestQuery from "./TestQuery.ts"
  * How a step fails: `TestHost.settle`'s errors, from the settle before or
  * after it.
  *
- * @stability unstable
+ * @stability experimental
  * @category errors
  * @since 4.2.0
  */
@@ -101,7 +101,7 @@ export type StepError =
  * settles, then checks the elements `locator` matches on the tree. A
  * failure lists the tree's elements.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -121,7 +121,7 @@ export type Expect = Scene.Expect<Effect.Effect<void, StepError>>
  * `head()`, `emitted` and the rest. `TestHost.settle`, `setOnline` and
  * `expectProblem` work beside a Play, since it's the same host.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -161,7 +161,10 @@ export interface Play<Model, Msg, Events, Props = never> {
     target: D,
     ...result: Scene.MountedResult<D>
   ): Effect.Effect<void, StepError>
-  /** As `mounted(target, ...result)`, matching only the mount on the one element `locator` matches. */
+  /**
+   * Like `mounted(target, ...result)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
   mounted<D extends Scene.MountTarget>(
     locator: Locator.Locator,
     target: D,
@@ -173,6 +176,14 @@ export interface Play<Model, Msg, Events, Props = never> {
    * equal to its args.
    */
   expectMount(mount: Mount.Any): Effect.Effect<void, StepError>
+  /**
+   * Like `expectMount(mount)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  expectMount(
+    locator: Locator.Locator,
+    mount: Mount.Any
+  ): Effect.Effect<void, StepError>
   /** Asserts on the elements `locator` matches, once the tree has settled. */
   expect(locator: Locator.Locator): Expect
   /**
@@ -205,7 +216,7 @@ export interface Play<Model, Msg, Events, Props = never> {
  * Provide `TestHost.layer()` beneath the app's Layers, or a step can settle
  * before their fibers have run: see `TestHost.layer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -244,7 +255,7 @@ export const make = <
  * What the case still needs comes from the test's environment. Otherwise it
  * is `make`, end check included.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -266,7 +277,7 @@ export const fromCase = <C extends Case.AnyComponent, R>(
  * Checks matched elements and returns a failure reason or `undefined` on
  * success. `root` gives access to the whole tree.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -280,7 +291,7 @@ export type Matcher = (
  * event's default was cancelled, and the element a `pointerdown` handler
  * captured the pointer on.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -295,7 +306,7 @@ export interface Sent {
  * once a `send` finds a handler or `heard` is called, and as handled once
  * one of them produced a message.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -322,7 +333,7 @@ export interface Action {
 /**
  * Tree access, settling and assertion builders for custom host steps.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -361,7 +372,7 @@ export interface Driver {
  * The assertions `Driver.expect` makes from a host's matchers: one per
  * matcher, taking its arguments.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -378,7 +389,7 @@ export type Assertions<
  * `make` takes them. A starting Model, messages or a layer come with a
  * `Case`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -389,7 +400,7 @@ export type Start =
 /**
  * A component with props supplied directly or by an Effect that cannot fail.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -402,7 +413,7 @@ export interface PlainStart<C extends Case.AnyComponent, RP = never> {
  * The services mounting `S` needs: a `Case`'s, or the component's and
  * those of an Effect for its props.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -425,7 +436,7 @@ type CheckStart<S> = S extends Case.Case<any, any> ? unknown
 /**
  * The options of {@link custom}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -444,7 +455,8 @@ export interface CustomOptions<
   readonly bubbles?: ((event: string) => boolean) | undefined
   /**
    * Returns a reason to reject an interaction, such as `"is inert"`, or
-   * `undefined` to allow it. Applies to step lookups, including `mounted`.
+   * `undefined` to allow it. Applies to step lookups, including `mounted`
+   * and `expectMount` when called with a locator.
    */
   readonly refuse?:
     | ((element: TestHost.TestElement, step: string) => string | undefined)
@@ -461,7 +473,7 @@ export interface CustomOptions<
  * Options for wrapping each execution of {@link custom}. The wrapper
  * replaces step requirements `RS` with its own requirements `RA`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -506,7 +518,7 @@ export interface AroundOptions<
  * see that layer's services. Have `steps` read state from those services
  * to keep repeated executions independent.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

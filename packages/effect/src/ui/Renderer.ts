@@ -17,7 +17,7 @@
  * so switching target is a Layer swap. `Host` is public so third parties can
  * implement one.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
@@ -56,7 +56,7 @@ import type * as View from "./View.ts"
  * or fails, or when the instance is gone or not yet started. The result is
  * whether a handler produced a message.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -71,7 +71,7 @@ export type Dispatch = (
  * An element's events as a host reads them: its handlers, the dispatch that
  * runs them and their options.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -103,7 +103,7 @@ export interface Events {
  * options of an element that has some, so the host can start listening for
  * the events they name. It may be called again with the same names.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -121,7 +121,7 @@ export interface HostEvents<Node> {
  * A mount a host's `runsMounts` function stands in for: the instance's
  * path, the element's node, and the mount the view last rendered there.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -153,10 +153,10 @@ export interface HostMount<Node> {
  * as given and passes that same value back to `dispatch`, never calling or
  * copying it.
  *
- * `createElement` gets the element's props, for options fixed at
- * construction. It must not change or keep the record. `setProp` still sets
- * each prop after the children are placed, and a changed prop never rebuilds
- * the node: give the element a new `key` to remount it.
+ * `createElement` gets props for construction options and an optional parent
+ * for context such as namespaces. It must not change or keep the props record.
+ * `setProp` sets each prop after the children are placed. Changing a prop
+ * never rebuilds the node; give the element a new `key` to remount it.
  *
  * `elements` lists the vocabularies the host shows, by name, or is `"any"`.
  * `controlled` lists the properties re-applied after every patch, since the
@@ -182,9 +182,15 @@ export interface HostMount<Node> {
  * `hydration` lets the renderer read nodes a server rendered, so a
  * hydrating mount adopts them. A host without it builds every node fresh.
  *
- * `createContainer` makes a node that holds the nodes of a kept child out of
- * the document, such as a `DocumentFragment`. It is never inserted. A host
- * without it fails the author of a child it keeps.
+ * `visible`, if given, says whether the host shows `node`: `false` when it
+ * or an ancestor is hidden, or it's off the host's tree. Key and paste
+ * Subscriptions skip an instance whose first node it hides. A host without
+ * it shows every placed node.
+ *
+ * `fits`, if given, says whether `node`, made under another parent, can move
+ * under `parent` as it is: `false` for an HTML element moving into an SVG
+ * one. A bound child moved where its nodes don't fit is drawn again there,
+ * keeping its Model. A host without it moves every node.
  *
  * `events`, if given, has the host read an element's events from the
  * renderer when an event fires, so the host stores nothing per element and
@@ -221,12 +227,16 @@ export interface HostMount<Node> {
  * them in place and returns `true`, or returns `false` when the change
  * needs a reload. In production it does nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface Host<Node> {
-  createElement(tag: string, props: Readonly<Record<string, unknown>>): Node
+  createElement(
+    tag: string,
+    props: Readonly<Record<string, unknown>>,
+    parent?: Node | undefined
+  ): Node
   createText(text: string): Node
   setText(node: Node, text: string): void
   /**
@@ -275,8 +285,9 @@ export interface Host<Node> {
     | undefined
   readonly commit?: (() => void) | undefined
   readonly head?: ((head: any) => void) | undefined
+  readonly visible?: ((node: Node) => boolean) | undefined
+  readonly fits?: ((parent: Node, node: Node) => boolean) | undefined
   readonly hydration?: Hydration<Node> | undefined
-  readonly createContainer?: (() => Node) | undefined
   readonly removeChildren?:
     | ((parent: Node, nodes: ReadonlyArray<Node>) => void)
     | undefined
@@ -311,7 +322,7 @@ export interface Host<Node> {
  * `setProp`, so the host can keep what the user changed in the server's
  * nodes before they adopted. A host without it gets `setProp`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -354,12 +365,12 @@ export interface Hydration<Node> {
  * `~props` holds the root's props, encoded with its props Schema, from a
  * render with `includeProps: true`. Use `HtmlHydrate.decodeProps` to read them.
  *
- * `~reported` holds, by path, an owner's reports from its readers, encoded
- * with its `collects.schema`, unless it has none. An owner that adopts its
+ * `~reported` holds, by path, a provider's reports from its readers, encoded
+ * with its `collects.schema`, unless it has none. A provider that adopts its
  * Model starts from them, so its first render matches the server's and its
  * `collects.onChange` runs only if the client's reports differ, even with no
- * reader left to report. The comparison waits until nothing below the owner
- * is still building its Layer to adopt. An owner whose `collects.schema` holds
+ * reader left to report. The comparison waits until nothing below the provider
+ * is still building its Layer to adopt. A provider whose `collects.schema` holds
  * a `Schema.Redacted` can't ship them, so it's deferred with its subtree.
  *
  * **Gotchas**
@@ -377,7 +388,7 @@ export interface Hydration<Node> {
  * hydrates the cache. Without it, every query fetches again, and instances
  * whose snapshots reference `~query` are built fresh rather than adopted.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -398,7 +409,7 @@ export interface State {
  * view's root is an element is emitted as that `Element` without a wrapping
  * `Range`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -420,7 +431,7 @@ export type ServerNode =
 /**
  * The server render result, including state for hydration and reported failures.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -440,7 +451,7 @@ export interface Prerendered<out Model, out H = unknown> {
  * the failed instance; `~deferred` may instead list an ancestor whose subtree
  * hydration rebuilds. Intentional deferrals do not produce failures.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -453,7 +464,7 @@ export interface ServerFailure {
 /**
  * The `Renderer` service: the `Host` a tree is mounted on.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -464,7 +475,7 @@ export interface Renderer {
 /**
  * The `Renderer` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -473,7 +484,7 @@ export const Renderer: Context.Service<Renderer, Renderer> = services.Renderer
 /**
  * Provides a `Host` to mount on.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -489,7 +500,7 @@ export const layer = <Node>(host: Host<Node>): Layer.Layer<Renderer> => Layer.su
  * the Command, so two instances never collide. `at` derives a ref for one row
  * of a list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -505,7 +516,7 @@ export interface Ref<in out Node> {
 /**
  * Declares a ref. A vocabulary wraps this to type the node by tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -537,7 +548,7 @@ const isRef = (u: unknown): u is Ref<any> =>
  * decodes with a shorter name. Its `key` is still exact, and the runtime
  * resolves refs by key.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -564,7 +575,7 @@ export const Ref: Schema.decodeTo<Schema.declare<Ref<any>>, Schema.String> = Sch
  * runtime gives every Command run one, so it's a framework service and never
  * part of a component's requirements.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -575,7 +586,7 @@ export interface Refs {
 /**
  * The `Refs` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -598,7 +609,7 @@ export const Refs: Context.Service<Refs, Refs> = services.Refs
  *
  * `duration` and `budget` are in milliseconds.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -653,7 +664,7 @@ export type SlowPhase =
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -730,7 +741,7 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
 /**
  * A mounted tree.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -758,7 +769,7 @@ export interface Root<out Model, in Msg, in Props = never> {
 /**
  * An instance of a mounted root, as its `MessageLog` entries name it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -784,11 +795,11 @@ export interface Instance {
  * its nearest rendered ancestor, found with `Host.parentOf`.
  *
  * Returns `undefined` for the container, nodes outside it, nodes of a nested
- * root, nodes of parked `keepAlive` children, removed nodes, and every node
+ * root, nodes of unplaced bound children, removed nodes, and every node
  * once the root has closed. Without a `MessageLog`, instances are
  * unnumbered, so it always returns `undefined`.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */
@@ -807,10 +818,80 @@ export const instanceAt = (
 }
 
 /**
+ * Looks up a mounted component within `root` by the `instance` number in its
+ * `MessageLog` entries. Returns a handle for inspection and dispatch, or
+ * `undefined` if no mounted instance has that number.
+ *
+ * **Details**
+ *
+ * Without an enabled `MessageLog`, instances are unnumbered, so this returns
+ * `undefined`.
+ *
+ * @stability experimental
+ * @category inspection
+ * @since 4.2.0
+ */
+export const instance = (
+  root: Root<unknown, never, never>,
+  number: number
+): ControlledInstance | undefined => {
+  const live = root as unknown as runtime.Root
+  return runtime.controlledInstance(live, live.find(number))
+}
+
+/**
+ * A mounted component's metadata, message schema, and dispatch function.
+ *
+ * **Details**
+ *
+ * Running the effect returned by `dispatch` sends a message to this component
+ * in its own step, waiting for a view transition that blocks the component.
+ * The logged `Update` has source `{ _tag: "Dispatch" }`, as with the root's
+ * `send`. The effect returns the outcome described by `Dispatched`.
+ *
+ * Dispatch does not decode the message. Tools accepting JSON must decode it
+ * with the `message` schema first.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface ControlledInstance extends Instance {
+  /** The component's `message` Schema. */
+  readonly message: Schema.Top
+  /** Returns an effect that sends a message and reports the outcome. */
+  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
+}
+
+/**
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ *
+ * **Details**
+ *
+ * `Updated` carries the `seq` of the logged `Update` entry. `Failed` carries
+ * the `seq` of the `Failed` entry logged when `update` threw.
+ *
+ * `Ignored` gives a reason: `closed`, `waiting` to adopt server nodes, or
+ * `frozen` means `update` did not run. `unchanged` means `update` ran but
+ * returned `undefined`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type Dispatched =
+  | { readonly _tag: "Updated"; readonly seq: number }
+  | { readonly _tag: "Failed"; readonly seq: number }
+  | {
+    readonly _tag: "Ignored"
+    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+  }
+
+/**
  * What `mount` requires for a root with vocabulary `V`: the vocabulary's host
  * marker, or nothing for a host-neutral root.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -866,7 +947,7 @@ export type HostOf<V> = [V] extends [never] ? never
  * Any Effect passed as `props` is run, so a root's props can't themselves be
  * an Effect. Props decoded from a Schema never are.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -906,7 +987,7 @@ export const mount: <
  * Cache-wide options for the query cache a mount owns. The app never
  * provides the cache, so they go through `mount`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -958,7 +1039,7 @@ export interface QueryOptions {
  * and its requirements are added to the render's. The client resolves its
  * own, so with `Router.props` both sides read the route from their Router.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

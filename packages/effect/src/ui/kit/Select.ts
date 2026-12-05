@@ -202,7 +202,7 @@
  * if (!/<button[^>]* role="combobox"[^>]*>.*System/.test(html)) throw new Error("the trigger doesn't show the theme")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -231,11 +231,13 @@ import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./i
 import {
   focusedOf,
   focusFinal,
+  focusWith,
   isElement,
   isHTMLElement,
   keepFocus,
   listenTrees,
   override,
+  ringFor,
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
@@ -262,7 +264,7 @@ const itemSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * One option of a `Select`: the value it submits, the text the trigger shows
  * and typeahead matches, and whether it can be picked.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -271,7 +273,7 @@ export const SelectItem = itemSchema(Schema.String)
 /**
  * One option of a `Select`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -283,7 +285,7 @@ export type SelectItem<V extends string = string> = ReturnType<
  * What a `Select` holds: one value, the values of a `multiple` select, or
  * `null` for none. An empty string counts as no value too.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -292,7 +294,7 @@ export const SelectValue = valueSchema(Schema.String)
 /**
  * What a `Select` holds.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -304,7 +306,7 @@ export type SelectValue<V extends string = string> = ReturnType<
  * How the select was opened or closed: `"keyboard"` for a key or a click
  * from no pointer.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -318,7 +320,7 @@ export const SelectInteraction = Schema.Literals([
 /**
  * How the select was opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -346,7 +348,7 @@ export type SelectInteraction = typeof SelectInteraction.Type
  * - `"none"`: typeahead on the closed trigger, autofill, or focus coming
  *   back to the trigger while the popup covers it
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -366,7 +368,7 @@ export const SelectChangeReason = Schema.Literals([
 /**
  * Why a `Select` asks to open, close or change its value.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -433,7 +435,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  *   `topLayer: false` draws the backdrop and the positioner in place, as
  *   the module describes.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -442,7 +444,7 @@ export const SelectProps = propsSchema(Schema.String)
 /**
  * The props of a `Select`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -473,7 +475,7 @@ type SelectEventsSchema<V extends string> = ReturnType<
  * - `Settled`: reports that the popup's transitions ended, after it
  *   opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -482,7 +484,7 @@ export const SelectEvents = eventsSchema(Schema.String)
 /**
  * What a `Select` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -494,7 +496,7 @@ export type SelectEvents<V extends string = string> = SelectEventsSchema<
  * Where a select's popup is in its transitions: `"starting"` for the
  * first frame after it opens, `"ending"` while it closes, `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -530,7 +532,8 @@ const SelectMessage = UiSchema.TaggedEnum({
   ChangedScrollArrows: { up: Schema.Boolean, down: Schema.Boolean },
   ScrolledByArrow: {},
   AllowedRelease: {},
-  DraggedPointer: {}
+  DraggedPointer: {},
+  BlurredTrigger: {}
 })
 
 type SelectMessage = typeof SelectMessage.Type
@@ -800,7 +803,7 @@ const TrackSelectArgs = {
   aligned: Schema.Boolean,
   lock: Schema.Boolean,
   modal: Schema.Boolean,
-  touch: Schema.Boolean,
+  openMethod: Schema.NullOr(SelectInteraction),
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
   pressing: Schema.Boolean,
@@ -1048,20 +1051,19 @@ const watch = (
       if (rounded >= available - tolerance) reachedMax = true
     }
 
-    const focusActive = (scroll: boolean) => {
+    const focusActive = (
+      scroll: boolean,
+      visible: boolean | undefined
+    ) => {
       if (!current.open) return
       const item = current.active === null
         ? null
         : root.getElementById(current.active)
       if (item === null) {
-        if (focusedOf(node) !== popup()) {
-          popup().focus({
-            preventScroll: true
-          })
-        }
+        if (focusedOf(node) !== popup()) focusWith(popup(), visible)
         return
       }
-      if (focusedOf(node) !== item) item.focus({ preventScroll: true })
+      if (focusedOf(node) !== item) focusWith(item, visible)
       if (scroll) item.scrollIntoView({ block: "nearest" })
     }
 
@@ -1081,7 +1083,7 @@ const watch = (
       release = current.open
         ? holdLayer(node, order, {
           scroll: current.lock,
-          touch: current.touch,
+          touch: current.openMethod === "touch",
           hide: current.modal
             ? [trigger()].filter((anchor) => anchor !== null)
             : undefined
@@ -1091,6 +1093,7 @@ const watch = (
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const opening = () => {
+      const visible = ringFor(current.openMethod, focusedOf(node))
       send(SelectMessage.ShowedPopup())
       node.inert = false
       clear()
@@ -1099,7 +1102,7 @@ const watch = (
       cut()
       align()
       arrows()
-      focusActive(false)
+      focusActive(false, visible)
       if (current.pressing) keepFocus(trigger())
       if (!current.aligned) reveal()
       if (!current.started) {
@@ -1119,7 +1122,7 @@ const watch = (
           current.popupId,
           trigger(),
           lost,
-          current.closeMethod === "keyboard"
+          current.closeMethod
         )
       } else if (isHTMLElement(focused) && node.contains(focused)) {
         focused.blur()
@@ -1236,7 +1239,8 @@ const watch = (
       current = next
       if (
         next.open !== previous.open || next.lock !== previous.lock ||
-        next.modal !== previous.modal || next.touch !== previous.touch
+        next.modal !== previous.modal ||
+        (next.openMethod === "touch") !== (previous.openMethod === "touch")
       ) hold()
       if (previous.aligned && !next.aligned) {
         clear()
@@ -1248,9 +1252,7 @@ const watch = (
         dragged = false
         opening()
       } else if (next.open && next.active !== previous.active) {
-        focusActive(
-          next.scroll
-        )
+        focusActive(next.scroll, next.scroll)
       }
       transition.follow(previous, next)
     }
@@ -1378,7 +1380,7 @@ const scrolling = "position:relative;max-height:100%;overflow-x:hidden;overflow-
  * if (!html.includes("Light")) throw new Error("the trigger doesn't show the value")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1394,7 +1396,7 @@ export const makeSelect = <V extends string>(
     events,
     restore: false,
     reads: {
-      toolbar: { owner: ToolbarKey, optional: true }
+      toolbar: { provider: ToolbarKey, optional: true }
     }
   }).make({
     init: () => ({
@@ -1419,6 +1421,16 @@ export const makeSelect = <V extends string>(
     update: {
       PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+      BlurredTrigger: ($) =>
+        // An exiting popup still shows its highlight, and its exit end reports it.
+        $.props.open || $.model.mounted
+          ? $.model
+          : $.evolve({
+            openMethod: null,
+            active: null,
+            activeByKey: false,
+            pressing: false
+          }),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
@@ -1517,6 +1529,7 @@ export const makeSelect = <V extends string>(
           ? $.evolve({
             mounted: false,
             started: false,
+            openMethod: null,
             fellBack: false,
             scrollUp: false,
             scrollDown: false,
@@ -1663,6 +1676,7 @@ export const makeSelect = <V extends string>(
               ? SelectMessage.PressedTrigger({ pointerType })
               : undefined)
           .on("mouseup", SelectMessage.ReleasedTrigger())
+          .on("blur", SelectMessage.BlurredTrigger())
           .on("click", ({ pointerType }) =>
             pointerType === "" || pointerType === "touch"
               ? SelectMessage.ClickedTrigger({ pointerType })
@@ -1763,7 +1777,7 @@ export const makeSelect = <V extends string>(
             aligned,
             lock: open && (modal || aligned),
             modal,
-            touch,
+            openMethod: model.openMethod,
             active: open && highlighted !== null
               ? itemId(highlighted)
               : null,
@@ -2052,7 +2066,7 @@ export const makeSelect = <V extends string>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

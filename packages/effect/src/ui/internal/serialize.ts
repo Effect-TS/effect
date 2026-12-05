@@ -46,13 +46,12 @@ const Enter = 3
 const Leave = 4
 /** A `FallbackSnap`, closed by `Leave` with its path. */
 const Fallback = 5
-/** An `InstanceSnap`, then its content and `Done`, or `Kept`, its kept children and `End`. */
+/** An `InstanceSnap`, then its content and `Done`, or `Away`, the children it binds and doesn't place, and `End`. */
 const Instance = 6
 const Done = 7
-/** The instance's path, then each kept child after an `Into` with its path. */
-const Kept = 8
-const Into = 9
-const End = 10
+/** Ends the instance's range: what follows until `End` has state and no nodes. */
+const Away = 8
+const End = 9
 
 const statusOf = (env: Kernel.Env): Status =>
   env.ctx !== undefined
@@ -99,7 +98,7 @@ export const snapshot = (
             component,
             inst.model,
             inst.results,
-            inst.owning?.collected
+            inst.providing?.collected
           ),
           queryCore.Shipped,
           shippedQuery
@@ -114,19 +113,16 @@ export const snapshot = (
         encoded,
         status: component.layer === undefined ? undefined : statusOf(inst.env),
         bare: inst.parent !== undefined && component.layer === undefined &&
-          (inst.at!.v as View.Child<any, any>).alive === undefined &&
+          (inst.at!.v as View.Child<any, any>).bound === undefined &&
           rendered?.v._tag === "Element"
       } satisfies InstanceSnap
     )
-    const kept = inst.kept?.children().filter((entry) => entry.rec === undefined && !entry.inst.closed)
-    if (kept === undefined || kept.length === 0) todo.push(undefined, Done)
+    const away = Kernel.unplaced(inst)
+    if (away.length === 0) todo.push(undefined, Done)
     else {
       todo.push(undefined, End)
-      for (let index = kept.length - 1; index >= 0; index--) {
-        const child = kept[index]!.inst
-        todo.push(child, child.path, Into)
-      }
-      todo.push(inst.path, Kept)
+      for (let index = away.length - 1; index >= 0; index--) todo.push(away[index])
+      todo.push(undefined, Away)
     }
     if (inst.failure === undefined && rendered !== undefined) {
       todo.push(inst, inst.path, rendered)
@@ -253,13 +249,9 @@ export const write = (
 ): Effect.Effect<Renderer.State> =>
   Effect.map(awaitEncoded(late), () => {
     const state: Record<string, unknown> = {}
-    const kept: Record<string, unknown> = {}
-    let into = state
     let sink = to
     /** Whether an instance above ships no state, so nothing below it does. */
     let under = false
-    /** The kept children of the innermost instance that has some, by path. */
-    let byChild: Record<string, unknown> | undefined
     /** Saved state for nested ranges, fallbacks, and instances. */
     const outer: Array<any> = []
     const deferredPaths: Array<string> = []
@@ -315,10 +307,10 @@ export const write = (
               else if (exit !== undefined) {
                 warnUnencoded(inst, ctx, exit.cause)
               }
-              if (into === state) deferredPaths.push(path)
+              deferredPaths.push(path)
               under = true
             } else {
-              into[path] = exit.value.state
+              state[path] = exit.value.state
               if (exit.value.reported !== undefined) {
                 collected[path] = exit.value.reported
               }
@@ -336,26 +328,16 @@ export const write = (
           under = outer.pop()
           break
         }
-        case Kept: {
+        case Away: {
           const path = outer.pop()
           if (path !== undefined) sink.leave(path)
-          outer.push(into, byChild)
-          ;(into === state
-            ? kept
-            : (into["~kept"] ??= {}) as Record<string, unknown>)[value] =
-            byChild =
-              {}
+          outer.push(sink)
           sink = mute
           break
         }
-        case Into:
-          into = byChild![value] = {}
-          break
         case End:
-          byChild = outer.pop()
-          into = outer.pop()
+          sink = outer.pop()
           under = outer.pop()
-          if (into === state) sink = to
       }
     }
     const add = (key: string, value: unknown) =>
@@ -370,7 +352,6 @@ export const write = (
     add("~query", query)
     if (props !== undefined) add("~props", props)
     if (Object.keys(collected).length > 0) add("~reported", collected)
-    if (Object.keys(kept).length > 0) add("~kept", kept)
     if (isStatic) add("~static", true)
     if (rootKey !== undefined) add("~key", rootKey)
     return state

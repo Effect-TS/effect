@@ -8,3 +8,10 @@ export const cssProperty = (name: string): string =>
     ? name
     : name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase())
       .replace(/^(webkit|moz|ms)-/, "-$1-")
+
+/**
+ * Keeps names within one declaration.
+ *
+ * @internal
+ */
+export const cssPropertyName = /^(?:[\w-]|[^\0-\x7f])+$/

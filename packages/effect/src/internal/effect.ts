@@ -518,7 +518,7 @@ const fiberVariance = {
 let nextFiberId = 0
 
 interface AsyncContext {
-  runInAsyncScope<This, Arg, R>(fn: (this: This, arg: Arg) => R, thisArg: This, arg: Arg): R
+  runInAsyncScope<R>(fn: () => R): R
   emitDestroy(): void
 }
 
@@ -641,13 +641,22 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     } else if (this._asyncContext !== undefined) {
       const asyncContext = this._asyncContext
       this._asyncContext = undefined
+      let entered = false
       try {
-        return asyncContext.runInAsyncScope(this.evaluate, this, effect)
+        return asyncContext.runInAsyncScope(() => {
+          entered = true
+          return this.evaluate(effect)
+        })
+      } catch (error) {
+        if (entered) throw error
+        // Runtimes like Cloudflare Workers refuse to enter a context captured
+        // during a request that has ended, so resume without it.
       } finally {
         // Each captured context is resumed once, so release it for async_hooks
         // consumers like vitest's detectAsyncLeaks.
         asyncContext.emitDestroy()
       }
+      return this.evaluate(effect)
     } else if (this._yielded !== undefined) {
       const yielded = this._yielded as () => void
       this._yielded = undefined
@@ -1499,13 +1508,7 @@ const makeFn = (
       }
       frame = makeCallFrame(callError)
     }
-    return updateService(
-      addSpan ?
-        useSpan(name, options!, (span) => provideParentSpan(result, span)) :
-        result,
-      CurrentStackFrame,
-      frame
-    )
+    return addSpan ? withSpanAndFrame(result, name, options, frame) : updateService(result, CurrentStackFrame, frame)
   })
 }
 
@@ -2514,13 +2517,15 @@ export const provideService: {
     service: Context.Key<I, S>,
     implementation: S
   ): Effect.Effect<A, E, Exclude<R, I>>
-} = function(this: any) {
-  if (arguments.length === 1) {
-    return dual(2, (self, impl) => provideServiceImpl(self, arguments[0], impl)) as any
+} = function(first: any, second?: any, third?: any) {
+  switch (arguments.length) {
+    case 1:
+      return dual(2, (self: any, implementation: any) => provideServiceImpl(self, first, implementation))
+    case 2:
+      return (self: any) => provideServiceImpl(self, first, second)
   }
-  return dual(3, (self, service, impl) => provideServiceImpl(self, service, impl))
-    .apply(this, arguments as any) as any
-}
+  return provideServiceImpl(first, second, third)
+} as any
 
 const provideServiceImpl = <A, E, R, I, S>(
   self: Effect.Effect<A, E, R>,
@@ -2548,7 +2553,7 @@ export const provideServiceEffect: {
     service: Context.Key<I, S>,
     acquire: Effect.Effect<S, E2, R2>
   ): Effect.Effect<A, E | E2, Exclude<R, I> | R2> =>
-    flatMap(acquire, (implementation) => provideService(self, service, implementation))
+    flatMap(acquire, (implementation) => provideServiceImpl(self, service, implementation))
 )
 
 // ----------------------------------------------------------------------------
@@ -6406,20 +6411,42 @@ export const withSpan: {
 } = function() {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
-  const traceOptions = addSpanStackTrace(arguments[2])
+  const captured = addSpanStackTrace(arguments[2]).captureStackTrace
+  const stack = typeof captured === "function" ? captured : constUndefined
+  const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {
-    const self = arguments[0]
-    return useSpan(name, arguments[2], (span) => withParentSpan(self, span, traceOptions))
+    return withSpanAndFrame(arguments[0], name, arguments[2], frame)
   }
   const fnArg = typeof arguments[1] === "function" ? arguments[1] : undefined
   const options = fnArg ? undefined : arguments[1]
   return (self: Effect.Effect<any, any, any>, ...args: any) =>
-    useSpan(
-      name,
-      fnArg ? fnArg(...args) : options,
-      (span) => withParentSpan(self, span, traceOptions)
-    )
+    withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
+
+const withSpanAndFrame = <A, E, R>(
+  self: Effect.Effect<A, E, R>,
+  name: string,
+  options: Tracer.SpanOptionsNoTrace | undefined,
+  frame: (parent: StackFrame | undefined, span: Tracer.Span) => StackFrame
+): Effect.Effect<A, E, Exclude<R, Tracer.ParentSpan>> =>
+  withFiber((fiber) => {
+    const span = makeSpanUnsafe(fiber, name, options)
+    const clock = fiber.getRef(ClockRef)
+    const timingEnabled = fiber.getRef(TracerTimingEnabled)
+    const context = fiber.context
+    onExitUnsafe(fiber, (exit) => {
+      fiber.setContext(context)
+      // A separate Effect lets the tracer context hook run with the restored context before ending the span.
+      if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
+      endSpanUnsafe(span, exit, clock, timingEnabled)
+    })
+    fiber.setContext(Context.add(
+      Context.add(context, Tracer.ParentSpan, span),
+      CurrentStackFrame,
+      frame(fiber.cache.stackFrame, span)
+    ))
+    return self as any
+  })
 
 /** @internal */
 export const annotateSpans: {

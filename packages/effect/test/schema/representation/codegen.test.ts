@@ -306,6 +306,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
     const stringChecks: ReadonlyArray<
       readonly [string, SchemaAST.Check<string>, ReadonlyArray<string>, ReadonlyArray<string>]
     > = [
+      ["well formed", Schema.isWellFormed(), ["", "😀", "a"], ["\uD800", "\uDC00"]],
       ["min length", Schema.isMinLength(1), ["a"], [""]],
       ["min code points", Schema.isMinCodePoints(2), ["😀a"], ["😀"]],
       ["max code points", Schema.isMaxCodePoints(3), ["😀😀😀"], ["abcd"]],
@@ -315,6 +316,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
       ["includes", Schema.isIncluding("a"), ["bab"], ["bb"]],
       ["GUID", Schema.isGUID({ message: "message" }), ["00000000-0000-0000-0000-000000000000"], ["a"]],
       ["ASCII", Schema.isAscii(), ["abc"], ["é"]],
+      ["non blank", Schema.isNonBlank(), [" a "], ["", "  "]],
       ["pattern and flags", Schema.isPattern(/^a+$/i), ["AAA"], ["b"]]
     ]
     for (const [name, check, accepts, rejects] of stringChecks) {

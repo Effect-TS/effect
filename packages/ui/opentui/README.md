@@ -125,14 +125,16 @@ export const IssueTracker = OpenTui.component({
     OpenTuiSubscription.shortcuts([{ key: "escape", message: TrackerMessage.PressedEscape() }])
   ],
   view: (h, stack) =>
-    RouterStack.Screens(h, {
+    h.box.children(RouterStack.Screens(h, {
       entries: stack,
-      screen: (s, { route }) =>
-        IssueRoute.match(route, {
-          Issues: () => IssueList(s, { key: "issues" }),
-          Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
-        })
-    })
+      screen: (s, { route }, covered) =>
+        s.el("box").prop("visible", !covered).children(
+          IssueRoute.match(route, {
+            Issues: () => IssueList(s, { key: "issues" }),
+            Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
+          })
+        )
+    }))
 })
 
 OpenTuiHost.run(IssueTracker, RouterStack.props(IssueRoute)).pipe(
@@ -141,7 +143,7 @@ OpenTuiHost.run(IssueTracker, RouterStack.props(IssueRoute)).pipe(
 )
 ```
 
-`RouterStack.Screens` draws the top entry and keeps the covered ones alive off the tree, so Back shows the list with its focus, selection and scroll offset intact. A covered screen's Subscriptions keep running, but it gets no keys or pastes. There is no address bar: the first URL comes from the command line (`issues /issues/2`), and one the routes don't parse starts at `/`.
+`RouterStack.Screens` draws a screen for every entry and passes `covered` to all but the top one. Hiding a covered screen with `.prop("visible", !covered)` keeps it mounted, so Back shows the list with its focus, selection and scroll offset intact. A covered screen's Subscriptions keep running, but it gets no keys or pastes while hidden. There is no address bar: the first URL comes from the command line (`issues /issues/2`), and one the routes don't parse starts at `/`.
 
 ## Testing
 
@@ -184,4 +186,4 @@ export const frame = Effect.gen(function*() {
 
 ## Examples
 
-The Effect-TS/ui repository has two runnable terminal apps, written before the package moved here (they import `@effect/ui` rather than `effect/ui`): [`snake-tui`](https://github.com/Effect-TS/ui/tree/main/examples/snake-tui), a port of the browser Snake game that shares its logic, and [`routing-tui`](https://github.com/Effect-TS/ui/tree/main/examples/routing-tui), an issue tracker with screens and Back.
+Two runnable terminal apps live in [`examples/ui`](https://github.com/Effect-TS/effect/tree/main/examples/ui): [`snake-tui`](https://github.com/Effect-TS/effect/tree/main/examples/ui/snake-tui), a port of the browser Snake game that shares its logic, and [`routing-tui`](https://github.com/Effect-TS/effect/tree/main/examples/ui/routing-tui), an issue tracker with screens and Back. Start one from the repository root with `pnpm --filter snake-tui start`.

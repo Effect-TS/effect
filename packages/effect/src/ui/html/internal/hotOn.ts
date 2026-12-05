@@ -1,12 +1,15 @@
+import { dev } from "#ui/dev"
 import * as Cause from "../../../Cause.ts"
 import * as Schema from "../../../Schema.ts"
 import * as Component from "../../Component.ts"
+import { each } from "../../internal/boundRun.ts"
 import { replace } from "../../internal/child.ts"
 import { formatCause, isRedacted } from "../../internal/codecRun.ts"
-import type * as keptRun from "../../internal/keptRun.ts"
 import * as Kernel from "../../internal/kernel.ts"
-import { rootPath } from "../../internal/paths.ts"
+import * as messageLog from "../../internal/messageLog.ts"
+import { rootPath, segment } from "../../internal/paths.ts"
 import type * as runtime from "../../internal/runtime.ts"
+import * as services from "../../internal/services.ts"
 import { forgetStateCodec } from "../../internal/stateCodec.ts"
 import * as stateRestore from "../../internal/stateRestore.ts"
 import type * as MessageLog from "../../MessageLog.ts"
@@ -25,13 +28,18 @@ export interface DevToolsHook {
 }
 
 export const devTools = (
-  container: globalThis.Element
+  container: globalThis.Element,
+  log: MessageLog.MessageLog,
+  controllables: BrowserHost.Controllables
 ): DevToolsHook | undefined => {
+  if (!dev) return undefined
   const view = container.ownerDocument.defaultView
   if (view === null || view !== globalThis.window) return undefined
-  return (view as unknown as Record<symbol, DevToolsHook | undefined>)[
-    devToolsKey
-  ]
+  const hook = (view as unknown as Record<symbol, DevToolsHook | undefined>)[devToolsKey]
+  return hook && {
+    messageLog: messageLog.fanoutAll([log, hook.messageLog]),
+    controllables: services.controllablesAll([controllables, hook.controllables])
+  }
 }
 
 interface SavedRoot {
@@ -205,9 +213,7 @@ const interruptedIn = (
   for (const child of stateRestore.childrenOf(inst.rendered)) {
     interruptedIn(child, out)
   }
-  for (const entry of inst.kept?.children() ?? []) {
-    if (!entry.inst.closed) interruptedIn(entry.inst, out)
-  }
+  for (const child of Kernel.unplaced(inst)) interruptedIn(child, out)
   return out
 }
 
@@ -216,6 +222,7 @@ type Exports = Readonly<Record<string, unknown>>
 type Fields = Component.Mountable.Any & {
   readonly parts?: unknown
   readonly "~load"?: unknown
+  readonly hosts?: unknown
 }
 
 // State outside the Model has no in-place migration path.
@@ -223,7 +230,7 @@ const plain = (component: Fields): boolean => {
   const definition = component.definition
   return component.view !== undefined && component.layer === undefined &&
     component.parts === undefined && component["~load"] === undefined &&
-    component["~queries"] === undefined &&
+    component["~queries"] === undefined && component.hosts === undefined &&
     definition.shares === undefined && definition.reads === undefined &&
     definition.slots.length === 0
 }
@@ -234,6 +241,7 @@ const swappable = (from: unknown, to: unknown): to is Fields =>
   from.definition.name === to.definition.name &&
   from.elements === to.elements &&
   (from.head === undefined) === (to.head === undefined) &&
+  (from["~bound"] === undefined) === (to["~bound"] === undefined) &&
   (from.subscriptions === undefined) === (to.subscriptions === undefined)
 
 const fits = (schema: Schema.Top | undefined, value: unknown): boolean => {
@@ -253,7 +261,7 @@ const instancesIn = (
   out.add(inst)
   if (inst.closed) return
   if (inst.rendered !== undefined) instancesInRec(inst.rendered, out)
-  for (const entry of inst.kept?.children() ?? []) instancesIn(entry.inst, out)
+  for (const child of Kernel.unplaced(inst)) instancesIn(child, out)
 }
 
 const instancesInRec = (rec: Kernel.Rec, out: Set<Kernel.Instance>): void => {
@@ -279,7 +287,7 @@ const reuses = (
     return view._tag === "Child" && view.key === old.key &&
       resolve(view.component) === old.component &&
       view.view === undefined && view.slots === undefined &&
-      (view.alive === undefined) === (old.alive === undefined) &&
+      view.bound === old.bound &&
       // A fallback on show is drawn again, so a child in it may be made again.
       !(rec.kids?.some(holdsChild) ?? false)
   }
@@ -292,6 +300,39 @@ const reuses = (
     kids.every((kid, index) => reuses(kid, next.children[index]!, resolve))
 }
 
+// The new `children` must bind the same children, so none restarts.
+const bindsSame = (
+  inst: Kernel.Instance,
+  bound: Kernel.Bound,
+  to: Fields,
+  resolve: (component: unknown) => unknown
+): boolean => {
+  let record: Kernel.Bindings | undefined
+  const probe = {
+    closed: false,
+    model: inst.model,
+    props: inst.props,
+    results: inst.results,
+    bound: { run: (_: unknown, next: Kernel.Bindings) => record = next }
+  }
+  try {
+    to["~bound"]!(probe as never)
+  } catch {
+    return false
+  }
+  if (record === undefined) return false
+  let count = 0
+  let same = true
+  each(record, (view) => {
+    const entry = bound.entries.get(segment(view))
+    count++
+    if (entry === undefined || (entry.home.v as View.Child<any, any>).component !== resolve(view.component)) {
+      same = false
+    }
+  })
+  return same && count === bound.entries.size
+}
+
 // Reload if a child would remount, including when its component identity or
 // ancestor elements change.
 const keepsChildren = (
@@ -299,11 +340,8 @@ const keepsChildren = (
   to: Fields,
   resolve: (component: unknown) => unknown
 ): boolean => {
-  const kept = inst.kept as keptRun.Table | undefined
-  for (const entry of kept?.kids.values() ?? []) {
-    // A parked child isn't drawn now, so its identity can't be checked.
-    if (entry.rec === undefined) return false
-  }
+  const bound = inst.bound
+  if (bound !== undefined && !bindsSame(inst, bound, to, resolve)) return false
   let node: View.Node<any, any> | undefined
   try {
     node = Kernel.draw(inst, to as unknown as Kernel.Runnable, undefined)
@@ -366,6 +404,7 @@ export const open = (
   container: globalThis.Element,
   key?: string | undefined
 ): runtime.HotSession | undefined => {
+  if (!dev) return undefined
   const view = container.ownerDocument.defaultView
   if (view === null || view !== globalThis.window) return undefined
   const path = rootPath(component, key)
@@ -379,7 +418,6 @@ export const open = (
   let warnings: Array<string> = []
   let instance: Kernel.Instance | undefined
   const restore = stateRestore.make({
-    rootPath: path,
     entry: () => restoring,
     restore: (at) => {
       const found = restoring && stateRestore.pageAt(restoring, at)
@@ -488,6 +526,7 @@ const hostRoots = new Set<Kernel.Instance>()
 const hostSwap: WindowState["swapHook"] = (first, next, names) => swap(hostRoots, first, next, names)
 
 export const openHost = (): runtime.HotSession | undefined => {
+  if (!dev) return undefined
   let instance: Kernel.Instance | undefined
   const hooks = globalThis as unknown as Record<symbol, unknown>
   return {

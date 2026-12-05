@@ -90,6 +90,15 @@ export const isHTMLElement = (node: unknown): node is HTMLElement => {
 export const elementOf = (target: EventTarget | null): Element | null =>
   isElement(target) ? target : (target as Node | null)?.parentElement ?? null
 
+// Includes `node` and elements inside open shadow roots.
+export const pathTo = (event: Event, node: Node): Array<Element> => {
+  const path = event.composedPath()
+  return path.slice(0, path.indexOf(node) + 1).filter(isElement)
+}
+
+export const onPath = (event: Event, node: Node, selector: string): boolean =>
+  pathTo(event, node).some((element) => element.matches(selector))
+
 export const perDocument = <A>(
   make: (document: Document) => A
 ): (document: Document) => A => {
@@ -109,18 +118,70 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
+// Chromium keeps focus set with `focusVisible: false` ringless after a key press,
+// so track keyboard input separately. Ringless focus must go through `focusWith`
+// to install these listeners and clear keyboard input on hover without a press.
+const lastInput = perDocument((document) => {
+  const state = { keyboard: false }
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.altKey || event.metaKey)) state.keyboard = true
+  }, true)
+  document.addEventListener("pointerdown", () => {
+    state.keyboard = false
+  }, true)
+  return state
+})
+
+// Chromium can retain keyboard focus rings after a pointer press that does not
+// move focus. Use the interaction method when known; otherwise preserve the
+// absence of a ring on the focused element until a key is pressed, and leave
+// other cases to the browser.
+export const ringFor = (
+  method: string | null,
+  from: Element | null
+): boolean | undefined => {
+  if (method !== null) return method === "keyboard"
+  from = deepest(from)
+  return from !== null && from.matches(":focus") && !focusVisible(from) &&
+      !lastInput(from.ownerDocument).keyboard
+    ? false
+    : undefined
+}
+
+const nonTextInput = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/
+
+// Let the browser show text-field focus rings even after pointer interaction.
+export const safeRing = (
+  element: HTMLElement,
+  visible: boolean | undefined
+): boolean | undefined =>
+  visible === false && (
+      element.localName === "textarea" || element.isContentEditable ||
+      element.localName === "input" &&
+        !nonTextInput.test((element as HTMLInputElement).type)
+    )
+    ? undefined
+    : visible
+
+export const focusWith = (
+  element: HTMLElement,
+  focusVisible: boolean | undefined
+): void => {
+  if (focusVisible === false) lastInput(element.ownerDocument).keyboard = false
+  element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+}
+
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
-export const activeOf = (
-  root: Document | ShadowRoot
-): Element | null => {
-  let active = root.activeElement
+export const deepest = (active: Element | null): Element | null => {
   while (active?.shadowRoot?.activeElement != null) {
     active = active.shadowRoot.activeElement
   }
   return active
 }
+
+export const activeOf = (root: Document | ShadowRoot): Element | null => deepest(root.activeElement)
 
 export const radioGroup = (element: HTMLElement): Array<HTMLInputElement> => {
   const radio = element as HTMLInputElement
@@ -265,16 +326,41 @@ export const focusFinal = (
   popupId: string,
   fallback: HTMLElement | null,
   lost: boolean,
-  keyboard: boolean
+  method: string | null
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    back.focus({
-      preventScroll: true,
-      focusVisible: keyboard ? true : undefined
-    } as FocusOptions)
+    const from = activeOf(root)
+    focusWith(back, safeRing(back, ringFor(method, from)))
+    // A modal dialog opened in the same render already made the page inert.
+    if (from !== null && from !== back && activeOf(root) === from) {
+      for (const collector of collectors) {
+        if (collector.from === from) collector.backs.push(back)
+      }
+    }
   }
+}
+
+const collectors = new Set<{
+  readonly from: Element
+  readonly backs: Array<HTMLElement>
+}>()
+
+export interface BlockedReturns {
+  readonly backs: ReadonlyArray<HTMLElement>
+  readonly stop: () => void
+}
+
+/**
+ * Collects popup focus targets blocked by an opening modal dialog making the
+ * page inert. The dialog uses these targets when it closes. Call `stop` to
+ * stop collecting; the collected targets remain available in `backs`.
+ */
+export const collectBlockedReturns = (from: Element): BlockedReturns => {
+  const collector = { from, backs: [] }
+  collectors.add(collector)
+  return { backs: collector.backs, stop: () => collectors.delete(collector) }
 }
 
 type StyleName = Exclude<

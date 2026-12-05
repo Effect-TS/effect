@@ -22,13 +22,14 @@
  * const DevLog = MessageLog.memory({ size: 1_000 })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { memoize } from "../Function.ts"
+import * as InternalRecord from "../internal/record.ts"
 import * as Layer from "../Layer.ts"
 import * as Queue from "../Queue.ts"
 import * as Redacted from "../Redacted.ts"
@@ -45,6 +46,7 @@ import { canonical } from "./internal/queryCore.ts"
 import * as Recorder from "./internal/recorder.ts"
 import { getIndexSignatureKeys } from "./internal/schemaAST.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
+import * as services from "./internal/services.ts"
 import * as sharedReads from "./internal/shared.ts"
 import type * as Query from "./Query.ts"
 import type * as Subscription from "./Subscription.ts"
@@ -60,7 +62,7 @@ import type * as Subscription from "./Subscription.ts"
  * only: it's never part of a component's requirements, and app code can't
  * write entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -72,7 +74,7 @@ export interface MessageLog {
 /**
  * The no-op log: `enabled` is `false` and nothing is recorded.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -82,7 +84,7 @@ export const noop: MessageLog = messageLog.noop
  * The `MessageLog` service. It defaults to `noop`, so it never has to be
  * provided.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -93,7 +95,7 @@ messageLog.load(Recorder.make)
 /**
  * Where a failure happened: the code that threw or failed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -113,12 +115,13 @@ export type FailedIn =
   | "send"
   | "shares"
   | "shared"
+  | "props"
 
 /**
  * Which Command run an entry is about: the `seq` of the entry that issued it
  * (an `Update` or a `Mounted`) and its index in that entry's `commands`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -139,12 +142,13 @@ export interface Issued {
  * `onChange`, pointing at the `QueryChanged` entry it saw. `Emit` is a
  * child's emit, pointing at the child's entry. `Failure` is a parent's
  * `onFailure` for a child that failed, pointing at the child's `Failed`
- * entry. `Send` is a descendant's `$.send` to an owner of shared state,
+ * entry. `Send` is a descendant's `$.send` to a provider of shared state,
  * pointing at the sender's entry. `Shared` is a
- * reader's `onChange` for its owner's shared value: the name the reader's
- * `reads` lists the owner under, the owner's path, and the owner's entry
- * that last changed the value. `Collected` is an owner's `collects.onChange` for
- * a change in its readers' reports. `Mount` is an
+ * reader's `onChange` for its provider's shared value: the name the reader's
+ * `reads` lists the provider under, the provider's path, and the provider's entry
+ * that last changed the value. `Collected` is a provider's `collects.onChange` for
+ * a change in its readers' reports. `Props` is a message from `onPropsChange`;
+ * the preceding `PropsChanged` entry records the new props. `Mount` is an
  * `onMount` result, pointing at its `MountStarted` entry and carrying the
  * mount's name and the args its element last rendered with. `Dispatch` is
  * a message sent from outside the tree, such as `TestHost`'s `root.send`.
@@ -153,7 +157,7 @@ export interface Issued {
  * its entry, so a ring buffer that has dropped that entry still says where
  * the message came from.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -183,6 +187,7 @@ export type Source =
     readonly seq: number
   }
   | { readonly _tag: "Collected" }
+  | { readonly _tag: "Props" }
   | {
     readonly _tag: "Mount"
     /** The `seq` of this mount's `MountStarted` entry. */
@@ -219,12 +224,12 @@ export type Source =
  * `started` names its `MountStarted` entry. A `FetchStarted` with trigger
  * `"watch"` names the fact whose render declared the query's args. A
  * reader's shared `onChange` `Update` names the fact that changed the
- * owner's value, and an owner's `collects.onChange` `Update` the fact that
+ * provider's value, and a provider's `collects.onChange` `Update` the fact that
  * last changed a report.
  *
  * The `seq` it holds may be of an entry a ring buffer has dropped.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -250,7 +255,7 @@ export interface Base {
  * when the instance's first entry has left a ring buffer. Its Schemas encode
  * the entry's values for the Wire.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -275,7 +280,7 @@ export interface InstanceBase extends Base {
  * It holds the instance's whole state, so a replay can start from any
  * `Update` a ring buffer still has.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -301,13 +306,13 @@ export interface Update extends InstanceBase {
   readonly queries?: Component.Results | undefined
   /**
    * The shared values `update` read as `$.reads`, by the local name its
-   * `reads` lists each owner under: what `Story.fromLog` gives it back.
+   * `reads` lists each provider under: what `Story.fromLog` gives it back.
    * Only a component that reads shared state has them.
    */
   readonly shared?: Component.SharedRecord | undefined
   /**
    * The reports `update` read as `$.collected`: what `Story.fromLog` gives
-   * it back. Only an owner whose `shares` has `collects` has them.
+   * it back. Only a provider whose `shares` has `collects` has them.
    */
   readonly collected?: ReadonlyArray<unknown> | undefined
   /**
@@ -331,7 +336,7 @@ export interface Update extends InstanceBase {
  * component with queries has it. The first values of its watches come after,
  * as `QueryChanged` entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -362,7 +367,7 @@ export interface Mounted extends InstanceBase {
  * It's logged before the result writes the new props cause. Props equal to the
  * current ones log nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -382,7 +387,7 @@ export interface PropsChanged extends InstanceBase {
  * message it returns, whose source points at it. An `onChange` that
  * returns `undefined` logs no `Update`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -407,7 +412,7 @@ export interface QueryChanged extends InstanceBase {
  * `beforeCommit` mount made while it waited.
  * An instance removed while it waits logs `Unmounted` and never `Mounted`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -442,7 +447,7 @@ export interface Waiting extends InstanceBase {
  * at this entry. Mounts log their own `MountEnded`, and Command runs their
  * own `CommandEnded` or `CommandInterrupted`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -451,35 +456,34 @@ export interface Unmounted extends InstanceBase {
 }
 
 /**
- * A keep-alive child that no view writes now, and that its predicate keeps, took
- * its nodes out of the document. It stays mounted: it takes messages and
- * query results, and its Commands and Subscriptions go on.
+ * A bound child that its parent's view no longer places dropped its nodes,
+ * when the flush that unplaced it ended. It stays mounted: it takes messages,
+ * props and query results, and its Commands and Subscriptions go on.
  *
  * **Details**
  *
- * A kept child shows nothing, contributes no head entries and no reports,
- * and its element mounts are stopped. A ref lookup inside it finds no node.
- * A child moved from one place to another in one render logs nothing.
- * `Drawn` ends the interval.
+ * An unplaced child runs no view, and the view-scoped children under it
+ * unmount with its nodes. A child moved from one place to another in one
+ * flush logs nothing. `Placed` ends the interval.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export interface Kept extends InstanceBase {
-  readonly _tag: "Kept"
+export interface Unplaced extends InstanceBase {
+  readonly _tag: "Unplaced"
 }
 
 /**
- * A kept child was written again, put its nodes back in the document, and
- * started its element mounts again.
+ * A bound child was placed by its parent's view and drew its nodes: the
+ * first time, or after `Unplaced`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export interface Drawn extends InstanceBase {
-  readonly _tag: "Drawn"
+export interface Placed extends InstanceBase {
+  readonly _tag: "Placed"
 }
 
 /**
@@ -495,7 +499,7 @@ export interface Drawn extends InstanceBase {
  * that waits for the client's build. A Wire frame without it, from an older
  * log, is `Pending`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -507,7 +511,7 @@ export interface LayerPending extends InstanceBase {
 /**
  * The Layer an earlier `LayerPending` waited for is built.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -526,7 +530,7 @@ export interface LayerReady extends InstanceBase {
  * adopted that failure. A replay passes the slots that substitute, not
  * `cause`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -549,7 +553,7 @@ export interface LayerFailed extends InstanceBase {
  * and label by `name`, and never by parsing `key`. `deps` is `undefined`
  * for a Subscription with no deps.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -564,7 +568,7 @@ export interface SubscriptionStarted extends InstanceBase {
  * A Subscription's key stopped. `name` and `deps` are those of the
  * `SubscriptionStarted` entry with the same `key`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -579,7 +583,7 @@ export interface SubscriptionStopped extends InstanceBase {
  * An element's mount body started, with these args: after the commit, or
  * just before it for a mount made with `beforeCommit`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -602,7 +606,7 @@ export interface MountStarted extends InstanceBase {
  * args its element last rendered with. Hosts that don't run mounts (the
  * server and `TestHost`) log neither mount starts nor ends.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -628,7 +632,7 @@ export interface MountEnded extends InstanceBase {
  * the one that issued it, the one that freed its group for a queued run, or
  * the Layer build that ended for a run that waited for it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -651,7 +655,7 @@ export interface CommandStarted extends InstanceBase {
  * began. They're here because a run that sends no message has no `Update`
  * entry whose source would carry them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -695,7 +699,7 @@ export interface CommandEnded extends InstanceBase {
  * whose cleanup is still going has no entry yet. A run that never got a
  * fiber logs it when it's stopped.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -727,7 +731,7 @@ export interface CommandInterrupted extends InstanceBase {
  * `causedBy` names the fact whose handling stopped it, for every reason but
  * `"self"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -741,7 +745,7 @@ export type InterruptReason =
 /**
  * How a `Command.afterRefetch` wait ended.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -757,7 +761,7 @@ export type WaitEnded =
  * An entry a `Command.afterRefetch` run waits for: the query's name and the
  * entry's log key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -772,7 +776,7 @@ export interface AwaitedEntry {
  * the batch's fetch entries. `entries` is the awaited set, which isn't empty:
  * an empty one logs no entry, and `CommandEnded` has `waitEnded: "nothing"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -788,7 +792,7 @@ export interface CommandAwaiting extends InstanceBase {
  * Only a Command from `update` is logged; `init`'s are dropped silently,
  * since the client runs them when it adopts.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -800,12 +804,12 @@ export interface CommandDropped extends InstanceBase {
 }
 
 /**
- * A `$.send` that reached no owner: the sender's `reads` lists the owner
+ * A `$.send` that reached no provider: the sender's `reads` lists the provider
  * as `optional`, and no instance of it is above the sender. `path` is the
- * sender's, `owner` the name of the owner, and `issued` the sender's
+ * sender's, `owner` the name of the provider, and `issued` the sender's
  * `Update` entry and the send's index in its `sends`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -828,7 +832,7 @@ export interface SendDropped extends InstanceBase {
  * followed by its `Unmounted`. When the root `fallback` given to `mount`
  * throws, the root logs a second `Failed` after that, `in` `"fallback"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -856,7 +860,7 @@ export interface Failed extends InstanceBase {
 /**
  * A `mount` or a server render started.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -875,15 +879,17 @@ export interface SessionStarted extends Base {
  * `restart` marks a fetch that replaced an interrupted one, under the same
  * trigger. `inWindow` marks a fetch of a hydrated entry while the
  * fetch-free window is open. `stored: false` marks a fetcher call whose
- * result goes to `get` callers only. A caller that joins a fetch in flight
- * logs nothing.
+ * result goes to `get` callers only. `empty` is true when the entry held no
+ * current or previous `Success` when the fetch started. `watcher` is the path
+ * of the instance whose watch or `$.loadMore` started the fetch. A caller that
+ * joins a fetch in flight logs nothing.
  *
  * An infinite query logs each page it requests as its own entry: `page` is the
  * page's index, from 0, and `cursor` the cursor encoded by the list's
  * `cursor` Schema, absent for the first page. A query that isn't a list has
  * neither.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -895,6 +901,8 @@ export interface FetchStarted extends Base {
   readonly restart: boolean
   readonly inWindow: boolean
   readonly stored: boolean
+  readonly empty: boolean
+  readonly watcher?: string
   readonly page?: number
   readonly cursor?: Schema.Json
   /** The parent span's trace id, absent when the fetch starts its own trace. */
@@ -906,7 +914,7 @@ export interface FetchStarted extends Base {
 /**
  * Any entry about one instance.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -921,8 +929,8 @@ export type InstanceEntry =
   | LayerFailed
   | Failed
   | Unmounted
-  | Kept
-  | Drawn
+  | Unplaced
+  | Placed
   | MountStarted
   | MountEnded
   | CommandStarted
@@ -937,7 +945,7 @@ export type InstanceEntry =
 /**
  * Any log entry: one about the tree, or one about an instance.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -946,7 +954,7 @@ export type Entry = SessionStarted | FetchStarted | InstanceEntry
 /**
  * A ring buffer log whose entries can be read back.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -958,7 +966,7 @@ export interface Memory extends MessageLog {
 /**
  * Makes a ring buffer log holding the last `size` entries (1,000 by default).
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -988,7 +996,7 @@ export const makeMemory = (
 /**
  * One ring buffer shared by every instance, 1,000 entries by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -1004,30 +1012,24 @@ export const memory = (
  * Two Layers of one service can't compose, so this is how a memory buffer and
  * a socket run together.
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */
-export const fanoutAll = (logs: ReadonlyArray<MessageLog>): MessageLog => {
-  const enabled = logs.filter((log) => log.enabled)
-  return enabled.length === 0 ? noop : {
-    enabled: true,
-    record: (entry) => {
-      for (const log of enabled) log.record(entry)
-    }
-  }
-}
+export const fanoutAll: (logs: ReadonlyArray<MessageLog>) => MessageLog = messageLog.fanoutAll
 
 /**
  * A Layer that sends entries to every log the given Layers provide.
  *
  * **Details**
  *
- * The other services the Layers provide are kept, such as the
- * `BrowserHost.Controllables` that `DevTools.layer` provides. When two Layers
- * provide the same one, the later Layer's wins.
+ * Registers each mounted browser root with every distinct
+ * `BrowserHost.Controllables` registry the Layers provide, including the one
+ * from `DevTools.layer`. Registries are deduplicated by object identity.
+ * Other services are kept; when multiple Layers provide the same service,
+ * the later Layer's wins.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -1042,13 +1044,18 @@ export const fanout = <
 > =>
   Layer.effectContext(
     Effect.forEach(layers, (layer) => Layer.build(layer)).pipe(
-      Effect.map((built) =>
-        Context.add(
+      Effect.map((built) => {
+        const merged = Context.add(
           Context.mergeAll(...built),
           MessageLog,
           fanoutAll(built.map(Context.get(MessageLog)))
         )
-      )
+        // Keep the outer registry when none of these Layers provides one.
+        const controls = built.flatMap((context) => Context.getOrUndefined(context, services.Controllables) ?? [])
+        return controls.length === 0
+          ? merged
+          : Context.add(merged, services.Controllables, services.controllablesAll(controls))
+      })
     )
   ) as any
 
@@ -1059,16 +1066,16 @@ export const fanout = <
 /**
  * The Wire format's version, sent in every `Hello` frame.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
-export const wireVersion = 1
+export const wireVersion = 2
 
 /**
  * Where a log comes from, as `Hello` reports it.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1135,6 +1142,7 @@ const SourceWire = Schema.Union([
     seq: Schema.Number
   }),
   Schema.TaggedStruct("Collected", {}),
+  Schema.TaggedStruct("Props", {}),
   Schema.TaggedStruct("Mount", {
     name: Schema.String,
     seq: Schema.Number,
@@ -1157,10 +1165,10 @@ const RunWire = {
  * **Details**
  *
  * Models, messages, props and events are encoded through the component's
- * Schemas, and a send's message through its owner's `receives`.
+ * Schemas, and a send's message through its provider's `receives`.
  * A shared value a reader's `Update` holds is encoded through the
- * `schema` of its owner's `shares`, or structurally without one, and an
- * owner's reports through its `collects.schema`. Command
+ * `schema` of its provider's `shares`, or structurally without one, and a
+ * provider's reports through its `collects.schema`. Command
  * args and a mount's args are encoded through the definition's `args`
  * Schema, field by field, and a field that doesn't encode falls back to a structural
  * encoding, best effort: a value with no JSON form becomes
@@ -1185,7 +1193,7 @@ const RunWire = {
  * value is unknown: two placeholders aren't known to be equal, and a value
  * that is one isn't known to have changed.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1208,11 +1216,14 @@ export const Wire = Schema.Union([
       "interval",
       "invalidation",
       "loadMore",
-      "reset"
+      "reset",
+      "reconnect"
     ]),
     restart: Schema.Boolean,
     inWindow: Schema.Boolean,
     stored: Schema.Boolean,
+    empty: Schema.optionalKey(Schema.Boolean),
+    watcher: Schema.optionalKey(Schema.String),
     page: Schema.optionalKey(Schema.Number),
     cursor: Schema.optionalKey(Schema.Json),
     traceId: Schema.optionalKey(Schema.String),
@@ -1288,8 +1299,8 @@ export const Wire = Schema.Union([
     issued: Schema.optionalKey(IssuedWire)
   }),
   Schema.TaggedStruct("Unmounted", InstanceWire),
-  Schema.TaggedStruct("Kept", InstanceWire),
-  Schema.TaggedStruct("Drawn", InstanceWire),
+  Schema.TaggedStruct("Unplaced", InstanceWire),
+  Schema.TaggedStruct("Placed", InstanceWire),
   Schema.TaggedStruct("MountStarted", {
     ...InstanceWire,
     name: Schema.String,
@@ -1359,7 +1370,7 @@ export const Wire = Schema.Union([
 /**
  * One frame of the Wire.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1368,7 +1379,7 @@ export type Wire = typeof Wire.Type
 /**
  * The Wire's form of an entry, without the `Hello` frame.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1377,7 +1388,7 @@ export type WireEntry = Exclude<Wire, { readonly _tag: "Hello" }>
 /**
  * A value the encoder sent in place of one it couldn't or mustn't send.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1397,7 +1408,7 @@ const placeholderChecks: Record<string, (value: unknown) => boolean> = {
  * one key, `"~unserialisable"` with a string, `"~redacted"` with `true`,
  * or `"~truncated"` with a number.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1413,7 +1424,7 @@ export const isPlaceholder = (value: unknown): value is Placeholder => {
 /**
  * Turns entries into Wire frames.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1426,7 +1437,7 @@ export interface Encoder {
  * first time its Schema fails to encode a value, which is sent as a
  * placeholder instead.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1473,7 +1484,8 @@ export const makeEncoder = (options?: {
       encoders.set(schema, encode)
     }
     try {
-      return encode(value) as Schema.Json
+      // `Schema.Any` can pass through values that JSON cannot serialize.
+      return structural(encode(value))
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1580,6 +1592,10 @@ export const makeEncoder = (options?: {
             restart: entry.restart,
             inWindow: entry.inWindow,
             stored: entry.stored,
+            empty: entry.empty,
+            ...(entry.watcher === undefined
+              ? undefined
+              : { watcher: entry.watcher }),
             ...(entry.page === undefined ? undefined : { page: entry.page }),
             ...(entry.cursor === undefined
               ? undefined
@@ -1668,8 +1684,8 @@ export const makeEncoder = (options?: {
           }
         case "LayerReady":
         case "Unmounted":
-        case "Kept":
-        case "Drawn":
+        case "Unplaced":
+        case "Placed":
           return { _tag: entry._tag, ...instanceBase(entry) }
         case "LayerFailed":
           return {
@@ -1841,7 +1857,7 @@ const encodeSource = (source: Source): typeof SourceWire.Type => {
  * placeholder. A leaf that fails to encode falls back to structural encoding.
  * An `Interrupt` has `null` args.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -1868,12 +1884,12 @@ const encodeGroup = (command: Command.Command<any, any>): string | null => {
 }
 
 /**
- * Encodes a `$.send` as the owner's name and the message. The
- * message goes through the owner's `receives` Schema the way `encodeArgs`
+ * Encodes a `$.send` as the provider's name and the message. The
+ * message goes through the provider's `receives` Schema the way `encodeArgs`
  * encodes Command args: redacted, with a structural fallback for what doesn't
  * encode.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -2064,9 +2080,13 @@ const encodeObject = (
     // Under two Schemas, either one's redaction could apply, so it's a placeholder. Otherwise the
     // parser's output is kept: the property's, or else the last index signature's.
     const type = properties.has(key) ? types[0]! : types[types.length - 1]!
-    out[key] = types.length > 1 && types.some(holdsRedacted)
-      ? redacted
-      : guarded(() => encodeAt(type, value[key], walk))
+    InternalRecord.assignProperty(
+      out,
+      key,
+      types.length > 1 && types.some(holdsRedacted)
+        ? redacted
+        : guarded(() => encodeAt(type, value[key], walk))
+    )
   }
   return out
 }
@@ -2111,7 +2131,11 @@ export const encodeArgs = (schema: Schema.Top, value: unknown): Schema.Json => {
       const out: Record<string, Schema.Json> = {}
       for (const key of Object.keys(fields)) {
         if (!Object.hasOwn(value, key)) continue
-        out[key] = guarded(() => encodeAt((fields[key] as Schema.Top).ast, value[key], walk))
+        InternalRecord.assignProperty(
+          out,
+          key,
+          guarded(() => encodeAt((fields[key] as Schema.Top).ast, value[key], walk))
+        )
       }
       return out
     })
@@ -2135,7 +2159,7 @@ const encodeCause = (cause: Cause.Cause<unknown>): typeof CauseWire.Type => ({
  * `{ "~redacted": true }` and rejects those placeholders on decode.
  * Returns `schema` unchanged if it contains no `Schema.Redacted`.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
@@ -2146,13 +2170,13 @@ export const redactSchema = (schema: Schema.Top): Schema.Top =>
  * Encodes any value as JSON, best effort, with the Wire's placeholders for
  * what has no JSON form.
  *
- * @stability unstable
+ * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
 export const structural = (
   value: unknown,
-  seen: Set<unknown> = new Set()
+  seen?: Set<unknown> | undefined
 ): Schema.Json => {
   switch (typeof value) {
     case "string":
@@ -2169,22 +2193,26 @@ export const structural = (
   }
   if (value === null) return null
   if (Redacted.isRedacted(value)) return { "~redacted": true }
-  if (seen.has(value)) return { "~unserialisable": "cycle" }
+  if (seen?.has(value)) return { "~unserialisable": "cycle" }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime())
       ? { "~unserialisable": "Date" }
       : value.toISOString()
   }
-  if (value instanceof Error) {
-    return { name: value.name, message: value.message }
-  }
-  seen.add(value)
+  const visited = seen ?? new Set()
+  visited.add(value)
   try {
-    if (Array.isArray(value)) return value.map((item) => structural(item, seen))
+    if (value instanceof Error) {
+      return {
+        name: guarded(() => structural(value.name, visited)),
+        message: guarded(() => structural(value.message, visited))
+      }
+    }
+    if (Array.isArray(value)) return value.map((item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
-        return structural((value as any).toJSON(), seen)
+        return structural((value as any).toJSON(), visited)
       }
       if (
         value instanceof Map || value instanceof Set ||
@@ -2193,13 +2221,14 @@ export const structural = (
         return { "~unserialisable": value.constructor.name }
       }
     }
-    const out: Record<string, Schema.Json> = {}
-    for (const key of Object.keys(value as object)) {
-      out[key] = structural((value as any)[key], seen)
-    }
-    return out
+    // Preserve `__proto__` as an own property.
+    return Object.fromEntries(
+      Object.keys(value as object).map((key) => [key, guarded(() => structural((value as any)[key], visited))])
+    )
+  } catch {
+    return failed
   } finally {
-    seen.delete(value)
+    visited.delete(value)
   }
 }
 
@@ -2246,7 +2275,7 @@ const utf8Length = (text: string): number => {
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -2348,7 +2377,7 @@ const slotOf = (entry: WireEntry): string => {
  * A defect, such as a throwing WebSocket constructor, is logged and not
  * retried.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -2361,7 +2390,7 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      const outbox = yield* Queue.unbounded<string>()
+      let outbox: Queue.Enqueue<string> | undefined
       const replay: Array<Sent> = []
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2445,7 +2474,7 @@ export const socket = (url: string, options?: {
                 frame
               })
               if (replay.length > size) keep(replay.shift()!)
-              Queue.offerUnsafe(outbox, frame)
+              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
             }
           }),
         { maxEntryBytes: options?.maxEntryBytes }
@@ -2462,18 +2491,25 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        // What's queued is already in the replay buffer, so it's sent from there.
-        const backlog = yield* Effect.map(Queue.clear(outbox), replayed)
-        yield* Effect.forEach(backlog, (frame) => writer.write(frame), {
+        const queue = yield* Queue.unbounded<string>()
+        // Attach the queue and snapshot replay without yielding. Frames encoded
+        // during replay wait in the queue until replay finishes.
+        outbox = queue
+        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
           discard: true
         })
         return yield* Effect.raceFirst(
           Effect.forever(
-            Effect.flatMap(Queue.take(outbox), (frame) => writer.write(frame))
+            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
           ),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          outbox = undefined
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(

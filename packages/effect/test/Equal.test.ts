@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Option from "effect/Option"
+import { Window } from "happy-dom"
 import { describe, expect, it, vi } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
@@ -1664,5 +1665,102 @@ describe("Equal.equals", () => {
       expect(() => Equal.equals(obj1, obj2)).not.toThrow()
       expect(Equal.equals(obj1, obj2)).toBe(false)
     })
+  })
+
+  it("compares DOM nodes and ranges by reference while preserving ordinary objects", async () => {
+    const window = new Window()
+    const other = new Window()
+    try {
+      const { document } = window
+      const detached = document.implementation.createHTMLDocument()
+      const div = document.createElement("div")
+      class Bookmark {
+        constructor(readonly startContainer: unknown, readonly offset: number) {}
+      }
+      class FakeNode {
+        constructor(readonly nodeType: number, readonly ownerDocument: unknown) {}
+      }
+      class SelectionSnapshot {
+        #tag = "SelectionSnapshot"
+        constructor(readonly _start: unknown, readonly endContainer: unknown, readonly collapsed: boolean) {}
+        get startContainer() {
+          return this._start
+        }
+        get [Symbol.toStringTag]() {
+          return this.#tag
+        }
+      }
+      class GuardedNode {
+        #kind = 1
+        constructor(readonly ownerDocument: unknown) {}
+        get nodeType() {
+          return this.#kind
+        }
+        get ELEMENT_NODE() {
+          return this.#kind
+        }
+      }
+      class Interval {
+        constructor(readonly start: number) {}
+        compareBoundaryPoints() {
+          return 0
+        }
+      }
+      class SourceSpan {
+        constructor(readonly start: number, readonly length: number) {}
+        get startOffset() {
+          return this.start
+        }
+        get endOffset() {
+          return this.start + this.length
+        }
+      }
+      class NodeKinds {
+        constructor(readonly kind: number) {}
+        get DOCUMENT_NODE() {
+          return 9
+        }
+      }
+      const makeForeignRecord = window.eval(
+        "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
+      ) as (node: unknown, doc: unknown) => object
+
+      const pairs = [
+        [document, other.document],
+        [document.createElement("div"), document.createElement("div")],
+        [detached.createElement("div"), detached.createElement("div")],
+        [document.createRange(), other.document.createRange()],
+        [detached.createRange(), detached.createRange()]
+      ]
+      for (const [a, b] of pairs) {
+        assert.isTrue(Equal.equals({ a }, { a }))
+        assert.isFalse(Equal.equals({ a }, { a: b }))
+      }
+      assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
+      assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
+      assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+      assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
+      assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
+      assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
+      assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
+      assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
+
+      const custom = (tag: number) =>
+        Object.assign(document.createElement("div"), {
+          tag,
+          [Equal.symbol](that: any) {
+            return that?.tag === tag
+          },
+          [Hash.symbol]() {
+            return tag
+          }
+        })
+      assert.isTrue(Equal.equals(custom(1), custom(1)))
+      assert.isFalse(Equal.equals(custom(1), custom(2)))
+    } finally {
+      await window.happyDOM.close()
+      await other.happyDOM.close()
+    }
   })
 })

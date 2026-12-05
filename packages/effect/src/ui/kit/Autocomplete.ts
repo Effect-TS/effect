@@ -219,7 +219,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -247,7 +247,7 @@ import * as Positioning from "./Positioning.ts"
  * - `row`: the row it's drawn in, for `grid`. Neighbouring items of a
  *   group with the same `row` share a row.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -256,7 +256,7 @@ export const AutocompleteItem = Engine.Item
 /**
  * One suggestion of an `Autocomplete`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -284,7 +284,7 @@ export type AutocompleteItem = typeof AutocompleteItem.Type
  *   trigger and the popup
  * - `"none"`: anything else, such as Enter with nothing highlighted
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -293,7 +293,7 @@ export const AutocompleteChangeReason = Engine.TextReason
 /**
  * Why an `Autocomplete` asks to open, close or change its text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export type AutocompleteChangeReason = typeof AutocompleteChangeReason.Type
  * What moved the highlight: `"keyboard"`, `"pointer"`, or `"none"` for
  * the autocomplete itself, as when it opens or the list changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -312,7 +312,7 @@ export const AutocompleteHighlightReason = Engine.HighlightReason
 /**
  * What moved the highlight.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -331,7 +331,7 @@ export type AutocompleteHighlightReason = typeof AutocompleteHighlightReason.Typ
  *
  * Matching ignores case, accents and punctuation, in the `locale`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -340,7 +340,7 @@ export const AutocompleteFilterMode = Engine.FilterMode
 /**
  * How an `Autocomplete` matches its items against the text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -358,7 +358,7 @@ export type AutocompleteFilterMode = typeof AutocompleteFilterMode.Type
  *   highlighted item's label in the input
  * - `"none"`: every item is drawn, and the input only shows the text
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -372,7 +372,7 @@ export const AutocompleteMode = Schema.Literals([
 /**
  * How an `Autocomplete`'s text relates to its list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -442,7 +442,7 @@ export type AutocompleteMode = typeof AutocompleteMode.Type
  *   `"bottom"` when left out, and the anchor is the input group, or the
  *   input without one.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -483,7 +483,7 @@ export const AutocompleteProps = Schema.Struct({
 /**
  * The props of an `Autocomplete`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -504,7 +504,7 @@ export type AutocompleteProps = typeof AutocompleteProps.Type
  * - `Settled`: reports that the popup's transitions ended, after it
  *   opened or closed.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -523,7 +523,7 @@ export const AutocompleteEvents = UiSchema.TaggedEnum({
 /**
  * What an `Autocomplete` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -534,7 +534,7 @@ export type AutocompleteEvents = typeof AutocompleteEvents.Type
  * the first frame after it opens, `"ending"` while it closes, `null`
  * otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -545,7 +545,7 @@ export type AutocompleteTransitionStatus = Engine.TransitionStatus
  * is `key`, in order, and the same items split into rows by their
  * `row`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -560,7 +560,7 @@ export interface AutocompleteGroup extends Engine.Group {}
  * Each takes an item's text and the query, and ignores case, accents and
  * punctuation. An empty query matches everything.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -579,7 +579,7 @@ export interface AutocompleteFilter extends TextFilter {}
  * filter.contains("Crème brûlée", "creme") // true
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -634,7 +634,7 @@ const engine = Engine.make(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -645,7 +645,7 @@ export const Autocomplete = Html.component({
   message: Engine.Message,
   events: AutocompleteEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({

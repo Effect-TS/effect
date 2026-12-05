@@ -1,8 +1,19 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
-import { AsyncResult } from "effect/reactivity"
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Command, Component, Head, type MessageLog, Query, type Renderer, Route, Router, UiSchema } from "effect/ui"
+import {
+  Command,
+  Component,
+  Head,
+  type MessageLog,
+  Query,
+  type Renderer,
+  Route,
+  Router,
+  UiAtom,
+  UiSchema
+} from "effect/ui"
 import type { HtmlHead } from "effect/ui/html"
 import * as componentQueries from "effect/ui/internal/queries"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -283,6 +294,7 @@ describe("Router", { concurrent: false }, () => {
       })
     })
     const history = Router.memoryHistory("/search?q=x&utm=1")
+    const hashes: Array<string> = []
     const x = routes.Search({ search: { q: "x" } })
     return Effect.gen(function*() {
       const router = yield* Router.Router
@@ -292,24 +304,51 @@ describe("Router", { concurrent: false }, () => {
         (route) => Effect.sync(() => messages.push(route))
       ).pipe(Effect.forkScoped)
       yield* Effect.yieldNow
-      assert.strictEqual(yield* router.replace(x), "navigated")
       assert.strictEqual(yield* router.push(x), "navigated")
       assert.strictEqual(yield* router.patchSearch(x, { q: "x" }), "navigated")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [])
-
       assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=1"])
+
+      assert.strictEqual(yield* router.replace(x), "navigated")
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(messages, [])
+      assert.deepStrictEqual(history.entries(), ["/search?q=x"])
+      assert.strictEqual(router.location().url, "/search?q=x")
+      assert.strictEqual(router.location().seq, 0)
+      assert.strictEqual(router.location().action, "initial")
 
       // A new hash gets one history entry, even when followed twice.
       yield* router.navigate("/search?q=x#top")
       yield* router.navigate("/search?q=x#top")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [x, x])
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
       assert.deepStrictEqual(history.entries(), [
-        "/search?q=x&utm=1",
-        "/search?q=x&utm=1#top"
+        "/search?q=x",
+        "/search?q=x#top"
       ])
-    }).pipe(Effect.provide(Router.memory({ routes, history })))
+
+      // Updating only the query must not scroll back to the unchanged fragment.
+      assert.strictEqual(yield* router.navigate("/search?q=x&utm=2#top", { replace: true }), "navigated")
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(messages, [x, x, x])
+      assert.strictEqual(router.location().url, "/search?q=x&utm=2")
+      assert.strictEqual(router.location().seq, 0)
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
+      assert.deepStrictEqual(history.entries(), [
+        "/search?q=x",
+        "/search?q=x&utm=2#top"
+      ])
+
+      yield* router.navigate("/search?q=x#bio", { replace: true })
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(hashes, ["#top", "#top", "#bio"])
+      assert.deepStrictEqual(history.entries(), [
+        "/search?q=x",
+        "/search?q=x#bio"
+      ])
+    }).pipe(Effect.provide(Router.make({ routes, history, onHash: (hash) => hashes.push(hash) })))
   })
 
   it.effect("reads the current route from memory and static Routers", () =>
@@ -976,23 +1015,127 @@ describe("Router", { concurrent: false }, () => {
   })
 
   it.effect("settles a navigation once the new page's Layer is built", () => {
-    const { layer, settled } = setup()
+    const { history, layer, settled } = setup()
     return run(
       layer,
       Effect.gen(function*() {
+        const router = yield* Router.Router
         const root = yield* mount
         yield* TestHost.settle
-        click(root, "Slow")
+        yield* router.navigate("/slow?token=secret")
         yield* TestHost.settle
         assert.isTrue(root.text().includes("Slow"))
         assert.deepStrictEqual(settled.map((done) => done.title), [
           "Home · App"
         ])
+        // Settlement belongs to the pending entry, even after a hash push creates another entry.
+        yield* router.replace(AppRoute.Slow())
+        yield* router.navigate("/slow#top")
+        yield* router.navigate("/slow?utm=2", { replace: true })
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.deepStrictEqual(settled.map((done) => done.title), [
-          "Home · App",
-          "Slow · App"
+        assert.deepStrictEqual(history.entries(), ["/", "/slow", "/slow?utm=2"])
+        assert.deepStrictEqual(settled.map((done) => [done.title, done.index, done.location.url]), [
+          ["Home · App", 0, "/"],
+          ["Slow · App", 1, "/slow"]
+        ])
+      })
+    )
+  })
+
+  it.effect("defers navigation settlement while Router.unsettled is held", () => {
+    const routes = Route.union({
+      Home: Route.make("/"),
+      First: Route.make("/first"),
+      Second: Route.make("/second")
+    })
+    const Message = UiSchema.TaggedEnum({
+      Changed: { route: routes },
+      Commit: {}
+    })
+    const history = Router.memoryHistory("/")
+    const settled: Array<Router.Settled> = []
+    const summary = () => settled.map((done) => [done.location.seq, done.location.url, done.title])
+    const Root = Component.define({
+      name: "Root",
+      props: Schema.Struct({ route: routes }),
+      model: Schema.Struct({ route: routes, next: Schema.NullOr(routes) }),
+      message: Message
+    }).make({
+      init: ($) => ({ route: $.props.route, next: null }),
+      update: ($, message) =>
+        Message.match(message, {
+          Changed: ({ route }) => ({ ...$.model, next: route }),
+          Commit: () =>
+            $.model.next === null
+              ? $.model
+              : { route: $.model.next, next: null }
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          routes,
+          model.next ?? model.route,
+          (route) => Message.Changed({ route })
+        ),
+        model.next !== null && Router.unsettled
+      ],
+      head: ({ model }) => [Head.title(model.route._tag)],
+      view: (h, model) => h.el("p", model.route._tag)
+    })
+    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
+      init: () => false,
+      update: (_, holding) => holding,
+      subscriptions: ({ model }) => [model && Router.unsettled],
+      view: (h) => h.el("span")
+    })
+    return run(
+      Router.make({ routes, history, onSettled: (done) => settled.push(done) }),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Root, Router.props(routes))
+        const loader = yield* TestHost.mount(Loader, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        const router = yield* Router.Router
+        assert.strictEqual(yield* router.navigate("/first"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/first")
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        // A second navigation before commit supersedes the first without settling either.
+        assert.strictEqual(yield* router.navigate("/second"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/second")
+        assert.deepStrictEqual(history.entries(), ["/", "/first", "/second"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        root.send(Message.Commit())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Second")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
+
+        // Overlapping hold in another root keeps settlement deferred until that root releases.
+        loader.send(true)
+        yield* router.navigate("/")
+        root.send(Message.Commit())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
+
+        loader.send(false)
+        yield* TestHost.settle
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"],
+          [3, "/", "Home"]
         ])
       })
     )
@@ -1667,7 +1810,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     Router.currentRoute(Routes),
     (route) => TestHost.mount(Prefetching.App, { route })
   )
-  const fetched = (root: TestHost.TestRoot<any, any, any>) =>
+  const fetched = (root: TestHost.TestRoot<any, never, any>) =>
     root.fetches().map((
       fetch
     ) => [`${fetch.query}${fetch.logKey}`, fetch.trigger])
@@ -1902,6 +2045,718 @@ describe("Router.prefetch", { concurrent: false }, () => {
         assert.strictEqual(error._tag, "RootCrashed")
       })
     ))
+
+  it.effect("prefetches into the declarer's provided Query.layer() cache", () => {
+    const ScopedRoutes = Route.union({
+      Home: Route.make("/"),
+      Detail: Route.make("/detail")
+    })
+    return Effect.gen(function*() {
+      let runs = 0
+      class GetDetail extends Query.Service<GetDetail>()(
+        "test/PrefetchScopedDetail",
+        {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }
+      ) {
+        static readonly layer = this.toLayer(() => Effect.sync(() => `detail ${++runs}`))
+      }
+      const Detail = Component.define({
+        name: "Detail",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { detail: { query: GetDetail, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.el(
+            "p",
+            AsyncResult.isSuccess(h.queries.detail)
+              ? h.queries.detail.value
+              : "loading"
+          )
+      })
+      const Msg = UiSchema.TaggedEnum({ Changed: { route: ScopedRoutes } })
+      const Shell = Component.define({
+        name: "ScopedShell",
+        props: Schema.Struct({ route: ScopedRoutes }),
+        model: ScopedRoutes,
+        message: Msg
+      }).make({
+        init: ($) => $.props.route,
+        update: (_, message) => message.route,
+        subscriptions: ({ model: route }) => [
+          Router.subscription(
+            ScopedRoutes,
+            route,
+            (changed) => Msg.Changed({ route: changed })
+          ),
+          Router.prefetch(ScopedRoutes, {
+            Home: () => [],
+            Detail: () => [Router.page(Detail, {})]
+          })
+        ],
+        view: (h, route) => route._tag === "Detail" ? Detail(h, { key: "d" }) : h.el("p", "home")
+      }).pipe(Component.provide([Query.layer(), GetDetail.layer]))
+      const router = yield* Router.Router
+      const route = yield* Router.currentRoute(ScopedRoutes)
+      const root = yield* TestHost.mount(Shell, { route })
+      yield* TestHost.settle
+      yield* router.intent("/detail")
+      yield* TestHost.settle
+      assert.strictEqual(runs, 1)
+      assert.isUndefined(root.entry(GetDetail, {}))
+      yield* router.push(ScopedRoutes.Detail())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "detail 1")
+      assert.strictEqual(runs, 1)
+    }).pipe(
+      Effect.provide(Router.memory({ routes: ScopedRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  // Lets a lazy component's `load` resolve.
+  const macrotask = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+
+  const gated = () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { gate, release }
+  }
+
+  const makeLazyApp = () => {
+    const page = gated()
+    const card = gated()
+    const LazyCard = Component.lazy("LazyCard", () => card.gate.then(() => Prefetching.Card))
+    const inits = { count: 0 }
+    const CardPage = Component.define({
+      name: "CardPage",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: GetPerson, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => {
+        inits.count++
+        return {}
+      },
+      update: ($) => $.model,
+      view: (h) => LazyCard(h, { key: "card", props: { id: h.props.id + 100 }, fallback: () => h.text("card") })
+    })
+    const LazyPage = Component.lazy("LazyPage", () => page.gate.then(() => CardPage))
+    // Added to the declared id, so a run can ask for other props on the same route.
+    const shift = { by: 0 }
+    const LazyRoutes = Routes.subset(["Home", "Person"])
+    const Msg = UiSchema.TaggedEnum({ ChangedRoute: { route: LazyRoutes } })
+    const LazyApp = Component.define({
+      name: "LazyApp",
+      props: Schema.Struct({ route: LazyRoutes }),
+      model: Schema.Struct({ route: LazyRoutes }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route }),
+      update: (_, message) => ({ route: message.route }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          LazyRoutes,
+          model.route,
+          (route) => Msg.ChangedRoute({ route })
+        ),
+        Router.prefetch(LazyRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(LazyPage, { id: params.id + shift.by })]
+        })
+      ],
+      view: (h, model) =>
+        h.el(
+          "div",
+          LazyRoutes.match(model.route, {
+            Home: () => h.el("h1", "Home"),
+            Person: (route) =>
+              LazyPage(h, {
+                key: LazyRoutes.print(route),
+                props: { id: route.params.id },
+                fallback: () => h.text("loading")
+              })
+          })
+        )
+    })
+    const mountLazy = Effect.flatMap(
+      Router.currentRoute(LazyRoutes),
+      (route) => TestHost.mount(LazyApp, { route })
+    )
+    return { mountLazy, releasePage: page.release, releaseCard: card.release, inits, shift }
+  }
+
+  it.effect("loads a lazy page and its lazy child on intent and prefetches their queries", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        assert.deepStrictEqual(fetched(root), [])
+        releasePage()
+        yield* macrotask
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
+        releaseCard()
+        yield* macrotask
+        assert.deepStrictEqual(fetched(root), [
+          ["GetPerson{\"id\":1}", "prefetch"],
+          ["GetPerson{\"id\":101}", "prefetch"]
+        ])
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.strictEqual(fetched(root).length, 2)
+      })
+    ))
+
+  it.effect("settles a navigation while a lazy page is still loading without reporting problems", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.navigate("/people/2")
+        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        yield* macrotask
+        assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+      })
+    ))
+
+  it.effect("walks a lazy page once when a click follows a hover during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { inits, mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        yield* router.navigate("/people/1")
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        // One walk and one mount.
+        assert.strictEqual(inits.count, 2)
+      })
+    ))
+
+  it.effect("walks a lazy page again when a click asks for other props during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage, shift } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        shift.by = 10
+        yield* router.navigate("/people/1")
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        // The mount fetches person 1 itself. Person 11 is only the click's.
+        assert.deepStrictEqual(
+          fetched(root).find(([entry]) => entry === "GetPerson{\"id\":11}"),
+          ["GetPerson{\"id\":11}", "prefetch"]
+        )
+      })
+    ))
+
+  it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
+    const HeldRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    type HeldRoutes = typeof HeldRoutes.Type
+    const pending = new Map<number, Deferred.Deferred<string, string>>()
+    let fetches = 0
+    class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchPerson", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "5 seconds"
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => {
+          fetches++
+          const gate = Deferred.makeUnsafe<string, string>()
+          pending.set(id, gate)
+          return Deferred.await(gate)
+        })
+      )
+    }
+    class LoadExtra extends Query.Service<LoadExtra>()("test/AwaitPrefetchExtra", {
+      args: { name: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() => Effect.never)
+    }
+    const PersonPage = Component.define({
+      name: "HeldPerson",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        person: { query: LoadPerson, args: ({ props }) => ({ id: props.id }) },
+        // Prefetch skips this query because its args depend on loaded data.
+        extra: {
+          query: LoadExtra,
+          args: ({ queries }) => AsyncResult.isSuccess(queries.person) ? { name: queries.person.value } : undefined
+        }
+      }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.el(
+          "p",
+          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading"
+        )
+    })
+    const Msg = UiSchema.TaggedEnum({
+      Requested: { route: HeldRoutes },
+      Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
+    })
+    const HeldApp = Component.define({
+      name: "HeldApp",
+      props: Schema.Struct({ route: HeldRoutes }),
+      model: Schema.Struct({
+        route: HeldRoutes,
+        next: Schema.NullOr(HeldRoutes),
+        outcomes: Schema.Array(Router.PrefetchOutcome)
+      }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route, next: null, outcomes: [] }),
+      update: ($, message) =>
+        Msg.match(message, {
+          Requested: ({ route }) =>
+            $.evolve({ next: () => route }).run(
+              Router.awaitPrefetch(HeldRoutes, route, { timeout: "1 second" }).pipe(
+                Command.map((outcome) => Msg.Loaded({ route, outcome }))
+              )
+            ),
+          Loaded: ({ outcome, route }) =>
+            $.model.next === null || HeldRoutes.print($.model.next) !== HeldRoutes.print(route)
+              ? $.model
+              : { route, next: null, outcomes: [...$.model.outcomes, outcome] }
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(HeldRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
+        model.next !== null && Router.unsettled,
+        Router.prefetch(HeldRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(PersonPage, { id: params.id })]
+        })
+      ],
+      view: (h, model) =>
+        HeldRoutes.match(model.route, {
+          Home: () => h.el("p", "Home"),
+          Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
+        })
+    })
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
+      yield* TestHost.settle
+
+      // Hold Home until the declared prefetch settles. The dependent query adds no wait.
+      yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.strictEqual(fetches, 1)
+      yield* Deferred.succeed(pending.get(1)!, "Person 1")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 1")
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
+
+      // A failure settles the wait.
+      yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
+      yield* TestHost.settle
+      yield* Deferred.fail(pending.get(2)!, "boom")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+
+      // Back to a stale route refetches and waits for it.
+      yield* TestClock.adjust("5 seconds")
+      const beforeBack = fetches
+      yield* router.back
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeBack + 1)
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
+      yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 1 fresh")
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
+
+      // A timeout releases the hold while the prefetch continues.
+      yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
+      yield* TestHost.settle
+      const beforeTimeout = fetches
+      yield* TestClock.adjust("1 second")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
+      assert.strictEqual(root.text(), "loading")
+      yield* Deferred.succeed(pending.get(3)!, "Person 3")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 3")
+      assert.strictEqual(fetches, beforeTimeout)
+    }).pipe(
+      Effect.provide(LoadPerson.layer),
+      Effect.provide(LoadExtra.layer),
+      Effect.provide(Router.memory({ routes: HeldRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("awaits deferred walks for lazy pages and lazy children", () => {
+    const LazyRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    const pending = new Map<number, Deferred.Deferred<string>>()
+    class LazyPersonQuery extends Query.Service<LazyPersonQuery>()("test/AwaitLazyPerson", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => {
+          const gate = Deferred.makeUnsafe<string>()
+          pending.set(id, gate)
+          return Deferred.await(gate)
+        })
+      )
+    }
+    const pageGate = gated()
+    const childGate = gated()
+    const ChildComp = Component.define({
+      name: "AwaitLazyChild",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: LazyPersonQuery, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.el("span", AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading-child")
+    })
+    const LazyChild = Component.lazy("AwaitLazyChild", () => childGate.gate.then(() => ChildComp))
+    const PageComp = Component.define({
+      name: "AwaitLazyPage",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: LazyPersonQuery, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.el(
+          "div",
+          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading-page",
+          LazyChild(h, { key: "child", props: { id: h.props.id + 100 }, fallback: () => h.text("fallback") })
+        )
+    })
+    const LazyPage = Component.lazy("AwaitLazyPage", () => pageGate.gate.then(() => PageComp))
+    const Msg = UiSchema.TaggedEnum({ Changed: { route: LazyRoutes } })
+    const LazyShell = Component.define({
+      name: "LazyShell",
+      props: Schema.Struct({ route: LazyRoutes }),
+      model: LazyRoutes,
+      message: Msg
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, m) => m.route,
+      subscriptions: ({ model }) => [
+        Router.subscription(LazyRoutes, model, (route) => Msg.Changed({ route })),
+        Router.prefetch(LazyRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(LazyPage, { id: params.id })]
+        })
+      ],
+      view: (h) => h.el("p", "shell")
+    })
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      yield* TestHost.mount(LazyShell, Router.props(LazyRoutes))
+      yield* TestHost.settle
+
+      const fiber = yield* Effect.forkChild(router.awaitPrefetch(LazyRoutes.Person({ params: { id: 1 } })))
+      yield* TestHost.settle
+      assert.isUndefined(fiber.pollUnsafe())
+
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      assert.isUndefined(fiber.pollUnsafe())
+
+      yield* Deferred.succeed(pending.get(1)!, "P1")
+      yield* TestHost.settle
+      assert.isUndefined(fiber.pollUnsafe())
+
+      childGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      assert.isUndefined(fiber.pollUnsafe())
+
+      yield* Deferred.succeed(pending.get(101)!, "P101")
+      yield* TestHost.settle
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)))
+    }).pipe(
+      Effect.provide(LazyPersonQuery.layer),
+      Effect.provide(Router.memory({ routes: LazyRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("joins the current navigation's settled walk, walks late declarers and ends when its declarer is removed", () => {
+    const JoinRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    let fetches = 0
+    const slow = Deferred.makeUnsafe<string>()
+    class FirstFast extends Query.Service<FirstFast>()("test/AwaitPrefetchJoin", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: 0
+    }) {
+      static readonly layer = this.toLayer(() =>
+        Effect.suspend(() => fetches++ === 0 ? Effect.succeed("fast") : Deferred.await(slow))
+      )
+    }
+    const PersonView = Component.define({
+      name: "JoinPerson",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: FirstFast, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.el("p", "person")
+    })
+    const Shell = Schema.Struct({ declaring: Schema.Boolean, watching: Schema.Boolean })
+    const JoinShell = Component.define({
+      name: "JoinShell",
+      props: Schema.Struct({}),
+      model: Shell,
+      message: Shell
+    }).make({
+      init: () => ({ declaring: true, watching: false }),
+      update: (_, next) => next,
+      subscriptions: ({ model }) => [
+        model.declaring && Router.prefetch(JoinRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(PersonView, { id: params.id })]
+        })
+      ],
+      view: (h, model) => model.watching ? PersonView(h, { key: "p", props: { id: 1 } }) : h.el("p", "shell")
+    })
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* TestHost.mount(JoinShell, {})
+      yield* TestHost.settle
+
+      // Settle the navigation's fetch before waiting, even though it is immediately stale.
+      yield* router.push(JoinRoutes.Person({ params: { id: 1 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 1)
+      // Mounting a watcher starts a new fetch without reopening the navigation's wait.
+      root.send({ declaring: true, watching: true })
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      const joined = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 1 } })))
+      yield* TestHost.settle
+      assert.isDefined(joined.pollUnsafe())
+      assert.strictEqual(fetches, 2)
+      root.send({ declaring: true, watching: false })
+
+      // Removing the declarer ends its part of a wait, and leaves the fetch running.
+      const removed = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 2 } })))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 3)
+      assert.isUndefined(removed.pollUnsafe())
+      root.send({ declaring: false, watching: false })
+      yield* TestHost.settle
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(removed)))
+
+      // Waiting starts a walk for declarations mounted after navigation.
+      yield* router.push(JoinRoutes.Person({ params: { id: 3 } }))
+      yield* TestHost.settle
+      root.send({ declaring: true, watching: false })
+      yield* TestHost.settle
+      const late = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 3 } })))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 4)
+      assert.isUndefined(late.pollUnsafe())
+      yield* Deferred.succeed(slow, "slow")
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(late)))
+    }).pipe(
+      Effect.provide(FirstFast.layer),
+      Effect.provide(Router.memory({ routes: JoinRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("reads shared atoms and owners above the declarer while walking a page", () => {
+    const SharedRoutes = Routes.subset(["Home", "Person"])
+    const Selected = UiAtom.share(Atom.make(2).pipe(Atom.keepAlive), { name: "Selected", schema: Schema.Number })
+    const Bonus = UiAtom.family(
+      Atom.family((id: number) => Atom.make(id).pipe(Atom.keepAlive)),
+      { name: "Bonus", schema: Schema.Number }
+    )
+    const Theme = Component.define({
+      name: "Theme",
+      model: Schema.Number,
+      message: Schema.Never,
+      shares: { value: ({ model }) => model, schema: Schema.Number }
+    }).make({ init: () => 10, update: ($) => $.model })
+    const Detail = Component.define({
+      name: "SharedDetail",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: {
+        selected: Selected,
+        bonus: { provider: Bonus, select: (_, props) => props.id },
+        theme: Theme
+      },
+      queries: {
+        person: {
+          query: GetPerson,
+          args: ({ reads }) => ({ id: reads.selected + reads.theme + reads.bonus })
+        }
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        h.el("p", `${h.reads.bonus}:${AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : ""}`)
+    })
+    const Msg = UiSchema.TaggedEnum({ Changed: { route: SharedRoutes } })
+    const Shell = Component.define({
+      name: "SharedShell",
+      props: Schema.Struct({ route: SharedRoutes }),
+      model: SharedRoutes,
+      message: Msg
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, message) => message.route,
+      subscriptions: ({ model: route }) => [
+        Router.subscription(SharedRoutes, route, (changed) => Msg.Changed({ route: changed })),
+        Router.prefetch(SharedRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(Detail, { id: params.id })]
+        })
+      ],
+      view: (h, route) =>
+        route._tag === "Person"
+          ? Detail(h, { key: SharedRoutes.print(route), props: { id: route.params.id } })
+          : h.el("p", "home")
+    })
+    const Root = Component.define({
+      name: "SharedRoot",
+      props: Schema.Struct({ route: SharedRoutes }),
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => Theme(h, { key: "t", view: () => Shell(h, { key: "s", props: { route: h.props.route } }) })
+    })
+    return prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const route = yield* Router.currentRoute(SharedRoutes)
+        const root = yield* TestHost.mount(Root, { route })
+        yield* TestHost.settle
+        yield* router.intent("/people/5")
+        yield* TestHost.settle
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":17}", "prefetch"]])
+        yield* router.navigate("/people/5")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "5:Person 17")
+        assert.strictEqual(fetched(root).length, 1)
+      }).pipe(Effect.provide(AtomRegistry.layer))
+    )
+  })
+
+  it.effect("skips a reader behind Component.provide when the declarer has no AtomRegistry", () => {
+    const ScopedRoutes = Routes.subset(["Home", "Person"])
+    const Selected = UiAtom.share(Atom.make(3).pipe(Atom.keepAlive), { name: "Selected", schema: Schema.Number })
+    const Detail = Component.define({
+      name: "ProvidedAtomDetail",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { selected: Selected },
+      queries: { person: { query: GetPerson, args: ({ reads }) => ({ id: reads.selected }) } }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("p", AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading")
+    }).pipe(Component.provide(AtomRegistry.layer))
+    const Msg = UiSchema.TaggedEnum({ Changed: { route: ScopedRoutes } })
+    const Shell = Component.define({
+      name: "NoRegistryShell",
+      props: Schema.Struct({ route: ScopedRoutes }),
+      model: ScopedRoutes,
+      message: Msg
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, message) => message.route,
+      subscriptions: ({ model: route }) => [
+        Router.subscription(ScopedRoutes, route, (changed) => Msg.Changed({ route: changed })),
+        Router.prefetch(ScopedRoutes, {
+          Home: () => [],
+          Person: () => [Router.page(Detail)]
+        })
+      ],
+      view: (h, route) => route._tag === "Person" ? Detail(h, { key: ScopedRoutes.print(route) }) : h.el("p", "home")
+    })
+    return prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const route = yield* Router.currentRoute(ScopedRoutes)
+        const root = yield* TestHost.mount(Shell, { route })
+        yield* TestHost.settle
+        yield* router.intent("/people/3")
+        yield* TestHost.settle
+        assert.deepStrictEqual(fetched(root), [])
+        yield* router.navigate("/people/3")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Person 3")
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":3}", "watch"]])
+      })
+    )
+  })
 })
 
 describe("Router throttle", { concurrent: false }, () => {

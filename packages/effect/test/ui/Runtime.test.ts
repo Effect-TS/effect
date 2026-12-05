@@ -44,6 +44,7 @@ import { Locator, Story, TestHost } from "effect/ui/testing"
 import { vi } from "vitest"
 import { Counter, CounterMessage } from "./fixtures/components.ts"
 import { Tiny, type TinyField } from "./fixtures/vocabulary.ts"
+import { getGc } from "./utils/gc.ts"
 
 const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(TestHost.layer()))
 const tags = (
@@ -1420,7 +1421,7 @@ describe("Runtime", () => {
         ])
       })))
 
-    it.effect("tells a headless child, which h.keepAlive can't keep, to keep a component with a view", () =>
+    it.effect("tells a headless child, which Component.child can't bind, to wrap it in a component with a view", () =>
       provideHost(Effect.gen(function*() {
         const Tracker = Component.define({ name: "Tracker", model: Schema.Null, message: Schema.Never })
           .make({ init: ($) => $.set(null).run(Hold.make()), update: ($) => $.model, parts: () => ({}) })
@@ -3052,6 +3053,87 @@ describe("Runtime", () => {
         yield* TestHost.settle
         assert.strictEqual(root.log().length, before + added.length)
       })))
+
+    it.effect("onPropsChange sends its message before the first render with the new props, and syncs once", () =>
+      provideHost(Effect.gen(function*() {
+        const Props = Schema.Struct({ value: Schema.String })
+        const Message = UiSchema.TaggedEnum({ Reset: { value: Schema.String, from: Schema.String } })
+        const drawn: Array<string> = []
+        const Draft = Component.define({
+          name: "Draft",
+          props: Props,
+          model: Schema.String,
+          message: Message
+        }).make({
+          onPropsChange: (props, previous) => Message.Reset({ value: props.value, from: previous.value }),
+          init: ($) => $.props.value,
+          update: (_, { from, value }) => `${from}>${value}`,
+          view: (h, model) => {
+            drawn.push(`${h.props.value} ${model}`)
+            return h.el("span", model)
+          },
+          // Keyed on props and Model, so a sync before the Update would restart it twice.
+          subscriptions: ({ model, props }) => [
+            Subscription.make("draft", `${props.value} ${model}`, () => Stream.never)
+          ]
+        })
+        const Host = Component.define({ name: "Host", model: Props, message: Props }).make({
+          init: () => ({ value: "a" }),
+          update: (_, next) => next,
+          view: (h, model) => h.el("div", Draft(h, { key: "d", props: model }))
+        })
+        const root = yield* TestHost.mount(Host, {})
+        yield* TestHost.settle
+        const at = root.log().length
+        const added = () => root.log().slice(at).filter((entry) => "path" in entry && entry.path === "/Host/Draft[d]")
+
+        root.send({ value: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(drawn, ["a a", "b a>b"])
+        assert.deepStrictEqual(added().map((entry) => entry._tag), [
+          "PropsChanged",
+          "Update",
+          "SubscriptionStopped",
+          "SubscriptionStarted"
+        ])
+        const update = added()[1]
+        assert.deepStrictEqual(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
+      })))
+
+    it.effect("an onPropsChange whose message changes the props again fails the child, and separate setProps calls don't", () =>
+      provideHost(Effect.gen(function*() {
+        const Echo = Component.define({
+          name: "Echo",
+          props: Schema.Struct({ count: Schema.Number }),
+          model: Schema.Null,
+          message: Schema.Literal("Changed"),
+          events: Schema.Literal("Bumped")
+        }).make({
+          onPropsChange: () => "Changed" as const,
+          init: () => null,
+          update: ($) => $.set(null).emit("Bumped"),
+          view: (h) => h.el("span", String(h.props.count))
+        })
+        const Loop = Component.define({ name: "Loop", model: Schema.Number, message: Schema.Literal("Bump") }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          view: (h, count) =>
+            h.el(
+              "div",
+              Echo(h, { key: "e", props: { count }, onEmit: () => "Bump", fallback: () => h.text("looped") })
+            )
+        })
+        const root = yield* TestHost.mount(Loop, {})
+        root.send("Bump")
+        yield* TestHost.settle
+        const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
+        assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
+
+        const burst = yield* TestHost.mount(Echo, { count: 0 })
+        for (let count = 1; count <= 150; count++) burst.setProps({ count })
+        yield* TestHost.settle
+        assert.strictEqual(burst.text(), "150")
+      })))
   })
 
   describe("provided Layers", () => {
@@ -3842,7 +3924,7 @@ describe("Runtime", () => {
         root.send(Message.Stop())
         yield* TestHost.settle
 
-        assert.strictEqual(MessageLog.wireVersion, 1)
+        assert.strictEqual(MessageLog.wireVersion, 2)
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map((entry) =>
           Schema.decodeUnknownSync(MessageLog.Wire)(
@@ -3941,6 +4023,162 @@ describe("Runtime", () => {
           "MessageLog: the connection to ws://log failed, not retrying"
         ]])
       }))
+
+    it.effect("socket drops frames while disconnected and replays in order on reconnect", () => {
+      const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher()
+      return Effect.scoped(Effect.gen(function*() {
+        const sent: Array<string | number> = []
+        let log: MessageLog.MessageLog
+        let open = true
+        let closePeer: (() => void) | undefined
+        let reconnecting = false
+        const record = (seq: number, app: string) =>
+          log.record({ _tag: "SessionStarted", session: "s", seq, at: seq, app })
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: open ? 1 : 3,
+          addEventListener(type, listener) {
+            if (type === "close") closePeer = () => listener({ code: 1006 })
+          },
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            const frame = JSON.parse(String(data))
+            sent.push(frame._tag === "Hello" ? frame._tag : frame.seq)
+            if (frame._tag === "Hello" && reconnecting) {
+              record(80, "during")
+              // Force encoding during replay to verify it queues behind replayed frames.
+              dispatcher.flush()
+            }
+          }
+        }))
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { buffer: 2 }).pipe(Layer.provide(ws))
+        )
+        log = Context.get(context, MessageLog.MessageLog)
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello"])
+
+        sent.length = 0
+        open = false
+        closePeer!()
+        yield* TestClock.adjust(10)
+
+        const payload = "x".repeat(262_144)
+        // getGc uses Node's V8 flags, unavailable on Bun and Deno.
+        const gc = process.versions.bun === undefined && process.versions.deno === undefined
+          ? yield* Effect.promise(getGc)
+          : undefined
+        let before = 0
+        if (gc !== undefined) {
+          gc()
+          before = process.memoryUsage().heapUsed
+        }
+        for (let seq = 0; seq < 80; seq++) record(seq, payload)
+        yield* TestClock.adjust(10)
+        if (gc !== undefined) {
+          gc()
+          assert.isBelow(process.memoryUsage().heapUsed - before, 4 * 1024 * 1024)
+        }
+        assert.deepStrictEqual(sent, [])
+
+        open = true
+        reconnecting = true
+        yield* TestClock.adjust(200)
+        record(81, "after")
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello", 77, 78, 79, 80, 81])
+      })).pipe(
+        Effect.provide(Logger.layer([])),
+        Effect.provideService(Scheduler.Scheduler, {
+          executionMode: "sync",
+          shouldYield: () => false,
+          makeDispatcher: () => dispatcher
+        })
+      )
+    })
+
+    it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const sent: Array<MessageLog.Wire> = []
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: 1,
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            sent.push(Schema.decodeUnknownSync(MessageLog.Wire)(JSON.parse(String(data))))
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          props: Schema.Struct({ label: Schema.String, handle: Schema.Any }),
+          model: Schema.Struct({ handle: Schema.Any }),
+          message: Schema.Never
+        }).make({
+          init: ($) => ({ handle: $.props.handle }),
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { maxEntryBytes: 1_000 }).pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        yield* TestClock.adjust(10)
+
+        const handle: Record<string, unknown> = { kind: "view", ["__proto__"]: "keep" }
+        const error = Object.assign(new Error("x"), { message: handle })
+        Object.defineProperty(error, "name", {
+          get: () => {
+            throw new Error("boom")
+          }
+        })
+        handle.error = error
+        handle.self = handle
+        log.record({
+          _tag: "Mounted",
+          seq: 1,
+          at: 0,
+          session: "s",
+          path: "/Editor",
+          instance: 1,
+          component: Editor,
+          props: { label: "main", handle },
+          model: { handle },
+          commands: [],
+          events: [],
+          adopted: false
+        })
+        log.record({
+          _tag: "SessionStarted",
+          seq: 2,
+          at: 1,
+          session: "s",
+          app: "after"
+        })
+        yield* TestClock.adjust(10)
+        yield* Effect.yieldNow
+        yield* Effect.yieldNow
+
+        const sanitized = {
+          kind: "view",
+          ["__proto__"]: "keep",
+          error: {
+            name: { "~unserialisable": "encode" },
+            message: { "~unserialisable": "cycle" }
+          },
+          self: { "~unserialisable": "cycle" }
+        }
+        assert.deepStrictEqual(sent.map((frame) => frame._tag), [
+          "Hello",
+          "Mounted",
+          "SessionStarted"
+        ])
+        const mounted = sent[1] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
+        assert.deepStrictEqual(mounted.props, { label: "main", handle: sanitized })
+        assert.deepStrictEqual(mounted.model, { handle: sanitized })
+        const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
+        assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+      })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
       Effect.gen(function*() {
@@ -4533,6 +4771,25 @@ describe("Runtime", () => {
       assert.notInclude(JSON.stringify(encoded), "must-not-log")
     })
 
+    it("the Wire keeps a __proto__ key as data, in args and in a record's fallback", () => {
+      const Upload = Command.make(
+        "Upload",
+        {
+          args: {
+            ["__proto__"]: Schema.NumberFromString,
+            files: Schema.Record(Schema.String, Schema.instanceOf(File))
+          }
+        },
+        () => Effect.succeed(1)
+      )
+      const file = new File(["x"], "a.txt")
+      const command = Upload.make({ ["__proto__"]: 1, files: { ["__proto__"]: file } } as any)
+      assert.strictEqual(
+        JSON.stringify(MessageLog.encodeCommand(command).args),
+        `{"__proto__":"1","files":{"__proto__":{}}}`
+      )
+    })
+
     it("the Wire redacts a key that two record signatures match, through the codec and in the fallback", () => {
       const EncodedSecret = Schema.Redacted(Schema.String).pipe(
         Schema.decodeTo(
@@ -4820,10 +5077,12 @@ describe("Runtime", () => {
         session: "s",
         query: "users/GetUser",
         logKey: `{"id":"1"}`,
-        trigger: "visibility",
+        trigger: "watch",
         restart: false,
         inWindow: false,
-        stored: true
+        stored: true,
+        empty: true,
+        watcher: "/App/User[1]"
       }
       const wire = MessageLog.makeEncoder().encode(entry)
       assert.deepStrictEqual(wire, entry)
@@ -4833,6 +5092,20 @@ describe("Runtime", () => {
         ),
         wire
       )
+      // DevTools must still accept v1 fetch frames.
+      const v1 = {
+        _tag: "FetchStarted",
+        seq: 3,
+        at: 10,
+        session: "s",
+        query: "users/GetUser",
+        logKey: `{"id":"1"}`,
+        trigger: "visibility",
+        restart: false,
+        inWindow: false,
+        stored: true
+      } as const
+      assert.deepStrictEqual(Schema.decodeUnknownSync(MessageLog.Wire)(v1), v1)
     })
 
     it("Redacted values in component Schemas are sent as placeholders", () => {
@@ -5462,40 +5735,42 @@ describe("Runtime", () => {
         provideHost
       ))
 
-    it.effect("a beforeCommit mount starts before the host's commit, and another after it", () => {
+    it.effect("a beforeCommit mount starts and updates before the host's commit, and another after it", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
-      const Before = Mount.make(
-        "Before",
-        { args: {}, beforeCommit: true },
-        () => Effect.sync(() => (order.push("before"), Component.noop))
-      )
-      const After = Mount.make(
-        "After",
-        { args: {} },
-        () => Effect.sync(() => (order.push("after"), Component.noop))
-      )
-      const Msg = UiSchema.TaggedEnum({ Show: {} })
-      const Shows = Component.define({
-        name: "Shows",
-        model: Schema.Boolean,
+      const track = (name: string, beforeCommit: boolean) =>
+        Mount.make(
+          name,
+          { args: { n: Schema.Number }, beforeCommit },
+          (_node, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`${name} ${n}`)))
+              .pipe(Effect.as(Component.noop))
+        )
+      const Before = track("before", true)
+      const After = track("after", false)
+      const Msg = UiSchema.TaggedEnum({ Advance: {} })
+      const Counter = Component.define({
+        name: "Counter",
+        model: Schema.Number,
         message: Msg,
         elements: Tiny
       }).make({
-        init: () => false,
-        update: () => true,
-        view: (h, shown) =>
-          shown
-            ? h.box(h.field.onMount(After()), h.field.onMount(Before()))
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          n > 0
+            ? h.box(h.field.onMount(After({ n })), h.field.onMount(Before({ n })))
             : h.box()
       })
       return Effect.gen(function*() {
-        const root = yield* TestHost.mount(Shows, {})
+        const root = yield* TestHost.mount(Counter, {})
         yield* TestHost.settle
         order.length = 0
-        root.send(Msg.Show())
+        root.send(Msg.Advance())
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["before", "commit", "after"])
+        root.send(Msg.Advance())
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["before 1", "commit", "after 1", "before 2", "commit", "after 2"])
       }).pipe(
         Effect.provide(
           Renderer.layer({
@@ -5507,6 +5782,116 @@ describe("Runtime", () => {
             }
           })
         ),
+        provideHost
+      )
+    })
+
+    it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
+      let stream: Stream.Stream<{ readonly n: number }> | undefined
+      let sample = false
+      let duringCommit: Option.Option<{ readonly n: number }> | undefined
+      const host = TestHost.makeHost()
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) => Effect.sync(() => (stream = changes, Component.noop))
+      )
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) => h.field.onMount(Watch({ n }))
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        root.send(1)
+        yield* TestHost.settle
+        sample = true
+        root.send(2)
+        yield* TestHost.settle
+        assert.deepStrictEqual(duringCommit, Option.some({ n: 1 }))
+        assert.deepStrictEqual(yield* Stream.runHead(stream!), Option.some({ n: 2 }))
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            if (sample) duringCommit = Effect.runSync(Stream.runHead(stream!))
+          }
+        })),
+        provideHost
+      )
+    })
+
+    it.effect("skips superseded and removed mount deliveries across a re-entrant host commit", () => {
+      const order: Array<string> = []
+      const host = TestHost.makeHost()
+      let redraw: (() => void) | undefined
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) =>
+          Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
+            .pipe(Effect.as(Component.noop))
+      )
+      const Gone = Mount.make(
+        "Gone",
+        { args: {} },
+        () => Effect.sync(() => order.push("gone")).pipe(Effect.as(Component.noop))
+      )
+      const Child = Component.define({
+        name: "Child",
+        model: Schema.Null,
+        message: Schema.Literal("Ping"),
+        elements: Tiny
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.label.on("click", "Ping").children("ping")
+      })
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) =>
+          h.box(
+            h.field.onMount(Watch({ n })),
+            Child(h, {}),
+            n === 1 ? h.field.onMount(Gone()) : null
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        order.length = 0
+        redraw = () => {
+          redraw = undefined
+          root.send(2)
+          click(root, "ping")
+        }
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            order.push("commit")
+            redraw?.()
+          }
+        })),
         provideHost
       )
     })
@@ -6330,6 +6715,15 @@ describe("Runtime", () => {
       assert.isUndefined(Renderer.instanceAt(root, row))
     })))
 
+  it.effect("TestHost.Root.instance sends a message to a child by its number", () =>
+    provideHost(Effect.gen(function*() {
+      const root = yield* TestHost.mount(List, { ids: ["a", "b"] })
+      const mounted = root.log().find((entry) => entry._tag === "Mounted" && entry.path === "/List/Row[b]")
+      yield* root.instance((mounted as MessageLog.InstanceBase).instance)!.dispatch(RowMessage.Bump())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "a:0b:1")
+    })))
+
   it.effect("a LayerMap shares one build per key between unrelated components", () =>
     provideHost(Effect.gen(function*() {
       class Greeter extends Context.Service<Greeter, { readonly room: string }>()(
@@ -6784,6 +7178,280 @@ describe("Runtime", () => {
         yield* TestHost.settle
         // The cache is the root's, by read and args: within staleTime the entry "a" fetched is reused.
         assert.strictEqual(root.text(), "b:ab")
+      })))
+
+    it.effect("a keyed provide with Query.layer() scopes the cache to its subtree and starts fresh on a key change", () =>
+      provideHost(Effect.gen(function*() {
+        let signedIn = "a"
+        let runs = 0
+        class GetInbox extends Query.Service<GetInbox>()("test/ScopedInbox", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sync(() => `inbox of ${signedIn} (run ${++runs})`))
+        }
+        const Inbox = Component.define({
+          name: "Inbox",
+          model: Schema.Struct({}),
+          message: Schema.Never,
+          queries: { inbox: { query: GetInbox, args: () => ({}) } }
+        }).make({
+          init: () => ({}),
+          update: {},
+          view: (h) =>
+            h.text(
+              AsyncResult.isSuccess(h.queries.inbox)
+                ? h.queries.inbox.value
+                : "loading"
+            )
+        })
+        const ScopeView = Component.define({
+          name: "Scope",
+          props: Schema.Struct({ person: Schema.String }),
+          model: Schema.Struct({}),
+          message: Schema.Never
+        }).make({
+          init: () => ({}),
+          update: {},
+          view: (h) => Inbox(h, { key: "inbox" })
+        })
+        const Scope = Component.provide(ScopeView, {
+          key: (props) => props.person,
+          layer: () => Layer.mergeAll(Query.layer(), GetInbox.layer)
+        })
+        const App = Component.provide(
+          Component.define({
+            name: "App",
+            model: Schema.String,
+            message: Schema.String
+          }).make({
+            init: () => "a",
+            update: (_, person) => person,
+            view: (h, person) =>
+              h.el(
+                "div",
+                Scope(h, { key: "scope", props: { person } }),
+                "|",
+                Inbox(h, { key: "outer" })
+              )
+          }),
+          GetInbox.layer
+        )
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "inbox of a (run 1)|inbox of a (run 2)")
+        assert.strictEqual(root.fetches().length, 2)
+        signedIn = "b"
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "inbox of b (run 3)|inbox of a (run 2)")
+        assert.strictEqual(root.fetches().length, 3)
+      })))
+
+    it.effect("a keyed provide with Query.layer() interrupts in-flight fetches on a key change", () =>
+      provideHost(Effect.gen(function*() {
+        let signedIn = "a"
+        let interrupted = 0
+        class GetInbox extends Query.Service<GetInbox>()(
+          "test/ScopedInboxSlow",
+          {
+            success: Schema.String,
+            error: Schema.Never,
+            staleTime: "1 minute"
+          }
+        ) {
+          static readonly layer = this.toLayer(() =>
+            signedIn === "a"
+              ? Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    interrupted++
+                  })
+                )
+              )
+              : Effect.succeed(`inbox of ${signedIn}`)
+          )
+        }
+        const View = Component.define({
+          name: "ScopedSlow",
+          model: Schema.String,
+          message: Schema.String,
+          queries: { inbox: { query: GetInbox, args: () => ({}) } }
+        }).make({
+          init: () => "a",
+          update: (_, person) => person,
+          view: (h) =>
+            h.text(
+              AsyncResult.isSuccess(h.queries.inbox)
+                ? h.queries.inbox.value
+                : "loading"
+            )
+        })
+        const Scoped = Component.provide(View, {
+          key: (_, person) => person,
+          layer: () => Layer.mergeAll(Query.layer(), GetInbox.layer)
+        })
+        const root = yield* TestHost.mount(Scoped, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(
+          root.pending().map((p) => p._tag === "Fetch" ? p.query : p._tag),
+          ["test/ScopedInboxSlow"]
+        )
+        signedIn = "b"
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(interrupted, 1)
+        assert.strictEqual(root.text(), "inbox of b")
+        assert.deepStrictEqual(root.pending(), [])
+      })))
+
+    it.effect("a Command issued in the flush that changes a keyed provide's key invalidates its new cache", () =>
+      provideHost(Effect.gen(function*() {
+        let runs = 0
+        class Get extends Query.Service<Get>()("test/KeyedCacheCmdGet", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sync(() => `run ${++runs}`))
+        }
+        class Slow extends Command.Service<Slow>()("test/KeyedCacheCmdSlow", {
+          args: {},
+          success: Schema.Void,
+          invalidates: () => [Get]
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sleep("1 second"))
+        }
+        const CmdMsg = UiSchema.TaggedEnum({
+          Move: { room: Schema.String },
+          Done: {}
+        })
+        const View = Component.define({
+          name: "KeyedCacheCmd",
+          model: Schema.String,
+          message: CmdMsg,
+          queries: { get: { query: Get, args: () => ({}) } }
+        }).make({
+          init: () => "a",
+          update: ($, message) =>
+            CmdMsg.match(message, {
+              Move: ({ room }) => $.set(room).run(Slow.make().pipe(Command.as(CmdMsg.Done()))),
+              Done: () => $.model
+            }),
+          view: (h, room) =>
+            h.text(
+              `${room}:${
+                AsyncResult.isSuccess(h.queries.get)
+                  ? h.queries.get.value
+                  : "loading"
+              }`
+            )
+        })
+        const Room = Component.provide(View, {
+          key: (_, room) => room,
+          layer: () => Layer.mergeAll(Query.layer(), Get.layer, Slow.layer)
+        })
+        const root = yield* TestHost.mount(Room, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a:run 1")
+        root.send(CmdMsg.Move({ room: "b" }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "b:run 2")
+        yield* TestClock.adjust("2 seconds")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "b:run 3")
+      })))
+
+    it.effect("pending() tracks a loading fallback's scoped fetch until its bound child is unplaced", () =>
+      provideHost(Effect.gen(function*() {
+        class GetFallback extends Query.Service<GetFallback>()("test/ParkedFallbackQuery", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.never)
+        }
+        const Spinner = Component.provide(
+          Component.define({
+            name: "ParkedSpinner",
+            model: Schema.Struct({}),
+            message: Schema.Never,
+            queries: { data: { query: GetFallback, args: () => ({}) } }
+          }).make({
+            init: () => ({}),
+            update: {},
+            view: (h) => h.text("spin")
+          }),
+          Layer.mergeAll(Query.layer(), GetFallback.layer)
+        )
+        const LazyChild = Component.lazy(
+          "ParkedLoaded",
+          () => new Promise<Component.Mountable<{}, never, never>>(() => {})
+        )
+        const Host = Component.define({
+          name: "ParkedHost",
+          model: Schema.Struct({ open: Schema.Boolean, alive: Schema.Boolean }),
+          message: Schema.String,
+          children: ($) => ({ p: $.model.alive && Component.child(LazyChild, { key: "p" }) })
+        }).make({
+          init: () => ({ open: true, alive: true }),
+          update: (_, message) => message === "park" ? { open: false, alive: true } : { open: false, alive: false },
+          view: (h, model) =>
+            h.el("div", model.open ? h.children.p({ fallback: () => Spinner(h, { key: "sp" }) }) : null)
+        })
+        const drain = TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        const pendingQueries = (root: TestHost.TestRoot<any, any, any>) =>
+          root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : [])
+        const root = yield* TestHost.mount(Host, {})
+        yield* drain
+        assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
+        root.send("park")
+        yield* drain
+        assert.deepStrictEqual(pendingQueries(root), [])
+        root.send("drop")
+        yield* drain
+        assert.deepStrictEqual(pendingQueries(root), [])
+      })))
+
+    it.effect("pending() tracks the scoped fetch of a bound child its view doesn't place", () =>
+      provideHost(Effect.gen(function*() {
+        class GetUnplaced extends Query.Service<GetUnplaced>()("test/UnplacedQuery", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.never)
+        }
+        const Loader = Component.provide(
+          Component.define({
+            name: "UnplacedLoader",
+            model: Schema.Struct({}),
+            message: Schema.Never,
+            queries: { data: { query: GetUnplaced, args: () => ({}) } }
+          }).make({
+            init: () => ({}),
+            update: {},
+            view: (h) => h.text("loading")
+          }),
+          Layer.mergeAll(Query.layer(), GetUnplaced.layer)
+        )
+        const Host = Component.define({
+          name: "UnplacedHost",
+          model: Schema.Null,
+          message: Schema.Never,
+          children: () => ({ loader: Component.child(Loader, { key: "l" }) })
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("div")
+        })
+        const root = yield* TestHost.mount(Host, {})
+        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        assert.deepStrictEqual(root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : []), [
+          "test/UnplacedQuery"
+        ])
       })))
 
     /** A Layer that logs its release. */

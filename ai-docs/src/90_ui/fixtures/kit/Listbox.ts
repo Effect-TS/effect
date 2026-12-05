@@ -2,9 +2,9 @@ import { Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 
-// `kit/` holds components that belong to no feature: a design system's
-// behaviour, shared by every feature. A headless one owns the state, the
-// keyboard and the ARIA, and has no markup. Each feature draws its own.
+// `kit/` holds a design system's behaviour and imports no app code. A
+// headless part owns the state, the keyboard and the ARIA, and has no
+// markup. Each component that uses it draws its own.
 
 // The rows are data in props, as Schemas. A row carries what the Listbox
 // needs to filter, step and announce it: an id, a label and whether it can be

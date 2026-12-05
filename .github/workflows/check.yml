@@ -39,14 +39,13 @@ jobs:
             exit 1
           fi
 
-  # Each type check takes several minutes on a slow runner, so they run in
-  # parallel instead of sharing one job's timeout.
+  # Separate timeout budgets leave headroom for runners that are 2-3x slower than usual.
   types-matrix:
     name: Types (${{ matrix.name }})
     runs-on: namespace-profile-linux-small
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -60,9 +59,13 @@ jobs:
           - name: Deno
             deno: v2.9.6
             command: deno check .
-          - name: Tests
+          # Keep these versions in sync with the `test-types` target in package.json.
+          - name: Tests TS 5.9
             deno: ""
-            command: pnpm test-types --target '>=5.9'
+            command: pnpm test-types --target 5.9
+          - name: Tests TS 6.0
+            deno: ""
+            command: pnpm test-types --target 6.0
           - name: Alchemy
             deno: ""
             command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
@@ -125,7 +128,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: base
-          ref: ${{ github.event.pull_request.base.ref }}
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Set strip internals config
         run: |
           sed -i 's/"stripInternal": false/"stripInternal": true/' tsconfig.base.json
@@ -138,12 +141,24 @@ jobs:
           pnpm build
       - name: Compare bundle size
         run: node ./packages/tools/bundle/src/bin.ts compare --base-dir base/packages/tools/bundle/fixtures
+      - name: Compare UI bundle size
+        run: |
+          ui_base_dir="$(mktemp -d "${{ runner.temp }}/ui-base.XXXXXX")"
+          trap 'rm -rf "${ui_base_dir}"' EXIT
+          ui_base="${ui_base_dir}/base.json"
+          if ! GITHUB_STEP_SUMMARY="" node ./packages/effect/benchmark/ui/bundle-size/run.mjs --package base/packages/effect --json "${ui_base}"; then
+            rm -f "${ui_base}"
+            echo "::warning::Base UI bundle size measurement was unavailable; reporting HEAD measurements without base deltas."
+          fi
+          node ./packages/effect/benchmark/ui/bundle-size/run.mjs --base "${ui_base}" --output ui-stats.txt
       - name: Upload stats artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: bundle-stats
-          path: stats.txt
+          path: |
+            stats.txt
+            ui-stats.txt
           if-no-files-found: error
 
   test:
@@ -166,10 +181,9 @@ jobs:
             node: ""
             deno: ""
             bun: ""
-            # The full suite exceeds Node's default ~2 GiB heap on this runner.
             # The effect/ui suites run in jobs of their own below, as one run of
             # everything exceeds this runner's memory.
-            command: EFFECT_UI_TESTS=0 NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
+            command: EFFECT_UI_TESTS=0 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
             node: 24
@@ -201,8 +215,8 @@ jobs:
             bun: ""
             flush: "1"
             command: pnpm test-ui
-          # One Deno run of everything exceeds the runner's memory, so the effect/ui
-          # tests get their own job. The host packages are Node-only.
+          # One Deno or Bun run of everything exceeds the runner's memory, so the
+          # effect/ui tests get their own job. The host packages are Node-only.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
@@ -216,7 +230,11 @@ jobs:
             deno: ""
             bun: 1.4.5
             pg-lifecycle: true
-            command: bun run --bun vitest run --max-concurrency=10
+            command: EFFECT_UI_TESTS=0 bun run --bun vitest run --max-concurrency=10
+          - runtime: Bun (effect/ui)
+            deno: ""
+            bun: 1.4.5
+            command: bun run --bun vitest run --project effect --project effect-isolated test/ui/ --max-concurrency=10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 

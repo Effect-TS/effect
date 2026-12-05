@@ -352,6 +352,20 @@ describe("Effect", () => {
         assert.strictEqual(trace.name, "test span")
       }))
 
+    it("failure keeps the stack frame of the innermost traced call", () => {
+      const inner = Effect.fn("inner")(function*() {
+        return yield* Effect.fail("boom")
+      })
+      const outer = Effect.fn("outer")(function*() {
+        return yield* inner()
+      })
+      const exit = Effect.runSyncExit(outer())
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        assert.strictEqual(Context.getUnsafe(Cause.annotations(exit.cause), Cause.StackTrace).name, "inner")
+      }
+    })
+
     it("failure without a current frame has no stack annotation and reuses the original exit", () => {
       const failure = Exit.fail("boom")
       const exit = Effect.runFork(failure).pollUnsafe()
@@ -473,6 +487,19 @@ describe("Effect", () => {
       Effect.tap((_) => Effect.sync(() => assert.strictEqual(_, "A"))),
       Effect.provideService(ATag, "A")
     ))
+
+  it.effect("provideService call forms", () =>
+    Effect.gen(function*() {
+      class Name extends Context.Service<Name, string>()("Name") {}
+      const greet = Effect.map(Name, (name) => `hello ${name}`)
+      const provide = Effect.provideService(Name)
+      assert.deepStrictEqual([
+        yield* Effect.provideService(greet, Name, "first"),
+        yield* greet.pipe(Effect.provideService(Name, "last")),
+        yield* provide(greet, "curried first"),
+        yield* greet.pipe(provide("curried last"))
+      ], ["hello first", "hello last", "hello curried first", "hello curried last"])
+    }))
 
   describe("fromOption", () => {
     it.effect("from a some", () =>
@@ -5971,6 +5998,24 @@ describe("Effect", () => {
         })
       })
     }
+
+    it("resumes a fiber whose captured async context can no longer be entered", () => {
+      let resume!: (effect: Effect.Effect<string>) => void
+      const fiber = Effect.runFork(Effect.callback<string>((cb) => {
+        resume = cb
+      }))
+      // Cloudflare Workers refuses to enter a context captured during a request that has ended.
+      // The resume is synchronous, so the global mock is restored before other tests run.
+      const spy = vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
+        throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
+      })
+      try {
+        resume(Effect.succeed("resumed"))
+      } finally {
+        spy.mockRestore()
+      }
+      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed("resumed"))
+    })
 
     // Bun's async_hooks report no trigger ids or destroy events, so any process.nextTick
     // in the worker, including from concurrent tests, would count as a leak.

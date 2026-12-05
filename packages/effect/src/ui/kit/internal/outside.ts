@@ -8,8 +8,8 @@ export interface Outside {
   readonly inside: (target: Node) => boolean
   readonly pressed: (pointerType: string) => void
   readonly focused?: (() => void) | undefined
-  // Focus moved from inside to anywhere else, including <body> and out of
-  // the document, which fire no focusin.
+  // Focus left the inside region, even without a focusin event.
+  // Skipped when `focused` already reported the move.
   readonly left?: (() => void) | undefined
 }
 
@@ -39,10 +39,12 @@ export const listenOutside = (
       outside.pressed("touch")
     }
   }
+  let settle: ReturnType<typeof setTimeout> | undefined
   const focused = outside.focused
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target as Node | null
     if (outside.open() && target !== null && !outside.inside(target)) {
+      clearTimeout(settle)
       focused?.()
     }
   }
@@ -52,10 +54,9 @@ export const listenOutside = (
   if (focused !== undefined) listenTrees(node, "focusin", onFocusIn, captured)
   const left = outside.left
   if (left === undefined) return
-  let settle: ReturnType<typeof setTimeout> | undefined
   const isInside = (target: Node | null) => target !== null && outside.inside(target)
   const onFocusOut = (event: FocusEvent) => {
-    if (!isInside(event.target as Node | null)) return
+    if (!outside.open() || !isInside(event.target as Node | null)) return
     clearTimeout(settle)
     settle = setTimeout(() => {
       if (outside.open() && !isInside(focusedOf(node))) left()

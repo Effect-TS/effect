@@ -133,7 +133,7 @@
  * if (!/<input[^>]*type="hidden"[^>]*name="date"[^>]*value="2026-11-26"/.test(html)) throw new Error("no ISO form value")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as DateTime from "../../DateTime.ts"
@@ -160,7 +160,7 @@ import * as TextField from "./internal/textField.ts"
  * - `readOnly`: keeps the input focusable and selectable but commits nothing.
  * - `required`: sets the native `required` attribute.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -172,7 +172,7 @@ export const DateFieldProps = Schema.Struct({
 /**
  * The props of a `DateField`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -186,7 +186,7 @@ export type DateFieldProps = typeof DateFieldProps.Type
  * - `Committed`: asks for `value` to be `date`, a `DateTime.Utc` at midnight
  *   UTC, or `null` when the field was cleared.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -199,7 +199,7 @@ export const DateFieldEvents = UiSchema.TaggedEnum({
 /**
  * What a `DateField` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -250,11 +250,8 @@ const localeOf = (locale: LocaleOption): LocaleInfo =>
       minimumIntegerDigits: 4,
       useGrouping: false
     })
-    // A `yyyy-dd-mm` date would read as ISO, so show it with "/".
-    const slashes = order.join() !== "year,month,day" &&
-      isoDate.test(
-        formatter.format(sampleDate).replace(formatControls, "")
-      )
+    // Use slashes so the parser won't mistake `yyyy-dd-mm` for ISO input.
+    const slashes = pattern === "yyyy-dd-mm"
     return {
       formatter,
       year,
@@ -353,7 +350,7 @@ const parseDate = (
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

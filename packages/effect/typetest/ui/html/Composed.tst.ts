@@ -1,6 +1,7 @@
 import { Context, type Effect, Schema } from "effect"
 import { Component, Mount, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Dialog as KitDialog } from "effect/ui/kit"
 import { Scene } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 import { Dialog, DialogEvents, type Item, Menu, type MenuEvents } from "../../../test/ui/html/fixtures/headless.ts"
@@ -202,6 +203,58 @@ describe("p.child", () => {
         })
         return {}
       }
+    })
+  })
+})
+
+describe("p.part over a base part", () => {
+  it("keeps the base's tag, arguments and optional result, and rejects a base that isn't a part", () => {
+    define().make({
+      init: () => 0,
+      update: ($) => $.model,
+      parts: (p) =>
+        p.child(KitDialog, {
+          props: { open: false },
+          parts: (dialog) =>
+            p.child(Menu, {
+              props: { items: p.props.items },
+              onEmit: (event) => Msg.Picked({ id: event.id }),
+              parts: (menu) => {
+                expect(p.part(dialog.popup, (b) => b.class("popup").on("click", Msg.Closed()))).type.toBe<
+                  View.Part<"div", [], never>
+                >()
+                expect(p.part(dialog.title, (b) => b)).type.toBe<
+                  View.Part<"h1" | "h2" | "h3" | "h4" | "h5" | "h6", [], never>
+                >()
+                expect(p.part(dialog.initialFocus, (b) => b.attr("x", ""))).type.toBe<View.Part<string, [], never>>()
+                expect(p.part(menu.item, (b, item) => b.class(item.label))).type.toBe<View.Part<"li", [Item], never>>()
+                expect(p.part(dialog.portal, (b) => b)(h.div)).type.toBe<
+                  Html.Element<AppMsg, never, Html.EventsOf<"div">, HTMLDivElement, "div"> | undefined
+                >()
+                const either = Math.random() > 0.5 ? p.part("div", (b) => b) : p.part("button", (b) => b)
+                expect(p.part(either, (b) => b)).type.toBe<
+                  View.Part<"div", [], never> | View.Part<"button", [], never>
+                >()
+                expect(p.part).type.not.toBeCallableWith((_: View.PartTarget<"div">) => 42, (b: any) => b)
+                return {}
+              }
+            })
+        })
+    })
+  })
+
+  it("requires what both layers do", () => {
+    define().make({
+      init: () => 0,
+      update: ($) => $.model,
+      parts: (p) =>
+        p.child(Timed, {
+          parts: (timed) => {
+            const clock = p.part(timed.clock, (b) => b.onMount(MarkSeen().pipe(Mount.map(() => Component.noop))))
+            expect(clock).type.toBe<View.Part<"time", [], Clock | Tracker>>()
+            return { clock }
+          }
+        })
     })
   })
 })

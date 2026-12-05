@@ -31,10 +31,11 @@
  *   h.el("div", h.el("button").on("click", Message.ClickedIncrement()).children("+"), String(count))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import { dev } from "#ui/dev"
+import * as InternalRecord from "../internal/record.ts"
 import * as Pipeable from "../Pipeable.ts"
 import type * as AsyncResult from "../reactivity/AsyncResult.ts"
 import type * as Command from "./Command.ts"
@@ -54,7 +55,7 @@ import type * as Renderer from "./Renderer.ts"
  * requirements of the children declared by value, which surface in the
  * parent's requirements.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -74,7 +75,7 @@ export type Node<Msg, R = never> =
  * content keeps its own nodes, so an element key in it can't clash with the
  * outlet's siblings, and the outlet is keyed by its slot's name among them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -94,7 +95,7 @@ export interface Outlet {
 /**
  * A text node.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -113,7 +114,7 @@ export interface Text {
  * No host event object reaches component code, so a test fires one with a
  * literal.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -142,7 +143,7 @@ export type Handler<Msg, Payload> =
  * drop target accepts. They stay plain data on the element: hosts and tests
  * read what they know and ignore the rest.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -154,7 +155,7 @@ export interface EventOptions {
  * Who a layer of an element belongs to: one headless instance. The runtime
  * makes one per instance, and a story one per expanded child.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -175,7 +176,7 @@ export interface Owner {
  * there isn't repeated. The part's other attributes are written over what
  * the consumer set before applying it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -193,7 +194,7 @@ export interface Owned {
  * its tokens to rather than replacing: `class`, `rel` and the ARIA
  * attributes that list ids.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -235,7 +236,7 @@ export const noFields: Readonly<Record<string, never>> = Object.freeze({})
  * `refKey` names the element for ref Commands, and `mount` is the work
  * started by `onMount`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -266,7 +267,7 @@ export interface Element<out Msg, out R = never> {
  * It's data: a story reads `name` and `args` off it without running the
  * body. See `Mount.make`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -282,7 +283,7 @@ export type Mount<Msg> = MountModule.Issued<
  * with a message or `Component.noop`, such as one whose body is an
  * `Effect<void>` or whose result hasn't been mapped.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -304,30 +305,9 @@ export type MountHint =
  * key changes, and the parent's optional `onFailure` is also messaged.
  *
  * A child dropped from the view unmounts, and its Model goes with it. A
- * child written inside `h.keepAlive` with the `s` it passes is kept instead,
- * so the user finds it as they left it: a hidden tab with a half-filled form,
- * a wizard step, a row a filter hides. Keeping is decided where the child is
- * written: `h.keepAlive((s) => Profile(s, { key: "profile" }))`. A component
- * can require callers to use `s` by setting `keepAlive: true` in its definition.
- * Without that option, callers can choose `h` or `s`. A kept child
- * belongs to the component whose view called `h.keepAlive`, its author. Its
- * path is `Name[key]` under the author wherever the view puts it, so moving
- * it to another element or into another child's slot keeps the instance.
- *
- * While no view writes it, the runtime keeps its nodes out of the document,
- * and the child keeps its Model, its Commands in flight, its Subscriptions
- * and what the user typed into its inputs. It still gets `$.send` and query
- * results, and its events reach the author's `update` through the `onEmit`
- * of the last render that placed it. It contributes no head entries and no
- * reports to `collects`, a ref lookup inside it finds nothing, and its
- * element mounts stop until it's written again. The log records `Kept` and
- * `Drawn`. Saved state, from the server or a history entry, holds a kept
- * child's Model, and the child takes it once it's written again.
- *
- * Without a predicate it lives as long as its author. With one,
- * `h.keepAlive(({ key, model }) => key in model.rows, (s) => ...)`, the runtime
- * asks the predicate about each live child on every render of the author and
- * ends the child once it says no.
+ * child that must outlive the view leaving it out, such as a hidden tab, is
+ * bound with `children` on `Component.define` instead, and placed with
+ * `h.children`: see `Component.child`.
  *
  * **Gotchas**
  *
@@ -342,23 +322,7 @@ export type MountHint =
  * keeps the Model when `cond` changes, and `init` doesn't run again. Key each
  * branch when the component's Model holds state that shouldn't carry over.
  *
- * A kept child costs what a shown one does. Its Subscriptions keep running,
- * so gate one on the Model when it should pause. OpenTUI's key and paste
- * Subscriptions skip it. A dialog or popover open inside it closes when it's
- * kept. Focus inside it is lost in the browser, and OpenTUI gives it back
- * when the child is written again. A host without `createContainer` fails
- * the author of a kept child. The props and `onEmit` it has are those of
- * the last render that placed it: write it inside a `hidden` element
- * instead when it needs fresh ones.
- *
- * Every component called with `s` is kept, so a child of an `h.keepAlive`
- * block that should unmount is called with `h`. A child whose call changes
- * from `h` to `s` from one render to the next keeps its instance, and is
- * kept from then on. Changed back, it's an ordinary child again. One
- * component written with `h` and with `s` at one key in one render is one
- * path claimed twice, which fails the author.
- *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -389,11 +353,8 @@ export interface Child<out Msg, out R = never> {
   readonly view: ((parts: any) => Content<Msg, any>) | undefined
   /** What the parent passed for each of the child's slots. */
   readonly slots: Readonly<Record<string, Input<any, any>>> | undefined
-  /**
-   * Set when the child is written with the `s` of `h.keepAlive`: the block's
-   * predicate, or `true` for a block without one.
-   */
-  readonly alive?: ((input: any) => boolean) | true | undefined
+  /** Set on a child placed with `h.children`: the runtime of its binding. */
+  readonly bound?: unknown
   /** The headless instance that declared the child with `p.child`, which takes its events and failures. */
   readonly owner?: Owner | undefined
   /** Phantom: the child's requirements surface in its parent's. */
@@ -403,7 +364,7 @@ export interface Child<out Msg, out R = never> {
 /**
  * Helper types for `Child`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Child {
@@ -459,79 +420,6 @@ export declare namespace Child {
         ) => Msg | undefined
       }
     : never
-
-  /**
-   * The options a component call takes: `Options`, with the key checked
-   * against the `h.keepAlive` block when the call is given its `s`. `K` is
-   * the key as written, and `Ends` is `true` in a block with a predicate,
-   * and `never` for a call given `h`. In a block without a predicate, the
-   * key's type must be a literal, so the source fixes how many children the
-   * block can keep.
-   *
-   * @category models
-   * @since 4.2.0
-   */
-  export type KeepAliveOptions<Props, Events, Msg, K, Ends extends boolean> =
-    & {
-      /** The child's identity among its parent's children of one component, or a kept child's among its author's. The empty string by default. */
-      readonly key?: KeepAliveKey<K, Ends> | undefined
-      /**
-       * Handle the child's events with a callback, or supply one handler per tag for tagged events.
-       * Return a parent message to dispatch it, or `undefined` to ignore the event.
-       */
-      readonly onEmit?:
-        | ((events: Events) => Msg | undefined)
-        | EmitHandlers<Events, Msg>
-        | undefined
-      /** Also tells the parent that the child failed. The failure stays in the child either way. */
-      readonly onFailure?:
-        | ((failure: AsyncResult.Failure<never, unknown>) => Msg | undefined)
-        | undefined
-    }
-    & ({} extends Props ? { readonly props?: Props | undefined }
-      : { readonly props: Props })
-}
-
-type KeepAliveKey<K, Ends extends boolean> = [Ends] extends [true] ? K
-  : true extends WideKey<K> ? KeepAliveKeyHint
-  : K
-
-type WideKey<K> = K extends string ? {} extends Record<K, 1> ? true : false
-  : false
-
-/**
- * The type a key takes when it needs a predicate, so the error names the fix.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export type KeepAliveKeyHint =
-  "A keep-alive child whose key isn't a literal needs a predicate that says when it ends: h.keepAlive(($) => ..., (s) => ...)"
-
-/**
- * `s`, what `h.keepAlive` gives its content: `h`, marked as written in an
- * `h.keepAlive` block. A component called with it is kept alive. `Ends` is
- * `true` in a block with a predicate. A function that takes `s` types it
- * `KeepAlive<Msg, true>` to write children whose keys aren't literals,
- * `KeepAlive<Msg, false>` for a block without a predicate, or
- * `KeepAlive<Msg>` for either, where keys must be literals.
- *
- * **Gotchas**
- *
- * Every component called with `s` is kept, so pass `h` to any child in the
- * block that shouldn't be. A headless component, or a feature's `render`,
- * takes `s` as it takes `h`, and its child isn't kept. A function whose
- * parameter is typed `View.Helper` drops the brand: a component it calls with
- * the `s` it's handed is kept, with no check on its key.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export interface KeepAlive<Msg, out Ends extends boolean = boolean> extends HelperBase<Msg, unknown> {
-  /** Phantom: the brand only `h.keepAlive` gives. */
-  readonly "~keepAlive": Ends
 }
 
 type EventTag<Events> = Events extends { readonly _tag: infer T extends string } ? T
@@ -567,7 +455,7 @@ type EventTag<Events> = Events extends { readonly _tag: infer T extends string }
  * }) => h.label.children(options.label, h.div.class("control").children(options.children))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -585,8 +473,10 @@ export type Input<Msg, R = never> =
  * that option directly to `.children(options.children)` without spreading it.
  * The default requirement is `any` for generic constraints, not annotations:
  * annotating a value as `Children<Msg>` erases its requirements.
+ * For optional children, use `C extends View.Children<Msg> = []` so omitted
+ * children contribute `never` instead of `any` to the caller's requirements.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -598,7 +488,7 @@ export type Children<Msg, R = any> = ReadonlyArray<
  * What a view, a child and a fallback may return: a node, or an element
  * builder with no children yet, such as `h.br` or `h.input.value(draft)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -611,7 +501,7 @@ export type Content<Msg, R = never> =
  * siblings with different needs give the union. `Requirements<any>` is
  * `any`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -627,7 +517,7 @@ export type Requirements<T> = 0 extends 1 & T ? any :
 /**
  * Builds a text node.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -643,7 +533,7 @@ export const text = (text: string): Text => ({ _tag: "Text", text })
  * The view value never holds two text nodes side by side, so server HTML
  * hydrates without separator comments.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -693,7 +583,7 @@ const pushChild = <Msg>(
 /**
  * Whether a value is an element builder.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -705,7 +595,7 @@ export const isElementBuilder = (
  * Turns view content into a node: an element builder becomes its element,
  * with the children it holds, and a node is returned as it is.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -722,7 +612,7 @@ export const toNode = <Msg, R>(content: Content<Msg, R>): Node<Msg, R> =>
  * return a `View.Element`. A view, a child and a fallback take the builder
  * as it is.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -772,7 +662,7 @@ const elementOf = <Msg, R>(
  * What a builder's `forward` stores: a function from the finished builder
  * to the element to render.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -868,7 +758,7 @@ export const withForward = <B extends ElementBuilder<any, any, any, any>>(
  * normalised as `children` does. What a builder's `children` calls, with
  * its rest arguments: the array is reused for the first children.
  *
- * @stability unstable
+ * @stability experimental
  * @category vocabularies
  * @since 4.2.0
  */
@@ -895,7 +785,7 @@ export const withContent = <B extends ElementBuilder<any, any, any, any>>(
  * vocabulary of `builder`: the error names it, and its `textParents` as
  * where text goes.
  *
- * @stability unstable
+ * @stability experimental
  * @category vocabularies
  * @since 4.2.0
  */
@@ -1001,7 +891,7 @@ const joinTokens = (current: string | undefined, added: string): string => {
  * Copies a builder with some of its fields replaced, keeping its class. Every
  * chain method is written with it, so a builder stays a value.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1131,7 +1021,7 @@ const makeCopier = (
  * The result is the builder's chain type, never the callable root, so
  * `menu.trigger(h.button)("Open")` doesn't compile.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1141,6 +1031,23 @@ export interface Part<
   out R = never
 > {
   <B extends PartTarget<Tag>>(builder: B, ...args: Args): ReturnType<B["attr"]>
+  readonly "~R"?: (_: never) => R
+}
+
+/**
+ * A part that returns `undefined` while its element isn't drawn, such as a
+ * dialog's `portal`. A {@link Part} is one too.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface OptionalPart<
+  in out Tag extends string,
+  in Args extends ReadonlyArray<any>,
+  out R = never
+> {
+  <B extends PartTarget<Tag>>(builder: B, ...args: Args): ReturnType<B["attr"]> | undefined
   readonly "~R"?: (_: never) => R
 }
 
@@ -1155,7 +1062,7 @@ export interface Part<
  * chain type. A builder whose tag isn't known, such as `h.el("x-foo")`'s,
  * only fits a part declared without a tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1167,7 +1074,7 @@ export interface PartTarget<out Tag extends string> {
 /**
  * The requirements of the parts in a headless component's `parts` record.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1195,7 +1102,7 @@ export type PartRequirements<P> = P extends { readonly "~R"?: (_: never) => infe
  *   ): ReturnType<B["attr"]> => part(element))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1296,6 +1203,23 @@ export const makePart = (
 }
 
 /**
+ * Applies `base`, then `owner`'s `decorate` layer unless `base` returned `undefined`.
+ *
+ * @internal
+ */
+export const decoratePart = (
+  owner: Owner,
+  base: (target: PartTarget<any>, ...args: ReadonlyArray<any>) => any,
+  decorate: (builder: any, ...args: ReadonlyArray<any>) => ElementBuilder<any, any, any, any>
+): Part<any, any, any> => {
+  const own = makePart(owner, undefined, decorate)
+  return (target: PartTarget<any>, ...args: ReadonlyArray<any>): any => {
+    const out = base(target, ...args)
+    return out === undefined ? out : own(out, ...args)
+  }
+}
+
+/**
  * `record` with `name` set to `value` as its last entry, or without `name`
  * when `value` is `undefined`.
  */
@@ -1311,9 +1235,9 @@ const withEntry = <A>(
   }
   const out: Record<string, A> = {}
   for (const key in record) {
-    if (key !== name) put(out, key, record[key]!)
+    if (key !== name) InternalRecord.assignProperty(out, key, record[key]!)
   }
-  if (value !== undefined) put(out, name, value)
+  if (value !== undefined) InternalRecord.assignProperty(out, name, value)
   return out
 }
 
@@ -1329,7 +1253,7 @@ const assoc = <A>(
   // The first entry of most records: nothing to copy.
   if (record === noFields) return firstEntry(name, value)
   const out: Record<string, A> = { ...record }
-  put(out, name, value)
+  InternalRecord.assignProperty(out, name, value)
   return out
 }
 
@@ -1350,22 +1274,8 @@ const firstEntry = <A>(name: string, value: A): Record<string, A> => {
       return { input: value }
   }
   const out: Record<string, A> = {}
-  put(out, name, value)
+  InternalRecord.assignProperty(out, name, value)
   return out
-}
-
-/** Sets an own entry, `__proto__` included, which a plain store would take as the prototype. */
-const put = <A>(record: Record<string, A>, name: string, value: A): void => {
-  if (name === "__proto__") {
-    Object.defineProperty(record, name, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true
-    })
-  } else {
-    record[name] = value
-  }
 }
 
 type Mutable<A> = { -readonly [K in keyof A]: A[K] }
@@ -1448,7 +1358,7 @@ const escapeId = (value: string): string =>
  * that take children. A builder is itself valid content: as a child or a
  * view it renders as its element with no children.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1693,7 +1603,7 @@ export class ElementBuilder<
       } else {
         next ??= current === noFields ? {} : { ...current }
         if (Object.hasOwn(next, name)) delete next[name]
-        put(next, name, value)
+        InternalRecord.assignProperty(next, name, value)
       }
     }
     if (removals !== undefined) out.removals = removals
@@ -1727,7 +1637,7 @@ export class ElementBuilder<
     let next: Record<string, unknown> | undefined
     for (const name in properties) {
       if (Object.hasOwn(properties, name)) {
-        put(next ??= { ...this.elementProps }, name, properties[name])
+        InternalRecord.assignProperty(next ??= { ...this.elementProps }, name, properties[name])
       }
     }
     if (next !== undefined) out.elementProps = next
@@ -1916,7 +1826,7 @@ type HostNodeOf<B> = B extends { readonly "~HostNode"?: (_: infer HostNode) => u
  * what `children`, `onMount` and `forward` return. A union gives a union,
  * and a `Shorthand` root gives its builder.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1935,7 +1845,7 @@ export type WithRequirements<B, R2> = B extends unknown ?
  * holds. So a function that takes a builder can add children of its own and
  * still return a builder, for its caller to add more.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1989,7 +1899,7 @@ export class ContainerBuilder<
  * as it would lose the children's requirements. Write
  * `(cond ? h.h2 : h.h1).children(title)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2020,7 +1930,7 @@ type InputsOf<B> = B extends {
  * methods copy only the builder's fields, so the function's own `name` and
  * `length` never reach a node.
  *
- * @stability unstable
+ * @stability experimental
  * @category vocabularies
  * @since 4.2.0
  */
@@ -2051,7 +1961,7 @@ export const shorthand = <
  * A vocabulary that declares neither has `Head`'s host-neutral title
  * entries. Read them with `HeadEntry` and `HeadValue`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2067,7 +1977,7 @@ export interface Elements {
  * The entries a component of vocabulary `V` may return from `head`: the
  * vocabulary's `Head`, or `Head.Entry` when `V` is `never` or declares none.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2079,7 +1989,7 @@ export type HeadEntry<V> = [V] extends [never] ? Head.Entry
  * The folded head of vocabulary `V`: the vocabulary's `HeadValue`, or
  * `Head.Head` when `V` is `never` or declares none.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2092,7 +2002,7 @@ export type HeadValue<V> = [V] extends [never] ? Head.Head
  * vocabulary's value, reporting conflicts, and `title` reads the title out of
  * that value for the Router's announcement.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2110,7 +2020,7 @@ export interface HeadFold<E = any, H = any> {
  * A tag that takes children is a `shorthand` builder, so `h.span(title)`
  * works; a void tag is a plain builder.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2140,7 +2050,7 @@ export interface Vocabulary<out V extends Elements = Elements> {
  * The element names a vocabulary adds to `h`, bound to a component's message
  * type. Nothing when `V` is `never`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2153,7 +2063,7 @@ export type Tags<V, Msg> = [V] extends [never] ? {}
  * vocabulary declares its own `text` tag (such as a terminal or native
  * vocabulary), the vocabulary's `text` replaces `Helper.text`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2171,7 +2081,7 @@ export type WithTags<Msg, Props, V> =
  * The core helper has `el` and `text`. A vocabulary's element names
  * are mixed in by `Component.define`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2185,7 +2095,7 @@ export interface Helper<Msg, Props> extends HelperBase<Msg, Props> {
  * vocabulary declares its own `text` tag. A function that takes any `h`
  * types it with this.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2317,7 +2227,7 @@ export interface LazyEntry {
  * Where a host keeps what `h.lazy` built between one instance's renders: an
  * object it keeps for the instance, with `lazy` `undefined` at first.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2397,11 +2307,6 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     }
     lazies.used++
     return node
-  }
-  keepAlive(this: any, alive: any, content?: any): unknown {
-    const s = Object.create(this)
-    s["~alive"] = content ? alive : true
-    return (content ?? alive)(s)
   }
   isRunning(command: Command.Definition.Any, group?: unknown): boolean {
     return this.runningFn(
@@ -2509,7 +2414,7 @@ export const makeHelper = <Msg, Props, V extends Elements = never>(
  * A child contributes the text of what its parent passed for its slots, in
  * the order they were passed, and nothing of its own view.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -2531,7 +2436,7 @@ export const textOf = (node: Node<any, any>): string => {
  * followed by what its parent passed for its slots, in the order they were
  * passed.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */

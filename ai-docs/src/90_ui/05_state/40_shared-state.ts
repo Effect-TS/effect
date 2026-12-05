@@ -1,7 +1,7 @@
 /**
  * @title Sharing state with descendants
  *
- * Share an owner's state with its descendants with `shares`, `reads` and
+ * Share a provider's state with its descendants with `shares`, `reads` and
  * `$.send`.
  */
 import { Schema } from "effect"
@@ -13,7 +13,7 @@ const TooltipProviderMessage = UiSchema.TaggedEnum({
   BlurredTooltip: { id: Schema.String }
 })
 
-// The owner: a headless component with `shares`. The state is its ordinary
+// The provider: a headless component with `shares`. The state is its ordinary
 // Model, so every change is logged and replayable. `value` picks what readers
 // see. Keep it small: every reader re-renders when it changes.
 export const TooltipProvider = Html.component({
@@ -36,7 +36,7 @@ export const TooltipProvider = Html.component({
       FocusedTooltip: ({ id }) => ({ open: id }),
       BlurredTooltip: ({ id }) => $.model.open === id ? { open: null } : $.model
     })
-  // An owner with no parts of its own leaves `parts` out, and its `view`
+  // A provider with no parts of its own leaves `parts` out, and its `view`
   // closure receives `{}`.
 })
 
@@ -45,26 +45,26 @@ const TooltipMessage = UiSchema.TaggedEnum({
   BlurredTooltip: { id: Schema.String }
 })
 
-// A reader. `h.reads.provider` in `view` and `$.reads.provider` in `update`
+// A reader. `h.reads.tooltips` in `view` and `$.reads.tooltips` in `update`
 // are the nearest TooltipProvider's value. Read it there rather than copy it
 // into the Model. Reading or sending puts
 // `Component.Shared<"TooltipProvider">` in the requirements: the reader
 // compiles anywhere, and a tree with no provider above it fails to type-check
-// where its mount is run. Give owners distinct names, since the name is the
+// where its mount is run. Give providers distinct names, since the name is the
 // type-level key.
 export const Tooltip = Html.component({
   name: "Tooltip",
   props: Schema.Struct({ label: Schema.String, tip: Schema.String }),
   model: Schema.Null,
   message: TooltipMessage,
-  reads: { provider: TooltipProvider }
+  reads: { tooltips: TooltipProvider }
 }).make({
   init: () => null,
   // A blur of a tooltip that isn't open would change nothing, so skip the
   // send. `$.reads` is the value as this `update` runs: after a send it still
-  // holds the old value until the owner's `update` has run.
+  // holds the old value until the provider's `update` has run.
   update: ($, message) =>
-    message._tag === "BlurredTooltip" && $.reads.provider.open !== message.id
+    message._tag === "BlurredTooltip" && $.reads.tooltips.open !== message.id
       ? $.model
       : $.send(TooltipProvider, message),
   view: (h) => {
@@ -75,17 +75,17 @@ export const Tooltip = Html.component({
         .on("focus", TooltipMessage.FocusedTooltip({ id }))
         .on("blur", TooltipMessage.BlurredTooltip({ id }))
         .children(h.props.label),
-      h.reads.provider.open === id &&
+      h.reads.tooltips.open === id &&
         h.span.id(id).attr("role", "tooltip").children(h.props.tip)
     )
   }
 })
 
-// The tree: readers go in the owner's closure, at any depth, which removes
+// The tree: readers go in the provider's closure, at any depth, which removes
 // the requirement, so `FormatToolbar` requires nothing.
 //
-// Every owner update re-runs the closure, and a headless child in it
-// re-renders each time. Put normal components directly under an owner, as
+// Every provider update re-runs the closure, and a headless child in it
+// re-renders each time. Put normal components directly under a provider, as
 // here, or one normal component that holds the rest.
 export const FormatToolbar = Html.component({
   name: "FormatToolbar",
@@ -110,3 +110,6 @@ export const FormatToolbar = Html.component({
 // In a `Scene` of `Tooltip` no provider is mounted: `s.shared(TooltipProvider,
 // value)` gives the reader a value, and `s.sent(TooltipProvider, message)`
 // acknowledges each send.
+//
+// For app-wide state, host the provider on the root by listing it in
+// `Component.provide` (see "App-wide state with Component.provide").

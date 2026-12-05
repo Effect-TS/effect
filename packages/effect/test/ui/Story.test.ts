@@ -104,6 +104,24 @@ describe("Story", () => {
     assert.strictEqual(steps.current.model.ticks, 1)
   })
 
+  it.effect("drives a headless owner with no parts", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({ Opened: { id: Schema.String } })
+      const Provider = Html.component({
+        name: "Provider",
+        props: Schema.Struct({}),
+        model: Schema.Struct({ open: Schema.NullOr(Schema.String) }),
+        message: Message,
+        shares: { value: ({ model }) => ({ open: model.open }), receives: ["Opened"] }
+      }).make({
+        init: () => ({ open: null }),
+        update: (_, { id }) => ({ open: id })
+      })
+      const story = yield* Story.make(Provider, {})
+      story.send(Message.Opened({ id: "a" }))
+      assert.strictEqual(story.model.open, "a")
+    }))
+
   describe("Counter", () => {
     it.effect("counts by clicking", () =>
       Effect.gen(function*() {
@@ -774,6 +792,32 @@ describe("Story", () => {
         )
       }))
 
+    it.effect("props sends the onPropsChange message for props that differ, and keeps equal ones out", () =>
+      Effect.gen(function*() {
+        const seen: Array<unknown> = []
+        const Draft = Component.define({
+          name: "Draft",
+          props: Schema.Struct({ value: Schema.String }),
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          onPropsChange: (props, previous) => {
+            seen.push(previous)
+            return `${previous.value}>${props.value}`
+          },
+          init: ($) => $.props.value,
+          update: (_, message) => message,
+          view: (h, model) => h.el("span", model)
+        })
+        const first = { value: "a" }
+        const story = yield* Story.make(Draft, first)
+        story.props({ value: "a" })
+        assert.strictEqual(story.model, "a")
+        story.props({ value: "b" })
+        assert.strictEqual(story.model, "a>b")
+        assert.strictEqual(seen[0], first)
+      }))
+
     it.effect("given takes an updater and keeps the results, and loaded throws for a name that isn't a query", () =>
       Effect.gen(function*() {
         const story = yield* Story.make(users.RenameForm, { id: "1" })
@@ -1125,7 +1169,7 @@ describe("Story", () => {
                     text,
                     kind === "emit"
                       ? `"at":{"~unserialisable":"number"}`
-                      : `{"~redacted":true} to the owner SecretReceiver`
+                      : `{"~redacted":true} to the provider SecretReceiver`
                   )
                 }
                 assert.notMatch(text, /synthetic-\w+-secret/)

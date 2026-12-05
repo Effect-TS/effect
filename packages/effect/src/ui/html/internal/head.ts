@@ -220,9 +220,7 @@ export const makeSync = (
         }
       }
       for (
-        const [name, value] of headAttributes.normalize(
-          Object.entries(want.data)
-        )
+        const [name, value] of headAttributes.data(want.data)
       ) {
         if (
           names.includes(name) && owner.element.getAttribute(name) !== value
@@ -278,7 +276,7 @@ export const makeSync = (
     }
     owner.tokens = tokens
     if (tokens.size > 0) set.push("class")
-    const pairs = headAttributes.normalize(Object.entries(want.data))
+    const pairs = headAttributes.data(want.data)
     const data = new Set(pairs.map(([name]) => name))
     for (const name of owner.data) {
       if (!data.has(name)) attribute(owner, name, undefined)

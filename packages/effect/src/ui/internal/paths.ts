@@ -73,6 +73,14 @@ const pathAt = (at: At): string => typeof at === "string" ? at : at.path
  */
 export const slotSegment = (name: string): string => "[" + escapeKey(name) + "]"
 
+/**
+ * The path of a provider the host at `host` starts: its name with the key `%provider`. A child's key writes
+ * `%` as `%25`, so no child of the host has this path.
+ *
+ * @internal
+ */
+export const hostedPath = (host: string, name: string): string => host + "/" + escapeName(name) + "[%provider]"
+
 // Most names and keys need no escaping, so the regular expressions run only for those that do.
 const escapeName = (name: string): string =>
   name.includes("%") || name.includes("[")
@@ -101,21 +109,6 @@ export interface ChildPaths {
   paths: Map<string, Map<string, View.Child<any, any>>> | undefined
   /** The slots the view places, its own outlets and those it forwards to its children. */
   placed: Set<string> | undefined
-}
-
-/** @internal */
-export const heldPaths = (
-  at: At,
-  held: Iterable<View.Child<any, any>>
-): ChildPaths => {
-  const byName = new Map<string, Map<string, View.Child<any, any>>>()
-  for (const child of held) {
-    const name = childName(child.component)
-    let taken = byName.get(name)
-    if (taken === undefined) byName.set(name, taken = new Map())
-    taken.set(child.key, child)
-  }
-  return { at, paths: byName, placed: undefined }
 }
 
 const failure = (at: At, what: string): never => {
@@ -308,7 +301,7 @@ export const checkAuthorWrites = (
     if (paths.paths === undefined) continue
     for (const byKey of paths.paths.values()) {
       for (const child of byKey.values()) {
-        if (child.alive === undefined) continue
+        if (child.bound === undefined) continue
         const named = segment(child)
         if (taken.has(named)) {
           throw new Error(`${pathAt(at)} writes ${named} twice in one render`)

@@ -16,7 +16,6 @@ const noop = () => {}
 export const host: Kernel.Host<unknown> = {
   createElement: same,
   createText: same,
-  createContainer: same,
   setText: noop,
   setAttr: noop,
   setProp: noop,

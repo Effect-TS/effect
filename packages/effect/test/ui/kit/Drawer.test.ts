@@ -329,6 +329,18 @@ describe("Drawer", () => {
       scene.expectMount(tracked(scene))
     }))
 
+  it.effect("moves the page indent unless an open drawer is above it", () =>
+    Effect.gen(function*() {
+      const scene = yield* Scene.make(Drawer, { open: true }, standIn)
+      scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+      scene.shared(DrawerProvider, { indent: "page" }).shared(Drawer, { open: false })
+      assert.strictEqual(argsOf(tracked(scene)).indent, "page")
+      scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+      scene.shared(Drawer, { open: true })
+      assert.isNull(argsOf(tracked(scene)).indent)
+      scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
+    }))
+
   it.effect("the drawer's attributes win, and the consumer's style is kept", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Drawer, {
@@ -562,5 +574,94 @@ describe("a Drawer among Dialogs", () => {
       assert.include(attrsOf("middle")?.style, "--nested-dialogs:1")
       assert.isUndefined(attrsOf("middle")?.["data-nested-drawer-open"])
       assert.strictEqual(attrsOf("inner")?.["data-nested"], "")
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  it.effect("an open drawer counts the one beside a closed drawer's popup in its view", () =>
+    Effect.gen(function*() {
+      const Status = Html.component({
+        name: "DrawerStatus",
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { drawer: Drawer }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.span.class("status").children(String(h.reads.drawer.open))
+      })
+      const Page = Html.component({
+        name: "DrawerStack",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => {
+          const drawer = (key: string, open: boolean, beside?: View.Content<never, any>) =>
+            Drawer(h, {
+              key,
+              props: { open },
+              view: (d) => h.div(d.portal(h.div)?.children(d.popup(h.div.class(key))), beside)
+            })
+          return DrawerProvider(h, {
+            view: (provider) =>
+              h.div(
+                provider.indent(h.div.attr("id", "page")),
+                drawer("outer", true, drawer("middle", false, h.div(Status(h, {}), drawer("inner", true))))
+              )
+          })
+        }
+      })
+      const root = yield* TestHost.mount(Page, {})
+      yield* TestHost.settle
+      assert.include(root.get(Locator.attr("class", "outer")).attrs?.style, "--nested-drawers:1;")
+      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
+      const { host } = yield* TestHost.TestHost
+      const args = (mount: TestHost.TestMount) => mount.mount.args as Record<string, unknown>
+      host.mounts().find((mount) => args(mount).id === "page")!.answer(sent("MountedIndent", { id: "page" }))
+      yield* TestHost.settle
+      // Only the outer drawer moves the page indent.
+      const indents = host.mounts().flatMap((mount) => "drawerId" in args(mount) ? [args(mount).indent] : [])
+      assert.deepStrictEqual(indents, ["page", null])
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+  it.effect("a child drawer with nested: false keeps its backdrop and isn't counted by its parent", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "DrawerOptOut",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          Drawer(h, {
+            key: "outer",
+            props: { open: true },
+            view: (outer) =>
+              h.div(
+                outer.portal(h.div)?.children(
+                  outer.popup(h.div.class("outer")).children(
+                    Drawer(h, {
+                      key: "inner",
+                      props: { open: true, nested: false },
+                      view: (inner) =>
+                        h.div(
+                          inner.portal(h.div)?.children(
+                            inner.backdrop(h.div.class("inner-backdrop")),
+                            inner.popup(h.div).children("Inner")
+                          )
+                        )
+                    })
+                  )
+                )
+              )
+          })
+      })
+      const root = yield* TestHost.mount(Page, {})
+      yield* TestHost.settle
+      const outer = root.get(Locator.attr("class", "outer")).attrs
+      assert.isUndefined(outer?.["data-nested-drawer-open"])
+      assert.isUndefined(outer?.["data-nested-dialog-open"])
+      assert.isDefined(root.query(Locator.attr("class", "inner-backdrop")))
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

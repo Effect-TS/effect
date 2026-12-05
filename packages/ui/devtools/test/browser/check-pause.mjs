@@ -2,7 +2,8 @@ import { run } from "./run.mts"
 
 const scene = (page) =>
   page.evaluate(() => {
-    const live = document.getElementById("root")
+    const root = document.getElementById("root")
+    const live = root.shadowRoot?.firstElementChild ?? root
     const copy = live.nextElementSibling?.shadowRoot
       ? live.nextElementSibling
       : null
@@ -64,10 +65,19 @@ const scene = (page) =>
     }
   })
 
-await run("pause", async ({ browser, expect, failures, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
-  page.on("pageerror", (error) => failures.push("page error " + String(error)))
-  await page.goto(url + "pause.html")
+// Frame resizing and top-layer updates can lag behind the DOM. Keep the last scene for failure output.
+const settle = async (page, ok) => {
+  const until = Date.now() + 2_000
+  let now = await scene(page)
+  while (!ok(now) && Date.now() < until) {
+    await page.waitForTimeout(20)
+    now = await scene(page)
+  }
+  return now
+}
+
+const visit = async (page, url) => {
+  await page.goto(url)
   await page.waitForSelector("body[data-ready]", { state: "attached" })
 
   await page.getByRole("button", { name: "Count 0" }).click()
@@ -83,6 +93,30 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     .click()
   await frame.getByRole("dialog", { name: "Effect UI inspector" }).waitFor()
   await frame.locator(".row-button", { hasText: "ClickedCount" }).last().click()
+  return frame
+}
+
+const dialogUnderPanel = (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
+
+const pause = async (page, frame) => {
+  await frame.getByRole("button", { name: "Time travel", exact: true }).click({
+    timeout: 5_000
+  })
+  await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
+  await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
+    .click()
+  return settle(page, dialogUnderPanel)
+}
+
+await run("pause", async ({ browser, expect, failures, url }) => {
+  const open = async (path) => {
+    const page = await browser.newPage({
+      viewport: { width: 1200, height: 800 }
+    })
+    page.on("pageerror", (error) => failures.push("page error " + String(error)))
+    return [page, await visit(page, url + path)]
+  }
+  const [page, frame] = await open("pause.html")
   const travel = frame.getByRole("button", { name: "Time travel", exact: true })
   const tooltip = await travel.getAttribute("title")
   expect(
@@ -91,13 +125,7 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     tooltip
   )
   const before = await scene(page)
-  await travel.click({ timeout: 5_000 })
-  await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
-  await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
-    .click()
-  await page.waitForTimeout(150)
-
-  const paused = await scene(page)
+  const paused = await pause(page, frame)
   expect(
     !paused.liveShown && paused.copy?.count === "Count 1",
     "the copy shows the entry while live is hidden",
@@ -123,15 +151,17 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Close the inspector" }).click()
   await frame.getByRole("button", { name: "Open the Effect UI inspector" })
     .waitFor()
-  const collapsed = await scene(page)
+  const blocked = (scene) =>
+    JSON.stringify(scene.cursors.slice(0, 3)) ===
+      JSON.stringify([
+        "copy not-allowed",
+        "cover not-allowed",
+        "cover not-allowed"
+      ]) &&
+    scene.cursors[3].startsWith("frame ")
+  const collapsed = await settle(page, blocked)
   expect(
-    JSON.stringify(collapsed.cursors.slice(0, 3)) ===
-        JSON.stringify([
-          "copy not-allowed",
-          "cover not-allowed",
-          "cover not-allowed"
-        ]) &&
-      collapsed.cursors[3].startsWith("frame "),
+    blocked(collapsed),
     "with the panel closed, the copy, its dialog and its menu show not-allowed and the launcher keeps its cursors",
     collapsed
   )
@@ -150,24 +180,26 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.locator(".launch").getByRole("button", {
     name: "Resume the live page"
   }).click({ timeout: 5_000 })
-  await page.waitForTimeout(100)
-  expect(
-    (await frame.locator(".launch .paused").count()) === 0,
-    "Resume clears the launcher's badge",
-    null
+  const cleared = await frame.locator(".launch .paused").waitFor({
+    state: "detached",
+    timeout: 2_000
+  }).then(() => true, () => false)
+  expect(cleared, "Resume clears the launcher's badge", null)
+  const unstyled = (scene) =>
+    JSON.stringify(scene.styles) === JSON.stringify(before.styles) &&
+    scene.cursors[0] === "button default"
+  const restored = (scene) =>
+    scene.copy === null && scene.inert === 0 && scene.liveShown
+  const resumed = await settle(
+    page,
+    (scene) => unstyled(scene) && restored(scene)
   )
-  const resumed = await scene(page)
   expect(
-    JSON.stringify(resumed.styles) === JSON.stringify(before.styles) &&
-      resumed.cursors[0] === "button default",
+    unstyled(resumed),
     "Resume leaves no cursor style behind",
     { resumed, before: before.styles }
   )
-  expect(
-    resumed.copy === null && resumed.inert === 0 && resumed.liveShown,
-    "Resume restores the live root",
-    resumed
-  )
+  expect(restored(resumed), "Resume restores the live root", resumed)
 
   await page.getByRole("button", { name: "Count 2" }).click({ timeout: 5_000 })
   await page.getByRole("button", { name: "Count 3" }).waitFor({
@@ -187,5 +219,13 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     live.live.dialog.modal === true,
     "the live dialog opens as a modal again",
     live
+  )
+
+  const [shadow, shadowFrame] = await open("pause.html?shadow")
+  const inShadow = await pause(shadow, shadowFrame)
+  expect(
+    dialogUnderPanel(inShadow),
+    "the panel stays above the copy's dialog when the app is in a shadow root",
+    inShadow
   )
 })

@@ -1249,6 +1249,46 @@ describe("OpenAiLanguageModel", () => {
         })
       }))
 
+    it.effect("maps cache-write token usage", () =>
+      Effect.gen(function*() {
+        for (const field of ["cache_write_tokens", "cache_creation_tokens", "cached_creation_tokens"]) {
+          const layer = OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
+            Layer.provide(Layer.succeed(
+              HttpClient.HttpClient,
+              makeHttpClient((request) =>
+                Effect.succeed(jsonResponse(
+                  request,
+                  makeChatCompletion({
+                    usage: {
+                      prompt_tokens: 100,
+                      completion_tokens: 10,
+                      total_tokens: 110,
+                      prompt_tokens_details: { cached_tokens: 20, [field]: 30 }
+                    }
+                  })
+                ))
+              )
+            ))
+          )
+
+          const result = yield* LanguageModel.generateText({ prompt: "hello" }).pipe(
+            Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
+            Effect.provide(layer)
+          )
+
+          const finish = result.content.find((part) => part.type === "finish")
+          assert.isDefined(finish)
+          if (finish?.type === "finish") {
+            assert.deepStrictEqual(finish.usage.inputTokens, {
+              uncached: 50,
+              total: 100,
+              cacheRead: 20,
+              cacheWrite: 30
+            })
+          }
+        }
+      }))
+
     it.effect("decodes null optional fields in non-streaming responses", () =>
       Effect.gen(function*() {
         const toolkit = Toolkit.make(Tool.make("Ping"))

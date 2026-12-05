@@ -129,7 +129,7 @@
  * const main = Layer.launch(BrowserHost.mount(Counter, {}, document.getElementById("app")!))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as hot from "#ui/hot"
@@ -148,6 +148,7 @@ import * as Kernel from "../internal/kernel.ts"
 import * as messageLog from "../internal/messageLog.ts"
 import * as owners from "../internal/owners.ts"
 import * as runtime from "../internal/runtime.ts"
+import * as services from "../internal/services.ts"
 import * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as Html from "./Html.ts"
@@ -194,13 +195,13 @@ const fired = (
  * `<body>` belong in the root component's `head`, not in the shell: HTML
  * keeps the first copy of a duplicated attribute, so the shell's copy would
  * hide the framework's. `warn` reports a shell that conflicts with the head
- * on the first sync, and defaults to `console.warn`. The check runs in every
- * build, as `effect` has no development switch; it looks at the shell once,
- * and `warn: () => {}` silences it. Every host on one document shares one
- * baseline of the shell's values, captured by the first, so a second mount
- * doesn't take the first one's title for the shell's.
+ * on the first sync, and defaults to `console.warn`. The check also runs in
+ * production; it looks at the shell once, and `warn: () => {}` silences it.
+ * Every host on one document shares one baseline of the shell's values,
+ * captured by the first, so a second mount doesn't take the first one's title
+ * for the shell's.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -223,9 +224,8 @@ const build = (
   const host: Renderer.Host<globalThis.Node> & {
     readonly dispose: () => void
   } = {
-    createElement: (tag, props) => direct().createElement(tag, props),
+    createElement: (tag, props, parent) => direct().createElement(tag, props, parent),
     createText: (text) => document.createTextNode(text),
-    createContainer: () => document.createDocumentFragment(),
     setText: (node, text) => direct().setText(node, text),
     normalizeAttrs: (node, attrs) => direct().normalizeAttrs!(node, attrs),
     setAttr: (node, name, value, previous) => direct().setAttr(node, name, value, previous),
@@ -237,6 +237,7 @@ const build = (
     },
     parentOf: (node) => node.parentNode ?? undefined,
     nextOf: (node) => node.nextSibling ?? undefined,
+    fits: dom.fits,
     setEvents: (node, handlers, dispatch, options) =>
       direct().setEvents(
         node,
@@ -298,7 +299,7 @@ const build = (
  * `scrollIntoView`, `measure`, `select`, `requestSubmit` and `showPicker`,
  * on DOM elements.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -377,7 +378,7 @@ export const htmlHost: Context.Service.Shape<typeof Html.Host> = {
  * `HtmlSubscription.MediaQueries`, `HtmlImages.Images` and `HtmlFiles.Files`
  * use the document and its `defaultView`, never globals.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -407,7 +408,7 @@ const documentOf = Effect.fnUntraced(function*(document: Document) {
  * Passes when a root shows HTML or is host-neutral, and otherwise names the
  * host its vocabulary needs.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -419,7 +420,7 @@ export type HtmlRoot<V> = [Renderer.HostOf<V>] extends [Html.Host] ? unknown
 /**
  * The options of `mount` and `mountEffect`, and of `HtmlHydrate.hydrate`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -511,7 +512,7 @@ export interface MountOptions<
  * Effect.runFork(Layer.launch(BrowserHost.mount(App, {}, document.getElementById("app")!)))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -550,7 +551,7 @@ let defaultScheduler: Scheduler.Scheduler | undefined
  *
  * It mounts and checks the root exactly as `mount` does.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -597,11 +598,14 @@ export const mountRoot = (
     const [{ raw, make, hold }, context] = shared ??
       (yield* documentOf(container.ownerDocument))
     const outer = yield* Effect.context<Scope.Scope>()
-    const attached = hot.devTools(container)
-    const mountContext = attached !== undefined &&
-        Context.get(outer, messageLog.MessageLog) === messageLog.noop
-      ? Context.add(context, messageLog.MessageLog, attached.messageLog)
-      : context
+    const attached = hot.devTools(
+      container,
+      Context.get(outer, messageLog.MessageLog),
+      Context.get(outer, Controllables)
+    )
+    const mountContext = attached === undefined
+      ? context
+      : Context.add(context, messageLog.MessageLog, attached.messageLog)
     // Props resolve before a hot snapshot clears the container, so a failure
     // leaves its HTML.
     const resolved = Effect.isEffect(props)
@@ -644,17 +648,8 @@ export const mountRoot = (
       () => hold(container, false)
     )
     mounted.set(controlled, root)
-    const currentControllables = Context.get(outer, Controllables)
-    const activeControllables = attached !== undefined && currentControllables === defaultControllables
-      ? attached.controllables
-      : currentControllables
-    const unregister = activeControllables.register(controlled)
-    yield* Effect.addFinalizer(() =>
-      Effect.andThen(
-        Effect.sync(unregister),
-        controlled.resume
-      )
-    )
+    const unregister = (attached?.controllables ?? Context.get(outer, Controllables)).register(controlled)
+    yield* Effect.addFinalizer(() => Effect.ensuring(Effect.sync(unregister), controlled.resume))
     return root
   })
 
@@ -671,7 +666,7 @@ export const mountRoot = (
  * `mount`. `document` defaults to the global one and also selects its
  * window's `customElements`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -765,7 +760,7 @@ export interface DefineElementOptions<
  * Effect.runFork(Layer.launch(main))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -967,7 +962,7 @@ export const defineElement = <
  * Model at that entry would pass it newer ones or its parent wasn't
  * recorded.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1033,7 +1028,7 @@ export interface Recorded {
  * the page underneath those elements. The pointer also passes through
  * content painted outside the copy's box unless it is in the top layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1054,49 +1049,24 @@ export interface Controllable {
 }
 
 /**
- * An instance of a `Controllable` root, which a tool can send a message to.
+ * A component within a `Controllable` root, with metadata and dispatch support.
+ * See `Renderer.ControlledInstance`.
  *
- * **Details**
- *
- * `dispatch` sends the message as the root's `send` does: the `Update` it
- * logs has the source `{ _tag: "Dispatch" }`. It runs in a step of its
- * own, after a pending view transition when there is one, and completes
- * with what happened once it ran. See `Dispatched`. The message isn't
- * decoded: a tool that takes it as JSON decodes it with `message` first.
- *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export interface ControlledInstance extends Renderer.Instance {
-  /** The component's `message` Schema. */
-  readonly message: Schema.Top
-  /** Sends a message to the instance as a dispatch, and tells what happened. */
-  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
-}
+export type ControlledInstance = Renderer.ControlledInstance
 
 /**
- * What `ControlledInstance.dispatch` did.
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ * See `Renderer.Dispatched`.
  *
- * **Details**
- *
- * `Updated` has the seq of the `Update` entry it logged, and `Failed` the
- * seq of the `Failed` entry, when `update` threw. `Ignored` ran no
- * `update`, because the instance had closed, was waiting to adopt the
- * server's nodes or the root was frozen, or it ran one that returned
- * nothing, which is `unchanged`.
- *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export type Dispatched =
-  | { readonly _tag: "Updated"; readonly seq: number }
-  | { readonly _tag: "Failed"; readonly seq: number }
-  | {
-    readonly _tag: "Ignored"
-    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
-  }
+export type Dispatched = Renderer.Dispatched
 
 /**
  * What `Controllable.pause` painted that differs from the page at that state.
@@ -1110,8 +1080,11 @@ export type Dispatched =
  * the path of each instance whose view puts an element mount on the copy
  * that has no `paint`, or whose `paint` threw, so its node may be blank.
  * All three may show something the page never showed at that state.
+ * `topLayer` is `true` when the copy shows a dialog or popover. They open in
+ * the top layer above what was already there, so a tool that keeps its own UI
+ * in the top layer shows it again after such a paint.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1119,6 +1092,7 @@ export interface Painted {
   readonly fellBack: ReadonlyArray<string>
   readonly fallbacks: ReadonlyArray<string>
   readonly skipped: ReadonlyArray<string>
+  readonly topLayer: boolean
 }
 
 /**
@@ -1131,7 +1105,7 @@ export interface Painted {
  * returns when the root unmounts. The default ignores every root, so a tool
  * that controls roots provides its own.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -1139,23 +1113,15 @@ export interface Controllables {
   readonly register: (root: Controllable) => () => void
 }
 
-const unregistered = () => {}
-
-const defaultControllables: Controllables = { register: () => unregistered }
-
 /**
  * The `Controllables` service, read by `mount`, `mountEffect` and
  * `HtmlHydrate.hydrate`.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
-export const Controllables: Context.Reference<Controllables> = Context
-  .Reference<Controllables>(
-    "effect/ui/html/BrowserHost/Controllables",
-    { defaultValue: () => defaultControllables }
-  )
+export const Controllables: Context.Reference<Controllables> = services.Controllables
 
 // `showModal()` makes everything outside the dialog inert, DevTools included, while the copy's inertness
 // leaves the dialog unusable, and an auto popover shown in the copy would close the live page's. Both are
@@ -1184,14 +1150,17 @@ const painting = <
 const interactive = /^on|^(tabindex|contenteditable|accesskey|draggable|autofocus)$/
 
 // An inert element cannot supply the cursor. Keep only the content inert so the copy can be hit-tested.
-const freeze = (copy: HTMLElement) => {
+const freeze = (copy: HTMLElement): boolean => {
   const document = copy.ownerDocument
+  const open = Array.from(copy.querySelectorAll<HTMLElement>("[popover]")).filter((popover) =>
+    dom.matches(popover, ":popover-open")
+  )
   const slot = document.createElement("slot")
   let shadow: ShadowRoot
   try {
     shadow = copy.attachShadow({ mode: "open", slotAssignment: "manual" })
   } catch {
-    return
+    return open.length > 0
   }
   slot.inert = true
   shadow.append(slot)
@@ -1203,14 +1172,14 @@ const freeze = (copy: HTMLElement) => {
   copy.inert = false
   copy.style.setProperty("cursor", "not-allowed", "important")
   // Top-layer content needs its own hit target, even outside the copy's box.
-  for (const popover of copy.querySelectorAll<HTMLElement>("[popover]")) {
-    if (!dom.matches(popover, ":popover-open")) continue
+  for (const popover of open) {
     const cover = shadow.appendChild(document.createElement("div"))
     cover.popover = "manual"
     // `all:initial` keeps the page's popover styles off the cover, and leaves it 0×0 without `anchor()`.
     cover.style.cssText = "all:initial;position:fixed;position-anchor:auto;inset:anchor(inside);cursor:not-allowed"
     cover.showPopover({ source: popover })
   }
+  return open.length > 0
 }
 
 const controllable = (
@@ -1283,7 +1252,7 @@ const controllable = (
           [Html.name],
           root.path
         ).pipe(
-          Effect.tap(() => Effect.sync(() => freeze(copy))),
+          Effect.map((painted): Painted => ({ ...painted, topLayer: freeze(copy) })),
           Effect.provideContext(Context.add(context, Scope.Scope, scope)),
           Effect.onError(() =>
             Effect.andThen(
@@ -1298,21 +1267,7 @@ const controllable = (
         return result
       })),
     resume,
-    instance: (born) => controlledInstance(root, root.find(born))
-  }
-}
-
-const controlledInstance = (
-  root: runtime.Root,
-  inst: runtime.Instance | undefined
-): ControlledInstance | undefined => {
-  const instance = inst && root.numberOf(inst)
-  return instance === undefined ? undefined : {
-    instance,
-    path: inst!.path,
-    component: inst!.component.definition.name,
-    message: inst!.component.definition.message,
-    dispatch: (message) => root.dispatch(inst!, message)
+    instance: (born) => runtime.controlledInstance(root, root.find(born))
   }
 }
 
@@ -1333,12 +1288,12 @@ const copies = new WeakSet<globalThis.Node>()
  *
  * Returns `undefined` for the root's container, nodes outside it, nodes
  * rendered by a nested root, nodes in `pause`'s painted copy, and nodes of
- * parked `keepAlive` children.
+ * unplaced bound children.
  *
  * The lookup walks the root's render records when called. Nodes looked up
  * together share an index of each sibling list.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */
@@ -1352,7 +1307,7 @@ export const instancesAt = (
     owners.lookup(live, (node) => copies.has(node as globalThis.Node))
   return Array.from(
     nodes,
-    (node) => ownerOf && controlledInstance(live!, ownerOf(node))
+    (node) => ownerOf && runtime.controlledInstance(live!, ownerOf(node))
   )
 }
 
@@ -1360,7 +1315,7 @@ export const instancesAt = (
  * Returns a node's owning instance in a mounted `Controllable` root, or
  * `undefined` if none exists. Uses the ownership rules of `instancesAt`.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */
@@ -1374,7 +1329,7 @@ export const instanceAt = (
  * document, in render order. Returns an empty array if the instance number
  * is unknown or none of its nodes are connected.
  *
- * @stability unstable
+ * @stability experimental
  * @category inspection
  * @since 4.2.0
  */

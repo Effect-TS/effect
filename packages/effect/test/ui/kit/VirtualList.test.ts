@@ -111,6 +111,10 @@ describe("VirtualList", () => {
         scene.get(Locator.attr("class", "viewport")).attrs?.tabindex,
         "-1"
       )
+      assert.strictEqual(
+        scene.get(Locator.attr("class", "viewport")).attrs?.style,
+        "overflow-anchor:none"
+      )
       const first = scene.all(itemLoc)[0]!
       assert.strictEqual(first.attrs?.role, "listitem")
       assert.strictEqual(first.attrs?.["aria-posinset"], "1")

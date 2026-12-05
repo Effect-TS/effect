@@ -15,6 +15,7 @@ import * as Data from "effect/Data"
 import * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import * as View from "effect/ui/View"
+import { hostedEvents } from "./internal/hosted.ts"
 import { kinds } from "./internal/kinds.ts"
 import type { NativeNode, UIManager } from "./NativeHost.ts"
 
@@ -728,6 +729,113 @@ export interface ViewProps {
   readonly needsOffscreenAlphaCompositing?: boolean | undefined
   /** iOS only. */
   readonly shouldRasterizeIOS?: boolean | undefined
+  /** macOS only: whether the first mouse-down activates the view as well as the window. */
+  readonly acceptsFirstMouse?: boolean | undefined
+  /** macOS only: whether dragging on the view moves the window. */
+  readonly mouseDownCanMoveWindow?: boolean | undefined
+  /** macOS only. */
+  readonly tooltip?: string | undefined
+  /** macOS only: whether the view participates in window vibrancy. */
+  readonly allowsVibrancy?: boolean | undefined
+  /** macOS only: whether the view draws a focus ring when focused. */
+  readonly enableFocusRing?: boolean | undefined
+}
+
+/**
+ * Props of a `scroll`, set with `.prop(name, value)`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface ScrollProps extends ViewProps {
+  /** Scrolls sideways instead of down, laying the content out in a row. */
+  readonly horizontal?: boolean | undefined
+  /** Styles applied to the inner content container view. */
+  readonly contentContainerStyle?: ViewStyle | undefined
+  /** Sends at most one `scroll` event per `ms` milliseconds. */
+  readonly scrollEventThrottle?: number | undefined
+  readonly keyboardShouldPersistTaps?: "never" | "handled" | "always" | undefined
+  /** iOS only. */
+  readonly keyboardDismissMode?: "none" | "on-drag" | "interactive" | undefined
+  /** iOS and Android only. */
+  readonly decelerationRate?: "fast" | "normal" | number | undefined
+  readonly showsHorizontalScrollIndicator?: boolean | undefined
+  readonly showsVerticalScrollIndicator?: boolean | undefined
+  readonly scrollEnabled?: boolean | undefined
+  /** iOS and Android only. */
+  readonly pagingEnabled?: boolean | undefined
+  readonly contentOffset?: { readonly x: number; readonly y: number } | undefined
+  readonly disableIntervalMomentum?: boolean | undefined
+  readonly maintainVisibleContentPosition?:
+    | {
+      readonly minIndexForVisible: number
+      readonly autoscrollToTopThreshold?: number | undefined
+    }
+    | undefined
+  readonly snapToInterval?: number | undefined
+  readonly snapToOffsets?: ReadonlyArray<number> | undefined
+  readonly snapToStart?: boolean | undefined
+  readonly snapToEnd?: boolean | undefined
+  readonly snapToAlignment?: "start" | "center" | "end" | undefined
+  /** iOS only. */
+  readonly bounces?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly alwaysBounceHorizontal?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly alwaysBounceVertical?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly contentInset?: Insets | undefined
+  /** iOS and macOS only. */
+  readonly scrollIndicatorInsets?: Insets | undefined
+  /** iOS only. */
+  readonly indicatorStyle?: "default" | "black" | "white" | undefined
+  /** iOS only. */
+  readonly contentInsetAdjustmentBehavior?:
+    | "automatic"
+    | "scrollableAxes"
+    | "never"
+    | "always"
+    | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustContentInsets?: boolean | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustKeyboardInsets?: boolean | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustsScrollIndicatorInsets?: boolean | undefined
+  /** iOS only. */
+  readonly scrollsToTop?: boolean | undefined
+  /** iOS only. */
+  readonly directionalLockEnabled?: boolean | undefined
+  /** iOS only. */
+  readonly bouncesZoom?: boolean | undefined
+  /** iOS only. */
+  readonly minimumZoomScale?: number | undefined
+  /** iOS only. */
+  readonly maximumZoomScale?: number | undefined
+  /** iOS only. */
+  readonly zoomScale?: number | undefined
+  /** iOS only. */
+  readonly pinchGestureEnabled?: boolean | undefined
+  /** iOS only. */
+  readonly centerContent?: boolean | undefined
+  /** iOS only. */
+  readonly canCancelContentTouches?: boolean | undefined
+  /** iOS only. */
+  readonly scrollToOverflowEnabled?: boolean | undefined
+  /** Android only. */
+  readonly overScrollMode?: "auto" | "always" | "never" | undefined
+  /** Android only. */
+  readonly nestedScrollEnabled?: boolean | undefined
+  /** Android only. */
+  readonly persistentScrollbar?: boolean | undefined
+  /** Android only. */
+  readonly endFillColor?: Color | undefined
+  /** Android only. */
+  readonly fadingEdgeLength?:
+    | number
+    | { readonly start: number; readonly end: number }
+    | undefined
 }
 
 /**
@@ -1353,6 +1461,12 @@ export interface ViewKind {
     | undefined
   /** Whether raw text may sit directly inside this view (nesting uses virtual text). */
   readonly text?: boolean | undefined
+  /**
+   * Whether to mount native views for the node's children; defaults to `true`.
+   * Returning `false` keeps children in the element tree but treats them as
+   * unmounted, preventing animation bindings. Use this for platform fallbacks.
+   */
+  readonly children?: ((host: ViewHost) => boolean) | undefined
   /** Inner content container created automatically for children, as in `scroll`. */
   readonly content?:
     | Pick<ViewKind, "viewName" | "defaults" | "events">
@@ -1397,6 +1511,16 @@ export interface ViewKind {
  * entire definition, builder included, when unused. Re-defining a tag replaces
  * it (reloading under Fast Refresh).
  *
+ * **Details**
+ *
+ * The host reserves `press`, `pressIn`, and `pan` for touch gestures, and
+ * `click`, `pointerDown`, `pointerUp`, `pointerMove`, `pointerCancel`,
+ * `pointerEnter`, and `pointerLeave` for routed native input. Use other names
+ * for custom events, or handle their native `top*` events in `kind.events`.
+ * In development, a `topPress`, `topPressIn`, or `topPan` without a matching
+ * hook warns once per `viewName` and event name. Click and pointer events do
+ * not warn because React Native also sends them as ordinary input to custom views.
+ *
  * **Example** (An activity indicator)
  *
  * ```ts
@@ -1419,6 +1543,65 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   const builder = make()
   kinds.set(builder.tag, kind)
   return builder
+}
+
+/**
+ * Returns a builder factory for an iOS or macOS view registered in Swift
+ * with `EffectUI.register(name, props:)`. Pass `h` to the factory to create
+ * an element with view styles, props and events.
+ *
+ * **Details**
+ *
+ * `Props` types the custom props accepted by `prop` and `props`.
+ * `Events` types the payloads sent by `ctx.emit(name, payload)` to the
+ * matching event handlers. Event names cannot overlap with {@link ViewEvents}
+ * or the reserved gesture names `pressIn` and `pan`.
+ *
+ * Each axis the style leaves `auto` takes the native view's intrinsic size,
+ * and an explicit size takes precedence. Children mount in the view's
+ * `contentView`, or above the native view when `contentView` is `nil`.
+ *
+ * Call it once per name, at module level. An unused one tree-shakes away.
+ *
+ * **Example** (A native checkbox)
+ *
+ * ```ts
+ * import { Native } from "@effect/ui-native"
+ *
+ * const Checkbox = Native.hostedView<
+ *   { readonly checked: boolean; readonly label: string },
+ *   { readonly change: { readonly checked: boolean } }
+ * >("AppCheckbox")
+ *
+ * const done = <Msg>(
+ *   h: Native.H<Msg>,
+ *   checked: boolean,
+ *   onChange: (checked: boolean) => Msg
+ * ) =>
+ *   Checkbox(h)
+ *     .props({ checked, label: "Done" })
+ *     .on("change", (event) => onChange(event.checked))
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.0
+ */
+export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
+  Props extends object = {},
+  // `object` allows event maps with no keys in common with the reserved names.
+  Events extends object & { readonly [K in keyof ViewEvents | "pressIn" | "pan"]?: never } = {}
+>(
+  name: string
+): <Msg>(
+  h: H<Msg>
+) => ViewElement<Msg, never, ViewEvents & Events, string, ViewProps & Props> => {
+  // Prefix the internal tag so a name like `text` cannot replace a built-in kind.
+  const element = defineView(() => new ViewElement(`hosted:${name}`), {
+    viewName: name,
+    events: hostedEvents
+  })
+  return () => element as any
 }
 
 /**
@@ -1506,6 +1689,7 @@ export class Element<
  * @category models
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface Element<
   out Msg,
   out R = never,
@@ -1545,14 +1729,15 @@ export class ViewElement<
   out Msg,
   out R = never,
   in out E = Record<string, unknown>,
-  out Tag extends string = string
-> extends Element<Msg, R, E, Tag, ViewStyle> {
+  out Tag extends string = string,
+  in out Props extends object = ViewProps
+> extends Element<Msg, R, E, Tag, ViewStyle, Props> {
   /**
    * Phantom: keeps `children` through `View.WithRequirements`.
    *
    * @since 4.2.0
    */
-  declare readonly "~With"?: ViewElement<Msg, R | this["~Add"], E, Tag>
+  declare readonly "~With"?: ViewElement<Msg, R | this["~Add"], E, Tag, Props>
 
   /**
    * Adds children. Text is rejected: wrap it in `h.text(...)`.
@@ -1581,7 +1766,7 @@ export class ScrollElement<
   out R = never,
   in out E = Record<string, unknown>,
   out Tag extends string = string
-> extends ViewElement<Msg, R, E, Tag> {
+> extends ViewElement<Msg, R, E, Tag, ScrollProps> {
   /**
    * Phantom: keeps `children` through `View.WithRequirements`.
    *

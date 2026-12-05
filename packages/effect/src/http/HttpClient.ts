@@ -46,7 +46,7 @@ import * as HttpClientResponse from "./HttpClientResponse.ts"
 import * as HttpIncomingMessage from "./HttpIncomingMessage.ts"
 import * as HttpMethod from "./HttpMethod.ts"
 import * as TraceContext from "./HttpTraceContext.ts"
-import { type ClientPath, CurrentClientPath } from "./internal/clientPath.ts"
+import { type ClientPath, CurrentClientPath, urlTemplate, withoutTemplate } from "./internal/clientPath.ts"
 import * as tracing from "./internal/tracing.ts"
 import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Url from "./Url.ts"
@@ -759,11 +759,15 @@ export const make = (
         if (tracerDisabled) {
           return exchange(request)
         }
+        const template = urlTemplate(request.url, redactedPath)
         return Effect.useSpan(
-          fiber.getRef(SpanNameGenerator)(request),
+          fiber.getRef(SpanNameGenerator)(request, { template }),
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
+            if (template !== undefined) {
+              span.attribute("url.template", template)
+            }
             const redactedHeaderNames = fiber.getRef(Headers.CurrentRedactedNames)
             tracing.addUrlAttributes(
               span,
@@ -983,8 +987,11 @@ export const retry: {
  * transient, and is ignored in "response-only" mode.
  *
  * A `Retry-After` header on a transient response, or on the response of a
- * status code error, sets the minimum delay before the next attempt.
+ * status code error, sets the minimum delay before the next attempt. `times`
+ * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
+ * `schedule` to stop when the server requests a delay greater than `max`.
  *
+ * @see {@link retryAfterAtMost} for rejecting long server-requested delays
  * @stability unstable
  * @category error handling
  * @since 4.0.0
@@ -1894,9 +1901,7 @@ const parseRateLimitWindow = (
   return parseResetHeader(clock, getHeader(headers, ...headerNames.reset))
 }
 
-// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3); the
-// one millisecond floor keeps a past date or `0` from retrying immediately.
-const parseRetryAfter = (
+const retryAfterDelay = (
   nowMillis: number,
   value: string | undefined
 ): Duration.Duration | undefined => {
@@ -1904,9 +1909,16 @@ const parseRetryAfter = (
     return undefined
   }
   const retryAfter = Headers.parseRetryAfter(value)
-  return Result.isSuccess(retryAfter)
-    ? Duration.max(Headers.retryAfterDelay(retryAfter.success, nowMillis), Duration.millis(1))
-    : undefined
+  return Result.isSuccess(retryAfter) ? Headers.retryAfterDelay(retryAfter.success, nowMillis) : undefined
+}
+
+// The one millisecond floor keeps a past date or `0` from retrying immediately.
+const parseRetryAfter = (
+  nowMillis: number,
+  value: string | undefined
+): Duration.Duration | undefined => {
+  const delay = retryAfterDelay(nowMillis, value)
+  return delay === undefined ? undefined : Duration.max(delay, Duration.millis(1))
 }
 
 const parseResetAfter = (value: string | undefined): Duration.Duration | undefined => {
@@ -2120,6 +2132,49 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
+ * Adds `HttpTraceContext.CurrentBaggage` to outgoing requests as a W3C `baggage` header.
+ *
+ * **Details**
+ *
+ * Keeps an existing `baggage` header and adds none when the current baggage is empty.
+ *
+ * **Gotchas**
+ *
+ * Baggage can carry application data. Apply this only within your trust boundary.
+ * `followRedirects` strips baggage on cross-origin redirects; Fetch's automatic
+ * redirects can forward it. With `FetchHttpClient`, provide
+ * `FetchHttpClient.RequestInit` with `{ redirect: "manual" }` and use
+ * `followRedirects`, or disable redirects with `{ redirect: "error" }`.
+ *
+ * **Example** (Forwarding baggage to an internal service)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withBaggage)
+ *   return yield* client.get("http://orders.internal/orders")
+ * })
+ * ```
+ *
+ * @see {@link TraceContext.CurrentBaggage} for the baggage that is sent
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<E, R> =>
+  mapRequestEffect(self, (request) =>
+    request.headers.baggage !== undefined
+      ? Effect.succeed(request)
+      : Effect.map(TraceContext.CurrentBaggage, (baggage) => {
+        const header = TraceContext.baggageToHeader(baggage)
+        return header === "" ? request : HttpClientRequest.setHeader(request, "baggage", header)
+      }))
+
+const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "baggage"]
+
+/**
  * Enables following HTTP redirects up to a specified number of times.
  *
  * **Details**
@@ -2127,6 +2182,8 @@ export const withScope = <E, R>(
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
+ * Redirects to another origin drop the `authorization`,
+ * `proxy-authorization`, `cookie` and `baggage` headers.
  *
  * **Gotchas**
  *
@@ -2201,11 +2258,6 @@ export const followRedirects: {
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-language")
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-location")
               }
-              if (url.origin !== new URL(response.request.url).origin) {
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "proxy-authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "cookie")
-              }
               // Request the Location as sent: setUrl with a URL object would re-encode its query
               const hash = url.hash === "" ? Option.none() : Option.some(url.hash.slice(1))
               url.hash = ""
@@ -2214,13 +2266,20 @@ export const followRedirects: {
                 url.href,
                 UrlParams.empty,
                 hash,
-                nextRequest.headers,
+                url.origin === new URL(response.request.url).origin
+                  ? nextRequest.headers
+                  : Headers.removeMany(nextRequest.headers, crossOriginHeaders),
                 nextRequest.body
               )
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
                 Effect.sync(() => responseControllers.get(response)?.abort()),
-                loop(Effect.succeed(nextRequest), redirects + 1)
+                // A redirect hop is a new request, so it does not get the endpoint's url.template
+                Effect.updateService(
+                  loop(Effect.succeed(nextRequest), redirects + 1),
+                  CurrentClientPath,
+                  withoutTemplate
+                )
               )
             }
           )
@@ -2289,16 +2348,24 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  *
  * **Details**
  *
- * Defaults to the request method unchanged.
+ * The second argument carries the request's `template`, the declared path of
+ * an `HttpApiClient` endpoint request such as `/users/:id`, or `undefined`
+ * for other requests. The default returns `GET /users/:id` when there is a
+ * template and the method otherwise. Provide `(request) => request.method` to
+ * use method-only names.
  *
  * @stability unstable
  * @category services
  * @since 4.0.0
  */
 export const SpanNameGenerator = Context.Reference<
-  (request: HttpClientRequest.HttpClientRequest) => string
+  (
+    request: HttpClientRequest.HttpClientRequest,
+    options: { readonly template: string | undefined }
+  ) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => (request) => request.method
+  defaultValue: () => (request, { template }) =>
+    template === undefined ? request.method : `${request.method} ${template}`
 })
 
 /**
@@ -2529,13 +2596,74 @@ const isTransientHttpError = (error: unknown) =>
   (error.reason._tag === "TransportError" ||
     (error.reason._tag === "StatusCodeError" && isTransientResponse(error.reason.response)))
 
-const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined => {
+const retryAfterHeaderOf = (input: unknown): string | undefined => {
   const response = Error.isHttpClientError(input)
     ? input.response
     : Predicate.hasProperty(input, HttpClientResponse.TypeId)
     ? input as HttpClientResponse.HttpClientResponse
     : undefined
-  return parseRetryAfter(nowMillis, response?.headers["retry-after"])
+  return response?.headers["retry-after"]
+}
+
+const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined =>
+  parseRetryAfter(nowMillis, retryAfterHeaderOf(input))
+
+/**
+ * Creates a predicate for `Schedule.while` that returns `false` when the
+ * server requests a `Retry-After` delay greater than `max`.
+ *
+ * **When to use**
+ *
+ * Use with `retryTransient` to stop retries before a long `Retry-After` sleep.
+ *
+ * **Details**
+ *
+ * Reads the header from an `HttpClientResponse` or the response of an
+ * `HttpClientError`. Returns `true` for delays at or below `max` and for inputs
+ * without a valid header, including application errors. HTTP dates are compared
+ * with the schedule's `now`.
+ *
+ * When the predicate returns `false`, `Schedule.while` stops before sleeping.
+ * `retryTransient` then returns the last response or fails with the original error.
+ *
+ * **Gotchas**
+ *
+ * `max` limits the delay requested by the server, not the schedule's delay or
+ * total retry time. `retryTransient` honors the header's delay automatically;
+ * with `HttpClient.retry` or `Effect.retry`, the schedule supplies the delay.
+ *
+ * **Example** (Giving up on a long Retry-After)
+ *
+ * ```ts
+ * import { Effect, Schedule } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(
+ *     HttpClient.retryTransient({
+ *       times: 3,
+ *       schedule: Schedule.exponential("100 millis").pipe(
+ *         Schedule.while(HttpClient.retryAfterAtMost("30 seconds"))
+ *       )
+ *     })
+ *   )
+ *   return yield* client.get("https://example.com")
+ * })
+ * ```
+ *
+ * @see {@link retryTransient} for the retry policy that honors `Retry-After`
+ * @stability unstable
+ * @category predicates
+ * @since 4.1.8
+ */
+export const retryAfterAtMost = (
+  max: Duration.Input
+): <Input>(metadata: Schedule.InputMetadata<Input>) => boolean => {
+  const limit = Duration.fromInputUnsafe(max)
+  return ({ input, now }) => {
+    const delay = retryAfterDelay(now, retryAfterHeaderOf(input))
+    return delay === undefined || Duration.isLessThanOrEqualTo(delay, limit)
+  }
 }
 
 const withRetryAfter = <ES, R1>(

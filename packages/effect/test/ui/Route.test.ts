@@ -102,6 +102,10 @@ describe("Route", () => {
     const route = routes.Tags({ search: { tag: ["x"] } })
     assert.strictEqual(routes.print(route), "/?tag=x")
     assert.deepStrictEqual(parse(routes, "/?tag=x"), route)
+    assert.deepStrictEqual(
+      parse(routes, "/?tag=c&tag=a&tag=b").search,
+      { tag: ["c", "a", "b"] }
+    )
   })
 
   it("decodes, makes and leaves out a search field's decoding default", () => {
@@ -216,6 +220,10 @@ describe("Route", () => {
       notFound: false,
       invalid: []
     })
+    assert.strictEqual(parse(routes, "/people/1///")?._tag, "Person")
+    const root = Option.getOrThrow(routes.resolve("///"))
+    assert.strictEqual(root.route._tag, "Home")
+    assert.isTrue(root.redirected)
     assert.strictEqual(parse(routes, "/People/1")?._tag, "NotFound")
     assert.strictEqual(parse(routes, "/people/1#bio")?._tag, "Person")
   })
@@ -245,6 +253,16 @@ describe("Route", () => {
       Option.getOrThrow(routes.resolve("/search?page=x")),
       {
         route: { _tag: "NotFound", params: { "*": "search" }, search: {} },
+        redirected: false,
+        notFound: true,
+        invalid: []
+      }
+    )
+    // A malformed path escape falls back to the catch-all with the raw segment.
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/people/a%ZZ")),
+      {
+        route: { _tag: "NotFound", params: { "*": "people/a%ZZ" }, search: {} },
         redirected: false,
         notFound: true,
         invalid: []

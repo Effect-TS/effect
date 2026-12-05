@@ -1535,6 +1535,29 @@ Expected a string including "c"`
         )
       })
 
+      describe("isWellFormed", () => {
+        const schema = Schema.String.check(Schema.isWellFormed())
+
+        it("validates complete surrogate pairs and rejects isolated halves", async () => {
+          const asserts = new TestSchema.Asserts(schema)
+          for (const value of ["", "abc", "\0\n", "é", "e\u0301", "😀", "a😀b", "\uDBFF\uDFFF"]) {
+            await asserts.decoding().succeed(value)
+            await asserts.encoding().succeed(value)
+          }
+          for (const value of ["\uD800", "\uDC00", "a\uD800b", "\uDC00\uD800", "😀\uD800", "\uD800\n"]) {
+            await asserts.decoding().fail(value, "Expected a well-formed Unicode string")
+            await asserts.encoding().fail(value, "Expected a well-formed Unicode string")
+          }
+        })
+
+        it("allows custom annotations", async () => {
+          const asserts = new TestSchema.Asserts(
+            Schema.String.check(Schema.isWellFormed({ expected: "complete text" }))
+          )
+          await asserts.decoding().fail("\uD800", "Expected complete text")
+        })
+      })
+
       it("isLowercased", async () => {
         const schema = Schema.String.check(Schema.isLowercased())
         const asserts = new TestSchema.Asserts(schema)
@@ -10859,6 +10882,23 @@ describe("Check", () => {
       "",
       `Expected a string matching the RegExp ^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`
     )
+  })
+
+  it("isNonBlank", async () => {
+    const schema = Schema.String.check(Schema.isNonBlank())
+    const asserts = new TestSchema.Asserts(schema)
+
+    if (verifyGeneration) {
+      asserts.arbitrary().verifyGeneration()
+    }
+
+    const decoding = asserts.decoding()
+    await decoding.succeed(" text ")
+    await decoding.succeed("hello\n")
+    await decoding.succeed("\u200b")
+    const message = "Expected a string with at least one non-whitespace character"
+    await decoding.fail("", message)
+    await decoding.fail(" \t\r\n\u00a0\u2028\ufeff", message)
   })
 
   it("isAscii", async () => {

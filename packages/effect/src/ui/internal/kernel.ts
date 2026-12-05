@@ -24,6 +24,7 @@ import * as View from "../View.ts"
 import { propsEqual } from "./equal.ts"
 import { withScheduler } from "./fork.ts"
 import { segmentOf, slotSegment } from "./paths.ts"
+import type { Hosted } from "./stateCodec.ts"
 
 /** @internal */
 export interface Host<N = any> {
@@ -38,7 +39,8 @@ export interface Host<N = any> {
     | undefined
   readonly createElement: (
     tag: string,
-    props: Readonly<Record<string, unknown>>
+    props: Readonly<Record<string, unknown>>,
+    parent?: N | undefined
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
@@ -61,7 +63,6 @@ export interface Host<N = any> {
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
   readonly clear?: ((parent: N) => void) | undefined
-  readonly createContainer?: (() => N) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
   readonly commit?: (() => void) | undefined
@@ -71,6 +72,8 @@ export interface Host<N = any> {
   readonly controlled?: ReadonlySet<string> | undefined
   readonly runsMounts?: Renderer.Host<N>["runsMounts"] | undefined
   readonly head?: ((head: unknown) => void) | undefined
+  readonly visible?: ((node: N) => boolean) | undefined
+  readonly fits?: ((parent: N, node: N) => boolean) | undefined
   readonly transitions?: ((tree: Tree) => Transitions) | undefined
   readonly server?: Server | undefined
   readonly inert?: boolean | undefined
@@ -105,8 +108,12 @@ export interface Attachable {
 }
 
 /** @internal */
+export type HostedProps = (props: any, model: any) => unknown
+
+/** @internal */
 export interface Runnable {
   readonly definition: { readonly name: string }
+  readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
   readonly init: (props: any) => Next
   readonly update: (
     model: any,
@@ -118,6 +125,22 @@ export interface Runnable {
   ) => Next | undefined
   readonly view: Function
   readonly layer?: unknown
+  /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
+  readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
+  /**
+   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
+   * saved none. With `history`, skips a provider with `restore: false`.
+   */
+  readonly "~decode"?:
+    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
+    | undefined
+  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  readonly "~restore"?:
+    | (<A, E, R>(
+      path: string,
+      go: (decoded: undefined, hosted?: Hosted) => Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E, R>)
+    | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
     | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
@@ -128,7 +151,8 @@ export interface Runnable {
     | undefined
   readonly "~first"?: ((inst: Instance) => void) | undefined
   readonly "~render"?: ((inst: Instance) => void) | undefined
-  readonly "~kept"?: Keeper | undefined
+  /** Set when the component declares `children`: evaluates them and binds the result. */
+  readonly "~bound"?: ((inst: Instance) => void) | undefined
   // The loaded component; `undefined` while loading, `null` when the host holds the child.
   readonly "~load"?:
     | ((
@@ -140,21 +164,61 @@ export interface Runnable {
   readonly "~cause"?: (() => Cause.Cause<unknown> | undefined) | undefined
 }
 
-/** @internal */
-export interface Keeper {
-  readonly mount: (author: Instance, rec: Rec, slot: string | undefined) => void
-  readonly patch: (
-    inst: Instance,
-    old: Rec,
-    view: View.Child<any, any>,
-    slot: string | undefined
-  ) => Rec | undefined
+/**
+ * The runtime of a placement of a bound child, which `View.Child.bound` carries.
+ *
+ * @internal
+ */
+export interface Placing {
+  readonly mount: (owner: Instance, rec: Rec, parent: unknown) => void
+  /** A new `Rec` in place of `old`, or `undefined` to patch `old` as any child. */
+  readonly patch: (inst: Instance, old: Rec, view: View.Child<any, any>) => Rec | undefined
+  /** Whether it took the release, so the kernel leaves `rec` alone. */
   readonly release: (owner: Instance, rec: Rec) => boolean
-  readonly shows: (
-    author: Instance,
-    view: View.Child<any, any>,
-    fallback: View.Node<any, any>
-  ) => View.Node<any, any>
+}
+
+/**
+ * A binding's runtime, which every binding `Component.child` and
+ * `Component.childMany` make carries, so an app that binds no child doesn't
+ * bundle it.
+ *
+ * @internal
+ */
+export type BindRun = (inst: Instance, record: Bindings) => void
+
+/** @internal */
+export type Bindings = { readonly [name: string]: unknown }
+
+interface Binding {
+  readonly "~run": BindRun
+  readonly place: Placer
+}
+
+type Placer = (...args: ReadonlyArray<any>) => View.Child<any, any> | null
+
+/**
+ * The children an instance binds, by path segment.
+ *
+ * @internal
+ */
+export interface Bound {
+  readonly run: BindRun
+  /** Ends every child, so the next bind starts them again. */
+  readonly clear: () => void
+  /** What `children` returned last, which the view places from. */
+  record: Bindings
+  /** `h.children` for `record`, made on its first render. */
+  placers: Record<string, Placer> | undefined
+  readonly entries: ReadonlyMap<string, BoundEntry>
+}
+
+/** @internal */
+export interface BoundEntry {
+  /** `undefined` while a lazy child loads or a feature child waits for its Layer. */
+  readonly inst: Instance | undefined
+  readonly placed: Rec | undefined
+  /** Holds the child's latest binding in `v`. */
+  readonly home: Rec
 }
 
 /** @internal */
@@ -244,6 +308,10 @@ export interface Tree {
   readonly follow?: ((late?: boolean) => <A>(f: () => A) => A) | undefined
   /** Runs `f` as if from a task of its own, so what it logs follows from no current fact. */
   readonly apart?: (<A>(f: () => A) => A) | undefined
+  /** The active fact's `seq`, when logging is enabled. */
+  readonly origin?: (() => number | undefined) | undefined
+  /** Runs `f` with `cause` as the active fact's `seq`, when logging is enabled. */
+  readonly under?: (<A>(cause: number | undefined, f: () => A) => A) | undefined
   owned?: Set<Fiber.Fiber<unknown, unknown>> | undefined
   /** How many entries into the tree are running. Its `starts` run when the outermost returns. */
   entered: number
@@ -255,12 +323,28 @@ export interface Tree {
   builds?: number | undefined
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
+  readonly onCache?: ((cache: any) => void) | undefined
   watched?:
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
   served?: ((inst: Instance) => string | undefined) | undefined
   drawn?: ((inst: Instance, drawn: boolean) => void) | undefined
-  ended?: ((author: Instance, path: string) => void) | undefined
+  /**
+   * Holds back the bound child at `rec` and `path` while its module or
+   * the state it starts from loads, then calls `go`. Returns what lets it
+   * go first, as when the binding ends, or `undefined` when it can start now.
+   */
+  defer?:
+    | ((owner: Instance, rec: Rec, path: string, component: Runnable, go: () => void) => (() => void) | undefined)
+    | undefined
+  /**
+   * Whether `rec`, a placement of the bound child at `path` that waits for
+   * its module or state, keeps the nodes the server wrote for it there.
+   * `resumePlace` then calls `go`, which builds the child's nodes, with
+   * those nodes.
+   */
+  holdPlace?: ((owner: Instance, rec: Rec, path: string) => boolean) | undefined
+  resumePlace?: ((rec: Rec, go: () => void) => void) | undefined
   work?: ((idle: boolean) => boolean) | undefined
   committing?: Array<() => void> | undefined
   committed?: Array<() => void> | undefined
@@ -269,6 +353,8 @@ export interface Tree {
     | undefined
   transitions?: Transitions | undefined
   shared?: unknown
+  /** How many messages each instance's `onPropsChange` sent since the outermost entry began. */
+  propsSent?: Map<Instance, number> | undefined
   drew?: boolean | undefined
   holds?:
     | ((child: Instance, inst: Instance, view: View.Child<any, any>) => boolean)
@@ -302,7 +388,7 @@ export class Rec {
 }
 
 /** @internal */
-export interface Owned {
+export interface Provided {
   /** The reports of the mounted readers as the last render pass settled them. */
   collected: ReadonlyArray<unknown>
   /** Preserve saved reports until hydration or pending reader restores settle. */
@@ -334,23 +420,16 @@ export class Instance {
   declare swaps:
     | Array<(waits: Array<Fiber.Fiber<unknown, unknown>>) => void>
     | undefined
-  declare look: ((owner: any, optional?: boolean) => unknown) | undefined
+  declare look: ((provider: any, optional?: boolean) => unknown) | undefined
   // Rebinds a reader whose `select` picks another member, before it renders.
   declare reselect: (() => void) | undefined
-  declare owning: Owned | undefined
+  declare providing: Provided | undefined
   declare reading: unknown
-  declare kept:
-    | {
-      readonly done: () => void
-      readonly parked: () => ReadonlyArray<Rec>
-      /** Whether a child the instance keeps is written by its view. */
-      readonly drawn: (child: Instance) => boolean
-      readonly children: () => ReadonlyArray<
-        { readonly inst: Instance; readonly rec: Rec | undefined }
-      >
-    }
-    | undefined
-  writing = 0
+  declare bound: Bound | undefined
+  /** The providers it hosts: started with it, at paths its children can't take, and drawn nowhere. */
+  declare hosted: Array<Instance> | undefined
+  /** For a hosted provider, its host's path: its readers are below it, and the host is one too. */
+  declare scope: string | undefined
   named: string | undefined = undefined
   constructor(
     tree: Tree,
@@ -376,7 +455,7 @@ export class Instance {
       return this.named = "/" + this.component.definition.name
     }
     const view = at.v as View.Child<any, any>
-    return this.named = (view.alive === undefined && this.under || this.parent!.path) + "/" +
+    return this.named = (this.under || this.parent!.path) + "/" +
       segmentOf(view.component, view.key)
   }
   /**
@@ -433,6 +512,13 @@ const emptyText: View.Text = { _tag: "Text", text: "" }
 // A held child's placeholder, compared by identity.
 const heldText: View.Text = { _tag: "Text", text: "" }
 
+/**
+ * Holds the place of a child that can't start yet, which a patch keeps.
+ *
+ * @internal
+ */
+export const placeholder = (owner: Instance): Rec => create(owner, heldText)
+
 const fallbackOf = (
   owner: Instance,
   view: View.Child<any, any>,
@@ -452,27 +538,6 @@ const fallbackOf = (
   } catch (error) {
     owner.tree.schedule(() => fail(owner, "fallback", Cause.die(error)))
     return emptyText
-  }
-}
-
-const loadingIn = (
-  owner: Instance,
-  view: View.Child<any, any>,
-  cause: Cause.Cause<unknown> | undefined,
-  show: (fallback: View.Node<any, any>) => Rec
-): Rec => {
-  if (view.alive === undefined) {
-    return inFallback(owner, () => show(fallbackOf(owner, view, cause)))
-  }
-  const outer = slot
-  slot = undefined
-  try {
-    return inFallback(owner, () => {
-      const fallback = fallbackOf(owner, view, cause)
-      return show(dev ? keeperOf(view)!.shows(owner, view, fallback) : fallback)
-    })
-  } finally {
-    slot = outer
   }
 }
 
@@ -507,17 +572,22 @@ const rootFallback = (
 }
 
 /** @internal */
-export const stand = (inst: Instance, cause: Cause.Cause<unknown>): Rec => {
+export const stand = (
+  inst: Instance,
+  cause: Cause.Cause<unknown>,
+  parentNode?: unknown
+): Rec => {
   const parent = inst.parent
   const outer = slot
   const from = born.length
   slot = inst.under
   try {
     return parent === undefined
-      ? create(inst, rootFallback(inst, cause))
+      ? create(inst, rootFallback(inst, cause), parentNode)
       : create(
         parent,
-        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause)
+        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause),
+        parentNode
       )
   } catch (error) {
     orphans(from)
@@ -568,7 +638,7 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
-    const fallback = stand(inst, cause)
+    const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
@@ -709,7 +779,15 @@ const receive = (
     return transitions.wait(() => send(inst, message, source))
   }
   renderAbove(inst)
-  if (inst.closed) return
+  if (!inst.closed) deliver(inst, message, source)
+}
+
+// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+const deliver = (
+  inst: Instance,
+  message: unknown,
+  source: unknown
+): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
   let next: Next | undefined
@@ -720,13 +798,14 @@ const receive = (
       inst.props,
       inst.results,
       inst.look,
-      inst.owning?.collected
+      inst.providing?.collected
     )
   } catch (error) {
-    return fail(inst, "update", Cause.die(error), { message, source })
+    fail(inst, "update", Cause.die(error), { message, source })
+    return false
   }
   if (from !== undefined) slow!.update!(from, inst, message)
-  if (next === undefined) return
+  if (next === undefined) return false
   const seq = inst.tree.log?.(inst, {
     _tag: "Update",
     source,
@@ -744,10 +823,11 @@ const receive = (
     markDirty(inst)
   }
   if (next.viewTransition !== undefined) {
-    transitions?.request(next.viewTransition)
+    inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
   applied(inst, next, seq)
+  return true
 }
 
 const messageTag = (message: unknown): string | undefined => {
@@ -903,10 +983,11 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
     }
   }
   tree.scheduled = tree.flushing = false
-  tree.host.commit?.()
+  // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
+  tree.committed = undefined
+  tree.host.commit?.()
   if (committed !== undefined) {
-    tree.committed = undefined
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
   if (from !== undefined) tree.slow!.flush!(from)
@@ -965,9 +1046,38 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-const start = (inst: Instance): Rec | undefined => {
+// Inits `inst`: its Model, Commands and first sync, without its view.
+const boot = (inst: Instance): readonly [Next, number | undefined | void] | undefined => {
   let first: Next
   const component = inst.component
+  try {
+    inst.tree.drew = true
+    first = inst.tree.init(inst)
+  } catch (error) {
+    fail(inst, "init", Cause.die(error))
+    return undefined
+  }
+  inst.model = first.model
+  const seq = inst.tree.log?.(inst, {
+    _tag: "Mounted",
+    props: inst.props,
+    model: first.model,
+    commands: first.commands,
+    events: first.events,
+    adopted: false
+  })
+  component.boot?.(inst)
+  issueAll(inst, first, seq, "init")
+  component["~first"]?.(inst)
+  return inst.closed ? undefined : [first, seq]
+}
+
+/**
+ * Draws `inst`'s view and builds its nodes, unplaced.
+ *
+ * @internal
+ */
+export const paint = (inst: Instance, parent?: unknown): Rec | undefined => {
   const outer = slot
   const from = born.length
   const fallbacks = shown
@@ -975,48 +1085,25 @@ const start = (inst: Instance): Rec | undefined => {
   slot = by === inst ? undefined : inst.path
   busy++
   try {
-    try {
-      inst.tree.drew = true
-      first = inst.tree.init(inst)
-    } catch (error) {
-      fail(inst, "init", Cause.die(error))
-      return undefined
-    }
-    inst.model = first.model
-    const seq = inst.tree.log?.(inst, {
-      _tag: "Mounted",
-      props: inst.props,
-      model: first.model,
-      commands: first.commands,
-      events: first.events,
-      adopted: false
-    })
-    component.boot?.(inst)
-    issueAll(inst, first, seq, "init")
-    component["~first"]?.(inst)
-    if (inst.closed) return undefined
+    // A dirty bound child placed before its own render follows its shared reads first.
+    const dirty = inst.dirty
     inst.dirty = false
+    if (dirty && !follow(inst)) return undefined
     const tree = viewOf(inst)
     if (tree === undefined) return undefined
     let rendered: Rec
-    by.writing++
     try {
-      rendered = create(by, tree)
+      rendered = create(by, tree, parent)
       if (dev && shown !== fallbacks) checkShown(inst.path, [rendered])
     } catch (error) {
       fail(inst, "view", Cause.die(error), undefined, from)
       return undefined
-    } finally {
-      by.writing--
     }
     if (inst.closed) {
       release(inst, rendered)
       return undefined
     }
-    inst.rendered = rendered
-    inst.kept?.done()
-    applied(inst, first, seq)
-    return rendered
+    return inst.rendered = rendered
   } finally {
     busy--
     born.length = from
@@ -1024,37 +1111,202 @@ const start = (inst: Instance): Rec | undefined => {
   }
 }
 
+const start = (inst: Instance, parent?: unknown): Rec | undefined => {
+  busy++
+  try {
+    const booted = boot(inst)
+    const rendered = booted && paint(inst, parent)
+    if (rendered !== undefined) applied(inst, booted![0], booted![1])
+    return rendered
+  } finally {
+    busy--
+  }
+}
+
+/**
+ * Starts a child `owner` binds, at `rec`, without drawing it: its path is
+ * fixed under `owner`, or `path` when given, and it resolves its services from `env`.
+ *
+ * @internal
+ */
+export const bindChild = (
+  owner: Instance,
+  rec: Rec,
+  component: Runnable,
+  env: Env,
+  path?: string,
+  scope?: string
+): Instance => {
+  const outer = slot
+  slot = undefined
+  busy++
+  try {
+    const child = rec.inst = new Instance(
+      owner.tree,
+      component,
+      owner,
+      rec,
+      (rec.v as View.Child<any, any>).props,
+      env
+    )
+    child.named = path
+    child.scope = scope
+    owner.live++
+    if (dev) noteMounted(child)
+    const booted = boot(child)
+    if (booted !== undefined) applied(child, booted[0], booted[1])
+    return child
+  } finally {
+    busy--
+    slot = outer
+  }
+}
+
+/**
+ * Binds what a component's `children` returned, with the runtime its
+ * bindings carry.
+ *
+ * @internal
+ */
+export const bind = (inst: Instance, evaluate: () => Bindings): void => {
+  if (inst.closed) return
+  let record: Bindings
+  try {
+    record = evaluate()
+  } catch (error) {
+    return fail(inst, "update", Cause.die(error))
+  }
+  let run = inst.bound?.run
+  for (const name in record) {
+    if (run !== undefined) break
+    run = (record[name] as Partial<Binding> | null | undefined)?.["~run"]
+  }
+  if (run !== undefined) run(inst, record)
+}
+
+const none: ReadonlyArray<never> = []
+
+/**
+ * The live children `inst` binds that its view doesn't place now.
+ *
+ * @internal
+ */
+export const unplaced = (inst: Instance): ReadonlyArray<Instance> => {
+  const bound = inst.bound
+  if (bound === undefined) return inst.hosted ?? none
+  const out = inst.hosted?.slice() ?? []
+  for (const entry of bound.entries.values()) {
+    const child = entry.inst
+    if (child !== undefined && entry.placed === undefined && !child.closed) out.push(child)
+  }
+  return out
+}
+
+/**
+ * Whether `inst` or an instance above it is a bound child no view places now.
+ *
+ * @internal
+ */
+export const away = (inst: Instance): boolean => {
+  for (let at: Instance | undefined = inst; at?.parent !== undefined; at = at.parent) {
+    if (at.rendered === undefined && (at.at!.v as View.Child<any, any>).bound !== undefined) return true
+  }
+  return false
+}
+
+const empty = (): null => null
+
+/**
+ * `h.children`: a placer for each binding, from what `children` returned
+ * last for the instance, or from `evaluate` for a view called by hand.
+ *
+ * @internal
+ */
+export const placers = (source: unknown, evaluate: () => Bindings): Record<string, Placer> => {
+  const bound = source instanceof Instance ? source.bound : undefined
+  return bound === undefined ? placersOf(evaluate()) : bound.placers ??= placersOf(bound.record)
+}
+
+const placersOf = (record: Bindings): Record<string, Placer> => {
+  const out: Record<string, Placer> = {}
+  for (const name in record) {
+    const binding = record[name] as Binding | null | undefined | false
+    out[name] = binding ? binding.place : empty
+  }
+  return out
+}
+
+/**
+ * Why `view`'s child can't be shown yet: its lazy load's failure, or
+ * `owner`'s missing Layer.
+ *
+ * @internal
+ */
+export const causeOf = (owner: Instance, view: View.Child<any, any>): Cause.Cause<unknown> | undefined =>
+  (view.component as Runnable)["~cause"]?.() ?? owner.env.cause
+
+/**
+ * Shows `view`'s fallback in place of a child that can't be shown yet.
+ *
+ * @internal
+ */
+export const showFallback = (
+  owner: Instance,
+  view: View.Child<any, any>,
+  cause: Cause.Cause<unknown> | undefined,
+  parent?: unknown
+): Rec => inFallback(owner, () => create(owner, fallbackOf(owner, view, cause), parent))
+
+// Runs what a render does before the view; false if `inst` failed in it.
+const follow = (inst: Instance): boolean => {
+  try {
+    inst.component["~render"]?.(inst)
+  } catch (error) {
+    fail(inst, "view", Cause.die(error))
+  }
+  return !inst.closed
+}
+
 const render = (inst: Instance): void => {
   inst.dirty = false
+  if (inst.rendered === undefined) {
+    // A bound child no view places has no view, but follows its shared reads.
+    if ((inst.at?.v as View.Child<any, any> | undefined)?.bound !== undefined) follow(inst)
+    return
+  }
   const outer = slot
   const from = born.length
   const fallbacks = shown
   const by = authorOf(inst)
   slot = by === inst ? undefined : inst.path
   busy++
-  by.writing++
   try {
     inst.component["~render"]?.(inst)
     const tree = viewOf(inst)
     if (tree === undefined) return
     inst.rendered = patch(by, inst.rendered!, tree)
-    inst.kept?.done()
     if (dev && shown !== fallbacks) checkShown(inst.path, [inst.rendered])
   } catch (error) {
     fail(inst, "view", Cause.die(error), undefined, from)
   } finally {
     busy--
-    by.writing--
     born.length = from
     slot = outer
   }
 }
 
-/** @internal */
+/**
+ * Ends what `inst` drew and the children it binds, which start again.
+ *
+ * @internal
+ */
 export const clear = (inst: Instance): void => {
-  const lost = dev ? lostIn(inst.tree) : 0
-  inst.rendered = patch(authorOf(inst), inst.rendered!, emptyText)
-  if (dev) noteCleared(inst.tree, lost)
+  if (inst.rendered !== undefined) {
+    const lost = dev ? lostIn(inst.tree) : 0
+    inst.rendered = patch(authorOf(inst), inst.rendered, emptyText)
+    if (dev) noteCleared(inst.tree, lost)
+  }
+  inst.bound?.clear()
 }
 
 /** @internal */
@@ -1078,13 +1330,19 @@ export const close = (inst: Instance): void => {
 
 const released = undefined as unknown as Instance
 
+let boundReleases = 0
+
 /** @internal */
 export const release = (owner: Instance, rec: Rec): void => {
   if (owner.live === 0) return
   const view = rec.v
   const kids = rec.kids
   if (view._tag === "Child") {
-    if (keeperOf(view)?.release(owner, rec)) return
+    const bound = view.bound as Placing | undefined
+    if (bound !== undefined) {
+      boundReleases++
+      if (bound.release(owner, rec)) return
+    }
     if (kids === undefined) return close(rec.inst)
     if (rec.inst === owner) {
       owner.live--
@@ -1145,10 +1403,27 @@ export const place = (
     }}
 }
 
+// Released first: a bound child it places keeps its nodes until the flush ends, for a placement later in the flush.
 const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
-  const nodes = nodesOf(rec, [])
   release(inst, rec)
-  for (const node of nodes) inst.tree.host.remove(parent, node)
+  for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
+}
+
+// A bound child's old placement may hold only a placeholder while its nodes await a move.
+// Clearing the container would detach those nodes and lose keyboard focus.
+const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
+  const host = inst.tree.host
+  const from = boundReleases
+  for (let index = 0; index < olds.length; index++) {
+    release(inst, olds[index]!)
+  }
+  if (host.clear !== undefined && boundReleases === from) {
+    host.clear(parent)
+  } else {
+    for (let index = 0; index < olds.length; index++) {
+      unplace(host, parent, olds[index]!)
+    }
+  }
 }
 
 /** @internal */
@@ -1166,23 +1441,14 @@ export const unplace = (host: Host, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) host.remove(parent, node)
 }
 
-const keeperOf = (view: View.Child<any, any>): Keeper | undefined =>
-  view.alive === undefined
-    ? undefined
-    : (view.component as Partial<Runnable>)["~kept"]
-
 /** @internal */
-export const mountChild = (
-  owner: Instance,
-  rec: Rec,
-  fresh?: boolean
-): void => {
+export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void => {
   const view = rec.v as View.Child<any, any>
-  let component = view.component as any
-  if (!fresh) {
-    const keeper = keeperOf(view)
-    if (keeper !== undefined) return keeper.mount(owner, rec, slot)
+  if (view.bound !== undefined) {
+    born.push(owner, rec)
+    return (view.bound as Placing).mount(owner, rec, parent)
   }
+  let component = view.component as any
   let env = owner.env
   if (owner === fallen) {
     while (env.ctx === undefined && env.parent !== undefined) {
@@ -1195,20 +1461,12 @@ export const mountChild = (
     ? component
     : component["~load"](owner, rec, at)
   if (loaded === undefined) {
-    held = loadingIn(
-      owner,
-      view,
-      component["~cause"](),
-      (fallback) => create(owner, fallback)
-    )
+    held = showFallback(owner, view, component["~cause"](), parent)
   } else if (loaded !== null && FeatureId in (component = loaded)) {
     const ctx = env.ctx
     if (ctx === undefined) {
       if (dev) checkFallback(owner.path, view)
-      held = inFallback(
-        owner,
-        () => create(owner, fallbackOf(owner, view, env.cause))
-      )
+      held = showFallback(owner, view, env.cause, parent)
       if (env.cause === undefined) {
         env.waiting.push(() => settle(owner, rec, at))
       }
@@ -1224,9 +1482,9 @@ export const mountChild = (
         waiting: []
       }
     }
-  } else if (
-    loaded === null || owner.tree.host.hold?.(owner, rec, at, component)
-  ) {
+  }
+  // Held after a feature resolves, so its implementation's saved state can decode first.
+  if (held === undefined && (loaded === null || owner.tree.host.hold?.(owner, rec, at, component))) {
     held = create(owner, heldText)
   }
   const child = rec.inst = held === undefined
@@ -1236,8 +1494,9 @@ export const mountChild = (
   born.push(owner, rec)
   if (dev && held === undefined) noteMounted(child)
   if (held !== undefined) rec.kids = [held]
-  else if (start(child) === undefined) rec.kids = [stand(child, child.failure!)]
-  else if (owner.closed) close(child)
+  else if (start(child, parent) === undefined) {
+    rec.kids = [stand(child, child.failure!, parent)]
+  } else if (owner.closed) close(child)
 }
 
 /** @internal */
@@ -1272,7 +1531,7 @@ export const settle = (
     rec.kids = undefined
     owner.live--
     try {
-      mountChild(owner, rec)
+      mountChild(owner, rec, parentNode)
     } catch (error) {
       rec.kids = [old]
       owner.live++
@@ -1378,14 +1637,18 @@ const setProps = (
 }
 
 /** @internal */
-export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
+export const create = (
+  inst: Instance,
+  view: View.Node<any, any>,
+  parent?: unknown
+): Rec => {
   const host = inst.tree.host
   switch (view._tag) {
     case "Text":
       return new Rec(view, host.createText(view.text), undefined, inst)
     case "Element": {
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      const node = host.createElement(view.tag, view.props)
+      const node = host.createElement(view.tag, view.props, parent)
       if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       let kids: Array<Rec> | undefined
@@ -1393,7 +1656,7 @@ export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
       if (views.length > 0) {
         kids = new Array(views.length)
         for (let index = 0; index < views.length; index++) {
-          place(host, node, kids[index] = create(inst, views[index]!), null)
+          place(host, node, kids[index] = create(inst, views[index]!, node), null)
         }
       }
       if (view.props !== View.noFields) setProps(host, node, view.props)
@@ -1410,15 +1673,19 @@ export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
     }
     case "Child": {
       const rec = new Rec(view, undefined, undefined, inst)
-      mountChild(inst, rec)
+      mountChild(inst, rec, parent)
       return rec
     }
     case "Outlet":
-      return createOutlet(inst, view)
+      return createOutlet(inst, view, parent)
   }
 }
 
-const createOutlet = (inst: Instance, view: View.Outlet): Rec => {
+const createOutlet = (
+  inst: Instance,
+  view: View.Outlet,
+  parent?: unknown
+): Rec => {
   if (dev) checkDeclarer(inst, view)
   const declarer = inst.parent!
   const content = slotOf(inst, view.name)
@@ -1433,7 +1700,7 @@ const createOutlet = (inst: Instance, view: View.Outlet): Rec => {
     const views = contentOf(view, content)
     const kids: Array<Rec> = rec.kids = new Array(views.length)
     for (let index = 0; index < views.length; index++) {
-      kids[index] = create(declarer, views[index]!)
+      kids[index] = create(declarer, views[index]!, parent)
     }
     if (dev && shown !== fallbacks) checkShown(slot, kids, true)
   } catch (error) {
@@ -1460,7 +1727,7 @@ export const pairs = (
       return view._tag === "Text"
     case "Child":
       return view._tag === "Child" && old.component === view.component &&
-        old.key === view.key
+        old.key === view.key && old.bound === view.bound
     case "Outlet":
       return view._tag === "Outlet" && old.name === view.name
   }
@@ -1486,8 +1753,7 @@ const patch = (inst: Instance, old: Rec, view: View.Node<any, any>): Rec => {
       patchElement(inst, old, prev as View.Element<any, any>, view)
       return old
     case "Child":
-      return (keeperOf(view) ?? keeperOf(prev as View.Child<any, any>))
-        ?.patch(inst, old, view, slot) ??
+      return (view.bound as Placing | undefined)?.patch(inst, old, view) ??
         patchChild(inst, old, view)
     case "Outlet": {
       const placed = inst.placed!.get(view.name)
@@ -1502,12 +1768,46 @@ const patch = (inst: Instance, old: Rec, view: View.Node<any, any>): Rec => {
   }
 }
 
-const applyProps = (inst: Instance, props: unknown): boolean => {
+/** @internal */
+export const applyProps = (inst: Instance, props: unknown): boolean => {
   if (inst.closed || propsEqual(inst.props, props)) return false
+  const previous = inst.props
   inst.props = props
   inst.tree.log?.(inst, { _tag: "PropsChanged", props })
-  inst.component["~sync"]?.(inst)
+  const onPropsChange = inst.component.onPropsChange
+  let message: unknown
+  if (onPropsChange !== undefined) {
+    try {
+      message = onPropsChange(props, previous)
+      if (message !== undefined) countProps(inst)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+      return false
+    }
+  }
+  // Deliver before syncing so queries and Subscriptions use the updated Model.
+  // The caller supplies current props, so delivery can skip rendering ancestors.
+  if ((message === undefined || !deliver(inst, message, propsSource)) && !inst.closed) {
+    inst.component["~sync"]?.(inst)
+  }
   return !inst.closed
+}
+
+const propsSource = { _tag: "Props" } as const
+
+// Limit feedback within one tree entry; independent `setProps` calls start fresh.
+const countProps = (inst: Instance): void => {
+  const tree = inst.tree
+  let sent = tree.propsSent
+  if (sent === undefined) {
+    sent = tree.propsSent = new Map()
+    later(tree, () => tree.propsSent = undefined)
+  }
+  const count = (sent.get(inst) ?? 0) + 1
+  sent.set(inst, count)
+  if (count > 100) {
+    throw new Error(inst.path + " onPropsChange sent 100 messages in one update: each changes the props again")
+  }
 }
 
 /** @internal */
@@ -1526,22 +1826,7 @@ export const patchChild = (
     // The host settles a held child with the latest view.
     if (shown[0]!.v === heldText) return old
     shown[0] = child === inst
-      ? (view.component as Runnable)["~load"] === undefined
-        ? inFallback(
-          inst,
-          () =>
-            patch(
-              inst,
-              shown[0]!,
-              fallbackOf(inst, view, inst.env.cause)
-            )
-        )
-        : loadingIn(
-          inst,
-          view,
-          (view.component as Runnable)["~cause"]!() ?? inst.env.cause,
-          (fallback) => patch(inst, shown[0]!, fallback)
-        )
+      ? inFallback(inst, () => patch(inst, shown[0]!, fallbackOf(inst, view, causeOf(inst, view))))
       : patch(inst, shown[0]!, fallbackOf(inst, view, child.failure))
     return old
   }
@@ -1567,10 +1852,10 @@ export const replace = (
   view: View.Node<any, any>
 ): Rec => {
   const host = inst.tree.host
-  const at = nodeOf(old)
-  const parent = host.parentOf(at)
-  const next = create(inst, view)
-  place(host, parent, next, at)
+  const parent = host.parentOf(nodeOf(old))
+  const next = create(inst, view, parent)
+  // Read after `create`: a bound child `view` places moves out of `old`, which leaves a blank.
+  place(host, parent, next, nodeOf(old))
   remove(inst, parent, old)
   return next
 }
@@ -1683,18 +1968,12 @@ const patchElement = (
     if (views.length > 0) {
       const kids: Array<Rec> = new Array(views.length)
       for (let index = 0; index < views.length; index++) {
-        place(host, node, kids[index] = create(inst, views[index]!), null)
+        place(host, node, kids[index] = create(inst, views[index]!, node), null)
       }
       rec.kids = kids
     }
   } else if (views.length === 0) {
-    for (let index = 0; index < olds.length; index++) {
-      release(inst, olds[index]!)
-    }
-    if (host.clear !== undefined) host.clear(node)
-    else {for (let index = 0; index < olds.length; index++) {
-        unplace(host, node, olds[index]!)
-      }}
+    removeAll(inst, node, olds)
     rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
     const old = olds[0]!
@@ -1816,16 +2095,12 @@ const patchList = (
   for (let index = start; index <= end; index++) {
     const source = sources === undefined ? 0 : sources[index - start]!
     out[index] = source === 0
-      ? create(inst, views[index]!)
+      ? create(inst, views[index]!, parent)
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
-    if (whole && gone.length === olds.length && host.clear !== undefined) {
-      for (let index = 0; index < olds.length; index++) {
-        release(inst, olds[index]!)
-      }
-      host.clear(parent)
-    } else for (const old of gone) remove(inst, parent, old)
+    if (whole && gone.length === olds.length) removeAll(inst, parent, olds)
+    else for (const old of gone) remove(inst, parent, old)
   }
   for (let index = end + 1; index < views.length; index++) {
     out[index] = patch(
@@ -1899,9 +2174,12 @@ export interface Options {
   readonly fallback?: Tree["fallback"]
   readonly init?: Tree["init"] | undefined
   readonly onEmit?: Tree["onEmit"]
+  readonly onCache?: Tree["onCache"]
   readonly schedule?: Tree["schedule"] | undefined
   readonly follow?: Tree["follow"] | undefined
   readonly apart?: Tree["apart"] | undefined
+  readonly origin?: Tree["origin"] | undefined
+  readonly under?: Tree["under"] | undefined
   /** Keeps the mount's entry open, for the host to `leave` once it is wired. */
   readonly unwired?: boolean | undefined
 }
@@ -1944,8 +2222,8 @@ export const mount = (
     env
   )
   instance.named = options.path
-  if (start(instance) === undefined) {
-    instance.rendered = stand(instance, instance.failure!)
+  if (start(instance, container) === undefined) {
+    instance.rendered = stand(instance, instance.failure!, container)
   }
   place(host, container, instance.rendered!, null)
   flush(tree, from)
@@ -1953,9 +2231,8 @@ export const mount = (
   return {
     instance,
     send: (message, source) => send(instance, message, source),
-    setProps: (props) => {
-      if (applyProps(instance, props)) markDirty(instance)
-    },
+    // Defer Commands from `onPropsChange` until the instance has synced.
+    setProps: (props) => enter(tree, () => applyProps(instance, props) && markDirty(instance)),
     close: () => {
       if (tree.closed) return
       tree.closed = true

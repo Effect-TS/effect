@@ -258,6 +258,37 @@ describe("Client", { concurrent: false }, () => {
       })
   )
 
+  it.effect("rejects writes after SQLite rolls back a transaction on conflict", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+      yield* sql`CREATE TABLE items (id INTEGER PRIMARY KEY)`
+      yield* sql`INSERT INTO items VALUES (1)`
+
+      const insert = sql`INSERT INTO items VALUES (2)`
+      const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+        yield* Effect.ignore(sql`INSERT OR ROLLBACK INTO items VALUES (1)`)
+        yield* Effect.ignore(sql.withTransaction(insert))
+        yield* insert
+      })))
+
+      assert.isTrue(Exit.isFailure(exit) && Cause.pretty(exit.cause).includes("the transaction has already ended"))
+      assert.deepStrictEqual(yield* sql`SELECT id FROM items ORDER BY id`, [{ id: 1 }])
+    }))
+
+  it.effect("fails a fiber that outlives its transaction and client with a typed error", () =>
+    Effect.gen(function*() {
+      const go = yield* Deferred.make<void>()
+      const stale = yield* Effect.scoped(Effect.gen(function*() {
+        const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+        return yield* sql.withTransaction(
+          Effect.forkDetach(Effect.andThen(Deferred.await(go), Effect.flip(sql`SELECT 1`)))
+        )
+      }))
+      yield* Deferred.succeed(go, undefined)
+      const error = yield* Fiber.join(stale)
+      assert.strictEqual(error.reason.message, "SqlClient: the transaction has already ended")
+    }))
+
   it.effect.each(["missing savepoint", "unrelated cleanup error"] as const)(
     "keeps a %s as a defect and rolls back the outer transaction",
     (mode) =>

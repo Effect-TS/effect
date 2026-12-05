@@ -9,8 +9,8 @@ React Native vocabulary and Fabric host for `effect/ui`. Apps render native view
 
 ## Modules
 
-- `Native`: `Native.component`, `Native.H`, the element vocabulary (`view`, `text`, `scroll`, `input`), style, prop and event types, `Native.Host`, `Native.Device`, `Native.clear`, `Native.setSelection`, and `Native.defineView` for custom native views
-- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported. `Css` parses CSS strings into the style forms native reads, `Image` and `ImageBackground` render images, `RefreshControl` adds pull to refresh, and `Modal`, `SafeArea`, `Drawer` and `InputAccessory` are screen containers. `Pressable` adds press states, a pressed style and the Android ripple; `Pan` handles drags after a configurable movement threshold. `Animation` animates `opacity` and `transform` on React Native's native driver, and `LayoutAnimation` animates a step's layout changes. `KeyboardAvoidingView` keeps content above the keyboard. `Stack` draws a `NativeRouter` stack of screens, `StackTransition` and `StackSwipe` add its push and pop transition and iOS swipe-back, and `Link` navigates on press. The device APIs come as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
+- `Native`: `Native.component`, `Native.H`, the element vocabulary (`view`, `text`, `scroll`, `input`), style, prop and event types, `Native.Host`, `Native.Device`, `Native.clear`, `Native.setSelection`, `Native.defineView` for custom native views, and `Native.hostedView` for views the app registers in Swift
+- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported. `Css` parses CSS strings into the style forms native reads, `Image` and `ImageBackground` render images, `RefreshControl` adds pull to refresh, and `Modal`, `SafeArea`, `Drawer` and `InputAccessory` are screen containers. `Pressable` adds press states, a pressed style and the Android ripple; `Pan` handles drags after a configurable movement threshold. `Animation` animates `opacity` and `transform` on React Native's native driver, and `LayoutAnimation` animates a step's layout changes. `KeyboardAvoidingView` keeps content above the keyboard. `Glass`, `SFSymbol`, `Segmented`, `Button` and `Progress` provide macOS and iOS controls with Android fallbacks. On macOS, `WindowDragArea` moves the window and `Switch` supports a checkbox appearance. `Stack` draws a `NativeRouter` stack of screens, `StackTransition` and `StackSwipe` add its push and pop transition and iOS swipe-back, and `Link` navigates on press. The device APIs come as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
 - `@effect/ui-native/assets`: ambient TypeScript declarations for static image imports (`import logo from "./logo.png"`)
 - `NativeHost`: `make`, the `Renderer.Host` that builds Fabric shadow trees and commits them to a surface
 - `NativeApp`: `mount`, `mountEffect`, and `register`, which runs an app on every surface native starts; the `Surface` service, whose `props` follow the surface's props as native updates them
@@ -56,7 +56,175 @@ An app's `resolver.resolveRequest` also runs for non-external imports in the pre
 
 In development Metro serves the sources. Editing a module that exports only components swaps them in place and keeps their state; editing any other module reloads the app.
 
-The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Autolinking adds it as a pod on iOS and macOS and as a Gradle module on Android, so it is in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have it, and lists there show headers that scroll with their rows.
+To inspect an app with DevTools, see [React Native](../devtools/README.md#react-native) in the `@effect/ui-devtools` README.
+
+The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers, and on iOS and macOS a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them, and lists there show headers that scroll with their rows.
+
+## macOS
+
+On macOS (`react-native-macos`), the `EffectUINative` pod also ships an opt-in Swift helper, `EffectUIWindow`, for configuring window chrome, backdrops, transparent React roots, and text field blur. Nothing runs when the pod loads; each app opts in from Swift.
+
+In a SwiftUI `App`:
+
+```swift
+import EffectUINative
+import React
+import React_RCTAppDelegate
+import SwiftUI
+
+@main
+struct MyApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+  var body: some Scene {
+    Window("MyApp", id: "main") {
+      ReactNativeView(factory: appDelegate.reactNativeFactory)
+        .effectUIWindow(backdrop: .glass, toolbar: .unifiedInset)
+    }
+    .windowStyle(.hiddenTitleBar)
+  }
+}
+
+class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
+  override func customize(_ rootView: RCTRootView) {
+    EffectUIWindow.transparentRoot(rootView)
+  }
+}
+```
+
+Or configure an AppKit `NSWindow` directly:
+
+```swift
+EffectUIWindow.configure(
+  window,
+  backdrop: .glass,
+  toolbar: .unifiedInset,
+  blurOnOutsideClick: true
+)
+```
+
+Options:
+
+- `backdrop`: `.glass` (`NSGlassEffectView` on macOS 26, `NSVisualEffectView` with `.hudWindow` and `.behindWindow` before it), `.material(...)` (an `NSVisualEffectView` with `.behindWindow` blending), or `.none` (default). Whenever a backdrop is set, the window is made non-opaque with a clear background; call `EffectUIWindow.transparentRoot(rootView)` in `customize(_:)` so the backdrop shows where views draw no background.
+- `toolbar`: `.unifiedInset` adds an empty unified `NSToolbar` and hides the title so the traffic lights align with a 52pt top row. `.none` (default) leaves the title bar alone.
+- `blurOnOutsideClick` (default `true`): ends editing on a left click outside any `NSText` or `NSTextField`, or on Escape. One shared local `NSEvent` monitor serves every opted-in window and is removed while none remain. Without `blurOnOutsideClick`, AppKit keeps text fields focused through clicks on React views because React views cannot take first responder. Resigning first responder causes native to emit `topBlur`, firing the input's `blur` handler and keeping focus tracking in sync.
+
+## Native views
+
+### Overview
+
+Render an app's `UIView` (iOS), `NSView` (macOS) or SwiftUI view from JS without writing Fabric code. Register a factory and its prop names in Swift, then use a typed builder in JS to create elements and handle native events.
+
+### Register a view in Swift
+
+Register each name once, before React Native starts, in `application(_:didFinishLaunchingWithOptions:)` on iOS or `applicationDidFinishLaunching(_:)` on macOS. Names must not start with `RCT`, which Fabric strips.
+
+For example, this macOS checkbox receives `checked` and `label` props and emits a `change` event:
+
+```swift
+import AppKit
+import EffectUINative
+
+final class CheckboxView: NSButton, EffectUIHostedView {
+  private let ctx: EffectUIContext
+
+  init(_ ctx: EffectUIContext) {
+    self.ctx = ctx
+    super.init(frame: .zero)
+    setButtonType(.switch)
+    target = self
+    action = #selector(toggled)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func update(_ changed: [String: Any]) {
+    if let checked = changed["checked"] as? Bool { state = checked ? .on : .off }
+    if let label = changed["label"] as? String { title = label }
+  }
+
+  @objc private func toggled() {
+    ctx.emit("change", ["checked": state == .on])
+  }
+}
+
+EffectUI.register("AppCheckbox", props: ["checked", "label"]) { ctx in CheckboxView(ctx) }
+```
+
+### Create elements in JS
+
+Call `Native.hostedView` once per name at module scope. Its type parameters describe the custom props and event payloads. Pass `h` to the returned function to get a builder:
+
+```ts
+import { Native } from "@effect/ui-native"
+
+const Checkbox = Native.hostedView<
+  { readonly checked: boolean; readonly label: string },
+  { readonly change: { readonly checked: boolean } }
+>("AppCheckbox")
+
+Checkbox(h)
+  .props({ checked: model.done, label: "Done" })
+  .on("change", ({ checked }) => Msg.Toggled({ checked }))
+```
+
+The builder also accepts view styles, props and events. Custom event names cannot overlap with `ViewEvents` (such as `layout`, `click` and `press`) or the reserved gesture names `pressIn` and `pan`.
+
+### Update props, size and children
+
+- `update(_:)` receives only changed registered props, on the main thread. Removed props arrive as `NSNull`; props named `color` or ending in `Color` arrive as `NSColor` or `UIColor`.
+- The native view fills its element. Each axis left `auto` uses the view's `intrinsicContentSize`; an explicit `width` or `height` takes precedence. The host reads the size after each `update(_:)`. Call `ctx.invalidateSize()` if the size changes outside a prop update.
+- React children mount in `contentView`. This view should fill the hosted view and contain only React children. On macOS it must return `true` from `isFlipped`. The default is `nil`, which mounts children above the hosted view.
+
+### Run commands from JS
+
+`Native.Host`'s `command(node, name, args)` calls the view's `command(_:_:)`, which does nothing by default. A controlled view can use a command to restore its value when the app rejects an edit. With no prop change, Fabric would otherwise leave the edit visible.
+
+### Register a SwiftUI view
+
+Use `EffectUI.register(name, props:) { props, ctx in ... }` for SwiftUI content. The closure receives all current props whenever a prop changes. The host uses SwiftUI's ideal size for axes left `auto`.
+
+### Handle the activating click on macOS
+
+AppKit asks the view under the pointer whether it accepts the click that activates an inactive window. Hosted views retain their `acceptsFirstMouse(for:)` behavior: the `NSButton` checkbox above toggles on that click. Override the method to change this behavior.
+
+For React content, set `acceptsFirstMouse` on the pressable view to accept the activating click. The hit view can inherit the prop from an enclosing React view, so a text child also accepts it. The prop defaults to `false`.
+
+## Native controls
+
+The `EffectUINative` pod registers these controls automatically. Import them from `@effect/ui-native/kit`; no app-side registration is needed. The host uses each native control's intrinsic size on axes left `auto`.
+
+| Component         | macOS                                                | iOS                                     | Android                   |
+| ----------------- | ---------------------------------------------------- | --------------------------------------- | ------------------------- |
+| `Glass`           | `NSGlassEffectView` (26), `NSVisualEffectView`       | `UIGlassEffect` (26), `UIBlurEffect`    | Plain view, rounded       |
+| `SFSymbol`        | `NSImage` symbol                                     | `UIImage` symbol                        | Its `fallback`            |
+| `Segmented`       | `NSSegmentedControl`, on glass on 26                 | `UISegmentedControl`                    | Empty view: no equivalent |
+| `Button`          | `NSButton`, glass bezel on 26                        | `UIButton`, glass on 26                 | Its `fallback`            |
+| `Progress`        | `NSProgressIndicator` bar, or a drawn circle         | `UIProgressView` bar, or a drawn circle | `AndroidProgressBar` bar  |
+| `Switch` checkbox | AppKit checkbox                                      | Switch                                  | Switch                    |
+| `WindowDragArea`  | Drags the window, double click as the title bar does | Plain view                              | Plain view                |
+
+`Button` sends `activate`. `Segmented` sends `activate` in momentary mode and `change` for a tab selection. If the app leaves `selected` unchanged, the control restores that selection. The host reserves `press` for touch gestures.
+
+On Android, `Segmented` renders an empty view. Use a row of `Pressable` elements when Android needs a tab selector.
+
+A tint can make controls easier to distinguish from window glass, such as an `effectUIWindow(backdrop: .glass)` backdrop. `tint` is unset by default. For example:
+
+```ts
+import { Button, Segmented } from "@effect/ui-native/kit"
+
+Segmented(h, {
+  props: { segments: ["All", "Open"], selected: 0, tint: "rgba(0, 0, 0, 0.6)" },
+  onChange: ({ index }) => Msg.Picked({ index })
+})
+
+Button(h, {
+  props: { symbol: "plus", accessibilityLabel: "New task", tint: "rgba(115, 115, 115, 0.4)" },
+  onActivate: Msg.Added()
+})
+```
+
+An app can't register the kit's names, which start with `EffectUI`.
 
 ## Device APIs
 

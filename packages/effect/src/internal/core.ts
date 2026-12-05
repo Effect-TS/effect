@@ -316,10 +316,10 @@ export const causeCombine: {
     } else if (that.reasons.length === 0) {
       return self as Cause.Cause<E | E2>
     }
-    const newCause = new CauseImpl<E | E2>(
-      dedupeReasons<E | E2>(self.reasons, that.reasons)
-    )
-    return Equal.equals(self, newCause) ? self : newCause
+    const reasons = dedupeReasons<E | E2>(self.reasons, that.reasons)
+    return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i])
+      ? self
+      : new CauseImpl<E | E2>(reasons)
   }
 )
 
@@ -386,33 +386,18 @@ export class Die extends ReasonBase<"Die"> implements Cause.Die {
 export const causeDie = (defect: unknown): Cause.Cause<never> => new CauseImpl([new Die(defect)])
 
 /**
- * Context.ts imports this module, so it registers `makeUnsafe` here instead.
- *
- * @internal
- */
-export const contextMaker: {
-  makeUnsafe?: (mapUnsafe: ReadonlyMap<string, unknown>) => Context.Context<never>
-} = {}
-
-/**
  * Data-first `causeAnnotate` taking a plain annotation map, so the fiber
  * runtime does not pull in `Function.dual` or wrap maps in a `Context`.
- * Only reasons with their own `annotate` method receive a `Context`.
  *
  * @internal
  */
 export const causeAnnotateMap = <E>(
   self: Cause.Cause<E>,
   annotations: ReadonlyMap<string, unknown>,
-  options?: { readonly overwrite?: boolean | undefined },
-  context?: Context.Context<never>
+  options?: { readonly overwrite?: boolean | undefined }
 ): Cause.Cause<E> => {
   if (annotations.size === 0) return self
-  return new CauseImpl(self.reasons.map((f) =>
-    f.annotate as unknown === ReasonBase.prototype.annotate
-      ? annotateReasonMap(f as any, annotations, options)
-      : f.annotate(context ?? contextMaker.makeUnsafe!(annotations), options)
-  ))
+  return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f as any, annotations, options)))
 }
 
 /** @internal */
@@ -438,7 +423,7 @@ export const causeAnnotate: {
     options?: {
       readonly overwrite?: boolean | undefined
     }
-  ): Cause.Cause<E> => causeAnnotateMap(self, annotations.mapUnsafe, options, annotations)
+  ): Cause.Cause<E> => causeAnnotateMap(self, annotations.mapUnsafe, options)
 )
 
 /** @internal */
@@ -633,6 +618,14 @@ export const InterruptorStackTrace = {
   key: "effect/Cause/InterruptorStackTrace" satisfies typeof Cause.InterruptorStackTrace.key
 } as Context.Service<Cause.InterruptorStackTrace, StackFrame>
 
+// Annotation keeps the first frame, so skip it once every reason has one.
+const needsStackFrame = (cause: Cause.Cause<unknown>): boolean => {
+  for (let i = 0; i < cause.reasons.length; i++) {
+    if (!cause.reasons[i].annotations.has(StackTraceKey)) return true
+  }
+  return false
+}
+
 /** @internal */
 export const exitFailCause: <E>(cause: Cause.Cause<E>) => Exit.Exit<never, E> = makeExit({
   op: "Failure",
@@ -640,7 +633,7 @@ export const exitFailCause: <E>(cause: Cause.Cause<E>) => Exit.Exit<never, E> = 
   [evaluate](fiber) {
     let cause = this[args]
     let annotated = false
-    if (fiber.cache.stackFrame) {
+    if (fiber.cache.stackFrame && needsStackFrame(cause)) {
       cause = causeAnnotateMap(cause, new Map([[StackTraceKey, fiber.cache.stackFrame]]))
       annotated = true
     }

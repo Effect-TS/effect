@@ -4,8 +4,7 @@
   "type": "module",
   "version": "0.0.0",
   "imports": {
-    "#domain/*": "./src/90_ui/fixtures/domain/*.ts",
-    "#queries/*": "./src/90_ui/fixtures/queries/*.ts"
+    "#*": "./src/90_ui/fixtures/*.ts"
   },
   "dependencies": {
     "@effect/ai-anthropic": "workspace:*",
@@ -32,7 +31,7 @@
     "@effect/ui-opentui": "workspace:*",
     "@effect/vitest": "workspace:*",
     "effect": "workspace:*",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "nodemailer": "^10.6.1"
   },
   "devDependencies": {

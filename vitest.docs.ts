@@ -9,6 +9,10 @@ export default defineConfig({
     tsconfigPaths: true
   },
   test: {
+    // Reuse loaded modules across files. Keep one worker to avoid duplicate module
+    // instances when Vitest runs a source file's own doctests.
+    isolate: false,
+    maxWorkers: 1,
     passWithNoTests: true,
     testTimeout: 10_000,
     include: [],

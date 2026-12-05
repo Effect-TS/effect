@@ -18,6 +18,59 @@ export const Renderer = Context.Service<RendererShape, RendererShape>(
   "effect/ui/Renderer"
 )
 
+/** `BrowserHost.Controllables`, without its DOM root type. @internal */
+export interface Registry<in Root> {
+  readonly register: (root: Root) => () => void
+}
+
+const unregistered = () => {}
+
+/** @internal */
+export const noControllables: Registry<unknown> = { register: () => unregistered }
+
+/** The key of `BrowserHost.Controllables`, here so `MessageLog.fanout` can combine it. @internal */
+export const Controllables: Context.Reference<Registry<any>> = Context.Reference<Registry<any>>(
+  "effect/ui/html/BrowserHost/Controllables",
+  { defaultValue: () => noControllables }
+)
+
+// Attempt every cleanup, preserving the registration error if one was supplied.
+const unregisterAll = (
+  unregisters: ReadonlyArray<() => void>,
+  failure?: { readonly error: unknown }
+): void => {
+  for (let i = unregisters.length - 1; i >= 0; i--) {
+    try {
+      unregisters[i]()
+    } catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (failure !== undefined) throw failure.error
+}
+
+/**
+ * Registers each root once per registry object and unregisters in reverse order.
+ * If registration throws, rolls back earlier registrations and rethrows the
+ * original error, even if cleanup also throws.
+ *
+ * @internal
+ */
+export const controllablesAll = <Root>(all: ReadonlyArray<Registry<Root>>): Registry<Root> => {
+  const active = [...new Set(all)].filter((each) => each !== noControllables)
+  return active.length <= 1 ? active[0] ?? noControllables : {
+    register: (root) => {
+      const unregisters: Array<() => void> = []
+      try {
+        for (const each of active) unregisters.push(each.register(root))
+      } catch (error) {
+        unregisterAll(unregisters, { error })
+      }
+      return () => unregisterAll(unregisters)
+    }
+  }
+}
+
 /** @internal */
 export const Refs = Context.Service<RefsShape, RefsShape>(
   "effect/ui/Renderer/Refs"
@@ -55,6 +108,8 @@ export interface RootHandle {
    */
   readonly navigated: () => void
   readonly restored: () => void
+  /** Schedules a flush to check for settlement. */
+  readonly wake: () => void
   /** Suppresses view transitions for updates delivered while on. */
   readonly still: (on: boolean) => void
   /** The runtime's problems sink. */
@@ -140,6 +195,12 @@ export interface Declarer {
     route: { readonly _tag: string },
     intent: boolean
   ) => PrefetchCheck | undefined
+  /**
+   * Walks the declaration for `route` without the intent throttle, joining
+   * fetches and module loads already in flight. Returns an Effect that completes
+   * when its queries and lazy walks settle or the declaration is removed.
+   */
+  readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
 
 /**
@@ -153,6 +214,8 @@ export interface Declarer {
 export interface PrefetchCheck {
   readonly settled: () => void
   readonly dropped: () => void
+  /** Completes once the walk's fetches and deferred walks settle, or the declarer is removed. */
+  readonly wait: Effect.Effect<void>
 }
 
 /**
@@ -250,8 +313,8 @@ export interface OnServer {
  * way. A source that calls user code, such as `HtmlSubscription.onDocument`'s
  * handler, does so inside `enter`, so a stale declaration never runs.
  *
- * `drawn` is `false` while the instance, or a component above it, is a
- * kept child that isn't drawn.
+ * `drawn` is `false` while the instance, or a component above it, isn't
+ * placed, or while the host's `visible` hides the instance's first node.
  *
  * `Router.subscription` uses it, so a navigation reaches the root inside the
  * flush whose Command made it.
@@ -287,14 +350,16 @@ export interface Direct {
 /**
  * Whether a Command is a navigation, which the runtime runs in the deferred
  * work of the flush that issued it rather than on the scheduler: `Push`,
- * `Replace`, `PatchSearch`, `Back`, `Forward` and `Load`, whose names
- * share the prefix.
+ * `Replace`, `PatchSearch`, `Back`, `Forward`, `Load` and `Retry`, whose
+ * names share the prefix. Excludes `AwaitPrefetch`.
  *
  * @internal
  */
 export const isNavigation = (
   command: { readonly name: string; readonly service?: unknown }
-): boolean => command.service !== undefined && command.name.startsWith("effect/ui/Router/")
+): boolean =>
+  command.service !== undefined && command.name.startsWith("effect/ui/Router/") &&
+  command.name !== "effect/ui/Router/AwaitPrefetch"
 
 /**
  * Runs marked Commands after render commit, without yielding to the scheduler.

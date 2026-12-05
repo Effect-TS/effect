@@ -68,7 +68,7 @@
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Effect from "../../../Effect.ts"
@@ -96,7 +96,7 @@ import * as HtmlLocator from "./HtmlLocator.ts"
  * The assertions `expect(locator)` offers in an `HtmlScene`: the scene's,
  * plus checks on fields and inline styles. These want exactly one match.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -159,7 +159,7 @@ type EditDetails = Partial<Omit<Html.ValuePayload, "value">>
  * of how they were found. Raw events (`fire`, `fireElement`) and `blur` still
  * reach inert targets.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -304,8 +304,9 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
     >
   ): this
   /**
-   * Fires `event` on the window, as `fireDocument` does for
-   * `HtmlSubscription.onWindow`'s listeners.
+   * Fires `event` for `HtmlSubscription.onWindow` listeners, using the same
+   * dispatch rules as `fireDocument`. Missing `scroll` and `resize` payload
+   * fields default to `0`.
    */
   fireWindow<K extends keyof HtmlSubscription.WindowEvents>(
     event: K,
@@ -374,14 +375,14 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
 /**
  * Helper types for `Steps`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Steps {
   /**
    * A cursor over any component, for steps shared across components.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -669,7 +670,7 @@ class StepsImpl extends internal.SceneCursor {
       (state) => {
         let out = state
         let heard = false
-        cancelled = fireGlobal.fire(event, given, (capture) => {
+        cancelled = fireGlobal.fire(target, event, given, (capture) => {
           const sub = out.declared().find((sub) => {
             const declared = globalEvents.listenerOf(sub)
             return declared !== undefined && declared.target === target &&
@@ -799,7 +800,7 @@ class StepsImpl extends internal.SceneCursor {
  * takes what `Scene.make` takes, and runs the same end check when the scope
  * closes.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -845,7 +846,7 @@ export const make: {
  * The cursor after `init`. Its steps follow the acknowledgement rule, but
  * nothing checks what's pending or unacknowledged at the end.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect"
+import * as PubSub from "effect/PubSub"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
-import * as Stream from "effect/Stream"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Control from "./control.ts"
@@ -15,12 +15,12 @@ export interface Controller {
   readonly paint: (
     session: string,
     seq: number
-  ) => Effect.Effect<BrowserHost.Painted | undefined>
+  ) => Effect.Effect<Control.Paused | undefined>
   readonly resume: Effect.Effect<void>
   readonly notRecording: () => ReadonlyArray<Control.Rule>
   readonly setRecording: (rule: Control.Rule, recording: boolean) => void
   readonly picks: () => ReadonlyArray<Control.Picked>
-  readonly changes: Stream.Stream<void>
+  readonly changes: PubSub.PubSub<void>
 }
 
 type Json = Schema.Json
@@ -420,9 +420,9 @@ export const connect = (
         picks: controller.picks()
       })
     )
+    const changes = yield* PubSub.subscribe(controller.changes)
     yield* state
-    yield* controller.changes.pipe(
-      Stream.runForEach(() => state),
+    yield* Effect.forever(Effect.andThen(PubSub.takeAll(changes), state)).pipe(
       Effect.ignore,
       Effect.forkScoped
     )

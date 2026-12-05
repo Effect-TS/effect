@@ -13,6 +13,7 @@ class Tracker extends Context.Service<Tracker, { readonly seen: Effect.Effect<vo
 declare const clockChild: View.Child<never, Clock>
 declare const trackerChild: View.Child<never, Tracker>
 declare const document: Markdown.Document
+declare const h: Html.H<never>
 
 const definitions = {
   Clock: Schema.Struct({ zone: Schema.String }),
@@ -75,5 +76,34 @@ describe("Markdown.islandsFor", () => {
     })
 
     expect<Component.Requirements<typeof Post>>().type.toBe<Clock>()
+  })
+
+  it("combines block and inline islands that need different services", () => {
+    const Post = Html.component({
+      name: "Post",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        Markdown.view(h, document, {
+          islands: Markdown.islandsFor(definitions, {
+            Clock: () => clockChild,
+            Note: (h, _attributes, content) => h.aside.children(content)
+          }),
+          inlineIslands: Markdown.islandsFor({ Seen: Schema.Struct({}) }, {
+            Seen: () => trackerChild
+          })
+        })
+    })
+
+    expect<Component.Requirements<typeof Post>>().type.toBe<Clock | Tracker>()
+  })
+
+  it("lets inline islands need the services named in explicit type arguments", () => {
+    expect(Markdown.view<never, Clock>).type.toBeCallableWith(h, document, {
+      inlineIslands: Markdown.islandsFor({ Seen: Schema.Struct({}) }, { Seen: () => clockChild })
+    })
   })
 })

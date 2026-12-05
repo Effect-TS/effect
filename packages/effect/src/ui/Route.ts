@@ -70,7 +70,7 @@
  * Option.getOrThrow(AppRoute.parse("/nope"))._tag // => "NotFound"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
@@ -83,7 +83,7 @@ import { decodeComponent, decodeSearchComponent, encodeSearchComponent } from ".
 /**
  * Marks a route definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category type IDs
  * @since 4.2.0
  */
@@ -92,7 +92,7 @@ export const TypeId = "~effect/ui/Route" as const
 /**
  * The names of a template's `:name` params.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -105,7 +105,7 @@ export type PathParams<Path extends string> = Path extends `${string}:${infer Re
  * A route definition: a path template and the Schemas of its params and
  * search.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -123,7 +123,7 @@ export interface Route<
 /**
  * Any route definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -133,7 +133,7 @@ export type Any = Route<string, Schema.Struct.Fields, Schema.Struct.Fields>
  * The `params` fields of a route value: the declared ones, plus `"*"` for a
  * template ending in `*`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -145,7 +145,7 @@ export type ParamFields<R> = R extends Route<infer Path, infer Params, infer _Se
 /**
  * The `search` fields of a route value.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -155,7 +155,7 @@ export type SearchFields<R> = R extends Route<infer _Path, infer _Params, infer 
  * A field as a route value holds it: a field with a decoding default, such
  * as `Schema.withDecodingDefaultKey`, also gets that default in `make`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -170,7 +170,7 @@ export type MakeField<S extends Schema.Constraint> = S extends {
  * A params or search Struct, each field as `MakeField` gives it, which `make`
  * fills in, defaults included, when no field needs a value.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -184,7 +184,7 @@ export type FieldsSchema<Fields extends Schema.Struct.Fields> = {} extends Schem
 /**
  * A redirect: a template whose raw params and search map to a route value.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ export interface Redirect {
  * failed to decode fell back to it. A union without a catch-all never sets
  * it, because such URLs don't resolve.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -233,7 +233,7 @@ export interface Resolved<A> {
  * The schema members come from {@link Union.Base} and the constructors from
  * {@link Union.Constructors}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -244,14 +244,14 @@ export type Union<Routes extends Record<string, Any>> =
 /**
  * Types that make up a {@link Union}.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Union {
   /**
    * The `Schema.TaggedStruct` of each route value, by tag.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -271,7 +271,7 @@ export declare namespace Union {
    * `match`, plus the parser, the printer and `subset`. `annotate`, `check`
    * and `rebuild` return a plain `Schema.TaggedUnion`.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -307,7 +307,7 @@ export declare namespace Union {
   /**
    * One constructor per route, keyed by tag.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -329,7 +329,7 @@ export declare namespace Union {
    * It fills in `params`, `search` and decoding defaults, and validates, as
    * `make` does.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -344,7 +344,7 @@ export declare namespace Union {
    * function or object members, plus `then`, which would make the union a
    * thenable that `await` and `Promise.resolve` call.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -371,7 +371,7 @@ type WithoutTag<Input> = {
 /**
  * Any route union.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -445,7 +445,7 @@ type Declared<Fields extends Schema.Struct.Fields> = string extends keyof Fields
  * default, `print` leaves the param out while it holds the default, and the
  * union's `make` fills it in.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -494,7 +494,7 @@ export const make = <
  * maps to. `resolve` reports it as `redirected`, which the server answers
  * with a 301.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -526,11 +526,9 @@ const parseSearch = (input: string): RawSearch | undefined => {
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
     if (key === undefined || value === undefined) return undefined
     const found = Object.hasOwn(search, key) ? search[key] : undefined
-    search[key] = found === undefined
-      ? value
-      : typeof found === "string"
-      ? [found, value]
-      : [...found, value]
+    if (found === undefined) search[key] = value
+    else if (typeof found === "string") search[key] = [found, value]
+    else found.push(value)
   }
   return search
 }
@@ -846,15 +844,16 @@ const build = (
       path = path.slice(prefix.length)
     }
     if (!path.startsWith("/")) path = `/${path}`
-    const trimmed = path.length > 1 && path.endsWith("/")
-      ? path.replace(/\/+$/, "") || "/"
-      : path
+    let end = path.length
+    while (end > 1 && path[end - 1] === "/") end--
+    const trimmed = path.slice(0, end)
     const input: Array<string> = []
+    let malformed = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
         const decoded = decodeComponent(part)
-        if (decoded === undefined) return Option.none()
-        input.push(decoded)
+        if (decoded === undefined) malformed = true
+        input.push(decoded ?? part)
       }
     }
     const search = parseSearch(searchString)
@@ -871,7 +870,7 @@ const build = (
         notFound: true,
         invalid: []
       })
-    if (search === undefined) return fallback()
+    if (malformed || search === undefined) return fallback()
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -950,11 +949,11 @@ const build = (
  * same argument and prints a link: `AppRoute.Person.href({ params: { id: 1 }
  * })`. `Router.navigable` wraps the union to add `push` and `replace`.
  *
- * Declare a catch-all `"/*"` route, conventionally `NotFound`, whose tag is
- * `catchAll`: it ranks last, and a required search field that fails to
- * decode resolves to it, so `parse` returns a route for every URL under the
- * base and the Model never holds an `Option`. Without one, `parse` returns
- * `Option.none()` for such URLs and `catchAll` is `undefined`.
+ * A catch-all `"/*"` route, conventionally `NotFound`, ranks last; its tag is
+ * exposed as `catchAll`. Under the route base, it handles unmatched URLs,
+ * required search fields that fail to decode and malformed percent-escapes.
+ * Malformed path segments stay as written in `params["*"]`. Without a catch-all,
+ * `parse` returns `Option.none()` for these URLs and `catchAll` is `undefined`.
  *
  * **Gotchas**
  *
@@ -962,7 +961,7 @@ const build = (
  *   `name`, `Type`, ...) is a type error, and throws when the union is built
  *   if it names a member the union has at runtime.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

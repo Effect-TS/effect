@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import type { Duration } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
 const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
@@ -36,12 +37,14 @@ interface NoteStream {
   readonly emit: (title: string) => void
   readonly fail: (error: string) => void
   readonly end: () => void
+  readonly reconnect: () => void
   closed: boolean
 }
 
 const makeNotes = (options: {
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
+  readonly persist?: boolean
   readonly reactivityKeys?: (
     args: { readonly id: string }
   ) => Reactivity.KeysInput
@@ -60,7 +63,7 @@ const makeNotes = (options: {
     static readonly layer = this.toLayer(({ id }) =>
       Stream.callback<Note, string>((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
+          Effect.map(Effect.context<never>(), (context) => {
             const handle: NoteStream = {
               id,
               emit: (title) => {
@@ -71,6 +74,9 @@ const makeNotes = (options: {
               },
               end: () => {
                 Queue.endUnsafe(queue)
+              },
+              reconnect: () => {
+                Effect.runSyncWith(context)(Query.reconnecting)
               },
               closed: false
             }
@@ -187,6 +193,107 @@ describe("Stream queries", () => {
         title: "v2"
       })
       assert.strictEqual(streams.length, 1)
+    }).pipe(provide)
+  })
+
+  it.effect("reconnecting shows the last value as waiting until the next element, which a get joins", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      const a = yield* watch(GetNote.changes({ id: "1" }))
+      // Before the first element it does nothing.
+      streams[0].reconnect()
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      yield* flush
+      assert.isUndefined(got.pollUnsafe())
+      streams[0].emit("v2")
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v2"])
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+      assert.deepStrictEqual(
+        (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
+        ["watch", "reconnect"]
+      )
+    }).pipe(provide)
+  })
+
+  it.effect("a stream that ends while reconnecting gives a joined get its last value, even if a watcher throws, and the next get reopens it", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      const a = yield* watch(GetNote.changes({ id: "1" }))
+      const cache = Query.internals(yield* Query.Cache)
+      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
+      let armed = false
+      const handle = cache.watch(Query.defOf(GetNote), { id: "1" }, fetcher, () => {
+        if (!armed) return
+        armed = false
+        throw new Error("watcher")
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const got = yield* Effect.forkScoped(Effect.gen(function*() {
+        const first = yield* GetNote.get({ id: "1" })
+        const second = yield* GetNote.get({ id: "1" })
+        return [first.title, second.title]
+      }))
+      yield* flush
+      armed = true
+      streams[0].end()
+      yield* flush
+      streams[1].emit("v2")
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1", "v1 waiting", "v2"])
+      assert.deepStrictEqual(yield* Fiber.join(got), ["v1", "v2"])
+    }).pipe(provide)
+  })
+
+  it.effect("an invalidation restarts a reconnecting stream for a joined get, and a get made while its next element notifies waits for the replacement", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      // Unwatched: the replacement opens for the joined get.
+      yield* GetNote.prefetch({ id: "1" })
+      yield* flush
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      yield* flush
+      yield* GetNote.invalidate({ id: "1" })
+      yield* flush
+      assert.isTrue(streams[0].closed)
+      streams[1].emit("v2")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+
+      const context = yield* Effect.context<Query.Cache | typeof GetNote.Identifier>()
+      const cache = Query.internals(yield* Query.Cache)
+      const fetcher = (yield* GetNote) as unknown as (args: unknown) => Effect.Effect<any, any>
+      let refetched: Fiber.Fiber<Note, string> | undefined
+      const handle = cache.watch(Query.defOf(GetNote), { id: "2" }, fetcher, (result) => {
+        if (
+          refetched !== undefined || !AsyncResult.isSuccess(result) || result.waiting || result.value.title !== "v2"
+        ) return
+        Effect.runSyncWith(context)(GetNote.invalidate({ id: "2" }))
+        refetched = Effect.runForkWith(context)(GetNote.get({ id: "2" }))
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(handle.unregister))
+      yield* flush
+      streams[2].emit("v1")
+      yield* flush
+      streams[2].reconnect()
+      const joined = yield* Effect.forkScoped(GetNote.get({ id: "2" }))
+      yield* flush
+      streams[2].emit("v2")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(joined)).title, "v2")
+      assert.isUndefined(refetched!.pollUnsafe())
+      streams[3].emit("v3")
+      yield* flush
+      assert.strictEqual((yield* Fiber.join(refetched!)).title, "v3")
     }).pipe(provide)
   })
 
@@ -372,5 +479,35 @@ describe("Stream queries", () => {
       assert.strictEqual(streams.length, 3)
       assert.isTrue((yield* TestQuery.entry(GetNote, { id: "2" }))?.stale)
     }).pipe(provide, Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("persist restores the latest raw value, not a patched one, stale until the reopened stream emits", () => {
+    const { GetNote, streams } = makeNotes({ persist: true })
+    const session = Layer.merge(GetNote.layer, TestQuery.layer()).pipe(
+      Layer.provide(
+        QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" })
+      )
+    )
+    return Effect.gen(function*() {
+      yield* Effect.gen(function*() {
+        const { edit, seen } = yield* watchPatched(GetNote)
+        streams[0].emit("v1")
+        yield* flush
+        edit("!")
+        streams[0].emit("v2")
+        yield* flush
+        assert.deepStrictEqual(seen, ["v1", "v1! patched", "v2! patched"])
+      }).pipe(Effect.scoped, Effect.provide(session))
+
+      yield* Effect.gen(function*() {
+        const watched = yield* watch(GetNote.changes({ id: "1" }))
+        assert.deepStrictEqual(watched.seen, ["v2 waiting"])
+        assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
+
+        streams[1].emit("v3")
+        yield* flush
+        assert.deepStrictEqual(watched.seen, ["v2 waiting", "v3"])
+      }).pipe(Effect.scoped, Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 })

@@ -90,46 +90,6 @@ describe("NativeHost", () => {
     assert.include(printed(), "<RCTText>Count 1</>")
   })
 
-  it("presses a kept-alive child after it returns", async () => {
-    const Other = Native.component({
-      name: "Other",
-      model: Schema.Null,
-      message: Schema.Never
-    })
-      .make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.text.children("Other")
-      })
-    const Tabs = Native.component({
-      name: "Tabs",
-      model: Schema.Boolean,
-      message: Message
-    }).make({
-      init: () => true,
-      update: ($) => !$.model,
-      view: (h, counter) =>
-        h.view.children(
-          h.view.on("press", Message.Toggled()).children(
-            h.text.children("Tab")
-          ),
-          h.keepAlive((s) =>
-            counter
-              ? Counter(s, { key: "counter" })
-              : Other(s, { key: "other" })
-          )
-        )
-    })
-    const { find, fabric, printed, settle } = await FakeFabric.mount((root) => Renderer.mount(Tabs, {}, root))
-    touch(fabric, find(FakeFabric.byText("Tab")))
-    await settle()
-    touch(fabric, find(FakeFabric.byText("Tab")))
-    await settle()
-    touch(fabric, find(FakeFabric.byText("Count 0")))
-    await settle()
-    assert.include(printed(), "<RCTText>Count 1</>")
-  })
-
   it("leaves a press to a scroll view that drags under it or is coasting", async () => {
     const { fabric, find, printed, settle } = await setup()
     const row = find(FakeFabric.byText("Row"))
@@ -293,7 +253,7 @@ describe("NativeHost", () => {
   })
 
   // FakeFabric fails a commit that gives a tag a new parent, as Fabric does.
-  it("rebuilds a node that changes parent, and keeps one moved among siblings or parked between commits", () => {
+  it("rebuilds a node that changes parent, and keeps one moved among siblings or away and back within a commit", () => {
     const fabric = FakeFabric.make()
     const { host, root } = NativeHost.make({
       ui: fabric.ui,
@@ -345,16 +305,23 @@ describe("NativeHost", () => {
       fabric.committed(),
       FakeFabric.byName("RCTView")
     )!.tag
-    host.insertBefore(host.createContainer!(), box, undefined)
-    host.insertBefore(root, box, undefined)
+    // Into another parent while still attached to the root, and back.
+    const other = host.createElement("view", {})
+    host.insertBefore(root, other, undefined)
+    host.insertBefore(other, box, undefined)
+    host.insertBefore(root, box, other)
     host.commit!()
+    assert.strictEqual(
+      FakeFabric.print(fabric.committed()),
+      "<RCTText><RCTVirtualText>moving</></><RCTView><RCTView></></><RCTView></>"
+    )
     assert.strictEqual(
       FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTView"))!.tag,
       boxTag
     )
   })
 
-  it("blurs a focused input that leaves the tree, before native unmounts it", () => {
+  it("blurs a focused input that leaves the tree, before native unmounts it, but not one that moves", () => {
     const fabric = FakeFabric.make()
     const { host, root } = NativeHost.make({
       ui: fabric.ui,
@@ -379,20 +346,14 @@ describe("NativeHost", () => {
       )
 
     focus()
-    host.remove(other)
+    // Into another parent while still attached to the root.
+    host.insertBefore(other, form, undefined)
     host.commit!()
     assert.strictEqual(blurs(), 0)
-    // Parked by keep-alive.
-    host.insertBefore(host.createContainer!(), form, undefined)
-    host.commit!()
-    assert.strictEqual(blurs(), 1)
 
-    host.insertBefore(root, form, undefined)
-    host.commit!()
-    focus()
     host.remove(form)
     host.commit!()
-    assert.strictEqual(blurs(), 2)
+    assert.strictEqual(blurs(), 1)
   })
 
   it("sets React Native's text and input defaults for the platform", () => {
@@ -847,5 +808,52 @@ describe("NativeHost", () => {
       ["endEditing", "done"]
     ])
     await close()
+  })
+
+  it("writes experimental_ background gradient prop names for React Native 0.83 compatibility", () => {
+    const fabric = FakeFabric.make()
+    const { host, root } = NativeHost.make({
+      ui: fabric.ui,
+      rootTag: 1,
+      device: FakeFabric.device({ os: "macos" })
+    })
+    const view = host.createElement("view", {})
+    const image = [{ type: "linear-gradient", direction: { type: "angle", value: 90 }, colorStops: [] }]
+    const size = [{ x: "100%", y: "100%" }]
+    const position = [{ top: 0, left: 0 }]
+    const repeat = [{ x: "no-repeat", y: "no-repeat" }]
+    host.setProp(view, "backgroundImage", image)
+    host.setProp(view, "backgroundSize", size)
+    host.setProp(view, "backgroundPosition", position)
+    host.setProp(view, "backgroundRepeat", repeat)
+    host.insertBefore(root, view, undefined)
+    host.commit!()
+
+    assert.deepStrictEqual(fabric.committed()[0]!.props, {
+      experimental_backgroundImage: image,
+      experimental_backgroundSize: size,
+      experimental_backgroundPosition: position,
+      experimental_backgroundRepeat: repeat
+    })
+
+    for (const key of ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]) {
+      host.setProp(view, key, undefined)
+    }
+    host.commit!()
+    assert.deepStrictEqual(fabric.committed()[0]!.props, {})
+
+    const scroll = host.createElement("scroll", {})
+    host.setProp(scroll, "contentContainerStyle", { backgroundImage: image })
+    host.insertBefore(root, scroll, undefined)
+    host.commit!()
+    const inner = () => FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTScrollContentView"))!
+    assert.deepStrictEqual(inner().props, {
+      collapsable: false,
+      experimental_backgroundImage: image
+    })
+
+    host.setProp(scroll, "contentContainerStyle", {})
+    host.commit!()
+    assert.deepStrictEqual(inner().props, { collapsable: false })
   })
 })

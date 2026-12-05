@@ -17,7 +17,7 @@ import * as Equal from "./Equal.ts"
 import { dual, identity, type LazyArg } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import type { Inspectable } from "./Inspectable.ts"
-import { contextMaker, exitSucceed, PipeInspectableProto, withFiber } from "./internal/core.ts"
+import { exitSucceed, PipeInspectableProto, withFiber } from "./internal/core.ts"
 import { fiberCachedKeys } from "./internal/fiberCachedKeys.ts"
 import { hasProperty } from "./internal/predicate.ts"
 import * as Option from "./Option.ts"
@@ -548,6 +548,24 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
   map.set(overlay.key, overlay.value)
 }
 
+// Preserve the key's position to keep `mapUnsafe` iteration order.
+const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
+  let target = overlay
+  while (target !== undefined && target.key !== key) target = target.parent
+  if (target === undefined) return undefined
+  const replaced: Overlay = { key, value, parent: target.parent }
+  // Copy only the nodes above `target`; the nodes below it are shared
+  let head: Types.Mutable<Overlay> | undefined
+  let tail: Types.Mutable<Overlay> | undefined
+  for (let node = overlay!; node !== target; node = node.parent!) {
+    const copy = { key: node.key, value: node.value, parent: replaced }
+    if (tail === undefined) head = copy
+    else tail.parent = copy
+    tail = copy
+  }
+  return head ?? replaced
+}
+
 const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   if (self._flat) return self._flat
   if (!self.overlay) return self._flat = self.base
@@ -609,9 +627,10 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  *
  * **Details**
  *
- * `options.maxDepth` sets how many services added with `add` or `merge` are
- * kept as overlays before the context is rebased into a flat map (default
- * `8`). Lower values make lookups cheaper, higher values make additions to a
+ * `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+ * overlays before the context is rebased into a flat map (default `8`).
+ * Re-adding an overlaid service replaces it and does not count toward the
+ * limit. Lower values make lookups cheaper, higher values make additions to a
  * large base cheaper. Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
@@ -654,8 +673,6 @@ export const makeUnsafe = <Services = never>(
   // NaN or Infinity would never trigger a rebase, so fall back to the default
   return makeFlat(undefined, mapUnsafe, Number.isInteger(maxDepth) && maxDepth! >= 0 ? maxDepth! : 8)
 }
-
-contextMaker.makeUnsafe = (mapUnsafe) => makeFlat(undefined, mapUnsafe, 8)
 
 const Proto: Omit<
   ContextImpl<never>,
@@ -887,6 +904,10 @@ export const addUnsafe = <Services, I, S>(
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
+  const overlay = replaceOverlay(impl.overlay, key, service)
+  if (overlay !== undefined) {
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
+  }
   if (impl.depth >= impl.maxDepth) {
     const map = copyMap(impl)
     map.set(key, service)
@@ -1061,7 +1082,7 @@ export const getOrUndefinedUnsafe = <A, Services = never>(self: Context<Services
  *
  * If the key is a `Context.Reference` and no override is stored in the
  * context, its cached default value is returned. For absent non-reference keys,
- * this function throws a runtime error.
+ * this function throws a {@link ServiceNotFoundError}.
  *
  * **Example** (Getting services unsafely)
  *
@@ -1164,16 +1185,72 @@ export const getReferenceUnsafe = <Services, Shape>(self: Context<Services>, ref
   return value === notFound ? getDefaultValue(ref) : value as Shape
 }
 
-const serviceNotFoundError = (service: Key<any, any>) => {
-  const error = new Error(
-    `Service not found${service.key ? `: ${String(service.key)}` : ""}`
+const ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError" as const
+
+/**
+ * Error thrown when a required service is missing from a `Context`.
+ *
+ * **Details**
+ *
+ * `key` identifies the missing service. In an Effect, this error is a defect.
+ *
+ * @see {@link isServiceNotFoundError} for recognizing the defect
+ *
+ * @stability stable
+ * @category errors
+ * @since 4.2.0
+ */
+export interface ServiceNotFoundError extends Error {
+  readonly [ServiceNotFoundErrorTypeId]: typeof ServiceNotFoundErrorTypeId
+  readonly key: string
+}
+
+/**
+ * Checks whether a value is a {@link ServiceNotFoundError}.
+ *
+ * **When to use**
+ *
+ * Use to identify a missing-service defect and read its `key`
+ * without parsing the error message.
+ *
+ * **Example** (Reading the missing service key)
+ *
+ * ```ts import.meta.vitest
+ * import { Context } from "effect"
+ *
+ * const Database = Context.Service<{ query: (sql: string) => string }>("Database")
+ *
+ * try {
+ *   Context.getUnsafe(Context.empty(), Database)
+ * } catch (error) {
+ *   if (Context.isServiceNotFoundError(error)) {
+ *     error.key // => "Database"
+ *   }
+ * }
+ * ```
+ *
+ * @see {@link getUnsafe} for the lookup that throws this defect
+ *
+ * @stability stable
+ * @category guards
+ * @since 4.2.0
+ */
+export const isServiceNotFoundError = (u: unknown): u is ServiceNotFoundError =>
+  hasProperty(u, ServiceNotFoundErrorTypeId)
+
+const serviceNotFoundError = (service: Key<any, any>): ServiceNotFoundError => {
+  const error = Object.assign(
+    new Error(`Service not found${service.key ? `: ${service.key}` : ""}`),
+    { key: service.key }
   )
+  // Non-enumerable so the marker stays out of printed errors
+  Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId })
   if (error.stack) {
     const lines = error.stack.split("\n")
     lines.splice(1, 3)
     error.stack = lines.join("\n")
   }
-  return error
+  return error as ServiceNotFoundError
 }
 
 /**

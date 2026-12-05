@@ -15,12 +15,13 @@
  * unless it starts on a button, a link, a form control or anything with
  * `data-swipe-ignore`, the element included.
  *
- * - At 6px the drag locks to the axis it moved furthest along. When no
- *   direction uses that axis, the press is dropped and nothing is reported.
+ * - At `lock` px (6 by default) the drag locks to the axis it moved furthest
+ *   along. When no direction uses that axis, the press is dropped and
+ *   nothing is reported.
  * - At the lock the mount reports `Started`.
- * - A release in one of the `directions` dismisses once the drag has moved
- *   `distance` px, or 10px while still moving at `velocity` px/ms. The
- *   mount reports `Dismissed` with the direction.
+ * - A release in one of the `directions` dismisses past `distance` px or
+ *   `velocity` px/ms (measured by `velocityType`). The mount reports
+ *   `Dismissed` with the direction.
  * - Any other end reports `Cancelled`: a release that is too short and too
  *   slow or against the directions, a cancelled pointer, a lost pointer
  *   capture or the window losing focus.
@@ -34,8 +35,8 @@
  *   direction uses. With no directions, and when the mount ends, the inline
  *   value it found is put back.
  * - While dragging, inline `transition: none`, and `--swipe-movement-x` or
- *   `--swipe-movement-y` in px. Movement in a direction that isn't allowed
- *   is damped.
+ *   `--swipe-movement-y` in px. Movement against allowed directions uses
+ *   square-root damping or `resistance`.
  * - On `Cancelled`, the movement is removed and the transition restored, so
  *   the element goes back with its own transition.
  * - On `Dismissed`, the transition is restored, the movement stays and
@@ -110,7 +111,7 @@
  * if (!html.includes("class=\"banner\"")) throw new Error("the banner isn't drawn")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -118,12 +119,12 @@ import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Mount from "../Mount.ts"
-import { swipe, SwipeDirection, type SwipeReport, touchActionOf } from "./internal/swipe.ts"
+import { swipe, SwipeDirection, SwipeOptions, type SwipeReport, touchActionOf } from "./internal/swipe.ts"
 
 /**
  * The directions a swipe can dismiss in.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -132,7 +133,7 @@ export const Direction = SwipeDirection
 /**
  * A direction a swipe can dismiss in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -143,7 +144,7 @@ export type Direction = typeof Direction.Type
  * `Cancelled` when the swipe ends without dismissal or `Dismissed` with
  * the exit direction.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -156,7 +157,7 @@ export const Event = Schema.Union([
 /**
  * What `TrackSwipe` reports about a swipe.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -169,23 +170,24 @@ export type Event = typeof Event.Type
  *
  * - `directions`: allowed dismissal directions. An empty array disables swiping.
  * - `distance`: dismissal distance in px. Defaults to 40.
- * - `velocity`: dismissal speed in px/ms for drags of at least 10px that
- *   fall short of `distance`. Defaults to 0.5.
+ * - `velocity`: dismissal speed threshold in px/ms. Defaults to 0.5.
+ * - `lock`: axis-lock distance in px. Defaults to 6.
+ * - `velocityType`: `"release"` (default, release speed after 10px) or
+ *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
+ * - `resistance`: `{ stiffness, limit }` curve
+ *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+ *   square-root damping.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
-export const TrackSwipeArgs = Schema.Struct({
-  directions: Schema.Array(Direction),
-  distance: Schema.optional(Schema.Number),
-  velocity: Schema.optional(Schema.Number)
-})
+export const TrackSwipeArgs = SwipeOptions
 
 /**
  * The args of `TrackSwipe`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -206,7 +208,7 @@ const movementY = "--swipe-movement-y"
  * An element takes one mount. To combine swipe tracking with other behavior,
  * merge this stream with your own inside a `Mount.makeStream` body.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -249,17 +251,8 @@ export const trackSwipe = (
       swiping = false
     }
     const start = () => {
-      const { directions, distance, velocity } = current
-      style.touchAction = touchActionOf(directions) ?? touchAction
-      unswipe = swipe(
-        node,
-        directions,
-        movementX,
-        movementY,
-        onSwipe,
-        distance,
-        velocity
-      )
+      style.touchAction = touchActionOf(current.directions) ?? touchAction
+      unswipe = swipe(node, movementX, movementY, onSwipe, current)
     }
     return Effect.acquireRelease(
       Effect.sync(start).pipe(
@@ -295,7 +288,7 @@ export const trackSwipe = (
  *
  * In a `Scene`, simulate a swipe event with `mounted(Swipe.TrackSwipe, event)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */

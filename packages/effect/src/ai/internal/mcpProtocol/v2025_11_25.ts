@@ -316,14 +316,10 @@ export const protocol = McpProtocol.make({
           McpProtocol.invocationFromClient(request)
         ).pipe(
           Effect.flatMap((outcome) => McpProtocol.requireCompleteOperation(McpSchema.protocolVersion, outcome)),
-          Effect.catchTag(["InvalidToolInput", "ToolExecutionError"], (error) =>
-            Effect.succeed(PublicMcpSchema.CallToolResult.make({
-              content: [PublicMcpSchema.TextContent.make({
-                type: "text",
-                text: error.message
-              })],
-              isError: true
-            }))),
+          Effect.catchTag(
+            ["InvalidToolInput", "ToolExecutionError"],
+            (error) => Effect.succeed(McpProtocol.toolInvocationErrorResult(error))
+          ),
           Effect.mapError(McpProtocol.ProtocolError.fromTool)
         )
         const content = yield* Effect.forEach(McpProtocol.unwrapStringStructuredContent(result), projectContent).pipe(

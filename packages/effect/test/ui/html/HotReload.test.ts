@@ -51,7 +51,7 @@ const captureWarnings = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 describe("hot reload", { concurrent: false }, () => {
   it.live(
-    "preserves compatible state (restore, keepAlive, preloaded lazy), isolates container IDs, survives broken reload, and resets on manual refresh",
+    "preserves compatible state (restore, bound children, preloaded lazy), isolates container IDs, survives broken reload, and resets on manual refresh",
     () =>
       Effect.gen(function*() {
         sessionStorage.clear()
@@ -94,7 +94,8 @@ describe("hot reload", { concurrent: false }, () => {
         const App = Html.component({
           name: "App",
           model: Schema.Struct({ count: Schema.Number, shown: Schema.Boolean }),
-          message: Msg
+          message: Msg,
+          children: () => ({ kept: Component.child(Kept, { key: "kept" }) })
         }).make({
           init: () => ({ count: 0, shown: true }),
           update: ($, msg) =>
@@ -109,7 +110,7 @@ describe("hot reload", { concurrent: false }, () => {
               Login(h, { key: "login" }),
               Ephemeral(h, { key: "ephemeral" }),
               LazyChild(h, { key: "l", fallback: () => h.span("loading") }),
-              model.shown ? h.keepAlive((s) => Kept(s, { key: "kept" })) : null
+              model.shown ? h.children.kept() : null
             )
         })
 
@@ -609,8 +610,7 @@ describe("hot reload", { concurrent: false }, () => {
                   ? h.section(child(h, { key: "c" }))
                   : child(h, { key: "c" }),
                 row(h, { key: "r" }),
-                Broken(h, { key: "b", fallback: () => h.i("failed") }),
-                h.keepAlive((s) => Pending(s, { key: "p", fallback: () => s.i("loading") }))
+                Broken(h, { key: "b", fallback: () => h.i("failed") })
               )
           })
       const first = { App: app("app", Counter), Counter }
@@ -622,7 +622,7 @@ describe("hot reload", { concurrent: false }, () => {
           const button = el.querySelector("button")!
           button.click()
           yield* tick
-          assert.strictEqual(el.textContent, "app=1a=1rowfailedloading")
+          assert.strictEqual(el.textContent, "app=1a=1rowfailed")
 
           const Edited = counter("b")
           assert.isTrue(
@@ -630,11 +630,11 @@ describe("hot reload", { concurrent: false }, () => {
           )
           assert.isTrue(hotSwap(first, { App: app("edited2", Edited) }))
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=1rowfailedloading")
+          assert.strictEqual(el.textContent, "edited2=1b=1rowfailed")
           assert.strictEqual(el.querySelector("button"), button)
           button.click()
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailedloading")
+          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
 
           const Text = Html.component({
             name: "Counter",
@@ -662,9 +662,8 @@ describe("hot reload", { concurrent: false }, () => {
             hotSwap({ Broken }, { Broken: fixed("Broken", () => "fixed") })
           )
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailedloading")
+          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
 
-          // The save skips the kept lazy child that is still loading.
           triggerHotSave()
         }))
 
@@ -672,7 +671,41 @@ describe("hot reload", { concurrent: false }, () => {
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(first.App, {}, el)
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailedloading")
+          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
+        }))
+
+      // A component that binds children takes an edit in place when it binds
+      // the same children, and by reload when it binds others; the save skips
+      // a bound lazy child that is still loading.
+      const binder = (label: string, key = "p") =>
+        Html.component({
+          name: "Binder",
+          model: Schema.Number,
+          message: Msg,
+          children: () => ({ pending: Component.child(Pending, { key }) })
+        }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          view: (h, count) => h.div(h.span(`${label}=${count}`), h.children.pending({ fallback: () => h.i("loading") }))
+        })
+      const Binder = binder("a")
+      yield* inContainer("swap-bound", (el) =>
+        Effect.gen(function*() {
+          const root = yield* BrowserHost.mountEffect(Binder, {}, el)
+          root.send(Msg.Inc())
+          yield* tick
+          assert.strictEqual(el.textContent, "a=1loading")
+          assert.isFalse(hotSwap({ Binder }, { Binder: binder("b", "q") }))
+          assert.isTrue(hotSwap({ Binder }, { Binder: binder("c") }))
+          yield* tick
+          assert.strictEqual(el.textContent, "c=1loading")
+          triggerHotSave()
+        }))
+      yield* inContainer("swap-bound", (el) =>
+        Effect.gen(function*() {
+          yield* BrowserHost.mountEffect(Binder, {}, el)
+          yield* tick
+          assert.strictEqual(el.textContent, "c=1loading")
         }))
 
       // A fallback on show that holds a child is drawn again, child included.

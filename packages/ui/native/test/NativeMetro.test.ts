@@ -181,6 +181,7 @@ NativeApp.register(NativeApp.mount(App, {}))
       const plain = await bundle("src/plain.ts")
       assert.strictEqual(await bundle("src/unused.ts"), plain)
       assert.notInclude(plain, "setSelection")
+      assert.notInclude(plain, "reserved by the host")
       assert.notInclude(plain, "react-native/Libraries/Core/setUpXHR")
       assert.include(await bundle("src/used.ts"), "FixtureToggleView")
       // Each Css helper brings only its parser and drops unused kit controls.

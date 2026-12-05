@@ -60,6 +60,12 @@ export * as BackHandler from "./BackHandler.ts"
  * @stability experimental
  * @since 4.2.0
  */
+export * from "./Button.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
 export * as Css from "./Css.ts"
 
 /**
@@ -73,6 +79,12 @@ export * as Dimensions from "./Dimensions.ts"
  * @since 4.2.0
  */
 export * from "./Drawer.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
+export * from "./Glass.ts"
 
 /**
  * @stability experimental
@@ -162,6 +174,12 @@ export * from "./Pressable.ts"
  * @stability experimental
  * @since 4.2.0
  */
+export * from "./Progress.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
 export * from "./RefreshControl.ts"
 
 /**
@@ -169,6 +187,18 @@ export * from "./RefreshControl.ts"
  * @since 4.2.0
  */
 export * from "./SafeArea.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
+export * from "./SFSymbol.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
+export * from "./Segmented.ts"
 
 /**
  * @stability experimental
@@ -223,3 +253,9 @@ export * from "./VirtualList.ts"
  * @since 4.2.0
  */
 export * from "./VirtualView.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.0
+ */
+export * from "./WindowDragArea.ts"

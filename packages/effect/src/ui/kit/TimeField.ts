@@ -241,7 +241,7 @@
  * if (momentOf(day(12, 30, 2011), TimeOfDay.make("12:00"), "Pacific/Apia")._tag !== "Skipped") throw new Error("skipped day")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import { escape } from "../../RegExp.ts"
@@ -273,7 +273,7 @@ import * as TextField from "./internal/textField.ts"
  * if (Schema.is(TimeOfDay)("09:30:00")) throw new Error("zero seconds are spelled 09:30")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -284,7 +284,7 @@ export const TimeOfDay = Schema.String.check(
 /**
  * A time of day with no day or time zone, such as `"09:30"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -293,7 +293,7 @@ export type TimeOfDay = typeof TimeOfDay.Type
 /**
  * Returns the hour (0–23), minute and second, using zero for omitted seconds.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ export const timeOfDayParts = (time: TimeOfDay): {
  * - `hourCycle`: `"h12"` or `"h23"`; the locale's when left out.
  * - `seconds`: shows the seconds. Left off when false or left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -351,7 +351,7 @@ type HourCycle = typeof HourCycle.Type
  * - `readOnly`: keeps the input focusable and selectable but commits nothing.
  * - `required`: sets the native `required` attribute.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -365,7 +365,7 @@ export const TimeFieldProps = Schema.Struct({
 /**
  * The props of a `TimeField`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -375,7 +375,7 @@ export type TimeFieldProps = typeof TimeFieldProps.Type
  * `Committed` requests a new `value` through its `time` payload,
  * or `null` when the field is cleared.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -388,7 +388,7 @@ export const TimeFieldEvents = UiSchema.TaggedEnum({
 /**
  * What a `TimeField` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -509,7 +509,7 @@ const parseTime = (text: string, props: TimeFieldProps): TimeOfDay | null => {
  *
  * Draft text is not restored after history navigation or a reload.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

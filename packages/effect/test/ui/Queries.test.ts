@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Stream, Tracer } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Command, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
+import { Command, Component, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -151,7 +151,7 @@ const makeApp = () => {
   }
 }
 
-const click = (root: TestHost.TestRoot<any, any, any>, text: string) =>
+const click = (root: TestHost.TestRoot<any, never, any>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
 
 /** Runs a block on a fresh TestHost, so each run has its own query cache. */
@@ -810,6 +810,83 @@ describe("a query without onChange", { concurrent: false }, () => {
     const story = Story.start(app.Note, { id: "1" }).loaded("note", "Note 1").current
     assert.deepStrictEqual(Story.head(story), [Head.title("Note 1")])
   })
+
+  it.effect("FetchStarted records empty, watcher, and the render that caused a read behind a parent query", () => {
+    class GetOuter extends Query.Service<GetOuter>()("waterfall/GetOuter", {
+      args: { id: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() => Effect.succeed("outer"))
+    }
+    class GetInner extends Query.Service<GetInner>()("waterfall/GetInner", {
+      args: { id: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() => Effect.succeed("inner"))
+    }
+    const Inner = Html.component({
+      name: "Inner",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { inner: { query: GetInner, args: () => ({ id: "a" }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.p(h.queries.inner._tag)
+    })
+    const OuterMessage = UiSchema.TaggedEnum({ Toggle: {} })
+    const Outer = Html.component({
+      name: "Outer",
+      model: Schema.Boolean,
+      message: OuterMessage,
+      queries: { outer: { query: GetOuter, args: () => ({ id: "a" }) } }
+    }).make({
+      init: () => true,
+      update: ($) => !$.model,
+      view: (h, shown) =>
+        shown && h.queries.outer._tag === "Success"
+          ? Inner(h, {})
+          : h.p("reading")
+    })
+    return run(
+      Layer.mergeAll(GetOuter.layer, GetInner.layer),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Outer, {})
+        yield* TestHost.settle
+        const log = root.log()
+        const session = log[0]!
+        const outerChanged = queryChanges(log, "/Outer")[0]!
+        const [outerFetch, innerFetch] = root.fetches()
+        assert.deepStrictEqual(
+          [outerFetch!.query, outerFetch!.empty, outerFetch!.watcher, outerFetch!.causedBy],
+          ["waterfall/GetOuter", true, "/Outer", session.seq]
+        )
+        assert.deepStrictEqual(
+          [innerFetch!.query, innerFetch!.empty, innerFetch!.watcher, innerFetch!.causedBy],
+          ["waterfall/GetInner", true, "/Outer/Inner[]", outerChanged.seq]
+        )
+        assert.include(
+          TestHost.formatTimeline(log),
+          `FetchStarted waterfall/GetInner {"id":"a"} (watch, empty, /Outer/Inner[])`
+        )
+        // A stale cached success still makes the refetch nonempty.
+        root.send(OuterMessage.Toggle())
+        yield* TestHost.settle
+        yield* TestClock.adjust("2 minutes")
+        root.send(OuterMessage.Toggle())
+        yield* TestHost.settle
+        const staleFetch = root.fetches()[2]!
+        assert.deepStrictEqual(
+          [staleFetch.query, staleFetch.empty, staleFetch.watcher],
+          ["waterfall/GetInner", false, "/Outer/Inner[]"]
+        )
+      })
+    )
+  })
 })
 
 describe("a query that follows another entry", { concurrent: false }, () => {
@@ -850,5 +927,221 @@ describe("a query that follows another entry", { concurrent: false }, () => {
         assert.strictEqual(root.text(), "2,4")
       })
     )
+  })
+})
+
+describe("a query whose args read an owner", { concurrent: false }, () => {
+  it.effect("fetches under the owner's new value, with no update of the reader", () => {
+    const calls: Array<string> = []
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetInbox", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ scope }) =>
+        Effect.sleep("10 millis").pipe(Effect.map(() => {
+          calls.push(scope)
+          return `Inbox ${scope}`
+        }))
+      )
+    }
+    const SessionMessage = UiSchema.TaggedEnum({ Switch: { scope: Schema.String } })
+    const Session = Component.define({
+      name: "Session",
+      model: Schema.String,
+      message: SessionMessage,
+      shares: { value: ({ model }) => model, receives: ["Switch"] }
+    }).make({
+      init: () => "a",
+      update: (_, message) => message.scope
+    })
+    const Inbox = Html.component({
+      name: "Inbox",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      queries: { inbox: { query: GetInbox, args: ($) => ({ scope: $.reads.session }) } }
+    }).make({
+      init: () => null,
+      update: {},
+      view: (h) => h.p(AsyncResult.isSuccess(h.queries.inbox) ? h.queries.inbox.value : "loading")
+    })
+    const Switcher = Html.component({
+      name: "Switcher",
+      model: Schema.Null,
+      message: SessionMessage
+    }).make({
+      init: () => null,
+      update: ($, message) => $.send(Session, message),
+      view: (h) => h.button.on("click", SessionMessage.Switch({ scope: "b" })).children("switch")
+    })
+    const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: {},
+      view: (h) => Session(h, { key: "s", view: () => h.div(Inbox(h, { key: "i" }), Switcher(h, { key: "w" })) })
+    })
+    return run(
+      GetInbox.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(App, {})
+        yield* load
+        assert.strictEqual(root.text(), "Inbox aswitch")
+        click(root, "switch")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox bswitch")
+        assert.deepStrictEqual(calls, ["a", "b"])
+        // The log holds the owner's value only with the reader's Updates.
+        assert.throws(() => Story.fromLog(Inbox, root.log()).queries().inbox, /holds only from its first Update/)
+        assert.deepStrictEqual(updates(root.log(), "/App/Session[s]/Inbox[i]"), [])
+      })
+    )
+  })
+
+  it.effect("fetches and updates a bound child's query from an owner whether placed or unplaced", () => {
+    const calls: Array<string> = []
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetBoundInbox", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ scope }) =>
+        Effect.sleep("10 millis").pipe(Effect.map(() => {
+          calls.push(scope)
+          return `Inbox ${scope}`
+        }))
+      )
+    }
+    const SessionMessage = UiSchema.TaggedEnum({ Switch: { scope: Schema.String } })
+    const Session = Component.define({
+      name: "Session",
+      model: Schema.String,
+      message: SessionMessage,
+      shares: { value: ({ model }) => model, receives: ["Switch"] }
+    }).make({ init: () => "a", update: (_, message) => message.scope })
+    const Label = Html.component({
+      name: "Label",
+      props: Schema.Struct({ text: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({ init: () => null, update: {}, view: (h) => h.p(h.props.text) })
+    const Inbox = Html.component({
+      name: "Inbox",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      queries: {
+        inbox: { query: GetInbox, args: ($) => $.reads.session === "" ? undefined : { scope: $.reads.session } }
+      },
+      children: ($) => ({
+        label: Component.child(Label, {
+          props: { text: AsyncResult.isSuccess($.queries.inbox) ? $.queries.inbox.value : "loading" }
+        })
+      })
+    }).make({ init: () => null, update: {}, view: (h) => h.children.label() })
+    const Host = Html.component({
+      name: "Host",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      children: () => ({ inbox: Component.child(Inbox) })
+    }).make({
+      init: () => null,
+      update: {},
+      view: (h) => h.reads.session === "a" || h.reads.session === "b" ? h.p("away") : h.children.inbox()
+    })
+    const Switcher = Html.component({ name: "Switcher", model: Schema.Null, message: SessionMessage }).make({
+      init: () => null,
+      update: ($, message) => $.send(Session, message),
+      view: (h) =>
+        h.div(
+          h.button.on("click", SessionMessage.Switch({ scope: "b" })).children("b"),
+          h.button.on("click", SessionMessage.Switch({ scope: "c" })).children("c"),
+          h.button.on("click", SessionMessage.Switch({ scope: "d" })).children("d"),
+          h.button.on("click", SessionMessage.Switch({ scope: "" })).children("none")
+        )
+    })
+    const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: {},
+      view: (h) => Session(h, { key: "s", view: () => h.div(Host(h, { key: "h" }), Switcher(h, { key: "w" })) })
+    })
+    return run(
+      GetInbox.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(App, {})
+        yield* load
+        assert.strictEqual(root.text(), "awaybcdnone")
+        click(root, "b")
+        yield* load
+        assert.strictEqual(root.text(), "awaybcdnone")
+        click(root, "c")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox cbcdnone")
+        click(root, "d")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox dbcdnone")
+        assert.deepStrictEqual(calls, ["a", "b", "c", "d"])
+        // Args that disable the query show Initial with no new result.
+        click(root, "none")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "loadingbcdnone")
+      })
+    )
+  })
+
+  it.effect("follows the owner in a story, reading an owner only where it is read", () => {
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetInboxes", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {}
+    const Scopes = Component.define({
+      name: "Scopes",
+      model: Schema.Array(Schema.String),
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: () => ["d"], update: ($) => $.model })
+    // An unread owner with required props must not need a default.
+    const Tenant = Component.define({
+      name: "Tenant",
+      props: Schema.Struct({ id: Schema.String }),
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: ($) => $.props.id, update: ($) => $.model })
+    const Message = UiSchema.TaggedEnum({ Changed: { scopes: Schema.Array(Schema.String) } })
+    const Inboxes = Component.define({
+      name: "Inboxes",
+      model: Schema.Array(Schema.String),
+      message: Message,
+      reads: { scopes: Scopes, tenant: Tenant },
+      queries: {
+        inboxes: {
+          queryMany: GetInbox,
+          args: ($) => $.reads.scopes.map((scope) => ({ scope })),
+          onChange: (_, changes) => Message.Changed({ scopes: changes.map((change) => change.args.scope) })
+        }
+      }
+    }).make({
+      init: () => [],
+      update: ($, { scopes }) => [...$.model, scopes.join(",")],
+      head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
+      view: (h) => h.el("p")
+    })
+    assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
+    return Effect.gen(function*() {
+      const story = yield* Story.make(Inboxes, {})
+      story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A")
+      // Pruning the last key still calls onChange with an empty change list.
+      story.shared(Scopes, [])
+      assert.deepStrictEqual(story.model, ["a", ""])
+      // Returning to an old key must not restore its keepPending mark.
+      story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])
+      assert.throws(() => story.send(Message.Changed({ scopes: [] })), /"inboxes" has no result/)
+      story.loaded("inboxes", { scope: "b" }, "B")
+    })
   })
 })

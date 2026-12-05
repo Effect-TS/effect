@@ -1,7 +1,7 @@
 {
   "name": "@effect/ui-opentui",
   "type": "module",
-  "version": "4.1.7",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "OpenTUI terminal vocabulary and host for effect/ui",
   "homepage": "https://effect.website",
@@ -76,8 +76,8 @@
   "devDependencies": {
     "@effect/platform-node": "workspace:^",
     "@effect/ui-devtools": "workspace:^",
-    "@opentui/core": "^0.9.9",
-    "@types/node": "^26.6.10",
+    "@opentui/core": "^0.9.12",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^"
   }
 }

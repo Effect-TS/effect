@@ -2,7 +2,7 @@
 //
 // Run from the repository root:
 //
-//   node packages/ui/benchmark/headless-rows/run.mjs [rows=1000] [rounds=7] [chromium]
+//   node packages/effect/benchmark/ui/headless-rows/run.mjs [rows=1000] [rounds=7] [chromium]
 //
 // The browser is the third argument, else $CHROMIUM, else `chromium` on PATH, else the Chromium that
 // the `playwright` dev dependency installed (`pnpm exec playwright install chromium`). The run prints
@@ -10,7 +10,7 @@
 // scratchpad/headless-rows.bundle.js; delete it when done.
 //
 // What is built: entry.ts is bundled with esbuild (minified IIFE, es2023,
-// process.env.NODE_ENV = "production") straight from packages/ui/src, so it measures the working
+// process.env.NODE_ENV = "production") straight from packages/effect/src, so it measures the working
 // tree. esbuild strips types only; `pnpm check` type checks entry.ts through tsconfig.tests-ui.json.
 //
 // Variants. Each renders the same 1k rows, li.row[data-done] > button[aria-expanded][aria-controls] +

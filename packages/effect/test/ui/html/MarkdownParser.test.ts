@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -83,6 +83,80 @@ describe("parseMarkdown", () => {
             ]
           }
         ]
+      }
+    ])
+  })
+
+  it("parses inline islands with phrasing labels wherever inline content is parsed", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+    const island = (
+      name: string,
+      attributes: Record<string, string>,
+      ...content: ReadonlyArray<object>
+    ) => ({ _tag: "InlineIsland", name, attributes, content })
+    const cell = (...content: ReadonlyArray<object>) => ({ _tag: "TableCell", content })
+    const url = (value: string) => ({ _tag: "Link", url: value, title: Option.none(), content: [text(value)] })
+
+    expect(
+      parseMarkdown(
+        lines(
+          "Kill the :ZombieTooltip{zombie=\"mangler\"} first, hold :Kbd[**Shift**], [see :Kbd[F1]](/help) ![press :Kbd[Esc]](/esc.png).",
+          "",
+          "| Enemy | Weakness |",
+          "| --- | --- |",
+          "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
+          "",
+          ":Kbd[https://example.com/?f[a[b]]=1]{}"
+        ),
+        {
+          inlineIslands: {
+            ZombieTooltip: Schema.Struct({ zombie: Schema.String }),
+            Kbd: Schema.Struct({})
+          }
+        }
+      ).blocks
+    ).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [
+          text("Kill the "),
+          island("ZombieTooltip", { zombie: "mangler" }),
+          text(" first, hold "),
+          island("Kbd", {}, { _tag: "Strong", content: [text("Shift")] }),
+          text(", "),
+          {
+            _tag: "Link",
+            url: "/help",
+            title: Option.none(),
+            content: [text("see "), island("Kbd", {}, text("F1"))]
+          },
+          text(" "),
+          { _tag: "Image", url: "/esc.png", alt: "press Esc", title: Option.none() },
+          text(".")
+        ]
+      },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: { _tag: "TableRow", cells: [cell(text("Enemy")), cell(text("Weakness"))] },
+        bodyRows: [{
+          _tag: "TableRow",
+          cells: [
+            cell(
+              island(
+                "ZombieTooltip",
+                { zombie: "mangler" },
+                text("the "),
+                { _tag: "Emphasis", content: [text("mangler")] }
+              )
+            ),
+            cell(text("Fire"))
+          ]
+        }]
+      },
+      {
+        _tag: "Paragraph",
+        content: [island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))]
       }
     ])
   })
@@ -191,7 +265,7 @@ describe("parseMarkdown", () => {
       lines(
         "# Title",
         "",
-        "Prose with a [link](https://example.com).",
+        "Prose with a [link](https://example.com) and :Kbd[*Shift*]{size=\"s\"}.",
         "",
         "3. starts at three",
         "",
@@ -264,21 +338,31 @@ describe("parseMarkdown", () => {
       .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
   })
 
-  it("rejects task list items", () => {
-    expect(() => parseMarkdown("- [ ] pending")).toThrowError(
-      /Unsupported markdown node "task list item" \(line 1\)/
-    )
+  it("validates inline islands against the inline islands only", () => {
+    const islands = { Callout: Schema.Struct({}) }
+    const inlineIslands = { ZombieTooltip: Schema.Struct({ zombie: Schema.String }) }
+
+    expect(() => parseMarkdown("Kill the :Zombie{} first.", { islands, inlineIslands }))
+      .toThrowError("Unknown inline island \"Zombie\" (line 1). Allowed inline islands: ZombieTooltip.")
+    expect(() => parseMarkdown("A :Callout[note] here.", { islands, inlineIslands }))
+      .toThrowError(/Unknown inline island "Callout" \(line 1\).*`::Callout`/)
+    for (const source of ["A :ZombieTooltip{zombie=\"x}.", "A :ZombieTooltip[a]{zombie=\"x}."]) {
+      expect(() => parseMarkdown(source, { inlineIslands })).toThrowError(/Malformed attributes/)
+    }
+    expect(() => parseMarkdown("Press :Kbd{} now.", { islands }))
+      .toThrowError(/Unknown inline island "Kbd"/)
   })
 
-  it("rejects inline directives", () => {
-    expect(() => parseMarkdown("An inline :Counter[label] directive."))
-      .toThrowError(
-        /Inline directives are not supported/
-      )
-    expect(() => parseMarkdown("An inline :Counter{step=2} directive."))
-      .toThrowError(
-        /Inline directives are not supported/
-      )
+  it("rejects a block island written in inline position", () => {
+    expect(() =>
+      parseMarkdown(lines("| Enemy | Weakness |", "| --- | --- |", "| ::ZombieTooltip{zombie=\"mangler\"} | Fire |"))
+    ).toThrowError(/"ZombieTooltip".*\(line 3\).*own line.*`:ZombieTooltip\{/)
+    expect(parseMarkdown("Style ::before and call std::vector{1}.").blocks).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: "Style ::before and call std::vector{1}." }]
+      }
+    ])
   })
 
   it("keeps a bare :name in prose as text", () => {
@@ -293,7 +377,7 @@ describe("parseMarkdown", () => {
   it("rejects a line holding only :Name as a mistyped island", () => {
     for (const line of [":Counter", "  :Counter", "\t:Counter"]) {
       expect(() => parseMarkdown(lines("Prose.", line))).toThrowError(
-        /Unsupported markdown node "textDirective" \(line 2\)/
+        /\(line 2\).*`::Counter`.*`:Counter\{\}`/
       )
     }
   })
@@ -402,6 +486,17 @@ describe("parseMarkdown", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(MarkdownParser.ParseError)
       expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
+    }
+  })
+
+  it("rejects nesting past 100 levels, counting blocks and inlines together", () => {
+    const emphasis = (depth: number) => "*a ".repeat(depth) + "x" + " a*".repeat(depth)
+    const tooDeep = { _tag: "ParseError", line: 3, message: expect.stringContaining("more than 100 levels") }
+
+    expect(() => parseMarkdown(">".repeat(100) + " :Badge{}")).not.toThrow()
+    expect(() => parseMarkdown("- ".repeat(60) + emphasis(40))).not.toThrow()
+    for (const deep of [">".repeat(101) + " x", ">".repeat(100) + " :Badge[x]", "- ".repeat(60) + emphasis(41)]) {
+      expect(() => parseMarkdown(lines("Fine.", "", deep))).toThrowError(expect.objectContaining(tooDeep))
     }
   })
 
@@ -550,6 +645,156 @@ describe("parseMarkdownWithFrontmatter", () => {
       )
     ).toThrowError(
       /\(line 5\)/
+    )
+  })
+})
+
+describe("parseMarkdownLenient", () => {
+  it("keeps unsupported constructs as source text and reports each one by line", () => {
+    const source = lines(
+      "---",
+      "title: Notes",
+      "---",
+      "",
+      "| Step | Note |",
+      "| - | - |",
+      "| 7 | leak<br>drip |",
+      "",
+      "[^a]: first",
+      "[guide]: /guide",
+      "*Title*",
+      "===",
+      "",
+      "[^b]: second",
+      "*See* [the guide][guide] and [^a].",
+      "",
+      "[click](javascript:alert(1)) <span title=\"a@example.com\">",
+      "",
+      ":a{title=\"} **in**\"} :b[x [y] **in**] *out* https://b.com",
+      "",
+      ":::Callout",
+      "Stay *calm*.",
+      ":::"
+    )
+    const options: MarkdownParser.Options = { islands: { Note: Schema.Struct({}) } }
+    const text = (value: string) => ({ _tag: "Text", value })
+    const emphasis = (value: string) => ({ _tag: "Emphasis", content: [text(value)] })
+    const paragraph = (...content: ReadonlyArray<object>) => ({ _tag: "Paragraph", content })
+    const row = (...cells: ReadonlyArray<string>) => ({
+      _tag: "TableRow",
+      cells: cells.map((value) => ({ _tag: "TableCell", content: [text(value)] }))
+    })
+
+    const { document, frontmatter, problems } = parseMarkdownLenient(source, options)
+
+    expect(document.blocks).toStrictEqual([
+      { _tag: "ThematicBreak" },
+      { _tag: "Heading", level: 2, content: [text("title: Notes")] },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: row("Step", "Note"),
+        bodyRows: [row("7", "leak<br>drip")]
+      },
+      paragraph(text("[^a]: first\n[guide]: /guide")),
+      { _tag: "Heading", level: 1, content: [emphasis("Title")] },
+      paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
+      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(
+        text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
+        emphasis("out"),
+        text(" "),
+        {
+          _tag: "Link",
+          url: "https://b.com",
+          title: Option.none(),
+          content: [text("https://b.com")]
+        }
+      ),
+      paragraph(text(":::Callout")),
+      paragraph(text("Stay "), emphasis("calm"), text(".")),
+      paragraph(text(":::"))
+    ])
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
+    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
+    expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("parses long runs of one construct in linear time", () => {
+    // These lengths make quadratic regressions exceed the default timeout.
+    const n = 200_000
+    const text = (value: string) => ({ _tag: "Text", value })
+    const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
+    const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
+    const prose = (source: string) => [source, paragraph([text(source)])] as const
+    const spaces = " ".repeat(n)
+    // Catch repeated scans of open brackets and emphasis delimiters for each link.
+    const open = "[".repeat(2 * n)
+    const stars = "*a ".repeat(n / 2)
+    const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
+      prose("a".repeat(n)),
+      ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
+      [
+        "    a" + "\n".repeat(n) + "    b",
+        [{ _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }]
+      ],
+      prose("a\n-|-" + spaces + "x"),
+      prose("a|b|c\n-|-\n".repeat(n / 10) + "end"),
+      prose("www._".repeat(n / 5) + "x"),
+      prose("awww.".repeat(n / 5)),
+      ["www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))])],
+      [
+        open + "http://a<".repeat(n / 20),
+        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
+      ],
+      [open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))])],
+      [
+        stars + "[](u)".repeat(n / 4),
+        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
+      ],
+      prose("[a](b".repeat(n / 5)),
+      prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
+      prose("x <br>\n".repeat(n / 7) + "x"),
+      prose(":a{".repeat(n / 3)),
+      prose("x ::a{".repeat(n / 6) + "\"}")
+    ]
+    for (const [source, blocks] of cases) {
+      expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)
+    }
+  })
+
+  it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+    const paragraph = (...content: ReadonlyArray<object>) => ({ _tag: "Paragraph", content })
+    let quotes: object = paragraph(text(">".repeat(1900) + " x"))
+    let emphasis: object = { _tag: "Emphasis", content: [text("a x a")] }
+    for (let depth = 1; depth < 100; depth++) {
+      emphasis = { _tag: "Emphasis", content: [text("a "), emphasis, text(" a")] }
+    }
+    for (let depth = 0; depth < 100; depth++) {
+      quotes = { _tag: "Blockquote", blocks: [quotes] }
+    }
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Fine.",
+        "",
+        ">".repeat(2000) + " x",
+        "",
+        "*a ".repeat(2000) + "x" + " a*".repeat(2000)
+      )
+    )
+
+    expect(document.blocks).toStrictEqual([
+      paragraph(text("Fine.")),
+      quotes,
+      paragraph(text("*a ".repeat(1900)), emphasis, text(" a*".repeat(1900)))
+    ])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([3, 5])
+    expect(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document))))).toStrictEqual(
+      document
     )
   })
 })

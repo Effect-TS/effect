@@ -290,7 +290,8 @@ export const PromptMessage = Schema.Struct({
 export const ToolInputSchema = Schema.Struct({
   type: Schema.Literal("object"),
   properties: optional(Schema.Record(Schema.String, UnknownObject)),
-  required: optional(Schema.Array(Schema.String))
+  required: optional(Schema.Array(Schema.String)),
+  $defs: optional(UnknownObject)
 })
 
 /**

@@ -35,7 +35,7 @@
  * // In a view: `h.canvas.onMount(DrawChart({ points: model.points }))`
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
@@ -54,7 +54,7 @@ import * as mountRun from "./internal/mountRun.ts"
 /**
  * Identifies an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -63,7 +63,7 @@ export const TypeId = "~effect/ui/Mount" as const
 /**
  * The type of `TypeId`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -72,7 +72,7 @@ export type TypeId = typeof TypeId
 /**
  * Identifies a mount definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export const DefinitionTypeId = "~effect/ui/Mount/Definition" as const
 /**
  * The type of `DefinitionTypeId`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -103,12 +103,13 @@ export type DefinitionTypeId = typeof DefinitionTypeId
  * If `paint` is absent or throws, the copy reports the instance as skipped;
  * without `paint`, the node stays as the view rendered it.
  *
- * With `beforeCommit: true`, the body starts once its node is in the
- * document but before the host commit shows popovers and modal dialogs.
- * Use it to capture focus before a dialog moves focus inside. The body must
- * require no services, so it can start without waiting for an ancestor Layer.
+ * With `beforeCommit: true`, the body starts and receives updated args after
+ * rendering, before the host commit shows popovers and modal dialogs. Its node
+ * is already in the document. Use it to capture focus before a dialog moves
+ * focus inside. The body must require no services, so it can start without
+ * waiting for an ancestor Layer.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -134,7 +135,7 @@ export interface Options<
  * body needs and `R` what it requires. Story steps such as `mounted` take a
  * definition and are typed by it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -148,7 +149,7 @@ export interface Definition<in Args, out A, in Node = unknown, out R = never> {
 /**
  * Helper types for `Definition`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Definition {
@@ -177,7 +178,7 @@ export declare namespace Definition {
 /**
  * What `make` returns: call it with the mount's args struct to issue it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -202,7 +203,7 @@ export interface Factory<
  * definition's own result, before any `map`, which a story's `mounted` step
  * takes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -265,17 +266,17 @@ export interface Issued<
    */
   readonly "~args": typeof mountArgs
   /**
-   * `sameArgs` with `that`, reached through the mount for the same reason.
+   * Compares this mount's args with `args` using the args Schema's equivalence.
    *
    * @internal
    */
-  readonly "~sameArgs": (that: Any) => boolean
+  readonly "~sameArgs": (args: unknown) => boolean
 }
 
 /**
  * Phantom variance for an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -289,7 +290,7 @@ export interface Variance<out Msg, out R, in Node, in Source> {
 /**
  * Any issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -299,7 +300,7 @@ export type Any = Issued<any, any, never, never>
  * The result of a mount's definition, before any `map`: what a story's
  * `mounted` step takes. Accepts a definition or an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -310,7 +311,7 @@ export type Result<M> = M extends Definition<infer _Args, infer A, infer _Node, 
 /**
  * The args struct a definition is issued with.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -331,8 +332,9 @@ const Proto = {
     close: mountArgs.close,
     changes: mountArgs.changes
   },
-  "~sameArgs"(this: Any, that: Any) {
-    return sameArgs(this, that)
+  "~sameArgs"(this: Any, args: unknown) {
+    return this.args === args ||
+      Schema.toEquivalence(this.argsSchema as Schema.Schema<unknown>)(this.args, args)
   },
   "~attach"(this: Any, rec: Kernel.Rec) {
     mountRun.attach(this, rec)
@@ -361,7 +363,7 @@ const makeIssued = (fields: Fields): any => Object.assign(Object.create(Proto), 
 /**
  * Returns `true` if `u` is an issued mount.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -370,7 +372,7 @@ export const isMount = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId
 /**
  * Returns `true` if `u` is a mount definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -395,9 +397,10 @@ export const isDefinition = (u: unknown): u is Definition.Any => Predicate.hasPr
  *   `onMount` then rejects an element that renders to another kind of node.
  *   Left unannotated it's `unknown`, and the mount goes on any element.
  * - `args`, the args the element had when the mount started.
- * - `changes`, a Stream that starts with the current args and gives each new
- *   one, when a render's args differ by the Schema's equivalence. A reader
- *   that falls behind gets only the latest.
+ * - `changes`, a Stream that starts each reader with the latest published args.
+ *   The runtime publishes updates that differ by the Schema's equivalence after
+ *   the host commits, or after rendering but before the host commits with
+ *   `beforeCommit: true`. A reader that falls behind gets only the latest.
  *
  * Mount startup, publishing new args to `changes` and Scope closure run
  * synchronously with their triggering commit until the work waits or reaches
@@ -430,7 +433,7 @@ export const isDefinition = (u: unknown): u is Definition.Any => Predicate.hasPr
  * const measure = Measure().pipe(Mount.map((width) => Message.CompletedMeasure({ width })))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -504,7 +507,7 @@ export const make = <
  * const editor = AttachEditor({ text: "" }).pipe(Mount.map((text) => Message.ChangedText({ text })))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -575,7 +578,7 @@ const define = (
  * result. The runtime applies the map of the latest render when the mount
  * ends, so a value the map closes over is current.
  *
- * @stability unstable
+ * @stability experimental
  * @category mapping
  * @since 4.2.0
  */
@@ -607,12 +610,4 @@ export const map: {
  *
  * @internal
  */
-export const sameArgs = (self: Any, that: Any): boolean => {
-  if (self.name !== that.name) return false
-  if (self.args === that.args) return true
-  // `Schema.toEquivalence` keeps the equivalence it derives for a schema.
-  return Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)(
-    self.args,
-    that.args
-  )
-}
+export const sameArgs = (self: Any, that: Any): boolean => self.name === that.name && self["~sameArgs"](that.args)

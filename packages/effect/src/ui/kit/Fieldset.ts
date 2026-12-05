@@ -97,7 +97,7 @@
  * if (html.match(/<input [^>]* disabled/g)?.length !== 2) throw new Error("the fields' inputs aren't disabled")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -113,7 +113,7 @@ import { flag } from "./internal/attributes.ts"
  *   attribute, which disables every control inside it, sets `data-disabled`
  *   on both parts, and disables each `Field` inside.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -124,7 +124,7 @@ export const FieldsetProps = Schema.Struct({
 /**
  * The props of a `Fieldset`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -154,7 +154,7 @@ export type FieldsetProps = typeof FieldsetProps.Type
  * The fieldset shares `{ disabled }` with the components in its `view`
  * closure, which is how a `Field` inside reads it.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -169,7 +169,7 @@ export const Fieldset = Html.component({
     }),
     schema: Schema.Struct({ disabled: Schema.Boolean })
   },
-  reads: { fieldset: { owner: "self", optional: true } }
+  reads: { fieldset: { provider: "self", optional: true } }
 }).make({
   init: () => ({}),
   update: ($) => $.model,

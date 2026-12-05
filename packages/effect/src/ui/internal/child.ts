@@ -48,7 +48,7 @@ export const make = (
     | Component.Lazy.Any
     | Feature.Any,
   options: Options,
-  alive?: View.Child<any, any>["alive"],
+  bound?: unknown,
   owner?: View.Owner
 ): View.Child<any, any> => {
   const { onEmit } = options
@@ -64,7 +64,7 @@ export const make = (
     onFailure: options.onFailure,
     view: options.view,
     slots: options.slots,
-    alive,
+    bound,
     owner
   }
 }

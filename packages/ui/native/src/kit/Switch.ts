@@ -1,5 +1,6 @@
 /**
- * A controlled native switch (`RCTSwitch` on iOS, `AndroidSwitch` on Android).
+ * A controlled native switch (`RCTSwitch` on iOS and macOS, `AndroidSwitch` on
+ * Android), or a checkbox on macOS with `appearance: "checkbox"`.
  *
  * The consumer owns `checked` and stores what `onToggle` reports. Native flips
  * before JS answers, so leaving `checked` unchanged sends it back through
@@ -41,6 +42,7 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
+import { edited, restore } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
 
@@ -56,6 +58,8 @@ import type { NativeNode } from "../NativeHost.ts"
  * - `iosBackgroundColor`: iOS background colour when off or disabled; sets a
  *   `borderRadius` of `16` unless overridden by `.style(...)`, and is ignored
  *   on Android.
+ * - `appearance`: see {@link SwitchAppearance}. A macOS checkbox ignores
+ *   `thumbColor`, `trackColor` and `iosBackgroundColor`.
  *
  * @stability experimental
  * @category models
@@ -72,7 +76,19 @@ export interface SwitchProps {
     }
     | undefined
   readonly iosBackgroundColor?: Native.Color | undefined
+  readonly appearance?: SwitchAppearance | undefined
 }
+
+/**
+ * How a `Switch` looks: `"switch"` (default), or `"checkbox"`, an AppKit
+ * checkbox on macOS. iOS and Android have no checkbox control, so they keep
+ * the switch.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type SwitchAppearance = "switch" | "checkbox"
 
 /**
  * The events of a `Switch`. Toggle changes are handled through `onToggle`.
@@ -103,8 +119,6 @@ const defaults = { accessibilityRole: "switch" }
 // As React Native: an iOS switch keeps its own size in a stretching parent.
 const iosDefaults = { accessibilityRole: "switch", alignSelf: "flex-start" }
 
-const toggled = /* @__PURE__ */ new WeakMap<NativeNode, boolean>()
-
 // Keeps explicit iOS styles winning over `iosBackgroundColor` across updates.
 const iosStyles = /* @__PURE__ */ new WeakMap<
   NativeNode,
@@ -128,59 +142,78 @@ const iosStyle = (name: string) => (n: NativeNode, value: unknown, host: Native.
   )
 }
 
+const change = (n: NativeNode, event: { readonly value?: unknown } | undefined, host: Native.ViewHost) => {
+  const checked = Boolean(event?.value)
+  edited(n, checked)
+  host.fire(n, "change", { checked })
+}
+
+const switchKind = {
+  viewName: (_: NativeNode, host: Native.ViewHost) => host.os === "android" ? "AndroidSwitch" : "RCTSwitch",
+  defaults: (host: Native.ViewHost) => host.os === "android" ? defaults : iosDefaults,
+  props: {
+    value(n, value, host) {
+      const ios = host.os !== "android"
+      // An accepted toggle has to be committed: iOS reports only a change
+      // from the committed value, and Android locks the switch until `on`
+      // is set.
+      host.set(n, ios ? "value" : "on", value)
+      restore(n, value, host, ios ? "setValue" : "setNativeValue")
+    },
+    disabled(n, value, host) {
+      if (host.os !== "android") host.set(n, "disabled", value)
+      else host.set(n, "enabled", !value)
+    },
+    thumbColor(n, value, host) {
+      host.set(n, "thumbTintColor", value)
+    },
+    trackColor(n, value, host) {
+      const track = value as SwitchProps["trackColor"]
+      if (host.os !== "android") {
+        host.set(n, "tintColor", track?.false)
+        host.set(n, "onTintColor", track?.true)
+      } else {
+        // Names don't end in `Color`, so process explicitly for Fabric.
+        host.set(
+          n,
+          "trackColorForFalse",
+          track?.false === undefined ? undefined : host.color(track.false)
+        )
+        host.set(
+          n,
+          "trackColorForTrue",
+          track?.true === undefined ? undefined : host.color(track.true)
+        )
+      }
+    },
+    iosBackgroundColor: iosStyle("iosBackgroundColor"),
+    backgroundColor: iosStyle("backgroundColor"),
+    borderRadius: iosStyle("borderRadius")
+  },
+  events: {
+    topChange: change,
+    topHostedEvent: (n, event, host) => change(n, event.payload, host)
+  }
+} satisfies Native.ViewKind
+
 const switchBase = Native.defineView(
   () => new Native.Element<any, never, SwitchEvents, "switch">("switch"),
+  switchKind
+)
+
+const checkboxDefaults = { accessibilityRole: "checkbox", alignSelf: "flex-start" }
+
+const checkboxBase = Native.defineView(
+  () => new Native.Element<any, never, SwitchEvents, "switch">("checkbox"),
   {
-    viewName: (_, host) => host.os === "android" ? "AndroidSwitch" : "RCTSwitch",
-    defaults: (host) => host.os === "android" ? defaults : iosDefaults,
+    ...switchKind,
+    viewName: (n, host) => host.os === "macos" ? "EffectUICheckbox" : switchKind.viewName(n, host),
+    defaults: (host) => host.os === "macos" ? checkboxDefaults : switchKind.defaults(host),
     props: {
-      value(n, value, host) {
-        const ios = host.os !== "android"
-        // An accepted toggle has to be committed: iOS reports only a change
-        // from the committed value, and Android locks the switch until `on`
-        // is set.
-        host.set(n, ios ? "value" : "on", value)
-        // Fabric sees no change when a toggle is rejected, so send a command.
-        if (toggled.get(n) === !value) {
-          host.command(n, ios ? "setValue" : "setNativeValue", [value])
-        }
-        toggled.delete(n)
-      },
-      disabled(n, value, host) {
-        if (host.os !== "android") host.set(n, "disabled", value)
-        else host.set(n, "enabled", !value)
-      },
-      thumbColor(n, value, host) {
-        host.set(n, "thumbTintColor", value)
-      },
-      trackColor(n, value, host) {
-        const track = value as SwitchProps["trackColor"]
-        if (host.os !== "android") {
-          host.set(n, "tintColor", track?.false)
-          host.set(n, "onTintColor", track?.true)
-        } else {
-          // Names don't end in `Color`, so process explicitly for Fabric.
-          host.set(
-            n,
-            "trackColorForFalse",
-            track?.false === undefined ? undefined : host.color(track.false)
-          )
-          host.set(
-            n,
-            "trackColorForTrue",
-            track?.true === undefined ? undefined : host.color(track.true)
-          )
-        }
-      },
-      iosBackgroundColor: iosStyle("iosBackgroundColor"),
-      backgroundColor: iosStyle("backgroundColor"),
-      borderRadius: iosStyle("borderRadius")
-    },
-    events: {
-      topChange(n, event, host) {
-        const checked = Boolean(event?.value)
-        toggled.set(n, checked)
-        host.fire(n, "change", { checked })
+      ...switchKind.props,
+      // A macOS checkbox has no track to back with a colour.
+      iosBackgroundColor(n, value, host) {
+        if (host.os !== "macos") switchKind.props.iosBackgroundColor(n, value, host)
       }
     }
   }
@@ -214,7 +247,7 @@ export const Switch = <Msg>(
     iosBackgroundColor: props.iosBackgroundColor
   }
   return View.withFields(
-    switchBase,
+    props.appearance === "checkbox" ? checkboxBase : switchBase,
     disabled || onToggle === undefined
       ? { elementProps }
       : { elementProps, handlers: { change: onToggle } }

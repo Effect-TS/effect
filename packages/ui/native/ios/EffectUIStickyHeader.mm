@@ -8,7 +8,15 @@
 using namespace facebook::react;
 
 extern const char EffectUIStickyHeaderName[] = "EffectUIStickyHeader";
-using HeaderNode = ConcreteViewShadowNode<EffectUIStickyHeaderName, ViewProps, ViewEventEmitter>;
+
+namespace {
+class StickyHeaderProps final : public ViewProps {
+ public:
+  using ViewProps::ViewProps;
+};
+} // namespace
+
+using HeaderNode = ConcreteViewShadowNode<EffectUIStickyHeaderName, StickyHeaderProps, ViewEventEmitter>;
 using HeaderDescriptor = ConcreteComponentDescriptor<HeaderNode>;
 
 // Pins itself to the top of its scroll view on the UI thread, as the scroll
@@ -20,6 +28,14 @@ using HeaderDescriptor = ConcreteComponentDescriptor<HeaderNode>;
 
 @implementation EffectUIStickyHeader {
   __weak RCTScrollViewComponentView *_scroll;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  if (self = [super initWithFrame:frame]) {
+    _props = HeaderNode::defaultSharedProps();
+  }
+  return self;
 }
 
 + (void)load

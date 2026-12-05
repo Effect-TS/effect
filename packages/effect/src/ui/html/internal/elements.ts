@@ -35,4 +35,4 @@ export const svgTagSet: ReadonlySet<string> = new Set(svgTags)
 /** @internal */
 export const isCustomTag = (tag: string): boolean => tag.includes("-")
 
-export { attributeName } from "../../internal/attributeName.ts"
+export { asciiLower, attributeName } from "../../internal/attributeName.ts"

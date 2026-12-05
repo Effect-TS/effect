@@ -131,7 +131,7 @@ export interface Gesture {
  * @category models
  * @since 4.2.0
  */
-export type PanElement<Msg> = Native.Element<Msg, any, any, any, any>
+export type PanElement<Msg> = Native.Element<Msg, any, any, any, any, any>
 
 /**
  * Makes an element take touches that move. Call it with the caller's `h`,

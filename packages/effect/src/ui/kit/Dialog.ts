@@ -178,7 +178,9 @@
  *
  * **Nesting**
  *
- * A dialog drawn inside another one's popup is nested. It finds the dialog
+ * A dialog drawn in an open dialog's view, in its popup or beside it, is
+ * nested, even with a closed dialog in between. Under a closed dialog it is
+ * not. It finds the dialog
  * above it by itself: the outer popup gets `data-nested-dialog-open` and
  * `--nested-dialogs`, the inner one `data-nested`, and only the inner one hears
  * Escape, outside presses and Android's back gesture. Two dialogs under one
@@ -252,7 +254,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -268,12 +270,16 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
+  type BlockedReturns,
   byAttribute,
+  collectBlockedReturns,
+  deepest,
   focusable,
   focusedOf,
   isElement,
   isHTMLElement,
   listenTrees,
+  ringFor,
   rootOf,
   showsIn,
   tabbablesIn
@@ -288,7 +294,7 @@ import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transit
  * How a dialog limits the page behind it: `true` for a modal, `"trap-focus"`
  * to keep focus inside but leave the page usable, `false` for neither.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -300,7 +306,7 @@ export const DialogModal = Schema.Union([
 /**
  * How a dialog limits the page behind it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -310,7 +316,7 @@ export type DialogModal = typeof DialogModal.Type
  * How the user opened or closed a dialog. `keyboard` covers Enter and Space
  * on a button and Escape.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -324,7 +330,7 @@ export const DialogInteraction = Schema.Literals([
 /**
  * How the user opened or closed a dialog.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -369,7 +375,7 @@ export type DialogInteraction = typeof DialogInteraction.Type
  *   layer, and makes it non-modal, as the module's **In place** describes.
  *   `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -392,7 +398,7 @@ export const DialogProps = Schema.Struct({
 /**
  * The props of a `Dialog`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -404,7 +410,7 @@ export type DialogProps = typeof DialogProps.Type
  * `modal: false`, or a close request from the browser, such as Android's back
  * gesture.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -420,7 +426,7 @@ export const DialogDismissReason = Schema.Literals([
 /**
  * Why a dialog asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -432,7 +438,7 @@ export type DialogDismissReason = typeof DialogDismissReason.Type
  * with the reason. The consumer decides whether to change `open`. `Settled`
  * reports that the transitions and animations of an open or a close finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -445,7 +451,7 @@ export const DialogEvents = UiSchema.TaggedEnum({
 /**
  * What a `Dialog` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -455,7 +461,7 @@ export type DialogEvents = typeof DialogEvents.Type
  * Where a dialog is in its open or close transition: `starting` for the first
  * frame after it opens, `ending` while it closes, and `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -473,6 +479,7 @@ const DialogMessage = UiSchema.TaggedEnum({
   FocusedOutside: {},
   CancelledCloseWatcher: {},
   ShowedPortal: {},
+  BlurredTrigger: {},
   RenderedFirstFrame: {},
   FinishedTransition: { open: Schema.Boolean },
   ChangedNested: { count: Schema.Number }
@@ -500,6 +507,14 @@ type DialogUpdate = Component.Update<
 >
 
 const topmost = (model: DialogModel): boolean => model.nestedOpen === 0
+
+// What a dialog shares: `stacked` when it or one above it is open. A value
+// with `open` alone, such as a test's, counts as stacked when open.
+type Shared = { readonly open: boolean; readonly stacked?: boolean | undefined }
+
+// Nested when a dialog above is open, unless it opts out.
+const stacked = (parent: Shared | undefined, props: { readonly nested?: boolean | undefined }): boolean =>
+  (parent?.stacked ?? parent?.open) === true && props.nested !== false
 
 const dismiss = (
   $: DialogUpdate,
@@ -587,7 +602,7 @@ const TrackDialog = Mount.makeStream(
       const popup = (): HTMLElement =>
         (rootOf(node).getElementById(current.popupId) as HTMLElement | null) ??
           node
-      const takes = (element: HTMLElement, visible = false): boolean => {
+      const takes = (element: HTMLElement, visible?: boolean): boolean => {
         handOff(element, visible)
         return focusedNow() === element
       }
@@ -618,13 +633,28 @@ const TrackDialog = Mount.makeStream(
       }
       let trigger = findTrigger()
       const active = focusedNow()
+      const activeRing = ringFor(args.openMethod, active)
       let focusInside = node.contains(active)
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
         : null
-      let before: HTMLElement | null = isHTMLElement(active) && !focusInside
-        ? active
-        : null
+      // The element inside an open shadow root, not its host, since a popup
+      // there records its blocked return from that element.
+      const beforeOf = (focused: Element | null): HTMLElement | null => {
+        const inner = deepest(focused)
+        return isHTMLElement(inner) && !node.contains(focused) ? inner : null
+      }
+      let before = focusInside ? null : beforeOf(active)
+      // Collect until the next frame because a menubar may restore focus in a
+      // later microtask. Stop on reopen to exclude stale targets, and on disposal
+      // because a removed iframe may never run the frame callback.
+      let returns: BlockedReturns | undefined
+      const collectBlocked = () => {
+        returns?.stop()
+        returns = before === null ? undefined : collectBlockedReturns(before)
+        if (returns !== undefined) frame(returns.stop)
+      }
+      collectBlocked()
       const visited: Array<HTMLElement> = []
       let moves = 0
       let handoff = false
@@ -647,24 +677,23 @@ const TrackDialog = Mount.makeStream(
         return false
       }
 
-      const focusFirst = (from: Element | null) => {
+      const focusFirst = (from: Element | null, visible?: boolean) => {
         const root = popup()
         if (from !== root && root.contains(from)) return
         if (!current.initialFocus) {
           // The page behind a modal is inert, so focus can't stay there.
-          if (current.modal === true) return handOff(root)
+          if (current.modal === true) return handOff(root, visible)
           const focused = focusedNow()
           if (focused === null || !node.contains(focused)) return
           if (
             isHTMLElement(from) && from !== document.body && from.isConnected
-          ) handOff(from)
+          ) handOff(from, visible)
           else (focused as HTMLElement).blur()
           return
         }
         const marked = Array.from(
           node.querySelectorAll<HTMLElement>("[autofocus]")
         ).find((element) => !inNested(node, element))
-        const visible = current.openMethod === "keyboard"
         if (
           marked === undefined && current.openMethod !== "touch" &&
           tabbables(node, root).some((element) => takes(element, visible))
@@ -749,21 +778,27 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
-      const outside = (target: Node): boolean => {
+      const backdrop = `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
+      // The portal, and what in it surrounds the popup: the backdrop, the
+      // viewport, the modal layer, and elements around the popup. With
+      // `decor`, also anything in the backdrop outside the popup.
+      const surrounds = (
+        target: Node | null,
+        decor = false
+      ): target is Element => {
         const root = popup()
-        if (root.contains(target) || onTrigger(target)) return false
-        if (current.modal === true) {
-          return isElement(target) && target !== node &&
-            target.closest(dialogPortal) === node &&
-            (target.contains(root) ||
-              target.getAttribute("role") === "presentation")
-        }
+        return isElement(target) && target.closest(dialogPortal) === node &&
+          !root.contains(target) &&
+          (target.contains(root) ||
+            target.getAttribute("role") === "presentation" ||
+            decor && target.closest(backdrop) !== null)
+      }
+      const outside = (target: Node): boolean => {
+        if (popup().contains(target) || onTrigger(target)) return false
+        if (current.modal === true) return target !== node && surrounds(target)
         return node.contains(target) || inKept(target) || !addedSince(target)
       }
-      const hasBackdrop = (): boolean =>
-        node.querySelector(
-          `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
-        ) !== null
+      const hasBackdrop = (): boolean => node.querySelector(backdrop) !== null
       const touches = new Set<number>()
       let pressed: string | undefined
       let dismissing: number | undefined
@@ -806,6 +841,21 @@ const TrackDialog = Mount.makeStream(
         } else {
           pressed = event.pointerType
         }
+      }
+      // A press with any button on what surrounds the popup, or anywhere in
+      // the backdrop outside the popup, focuses the body or a focusable
+      // element around the portal, and the reclaim doesn't take focus back
+      // from either. Keep focus in the modal instead, also for a touch's
+      // compatibility mousedown after a long press opened it. Presses on other
+      // elements, such as a consumer's controls beside the popup, and on a
+      // scrollbar keep their default.
+      const onMouseDown = (event: MouseEvent) => {
+        const target = event.target as Node | null
+        if (
+          current.open && current.modal !== false &&
+          surrounds(target, true) &&
+          !onScrollbar(target, event)
+        ) event.preventDefault()
       }
       const onPointerEnd = (event: PointerEvent) => {
         touches.delete(event.pointerId)
@@ -916,10 +966,16 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
-      const opening = (from: Element | null, since = moves) =>
+      const opening = (
+        from: Element | null,
+        ring: boolean | undefined,
+        since = moves
+      ) =>
         frame(() => {
           const moved = moves > since && showsIn(popup(), focusedNow())
-          if (current.open && topmost("focus") && !moved) focusFirst(from)
+          if (current.open && topmost("focus") && !moved) {
+            focusFirst(from, ring)
+          }
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
@@ -931,12 +987,12 @@ const TrackDialog = Mount.makeStream(
       const parentsOf = () => stack.layers.filter((other) => other.node.contains(node))
       const restoreFocus = (
         parents: ReadonlyArray<typeof entry>,
-        held: boolean
+        held: boolean,
+        visible?: boolean
       ) => {
         const {
           closedByFocusOut,
           closedByOutsidePress,
-          closeMethod,
           finalFocus,
           popupId
         } = current
@@ -956,31 +1012,36 @@ const TrackDialog = Mount.makeStream(
           if (focusInside && node.contains(focused)) focused?.blur()
           return
         }
-        const visible = closeMethod === "keyboard"
         const marked = closedByFocusOut || (closedByOutsidePress && away)
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        const back = [trigger, before, ...[...visited].reverse()].find((
+        // A popup item that opened this dialog couldn't return focus to its
+        // trigger, because this dialog made the page inert first.
+        const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
       }
-      const restore = (parents: ReadonlyArray<typeof entry>) =>
+      const restore = (
+        parents: ReadonlyArray<typeof entry>,
+        ring?: boolean
+      ) =>
         frame(() => {
-          if (!current.open) restoreFocus(parents, false)
+          if (!current.open) restoreFocus(parents, false, ring)
         })
       const closing = () => {
         const parents = parentsOf()
         const press = dismissing
-        if (press === undefined) return restore(parents)
+        const ring = ringFor(current.closeMethod, focusedNow())
+        if (press === undefined) return restore(parents, ring)
         const done = new AbortController()
         const options = { capture: true, signal: done.signal }
         const end = (event: PointerEvent) => {
           if (event.pointerId !== press) return
           done.abort()
-          restore(parents)
+          restore(parents, ring)
         }
         document.addEventListener("pointerup", end, options)
         document.addEventListener("pointercancel", end, options)
@@ -1005,7 +1066,10 @@ const TrackDialog = Mount.makeStream(
           (next.initialFocus && !previous.initialFocus ||
             next.modal === true && previous.modal !== true &&
               !node.contains(focusedNow()))
-        ) opening(focusedNow())
+        ) {
+          const focused = focusedNow()
+          opening(focused, ringFor(current.openMethod, focused))
+        }
         if (next.open !== previous.open || next.modal !== previous.modal) hold()
         // A mode change with focus already in an iframe sends no new `blur`.
         if (next.modal !== previous.modal && node.contains(focusedNow())) {
@@ -1020,10 +1084,9 @@ const TrackDialog = Mount.makeStream(
           page.takeRecords()
           added = new WeakSet()
           const focused = focusedNow()
-          if (isHTMLElement(focused) && !node.contains(focused)) {
-            before = focused
-          }
-          opening(focused)
+          before = beforeOf(focused) ?? before
+          collectBlocked()
+          opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
       }
@@ -1037,7 +1100,7 @@ const TrackDialog = Mount.makeStream(
         showed = true
         raiseAboveShown(node, signal)
         // Include focus moves made during mounting, before this call.
-        opening(active, 0)
+        opening(active, activeRing, 0)
       }
 
       return Effect.acquireRelease(
@@ -1046,6 +1109,7 @@ const TrackDialog = Mount.makeStream(
           listenTrees(node, "keydown", onKeyDown, { signal })
           const captured = { capture: true, signal }
           listenTrees(node, "pointerdown", onPointerDown, captured)
+          listenTrees(node, "mousedown", onMouseDown, captured)
           listenTrees(node, "pointerup", onPointerEnd, captured)
           listenTrees(node, "pointercancel", onPointerEnd, captured)
           listenTrees(node, "click", onClick, captured)
@@ -1076,6 +1140,7 @@ const TrackDialog = Mount.makeStream(
         () =>
           Effect.sync(() => {
             controller.abort()
+            returns?.stop()
             observer.disconnect()
             page.disconnect()
             release?.()
@@ -1083,7 +1148,8 @@ const TrackDialog = Mount.makeStream(
             if (current.open) {
               const parents = parentsOf()
               const held = focusInside
-              frame(() => restoreFocus(parents, held))
+              const ring = ringFor(current.closeMethod, focusedNow())
+              frame(() => restoreFocus(parents, held, ring))
             }
           })
       )
@@ -1109,7 +1175,7 @@ const triggerAttrs = <B extends Attributed<B>>(
  * A press on a `DialogTrigger`: the trigger's `id`, if it has one, and how
  * the user pressed it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1122,7 +1188,7 @@ export interface DialogTriggerPress {
  * A `<button>` builder: what `DialogTrigger` accepts as `element`, from the
  * caller's `h.button`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1137,7 +1203,7 @@ export type DialogTriggerElement<Msg, R = never> = Html.Element<
 /**
  * The props of a `DialogTrigger`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1170,7 +1236,7 @@ export interface DialogTriggerProps {
  * Given `onPress`, a click handler of the caller's own, set on `element` or
  * chained after the call, throws at render: pass the message as `onPress`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1263,7 +1329,7 @@ export const DialogTrigger = <Msg, R = never>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1274,7 +1340,10 @@ export const Dialog = Html.component({
   message: DialogMessage,
   events: DialogEvents,
   shares: {
-    value: ({ props }) => ({ open: props.open }),
+    value: ({ props, reads }): Shared => ({
+      open: props.open,
+      stacked: props.open || stacked(reads.parent, props)
+    }),
     collects: {
       schema: Schema.Number,
       onChange: (counts) =>
@@ -1285,12 +1354,12 @@ export const Dialog = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (
         model,
         props
-      ) => (props.open && props.nested !== false ? 1 + model.nestedOpen : 0)
+      ) => (props.nested === false ? 0 : (props.open ? 1 : 0) + model.nestedOpen)
     }
   },
   restore: false
@@ -1338,6 +1407,7 @@ export const Dialog = Html.component({
       $.props.open
         ? $.evolve({ mounted: true, reason: null, closeMethod: null })
         : $.evolve({ mounted: true }),
+    BlurredTrigger: ($) => $.props.open ? $.model : $.evolve({ openMethod: null }),
     RenderedFirstFrame: ($) => $.props.open ? $.evolve({ started: true }) : $.model,
     FinishedTransition: ($, { open }) => {
       if (open !== $.props.open) return $.model
@@ -1357,7 +1427,7 @@ export const Dialog = Html.component({
     const open = props.open
     const shown = open || model.mounted
     const transitionStatus: DialogTransitionStatus = statusOf(model, props)
-    const nested = p.reads.parent !== undefined && props.nested !== false
+    const nested = stacked(p.reads.parent, props)
     const nestedDialogs = model.nestedOpen
     const openMethod = open ? props.openMethod ?? model.openMethod : null
     const activeTrigger = props.triggerId ?? model.trigger
@@ -1385,10 +1455,12 @@ export const Dialog = Html.component({
         // A click can still reach a disabled button from an element inside it.
         return disabled
           ? button
-          : button.on(
-            "click",
-            ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
-          )
+          : button
+            .on(
+              "click",
+              ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
+            )
+            .on("blur", DialogMessage.BlurredTrigger())
       }
     )
     const trigger = View.wrapPart(
