@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep `Tab` and `Shift+Tab` inside a modal `Dialog` when focus starts on a non-tabbable element before the first control or after the last control.
+Keep `Tab` and `Shift+Tab` inside a focus-trapping `Dialog` when focus is on static content, such as a non-tabbable `initialFocus` element, or inside a shadow root.

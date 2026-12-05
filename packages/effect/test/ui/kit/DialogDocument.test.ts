@@ -1066,59 +1066,45 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
-  it.effect("Tab wraps from static focus targets at the dialog edges and preserves order between controls", () =>
+  it.effect("Tab from static content moves in document order, and from a shadow root to the browser, with guards at the portal's edges", () =>
     Effect.gen(function*() {
-      yield* mountPage({})
+      const { app } = yield* mountPage({})
       const first = byId("first")
       const second = byId("second")
       const wrapper = document.createElement("div")
       const middle = document.createElement("div")
-      const end = document.createElement("div")
-      wrapper.tabIndex = middle.tabIndex = end.tabIndex = -1
-      first.before(wrapper)
-      wrapper.append(first, middle, second, end)
-
-      wrapper.focus()
-      assert.isFalse(tab())
-      assert.isTrue(tab(true))
-      assert.strictEqual(document.activeElement, second)
-
-      middle.focus()
-      assert.isFalse(tab())
-      assert.isFalse(tab(true))
-
-      end.focus()
-      assert.isFalse(tab(true))
-      assert.isTrue(tab())
-      assert.strictEqual(document.activeElement, first)
-
-      // Focus inside a shadow-root host before the first light-DOM control
-      // leaves Shift+Tab to the browser instead of jumping past sibling controls.
-      for (const mode of ["open", "closed"] as const) {
-        const host = document.createElement("div")
-        if (mode === "open") host.tabIndex = -1
-        const shadow = host.attachShadow({ mode })
-        const a = shadow.appendChild(document.createElement("button"))
-        const b = shadow.appendChild(document.createElement("button"))
-        wrapper.before(host)
-        b.focus()
-        assert.isFalse(tab(true), mode)
-        assert.strictEqual(shadow.activeElement, b, mode)
-        a.remove()
-        host.remove()
-      }
-
-      // In a trailing host, Tab moves between its controls and wraps from its last.
       const host = document.createElement("div")
-      host.tabIndex = 0
-      const shadow = host.attachShadow({ mode: "open" })
-      const a = shadow.appendChild(document.createElement("button"))
-      const b = shadow.appendChild(document.createElement("button"))
-      end.after(host)
-      a.focus()
+      wrapper.tabIndex = middle.tabIndex = -1
+      first.before(wrapper)
+      wrapper.append(first, middle, second, host)
+      const inner = host.attachShadow({ mode: "open" }).appendChild(
+        document.createElement("button")
+      )
+      for (
+        const [from, shiftKey, to] of [
+          [wrapper, false, first],
+          [wrapper, true, second],
+          [middle, false, second],
+          [middle, true, first]
+        ] as const
+      ) {
+        from.focus()
+        assert.isTrue(tab(shiftKey))
+        assert.strictEqual(document.activeElement, to)
+      }
+      inner.focus()
       assert.isFalse(tab())
-      b.focus()
-      assert.isTrue(tab())
+      assert.isFalse(tab(true))
+      // Where the browser moves out of the popup, a guard takes focus.
+      const portal = app.querySelector("[data-dialog-portal]")!
+      const start = portal.firstElementChild as HTMLElement
+      const end = portal.lastElementChild as HTMLElement
+      assert.isTrue(start.hasAttribute("data-dialog-focus-guard"))
+      assert.isTrue(end.hasAttribute("data-dialog-focus-guard"))
+      middle.focus()
+      start.focus()
+      assert.strictEqual(document.activeElement, second)
+      end.focus()
       assert.strictEqual(document.activeElement, first)
     }))
 
