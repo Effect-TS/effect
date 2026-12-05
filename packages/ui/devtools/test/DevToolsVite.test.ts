@@ -158,6 +158,10 @@ describe("DevToolsVite", () => {
         let serverB: Awaited<ReturnType<typeof createServer>> | undefined
         try {
           if (!middlewareMode) await serverA.listen()
+          assert.include(
+            await serverA.transformIndexHtml("/", "<html><head></head></html>"),
+            DevToolsServer.url({ port })
+          )
           // A second independent Vite server on the same DevTools port must warn
           // and must not steal the port when serverA restarts.
           serverB = await createServer({
