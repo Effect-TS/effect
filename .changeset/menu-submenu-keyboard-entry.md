@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow keyboard entry into hover-opened `Menu` submenus from the submenu trigger, moving focus to the first enabled submenu item and keeping the submenu open when the pointer leaves.
+Allow Enter, Space, or the opening arrow key on a hover-opened `Menu` submenu's trigger to focus its first enabled item. The submenu stays open when the pointer leaves.

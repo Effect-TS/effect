@@ -1279,9 +1279,6 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
-// A key on the trigger of an open submenu moves into it as if the key had
-// opened it, so a hover open becomes a keyboard one that leaving no longer
-// closes.
 const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
   commit(
     $,
@@ -1981,7 +1978,7 @@ const watch = (
       if (previous.open && next.open && next.lock !== previous.lock) {
         cut(trigger())
       }
-      // Explicit re-entry moves focus even when already in keyboard mode with the same active item.
+      // Re-entry must move focus even if the active item is unchanged.
       const entered = next.focus !== previous.focus
       if (previous.open && !next.open) {
         closing()
