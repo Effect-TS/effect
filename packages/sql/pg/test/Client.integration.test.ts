@@ -504,6 +504,17 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       )
       assert.deepStrictEqual(results, [[{ value: 2 }], [{ value: 4 }]])
     }))
+
+  it.effect("raw reports the affected row count without RETURNING", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      yield* sql`CREATE TABLE raw_row_count (id int4)`
+      yield* sql`INSERT INTO raw_row_count VALUES (1), (2), (3)`
+      const none = (yield* sql`UPDATE raw_row_count SET id = id WHERE id > 3`.raw) as PgConnection.Result
+      const some = (yield* sql`UPDATE raw_row_count SET id = id WHERE id < 3`.raw) as PgConnection.Result
+      assert.deepStrictEqual([none.command, none.rowCount, none.rows], ["UPDATE", 0, []])
+      assert.deepStrictEqual([some.command, some.rowCount, some.rows], ["UPDATE", 2, []])
+    }))
 })
 
 it.layer(PgContainer.layerMakeClientUnprepared, { timeout: "30 seconds" })(

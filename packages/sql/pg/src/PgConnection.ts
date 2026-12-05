@@ -188,15 +188,23 @@ export interface Field {
 }
 
 /**
- * The result of a query.
+ * The result of a query, including the metadata from the server's command tag.
+ *
+ * **When to use**
+ *
+ * Use to read the affected row count from an `INSERT`, `UPDATE` or `DELETE`
+ * run with `.raw`, without `RETURNING`.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
 export interface Result {
+  /** The first word of the command tag, such as `"UPDATE"` or `"CREATE"`. */
   readonly command: string
+  /** The row count from the command tag, or `0` when the command reports none. */
   readonly rowCount: number
+  /** The object id from an `INSERT` tag, or `null` for other commands. */
   readonly oid: number | null
   readonly rows: ReadonlyArray<Row>
   readonly fields: ReadonlyArray<Field>
