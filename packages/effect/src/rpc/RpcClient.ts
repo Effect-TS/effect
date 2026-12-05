@@ -1101,7 +1101,7 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
         closeBatch(clientId, batch)
         batch.full.openUnsafe()
       }
-      // a notification does not wait for the replies to the rest of the batch
+      // Notifications complete on HTTP acceptance, independently of other replies.
       if (exchange.isNotification(request)) {
         yield* Deferred.await(batch.accepted)
         return yield* exchange.acknowledge(clientId, request)
@@ -1131,9 +1131,8 @@ const makeHttpExchange = (
   writeResponse: (clientId: number, response: FromServerEncoded) => Effect.Effect<void>
 ) => {
   const isFramed = serialization.includesFraming
-  // closing the scope aborts a response body that is never read
+  // Closing the scope aborts the unread notification response body.
   const scopedClient = HttpClient.withScope(client)
-  // a peer without control messages never acknowledges a discarded call
   const isNotification = (request: RequestEncoded) =>
     request.discard === true && serialization.supportsControlMessages === false
   const httpClientError = (cause: any) =>
@@ -1160,7 +1159,7 @@ const makeHttpExchange = (
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
 
-    // a notification-only exchange is done once the status arrives
+    // Finish on the status and release the body without reading it.
     if (requests.every(isNotification)) {
       yield* Effect.scoped(Effect.flatMap(scopedClient.post("", { body }), HttpClientResponse.filterStatusOk)).pipe(
         Effect.mapError(httpClientError)
@@ -1243,7 +1242,6 @@ const makeHttpExchange = (
     return Exit.void
   }
 
-  // A notification is delivered once the server accepts its HTTP request.
   const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
 
   return { send, requestExit, isNotification, acknowledge } as const
@@ -1337,9 +1335,8 @@ export const makeProtocolSocket = (options?: {
 
     let parser = serialization.makeUnsafe()
 
-    // Encode each ping with the current connection's parser.
-    // a peer without control messages never answers pings or acknowledgements
     const supportsControlMessages = serialization.supportsControlMessages !== false
+    // Encode each ping with the current connection's parser.
     const pinger = supportsControlMessages
       ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
       : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
@@ -1497,7 +1494,6 @@ export const makeProtocolSocket = (options?: {
     }
   }))
 
-// acknowledges a discarded call that was sent as a notification
 const discardAck = (requestId: string | number): FromServerEncoded => ({
   _tag: "Exit",
   requestId,

@@ -74,8 +74,9 @@ export class RpcSerialization extends Context.Service<RpcSerialization, {
   /**
    * Whether the peer understands Effect RPC control messages such as pings,
    * acknowledgements and interrupts. Defaults to `true`. When `false`,
-   * transports skip pings and send discarded calls as notifications that
-   * complete once written.
+   * socket clients skip pings and complete discarded calls after writing.
+   * HTTP clients complete discarded calls on a 2xx response status without
+   * waiting for the response body.
    *
    * @since 4.2.1
    */
@@ -303,7 +304,6 @@ export const jsonRpc = (options?: {
         encode: (response) => {
           const frames = encodeJsonRpcFrames(response as any, batches, strict)
           if (frames.length === 0) return undefined
-          // a single body holds every response
           return JSON.stringify(frames.length === 1 ? frames[0] : frames.flat())
         }
       }
@@ -320,16 +320,19 @@ export const jsonRpc = (options?: {
  * decoded as RPC control messages.
  *
  * Set `strict` to `true` for plain JSON-RPC 2.0 peers, such as MCP clients
- * and servers. Requests carry only `id`, `method` and `params`, and a
- * discarded call is sent as a notification without an `id`. JSON-RPC
- * requires `params` to be an object or array, so payloads must encode to one
- * of those; a void payload leaves `params` out. A failure is
- * sent as `{ code, message, data }` from the first typed error with an
- * integer `code` and a string `message`, and any other failure as `-32603`
- * `Internal error`. Pings, acknowledgements, interrupts and stream chunks are
- * not written, so stream RPCs are not supported. When decoding, Effect-only
- * members such as `headers`, `discard`, `chunk` and encoded causes are
- * ignored.
+ * and servers:
+ *
+ * - Requests contain `jsonrpc`, `id`, `method` and `params`. Discarded calls
+ *   become notifications without an `id`.
+ * - Payloads must encode to an object or array, as JSON-RPC requires for
+ *   `params`. A void payload omits `params`; a void success sends `result: null`.
+ * - Failures use the first typed error with an integer `code` and string
+ *   `message`, plus optional `data`. Other failures send code `-32603` with
+ *   message `Internal error`.
+ * - Control messages and stream chunks are not written. Stream RPCs are
+ *   unsupported.
+ * - Decoding ignores Effect-only extensions, including headers, trace fields,
+ *   discard flags, stream chunks and encoded causes.
  *
  * @stability unstable
  * @category serialization
@@ -367,7 +370,7 @@ export const ndJsonRpc = (options?: {
         },
         encode: (response) => {
           const frames = encodeJsonRpcFrames(response as any, batches, strict)
-          // one line per frame, so a batch response stays a single array
+          // Keep each batch response on one line.
           return frames.length === 0 ? undefined : parser.encode(frames)
         }
       })
@@ -442,7 +445,6 @@ function decodeJsonRpcMessage(
         } as any :
         { _tag: tag } as any
     }
-    // strict peers cannot set the Effect-only members
     return {
       _tag: "Request",
       id: request.id ?? "",
@@ -537,7 +539,6 @@ function encodeJsonRpcFrames(
   return frames
 }
 
-// Strict mode writes only the members defined by JSON-RPC 2.0.
 function encodeJsonRpcMessage(
   response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded,
   strict: boolean
@@ -548,7 +549,6 @@ function encodeJsonRpcMessage(
         return {
           jsonrpc: "2.0",
           method: response.tag,
-          // params must be an object or array when present
           ...(response.payload == null ? {} : { params: response.payload }),
           ...(response.isNotification || response.discard ? {} : { id: response.id })
         }
@@ -587,7 +587,7 @@ function encodeJsonRpcMessage(
         return {
           jsonrpc: "2.0",
           id: response.requestId ?? undefined,
-          // a void success is encoded as `undefined` by custom protocols
+          // Preserve the required result member for void successes.
           result: response.exit.value ?? null
         } as any
       }
@@ -641,8 +641,6 @@ const jsonRpcDecodeError = (defect: unknown): JsonRpcError | undefined => {
 
 const internalError: JsonRpcError = { code: jsonRpcInternalError, message: "Internal error" }
 
-// The first typed error with an integer code and a string message, so causes
-// and defects never reach a strict peer.
 const toJsonRpcError = (
   cause: Extract<RpcMessage.ExitEncoded<unknown, unknown>, { readonly _tag: "Failure" }>["cause"]
 ): JsonRpcError => {
