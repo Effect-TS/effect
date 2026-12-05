@@ -11,6 +11,75 @@ const AppRoute = Route.union({
 })
 
 describe("RouterStack.follow", () => {
+  effectIt.effect("follows Back and replace after mounting partway through history", () => {
+    const history = Router.memoryHistory("/")
+    const person = (id: number) => AppRoute.Person({ params: { id } })
+    for (const index of [1, 2, 3]) {
+      history.push(AppRoute.Person.href({ params: { id: index } }), { "effect/ui": { index } })
+    }
+    const stack = RouterStack.Stack(AppRoute)
+    const App = Component.define({
+      name: "StackApp",
+      props: Schema.Struct({ stack }),
+      model: stack,
+      message: RouterStack.Navigation(AppRoute)
+    }).make({
+      init: ({ props }) => props.stack,
+      update: ({ model }, navigation) => RouterStack.follow(AppRoute, model, navigation),
+      subscriptions: ({ model }) => [RouterStack.subscription(AppRoute, model, (navigation) => navigation)],
+      view: (h, model) =>
+        h.el(
+          "main",
+          RouterStack.Screens(h, {
+            entries: model,
+            screen: (s, { route }) => s.el("span", titleOf(route))
+          })
+        )
+    })
+
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* TestHost.mount(App, RouterStack.props(AppRoute))
+      yield* TestHost.settle
+      assert.strictEqual(router.location().index, 3)
+      assert.strictEqual(root.text(), "Person 3")
+
+      yield* router.back
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 2")
+
+      yield* router.replace(person(4))
+      yield* TestHost.settle
+      assert.strictEqual(router.location().index, 2)
+      assert.strictEqual(root.text(), "Person 4")
+    }).pipe(Effect.provide(Router.make({ routes: AppRoute, history })), Effect.provide(TestHost.layer()))
+  })
+
+  effectIt.effect("keeps the serialized shape of entries in a dense stack", () =>
+    Effect.gen(function*() {
+      const home = AppRoute.Home()
+      const person = AppRoute.Person({ params: { id: 1 } })
+      const { stack } = yield* RouterStack.props(AppRoute)
+      const pushed = RouterStack.follow(AppRoute, stack, { index: 1, id: 1, route: person })
+      const encode = Schema.encodeSync(RouterStack.Stack(AppRoute))
+      assert.deepStrictEqual(encode(pushed), [
+        { id: 0, route: home },
+        { id: 1, route: person }
+      ])
+    }).pipe(Effect.provide(RouterStack.layer({ routes: AppRoute }))))
+
+  it("keeps only known preceding entries when navigating into a gap", () => {
+    const home = { id: 0, route: AppRoute.Home() }
+    const person = (id: number) => AppRoute.Person({ params: { id } })
+    const jump = RouterStack.follow(AppRoute, [home], { index: 3, id: 1, route: person(3) })
+    const schema = RouterStack.Stack(AppRoute)
+    const restored = Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(jump))
+    assert.deepStrictEqual(restored, jump)
+    const back = RouterStack.follow(AppRoute, restored, { index: 2, id: 2, route: person(2) })
+    assert.deepStrictEqual(back.map((entry) => entry.route), [home.route, person(2)])
+    assert.strictEqual(back[0].id, home.id)
+  })
+
   it("keeps the top entry's id for a route on the same page, and never reuses an id", () => {
     const person = (id: number) => AppRoute.Person({ params: { id } })
     const ids = (stack: RouterStack.Stack<typeof AppRoute.Type>) => stack.map((entry) => entry.id)
