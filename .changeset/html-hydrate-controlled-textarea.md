@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Preserve a controlled `<textarea>` value when `HtmlHydrate` removes its server-rendered child text node during hydration.
+Fix controlled `<textarea>` fields becoming blank after SSR hydration with `HtmlHydrate`, so displayed text and form submissions retain the model's value.

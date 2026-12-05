@@ -409,8 +409,8 @@ const between = (
       name === "value" && field.localName === "textarea" &&
       edits.adopted.has(field) && field.value === value
     ) {
-      // Rewriting the shown value sets the dirty flag, so `complete` pruning
-      // the server's text keeps it. Some DOMs move the cursor anyway.
+      // Assigning even the same value sets the textarea's dirty value flag,
+      // so removing server-rendered child text cannot clear its live value.
       const { selectionStart, selectionEnd, selectionDirection } = field
       field.value = value
       if (
