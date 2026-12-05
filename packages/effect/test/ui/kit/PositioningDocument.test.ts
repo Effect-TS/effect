@@ -204,7 +204,7 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(placements.at(-1)?.side, "bottom")
       assert.strictEqual(node.style.top, "220px")
 
-      // Simulate `max-height: var(--available-height)` and a second-pass wrap back to 155px.
+      // Simulate CSS capping the height and text wrapping during the second positioning pass.
       const setProperty = node.style.setProperty.bind(node.style)
       let desiredHeight = 180
       let wrapBack = true
@@ -244,14 +244,14 @@ describe("trackPosition in a document", { concurrent: false }, () => {
         callback(0)
       }
 
-      // Flipping above raises the cap to 200px (155 -> 180), then the second pass wraps back to 155px.
+      // Flipping raises the height from 155px to 180px; wrapping then reduces it to 155px.
       sized(node, 120, 155)
       resized.get(node)!()
       assert.strictEqual(node.style.top, "20px")
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "top")
 
-      // Re-observation corrects top for the 155px wrap, then settles without scheduling another frame.
+      // The next resize notification must account for wrapping during the previous update.
       flush()
       resized.get(node)!()
       assert.strictEqual(node.style.top, "45px")
@@ -259,7 +259,6 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       resized.get(node)!()
       assert.isNull(frame)
 
-      // Anchor resizes still reposition immediately.
       rects.set("anchor", { x: 100, y: 210, width: 80, height: 20 })
       resized.get(anchor)!()
       assert.strictEqual(node.style.top, "55px")

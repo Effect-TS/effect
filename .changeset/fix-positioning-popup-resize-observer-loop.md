@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Positioning.trackPosition` emitting `ResizeObserver loop completed with undelivered notifications.` in WebKit when a height-capped popup resizes and flips.
+Fix `ResizeObserver` loop errors in WebKit when a popup positioned by `Positioning.trackPosition` resizes and flips with a CSS height cap.

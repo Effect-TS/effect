@@ -1767,7 +1767,7 @@ export const trackPosition = (
               return
             }
           }
-          // A size the update gives the popup during resize delivery would be reported as a loop.
+          // Pause popup observation until the next frame to avoid reporting update()'s size changes as a loop.
           sizes?.unobserve(node)
           view.cancelAnimationFrame(frame)
           frame = view.requestAnimationFrame(watch)
