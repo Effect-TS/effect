@@ -247,6 +247,21 @@ export const serializeState = (state: Renderer.State): string =>
   )
 
 /**
+ * Content Security Policy (CSP) options for {@link document}.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface DocumentOptions {
+  /** Nonce matching the response's CSP header. Empty values are ignored. */
+  readonly nonce?: string | undefined
+
+  /** Unique token for nonce attributes in the static template. Use quoted attribute values. */
+  readonly noncePlaceholder?: string | undefined
+}
+
+/**
  * Fills an HTML template with a rendered page.
  *
  * **When to use**
@@ -260,6 +275,10 @@ export const serializeState = (state: Renderer.State): string =>
  * and `<body>` tag names, puts `head` before `</head>`, replaces the
  * `<!--app-html-->` marker with `html`, and adds the state as
  * `<script type="application/json" id="state">` before `</body>`.
+ *
+ * A non-empty `options.nonce` adds an escaped `nonce` attribute to the state
+ * script and replaces any non-empty `options.noncePlaceholder` in the static
+ * template. Rendered markup, attributes and state are not substituted.
  *
  * **Gotchas**
  *
@@ -293,22 +312,23 @@ export const serializeState = (state: Renderer.State): string =>
  */
 export const document = (
   template: string,
-  rendered: Rendered<unknown>
+  rendered: Rendered<unknown>,
+  options?: DocumentOptions
 ): string => {
-  if (!template.includes(appMarker)) {
+  const nonce = options?.nonce && server.escapeAttribute(options.nonce).replaceAll("'", "&#39;")
+  const placeholder = options?.noncePlaceholder
+  let html = nonce && placeholder ? template.replaceAll(placeholder, () => nonce) : template
+  if (!html.includes(appMarker)) {
     throw new Error(`The document template has no ${appMarker} marker`)
   }
-  let html = withAttributes(
-    template,
-    /<html(?=[\s/>])/i,
-    rendered.htmlAttributes
-  )
+  html = withAttributes(html, /<html(?=[\s/>])/i, rendered.htmlAttributes)
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
+  const nonceAttribute = nonce ? ` nonce="${nonce}"` : ""
   html = insertBefore(
     html,
     "</body>",
-    `<script type="application/json" id="state">${serializeState(rendered.state)}</script>`
+    `<script type="application/json" id="state"${nonceAttribute}>${serializeState(rendered.state)}</script>`
   )
   // Last, so no search above runs over the app's markup.
   return html.replace(appMarker, () => rendered.html)
