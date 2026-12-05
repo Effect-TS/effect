@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Preserve extension metadata on MCP elicitation schemas and titled enum options while keeping validation for required protocol fields.
+Preserve metadata in MCP elicitation forms so clients receive enum option descriptions and extension fields such as `x-openai-thumbnail`.

@@ -286,7 +286,6 @@ const EnumOption = openStruct({
 
 const forbidden = Schema.optionalKey(Schema.Never)
 
-// Enum fields must not fall through to the open plain-string schema unvalidated.
 const StringSchema = openStruct({
   type: Schema.Literal("string"),
   title: optional(Schema.String),
@@ -295,6 +294,7 @@ const StringSchema = openStruct({
   maxLength: optional(Schema.Int),
   format: optional(Schema.Literals(["email", "uri", "date", "date-time"])),
   default: optional(Schema.String),
+  // Require enum fields to pass validation in SingleSelectEnumSchema.
   enum: forbidden,
   oneOf: forbidden
 })
