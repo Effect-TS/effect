@@ -1,11 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Argument, Command, Flag } from "effect/cli"
+import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
 import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -1240,4 +1243,184 @@ describe("Repeatable flags", () => {
     assert.include(completions, "--tag")
     assert.notInclude(completions, "--label")
   }, 20_000)
+})
+
+describe("Built-in global flags", () => {
+  const CliTestLayer = Layer.mergeAll(
+    TestConsole.layer,
+    FileSystem.layerNoop({}),
+    Path.layer,
+    TestTerminal.layer(),
+    Stdio.layerTest({}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+    )
+  )
+
+  it.effect("threads active CliConfig.builtIns into --completions scripts", () =>
+    Effect.gen(function*() {
+      const app = Command.make("demo").pipe(
+        Command.withSubcommands([Command.make("sub")])
+      )
+      const run = Command.runWith(app, { version: "0.0.0" })
+
+      const capture = (config?: Layer.Layer<never>) =>
+        run(["--completions", "bash"]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.join("\n")),
+          config ? Effect.provide(config) : (effect) => effect,
+          Effect.provide(CliTestLayer, { local: true })
+        )
+
+      const sections = (script: string) => {
+        const rootStart = script.indexOf("_demo()")
+        const subStart = script.indexOf("_demo_sub()")
+        return [script.slice(rootStart, subStart), script.slice(subStart)] as const
+      }
+
+      for (const section of sections(yield* capture())) {
+        for (const name of ["--help", "-h", "--version", "-v", "--wizard", "--completions", "--log-level"]) {
+          assert.include(section, name)
+        }
+      }
+
+      const restricted = yield* capture(CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
+      for (const section of sections(restricted)) {
+        assert.include(section, "--help")
+        assert.include(section, "--completions")
+        assert.notInclude(section, "--version")
+        assert.notInclude(section, "--wizard")
+        assert.notInclude(section, "--log-level")
+      }
+    }))
+
+  it("includes scoped declared global flags and resolves collisions per spelling", () => {
+    const Region = GlobalFlag.Setting("region")({
+      flag: Flag.Literals("region", ["us", "eu"]).pipe(Flag.optional)
+    })
+    const Cache = GlobalFlag.Setting("cache")({
+      flag: Flag.Boolean("cache").pipe(Flag.withNegation("x"), Flag.withDefault(true))
+    })
+    const NoHelp = GlobalFlag.Setting("no-help")({
+      flag: Flag.Literals("no-help", ["brief", "full"]).pipe(Flag.optional)
+    })
+    const release = Command.make("release", {
+      version: Flag.String("version"),
+      cache: Flag.String("cache"),
+      one: Flag.Boolean("1")
+    }).pipe(Command.withGlobalFlags([Region, Cache, NoHelp]))
+    const secret = Command.make("secret", {
+      value: Flag.String("value").pipe(Flag.withAlias("v"), Flag.withHidden)
+    })
+    const app = Command.make("app", {
+      verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"))
+    }).pipe(Command.withSubcommands([release, secret]))
+
+    const descriptor = Completions.fromCommand(app, { builtIns: GlobalFlag.BuiltIns })
+
+    // Root: --verbose claims -v, built-in --version drops -v, subcommand's --region does not leak,
+    // and release's global --no-help claims --no-help in the tree-wide registry (so Help drops negation)
+    assert.deepStrictEqual(
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
+      [
+        ["verbose", ["v"], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", false, undefined],
+        ["version", [], "Boolean", undefined, undefined],
+        ["wizard", [], "Boolean", undefined, undefined],
+        ["completions", [], "Choice", undefined, undefined],
+        ["log-level", [], "Choice", undefined, undefined]
+      ]
+    )
+
+    // Subcommand: local --version shadows --version while built-in -v / --no-version remain;
+    // local --cache shadows --cache while global negation --x remains long; primary --1 stays long;
+    // global --no-help primary name beats built-in Help's --no-help negation and retains its choices
+    const releaseDesc = descriptor.subcommands[0]
+    assert.deepStrictEqual(
+      releaseDesc.flags.map((flag) => [flag.name, flag.aliases, flag.type._tag, flag.negation, flag.short] as const),
+      [
+        ["version", [], "String", undefined, undefined],
+        ["cache", [], "String", undefined, undefined],
+        ["1", [], "Boolean", undefined, undefined],
+        ["help", ["h"], "Boolean", false, undefined],
+        ["v", [], "Boolean", "no-version", true],
+        ["wizard", [], "Boolean", undefined, undefined],
+        ["completions", [], "Choice", undefined, undefined],
+        ["log-level", [], "Choice", undefined, undefined],
+        ["region", [], "Choice", undefined, undefined],
+        ["x", [], "Boolean", false, undefined],
+        ["no-help", [], "Choice", undefined, undefined]
+      ]
+    )
+    assert.strictEqual(releaseDesc.flags[4].description, "Show version information")
+    assert.deepStrictEqual(releaseDesc.flags[10].type, { _tag: "Choice", values: ["brief", "full"] })
+
+    // Promoted short alias renders as -v, while single-char primary (--1) and negation (--x) stay long
+    for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
+      const script = Completions.generate("release", shell, releaseDesc)
+      assert.include(script, shell === "fish" ? "-s v" : "-v", shell)
+      assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+      assert.include(script, shell === "fish" ? "-l 1" : "--1", shell)
+      assert.notMatch(script, shell === "fish" ? /-s 1\b/ : /(?<=[\s'"(|])-1\b/, shell)
+      assert.include(script, shell === "fish" ? "-l x" : "--x", shell)
+      assert.notMatch(script, shell === "fish" ? /-s x\b/ : /(?<=[\s'"(|])-x\b/, shell)
+    }
+
+    // Hidden local flag is omitted from completions but still claims -v from built-in Version;
+    // Help also drops --no-help here because release's global --no-help owns it tree-wide
+    const secretDesc = descriptor.subcommands[1]
+    assert.deepStrictEqual(
+      secretDesc.flags.map((flag) => [flag.name, flag.aliases, flag.negation] as const),
+      [
+        ["help", ["h"], false],
+        ["version", [], undefined],
+        ["wizard", [], undefined],
+        ["completions", [], undefined],
+        ["log-level", [], undefined]
+      ]
+    )
+
+    // Ancestor shared registries are resolved outer-to-inner: root's --no-cache
+    // negation wins over a middle command's shared --no-cache choice flag
+    const leaf = Command.make("leaf")
+    const mid = Command.make("mid").pipe(
+      Command.withSharedFlags({ noCache: Flag.Literals("no-cache", ["warm", "cold"]).pipe(Flag.optional) }),
+      Command.withSubcommands([leaf])
+    )
+    const tiered = Command.make("root").pipe(
+      Command.withSharedFlags({ cache: Flag.Boolean("cache").pipe(Flag.withDefault(true)) }),
+      Command.withSubcommands([mid])
+    )
+    const leafDesc = Completions.fromCommand(tiered).subcommands[0].subcommands[0]
+    assert.deepStrictEqual(
+      leafDesc.flags.map((flag) => [flag.name, flag.type._tag, flag.negation] as const),
+      [["cache", "Boolean", undefined]]
+    )
+  })
+
+  it("includes lazy orElse alternatives of declared and configured global flags", () => {
+    const Source = GlobalFlag.Setting("source")({
+      flag: Flag.String("file").pipe(Flag.orElse(() => Flag.String("url")), Flag.optional)
+    })
+    const Target = GlobalFlag.Setting("target")({
+      flag: Flag.String("out").pipe(Flag.orElse(() => Flag.String("dest")), Flag.optional)
+    })
+    const app = Command.make("app").pipe(
+      Command.withGlobalFlags([Source]),
+      Command.withSubcommands([Command.make("sub")])
+    )
+    const descriptor = Completions.fromCommand(app, { builtIns: [Target] })
+    for (const desc of [descriptor, descriptor.subcommands[0]]) {
+      assert.deepStrictEqual(desc.flags.map((flag) => flag.name), ["out", "dest", "file", "url"])
+    }
+  })
+
+  it("emits a flag object shared by local and global scopes once, from the winning scope", () => {
+    const tag = Flag.String("tag").pipe(Flag.optional)
+    const app = Command.make("app", { tag }).pipe(
+      Command.withGlobalFlags([GlobalFlag.Setting("tag")({ flag: tag })])
+    )
+    assert.deepStrictEqual(Completions.fromCommand(app).flags.map((flag) => flag.name), ["tag"])
+  })
 })
