@@ -24,22 +24,24 @@ export const updateContentLength = (headers: Headers.Headers, body: HttpBody.Htt
     : Headers.set(headers, "content-length", contentLength.toString())
 }
 
-const WebStreamKey = "~effect/http/HttpBody/WebStream"
+const WebResponseKey = "~effect/http/HttpBody/WebResponse"
 
 /**
- * Attaches the Web stream that backs a stream body, so Web adapters can pass
- * it through unchanged. Transformed bodies are new values without it.
+ * Attaches the Web response that backs a stream body, so Web adapters can pass
+ * its stream through unchanged. Transformed bodies are new values without it.
  *
  * @internal
  */
-export const withWebStream = (body: HttpBody.Stream, stream: ReadableStream<Uint8Array>): HttpBody.Stream =>
-  Object.defineProperty(body, WebStreamKey, { value: stream })
+export const withWebResponse = (body: HttpBody.Stream, response: Response): HttpBody.Stream =>
+  Object.defineProperty(body, WebResponseKey, { value: response })
 
 /**
+ * Reads the stream on each call, because `Response.clone` replaces it.
+ *
  * @internal
  */
 export const getWebStream = (body: HttpBody.HttpBody): ReadableStream<Uint8Array> | undefined =>
-  (body as any)[WebStreamKey]
+  (body as any)[WebResponseKey]?.body ?? undefined
 
 /**
  * @internal

@@ -774,17 +774,28 @@ describe("HttpEffect", () => {
     })
 
     test("passes fromWeb ReadableStream bodies through until they are read", async () => {
+      let cancel!: () => void
+      const cancelled = new Promise<void>((resolve) => cancel = resolve)
       const stream = new ReadableStream({
         start(controller) {
-          controller.close()
-        }
+          controller.enqueue(new Uint8Array([1]))
+        },
+        cancel
       })
       const handler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))))
       const first = await handler(new Request("http://localhost:3000/"))
       strictEqual(first.body, stream)
-      strictEqual(await first.text(), "")
-      const second = await handler(new Request("http://localhost:3000/"))
+      const reader = stream.getReader()
+      await reader.read()
+      reader.releaseLock()
+      // A read stream falls back to the Effect stream, which the request signal still cancels.
+      const controller = new AbortController()
+      const second = await handler(new Request("http://localhost:3000/", { signal: controller.signal }))
       assertTrue(second.body !== stream)
+      const read = second.body!.getReader().read()
+      controller.abort()
+      await cancelled
+      await read
     })
 
     test("keeps request finalizers open until a fromWeb body finishes", async () => {

@@ -250,6 +250,16 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
+  it("toWeb reads the current body of a cloned fromWeb source", async () => {
+    const upstream = new Response("body")
+    const response = HttpServerResponse.fromWeb(upstream)
+    upstream.clone()
+    const web = HttpServerResponse.toWeb(response)
+
+    assert.strictEqual(web.body, upstream.body)
+    assert.strictEqual(await web.text(), "body")
+  })
+
   it("toWeb cancels an omitted fromWeb body", () => {
     let cancelled = false
     const body = new ReadableStream({

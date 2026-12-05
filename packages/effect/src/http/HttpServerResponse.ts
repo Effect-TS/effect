@@ -1094,6 +1094,19 @@ export const toWeb = (
     readonly context?: Context.Context<never> | undefined
     readonly signal?: AbortSignal | undefined
   }
+): Response => toWebWith(response, options, options?.signal === undefined)
+
+/**
+ * `toWeb` that passes a `fromWeb` stream through when `nativeStream` is set,
+ * even with a `signal`. The signal then only applies when the stream is locked
+ * or already read and the body falls back to the Effect stream.
+ *
+ * @internal
+ */
+export const toWebWith = (
+  response: HttpServerResponse,
+  options: Parameters<typeof toWeb>[1],
+  nativeStream: boolean
 ): Response => {
   const headers = new globalThis.Headers(response.headers)
   if (!Cookies.isEmpty(response.cookies)) {
@@ -1167,7 +1180,7 @@ export const toWeb = (
     }
     case "Stream": {
       const init = { status: response.status, statusText: response.statusText!, headers }
-      const stream = options?.signal === undefined ? bodyInternal.getWebStream(body) : undefined
+      const stream = nativeStream ? bodyInternal.getWebStream(body) : undefined
       const passthrough = stream && webStreamResponse(stream, init)
       return passthrough || new Response(
         Stream.toReadableStreamWith(body.stream, options?.context ?? Context.empty(), { signal: options?.signal }),
@@ -1571,19 +1584,18 @@ export const fromWeb = (response: Response): HttpServerResponse => {
   })
   if (response.body) {
     const contentType = response.headers.get("content-type")
-    const stream = response.body
     self = setBody(
       self,
-      bodyInternal.withWebStream(
+      bodyInternal.withWebResponse(
         Body.stream(
           Stream.fromReadableStream({
-            evaluate: () => stream,
+            evaluate: () => response.body!,
             onError: (e) => e
           }),
           contentType ?? undefined,
           bodyInternal.parseContentLength(response.headers.get("content-length"))
         ),
-        stream
+        response
       )
     )
   }

@@ -435,17 +435,18 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
   const canPassThrough = middleware === undefined || middleware === logger
   const httpApp = toHandled(self, (request, response) => {
     const withoutBody = request.method === "HEAD"
-    let signal: AbortSignal | undefined = (request.source as globalThis.Request).signal
+    const signal = (request.source as globalThis.Request).signal
+    let nativeStream = false
     if (!Response.omitsBody(response, withoutBody)) {
       if (canPassThrough && !signal?.aborted && isWebStreamUnscoped(response)) {
-        // Without a signal, `toWeb` passes the Web stream through and its reader owns cancellation.
-        signal = undefined
+        // The reader of a passed-through Web stream owns its cancellation.
+        nativeStream = true
       } else {
         // The transferred request scope closes when an abort interrupts the body, even if it is no longer read.
         response = scopeTransferToStream(response)
       }
     }
-    ;(request as any)[resolveSymbol](Response.toWeb(response, { withoutBody, context, signal }))
+    ;(request as any)[resolveSymbol](Response.toWebWith(response, { withoutBody, context, signal }, nativeStream))
     return Effect.void
   }, middleware)
   return (request: Request, _context?: Context.Context<never> | undefined): Promise<globalThis.Response> =>
