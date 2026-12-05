@@ -1886,15 +1886,15 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* tick
         expect(name.value).toBe("b")
 
-        name.value = "c"
+        name.value = "a"
         name.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
-        expect(name.value).toBe("c")
+        expect(name.value).toBe("a")
 
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(seen).toEqual(["c"])
+        expect(seen).toEqual(["a"])
       }).pipe(Effect.scoped))
 
     it.effect("reports a lazy child's edit once, after its handlers attach, while its parent waits for a Layer", () =>

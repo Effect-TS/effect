@@ -136,8 +136,8 @@ class Edits {
     this.setProp = base.setProp
   }
   readonly adopted = new WeakSet<Node>()
-  readonly defaults = new WeakMap<Node, string>()
-  readonly selectDefaults = new WeakMap<Node, ReadonlyArray<HTMLOptionElement>>()
+  /** What a control is compared against to tell an edit, where its default attributes don't say. */
+  readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Array<Node>>()
@@ -157,13 +157,18 @@ class Edits {
     if (nodes === undefined) this.waiting.set(env, [node])
     else nodes.push(node)
   }
-  /** Stops the host restoring `name`; a select's selection becomes its baseline unless the user changed it. */
+  /**
+   * Stops the host restoring `name`. With `rebase`, the control's current state is its baseline; a
+   * select's, whose `selected` attributes the pass strips, is anyway unless the user changed it.
+   */
   release(node: Node, name: string, rebase: boolean): Element {
     written.get(node)?.delete(name)
     const control = controlOf(node)
-    if (control.localName === "select" && (rebase || !this.wasChanged(control))) {
-      this.selectDefaults.set(control, Array.from((control as HTMLSelectElement).selectedOptions))
-    }
+    if (control.localName === "select") {
+      if (rebase || !this.wasChanged(control)) {
+        this.defaults.set(control, Array.from((control as HTMLSelectElement).selectedOptions))
+      }
+    } else if (rebase) this.defaults.set(control, (control as any)[name])
     return control
   }
   /** Whether the hold takes a write: while the instance waits, a new value is shown and the control stays the user's. */
@@ -187,11 +192,9 @@ class Edits {
   }
   /** Takes back `nodes` held for `env`, or all of them, returning whether any was written. */
   reclaim(env: Kernel.Env, nodes?: ReadonlyArray<Node>): boolean {
-    if (nodes === undefined) {
-      nodes = this.waiting.get(env)
-      if (nodes === undefined) return false
-      this.waiting.delete(env)
-    }
+    const all = this.waiting.get(env)
+    if (all === undefined) return false
+    nodes ??= all
     let reclaimed = false
     for (const node of nodes) {
       const entry = this.held.get(node)
@@ -202,6 +205,9 @@ class Edits {
       this.write(node, name, value)
       reclaimed = true
     }
+    const rest = all.filter((node) => this.held.get(node)?.[1] === env)
+    if (rest.length === 0) this.waiting.delete(env)
+    else this.waiting.set(env, rest)
     return reclaimed
   }
   write(node: Node, name: string, value: unknown): void {
@@ -219,7 +225,7 @@ class Edits {
     if (tag === "textarea") {
       this.defaults.set(node, (node as HTMLTextAreaElement).defaultValue)
     } else if (tag === "select") {
-      this.selectDefaults.set(node, defaultSelection(node as HTMLSelectElement))
+      this.defaults.set(node, defaultSelection(node as HTMLSelectElement))
     } else return
     this.changedBefore.set(node, this.changed(node as Element))
   }
@@ -229,12 +235,13 @@ class Edits {
       case "textarea": {
         const field = control as HTMLInputElement
         return userProp(field) === "checked"
-          ? field.checked !== field.defaultChecked
+          ? field.checked !== (this.defaults.get(field) ?? field.defaultChecked)
           : field.value !== (this.defaults.get(field) ?? field.defaultValue)
       }
       case "select": {
         const select = control as HTMLSelectElement
-        return !sameSelection(select, this.selectDefaults.get(select) ?? defaultSelection(select))
+        const baseline = this.defaults.get(select) as ReadonlyArray<HTMLOptionElement> | undefined
+        return !sameSelection(select, baseline ?? defaultSelection(select))
       }
       default:
         return false
