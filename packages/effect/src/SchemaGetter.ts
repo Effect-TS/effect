@@ -18,6 +18,7 @@ import * as Effect from "./Effect.ts"
 import * as Base64 from "./encoding/Base64.ts"
 import * as Base64Url from "./encoding/Base64Url.ts"
 import * as Hex from "./encoding/Hex.ts"
+import { formatPath } from "./Formatter.ts"
 import { dual } from "./Function.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as Option from "./Option.ts"
@@ -1993,6 +1994,25 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
   typeof value === "string" || (typeof Blob !== "undefined" && value instanceof Blob)
 )
 
+function encodeBracketPathEntries<A, Out>(
+  collect: (input: object) => Array<[string, A]>,
+  make: (entries: Array<[string, A]>) => Out
+): Getter<Out, unknown> {
+  return transformEffect((input, options) => {
+    try {
+      return Effect.succeed(make(typeof input === "object" && input !== null ? collect(input) : []))
+    } catch (e) {
+      if (!(e instanceof CircularReferenceError)) throw e
+      return Effect.fail(
+        new SchemaIssue.Pointer(
+          e.path,
+          new SchemaIssue.InvalidValue({ expected: "a non-circular value" }, e.value, options)
+        )
+      )
+    }
+  })
+}
+
 /**
  * Encodes a nested object into a `FormData` instance using bracket-path notation.
  *
@@ -2003,9 +2023,10 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
  *
  * **Details**
  *
- * The getter is pure and never fails. It flattens nested objects or arrays into
- * bracket-path keys such as `user[name]` and `items[0]`. Non-object inputs
- * produce an empty `FormData`.
+ * Flattens nested objects or arrays into bracket-path keys such as `user[name]`
+ * and `items[0]`. Non-object inputs produce an empty `FormData`. Fails with a
+ * `SchemaIssue.Pointer` wrapping `SchemaIssue.InvalidValue` at the path where
+ * a circular reference closes.
  *
  * **Example** (Encoding to FormData)
  *
@@ -2026,14 +2047,11 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
  * @since 4.0.0
  */
 export function encodeFormData(): Getter<FormData, unknown> {
-  return transform((input) => {
+  return encodeBracketPathEntries(collectFormDataEntries, (entries) => {
     const out = new FormData()
-    if (typeof input === "object" && input !== null) {
-      const entries = collectFormDataEntries(input)
-      entries.forEach(([key, value]) => {
-        out.append(key, value)
-      })
-    }
+    entries.forEach(([key, value]) => {
+      out.append(key, value)
+    })
     return out
   })
 }
@@ -2087,8 +2105,10 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  *
  * **Details**
  *
- * The getter is pure and never fails. It flattens nested objects or arrays into
- * bracket-path keys. Non-object inputs produce an empty `URLSearchParams`.
+ * Flattens nested objects or arrays into bracket-path keys. Non-object inputs
+ * produce an empty `URLSearchParams`. Fails with a `SchemaIssue.Pointer`
+ * wrapping `SchemaIssue.InvalidValue` at the path where a circular reference
+ * closes.
  *
  * **Example** (Encoding to URLSearchParams)
  *
@@ -2109,12 +2129,7 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  * @since 4.0.0
  */
 export function encodeURLSearchParams(): Getter<URLSearchParams, unknown> {
-  return transform((input) => {
-    if (typeof input === "object" && input !== null) {
-      return new URLSearchParams(collectURLSearchParamsEntries(input))
-    }
-    return new URLSearchParams()
-  })
+  return encodeBracketPathEntries(collectURLSearchParamsEntries, (entries) => new URLSearchParams(entries))
 }
 
 function bracketPathToTokens(bracketPath: string): Array<string | number> {
@@ -2277,6 +2292,7 @@ export function makeTreeRecord<A>(
  * - Non-leaf values that aren't objects or arrays are silently skipped.
  * - Empty arrays and objects produce no entries, and path delimiters in property
  *   names are not escaped. The resulting format is therefore lossy.
+ * - Throws a `TypeError` when a circular reference is encountered.
  *
  * **Example** (Flattening an object to bracket paths)
  *
@@ -2300,33 +2316,57 @@ export function makeTreeRecord<A>(
 export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value is A) {
   return (input: object): Array<[bracketPath: string, value: A]> => {
     const bracketPathEntries: Array<[string, A]> = []
+    const ancestors = new Set<object>([input])
+    const path: Array<PropertyKey> = []
+
+    function appendChild(key: string, pathKey: PropertyKey, value: unknown): void {
+      path.push(pathKey)
+      append(key, value)
+      path.pop()
+    }
 
     function append(key: string, value: unknown): void {
       if (isLeaf(value)) {
         bracketPathEntries.push([key, value])
-      } else if (Array.isArray(value)) {
-        // If all values are leaves, encode as multiple entries with the same key
-        const allLeaves = value.every(isLeaf)
-        if (allLeaves) {
+      } else if (typeof value === "object" && value !== null) {
+        if (ancestors.has(value)) {
+          throw new CircularReferenceError(path, value)
+        }
+        if (Array.isArray(value) && value.every(isLeaf)) {
           value.forEach((v) => {
             bracketPathEntries.push([key, v])
           })
-        } else {
+          return
+        }
+        ancestors.add(value)
+        if (Array.isArray(value)) {
           value.forEach((v, i) => {
-            append(`${key}[${i}]`, v)
+            appendChild(`${key}[${i}]`, i, v)
           })
+        } else {
+          for (const [k, v] of Object.entries(value)) {
+            appendChild(`${key}[${k}]`, k, v)
+          }
         }
-      } else if (typeof value === "object" && value !== null) {
-        for (const [k, v] of Object.entries(value)) {
-          append(`${key}[${k}]`, v)
-        }
+        ancestors.delete(value)
       }
     }
 
+    const isRootArray = Array.isArray(input)
     for (const [key, value] of Object.entries(input)) {
-      append(key, value)
+      appendChild(key, isRootArray && Arr.isCanonicalArrayIndex(key) ? globalThis.Number(key) : key, value)
     }
 
     return bracketPathEntries
+  }
+}
+
+class CircularReferenceError extends TypeError {
+  readonly path: ReadonlyArray<PropertyKey>
+  readonly value: object
+  constructor(path: ReadonlyArray<PropertyKey>, value: object) {
+    super(`Circular reference detected at ${formatPath(path)}`)
+    this.path = path
+    this.value = value
   }
 }

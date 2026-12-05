@@ -6474,6 +6474,63 @@ Expected a value between -2147483648 and 2147483647`
     }
   })
 
+  it("fromFormData and fromURLSearchParams reject cyclic values and allow shared references", async () => {
+    const inner = Schema.Record(Schema.String, Schema.Any)
+    const formSchema = Schema.fromFormData(inner)
+    const searchSchema = Schema.fromURLSearchParams(inner)
+
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+
+    const arrayCycle: Array<unknown> = ["a"]
+    arrayCycle.push(arrayCycle)
+    const nestedArrayCycle = { items: arrayCycle }
+
+    const leafArrayCycle = Object.assign(["x"], { self: null as unknown })
+    leafArrayCycle.self = leafArrayCycle
+
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      await encoding.fail(
+        cycle,
+        `Expected a non-circular value
+  at ["self"]`
+      )
+      await encoding.fail(
+        leafArrayCycle,
+        `Expected a non-circular value
+  at ["self"]`
+      )
+    }
+
+    for (const schema of [formSchema, searchSchema]) {
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      // Schema.Record clones the root, so the cycle closes one level deeper.
+      await encoding.fail(
+        cycle,
+        `Expected a non-circular value
+  at ["self"]["self"]`
+      )
+      await encoding.fail(
+        nestedArrayCycle,
+        `Expected a non-circular value
+  at ["items"][1]`
+      )
+    }
+
+    const shared = { name: "Alice" }
+    const sharedInput = { a: shared, b: shared }
+
+    const expectedFormData = new FormData()
+    expectedFormData.append("a[name]", "Alice")
+    expectedFormData.append("b[name]", "Alice")
+    await new TestSchema.Asserts(formSchema).encoding().succeed(sharedInput, expectedFormData)
+    await new TestSchema.Asserts(searchSchema).encoding().succeed(
+      sharedInput,
+      new URLSearchParams("a[name]=Alice&b[name]=Alice")
+    )
+  })
+
   it("Trim", async () => {
     const schema = Schema.Trim
     const asserts = new TestSchema.Asserts(schema)

@@ -700,4 +700,11 @@ describe("SchemaGetter", () => {
       }
     })
   })
+
+  it("collectBracketPathEntries throws TypeError on cycles", () => {
+    const collect = SchemaGetter.collectBracketPathEntries((value): value is string => typeof value === "string")
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+    assert.throws(() => collect(cycle), TypeError)
+  })
 })
