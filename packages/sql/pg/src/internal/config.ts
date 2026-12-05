@@ -17,6 +17,7 @@ export interface ResolvedConfig {
   readonly sslOptional: boolean
   readonly username: string
   readonly password: Redacted.Redacted | Effect.Effect<Redacted.Redacted> | undefined
+  readonly scramCacheKey: Redacted.Redacted | undefined
   readonly connectTimeout: Duration.Duration
   readonly keepAlive: number | undefined
   readonly startupParameters: PgProtocol.StartupParameters
@@ -44,8 +45,9 @@ const keepAliveMillis = (input: Duration.Input): number | undefined => {
 
 export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, SqlError> =>
   Effect.suspend(() => {
-    const parsed: EffectResult.Result<UrlConfig, SqlError> = options.url !== undefined
-      ? parseUrl(Redacted.value(options.url))
+    const urlOption = options.url
+    const parsed: EffectResult.Result<UrlConfig, SqlError> = urlOption !== undefined
+      ? parseUrl(Redacted.value(urlOption))
       : EffectResult.succeed({})
     if (EffectResult.isFailure(parsed)) return Effect.fail(parsed.failure)
     const url = parsed.success
@@ -92,6 +94,7 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
         return Effect.fail(configError(`Startup parameter "${name}" must not contain NUL`))
       }
     }
+    const passwordOption = options.password
     return Effect.succeed<ResolvedConfig>({
       host,
       port,
@@ -99,7 +102,12 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
       ssl: options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false),
       sslOptional: options.ssl === undefined && url.ssl === "prefer",
       username,
-      password: options.password ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
+      password: passwordOption ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
+      scramCacheKey: passwordOption !== undefined
+        ? Effect.isEffect(passwordOption) ? undefined : passwordOption
+        : url.password !== undefined
+        ? urlOption
+        : undefined,
       connectTimeout: Duration.fromInputUnsafe(options.connectTimeout ?? url.connectTimeout ?? Duration.seconds(5)),
       keepAlive,
       startupParameters,

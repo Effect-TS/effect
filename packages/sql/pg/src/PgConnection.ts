@@ -389,12 +389,7 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
       const attempt = Effect.acquireRelease(
         Effect.gen(function*() {
           const password = yield* PasswordInternal.resolve(config.password)
-          const session = yield* connect(
-            config,
-            password,
-            failure,
-            Effect.isEffect(config.password) ? undefined : options
-          )
+          const session = yield* connect(config, password, failure)
           return new PgConnectionImpl(options, config, session, options.types)
         }),
         (connection) => Effect.sync(() => connection.closeUnsafe()),
@@ -2431,15 +2426,14 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
-// Keyed by the caller's config so a derived key never outlives the static
-// password it came from. Effect passwords are never cached.
-const scramCache = new WeakMap<Config, PgAuth.ScramSaltedPassword>()
+// Keyed by the static Redacted password or URL so a derived key never outlives
+// the secret it came from and misses when the config supplies a new one.
+const scramCache = new WeakMap<Redacted.Redacted, PgAuth.ScramSaltedPassword>()
 
 const connect = (
   config: ResolvedConfig,
   resolvedPassword: string | undefined,
-  failure: ConnectFailure,
-  scramCacheKey: Config | undefined
+  failure: ConnectFailure
 ): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
@@ -2542,13 +2536,13 @@ const connect = (
           const next = PgAuth.scramContinue(
             scram,
             message.data,
-            scramCacheKey && scramCache.get(scramCacheKey)
+            config.scramCacheKey && scramCache.get(config.scramCacheKey)
           )
           if (EffectResult.isFailure(next)) {
             return failAuth(next.failure, "PgConnection: SCRAM authentication failed")
           }
-          if (scramCacheKey !== undefined) {
-            scramCache.set(scramCacheKey, next.success.saltedPassword)
+          if (config.scramCacheKey !== undefined) {
+            scramCache.set(config.scramCacheKey, next.success.saltedPassword)
           }
           scram = next.success.state
           socket.write(PgProtocol.encodeSASLResponse({ data: next.success.response }))

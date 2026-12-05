@@ -1059,17 +1059,45 @@ describe("PgPool SCRAM credential isolation", () => {
     }
   }
 
-  it.effect("isolates cached SCRAM salted passwords per config and skips caching for Effect passwords", () =>
+  it.effect("isolates cached SCRAM salted passwords per secret, misses on password updates, and skips Effect passwords", () =>
     Effect.scoped(Effect.gen(function*() {
       const stream = scramServer("secret")
 
-      const poolA = yield* PgPool.make({
+      const directConfig: {
+        username: string
+        password: Redacted.Redacted
+        maxConnections: number
+        stream: () => Duplex
+      } = {
         username: "test",
         password: Redacted.make("secret"),
-        maxConnections: 2,
+        maxConnections: 4,
         stream
-      })
+      }
+      const poolA = yield* PgPool.make(directConfig)
       yield* Effect.all([poolA.get, poolA.get], { concurrency: 2 })
+      directConfig.password = Redacted.make("wrong")
+      const directMutatedError = yield* Effect.flip(poolA.get)
+      assert.strictEqual(directMutatedError.reason._tag, "AuthenticationError")
+      directConfig.password = Redacted.make("secret")
+      yield* poolA.get
+
+      const urlConfig: {
+        url: Redacted.Redacted
+        maxConnections: number
+        stream: () => Duplex
+      } = {
+        url: Redacted.make("postgres://test:secret@localhost/db"),
+        maxConnections: 4,
+        stream
+      }
+      const urlPool = yield* PgPool.make(urlConfig)
+      yield* Effect.all([urlPool.get, urlPool.get], { concurrency: 2 })
+      urlConfig.url = Redacted.make("postgres://test:wrong@localhost/db")
+      const urlMutatedError = yield* Effect.flip(urlPool.get)
+      assert.strictEqual(urlMutatedError.reason._tag, "AuthenticationError")
+      urlConfig.url = Redacted.make("postgres://test:secret@localhost/db")
+      yield* urlPool.get
 
       const poolB = yield* PgPool.make({
         username: "test",
