@@ -982,18 +982,21 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
             : Effect.timeoutOrElse(Deferred.await(acknowledged), {
               duration: streamAckTimeout,
               orElse: () =>
-                Effect.uninterruptibleMask((restore) =>
-                  Effect.suspend(() => {
-                    if (session.ack !== ack) return session.cancelling ? restore(Effect.never) : Effect.void
-                    beginCancel(session)
-                    return Effect.flatMap(
-                      Effect.forkDetach(finishCancel(requestId, session)),
-                      (cancel) => {
-                        options.waitUntil(Fiber.await(cancel))
-                        return restore(Effect.never)
-                      }
-                    )
-                  })
+                Effect.flatMap(
+                  Effect.uninterruptible(
+                    Effect.suspend(() => {
+                      if (session.ack !== ack) return Effect.succeed(session.cancelling)
+                      beginCancel(session)
+                      return Effect.map(
+                        Effect.forkDetach(finishCancel(requestId, session)),
+                        (cancel) => {
+                          options.waitUntil(Fiber.await(cancel))
+                          return true
+                        }
+                      )
+                    })
+                  ),
+                  (park) => park ? Effect.interruptible(Effect.never) : Effect.void
                 )
             })
           yield* permit.pause(awaitAck)
