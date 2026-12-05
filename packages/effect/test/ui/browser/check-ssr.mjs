@@ -16,9 +16,8 @@ await run("ssr", "", async (page, expect) => {
       nativeDefaults.movedValue === "26" &&
       nativeDefaults.model?.movedRange === "26" &&
       Array.isArray(nativeDefaults.seen) &&
-      nativeDefaults.seen.length === 1 &&
-      nativeDefaults.seen[0] === "Input movedRange=26",
-    "untouched range and color inputs stay silent while a moved slider reports once",
+      nativeDefaults.seen.join() === "Input movedRange=26,Change pick=a",
+    "untouched range, color and radio inputs stay silent while moved ones report once",
     nativeDefaults
   )
 })

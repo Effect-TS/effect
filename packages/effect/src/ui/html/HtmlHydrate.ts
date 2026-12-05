@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup, userProp, written } from "./internal/dom.ts"
+import { attributeOf, inSvg, isRadio, radioGroup, selection, stateOf, userProp, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -81,19 +81,18 @@ const optionDisabled = (option: HTMLOptionElement): boolean =>
   (option.parentElement?.localName === "optgroup" &&
     option.parentElement.hasAttribute("disabled"))
 
-const selectionChanged = (select: HTMLSelectElement): boolean => {
+/** Which options the server's markup selects, in the form `stateOf` reports. */
+const servedSelection = (select: HTMLSelectElement): string => {
   const options = Array.from(select.options)
   const marked = options.map((option) => option.hasAttribute("selected"))
-  if (select.multiple) {
-    return options.some((option, i) => option.selected !== marked[i])
-  }
+  if (select.multiple) return selection(marked)
   const last = marked.lastIndexOf(true)
   const index = last !== -1
     ? last
     : select.size > 1
     ? -1
     : options.findIndex((option) => !optionDisabled(option))
-  return options.some((option, i) => option.selected !== (i === index))
+  return selection(options.map((_, i) => i === index))
 }
 
 /** The control an option's change is reported on and held for: its `select`, if it has one. */
@@ -114,10 +113,26 @@ const inputDefault = (field: HTMLInputElement): string => {
   return probe.value
 }
 
+/** The state the server's markup gives `control`. */
+const served = (control: Element): unknown => {
+  switch (control.localName) {
+    case "input": {
+      const field = control as HTMLInputElement
+      if (field.type === "checkbox") return field.defaultChecked
+      return field.value === field.defaultValue ? field.value : inputDefault(field)
+    }
+    case "select":
+      return servedSelection(control as HTMLSelectElement)
+    default:
+      return (control as HTMLTextAreaElement).defaultValue
+  }
+}
+
 class Edits {
   readonly adopted = new WeakSet<Node>()
   readonly controlled = new WeakSet<Element>()
-  readonly defaults = new WeakMap<Node, string>()
+  /** Each control's state before any edit, read before adoption rewrites its attributes. */
+  readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
@@ -133,27 +148,18 @@ class Edits {
       tag !== "option"
     ) return
     this.adopted.add(node)
-    if (tag === "textarea") {
-      this.defaults.set(node, (node as HTMLTextAreaElement).defaultValue)
-      this.changedBefore.set(node, this.changed(node as Element))
-    }
+    if (tag === "option" || this.defaults.has(node)) return
+    if (isRadio(node)) {
+      // The browser checks the last of several `checked` radios.
+      const group = radioGroup(node)
+      let checked: HTMLInputElement | undefined
+      for (const radio of group) if (radio.defaultChecked) checked = radio
+      for (const radio of group) this.defaults.set(radio, radio === checked)
+    } else this.defaults.set(node, served(node as Element))
+    this.wasChanged(node as Element)
   }
   changed(control: Element): boolean {
-    switch (control.localName) {
-      case "input": {
-        const field = control as HTMLInputElement
-        if (userProp(field) === "checked") return field.checked !== field.defaultChecked
-        return field.value !== field.defaultValue && field.value !== inputDefault(field)
-      }
-      case "textarea": {
-        const field = control as HTMLTextAreaElement
-        return field.value !== (this.defaults.get(field) ?? field.defaultValue)
-      }
-      case "select":
-        return selectionChanged(control as HTMLSelectElement)
-      default:
-        return false
-    }
+    return stateOf(control) !== this.defaults.get(control)
   }
   wasChanged(control: Element): boolean {
     let changed = this.changedBefore.get(control)
@@ -181,6 +187,8 @@ class Edits {
     if (!controlled && !this.edited.has(control) && this.wasChanged(control)) this.edited.add(control)
   }
   defer(env: Kernel.Env, control: Element, inst: Kernel.Instance): void {
+    // Unedited, the control may now show what the client view set, so later edits are measured from that.
+    if (!this.wasChanged(control)) this.defaults.set(control, stateOf(control))
     let pending = this.waiting.get(env)
     if (pending === undefined) {
       this.waiting.set(env, pending = new Map())

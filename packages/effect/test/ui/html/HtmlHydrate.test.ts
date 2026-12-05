@@ -1160,6 +1160,59 @@ describe("HtmlHydrate", () => {
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
       ))
+
+    for (const delayed of [false, true]) {
+      it.effect(
+        `reports clearing a server-prefilled field the client view leaves unset (${
+          delayed ? "Layer-backed" : "immediate"
+        })`,
+        () =>
+          Effect.gen(function*() {
+            const seen: Array<string> = []
+            let served = true
+            const Fields = Html.component({
+              name: "Fields",
+              model: Schema.Null,
+              message: UncontrolledMsg
+            }).make({
+              init: () => null,
+              update: ($, message) => {
+                seen.push(`${message._tag} ${message.field}=${message.value}`)
+                return $.model
+              },
+              view: (h) => {
+                const prefilled = (name: string) =>
+                  (served ? h.input.attrs({ name, value: "draft" }) : h.input.attr("name", name)).on(
+                    "input",
+                    ({ value }) => UncontrolledMsg.Input({ field: name, value })
+                  )
+                return h.form(prefilled("cleared"), prefilled("untouched"))
+              }
+            })
+            const Form = delayed
+              ? Component.provide(Fields, Layer.effectDiscard(Effect.suspend(() => layerGate)))
+              : Fields
+            const rendered = yield* HtmlServer.renderToHtml(Form, {})
+            const latch = yield* Deferred.make<void>()
+            if (delayed) layerGate = Deferred.await(latch)
+            const app = yield* container(rendered.html)
+            named<HTMLInputElement>(app, "cleared").value = ""
+            served = false
+
+            const root = yield* HtmlHydrate.hydrateEffect(Form, {}, app, rendered.state)
+            yield* tick
+            yield* Deferred.succeed(latch, undefined)
+            yield* root.adopted
+            yield* tick
+
+            assert.strictEqual(named<HTMLInputElement>(app, "cleared").value, "")
+            assert.deepStrictEqual(seen, ["Input cleared="])
+          }).pipe(
+            Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+            Effect.scoped
+          )
+      )
+    }
   })
 
   describe("setProps", () => {

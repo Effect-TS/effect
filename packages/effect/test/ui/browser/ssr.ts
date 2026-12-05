@@ -55,7 +55,9 @@ const makeNativeDefaults = (seen: Array<string>) =>
       plainRange: Schema.String,
       boundedRange: Schema.String,
       movedRange: Schema.String,
-      color: Schema.String
+      color: Schema.String,
+      size: Schema.String,
+      pick: Schema.String
     }),
     message: NativeDefaultsMsg
   }).make({
@@ -63,7 +65,9 @@ const makeNativeDefaults = (seen: Array<string>) =>
       plainRange: "50",
       boundedRange: "20",
       movedRange: "20",
-      color: "#000000"
+      color: "#000000",
+      size: "b",
+      pick: "b"
     }),
     update: ($, message) => {
       seen.push(`${message._tag} ${message.field}=${message.value}`)
@@ -86,6 +90,15 @@ const makeNativeDefaults = (seen: Array<string>) =>
         h.input.attrs({ type: "color", name: "color" }).on(
           "change",
           ({ value }) => NativeDefaultsMsg.Change({ field: "color", value })
+        ),
+        // The browser selects the last of several `checked` radios.
+        ...["size", "pick"].flatMap((name) =>
+          ["a", "b"].map((value) =>
+            h.input.attrs({ type: "radio", name, value, checked: "" }).on(
+              "change",
+              ({ value }) => NativeDefaultsMsg.Change({ field: name, value })
+            )
+          )
         )
       )
   })
@@ -103,6 +116,7 @@ const hydrateNativeDefaults = () =>
         yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
         const moved = app.querySelector<HTMLInputElement>("[name=\"movedRange\"]")!
         moved.value = "26"
+        app.querySelector<HTMLInputElement>("[name=\"pick\"][value=\"a\"]")!.checked = true
         const root = yield* HtmlHydrate.hydrateEffect(Form, {}, app, rendered.state)
         yield* root.adopted
         yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))

@@ -134,6 +134,19 @@ export const userProp = (node: globalThis.Node): string | undefined => {
   }
 }
 
+/** @internal */
+export const selection = (selected: ReadonlyArray<boolean>): string => selected.map(Number).join("")
+
+/**
+ * What the user changes on `node`: its value, its checkedness, or which of its options are selected.
+ *
+ * @internal
+ */
+export const stateOf = (node: globalThis.Node): unknown =>
+  (node as globalThis.Element).localName === "select"
+    ? selection(Array.from((node as HTMLSelectElement).options, (option) => option.selected))
+    : (node as any)[userProp(node)!]
+
 const canonicalAttrs = (
   attrs: Readonly<Record<string, string>>
 ): Readonly<Record<string, string>> => {
@@ -653,10 +666,6 @@ export const makeHost = (
 
   // For each tracked control, the handler its last `input` and `change` reached, and its value then.
   const delivered = new WeakMap<globalThis.Node, Map<string, readonly [globalThis.Node, unknown]>>()
-  const snapshotOf = (node: globalThis.Node): unknown =>
-    (node as globalThis.Element).localName === "select" && (node as HTMLSelectElement).multiple
-      ? Array.from((node as HTMLSelectElement).options, (option) => option.selected).join(",")
-      : (node as any)[userProp(node)!]
   const handlerOf = (target: globalThis.Node, type: string): globalThis.Node | undefined => {
     for (
       let node: globalThis.Node | null = target;
@@ -679,7 +688,7 @@ export const makeHost = (
     const from = own ? Math.max(path.indexOf(event.target as Node), 0) : 0
     const target = path[0] ?? event.target as Node
     const seen = event.type === "input" || event.type === "change" ? delivered.get(target) : undefined
-    const snapshot = seen === undefined ? undefined : snapshotOf(target)
+    const snapshot = seen === undefined ? undefined : stateOf(target)
     for (let index = from; index < path.length; index++) {
       node = path[index]!
       if (node === container) break
@@ -864,7 +873,7 @@ export const makeHost = (
     },
     replay(node, type) {
       const last = delivered.get(node)?.get(type)
-      if (last === undefined || last[0] !== handlerOf(node, type) || last[1] !== snapshotOf(node)) {
+      if (last === undefined || last[0] !== handlerOf(node, type) || last[1] !== stateOf(node)) {
         node.dispatchEvent(new Event(type, { bubbles: true }))
       }
     },
