@@ -957,7 +957,10 @@ class NodeImpl<A> {
   }
 
   propagate(): void {
-    if (batchState.phase === BatchPhase.collect) {
+    // a batch defers to its commit the rebuild of an observed node, or of one
+    // whose running build read a changed parent; a node nothing observes stays
+    // stale until read, as outside a batch
+    if (batchState.phase === BatchPhase.collect && (this.building || this.isObserved)) {
       if (this.building) {
         this.invalidatedDuringBuild = true
       }
@@ -1291,7 +1294,13 @@ class WriteContextImpl<A> implements Atom.WriteContext<A> {
     return this.node.setValue(value)
   }
   refreshSelf() {
-    return this.node.invalidate()
+    // an atom refreshed by its own write is rebuilt at the batch commit even
+    // when nothing observes it, which is how a call to an `Atom.fn` runs. It is
+    // queued first, so a failure while invalidating cannot drop the rebuild.
+    if (batchState.phase === BatchPhase.collect) {
+      batchState.stale.push(this.node)
+    }
+    this.node.invalidate()
   }
 }
 

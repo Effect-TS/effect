@@ -1437,6 +1437,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1514,6 +1515,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1535,6 +1537,7 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
+    r.mount(derived)
     expect(r.get(derived)).toEqual("1a")
     expect(count).toEqual(1)
     Atom.batch(() => {
@@ -1545,6 +1548,152 @@ describe("Atom", { concurrent: false }, () => {
     expect(count).toEqual(3)
     expect(r.get(derived)).toEqual("2b")
     expect(count).toEqual(3)
+  })
+
+  it("leaves unobserved lazy atoms stale after a batch until they are read", async () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    let keptBuilds = 0
+    const kept = Atom.make((get) => {
+      keptBuilds++
+      return get(source) * 2
+    }).pipe(Atom.keepAlive)
+    let idleBuilds = 0
+    const idle = Atom.make((get) => {
+      idleBuilds++
+      return get(source) * 3
+    }).pipe(Atom.setIdleTTL(10_000))
+    let observedBuilds = 0
+    let notified = 0
+    const observed = Atom.make((get) => {
+      observedBuilds++
+      return get(source) * 4
+    })
+    r.subscribe(observed, () => notified++)
+    r.get(kept)
+    r.get(idle)
+    // the idle node is released to its idleTTL
+    await Effect.runPromise(Effect.yieldNow)
+    const state = (atom: Atom.Atom<number>) => r.getNodes().get(atom)?.currentState()
+
+    Atom.batch(() => {
+      r.set(source, 1)
+      r.set(source, 2)
+    })
+    expect([keptBuilds, idleBuilds, observedBuilds, notified]).toEqual([1, 1, 2, 1])
+    expect([state(kept), state(idle), state(observed)]).toEqual(["stale", "stale", "valid"])
+    expect([r.get(kept), r.get(idle)]).toEqual([4, 6])
+    expect([keptBuilds, idleBuilds]).toEqual([2, 2])
+
+    Atom.batch(() => {
+      Atom.batch(() => r.set(source, 3))
+    })
+    expect([keptBuilds, observedBuilds, notified]).toEqual([2, 3, 2])
+    expect(state(kept)).toEqual("stale")
+    expect(r.get(kept)).toEqual(6)
+    expect(keptBuilds).toEqual(3)
+  })
+
+  it("does not run an unobserved effect atom on a batched write", () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    let runs = 0
+    const atom = Atom.make((get) => {
+      const value = get(source)
+      return Effect.sync(() => {
+        runs++
+        return value
+      })
+    }).pipe(Atom.keepAlive)
+    expect(AsyncResult.getOrThrow(r.get(atom))).toEqual(0)
+
+    Atom.batch(() => r.set(source, 1))
+
+    expect(runs).toEqual(1)
+    expect(AsyncResult.getOrThrow(r.get(atom))).toEqual(1)
+    expect(runs).toEqual(2)
+  })
+
+  it("rebuilds a lazy atom with a non-lazy dependent at batch commit", () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    let parentBuilds = 0
+    const parent = Atom.make((get) => {
+      parentBuilds++
+      return get(source) + 1
+    })
+    let childBuilds = 0
+    const child = Atom.make((get) => {
+      childBuilds++
+      return get(parent) * 2
+    }).pipe(Atom.setLazy(false), Atom.keepAlive)
+    expect(r.get(child)).toEqual(2)
+
+    Atom.batch(() => r.set(source, 1))
+
+    expect([parentBuilds, childBuilds]).toEqual([2, 2])
+    expect(r.get(child)).toEqual(4)
+    expect([parentBuilds, childBuilds]).toEqual([2, 2])
+  })
+
+  it("rebuilds an unobserved atom invalidated during its build in a batch", () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    const updateSource = Atom.make((get) => {
+      get.set(source, 1)
+    })
+    const derived = Atom.make((get) => {
+      const value = get(source)
+      get(updateSource)
+      return value
+    }).pipe(Atom.keepAlive)
+
+    Atom.batch(() => {
+      // the build reads source, then changes it
+      expect(r.get(derived)).toEqual(0)
+    })
+
+    expect(r.get(derived)).toEqual(1)
+  })
+
+  it("runs an unobserved Atom.fn written in a batch at the commit", () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    let runs = 0
+    const fn = Atom.fnSync((n: number, get) => {
+      runs++
+      return n + get(source)
+    })
+
+    Atom.batch(() => {
+      r.set(fn, 1)
+      r.set(source, 10)
+    })
+
+    expect(runs).toEqual(1)
+    expect(r.get(fn)).toEqual(Option.some(11))
+  })
+
+  it("runs an unobserved Atom.fn when releasing a dependent fails", () => {
+    const r = AtomRegistry.make()
+    let runs = 0
+    const fn = Atom.fnSync((n: number) => {
+      runs++
+      return n
+    }).pipe(Atom.keepAlive)
+    const dependent = Atom.make((get) => {
+      get.addFinalizer(() => {
+        throw new Error("finalizer")
+      })
+      return get(fn)
+    }).pipe(Atom.keepAlive)
+    r.set(fn, 1)
+    r.get(dependent)
+
+    expect(() => r.set(fn, 2)).toThrow("finalizer")
+
+    expect(runs).toEqual(2)
+    expect(r.getNodes().get(fn)?.currentState()).toEqual("valid")
   })
 
   it("notifies listeners after batch commit", async () => {
