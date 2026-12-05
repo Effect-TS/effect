@@ -2,7 +2,7 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as Cause from "effect/Cause"
 import * as ClusterMetrics from "effect/cluster/ClusterMetrics"
-import { isUninterruptibleForServer, Persisted } from "effect/cluster/ClusterSchema"
+import { isUninterruptibleForServer, Persisted, Uninterruptible } from "effect/cluster/ClusterSchema"
 import { CurrentAddress, CurrentRunnerAddress, KeepAliveHandler, Request } from "effect/cluster/Entity"
 import type * as EntityAddress from "effect/cluster/EntityAddress"
 import * as Envelope from "effect/cluster/Envelope"
@@ -10,6 +10,7 @@ import * as Reply from "effect/cluster/Reply"
 import * as RunnerAddress from "effect/cluster/RunnerAddress"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -496,6 +497,14 @@ interface RunOptions {
   readonly replyTos?: ReadonlyArray<ReplyTarget> | undefined
 }
 
+/**
+ * Maximum time a non-persisted stream waits for a caller to acknowledge a
+ * chunk before ending the stream and running its finalizers.
+ *
+ * @internal
+ */
+export const defaultStreamAckTimeoutMillis = 60_000
+
 /** @internal */
 export interface EntityManagerOptions {
   readonly storage: DurableObjectStorage
@@ -508,6 +517,7 @@ export interface EntityManagerOptions {
       readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
     }
   } | undefined
+  readonly streamAckTimeout?: Duration.Input | undefined
 }
 
 /** @internal */
@@ -601,6 +611,7 @@ const makeHandlerPermit = (semaphore: Semaphore.Semaphore | undefined): HandlerP
 export const makeEntityManager = (options: EntityManagerOptions): EntityManager => {
   const storage = options.storage
   const sql = storage.sql
+  const streamAckTimeout = options.streamAckTimeout ?? defaultStreamAckTimeoutMillis
   // Serializes storage entry: envelope decode, persist-before-run, dedupe,
   // duplicate resume, and alarm arming. Handler execution runs in forked
   // fibers governed by the handler concurrency semaphore below.
@@ -942,7 +953,9 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
       }
       return Effect.succeed([])
     }
+    let timedOut = false
     const permit = makeHandlerPermit(entityRuntime.handlerSemaphore)
+    const canTimeoutAck = !persisted && Context.get(rpc.annotations, Uninterruptible) === false
     const respond = Effect.fnUntraced(function*(reply: Reply.Reply<any>) {
       const encoded = yield* encodeReplyFor(registration, rpc, reply)
       if (persisted) {
@@ -955,8 +968,26 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         // A false offer means the session was interrupted and the queue
         // ended; awaiting the acknowledgement would then never resume.
         const offered = yield* Queue.offer(queue, { text: encoded, terminal: false })
-        if (offered) yield* permit.pause(Deferred.await(acknowledged))
-        else session.ack = undefined
+        if (offered) {
+          const wait = !canTimeoutAck
+            ? Deferred.await(acknowledged)
+            : Deferred.await(acknowledged).pipe(
+              Effect.timeoutOrElse({
+                duration: streamAckTimeout,
+                orElse: () =>
+                  Effect.suspend(() => {
+                    if (session.ack?.deferred !== acknowledged) return Effect.void
+                    session.ack = undefined
+                    timedOut = true
+                    Queue.endUnsafe(queue)
+                    return Effect.interrupt
+                  })
+              })
+            )
+          yield* permit.pause(wait)
+        } else {
+          session.ack = undefined
+        }
       } else {
         yield* Queue.offer(queue, { text: encoded, terminal: true })
       }
@@ -967,7 +998,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
           const cleanup = Effect.sync(() => {
             if (Exit.isSuccess(exit)) Queue.endUnsafe(queue)
             else Queue.failCauseUnsafe(queue, exit.cause)
-            if (Queue.sizeUnsafe(queue) === 0 && session.ack === undefined) {
+            if (timedOut || (Queue.sizeUnsafe(queue) === 0 && session.ack === undefined)) {
               removeSession(requestId, session)
             }
             signalSaved(session)
@@ -986,7 +1017,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
         Queue.endUnsafe(queue)
         return true
       }
-      if (fiber.pollUnsafe() === undefined || Queue.sizeUnsafe(queue) > 0 || session.ack !== undefined) {
+      if (!timedOut && (fiber.pollUnsafe() === undefined || Queue.sizeUnsafe(queue) > 0 || session.ack !== undefined)) {
         sessions.set(requestId, session)
       }
       return false
@@ -1318,6 +1349,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
           return takeReply(requestId, session)
         }
         if (session === undefined) return resumeAcknowledged(requestId)
+        if (!session.persisted) return Effect.succeed([])
         // A session this ack does not match may be a replay that has not saved
         // its next reply yet; the caller will not ask again, so wait for it.
         return Effect.flatten(awaitStoredReply(requestId, session))
