@@ -1860,6 +1860,102 @@ describe("HtmlServer", { concurrent: false }, () => {
         expect(root.model()).toBe("edited more")
       }).pipe(Effect.scoped))
 
+    it.effect("keeps an edit made after the bound value changes while the instance waits for its Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Field = Html.component({
+          name: "PresetField",
+          props: Schema.Struct({ preset: Schema.String }),
+          model: Schema.Null,
+          message: Schema.String
+        }).make({
+          init: () => null,
+          update: ($, value) => {
+            seen.push(value)
+            return $.model
+          },
+          view: (h) => h.input.attr("aria-label", "Name").value(h.props.preset).on("input", ({ value }) => value)
+        }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Field, { preset: "a" }))
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Field, { preset: "a" }, app, rendered.state)
+        const name = field<HTMLInputElement>(app, "Name")
+        root.setProps({ preset: "b" })
+        yield* tick
+        expect(name.value).toBe("b")
+
+        name.value = "c"
+        name.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        expect(name.value).toBe("c")
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(seen).toEqual(["c"])
+      }).pipe(Effect.scoped))
+
+    it.effect("reports a lazy child's edit once, after its handlers attach, while its parent waits for a Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Child = Html.component({
+          name: "Child",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "server",
+          update: (_, value) => {
+            seen.push(value)
+            return value
+          },
+          view: (h, value) => h.input.attr("aria-label", "Child").value(value).on("input", ({ value }) => value)
+        })
+        const parent = (load: () => Promise<typeof Child>) => {
+          const LazyChild = Component.lazy("LazyChild", load)
+          return Html.component({
+            name: "Parent",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.div(h.input.attr("aria-label", "Parent").value("server"), LazyChild(h, { key: "c" }))
+          }).pipe(Component.provide(Layer.effectDiscard(Effect.sleep("50 millis"))))
+        }
+        const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(parent(() => Promise.resolve(Child)), {}))
+        yield* TestClock.adjust("50 millis")
+        const rendered = yield* Fiber.join(fiber)
+        const app = yield* container(rendered.html)
+        const child = field<HTMLInputElement>(app, "Child")
+        child.value = "edited"
+        let reported = 0
+        app.addEventListener("input", (event) => {
+          if (event.target === child) reported++
+        })
+        let release!: () => void
+        const loaded = new Promise<void>((resolve) => release = resolve)
+        const root = yield* HtmlHydrate.hydrateEffect(
+          parent(() => loaded.then(() => Child)),
+          {},
+          app,
+          rendered.state
+        )
+        yield* tick
+        release()
+        yield* tick
+        expect(field(app, "Child")).toBe(child)
+        expect(child.value).toBe("edited")
+
+        yield* TestClock.adjust("50 millis")
+        yield* root.adopted
+        yield* tick
+        expect(child.value).toBe("edited")
+        expect(seen).toEqual(["edited"])
+        expect(reported).toBe(1)
+      }).pipe(Effect.scoped))
+
     it.effect("reports edits made before the client mounts: a checkbox and a focused field", () =>
       Effect.gen(function*() {
         const seen: Array<string> = []
