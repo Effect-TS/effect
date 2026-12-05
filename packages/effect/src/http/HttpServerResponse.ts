@@ -39,6 +39,7 @@ import type { HttpPlatform } from "./HttpPlatform.ts"
 import * as headersInternal from "./internal/headers.ts"
 import * as bodyInternal from "./internal/httpBody.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
+import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Template from "./Template.ts"
 import * as UrlParams from "./UrlParams.ts"
 
@@ -1094,19 +1095,6 @@ export const toWeb = (
     readonly context?: Context.Context<never> | undefined
     readonly signal?: AbortSignal | undefined
   }
-): Response => toWebWith(response, options, options?.signal === undefined)
-
-/**
- * `toWeb` that passes a `fromWeb` stream through when `nativeStream` is set,
- * even with a `signal`. The signal then only applies when the stream is locked
- * or already read and the body falls back to the Effect stream.
- *
- * @internal
- */
-export const toWebWith = (
-  response: HttpServerResponse,
-  options: Parameters<typeof toWeb>[1],
-  nativeStream: boolean
 ): Response => {
   const headers = new globalThis.Headers(response.headers)
   if (!Cookies.isEmpty(response.cookies)) {
@@ -1138,7 +1126,7 @@ export const toWebWith = (
     return copy
   }
   if (withoutBody) {
-    const stream = body._tag === "Raw" ? body.body : bodyInternal.getWebStream(body)
+    const stream = body._tag === "Raw" ? body.body : getWebSource(body)?.body
     if (isReadableStream(stream)) {
       stream.cancel().catch(constVoid)
     }
@@ -1179,23 +1167,16 @@ export const toWebWith = (
       })
     }
     case "Stream": {
-      const init = { status: response.status, statusText: response.statusText!, headers }
-      const stream = nativeStream ? bodyInternal.getWebStream(body) : undefined
-      const passthrough = stream && webStreamResponse(stream, init)
-      return passthrough || new Response(
-        Stream.toReadableStreamWith(body.stream, options?.context ?? Context.empty(), { signal: options?.signal }),
-        init
+      return new Response(
+        (options?.signal === undefined ? bodyInternal.getWebStream(body) : undefined) ??
+          Stream.toReadableStreamWith(body.stream, options?.context ?? Context.empty(), { signal: options?.signal }),
+        {
+          status: response.status,
+          statusText: response.statusText!,
+          headers
+        }
       )
     }
-  }
-}
-
-// Returns undefined when the Response constructor rejects a locked or already read stream.
-const webStreamResponse = (stream: ReadableStream<Uint8Array>, init: ResponseInit): Response | undefined => {
-  try {
-    return new Response(stream, init)
-  } catch {
-    return undefined
   }
 }
 
@@ -1586,7 +1567,7 @@ export const fromWeb = (response: Response): HttpServerResponse => {
     const contentType = response.headers.get("content-type")
     self = setBody(
       self,
-      bodyInternal.withWebResponse(
+      Object.defineProperty(
         Body.stream(
           Stream.fromReadableStream({
             evaluate: () => response.body!,
@@ -1595,7 +1576,8 @@ export const fromWeb = (response: Response): HttpServerResponse => {
           contentType ?? undefined,
           bodyInternal.parseContentLength(response.headers.get("content-length"))
         ),
-        response
+        WebSourceSymbol,
+        { value: () => response }
       )
     )
   }

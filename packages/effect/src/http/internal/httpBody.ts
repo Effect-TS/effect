@@ -1,5 +1,6 @@
 import * as Headers from "../Headers.ts"
 import type * as HttpBody from "../HttpBody.ts"
+import { getWebSource } from "./webResponse.ts"
 
 /**
  * @internal
@@ -24,24 +25,16 @@ export const updateContentLength = (headers: Headers.Headers, body: HttpBody.Htt
     : Headers.set(headers, "content-length", contentLength.toString())
 }
 
-const WebResponseKey = "~effect/http/HttpBody/WebResponse"
-
 /**
- * Attaches the Web response that backs a stream body, so Web adapters can pass
- * its stream through unchanged. Transformed bodies are new values without it.
+ * Returns the current stream of a `fromWeb` body while `new Response` can
+ * still take it, so it is neither locked nor already read.
  *
  * @internal
  */
-export const withWebResponse = (body: HttpBody.Stream, response: Response): HttpBody.Stream =>
-  Object.defineProperty(body, WebResponseKey, { value: response })
-
-/**
- * Reads the stream on each call, because `Response.clone` replaces it.
- *
- * @internal
- */
-export const getWebStream = (body: HttpBody.HttpBody): ReadableStream<Uint8Array> | undefined =>
-  (body as any)[WebResponseKey]?.body ?? undefined
+export const getWebStream = (body: HttpBody.HttpBody): ReadableStream<Uint8Array> | undefined => {
+  const source = getWebSource(body)
+  return source?.body && !source.bodyUsed && !source.body.locked ? source.body : undefined
+}
 
 /**
  * @internal
