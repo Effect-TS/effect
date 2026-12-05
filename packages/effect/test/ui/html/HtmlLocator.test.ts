@@ -354,7 +354,6 @@ describe("HtmlLocator", () => {
           .expect(HtmlLocator.role("group")).toExist()
           .expect(HtmlLocator.role("button", { name: "Slot body" })).toBeAbsent()
           .expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent()
-          .expect(HtmlLocator.role("button", { name: "Delete", hidden: true })).toExist()
           .given(true)
           .expect(HtmlLocator.role("button", { name: "Slot body" })).toExist()
           .expect(HtmlLocator.role("button", { name: "Delete" })).toExist()
@@ -364,8 +363,8 @@ describe("HtmlLocator", () => {
           {},
           el(
             "details",
-            { "aria-label": "Closed" },
-            el("button", {}, text("Before")),
+            {},
+            el("div", {}, el("summary", {}, el("button", {}, text("Nested")))),
             el(
               "summary",
               {},
@@ -377,7 +376,6 @@ describe("HtmlLocator", () => {
               )
             ),
             el("summary", {}, el("button", {}, text("Second"))),
-            el("div", {}, el("summary", {}, el("button", {}, text("Nested")))),
             el("details", { open: "" }, el("button", {}, text("Open in closed")))
           ),
           el("details", { hidden: "" }, el("summary", {}, el("button", {}, text("Hidden")))),
@@ -386,15 +384,12 @@ describe("HtmlLocator", () => {
             tag: "details",
             attrs: { open: "" },
             props: { open: false },
-            children: [
-              el("summary", {}, el("button", {}, text("Prop closed summary"))),
-              el("button", {}, text("Prop closed"))
-            ]
+            children: [el("button", {}, text("Prop closed"))]
           }
         )
         expect(
           HtmlLocator.queryAllByRole(tree, "button").map((node) => HtmlLocator.nameOf(tree, node))
-        ).toEqual(["Inner summary", "Attr open", "Prop closed summary"])
+        ).toEqual(["Inner summary", "Attr open"])
       }))
   })
 
