@@ -44,9 +44,7 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
     const kept = keptOf.get(inst)
     if (kept === undefined) return
     keptOf.delete(inst)
-    const subscriptions = runningOf.get(inst)!
-    for (const subscription of kept) begin(inst, subscriptions, subscription)
-    return
+    return begin(inst, runningOf.get(inst)!, kept)
   }
   keptOf.delete(inst)
   const server = inst.tree.host.server
@@ -136,6 +134,7 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
     })
   }
   const log = inst.tree.log
+  let added: Array<Subscription.Subscription<any, any>> | undefined
   for (const [key, running] of subscriptions) {
     if (byKey.has(key)) continue
     subscriptions.delete(key)
@@ -157,26 +156,33 @@ export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
       existing.attached?.update?.(subscription)
       continue
     }
-    begin(inst, subscriptions, subscription)
+    ;(added ??= []).push(subscription)
   }
+  if (added !== undefined) begin(inst, subscriptions, added)
 }
 
+// Installs every entry before starting any, so a start that dispatches and
+// drops a later one leaves it to fail its identity check.
 const begin = (
   inst: Kernel.Instance,
   subscriptions: Map<string, Running>,
-  subscription: Subscription.Subscription<any, any>
+  added: ReadonlyArray<Subscription.Subscription<any, any>>
 ): void => {
-  const { deps, key, name } = subscription
-  const running: Running = {
-    name,
-    deps,
-    latest: subscription,
-    fiber: undefined,
-    attached: undefined
+  const began: Array<Running> = []
+  for (const subscription of added) {
+    const { deps, key, name } = subscription
+    const running: Running = {
+      name,
+      deps,
+      latest: subscription,
+      fiber: undefined,
+      attached: undefined
+    }
+    subscriptions.set(key, running)
+    inst.tree.log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
+    began.push(running)
   }
-  subscriptions.set(key, running)
-  inst.tree.log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
-  start(inst, subscriptions, key, running)
+  for (const running of began) start(inst, subscriptions, running.latest.key, running)
 }
 
 const checked = new WeakSet<Kernel.Tree>()
@@ -201,13 +207,15 @@ const stopAll = (
   made: Map<string, Running>,
   waits: Array<Fiber.Fiber<unknown, unknown>>
 ): void => {
-  for (const running of made.values()) {
+  // Detached first, so a cleanup that dispatches can't reach the live map.
+  const stopping = [...made.values()]
+  made.clear()
+  for (const running of stopping) {
     stop(running)
     if (running.fiber !== undefined && going(running.fiber)) {
       waits.push(running.fiber)
     }
   }
-  made.clear()
 }
 
 const start = (

@@ -7837,6 +7837,86 @@ describe("Runtime", () => {
           "room:a/b@b"
         ])
       })))
+
+    it.effect("a key change restarts a direct Subscription whose cleanup emits", () =>
+      provideHost(Effect.gen(function*() {
+        const attached: Array<string> = []
+        const Watching = Component.define({
+          name: "Watching",
+          props: Schema.Struct({ room: Schema.String }),
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => false,
+          update: (_, added) => added,
+          subscriptions: ({ model }) => [
+            Subscription.direct<null, boolean, Greeter>("a", undefined, null, (context, { emit }) => {
+              attached.push(`a@${Context.get(context, Greeter).room}`)
+              return () => emit(true)
+            }),
+            ...(model
+              ? [Subscription.direct<null, boolean, Greeter>("b", undefined, null, (context) => {
+                attached.push(`b@${Context.get(context, Greeter).room}`)
+                return () => {}
+              })]
+              : [])
+          ],
+          view: (h, added) => h.text(`${h.props.room}:${added}`)
+        })
+        const root = yield* TestHost.mount(
+          Component.provide(Watching, {
+            key: (props) => props.room,
+            layer: (room) => Layer.succeed(Greeter, { room })
+          }),
+          { room: "a" }
+        )
+        yield* TestHost.settle
+        root.setProps({ room: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(attached, ["a@a", "a@b"])
+        assert.strictEqual(root.text(), "b:false")
+      })))
+
+    it.effect("a key change doesn't restart a Subscription removed while another reattaches", () =>
+      provideHost(Effect.gen(function*() {
+        const attached: Array<string> = []
+        const Watching = Component.define({
+          name: "Watching",
+          props: Schema.Struct({ room: Schema.String }),
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, kept) => kept,
+          subscriptions: ({ model }) => [
+            Subscription.direct<null, boolean, Greeter>("a", undefined, null, (context, { emit }) => {
+              const room = Context.get(context, Greeter).room
+              attached.push(`a@${room}`)
+              if (room === "b") emit(false)
+              return () => {}
+            }),
+            ...(model
+              ? [Subscription.direct<null, boolean, Greeter>("b", undefined, null, (context) => {
+                attached.push(`b@${Context.get(context, Greeter).room}`)
+                return () => {}
+              })]
+              : [])
+          ],
+          view: (h, kept) => h.text(`${h.props.room}:${kept}`)
+        })
+        const root = yield* TestHost.mount(
+          Component.provide(Watching, {
+            key: (props) => props.room,
+            layer: (room) => Layer.succeed(Greeter, { room })
+          }),
+          { room: "a" }
+        )
+        yield* TestHost.settle
+        root.setProps({ room: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(attached, ["a@a", "b@a", "a@b"])
+        assert.strictEqual(root.text(), "b:false")
+      })))
   })
 
   it.effect("each provided Layer build is stamped with the flush it began in", () =>
