@@ -243,18 +243,8 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
   const clearStale = (root: TestHost.TestElement) => {
     if (activeRoot === root) activeElement()
   }
-  const commit = (root: TestHost.TestElement, adopt: boolean) => {
+  const commit = (root: TestHost.TestElement) => {
     const now = showingDialogs(root)
-    if (adopt) {
-      for (const [dialog, modal] of now) {
-        if (!shown.has(dialog)) {
-          shown.set(dialog, { root, modal, previous: undefined })
-        }
-      }
-      clearStale(root)
-      prune(root)
-      return
-    }
     // Defer newly-opening modals so closing dialogs, newly-opening non-modals,
     // and earlier modals see the tree before later modals make it inert.
     const deferred: Array<TestHost.TestElement> = []
@@ -278,22 +268,13 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
         }
       }
       clearStale(root)
-      const open = (dialog: TestHost.TestElement, modal: boolean) => {
-        if (shown.has(dialog)) return
-        const from = activeRoot === root
-          ? activeElement()
-          : active !== undefined && canFocus(active)
-          ? active
-          : undefined
+      // Non-modals open first; sort is stable, so each group keeps document order.
+      for (const [dialog, modal] of Array.from(now).sort((a, b) => Number(a[1]) - Number(b[1]))) {
+        if (shown.has(dialog)) continue
+        const from = active !== undefined && canFocus(active) ? active : undefined
         if (modal) dialog.props.open = "modal"
         shown.set(dialog, { root, modal, previous: from })
         move(dialogTarget(dialog), from)
-      }
-      for (const [dialog, modal] of now) {
-        if (!modal) open(dialog, false)
-      }
-      for (const [dialog, modal] of now) {
-        if (modal) open(dialog, true)
       }
     } finally {
       for (const dialog of deferred) dialog.props.open = "modal"
@@ -301,32 +282,21 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     clearStale(root)
     prune(root)
   }
-  const ensure = (
-    root: TestHost.TestElement,
-    adopt: boolean,
-    pin: boolean
-  ) => {
-    let entry = roots.get(root)
-    if (entry !== undefined) {
-      if (pin) entry.pinned++
-      return entry
-    }
+  const listen = (root: TestHost.TestElement) => {
     const subscribe = onCommit.get(root)
     if (subscribe === undefined) return undefined
-    entry = { off: subscribe(() => commit(root, false)), pinned: pin ? 1 : 0 }
+    const entry = { off: subscribe(() => commit(root)), pinned: 0 }
     roots.set(root, entry)
-    commit(root, adopt)
     return entry
   }
   const watch = (root: TestHost.TestElement): () => void => {
-    const entry = ensure(root, false, true)
+    const existing = roots.get(root)
+    const entry = existing ?? listen(root)
     if (entry === undefined) return () => {}
-    let released = false
+    entry.pinned++
+    if (existing === undefined) commit(root)
     return () => {
-      if (released) return
-      released = true
-      entry.pinned--
-      if (entry.pinned > 0) return
+      if (--entry.pinned > 0) return
       for (const [dialog, record] of shown) {
         if (record.root === root) shown.delete(dialog)
       }
@@ -334,8 +304,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
         active = undefined
         activeRoot = undefined
       }
-      entry.off()
-      roots.delete(root)
+      prune(root)
     }
   }
   const move = (
@@ -346,7 +315,15 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     const previousRoot = activeRoot
     active = to
     activeRoot = rootOf(to)
-    if (activeRoot !== undefined) ensure(activeRoot, true, false)
+    if (
+      activeRoot !== undefined && !roots.has(activeRoot) &&
+      listen(activeRoot) !== undefined
+    ) {
+      // Dialogs already shown in a newly watched tree keep focus where it is.
+      for (const [dialog, modal] of showingDialogs(activeRoot)) {
+        shown.set(dialog, { root: activeRoot, modal, previous: undefined })
+      }
+    }
     if (previousRoot !== undefined && previousRoot !== activeRoot) {
       prune(previousRoot)
     }
@@ -390,7 +367,7 @@ export const make = (overrides?: Overrides): Operations & TestHtmlHost => {
     input: (next) => {
       pointer = next
     },
-    move: (to) => move(to),
+    move,
     watch
   })
   return host

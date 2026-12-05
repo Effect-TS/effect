@@ -669,9 +669,10 @@ const start = (start: Play.Start, caller: Function) =>
     refuse: (element, step) => defaults.refusal(step, internal.ancestors(element)),
     steps: Effect.fnUntraced(function*(driver) {
       const services = yield* Services
-      if (services.focus !== undefined) {
+      const { focus } = services
+      if (focus !== undefined) {
         yield* Effect.acquireRelease(
-          Effect.sync(() => services.focus!.watch(driver.root.container)),
+          Effect.sync(() => focus.watch(driver.root.container)),
           (unwatch) => Effect.sync(unwatch)
         )
       }
