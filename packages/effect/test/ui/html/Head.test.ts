@@ -429,8 +429,7 @@ describe("BrowserHost head", { concurrent: false }, () => {
       const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
       yield* root.adopted
       yield* tick
-      expect(document.head.querySelector("style[data-eui]")).toBe(serverStyle)
-      expect(document.head.querySelectorAll("style[data-eui]").length).toBe(1)
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
       // A marked tag the head can't produce is left alone.
       expect(base?.isConnected).toBe(true)
 

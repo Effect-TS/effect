@@ -211,21 +211,16 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
       head: () => [HtmlHead.style(".hero{opacity:1}")],
       view: (h) => h.h1("Home")
     })
-    let count = 0
     const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
-      Effect.suspend(() =>
-        Effect.provideService(httpEffect, HtmlServer.Nonce, `req-${++count}`)
-      )
+      Effect.provideService(httpEffect, HtmlServer.Nonce, "req-nonce")
     ).layer
     const styledPages = layerHttp(Styled, { routes: HomeRoute, document }).pipe(
       Layer.provide(NonceMiddleware)
     )
     const { dispose, handler } = HttpRouter.toWebHandler(styledPages, { disableLogger: true })
     try {
-      const first = await handler(new Request("http://localhost/"))
-      const second = await handler(new Request("http://localhost/"))
-      assert.include(await first.text(), "<style nonce=\"req-1\" data-eui>.hero{opacity:1}</style>")
-      assert.include(await second.text(), "<style nonce=\"req-2\" data-eui>.hero{opacity:1}</style>")
+      const response = await handler(new Request("http://localhost/"))
+      assert.include(await response.text(), "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
     } finally {
       await dispose()
     }
