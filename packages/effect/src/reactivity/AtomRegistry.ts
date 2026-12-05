@@ -1052,16 +1052,6 @@ class NodeImpl<A> {
 
   subscribe(listener: () => void): () => void {
     const observed = this.isObserved
-    // a stale node that gains its first observer is rebuilt, so its value and
-    // lifetime are current: in a batch by the commit, which the new listener
-    // hears, and otherwise now, before the listener is added
-    if (!observed && this.state === NodeState.stale && !this.failed) {
-      if (batchState.phase === BatchPhase.collect) {
-        batchState.stale.push(this)
-      } else {
-        this.value()
-      }
-    }
     this.listeners.add(listener)
     if (!observed) {
       this.observedChanged(1)

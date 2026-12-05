@@ -294,7 +294,6 @@ const RuntimeProto = {
     readonly initialValue?: ReadonlyArray<any>
   }) {
     const pullSignal = removeTtl(state(0))
-    const requests = makePullRequests(pullSignal)
     const pullAtom = readable((get) => {
       const previous = get.self<AsyncResult.AsyncResult<any, any>>()
       const runtimeResult = get(this)
@@ -303,7 +302,7 @@ const RuntimeProto = {
       }
       return makeEffect(
         get,
-        makeStreamPullEffect(get, requests, arg, options),
+        makeStreamPullEffect(get, pullSignal, arg, options),
         AsyncResult.initial(true),
         runtimeResult.value
       )
@@ -1344,34 +1343,15 @@ export const pull = <A, E>(
   }
 ): Writable<PullResult<A, E>, void> => {
   const pullSignal = removeTtl(state(0))
-  const requests = makePullRequests(pullSignal)
   const pullAtom = readable(makeRead(function(get) {
-    return makeStreamPullEffect(get, requests, create, options)
+    return makeStreamPullEffect(get, pullSignal, create, options)
   }))
   return makeStreamPull(pullSignal, pullAtom)
 }
 
-interface PullRequests {
-  serve: (() => void) | undefined
-  pending: boolean
-}
-
-// Receives a pull's requests for as long as the pull exists, so that a request
-// made while the pull's stream is stale or restarting is not lost: the next
-// stream serves it after its first chunk, with any others made meanwhile.
-const makePullRequests = (pullSignal: Atom<number>): Atom<PullRequests> =>
-  removeTtl(readable((get) => {
-    const requests: PullRequests = { serve: undefined, pending: false }
-    get.subscribe(pullSignal, () => {
-      if (requests.serve !== undefined) requests.serve()
-      else requests.pending = true
-    })
-    return requests
-  }))
-
 const makeStreamPullEffect = <A, E>(
   get: AtomContext,
-  pullRequests: Atom<PullRequests>,
+  pullSignal: Atom<number>,
   create: Stream.Stream<A, E, AtomRegistry> | ((get: AtomContext) => Stream.Stream<A, E, AtomRegistry>),
   options?: {
     readonly disableAccumulation?: boolean | undefined
@@ -1380,9 +1360,8 @@ const makeStreamPullEffect = <A, E>(
   { readonly done: boolean; readonly items: Arr.NonEmptyArray<A> },
   E | Cause.NoSuchElementError,
   Scope.Scope | AtomRegistry
-> => {
-  const requests = get(pullRequests)
-  return Effect.flatMap(
+> =>
+  Effect.flatMap(
     Stream.toPull(typeof create === "function" ? create(get) : create),
     (pullChunk) => {
       const fiber = Fiber.getCurrent()!
@@ -1421,7 +1400,11 @@ const makeStreamPullEffect = <A, E>(
       })
 
       const cancels = new Set<() => void>()
-      const serve = () => {
+      get.addFinalizer(() => {
+        for (const cancel of cancels) cancel()
+      })
+      get.once(pullSignal)
+      get.subscribe(pullSignal, () => {
         get.setSelf(AsyncResult.waitingFrom(get.self<PullResult<A, E>>()))
         let cancel: (() => void) | undefined
         // eslint-disable-next-line prefer-const
@@ -1432,21 +1415,11 @@ const makeStreamPullEffect = <A, E>(
           get.setSelf(pending ? AsyncResult.waiting(result) : result)
         })
         if (cancel) cancels.add(cancel)
-      }
-      requests.serve = serve
-      get.addFinalizer(() => {
-        if (requests.serve === serve) requests.serve = undefined
-        for (const cancel of cancels) cancel()
       })
 
-      if (requests.pending) {
-        requests.pending = false
-        return Effect.andThen(pull, pull)
-      }
       return pull
     }
   )
-}
 
 const makeStreamPull = <A, E>(
   pullSignal: Writable<number>,
@@ -2251,9 +2224,9 @@ export const optimisticFn: {
  * the callback completes, so dependent updates observe the final batched state.
  * When the commit reaches a stale lazy atom, it rebuilds it only if the atom
  * is observed, meaning it has a listener or a dependent that is non-lazy or
- * itself observed, or if the batch has written to it, as a call to an
- * `Atom.fn` does. Otherwise the atom stays stale until it is next read, as it
- * would outside a batch.
+ * itself observed, or if a write to it is running or has already been made in
+ * the batch, as a call to an `Atom.fn` does. Otherwise the atom stays stale
+ * until it is next read, as it would outside a batch.
  *
  * @stability unstable
  * @category batching
