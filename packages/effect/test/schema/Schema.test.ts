@@ -3482,6 +3482,10 @@ Expected a value between -2147483648 and 2147483647`
       assertFalse(schema() === schema({ excludeCause: true }))
       assertFalse(schema({ includeStack: true }) === schema({ includeStack: true, excludeCause: true }))
       assertFalse(schema({ excludeCause: true }) === schema({ includeStack: true, excludeCause: true }))
+      strictEqual(schema(), schema({ includeProperties: false }))
+      strictEqual(schema({ includeProperties: true }), schema({ includeStack: false, includeProperties: true }))
+      assertFalse(schema() === schema({ includeProperties: true }))
+      assertFalse(schema({ includeStack: true }) === schema({ includeStack: true, includeProperties: true }))
     }
 
     assertMemoized(Schema.ErrorInstance)
