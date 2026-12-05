@@ -1759,8 +1759,16 @@ describe("Atom", { concurrent: false }, () => {
     expect([builds, notified]).toEqual([2, 0])
   })
 
-  it.each(["callback", "rebuild", "listener"] as const)(
-    "delivers an Atom.pull write made from the batch's %s after its stream restarts",
+  it.each(
+    [
+      "in the batch callback",
+      "by a batch rebuild",
+      "by a commit listener",
+      "in the next batch",
+      "outside a batch"
+    ] as const
+  )(
+    "delivers an Atom.pull request made %s after its stream restarts",
     (from) => {
       const r = AtomRegistry.make()
       const source = Atom.make(0)
@@ -1770,20 +1778,84 @@ describe("Atom", { concurrent: false }, () => {
       const items = () => AsyncResult.getOrThrow(r.get(pull)).items
       expect(items()).toEqual([0])
       const request = () => r.set(pull, void 0)
-      if (from === "rebuild") {
+      if (from === "by a batch rebuild") {
         // an observed atom rebuilt after the commit has passed the pull
         const late = Atom.make((get) => get(source))
         r.mount(Atom.make((get) => get(late) === 1 && request()))
-      } else if (from === "listener") {
+      } else if (from === "by a commit listener") {
         r.subscribe(source, (value) => value === 1 && request())
       }
 
-      Atom.batch(() => {
+      if (from === "outside a batch") {
         r.set(source, 1)
-        if (from === "callback") request()
-      })
+        request()
+      } else {
+        Atom.batch(() => {
+          r.set(source, 1)
+          if (from === "in the batch callback") request()
+        })
+        if (from === "in the next batch") Atom.batch(request)
+      }
 
       expect(items()).toEqual([10, 11])
+    }
+  )
+
+  it("serves an Atom.pull request made before a restart from the next stream", () => {
+    const r = AtomRegistry.make()
+    const source = Atom.make(0)
+    const pull = Atom.pull((get) => Stream.range(get(source) * 10, 100, 1)).pipe(Atom.keepAlive)
+    const items = () => AsyncResult.getOrThrow(r.get(pull)).items
+    expect(items()).toEqual([0])
+
+    Atom.batch(() => {
+      r.set(source, 1)
+      r.set(pull, void 0)
+      r.set(source, 2)
+    })
+
+    expect(items()).toEqual([20, 21])
+  })
+
+  it("does not keep an Atom.pull request made before its first read", () => {
+    const r = AtomRegistry.make()
+    const pull = Atom.pull(Stream.range(0, 100, 1)).pipe(Atom.keepAlive)
+
+    r.set(pull, void 0)
+
+    expect(AsyncResult.getOrThrow(r.get(pull)).items).toEqual([0])
+  })
+
+  it.each(["outside a batch", "from a commit listener"] as const)(
+    "rebuilds a stale atom that gains a Node.subscribe listener %s",
+    (from) => {
+      const r = AtomRegistry.make()
+      const source = Atom.make(0)
+      let emit: ((value: number) => void) | undefined
+      const fed = Atom.make((get) => {
+        emit = (value) => get.setSelf(value)
+        get.addFinalizer(() => {
+          emit = undefined
+        })
+        return get(source)
+      }).pipe(Atom.keepAlive)
+      r.get(fed)
+      const node = r.getNodes().get(fed)!
+      const seen: Array<number> = []
+      const subscribe = () => node.subscribe(() => seen.push(node.value() as number))
+
+      if (from === "outside a batch") {
+        r.set(source, 1)
+        subscribe()
+      } else {
+        r.subscribe(source, (value) => value === 1 && subscribe())
+        Atom.batch(() => r.set(source, 1))
+      }
+
+      expect(node.currentState()).toEqual("valid")
+      emit!(42)
+      r.set(source, 0)
+      expect(seen).toEqual([42, 0])
     }
   )
 
