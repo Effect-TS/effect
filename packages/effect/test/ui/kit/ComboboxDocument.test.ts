@@ -752,15 +752,15 @@ describe("Combobox in a document", { concurrent: false }, () => {
         yield* tick
         // The list appears under a still pointer. Chromium sends over and
         // enter, Safari a move at the same spot too.
-        mouse(item("banana"), "mouseover", 0, 20)
-        mouse(item("banana"), "mouseenter", 0, 20)
-        mouse(item("banana"), "mousemove", 0, 20)
+        mouse(item("apricot"), "mouseover", 0, 20)
+        mouse(item("apricot"), "mouseenter", 0, 20)
+        mouse(item("apricot"), "mousemove", 0, 20)
         yield* tick
         assert.strictEqual(highlighted(), "apple")
-        // Scrolling to the next item brings another under the pointer.
+        // Scrolling moves the highlighted item out from under the pointer.
         keydown(input(), "ArrowDown")
         yield* tick
-        mouse(item("banana"), "mouseleave", 0, 20)
+        mouse(item("apricot"), "mouseleave", 0, 20)
         mouse(item("grape"), "mouseover", 0, 20)
         mouse(item("grape"), "mouseenter", 0, 20)
         yield* tick
@@ -768,14 +768,11 @@ describe("Combobox in a document", { concurrent: false }, () => {
         mouse(item("grape"), "mousemove", 0, 24)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
-        // Typing puts the list back under keyboard control while the pointer stays
-        // on the same item; the first move within that item highlights it again.
+        // Typing hands the list back to the keyboard. The first move within
+        // the same item takes the highlight again.
         type("a")
         yield* tick
-        keydown(input(), "ArrowDown")
-        keydown(input(), "ArrowDown")
-        yield* tick
-        assert.strictEqual(highlighted(), "apricot")
+        assert.isUndefined(highlighted())
         mouse(item("grape"), "mousemove", 0, 28)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
