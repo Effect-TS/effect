@@ -287,10 +287,33 @@ export interface Slow {
   readonly flush?: ((from: bigint, held?: boolean) => void) | undefined
 }
 
+/**
+ * Notifies `Renderer.onFlush` before renderer writes, before host commits,
+ * and after commits and their `committed` callbacks.
+ *
+ * @internal
+ */
+export interface Flushes {
+  readonly writing: () => void
+  readonly committing: () => void
+  readonly flushed: () => void
+}
+
+/**
+ * Set by `mount` so `Renderer.onFlush` can find the fiber's tree.
+ *
+ * @internal
+ */
+export const CurrentTree = Context.Reference<Tree | undefined>(
+  "effect/ui/internal/CurrentTree",
+  { defaultValue: () => undefined }
+)
+
 /** @internal */
 export interface Tree {
   readonly host: Host
   readonly slow?: Slow | undefined
+  flushes?: Flushes | undefined
   readonly report: (
     path: string,
     where: FailedIn,
@@ -640,6 +663,7 @@ export const fail = (
     const parentNode = host.parentOf(first)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
+      tree.flushes?.writing()
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
       wake(tree)
@@ -986,10 +1010,12 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
   // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
   tree.committed = undefined
+  tree.flushes?.committing()
   tree.host.commit?.()
   if (committed !== undefined) {
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
+  tree.flushes?.flushed()
   if (from !== undefined) tree.slow!.flush!(from)
   if (dev) checkRemounts(tree)
 }
@@ -1274,6 +1300,7 @@ const render = (inst: Instance): void => {
     if ((inst.at?.v as View.Child<any, any> | undefined)?.bound !== undefined) follow(inst)
     return
   }
+  inst.tree.flushes?.writing()
   const outer = slot
   const from = born.length
   const fallbacks = shown
@@ -1302,6 +1329,7 @@ const render = (inst: Instance): void => {
  */
 export const clear = (inst: Instance): void => {
   if (inst.rendered !== undefined) {
+    inst.tree.flushes?.writing()
     const lost = dev ? lostIn(inst.tree) : 0
     inst.rendered = patch(authorOf(inst), inst.rendered, emptyText)
     if (dev) noteCleared(inst.tree, lost)
@@ -1507,6 +1535,7 @@ export const settle = (
 ): void => {
   if (rec.inst !== owner || owner.closed) return
   const host = owner.tree.host
+  owner.tree.flushes?.writing()
   const old = rec.kids![0]!
   const outer = slot
   slot = at
@@ -1823,6 +1852,8 @@ export const patchChild = (
   if (shown === undefined && inst.tree.holds?.(child, inst, view) === true) {
     return old
   }
+  // Hydration replays a held view outside any render, and slot content can patch without one.
+  inst.tree.flushes?.writing()
   old.v = view
   if (shown !== undefined) {
     // The host settles a held child with the latest view.
@@ -2212,8 +2243,11 @@ export const mount = (
     starts: []
   }
   tree.transitions = host.transitions?.(tree)
-  const ctx: Context.Context<any> = options.context ??
-    (Context.empty() as Context.Context<any>)
+  const ctx: Context.Context<any> = Context.add(
+    options.context ?? (Context.empty() as Context.Context<any>),
+    CurrentTree,
+    tree
+  )
   const env: Env = { ctx, cause: undefined, waiting: [] }
   const instance = new Instance(
     tree,
