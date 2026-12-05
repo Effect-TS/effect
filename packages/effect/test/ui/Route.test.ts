@@ -242,6 +242,30 @@ describe("Route", () => {
     )
   })
 
+  it("evaluates a search field's decoding default once for a malformed value", () => {
+    let calls = 0
+    const routes = Route.union({
+      Search: Route.make("/search", {
+        search: {
+          page: Schema.Number.pipe(
+            Schema.withDecodingDefaultKey(Effect.sync(() => ++calls))
+          )
+        }
+      })
+    })
+    const before = calls
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?page=%")),
+      {
+        route: { _tag: "Search", params: {}, search: { page: before + 1 } },
+        redirected: false,
+        notFound: false,
+        invalid: ["page"]
+      }
+    )
+    assert.strictEqual(calls, before + 1)
+  })
+
   it("treats Object.prototype names as ordinary search keys", () => {
     const routes = makeRoutes()
     assert.strictEqual(parse(routes, "/?constructor=x")?._tag, "Home")

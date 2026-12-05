@@ -728,10 +728,10 @@ const decodeSearch = (
     if (Option.isNone(decoded) && typeof raw === "string") {
       decoded = field.decode({ [field.key]: [raw] })
     }
-    if ((Option.isNone(decoded) && raw !== undefined) || malformed.has(field.key)) {
-      decoded = field.decode({})
-      invalid.push(field.key)
-    }
+    // A malformed key was left out of `search`, so it has already decoded as absent.
+    const failed = Option.isNone(decoded) && raw !== undefined
+    if (failed) decoded = field.decode({})
+    if (failed || malformed.has(field.key)) invalid.push(field.key)
     if (Option.isNone(decoded)) return Option.none()
     entries.push(...Object.entries(decoded.value))
   }
