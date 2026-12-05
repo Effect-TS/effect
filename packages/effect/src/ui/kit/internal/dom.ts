@@ -271,6 +271,31 @@ export const tabStopsIn = (root: Element): Array<HTMLElement> => {
   ]
 }
 
+// The Tab stops in `root` in Tab order, with the stops in an open shadow
+// root in place of its host. `keep` filters the elements of `root`.
+export const composedStopsIn = (
+  root: Element | ShadowRoot,
+  keep: (element: HTMLElement) => boolean = () => true
+): Array<HTMLElement> => {
+  const groups: Array<[number, Array<HTMLElement>]> = []
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (!keep(element)) continue
+    const shadow = element.shadowRoot
+    const order = shadow !== null && !element.hasAttribute("tabindex")
+      ? 0
+      : tabOrder(element)
+    const stops = element.matches(tabbableSelector) && tabbable(element)
+      ? [element]
+      : []
+    if (shadow !== null && order >= 0) stops.push(...composedStopsIn(shadow))
+    if (stops.length > 0) groups.push([order, stops])
+  }
+  return [
+    ...groups.filter(([order]) => order > 0).sort((a, b) => a[0] - b[0]),
+    ...groups.filter(([order]) => order === 0)
+  ].flatMap(([, stops]) => stops)
+}
+
 // Moves focus itself, as the browser's next stop after a positive
 // `tabindex` can be outside `root`.
 export const trapTab = (event: KeyboardEvent, root: HTMLElement): void => {

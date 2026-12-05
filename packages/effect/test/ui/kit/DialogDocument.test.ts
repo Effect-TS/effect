@@ -475,6 +475,9 @@ const tab = (shiftKey = false) => {
   document.dispatchEvent(event)
   return event.defaultPrevented
 }
+// Where the browser's Tab out of the popup lands: a guard at each portal edge.
+const guards = (root: ParentNode = document) =>
+  Array.from(root.querySelectorAll<HTMLElement>("[data-dialog-focus-guard]"))
 const layerOf = (dialog: Element) => dialog.querySelector(":scope > [data-dialog-blocker]")!
 // Whether the page would scroll, or zoom with two fingers, under a touch drag.
 const drag = (target: Element, fingers = 1) => {
@@ -840,7 +843,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(shadow.activeElement?.id, "first")
       assert.isFalse(tab())
       shadow.getElementById("second")!.focus()
-      assert.isTrue(tab())
+      guards(shadow)[1].focus()
       assert.strictEqual(shadow.activeElement?.id, "first")
     }))
 
@@ -1066,46 +1069,33 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
-  it.effect("Tab from static content moves in document order, and from a shadow root to the browser, with guards at the portal's edges", () =>
+  it.effect("Tab inside the popup goes to the browser, and guards at the portal's edges wrap to the stops in Tab order, also in a shadow root", () =>
     Effect.gen(function*() {
       const { app } = yield* mountPage({})
       const first = byId("first")
-      const second = byId("second")
-      const wrapper = document.createElement("div")
-      const middle = document.createElement("div")
-      const host = document.createElement("div")
-      wrapper.tabIndex = middle.tabIndex = -1
-      first.before(wrapper)
-      wrapper.append(first, middle, second, host)
+      const popup = app.querySelector<HTMLElement>(".popup-a")!
+      const wrapper = popup.insertBefore(document.createElement("div"), first)
+      wrapper.tabIndex = -1
+      const host = popup.appendChild(document.createElement("div"))
       const inner = host.attachShadow({ mode: "open" }).appendChild(
         document.createElement("button")
       )
-      for (
-        const [from, shiftKey, to] of [
-          [wrapper, false, first],
-          [wrapper, true, second],
-          [middle, false, second],
-          [middle, true, first]
-        ] as const
-      ) {
-        from.focus()
-        assert.isTrue(tab(shiftKey))
-        assert.strictEqual(document.activeElement, to)
-      }
-      inner.focus()
-      assert.isFalse(tab())
-      assert.isFalse(tab(true))
-      // Where the browser moves out of the popup, a guard takes focus.
       const portal = app.querySelector("[data-dialog-portal]")!
-      const start = portal.firstElementChild as HTMLElement
-      const end = portal.lastElementChild as HTMLElement
-      assert.isTrue(start.hasAttribute("data-dialog-focus-guard"))
-      assert.isTrue(end.hasAttribute("data-dialog-focus-guard"))
-      middle.focus()
+      const [start, end] = guards()
+      assert.deepStrictEqual([start, end], [portal.firstElementChild, portal.lastElementChild])
+      for (const from of [inner, wrapper, first]) {
+        from.focus()
+        assert.isFalse(tab())
+        assert.isFalse(tab(true))
+      }
       start.focus()
-      assert.strictEqual(document.activeElement, second)
+      assert.strictEqual(host.shadowRoot!.activeElement, inner)
       end.focus()
       assert.strictEqual(document.activeElement, first)
+      // Without the popup, the portal's guards aren't stops.
+      popup.removeAttribute("id")
+      start.focus()
+      assert.strictEqual(host.shadowRoot!.activeElement, inner)
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
@@ -1126,16 +1116,16 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ) {
         popup.insertAdjacentHTML("beforeend", html)
         const last = popup.lastElementChild as HTMLElement
-        last.focus()
-        assert.strictEqual(tab(), wraps, html)
-        if (wraps) assert.strictEqual(document.activeElement?.id, "first", html)
+        byId("first").focus()
+        guards()[0].focus()
+        assert.strictEqual(document.activeElement === last, wraps, html)
         last.remove()
       }
       // When script can't focus the disclosure, the wrap leaves the move to the browser.
       yield* focusability
       const details = popup.appendChild(document.createElement("details"))
       details.appendChild(document.createElement("button")).id = "inner"
-      byId("first").focus()
+      ;(popup as HTMLElement).focus()
       assert.isFalse(tab(true))
       assert.strictEqual(
         document.activeElement?.previousElementSibling,
@@ -1143,7 +1133,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
       details.open = true
       details.prepend(byId("first"), byId("second"))
-      byId("inner").focus()
+      ;(popup as HTMLElement).focus()
       assert.isFalse(tab())
       assert.strictEqual(document.activeElement?.nextElementSibling, details)
     }))
@@ -1529,7 +1519,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(calls.at(-1), ["first", true])
       assert.isNull(popup.getAttribute("inert"))
       byId("second").focus()
-      assert.isTrue(tab())
+      guards()[1].focus()
       assert.deepStrictEqual(calls.at(-1), ["first", true])
       escape()
       yield* tick
