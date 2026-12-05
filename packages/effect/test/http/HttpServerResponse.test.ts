@@ -250,18 +250,20 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
-  it("toWeb cancels an omitted fromWeb body", () => {
-    let cancelled = false
-    const body = new ReadableStream({
-      cancel() {
-        cancelled = true
-      }
-    })
-    const web = HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), { withoutBody: true })
+  it.each([{ withoutBody: true }, { signal: AbortSignal.abort() }])(
+    "toWeb cancels an unread fromWeb body (%o)",
+    (options) => {
+      let cancelled = false
+      const body = new ReadableStream({
+        cancel() {
+          cancelled = true
+        }
+      })
+      HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), options)
 
-    assert.strictEqual(web.body, null)
-    assert.isTrue(cancelled)
-  })
+      assert.isTrue(cancelled)
+    }
+  )
 
   describe("toClientResponse", () => {
     it.effect("supports repeated reads of raw Web Response bodies", () =>

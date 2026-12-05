@@ -773,11 +773,18 @@ describe("HttpEffect", () => {
       strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
     })
 
-    test("passes fromWeb ReadableStream bodies through", async () => {
-      const stream = new ReadableStream()
+    test("passes fromWeb ReadableStream bodies through until they are read", async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.close()
+        }
+      })
       const handler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))))
-      const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(response.body, stream)
+      const first = await handler(new Request("http://localhost:3000/"))
+      strictEqual(first.body, stream)
+      strictEqual(await first.text(), "")
+      const second = await handler(new Request("http://localhost:3000/"))
+      assertTrue(second.body !== stream)
     })
 
     test("keeps request finalizers open until a fromWeb body finishes", async () => {
@@ -788,11 +795,10 @@ describe("HttpEffect", () => {
           controller = c
         }
       })
+      // The middleware adds its finalizer after the response is sent.
       const handler = HttpEffect.toWebHandler(
-        Effect.as(
-          Effect.addFinalizer(() => Effect.sync(() => (finalized = true))),
-          HttpServerResponse.fromWeb(new Response(stream))
-        )
+        Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))),
+        (app) => Effect.tap(app, () => Effect.addFinalizer(() => Effect.sync(() => (finalized = true))))
       )
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(finalized, false)
