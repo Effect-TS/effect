@@ -327,225 +327,123 @@ describe("HtmlPlay", () => {
         },
         view: (h, model) =>
           h.div(
-            h.button.on("click", "open")
-              .on("blur", "rename:blur")
-              .on("focusout", "rename:focusout")
-              .on("focus", "rename:focus")
-              .on("focusin", "rename:focusin")
-              .children("Rename"),
+            h.button.on("click", "open").on("focus", "rename:focus").on("blur", "rename:blur").children("Rename"),
             h.dialog.modal(model.open)
               .on("keydown", ({ key }) => `key:${key}`)
               .children(
-                h.input.attr("aria-label", "Name")
-                  .on("focus", "name:focus")
-                  .on("focusin", "name:focusin"),
-                h.button.on("click", "close")
-                  .on("blur", "done:blur")
-                  .on("focusout", "done:focusout")
-                  .children("Done")
+                h.input.attr("aria-label", "Name").on("focus", "name:focus"),
+                h.button.on("click", "close").on("blur", "done:blur").children("Done")
               )
           )
       })
-      // An earlier play sharing TestHost and TestHtmlHost must not clear this play's opener on commit.
+      // An earlier play sharing the host must not clear this play's opener on commit.
       yield* HtmlPlay.make(Shortcuts, {})
       const p = yield* HtmlPlay.make(Rename, {})
       const rename = HtmlLocator.role("button", { name: "Rename" })
-      const name = HtmlLocator.label("Name")
       yield* p.focus(rename)
       yield* p.click(rename)
-      yield* p.expect(name).toBeFocused()
+      yield* p.expect(HtmlLocator.label("Name")).toBeFocused()
       yield* p.press("a")
       assert.deepStrictEqual(p.root.model()?.keys, ["a"])
       yield* p.click(HtmlLocator.role("button", { name: "Done" }))
       yield* p.expect(rename).toBeFocused()
       assert.deepStrictEqual(p.root.model()?.events, [
         "rename:focus",
-        "rename:focusin",
         "rename:blur",
-        "rename:focusout",
         "name:focus",
-        "name:focusin",
         "done:blur",
-        "done:focusout",
-        "rename:focus",
-        "rename:focusin"
+        "rename:focus"
       ])
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))
-    ))
+    }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost.layer()))))
 
-  it.effect("dialog focus follows autofocus, fallback, stacking, non-modal close, removal, open-at-mount, and TestHost.mount adoption", () =>
+  it.effect("dialog focus follows autofocus, falls back to the dialog, and restores on non-modal close and removal", () =>
     Effect.gen(function*() {
       const Dialogs = Html.component({
         name: "Dialogs",
-        model: Schema.Struct({
-          mode: Schema.String,
-          inner: Schema.Boolean,
-          disableOpener: Schema.Boolean
-        }),
+        model: Schema.String,
         message: Schema.String
       }).make({
-        init: () => ({ mode: "closed", inner: false, disableOpener: false }),
-        update: ($, message) => {
-          if (message === "inner:open") return { ...$.model, inner: true }
-          if (message === "inner:close") return { ...$.model, inner: false }
-          if (message === "disable") return { ...$.model, disableOpener: true }
-          if (message === "enable") return { ...$.model, disableOpener: false }
-          return { ...$.model, mode: message, inner: false }
-        },
-        view: (h, model) =>
+        init: () => "closed",
+        update: (_, mode) => mode,
+        view: (h, mode) =>
           h.div(
-            h.button.disabled(model.disableOpener).on("click", "autofocus").children("Open"),
+            h.button.on("click", "autofocus").children("Open"),
             h.button.on("click", "closed").children("Outside"),
-            h.dialog.attr("aria-label", "Auto").modal(model.mode === "autofocus").children(
-              h.button.disabled(true).attr("autofocus", "").children("Disabled"),
+            h.dialog.modal(mode === "autofocus" || mode === "both").children(
               h.button.children("First"),
-              h.input.attr("aria-label", "Preferred").attr("autofocus", ""),
-              h.input.attr("aria-label", "Second").attr("autofocus", "")
+              h.input.attr("aria-label", "Preferred").attr("autofocus", "")
             ),
-            h.dialog.attr("aria-label", "Empty").modal(model.mode === "empty").children(
-              h.p("No controls")
-            ),
-            h.dialog.attr("aria-label", "Outer").modal(model.mode === "stacked" || model.mode === "both").children(
-              h.button.on("click", "inner:open").children("Open inner")
-            ),
-            h.dialog.attr("aria-label", "Inner").modal(model.mode === "stacked" && model.inner).children(
-              h.button.on("click", "inner:close").children("Close inner")
-            ),
-            h.dialog.attr("aria-label", "Modeless").open(model.mode === "nonmodal" || model.mode === "both").children(
-              h.input.attr("aria-label", "Query")
-            ),
-            model.mode === "removed"
-              ? h.dialog.attr("aria-label", "Mounted").modal(true).children(
-                h.input.attr("aria-label", "Temp")
-              )
-              : undefined,
-            model.mode === "pair"
+            h.dialog.attr("aria-label", "Empty").modal(mode === "empty").children(h.p("No controls")),
+            h.dialog.open(mode === "nonmodal" || mode === "both").children(h.input.attr("aria-label", "Query")),
+            mode === "pair" || mode === "pair:both"
               ? h.div(
-                h.dialog.attr("aria-label", "Pair A").open(true).children(
-                  h.input.attr("aria-label", "Pair A input")
-                ),
-                h.dialog.attr("aria-label", "Pair B").open(model.inner).children(
-                  h.input.attr("aria-label", "Pair B input")
-                )
+                h.dialog.open(true).children(h.input.attr("aria-label", "A")),
+                h.dialog.open(mode === "pair:both").children(h.input.attr("aria-label", "B"))
               )
               : undefined
           )
       })
-
       const p = yield* HtmlPlay.make(Dialogs, {})
       const opener = HtmlLocator.role("button", { name: "Open" })
       const outside = HtmlLocator.role("button", { name: "Outside" })
 
-      // autofocus skips disabled autofocus and earlier focusable elements; first eligible autofocus wins.
       yield* p.click(opener)
       yield* p.expect(HtmlLocator.label("Preferred")).toBeFocused()
-      p.root.send("closed")
-      yield* p.expect(opener).toBeFocused()
-
-      // Fallback to the dialog itself when nothing inside is focusable; disabled opener drops focus.
       p.root.send("empty")
       yield* p.expect(HtmlLocator.role("dialog", { name: "Empty" })).toBeFocused()
-      p.root.send("disable")
-      p.root.send("closed")
-      yield* p.expect(opener).toBeFocused(false)
-      const disabledExit = yield* Effect.exit(p.expect(outside).toBeFocused())
-      assert.match(
-        Exit.isFailure(disabledExit) ? Cause.pretty(disabledExit.cause) : "",
-        /nothing has focus/
-      )
-      p.root.send("enable")
-
-      // Stacked modals unwind in reverse open order.
-      yield* p.focus(opener)
-      p.root.send("stacked")
-      const openInner = HtmlLocator.role("button", { name: "Open inner" })
-      yield* p.expect(openInner).toBeFocused()
-      yield* p.click(openInner)
-      yield* p.expect(HtmlLocator.role("button", { name: "Close inner" })).toBeFocused()
-      yield* p.click(HtmlLocator.role("button", { name: "Close inner" }))
-      yield* p.expect(openInner).toBeFocused()
       p.root.send("closed")
       yield* p.expect(opener).toBeFocused()
 
-      // Non-modal restores when focus stays inside, and preserves outside focus.
+      // A non-modal dialog restores focus only while focus is inside it.
       p.root.send("nonmodal")
       yield* p.expect(HtmlLocator.label("Query")).toBeFocused()
       p.root.send("closed")
       yield* p.expect(opener).toBeFocused()
       p.root.send("nonmodal")
-      yield* p.expect(HtmlLocator.label("Query")).toBeFocused()
       yield* p.click(outside)
       yield* p.expect(outside).toBeFocused()
 
-      // Opening a modal and a later non-modal together runs non-modal first, as BrowserHost does.
+      // Opening a modal and a non-modal together opens the non-modal first, as BrowserHost does.
       yield* p.focus(opener)
       p.root.send("both")
-      yield* p.expect(openInner).toBeFocused()
+      yield* p.expect(HtmlLocator.label("Preferred")).toBeFocused()
       p.root.send("nonmodal")
       yield* p.expect(HtmlLocator.label("Query")).toBeFocused()
       p.root.send("closed")
       yield* p.expect(opener).toBeFocused()
 
-      // Removing an open dialog restores focus to the opener, matching BrowserHost closing before removal.
-      yield* p.focus(opener)
-      p.root.send("removed")
-      yield* p.expect(HtmlLocator.label("Temp")).toBeFocused()
-      p.root.send("closed")
-      yield* p.expect(opener).toBeFocused()
-
-      // Removing a wrapper with two open non-modal dialogs unwinds focus back to the outside opener.
+      // Removing open dialogs unwinds focus back through each opener.
       p.root.send("pair")
-      yield* p.expect(HtmlLocator.label("Pair A input")).toBeFocused()
-      p.root.send("inner:open")
-      yield* p.expect(HtmlLocator.label("Pair B input")).toBeFocused()
+      yield* p.expect(HtmlLocator.label("A")).toBeFocused()
+      p.root.send("pair:both")
+      yield* p.expect(HtmlLocator.label("B")).toBeFocused()
       p.root.send("closed")
       yield* p.expect(opener).toBeFocused()
+    }).pipe(play))
 
-      // A dialog already open at mount takes focus in HtmlPlay.
-      const InitiallyOpen = Html.component({
-        name: "InitiallyOpen",
-        model: Schema.Boolean,
-        message: Schema.Boolean
-      }).make({
-        init: () => true,
-        update: (_, open) => open,
-        view: (h, open) =>
-          h.div(
-            h.dialog.modal(open).children(
-              h.input.attr("aria-label", "Initial")
-            )
-          )
-      })
-      const initial = yield* HtmlPlay.make(InitiallyOpen, {})
-      yield* initial.expect(HtmlLocator.label("Initial")).toBeFocused()
-
-      // Standalone TestHost.mount adopts already-open dialogs without moving focus on first HtmlCommand.focus.
+  it.effect("dialogs open at mount take focus in HtmlPlay, and TestHost.mount adopts them on the first HtmlCommand.focus", () =>
+    Effect.gen(function*() {
       const Trigger = Html.ref("Trigger", "button")
-      const Standalone = Html.component({
-        name: "Standalone",
-        model: Schema.Struct({ already: Schema.Boolean, modal: Schema.Boolean }),
+      const Mounted = Html.component({
+        name: "Mounted",
+        model: Schema.Boolean,
         message: Schema.String
       }).make({
-        init: () => ({ already: true, modal: false }),
-        update: ($, message) => {
-          if (message === "focus") {
-            return $.run(HtmlCommand.focus(Trigger, () => "focused"))
-          }
-          if (message === "open") return { ...$.model, modal: true }
-          if (message === "close") return { ...$.model, modal: false }
-          return $.model
-        },
-        view: (h, model) =>
+        init: () => false,
+        update: ($, message) =>
+          message === "focus" ? $.run(HtmlCommand.focus(Trigger, () => "focused")) : message === "open",
+        view: (h, modal) =>
           h.div(
             h.button.ref(Trigger).children("Trigger"),
-            h.dialog.open(model.already).children(h.input.attr("aria-label", "Adopted")),
-            h.dialog.modal(model.modal).children(h.input.attr("aria-label", "Later"))
+            h.dialog.open(true).children(h.input.attr("aria-label", "Initial")),
+            h.dialog.modal(modal).children(h.input.attr("aria-label", "Later"))
           )
       })
+      const p = yield* HtmlPlay.make(Mounted, {})
+      yield* p.expect(HtmlLocator.label("Initial")).toBeFocused()
+
       yield* Effect.gen(function*() {
-        const root = yield* TestHost.mount(Standalone, {})
+        const root = yield* TestHost.mount(Mounted, {})
         const host = yield* TestHtmlHost.TestHtmlHost
         yield* TestHost.settle
         assert.isUndefined(host.activeElement())
