@@ -204,7 +204,6 @@ describe("HtmlServerVite.plugin", () => {
         )
         await builder.buildApp()
 
-        // A host serving the client `outDir` first must pass `/` on.
         await expect(
           fs.access(path.join(clientOutDir, "index.html"))
         ).rejects.toThrow()
@@ -261,7 +260,6 @@ describe("HtmlServerVite.plugin", () => {
         return fs.readFile(path.join(outDir, "index.html"), "utf8")
       }
       try {
-        // Replaced on disk in `writeBundle`.
         const writeHtml = await run("write", {
           plugins: [{
             name: "custom-index-write",
@@ -277,7 +275,6 @@ describe("HtmlServerVite.plugin", () => {
         })
         expect(writeHtml).toContain("<footer>Custom home</footer>")
 
-        // Replaced in `generateBundle` with a finished page (no marker).
         const landing = "<!doctype html><html><body><h1>Landing</h1></body></html>"
         const bundleHtml = await run("bundle", {
           plugins: [{
@@ -292,7 +289,7 @@ describe("HtmlServerVite.plugin", () => {
         })
         expect(bundleHtml).toBe(landing)
 
-        // Pre-existing shell during a no-write build.
+        // Seed a matching shell to detect cleanup during a no-write build.
         const noWriteHtml = await run("nowrite", {
           build: { emptyOutDir: false, write: false },
           environments: { ssr: { build: { write: false } } },

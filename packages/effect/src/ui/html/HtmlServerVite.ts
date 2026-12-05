@@ -305,7 +305,6 @@ export const plugin = (options: Options): Plugin => {
   let devServer: DevServer | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
-  // Whether the server build embedded the client build's `index.html`.
   let templateEmbedded = false
   // Closes each dev server, by its client environment. A restart
   // configures the new server before it closes the old one.
@@ -602,11 +601,7 @@ export const plugin = (options: Options): Plugin => {
   }
 }
 
-/**
- * Removes the unfilled template, so `handler` serves a root that isn't
- * prerendered. Keeps an `index.html` that another plugin rewrote on disk or
- * replaced with a finished page (no marker) in the bundle.
- */
+// Preserve pages another plugin rewrote on disk or filled in the bundle.
 const removeTemplate = async (file: string, emitted: string | Uint8Array): Promise<void> => {
   const expected = typeof emitted === "string"
     ? Buffer.from(emitted)

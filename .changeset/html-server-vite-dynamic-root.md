@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`HtmlServerVite` now removes the unfilled client `index.html` when building with `serverOutDir`, so a root that isn't prerendered reaches `handler` on hosts that serve static files first.
+Fix `HtmlServerVite` builds with `serverOutDir` so requests for a non-prerendered `/` reach the server handler on hosts that serve static files first.
