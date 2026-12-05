@@ -434,7 +434,7 @@ const highlight = <E, V extends string>(
     active: value,
     activeByKey: byKey,
     autoFirst: false,
-    ...(reason === "pointer" ? {} : { pointer: false }),
+    pointer: reason === "pointer" && step.model.pointer,
     completion
   })
   const after = highlightedOf(next.model, props, shown)
@@ -456,7 +456,7 @@ const unhighlight = <E, V extends string>(
   step.model.active === null && !step.model.autoFirst
     ? step.evolve({
       activeByKey: false,
-      ...(reason === "pointer" ? {} : { pointer: false })
+      pointer: reason === "pointer" && step.model.pointer
     })
     : highlight(step, props, shownOf(listed, props), null, reason)
 
@@ -493,7 +493,6 @@ const open = <E, V extends string>(
     openMethod: method,
     closeMethod: null,
     focusLeft: false,
-    pointer: false,
     pressedItem: null,
     typeahead: Typeahead.reset,
     pressing: reason === "trigger-press" && props.inputInPopup === true &&
@@ -1165,14 +1164,12 @@ const TrackComboboxList = Mount.makeStream(
       return Effect.acquireRelease(
         Effect.sync(() => {
           watchPointerMoves(node, controller.signal, (event) => {
-            if (!current.watchPointer) return
             const target = elementOf(event.target)
-            if (target?.closest("[role=listbox],[role=grid]") !== node) return
+            if (!current.watchPointer || target?.closest("[role=listbox],[role=grid]") !== node) return
             const item = target.closest("[data-combobox-item]")
-            const value = item?.closest("[role=listbox],[role=grid]") === node
-              ? item.getAttribute("data-combobox-item")
-              : null
-            send(Message.MovedPointer({ value }))
+            send(Message.MovedPointer({
+              value: item !== null && node.contains(item) ? item.getAttribute("data-combobox-item") : null
+            }))
           })
           follow(args.list)
         }).pipe(
@@ -1428,13 +1425,9 @@ export const make = <P, E, V extends string = string>(
     EnteredItem: ($, { value }) => $.model.pointer ? hover($, s($), value) : $.model,
     LeftItem: ($, { value }) => $.model.pointer && $.model.active === value ? hover($, s($), null) : $.model,
     MovedPointer: ($, { value }) => {
-      const props = s($)
-      if ($.model.pointer || !navigableOf(props)) return $.model
+      if ($.model.pointer) return $.model
       const next = $.evolve({ pointer: true })
-      return value !== null &&
-          shownOf($.model, props).some((item) => item.value === value)
-        ? hover(next, props, value)
-        : next
+      return value === null ? next : hover(next, s($), value)
     },
     PressedItem: ($, { value }) => $.evolve({ pressedItem: value }),
     ReleasedItem: ($, { button, value }) => {
@@ -1466,7 +1459,6 @@ export const make = <P, E, V extends string = string>(
       const closed = unhighlight($, props, "none").evolve({
         mounted: false,
         started: false,
-        pointer: false,
         queryChanged: false,
         closeQuery: null,
         pressedItem: null,

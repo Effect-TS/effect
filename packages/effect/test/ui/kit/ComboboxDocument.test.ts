@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Combobox, Dialog, Field } from "effect/ui/kit"
-import { byId, click, container, holdExits, inIframe, popovers, press, tick } from "./utils/document.ts"
+import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -320,20 +320,6 @@ const mousedown = (target: Element) => {
   target.dispatchEvent(event)
   return event
 }
-// A mouse at `y`, still unless `y` changes. Only over, out and move bubble.
-const pointerAt = (
-  target: Element,
-  type: "pointerover" | "pointerenter" | "pointerleave" | "pointermove",
-  y: number
-) =>
-  target.dispatchEvent(
-    new PointerEvent(type, {
-      bubbles: type === "pointerover" || type === "pointermove",
-      pointerType: "mouse",
-      clientX: 50,
-      clientY: y
-    })
-  )
 const highlighted = () => document.getElementById(input().getAttribute("aria-activedescendant") ?? "")?.dataset.testid
 const type = (value: string) => {
   const target = input()
@@ -766,20 +752,20 @@ describe("Combobox in a document", { concurrent: false }, () => {
         yield* tick
         // The list appears under a still pointer. Chromium sends over and
         // enter, Safari a move at the same spot too.
-        pointerAt(item("banana"), "pointerover", 20)
-        pointerAt(item("banana"), "pointerenter", 20)
-        pointerAt(item("banana"), "pointermove", 20)
+        mouse(item("banana"), "mouseover", 0, 20)
+        mouse(item("banana"), "mouseenter", 0, 20)
+        mouse(item("banana"), "mousemove", 0, 20)
         yield* tick
         assert.strictEqual(highlighted(), "apple")
         // Scrolling to the next item brings another under the pointer.
         keydown(input(), "ArrowDown")
         yield* tick
-        pointerAt(item("banana"), "pointerleave", 20)
-        pointerAt(item("grape"), "pointerover", 20)
-        pointerAt(item("grape"), "pointerenter", 20)
+        mouse(item("banana"), "mouseleave", 0, 20)
+        mouse(item("grape"), "mouseover", 0, 20)
+        mouse(item("grape"), "mouseenter", 0, 20)
         yield* tick
         assert.strictEqual(highlighted(), "apricot")
-        pointerAt(item("grape"), "pointermove", 24)
+        mouse(item("grape"), "mousemove", 0, 24)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
         // Typing puts the list back under keyboard control while the pointer stays
@@ -790,7 +776,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
         keydown(input(), "ArrowDown")
         yield* tick
         assert.strictEqual(highlighted(), "apricot")
-        pointerAt(item("grape"), "pointermove", 28)
+        mouse(item("grape"), "mousemove", 0, 28)
         yield* tick
         assert.strictEqual(highlighted(), "grape")
       }).pipe(Effect.scoped))
@@ -803,14 +789,14 @@ describe("Combobox in a document", { concurrent: false }, () => {
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       assert.strictEqual(highlighted(), "apple")
-      pointerAt(input(), "pointerover", 10)
-      pointerAt(input(), "pointermove", 14)
+      mouse(input(), "mouseover", 0, 10)
+      mouse(input(), "mousemove", 0, 14)
       yield* tick
-      pointerAt(item("banana"), "pointerover", 20)
-      pointerAt(item("banana"), "pointerenter", 20)
+      mouse(item("banana"), "mouseover", 0, 20)
+      mouse(item("banana"), "mouseenter", 0, 20)
       yield* tick
       assert.strictEqual(highlighted(), "apple")
-      pointerAt(item("banana"), "pointermove", 24)
+      mouse(item("banana"), "mousemove", 0, 24)
       yield* tick
       assert.strictEqual(highlighted(), "banana")
     }).pipe(Effect.scoped))
