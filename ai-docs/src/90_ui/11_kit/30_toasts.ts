@@ -5,7 +5,7 @@
  * services.
  */
 import { Note, NotesTag } from "#domain/Note"
-import { Notes } from "#notes/services/Notes"
+import { Notes } from "#notes/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

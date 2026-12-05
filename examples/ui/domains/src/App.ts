@@ -33,7 +33,7 @@ import {
   invalidQueryMessage,
   searchState
 } from "./domain/search.ts"
-import { SearchDomains } from "./domains/queries/SearchDomains.ts"
+import { SearchDomains } from "./domains/SearchDomains.ts"
 import { NotFoundPage } from "./pages/NotFoundPage.ts"
 import { AppRoute, labelOfRoute, queryOf } from "./routes.ts"
 

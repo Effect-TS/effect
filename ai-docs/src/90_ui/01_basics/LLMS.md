@@ -23,7 +23,7 @@ save and a `BrowserHost` mount.
 
 ```ts
 import { Note } from "#domain/Note"
-import { Notes } from "#notes/services/Notes"
+import { Notes } from "#notes/Notes"
 import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Command, Component, UiSchema } from "effect/ui"

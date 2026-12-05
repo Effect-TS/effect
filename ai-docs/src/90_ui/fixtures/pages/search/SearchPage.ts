@@ -1,6 +1,6 @@
 import { type NoteResults, NoteSort } from "#domain/Note"
-import { SearchNotes } from "#notes/queries/SearchNotes"
-import { Notes } from "#notes/services/Notes"
+import { Notes } from "#notes/Notes"
+import { SearchNotes } from "#notes/SearchNotes"
 import { AppRoute } from "#routes"
 import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"

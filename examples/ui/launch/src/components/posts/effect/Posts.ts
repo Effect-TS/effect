@@ -1,8 +1,8 @@
+import { Post, PostsApi } from "#posts/Posts"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Query, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Post, PostsApi } from "../Posts.ts"
 
 // A query caches one result per args; attach its fetcher with `toLayer`.
 export class SearchPosts extends Query.Service<SearchPosts>()(

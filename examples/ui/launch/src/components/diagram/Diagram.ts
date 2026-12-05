@@ -1,5 +1,3 @@
-import { srOnly } from "#components/Classes"
-import { Scrubber } from "#components/Scrubber"
 import {
   Name,
   ScenarioName,
@@ -10,6 +8,8 @@ import {
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { srOnly } from "../Classes.ts"
+import { Scrubber } from "../Scrubber.ts"
 import { panel, SenderPicker, Transport } from "./controls.ts"
 import * as P from "./player.ts"
 import { Tree } from "./tree.ts"

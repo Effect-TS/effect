@@ -1,7 +1,7 @@
 import { Domain, DomainSearch, SearchUnavailable } from "#domain/Domain"
 import { Schema } from "effect"
 import { Query } from "effect/ui"
-import { Domains } from "../services/Domains.ts"
+import { Domains } from "./Domains.ts"
 
 export class SearchDomains extends Query.Service<SearchDomains>()(
   "domains/SearchDomains",

@@ -29,7 +29,7 @@ const tests = [
           declaration("count"),
           test("resets one second after the click")
         )
-      )(read("../components/Counter.play.test.ts"))
+      )(read("../Counter.play.test.ts"))
     )
   },
   {
@@ -47,7 +47,7 @@ const tests = [
             "a successful login saves the session and lands on the dashboard"
           )
         )
-      )(read("../../../auth/src/App.play.test.ts"))
+      )(read("../../../../auth/src/App.play.test.ts"))
     )
   }
 ]

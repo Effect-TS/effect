@@ -4,8 +4,8 @@
  * Check an invariant across every order of messages and results with
  * `Story.explore`.
  */
+import { NoteEditor, NoteEditorMessage, SaveNote } from "#components/NoteEditor"
 import type { Note } from "#domain/Note"
-import { NoteEditor, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Story } from "effect/ui/testing"
 
