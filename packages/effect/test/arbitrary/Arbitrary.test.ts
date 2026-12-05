@@ -3918,7 +3918,151 @@ describe("Arbitrary", { concurrent: false }, () => {
         assert.deepStrictEqual(effectfulInputs, pureInputs)
       }))
 
-    it.effect("grows size across successful runs without advancing on discards", () =>
+    it.effect("checks nonblank strings even though the first candidate is empty", () =>
+      Effect.gen(function*() {
+        const nonblank = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0))
+        const arbitrary = Arbitrary.schema(nonblank)
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => true, { seed: 1 })
+        assert.strictEqual(result._tag, "Passed")
+
+        const capped = yield* Arbitrary.checkEffect(arbitrary, () => true, { size: 0, maxDiscards: 2, seed: 1 })
+        assert.deepStrictEqual(capped, { _tag: "Exhausted", runs: 0, discards: 3, seed: 1, diagnostics: [] })
+      }))
+
+    it.effect("finds and replays a null-prototype object with a nonempty string on a larger retry", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.Struct({ name: Schema.String })).pipe(
+          Arbitrary.filter((record) => Object.getPrototypeOf(record) === null && record.name.length > 0)
+        )
+        const sequential = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1 })
+        assert.strictEqual(sequential._tag, "Falsified")
+        if (sequential._tag === "Falsified") {
+          const concurrent = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1, concurrency: 4 })
+          assert.deepStrictEqual(concurrent, sequential)
+          const replay = yield* Arbitrary.checkEffect(arbitrary, () => false, { size: 0, replay: sequential.replay })
+          assert.deepStrictEqual(replay, { ...sequential, runs: 1, discards: 0 })
+        }
+      }))
+
+    it.effect("retries small inputs when a rejection is unrelated to size", () =>
+      Effect.gen(function*() {
+        const record = Schema.Struct({
+          enabled: Schema.Boolean,
+          first: Schema.String,
+          last: Schema.String,
+          city: Schema.String,
+          phone: Schema.String
+        })
+        const arbitrary = Arbitrary.schema(record).pipe(
+          Arbitrary.filter((r) => r.enabled && r.first === "" && r.last === "" && r.city === "" && r.phone === "")
+        )
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 2 })
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.discards, 1)
+      }))
+
+    it.effect("uses each seeded candidate once when a larger retry is accepted", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null)
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const candidates = () => generate.mock.calls.map(([state]) => state.random.snapshot())
+        yield* Arbitrary.checkEffect(arbitrary, () => true, { seed: 0, runs: 8 })
+        const expected = candidates()
+
+        generate.mockClear()
+        const rejectFirstFour = arbitrary.pipe(Arbitrary.filter(() => generate.mock.calls.length > 4))
+        const result = yield* Arbitrary.checkEffect(rejectFirstFour, () => true, { seed: 0, runs: 4 })
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 4, discards: 4 })
+        assert.sameDeepMembers(candidates(), expected)
+      }))
+
+    it.effect("can interrupt a check while a synchronous filter keeps rejecting inputs", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => {
+          Deferred.doneUnsafe(started, Effect.void)
+          return false
+        }))
+        const check = Arbitrary.checkEffect(arbitrary, () => true, { seed: 1, maxDiscards: 10_000 })
+        const fiber = yield* Effect.forkChild(Effect.provideService(check, Scheduler.MaxOpsBeforeYield, 16))
+        yield* Deferred.await(started)
+        yield* Fiber.interrupt(fiber)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      }))
+
+    it.effect("repeats larger retry sizes every fourth discard, including at the configured maximum", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const options = { runs: 2, size: 5, maxDiscards: 20, seed: 1 }
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
+        assert.deepStrictEqual(result, { _tag: "Exhausted", runs: 0, discards: 21, seed: 1, diagnostics: [] })
+        const largerRetries = generate.mock.calls.flatMap(([state], discards) =>
+          state.size > 0 ? [[discards, state.size]] : []
+        )
+        assert.deepStrictEqual(largerRetries, [
+          [2, 1],
+          [4, 2],
+          [8, 4],
+          [12, 4],
+          [16, 5],
+          [20, 5]
+        ])
+      }))
+
+    it.effect("uses the configured size on every attempt of a single-run check", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 1, size: 3, maxDiscards: 4, seed: 1 })
+        assert.deepStrictEqual(generate.mock.calls.map(([state]) => state.size), [3, 3, 3, 3, 3])
+      }))
+
+    it.effect("uses the exact configured size on the final run for large safe integers", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null)
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        for (const size of [Number.MAX_SAFE_INTEGER - 5, Number.MAX_SAFE_INTEGER - 1]) {
+          generate.mockClear()
+          yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 4, size, seed: 1 })
+          assert.strictEqual(generate.mock.calls[3][0].size, size)
+        }
+      }))
+
+    it.effect("finds strings of at least 512 characters with a maximum size of 512 or 513", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter((s) => s.length >= 512))
+        for (const size of [512, 513]) {
+          const result = yield* Arbitrary.checkEffect(arbitrary, () => true, {
+            runs: 2,
+            size,
+            maxDiscards: 2_000,
+            seed: 100
+          })
+          assert.strictEqual(result._tag, "Passed", `size ${size}`)
+        }
+      }))
+
+    it.effect("starts each run at its scheduled size and retries at the smallest size that worked", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter((s) => s.length >= 3))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const attempts: Array<Array<number>> = []
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => {
+          attempts.push(generate.mock.calls.map(([state]) => state.size))
+          generate.mockClear()
+          return true
+        }, { runs: 41, size: 4, seed: 1 })
+
+        assert.strictEqual(result._tag, "Passed")
+        assert.deepStrictEqual(attempts[1].slice(0, 2), [0, 4])
+        assert.isTrue(attempts.some((sizes) => sizes[0] === 3 && sizes[1] === 3))
+        for (const [run, sizes] of attempts.entries()) {
+          assert.strictEqual(sizes[0], Math.round(run * 4 / 40))
+        }
+      }))
+
+    it.effect("grows size across successful runs", () =>
       Effect.gen(function*() {
         type Node = null | { readonly next: Node }
         const Node: Schema.Codec<Node> = Schema.Union([

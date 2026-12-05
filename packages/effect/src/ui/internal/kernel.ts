@@ -383,7 +383,7 @@ export class Rec {
     this.node = node
     this.kids = kids
     this.inst = inst
-    this.plain = false
+    this.plain = true
   }
 }
 
@@ -1662,6 +1662,8 @@ export const create = (
       if (view.props !== View.noFields) setProps(host, node, view.props)
       host.made?.(node, inst)
       const rec = new Rec(view, node, kids, inst)
+      // The first reuse can skip restoration when no element in the subtree has properties.
+      rec.plain = view.props === View.noFields && kids?.every((kid) => kid.plain) !== false
       if (
         view.handlers !== View.noFields || view.eventOptions !== View.noFields
       ) host.setEvents(node, rec, true)
