@@ -213,12 +213,20 @@ it.layer(TestHost.layer())("view", (it) => {
           "```"
         )
       )
+      const received: Array<string> = []
       const views = {
-        CodeBlock: (h: Html.H<never>, _codeBlock: Markdown.CodeBlock, index: number) => h.pre.children(`Code-${index}`)
+        CodeBlock: (h: Html.H<never>, _codeBlock: Markdown.CodeBlock, index: number) => {
+          received.push(`Code-${index}`)
+          return h.pre.children(`Code-${index}`)
+        }
       }
-      const Note: Markdown.IslandView<never> = (h, _attributes, _content, index) => h.span.children(`Note-${index}`)
+      const Note: Markdown.IslandView<never> = (h, _attributes, _content, index) => {
+        received.push(`Note-${index}`)
+        return h.span.children(`Note-${index}`)
+      }
 
       const omitted = yield* render(document, { islands: { Note }, views })
+      assert.deepStrictEqual(received, ["Note-1", "Code-1"])
       const wrapped = yield* render(document, {
         islands: { Note, Wrapper: (h, _attributes, content) => h.section.children(content) },
         inlineIslands: { HiddenChild: (h) => h.hr },
