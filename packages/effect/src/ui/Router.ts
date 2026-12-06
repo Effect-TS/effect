@@ -218,7 +218,8 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes` starts with the current location, then emits each route change.
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
- * anything else is a full page load.
+ * anything else is a full page load. `navigate` and `load` ignore
+ * `javascript:` and `vbscript:` hrefs.
  *
  * A target with the same tag and printed route doesn't start a navigation or
  * advance `seq`. A push preserves undeclared search parameters and writes a
@@ -655,6 +656,7 @@ export class Forward extends Command.Service<Forward>()(
 
 /**
  * Loads an href with a full page load, such as an external URL.
+ * `javascript:` and `vbscript:` hrefs are ignored.
  *
  * @stability experimental
  * @category commands
@@ -1872,6 +1874,15 @@ const splitHash = (href: string): readonly [string, string] => {
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
 
+// oxlint-disable-next-line no-control-regex
+const scriptScheme = /^[\u0000-\u0020]*(?:javascript|vbscript):/i
+
+/**
+ * Checks for script schemes after ignoring leading C0 controls and spaces,
+ * and tabs, carriage returns and line feeds anywhere, as URL parsing does.
+ */
+const isScriptUrl = (href: string): boolean => scriptScheme.test(href.replace(/[\t\n\r]/g, ""))
+
 const pathnameOf = (url: string): string => {
   const at = url.indexOf("?")
   return at < 0 ? url : url.slice(0, at)
@@ -2446,6 +2457,7 @@ const build = (
       replace: boolean,
       source: "href" | "route"
     ): Outcome => {
+      if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace })
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
@@ -2542,6 +2554,7 @@ const build = (
       return "navigated"
     }
     const load = (href: string): Outcome => {
+      if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Load", href })
       flush()
       history.load(href)
