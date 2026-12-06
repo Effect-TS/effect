@@ -337,7 +337,7 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-// Keep recovered text separate until email autolinking has finished.
+// Keep literal text separate until email autolinking has finished.
 const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {
