@@ -536,11 +536,6 @@ export const parse = (
     offset = line.length
     partialTab = false
   }
-  const advancePastComment = (end: number): boolean => {
-    advanceOffset(end + 3 - offset, false)
-    findNextNonspace()
-    return !blank
-  }
   const rest = () => line.slice(nextNonspace)
   const addLine = () => {
     const block = current()
@@ -560,7 +555,7 @@ export const parse = (
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
-    siblings.splice(siblings.indexOf(block), 1)
+    siblings.splice(siblings.lastIndexOf(block), 1)
   }
 
   const stripDefinition = (block: BlockNode, consumed: string) => {
@@ -656,7 +651,6 @@ export const parse = (
   const MATCHED = 0
   const NO_MATCH = 1
   const CONSUMED = 2
-  const DEFERRED_CLOSE = 3
   const closeDirective = (block: BlockNode, fence: string) => {
     for (let open = tip; open !== undefined && open !== block; open = tip) {
       finalize(open)
@@ -665,23 +659,18 @@ export const parse = (
     finalize(block)
   }
   const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
-  // A fence after a comment closes the islands that directly enclose the comment, outermost first.
-  const closeIslandsAfter = (comment: BlockNode): boolean => {
-    const fence = closingFence()
-    if (fence === undefined) {
+  // Ends the comment if `-->` is on this line, and reports whether Markdown follows it.
+  const endComment = (comment: BlockNode): boolean => {
+    const end = line.indexOf("-->", offset)
+    if (end === -1) {
       return false
     }
-    let island: BlockNode | undefined
-    for (let block = comment.parent; block?.type === "directive"; block = block.parent) {
-      if (fence.length >= block.fenceLength) {
-        island = block
-      }
+    advanceOffset(end + 3 - offset, false)
+    findNextNonspace()
+    if (blank) {
+      finalize(comment)
     }
-    if (island === undefined) {
-      return false
-    }
-    closeDirective(island, fence)
-    return true
+    return !blank
   }
   const continues = (block: BlockNode): number => {
     switch (block.type) {
@@ -707,17 +696,8 @@ export const parse = (
           return NO_MATCH
         }
         return MATCHED
-      case "comment": {
-        const end = line.indexOf("-->", offset)
-        if (end !== -1) {
-          if (advancePastComment(end)) {
-            // Otherwise run the block starts again on the text after the comment.
-            return closeIslandsAfter(block) ? CONSUMED : NO_MATCH
-          }
-          finalize(block)
-        }
-        return CONSUMED
-      }
+      case "comment":
+        return endComment(block) ? NO_MATCH : CONSUMED
       case "code":
         if (block.fenced) {
           const closing = indent <= 3 && line[nextNonspace] === block.fenceChar
@@ -752,9 +732,9 @@ export const parse = (
         if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
-        // A nested comment can consume the fence if its containers continue.
+        // Defer to a nested comment, or to the fence start if the comment's containers don't continue.
         if (current().type === "comment") {
-          return DEFERRED_CLOSE
+          return MATCHED
         }
         closeDirective(block, fence)
         return CONSUMED
@@ -845,16 +825,15 @@ export const parse = (
       if (indented || !line.startsWith("<!--", nextNonspace)) {
         return NONE
       }
-      const end = line.indexOf("-->", nextNonspace + 2)
       closeUnmatched()
       const comment = addChild("comment")
-      if (end !== -1) {
-        finalize(comment)
-        if (advancePastComment(end) && !closeIslandsAfter(comment)) {
-          return CONTAINER
-        }
+      advanceNextNonspace()
+      advanceOffset(2, false)
+      if (!endComment(comment)) {
+        return LEAF_CONSUMED
       }
-      return LEAF_CONSUMED
+      finalize(comment)
+      return CONTAINER
     },
     () => {
       if (!indented && reHtmlBlock.test(rest())) {
@@ -926,6 +905,25 @@ export const parse = (
       }
       addChild("item", { markerOffset, padding })
       return CONTAINER
+    },
+    (container) => {
+      // A fence that no continuation consumed, e.g. after a comment, closes the islands that directly enclose it.
+      const fence = closingFence()
+      if (fence === undefined) {
+        return NONE
+      }
+      let island: BlockNode | undefined
+      for (let block: BlockNode | undefined = container; block?.type === "directive"; block = block.parent) {
+        if (fence.length >= block.fenceLength) {
+          island = block
+        }
+      }
+      if (island === undefined) {
+        return NONE
+      }
+      closeUnmatched()
+      closeDirective(island, fence)
+      return LEAF_CONSUMED
     },
     (container) => {
       const match = indented ? null : reDirective.exec(rest())
@@ -1010,7 +1008,6 @@ export const parse = (
     oldTip = current()
     let container = document
     let consumed = false
-    let deferredClose: { readonly block: BlockNode; readonly fence: string } | undefined
     for (
       let child = container.children.at(-1);
       child?.open;
@@ -1021,18 +1018,12 @@ export const parse = (
       if (result === CONSUMED) {
         consumed = true
       }
-      if (result === DEFERRED_CLOSE) {
-        deferredClose ??= { block: child, fence: rest().trimEnd() }
-      } else if (result !== MATCHED) {
+      if (result !== MATCHED) {
         break
       }
       container = child
     }
     if (consumed) {
-      continue
-    }
-    if (deferredClose !== undefined) {
-      closeDirective(deferredClose.block, deferredClose.fence)
       continue
     }
     allClosed = container === oldTip
