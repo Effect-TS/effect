@@ -282,7 +282,6 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
 
       const page = yield* container
       yield* BrowserHost.mountEffect(Link, {}, page)
-      shadow.appendChild(document.createElement("div")).id = "far"
       yield* tick
       mouse(byId("far"), "mouseenter", 1, 1)
       yield* tick
