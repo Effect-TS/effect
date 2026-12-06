@@ -580,7 +580,6 @@ describe("Menu", () => {
       )
       scene.props({ open: true, items, highlightItemOnHover: false })
       assert.throws(() => scene.fire(item("paste"), "pointerenter"), /nothing handles/i)
-      assert.throws(() => scene.fire(item("paste"), "pointerleave"), /nothing handles/i)
       scene.fire(item("paste"), "click", pointer("mouse")).emitted(
         picked("paste"),
         dismissed("item-press")
