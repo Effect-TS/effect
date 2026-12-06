@@ -235,6 +235,9 @@ export type TooltipAlign = typeof TooltipAlign.Type
  * - `closeDelay`: milliseconds after the pointer leaves the trigger, the
  *   positioner and the triangle between them before the tooltip closes, 0
  *   by default.
+ * - `keepOpenWhenFocused`: keep the tooltip open while the trigger has
+ *   keyboard focus, true by default. Set to `false` to allow closing on
+ *   pointer exit after `closeDelay`.
  * - `closeOnClick`: whether activating the trigger, by a click or the keys
  *   the element activates on, closes the tooltip, true by default.
  * - `disableHoverablePopup`: the pointer on the popup doesn't keep the
@@ -280,6 +283,7 @@ export const TooltipProps = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   delay: Schema.optional(Schema.Number),
   closeDelay: Schema.optional(Schema.Number),
+  keepOpenWhenFocused: Schema.optional(Schema.Boolean),
   closeOnClick: Schema.optional(Schema.Boolean),
   disableHoverablePopup: Schema.optional(Schema.Boolean),
   describesTrigger: Schema.optional(Schema.Boolean),
@@ -463,6 +467,11 @@ const hoveredBy = (
   props: TooltipProps
 ): boolean => model.onTrigger || (props.disableHoverablePopup !== true && model.inArea)
 
+const heldByFocus = (
+  model: typeof TooltipModel.Type,
+  props: TooltipProps
+): boolean => model.focused && props.keepOpenWhenFocused !== false
+
 // `$` in any handler of the Tooltip's `update`: a tag's `$` fits the one
 // over the whole message type.
 type TooltipUpdate = Component.Update<
@@ -490,7 +499,7 @@ const left = (
   if (!shownBy($.props)) {
     return next.run(Command.interrupt(WaitBeforeOpening))
   }
-  if ($.model.focused) return next
+  if (heldByFocus($.model, $.props)) return next
   return next.run(
     WaitBeforeClosing.make({ delay: $.props.closeDelay ?? 0 })
   )
@@ -788,7 +797,7 @@ export const Tooltip = Html.component({
         ? $.evolve({ instant: null }).emit(requestedOpen)
         : $.model,
     CompletedWaitBeforeClosing: ($) =>
-      shownBy($.props) && !hoveredBy($.model, $.props) && !$.model.focused
+      shownBy($.props) && !hoveredBy($.model, $.props) && !heldByFocus($.model, $.props)
         ? $.evolve({ instant: null }).emit(requestedClose)
         : $.model,
     // The shown tooltips of the group changed. Its turn follows whether it
