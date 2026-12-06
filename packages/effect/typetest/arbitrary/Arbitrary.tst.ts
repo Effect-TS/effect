@@ -58,6 +58,12 @@ describe("Arbitrary", () => {
     expect(Arbitrary.array(stringOrNumber, { minLength: 1, maxLength: 50 })).type.toBe<
       Arbitrary.Arbitrary<Array<string | number>>
     >()
+    expect(Arbitrary.array(Arbitrary.all({ id: strings }), {
+      uniqueBy: (item) => {
+        expect(item).type.toBe<{ id: string }>()
+        return item.id
+      }
+    })).type.toBe<Arbitrary.Arbitrary<Array<{ id: string }>>>()
     const commands = Arbitrary.array(Arbitrary.Constant({ _tag: "Stop" }))
     expect(commands).type.toBe<Arbitrary.Arbitrary<Array<{ readonly _tag: "Stop" }>>>()
     expect(Arbitrary.all([commands, strings])).type.toBe<

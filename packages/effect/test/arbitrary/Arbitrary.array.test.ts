@@ -93,6 +93,49 @@ describe("Arbitrary array shrinking", () => {
     assert.doesNotThrow(() => Arbitrary.array(item, { maxLength: 0xffffffff }))
   })
 
+  it.effect("retries colliding IDs when generating arrays of composed elements", () =>
+    Effect.gen(function*() {
+      const item = Arbitrary.all({
+        id: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))),
+        label: Arbitrary.schema(Schema.String.check(Schema.isMaxLength(4)))
+      })
+      const array = Arbitrary.array(item, { minLength: 8, maxLength: 8, uniqueBy: (item) => item.id })
+      const samples = yield* Arbitrary.sampleEffect(array, { count: 20, seed: 1 })
+      for (const sample of samples) {
+        assert.lengthOf(sample, 8)
+        assert.strictEqual(new Set(sample.map((item) => item.id)).size, 8)
+      }
+    }))
+
+  it.effect("discards an array when an element exhausts its collision retries", () =>
+    Effect.gen(function*() {
+      const array = Arbitrary.array(Arbitrary.Constant(0), { minLength: 2, maxLength: 2, uniqueBy: (n) => ({ n }) })
+      const result = yield* Arbitrary.checkEffect(array, () => true, { runs: 1, maxDiscards: 0, seed: 0 })
+      assert.strictEqual(result._tag, "Exhausted")
+    }))
+
+  for (const [name, minLength, seed, maxShrinks] of [["fixed", 3, 242, 3], ["variable", 2, 6, 4]] as const) {
+    it.effect(`shrinks through colliding element keys within maxShrinks (${name} length)`, () =>
+      Effect.gen(function*() {
+        const item = Arbitrary.schema(Schema.Literals([8, 1, 0, 2]), {
+          shrink: (n) => n === 8 ? [2, 1] as const : n === 1 ? [0] as const : []
+        })
+        const array = Arbitrary.array(item, { minLength, maxLength: 3, uniqueBy: (n) => ({ n }) })
+        const seen: Array<Array<number>> = []
+        const result = yield* Arbitrary.checkEffect(array, (values) => {
+          seen.push(values)
+          return values.length < 3
+        }, { runs: 1, size: 3, seed, maxShrinks })
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") {
+          assert.deepStrictEqual(result.initialInput, [8, 1, 2])
+          if (name === "variable") assert.isAbove(result.initialInput.length, minLength)
+          assert.isTrue(seen.every((values) => new Set(values).size === values.length))
+          assert.deepStrictEqual(result.shrunkInput, [0, 1, 2])
+        }
+      }))
+  }
+
   it.effect("honors minima at size zero, maxima and exact lengths", () =>
     Effect.gen(function*() {
       for (const options of [{}, { minLength: 3 }, { maxLength: 2 }, { minLength: 2, maxLength: 2 }]) {

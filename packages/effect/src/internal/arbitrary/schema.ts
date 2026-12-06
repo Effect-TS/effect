@@ -661,7 +661,8 @@ const makeUniqueAdder = (): (value: any) => boolean => {
   }
 }
 
-const makeUniqueAdderBy = (
+/** @internal */
+export const makeUniqueAdderBy = (
   uniqueBy: (value: any) => unknown
 ): (value: any) => boolean => {
   const add = makeUniqueAdder()
