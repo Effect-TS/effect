@@ -108,7 +108,8 @@ export interface Transitions {
 
 /** @internal */
 export interface Attachable {
-  readonly "~attach": (rec: Rec) => void
+  /** `was` is the mount the element had before, if this replaces it. */
+  readonly "~attach": (rec: Rec, was?: Attachable) => void
   readonly "~detach": (rec: Rec) => void
 }
 
@@ -2056,7 +2057,7 @@ const patchElement = (
       was!["~detach"](rec)
     } else {
       if (was === undefined) inst.live++
-      mount["~attach"](rec)
+      mount["~attach"](rec, was)
     }
   }
 }
