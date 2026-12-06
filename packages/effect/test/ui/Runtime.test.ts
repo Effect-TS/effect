@@ -7755,6 +7755,48 @@ describe("Runtime", () => {
         assert.deepStrictEqual(events, ["build 1"])
         assert.strictEqual(root.text(), "gone")
       })))
+
+    it.effect("a key change restarts the latest Subscription declaration against the replacement Layer without evaluating it again", () =>
+      provideHost(Effect.gen(function*() {
+        const declared: Array<string> = []
+        const attached: Array<string> = []
+        const Watching = Component.define({
+          name: "Watching",
+          props: Schema.Struct({ room: Schema.String }),
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, keepA) => keepA,
+          subscriptions: ({ model, props }) => {
+            declared.push(`${props.room}:${model}`)
+            return (props.room === "a" ? ["a", "b", "c"] : ["c", "b", "a"])
+              .filter((name) => model || name !== "a")
+              .map((name) =>
+                Subscription.direct<null, boolean, Greeter>(name, undefined, null, (context, { emit }) => {
+                  const room = Context.get(context, Greeter).room
+                  attached.push(`${name}@${room}`)
+                  if (name === "c" && room === "b") emit(false)
+                  // Cleanup messages must be ignored after the subscription is removed.
+                  return () => name === "a" && emit(false)
+                })
+              )
+          },
+          view: (h) => h.text(h.props.room)
+        })
+        const root = yield* TestHost.mount(
+          Component.provide(Watching, {
+            key: (props) => props.room,
+            layer: (room) => Layer.succeed(Greeter, { room })
+          }),
+          { room: "a" }
+        )
+        yield* TestHost.settle
+        root.setProps({ room: "b" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(declared, ["a:true", "b:true", "b:false"])
+        assert.deepStrictEqual(attached, ["a@a", "b@a", "c@a", "c@b", "b@b"])
+      })))
   })
 
   it.effect("each provided Layer build is stamped with the flush it began in", () =>

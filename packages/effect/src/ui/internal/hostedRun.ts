@@ -97,7 +97,7 @@ export const first = function(this: Host, host: Inst): void {
  *
  * @internal
  */
-export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq) {
+export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq, swapped) {
   const apply = (): void => {
     const hosted = host.hosted
     if (hosted === undefined || host.closed) return
@@ -111,7 +111,7 @@ export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, 
     }
   }
   if (!host.hold?.(apply)) apply()
-  if (!host.closed) Object.getPrototypeOf(this)["~sync"].call(this, host, next, seq)
+  if (!host.closed) Object.getPrototypeOf(this)["~sync"].call(this, host, next, seq, swapped)
 }
 
 /**
