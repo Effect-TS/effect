@@ -52,6 +52,7 @@ import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
 import type { SlotResult } from "./slotStatus.ts"
 import * as subscriptionKeys from "./subscriptions.ts"
+import { mergeTypes } from "./viewTransition.ts"
 
 /**
  * One instance between steps, as the engine records it: everything a Story or
@@ -1488,7 +1489,11 @@ export const apply = <Props, Model, Msg, Events>(
   story: State<Props, Model, Msg, Events>,
   next: Component.Next<Model, Msg, Events, any>
 ): State<Props, Model, Msg, Events> => {
-  let out = update(story, { model: next.model })
+  // The transition is asked for before the commands run, as the runtime does.
+  let out = update(story, {
+    model: next.model,
+    viewTransition: mergeTypes(story.viewTransition, next.viewTransition)
+  })
   for (const command of next.commands) {
     const decision = schedule.schedule(toEntries(out.pending), command)
     if (decision.interrupt.length > 0) {
@@ -1532,12 +1537,6 @@ export const apply = <Props, Model, Msg, Events>(
   const sends = next.sends?.filter((send) => delivered(out, send)) ?? []
   if (sends.length > 0) out = update(out, { sent: [...out.sent, ...sends] })
   for (const list of next.lists ?? []) out = applyList(out, list)
-  if (next.viewTransition !== undefined) {
-    const before = out.viewTransition
-    out = update(out, {
-      viewTransition: before === undefined ? next.viewTransition : [...new Set([...before, ...next.viewTransition])]
-    })
-  }
   return out
 }
 

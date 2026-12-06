@@ -103,10 +103,7 @@ export abstract class Cursor {
     } = () => ({})
   ): this {
     engine.checkBefore(this.state, this.name(step), kind)
-    // The step's own `update` calls are the only ones its view transition comes from.
-    const start = this.state.viewTransition === undefined
-      ? this.state
-      : engine.update(this.state, { viewTransition: undefined })
+    const start = withoutTransition(this.state)
     const next = f(start)
     const { defaultPrevented = false, interaction } = after()
     const pruned = next === start
@@ -167,15 +164,14 @@ export abstract class Cursor {
     const step = this.name("shared")
     const given = (state: engine.State<any, any, any, any>) =>
       engine.update(state, {
-        shared: engine.withShared(state, [[provider, value]], step),
-        viewTransition: undefined
+        shared: engine.withShared(state, [[provider, value]], step)
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
       const state = given(this.state)
       const pruned = engine.pruneSharing(state, this.module)
       if (pruned === state) {
-        return this.replace(this.givenShared(engine.endKeptSharing(state), step))
+        return this.replace(this.givenShared(engine.endKeptSharing(withoutTransition(state)), step))
       }
       return this.act("shared", "message", () => pruned)
     }
@@ -475,6 +471,10 @@ export abstract class Cursor {
     return this
   }
 }
+
+// A step's view transition comes only from its own `update` calls, so each step starts without one.
+const withoutTransition = (state: engine.State<any, any, any, any>) =>
+  state.viewTransition === undefined ? state : engine.update(state, { viewTransition: undefined })
 
 const describeTransition = (asked: ReadonlyArray<string> | undefined): string =>
   asked === undefined
