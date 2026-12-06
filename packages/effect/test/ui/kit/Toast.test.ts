@@ -512,7 +512,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
-  it.effect("any tap in the viewport holds toasts open and paused until a press outside or none remain", () =>
+  it.effect("any tap in the viewport holds toasts open and paused until a tap outside, one toast left or none", () =>
     Effect.gen(function*() {
       const { byId, region, root } = yield* mountPage(200, { limit: 3 })
       const expanded = () => region.hasAttribute("data-expanded")
@@ -536,7 +536,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait
       assert.isNull(byId("t1"))
 
-      // Dismissing through an action holds the remaining toasts open, even just one.
+      // Dismissing through an action holds the remaining toasts open while two show.
       post.click()
       post.click()
       post.click()
@@ -549,38 +549,54 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNotNull(byId("t3"))
       assert.isNotNull(byId("t2"))
 
+      // A stack that drops to one releases it, so the last toast times out.
       tap(byId("close-t3")!)
       yield* tick
       assert.isNull(byId("t3"))
-      assert.isTrue(expanded())
-
-      // Closing the last toast must not leave the next toast paused.
-      tap(byId("close-t2")!)
-      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
       assert.isNull(byId("t2"))
+
+      // A tap holds a lone toast. Closing it must not leave the next toast paused.
+      post.click()
+      yield* tick
+      byId("t5")!.click()
+      yield* tick
+      assert.isFalse(expanded())
+      tap(byId("t5")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(byId("close-t5")!)
+      yield* tick
+      assert.isNull(byId("t5"))
       assert.isFalse(expanded())
       post.click()
       yield* tick
       assert.isFalse(expanded())
-      byId("t5")!.click()
-      yield* tick
-      assert.isFalse(expanded())
 
-      // An outside touch or a zero limit releases tap expansion.
-      tap(byId("t5")!)
+      // A touch outside that scrolls or drags keeps tap expansion; a tap
+      // outside or a zero limit releases it.
+      tap(byId("t6")!)
       yield* tick
       assert.isTrue(expanded())
       pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointercancel", 0, 0)
+      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointermove", 30)
+      pointer(document.body, "pointerup", 30, 0)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(document.body)
       yield* tick
       assert.isFalse(expanded())
-      tap(byId("t5")!)
+      tap(byId("t6")!)
       yield* tick
       assert.isTrue(expanded())
       root.setProps({ timeout: 200, limit: 0 })
       yield* tick
       assert.isFalse(expanded())
       yield* wait
-      assert.isNull(byId("t5"))
+      assert.isNull(byId("t6"))
     }))
 
   it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
