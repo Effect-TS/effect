@@ -208,7 +208,26 @@ class Edits {
     if (this.patched(node, name, value)) return
     if (this.keeps(node, name, value, report)) {
       keeping(node, name, value, () => this.setProp(node, name, value))
-    } else this.setProp(node, name, value)
+      return
+    }
+    const field = node as HTMLTextAreaElement
+    if (
+      name === "value" && field.localName === "textarea" &&
+      this.adopted.has(field) && field.value === value
+    ) {
+      // Assigning even the same value sets the textarea's dirty value flag,
+      // so removing server-rendered child text cannot clear its live value.
+      const { selectionStart, selectionEnd, selectionDirection } = field
+      field.value = value
+      if (
+        field.selectionStart !== selectionStart ||
+        field.selectionEnd !== selectionEnd ||
+        field.selectionDirection !== selectionDirection
+      ) {
+        field.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      }
+    }
+    this.setProp(node, name, value)
   }
   take(node: Node, tag: string): void {
     if (
