@@ -239,7 +239,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
     // A placement that can't start shows the failure, in place of any server nodes it holds.
     entry.holds = false
-    show(owner, placed)
+    show(owner, placed, false)
   }
   const resumed = () => {
     entry.unwatch = undefined
@@ -295,12 +295,12 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (entry.placed !== undefined) show(owner, entry.placed)
 }
 
-// Draws `placed` again, with what its child shows now, and the server's nodes it holds.
-const show = (owner: Inst, placed: Rec): void => {
+// Draws `placed` again, with what its child shows now, and the server's nodes it holds when it adopts them.
+const show = (owner: Inst, placed: Rec, adopt?: boolean): void => {
   const tree = owner.tree
   const go = () => Kernel.settle(owner, placed, undefined)
   if (tree.resumePlace === undefined) go()
-  else tree.resumePlace(placed, go)
+  else tree.resumePlace(placed, go, adopt)
   Kernel.wake(tree)
 }
 

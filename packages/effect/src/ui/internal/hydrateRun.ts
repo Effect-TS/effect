@@ -208,23 +208,26 @@ export const make = (
     shipped.cancelPending(false)
     settled()
   }
-  // Builds the held placement's child with the server's nodes, or drops them when `go` is undefined.
-  const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void) => {
-    const range = adoption?.resume(rec.kids![0]!.node)
-    if (go !== undefined) {
-      const outer = active
-      const wasResuming = resuming
-      active = range
-      if (range !== undefined) use(host, range.host)
-      resuming = true
-      try {
-        go()
-      } finally {
-        resuming = wasResuming
-        active = outer
-        use(host, outer?.host ?? base)
-      }
+  // Runs `go` building over the server's nodes in `range`, or with fresh ones when it doesn't adopt,
+  // as a failure fallback, which must not take the served controls and what was typed in them.
+  const within = (range: Adopting | undefined, adopt: boolean, go: () => void) => {
+    const outer = active
+    const wasResuming = resuming
+    active = adopt ? range : undefined
+    use(host, active?.host ?? base)
+    resuming = adopt
+    try {
+      go()
+    } finally {
+      resuming = wasResuming
+      active = outer
+      use(host, outer?.host ?? base)
     }
+  }
+  // Builds the held placement's child with the server's nodes, or drops them when `go` is undefined.
+  const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void, adopt = true) => {
+    const range = adoption?.resume(rec.kids![0]!.node)
+    if (go !== undefined) within(range, adopt, go)
     placing.delete(path)
     range?.done()
     held.delete(rec)
@@ -261,7 +264,8 @@ export const make = (
       state: shipped()?.inline(component, from[path]) ?? from[path],
       reported: from["~reported"]?.[path]
     }, component)
-    const go = (exit: Exit.Exit<Decoded, unknown>) => {
+    // Without `adopt`, the child failed to resolve and its fallback replaces the server's nodes.
+    const go = (exit: Exit.Exit<Decoded, unknown>, adopt = true) => {
       const tree = owner.tree
       drops.delete(rec)
       tree.schedule(() => {
@@ -270,17 +274,10 @@ export const make = (
         const range = adoption?.resume(placeholder)
         if (rec.inst === owner && !owner.closed && !tree.closed) {
           decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-          resumed.add(rec)
-          const outer = active
-          active = range
-          if (range !== undefined) use(host, range.host)
-          resuming = true
+          if (adopt) resumed.add(rec)
           try {
-            Kernel.settle(owner, rec, at)
+            within(range, adopt, () => Kernel.settle(owner, rec, at))
           } finally {
-            resuming = false
-            active = outer
-            use(host, outer?.host ?? base)
             decoded.delete(path)
           }
         }
@@ -304,7 +301,7 @@ export const make = (
         if (!drops.delete(rec)) return
         const page = lazy.componentOf(component)
         if (rec.inst !== owner || page === undefined) {
-          return go(Exit.interrupt())
+          return go(Exit.interrupt(), false)
         }
         run(decode(page, from, path, shipped()?.lookup))
       }
@@ -315,7 +312,7 @@ export const make = (
       const ready = () => {
         if (!drops.delete(rec)) return
         const page = implementationOf(owner.env, component)
-        if (rec.inst !== owner || page === undefined) return go(Exit.interrupt())
+        if (rec.inst !== owner || page === undefined) return go(Exit.interrupt(), false)
         run(decode(page, from, path, shipped()?.lookup))
       }
       owner.env.waiting.push(ready)
@@ -399,10 +396,10 @@ export const make = (
           held.set(rec, path)
           return true
         }
-        tree.resumePlace = (rec, go) => {
+        tree.resumePlace = (rec, go, adopt) => {
           const path = held.get(rec)
           if (path === undefined || placing.get(path)?.[1] !== rec) return go()
-          resumePlace(path, rec, go)
+          resumePlace(path, rec, go, adopt)
         }
         const work = tree.work
         tree.work = (idle) => {

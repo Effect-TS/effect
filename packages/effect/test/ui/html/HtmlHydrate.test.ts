@@ -974,36 +974,74 @@ describe("HtmlHydrate", () => {
         assert.strictEqual(comments(app), 0)
       }).pipe(Effect.scoped))
 
-    it.effect("replaces a Feature's held nodes with its fallback when its owner's Layer fails", () =>
-      Effect.gen(function*() {
-        let gate: Effect.Effect<void, string> = Effect.void
-        const Failing = Component.provide(Placed, Layer.effectDiscard(Effect.suspend(() => gate)), {
-          onFailure: () => Failed.Failed()
-        })
-        const App = Html.component({
-          name: "App",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.main(Failing(h, {}))
-        }).pipe(Component.provide(Panel.toLayer(List)))
-        const rendered = yield* HtmlServer.renderToHtml(App, {})
-        const latch = yield* Deferred.make<void>()
-        gate = Effect.andThen(Deferred.await(latch), Effect.fail("offline"))
-        const app = yield* container(rendered.html)
-        const server = [...app.querySelectorAll("*")]
-        const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
-        yield* tick
-        sameElements(app, server)
-        yield* Deferred.succeed(latch, undefined)
-        yield* root.adopted
-        assert.strictEqual(app.innerHTML, "<main><section><p>failed</p></section></main>")
-        const [main, section] = server
-        assert.strictEqual(app.querySelector("main"), main)
-        assert.strictEqual(app.querySelector("section"), section)
-      }).pipe(Effect.scoped))
+    for (const bound of [false, true]) {
+      it.effect(`gives a ${bound ? "bound " : ""}Feature's failure fallback fresh nodes when its owner's Layer fails`, () =>
+        Effect.gen(function*() {
+          let gate: Effect.Effect<void, string> = Effect.void
+          const Field = Html.component({
+            name: "Field",
+            props: Panel.props,
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.input.value("server")
+          })
+          const fallback = (h: Html.H<typeof Failed.Type>) => (result: { readonly _tag: string }) =>
+            result._tag === "Failure" ? h.input.value("failed") : h.p("loading")
+          const Failing = Component.provide(
+            Html.component({
+              name: "Section",
+              model: Schema.Null,
+              message: Failed,
+              children: () => ({ panel: Component.child(Panel, { key: "b" }) })
+            }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) =>
+                h.section(
+                  bound
+                    ? h.children.panel({ fallback: fallback(h) })
+                    : Panel.render(h, { key: "p", props: {}, fallback: fallback(h) })
+                )
+            }),
+            Layer.effectDiscard(Effect.suspend(() => gate)),
+            { onFailure: () => Failed.Failed() }
+          )
+          const App = Html.component({
+            name: "App",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.main(Failing(h, {}))
+          }).pipe(Component.provide(Panel.toLayer(Field)))
+          const rendered = yield* HtmlServer.renderToHtml(App, {})
+          const latch = yield* Deferred.make<void>()
+          gate = Effect.andThen(Deferred.await(latch), Effect.fail("offline"))
+          const app = yield* container(rendered.html)
+          const server = [...app.querySelectorAll("*")]
+          const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+          yield* tick
+          sameElements(app, server)
+          const served = app.querySelector("input")!
+          served.value = "typed"
+          served.dispatchEvent(new Event("input", { bubbles: true }))
+          yield* Deferred.succeed(latch, undefined)
+          yield* root.adopted
+          yield* tick
+          const [main, section] = server
+          assert.strictEqual(app.querySelector("main"), main)
+          assert.strictEqual(app.querySelector("section"), section)
+          const input = app.querySelector("input")!
+          assert.notStrictEqual(input, served)
+          assert.strictEqual(input.value, "failed")
+          assert.strictEqual(app.querySelectorAll("input").length, 1)
+          assert.strictEqual(comments(app), 0)
+        }).pipe(Effect.scoped))
+    }
 
     it.effect("keeps a bound Feature child's nodes while its owner's Layer builds, then adopts them", () =>
       Effect.gen(function*() {
