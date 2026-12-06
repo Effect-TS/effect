@@ -1671,10 +1671,8 @@ const watch = (
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!current.open || event.defaultPrevented) return
-      if (
-        event.key === "Tab" && !current.nested && !event.altKey &&
-        !event.ctrlKey && !event.metaKey
-      ) {
+      const chord = event.altKey || event.ctrlKey || event.metaKey
+      if (event.key === "Tab" && !current.nested && !chord) {
         const anchor = returnTo()
         // Inert only until the browser has moved focus on from the anchor, so a refused close leaves it usable.
         node.inert = true
@@ -1698,8 +1696,7 @@ const watch = (
         ? null
         : document.getElementById(current.active)
       const hasValue = field.value !== ""
-      const plain = !event.shiftKey && !event.ctrlKey && !event.altKey &&
-        !event.metaKey
+      const plain = !chord && !event.shiftKey
       if (
         item !== null &&
         (event.key === "Enter" || (event.key === " " && !hasValue && plain))
@@ -1711,8 +1708,7 @@ const watch = (
       }
       const nav = keys(current.orientation, current.provider ?? rtl)
       if (
-        current.orientation === "vertical" && !event.altKey &&
-        !event.ctrlKey && !event.metaKey &&
+        current.orientation === "vertical" && !chord &&
         (event.key === nav.next || event.key === nav.previous)
       ) {
         event.preventDefault()
