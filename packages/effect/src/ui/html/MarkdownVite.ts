@@ -4,11 +4,12 @@
  *
  * Each module's default export is the encoded document; decode it with
  * `Markdown.decodeDocument` and render it with `Markdown.view`. Each module
- * also exports `frontmatter`: the checked fields when a `frontmatter` schema
- * applies to the file and it has a frontmatter block, and `undefined`
- * otherwise. One schema can apply to every file, or rules can choose one by
- * path. Source outside the vocabulary fails the build with the construct and
- * its line.
+ * also exports `frontmatter`: the checked raw string fields when a
+ * `frontmatter` schema applies to the file and it has a frontmatter block
+ * (decode them with the same schema when fields transform past strings), and
+ * `undefined` otherwise. One schema can apply to every file, or rules can
+ * choose one by path. Source outside the vocabulary fails the build with the
+ * construct and its line.
  *
  * Add `effect/ui/html/MarkdownContent` to `compilerOptions.types` for the
  * `*.md` module types.
@@ -158,7 +159,7 @@ export const markdown = (options: Options = {}): Plugin => {
       if (!id.endsWith(".md")) {
         return undefined
       }
-      const parsed = MarkdownParser.parseMarkdownWithFrontmatter(source, {
+      const parsed = MarkdownParser.parseMarkdownWithRawFrontmatter(source, {
         islands,
         inlineIslands,
         frontmatter: schemaFor(root, source, id)

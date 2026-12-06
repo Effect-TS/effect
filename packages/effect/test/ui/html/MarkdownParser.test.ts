@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Option, Schema } from "effect"
+import { DateTime, Effect, Option, Schema, SchemaGetter } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
 const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
@@ -661,15 +661,248 @@ describe("parseMarkdownWithFrontmatter", () => {
     )
   })
 
-  it("rejects a non-Struct frontmatter schema", () => {
-    const malformed = {
-      frontmatter: Schema.String
-    } as unknown as MarkdownParser.Options
+  it("returns the schema's decoded frontmatter values instead of raw strings", () => {
+    const Page = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString
+    })
+    const source = lines("---", "title: Hello", "order: 3", "---", "", "Body.")
 
-    expect(() => parseMarkdownWithFrontmatter("# Title", malformed))
-      .toThrowError(
-        "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+    const strict = parseMarkdownWithFrontmatter(source, { frontmatter: Page })
+    expect(strict.frontmatter).toStrictEqual(Option.some({ title: "Hello", order: 3 }))
+    expect(typeof Option.getOrThrow(strict.frontmatter).order).toBe("number")
+
+    const lenient = parseMarkdownLenient(source, { frontmatter: Page })
+    expect(lenient.frontmatter).toStrictEqual(Option.some({ title: "Hello", order: 3 }))
+    expect(typeof Option.getOrThrow(lenient.frontmatter).order).toBe("number")
+    expect(lenient.problems).toStrictEqual([])
+  })
+
+  it("applies field transformations, optionals, literals, and decoding defaults", () => {
+    const Post = Schema.Struct({
+      title: Schema.Trim,
+      draft: Schema.BooleanLiterals,
+      published: Schema.DateFromString,
+      updated: Schema.DateTimeUtcFromString,
+      category: Schema.Literals(["guide", "release"]),
+      subtitle: Schema.optionalKey(Schema.String),
+      summary: Schema.optional(Schema.Trim),
+      priority: Schema.NumberFromString.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("10"))
+      ),
+      featured: Schema.BooleanLiterals.pipe(
+        Schema.withDecodingDefault(Effect.succeed("false"))
       )
+    })
+
+    const { frontmatter } = parseMarkdownWithFrontmatter(
+      lines(
+        "---",
+        "title: \"  Release Notes  \"",
+        "draft: yes",
+        "published: 2026-08-01T00:00:00.000Z",
+        "updated: 2026-08-02",
+        "category: release",
+        "---",
+        "",
+        "Prose."
+      ),
+      { frontmatter: Post }
+    )
+
+    expect(frontmatter).toStrictEqual(
+      Option.some({
+        title: "Release Notes",
+        draft: true,
+        published: new Date("2026-08-01T00:00:00.000Z"),
+        updated: DateTime.makeUnsafe("2026-08-02"),
+        category: "release",
+        priority: 10,
+        featured: false
+      })
+    )
+  })
+
+  it("populates decoding defaults for an empty frontmatter block", () => {
+    const Defaults = Schema.Struct({
+      title: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Untitled"))),
+      order: Schema.NumberFromString.pipe(Schema.withDecodingDefault(Effect.succeed("0")))
+    })
+
+    const { frontmatter } = parseMarkdownWithFrontmatter(
+      lines("---", "---", "", "Body."),
+      { frontmatter: Defaults }
+    )
+
+    expect(frontmatter).toStrictEqual(Option.some({ title: "Untitled", order: 0 }))
+  })
+
+  it("decodes schemas derived from structs via brand, refine, decodeTo, and Class", () => {
+    const Base = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString
+    })
+    const Branded = Base.pipe(Schema.brand("PageFrontmatter"))
+    const Refined = Base.pipe(
+      Schema.refine((value): value is typeof value => value.order > 0, {
+        message: "order must be positive"
+      })
+    )
+    const Summary = Schema.Struct({
+      heading: Schema.String,
+      rank: Schema.Number
+    })
+    const Transformed = Base.pipe(
+      Schema.decodeTo(Summary, {
+        decode: SchemaGetter.transform((value) => ({
+          heading: value.title.toUpperCase(),
+          rank: value.order * 10
+        })),
+        encode: SchemaGetter.transform((value) => ({
+          title: value.heading.toLowerCase(),
+          order: value.rank / 10
+        }))
+      })
+    )
+    class PageClass extends Schema.Class<PageClass>("PageClass")({
+      title: Schema.String,
+      order: Schema.NumberFromString
+    }) {}
+
+    const source = lines("---", "title: Hello", "order: 3", "---")
+
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Branded }).frontmatter)
+      .toStrictEqual(Option.some({ title: "Hello", order: 3 }))
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Refined }).frontmatter)
+      .toStrictEqual(Option.some({ title: "Hello", order: 3 }))
+    expect(parseMarkdownWithFrontmatter(source, { frontmatter: Transformed }).frontmatter)
+      .toStrictEqual(Option.some({ heading: "HELLO", rank: 30 }))
+
+    const classResult = parseMarkdownWithFrontmatter(source, { frontmatter: PageClass })
+    expect(Option.isSome(classResult.frontmatter)).toBe(true)
+    if (Option.isSome(classResult.frontmatter)) {
+      expect(classResult.frontmatter.value).toBeInstanceOf(PageClass)
+      expect(classResult.frontmatter.value.title).toBe("Hello")
+      expect(classResult.frontmatter.value.order).toBe(3)
+    }
+
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: Hello", "order: 3", "extra: nope", "---"),
+        { frontmatter: Transformed }
+      )
+    ).toThrowError(
+      /Unknown frontmatter field "extra" \(line 4\)\. Allowed fields: title, order\./
+    )
+    expect(() =>
+      parseMarkdownWithFrontmatter(
+        lines("---", "title: Hello", "order: 0", "---"),
+        { frontmatter: Refined }
+      )
+    ).toThrowError(/Invalid frontmatter \(line 1\)/)
+  })
+
+  it("reports invalid transforming frontmatter in lenient mode with None and preserves diagnostics", () => {
+    const Page = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite())
+    })
+    const source = lines("---", "title: Hello", "order: abc", "---", "", "# Heading")
+
+    const { document, frontmatter, problems } = parseMarkdownLenient(source, { frontmatter: Page })
+
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
+    expect(problems).toHaveLength(1)
+    expect(problems[0].line).toBe(3)
+    expect(problems[0].message).toMatch(/Invalid frontmatter \(line 3\)/)
+  })
+
+  it("reports the offending field line for Schema.Class and single or nested Schema.decodeTo", () => {
+    const Base = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite())
+    })
+    const Summary = Schema.Struct({
+      heading: Schema.String,
+      rank: Schema.Number
+    })
+    const Transformed = Base.pipe(
+      Schema.decodeTo(Summary, {
+        decode: SchemaGetter.transform((value) => ({
+          heading: value.title,
+          rank: value.order
+        })),
+        encode: SchemaGetter.transform((value) => ({
+          title: value.heading,
+          order: value.rank
+        }))
+      })
+    )
+    const DoubleTransformed = Transformed.pipe(
+      Schema.decodeTo(
+        Schema.Struct({
+          label: Schema.String,
+          score: Schema.Number
+        }),
+        {
+          decode: SchemaGetter.transform((value) => ({
+            label: value.heading,
+            score: value.rank * 2
+          })),
+          encode: SchemaGetter.transform((value) => ({
+            heading: value.label,
+            rank: value.score / 2
+          }))
+        }
+      )
+    )
+    class PageClass extends Schema.Class<PageClass>("PageClass")({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite())
+    }) {}
+
+    const source = lines("---", "title: Hello", "order: bad", "---", "", "# Heading")
+
+    for (const schema of [PageClass, Transformed, DoubleTransformed]) {
+      try {
+        parseMarkdownWithFrontmatter(source, { frontmatter: schema })
+        expect.unreachable()
+      } catch (error) {
+        expect(error).toBeInstanceOf(MarkdownParser.ParseError)
+        expect(error).toMatchObject({
+          _tag: "ParseError",
+          line: 3,
+          message: expect.stringMatching(/Invalid frontmatter \(line 3\)/)
+        })
+      }
+
+      const lenient = parseMarkdownLenient(source, { frontmatter: schema })
+      expect(lenient.frontmatter).toStrictEqual(Option.none())
+      expect(lenient.document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
+      expect(lenient.problems).toHaveLength(1)
+      expect(lenient.problems[0].line).toBe(3)
+      expect(lenient.problems[0].message).toMatch(/Invalid frontmatter \(line 3\)/)
+    }
+  })
+
+  it("rejects a non-Struct frontmatter schema", () => {
+    for (
+      const schema of [
+        Schema.String,
+        Schema.Record(Schema.String, Schema.String),
+        Schema.ObjectKeyword
+      ]
+    ) {
+      const malformed = {
+        frontmatter: schema
+      } as unknown as MarkdownParser.Options
+
+      expect(() => parseMarkdownWithFrontmatter("# Title", malformed))
+        .toThrowError(
+          "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+        )
+    }
   })
 
   it("keeps body line numbers after the frontmatter block", () => {

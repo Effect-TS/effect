@@ -120,13 +120,11 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
         throw new Error(`No text for the island "${name}"`)
     }
   }
-  const meta = Schema.decodeUnknownSync(Frontmatter)(
-    Option.getOrThrow(
-      MarkdownParser.parseMarkdownWithFrontmatter(source, {
-        islands: Islands,
-        frontmatter: Frontmatter
-      }).frontmatter
-    )
+  const meta = Option.getOrThrow(
+    MarkdownParser.parseMarkdownWithFrontmatter(source, {
+      islands: Islands,
+      frontmatter: Frontmatter
+    }).frontmatter
   )
   const dates = byline(meta).map(({ label, text }) => `${label} ${text}`)
   return source.replace(

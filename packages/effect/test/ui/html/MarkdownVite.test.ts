@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Schema } from "effect"
+import { DateTime, Effect, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
@@ -50,6 +50,61 @@ describe("markdown", () => {
       .toContain(
         "export const frontmatter = undefined"
       )
+  })
+
+  it("validates transforming frontmatter schemas and emits JSON-safe raw fields", () => {
+    const Page = Schema.Struct({
+      title: Schema.String,
+      order: Schema.NumberFromString.check(Schema.isFinite()),
+      id: Schema.BigIntFromString,
+      published: Schema.DateTimeUtcFromString,
+      draft: Schema.BooleanLiterals.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("false"))
+      )
+    })
+    const plugin = markdown({ frontmatter: Page })
+
+    const compiled = plugin.transform(
+      lines(
+        "---",
+        "title: Hello",
+        "order: 3",
+        "id: 9007199254740993",
+        "published: 2026-08-01",
+        "---",
+        "",
+        "# Hello"
+      ),
+      "/site/src/content/hello.md"
+    )
+    expect(compiled).toBeDefined()
+    const frontmatterLine = compiled!.code.split("\n")[1]
+    expect(frontmatterLine).toBe(
+      "export const frontmatter = {\"title\":\"Hello\",\"order\":\"3\",\"id\":\"9007199254740993\",\"published\":\"2026-08-01\"}"
+    )
+
+    const raw: unknown = JSON.parse(frontmatterLine.slice("export const frontmatter = ".length))
+    expect(Schema.decodeUnknownSync(Page)(raw)).toStrictEqual({
+      title: "Hello",
+      order: 3,
+      id: 9007199254740993n,
+      published: DateTime.makeUnsafe("2026-08-01"),
+      draft: false
+    })
+
+    expect(() =>
+      plugin.transform(
+        lines(
+          "---",
+          "title: Hello",
+          "order: not-a-number",
+          "id: 1",
+          "published: 2026-08-01",
+          "---"
+        ),
+        "/site/src/content/bad.md"
+      )
+    ).toThrowError(/Invalid frontmatter \(line 3\)/)
   })
 
   it("leaves non-markdown modules untouched", () => {
