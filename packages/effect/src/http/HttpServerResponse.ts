@@ -1581,7 +1581,8 @@ export const fromWeb = (
         Body.raw(body, { contentType, contentLength }) :
         Body.stream(
           Stream.fromReadableStream({
-            evaluate: () => body,
+            // `Response.clone` replaces the body, so read it when the stream starts.
+            evaluate: () => response.body!,
             onError: (e) => e
           }),
           contentType,

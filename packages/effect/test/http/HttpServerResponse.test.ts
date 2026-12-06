@@ -250,6 +250,14 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
+  it("fromWeb reads the current body after the source is cloned", async () => {
+    const upstream = new Response("body")
+    const response = HttpServerResponse.fromWeb(upstream)
+    upstream.clone()
+
+    assert.strictEqual(await HttpServerResponse.toWeb(response).text(), "body")
+  })
+
   it("fromWeb with raw passes the original body to toWeb", () => {
     const upstream = new Response("body")
     const response = HttpServerResponse.fromWeb(upstream, { raw: true })
