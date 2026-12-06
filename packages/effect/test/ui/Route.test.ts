@@ -482,10 +482,10 @@ describe("Route", () => {
       Person: Route.make("/people/:slug", { params: { slug: Schema.String } }),
       Files: Route.make("/files/*")
     })
-    for (const slug of ["", ".", ".."]) {
-      assert.throws(() => routes.Root.href({ params: { slug } }), /can't print .* as its :slug param/)
-      assert.throws(() => routes.Posts.href({ params: { slug } }), /can't print .* as its :slug param/)
-      assert.throws(() => routes.Person.href({ params: { slug } }), /can't print .* as its :slug param/)
+    for (const route of [routes.Root, routes.Posts, routes.Person]) {
+      for (const slug of ["", ".", ".."]) {
+        assert.throws(() => route.href({ params: { slug } }), /can't print .* as its :slug param/)
+      }
     }
     assert.strictEqual(routes.Files.href({ params: { "*": "a/" } }), "/files/a")
   })

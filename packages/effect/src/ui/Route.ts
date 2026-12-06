@@ -824,7 +824,6 @@ const build = (
           parts.push(segment.value)
         } else if (segment._tag === "Param") {
           const part = params[segment.name]!
-          // A URL can't hold these as a segment: they would parse as another route.
           if (isDotOrEmpty(part)) {
             throw new Error(`Route "${route.path}" can't print "${part}" as its :${segment.name} param`)
           }
