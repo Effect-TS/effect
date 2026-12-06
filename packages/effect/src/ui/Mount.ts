@@ -666,22 +666,22 @@ export const run = <Args, A, Node, R>(
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   Effect.suspend(() => {
     const issued: Any = (self as any)(options.args)
-    const kept = issued["~args"]
-    const state = kept.make(issued.args)
-    const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
-    const body = issued.run(options.node as never, issued.args, kept.changes(state), options.send as never)
-    return Effect.addFinalizer(() => Effect.sync(() => kept.close(state))).pipe(
-      Effect.andThen(
-        options.changes === undefined ? body : Effect.raceFirst(
-          body,
-          // Once the input ends the body keeps the last args, but a failure in it ends the body.
-          Stream.runForEach(options.changes, (args) =>
-            Effect.sync(() => {
-              if (state.latest !== args && !same(state.latest, args)) kept.publish(state, args)
-            })).pipe(Effect.andThen(Effect.never))
-        )
+    const state = mountArgs.make(issued.args)
+    const body = issued.run(options.node as never, issued.args, mountArgs.changes(state), options.send as never)
+    const changes = options.changes
+    let running = body
+    if (changes !== undefined) {
+      const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
+      // Once the input ends the body keeps the last args, but a failure in it ends the body.
+      running = Effect.raceFirst(
+        body,
+        Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            if (state.latest !== args && !same(state.latest, args)) mountArgs.publish(state, args)
+          })).pipe(Effect.andThen(Effect.never))
       )
-    )
+    }
+    return Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => mountArgs.close(state))), running)
   })
 
 /**
