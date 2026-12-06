@@ -479,6 +479,8 @@ export const parse = (
   let oldTip: BlockNode = document
   let lastMatched: BlockNode = document
   let allClosed = true
+  /** The outermost island whose closing fence an open comment may consume on this line. */
+  let deferredIsland: BlockNode | undefined
   let line = ""
   let lineNumber = 0
   let offset = 0
@@ -732,8 +734,9 @@ export const parse = (
         if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
-        // Defer to a nested comment, or to the fence start if the comment's containers don't continue.
+        // Defer to a nested comment; the fence start closes the island if the comment's containers don't continue.
         if (current().type === "comment") {
+          deferredIsland ??= block
           return MATCHED
         }
         closeDirective(block, fence)
@@ -907,13 +910,17 @@ export const parse = (
       return CONTAINER
     },
     (container) => {
-      // A fence that no continuation consumed, e.g. after a comment, closes the islands that directly enclose it.
+      // A fence deferred to a comment, or one after `-->`, closes the islands that directly enclose it.
       const fence = closingFence()
       if (fence === undefined) {
         return NONE
       }
-      let island: BlockNode | undefined
-      for (let block: BlockNode | undefined = container; block?.type === "directive"; block = block.parent) {
+      let island = deferredIsland
+      for (
+        let block = island === undefined ? container : undefined;
+        block?.type === "directive";
+        block = block.parent
+      ) {
         if (fence.length >= block.fenceLength) {
           island = block
         }
@@ -1006,6 +1013,7 @@ export const parse = (
     blank = false
     partialTab = false
     oldTip = current()
+    deferredIsland = undefined
     let container = document
     let consumed = false
     for (

@@ -479,14 +479,14 @@ describe("parseMarkdown", () => {
       ":::",
       "--> :::",
       ":::Note",
-      "> <!-- unclosed",
+      "- <!-- unclosed",
       ":::",
       ":::Note",
       "<!-- note -->:::",
       "Before<!-- note --> after."
     )
     const expected = parseMarkdown(
-      lines(":::Note", ":::", ":::Note", ">", ":::", ":::Note", ":::", "Before after."),
+      lines(":::Note", ":::", ":::Note", "-", ":::", ":::Note", ":::", "Before after."),
       options
     )
 
