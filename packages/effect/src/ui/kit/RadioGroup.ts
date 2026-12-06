@@ -29,7 +29,7 @@
  * checked item is disabled, `root` appends a hidden `<input>` after any
  * children already on the div and before children chained afterward.
  *
- * A required group also puts a visually hidden native radio in `root`, which
+ * A required group also puts a visually hidden native checkbox in `root`, which
  * the browser validates: while nothing is picked it blocks the form's
  * submission and matches `:invalid`, and the focus the browser gives it on
  * submit goes to the group's tab stop. A disabled group blocks nothing.
@@ -630,13 +630,14 @@ export const makeRadioGroup = <V extends string>(
         form: props.form
       })
 
-      // A nameless native radio the browser validates: with nothing picked it
-      // blocks the form's submission, and the focus the browser moves to it
-      // goes on to the group's tab stop. A group without one, all disabled,
+      // A nameless native checkbox the browser validates, as it doesn't
+      // validate a nameless radio: with nothing picked it blocks the form's
+      // submission, and the focus the browser moves to it goes on to the
+      // group's tab stop. A group without one, all disabled,
       // validates nothing.
       const validation = p.part("input", (b, tabStop: string) =>
         b
-          .attrs({ type: "radio", form: props.form, ...validator })
+          .attrs({ type: "checkbox", form: props.form, ...validator })
           .checked(checkedItem !== undefined)
           .on("focus", RadioGroupMessage.FocusedInput({ value: tabStop })))
 

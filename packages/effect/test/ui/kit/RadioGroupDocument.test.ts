@@ -158,7 +158,7 @@ describe("RadioGroup in a document", { concurrent: false }, () => {
       yield* tick
       const form = byId("form") as HTMLFormElement
       assert.isFalse(form.checkValidity())
-      form.querySelector<HTMLInputElement>("input[type=radio]")!.focus()
+      form.querySelector<HTMLInputElement>("input[type=checkbox]")!.focus()
       yield* tick
       assert.strictEqual(document.activeElement, byId("ssd"))
       byId("nvme").click()

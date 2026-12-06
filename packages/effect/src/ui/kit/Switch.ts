@@ -229,12 +229,14 @@ const state = <B extends Attributed<B>>(
  * disabled button no click.
  *
  * The switch's own attributes win over the ones the consumer set on the
- * builders, before the part or after it: `type`, `role`, `disabled`, the ARIA state
+ * builders, before the part or after it: `type`, `role`, the ARIA state
  * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
  * the thumb's `aria-hidden="true"`, which keeps its content out of the
  * switch's name, and the data attributes. That includes the ones a state
- * leaves absent, so a `disabled` on the consumer's button is removed unless
- * the `disabled` prop is set.
+ * leaves absent. A `disabled` set on the button before the part is removed
+ * unless the `disabled` prop is set. One added after it stays, and the root
+ * reports it, so `field.control(parts.root(h.button))` in a disabled field
+ * disables the switch too.
  *
  * @stability experimental
  * @category components
@@ -260,8 +262,10 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
     disabled: props.disabled === true,
     readOnly: props.readOnly === true,
     required: props.required === true,
+    // The consumer's `disabled` goes when the part is applied. One added
+    // afterward stays, such as a disabled field's around the part.
     root: (element) =>
-      element.children(hidden).forward((node) => {
+      element.disabled(props.disabled === true).children(hidden).forward((node) => {
         // By `onToggle` alone, not by the state: a read-only switch sets no
         // handler now, but the clash would only show once it became editable.
         if (onToggle !== undefined && node.handlers.click !== undefined) {
@@ -269,7 +273,8 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
             "Switch: the root already handles click, which onToggle would replace. Send the message from onToggle"
           )
         }
-        const root = state(node, props)
+        const disabled = props.disabled === true || node.elementAttrs.disabled !== undefined
+        const root = state(node, { ...props, disabled })
           .attrs({
             // Inside a form a button submits by default.
             type: "button",
@@ -280,7 +285,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
             // Never set: the native `disabled` reports it.
             "aria-disabled": undefined
           })
-          .disabled(props.disabled === true)
+          .disabled(disabled)
         const clickable = interactive && onToggle !== undefined
           ? root.on("click", () => onToggle({ checked: !props.checked }))
           : root
