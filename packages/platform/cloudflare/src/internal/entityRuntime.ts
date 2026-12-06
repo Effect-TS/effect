@@ -208,7 +208,10 @@ export const makeEntityRuntime = Effect.fnUntraced(function*(
     }
     const { handlers, server } = yield* Effect.gen(function*() {
       if (entitySql !== undefined) {
-        context = Context.merge(context, yield* Scope.provide(entitySql.make, scope))
+        context = Context.merge(
+          context,
+          yield* Scope.provide(entitySql.make(registration.durableObjectSqlClient), scope)
+        )
       }
       const handlers = yield* Effect.provideContext(registration.build, context)
       // Capture wrapper flags before the server takes a permit or writes a chunk.
