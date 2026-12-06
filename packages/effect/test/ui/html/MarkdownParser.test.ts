@@ -768,6 +768,17 @@ describe("parseMarkdownLenient", () => {
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
+    // Catch repeated indentation scans across nested list items.
+    const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
+    let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
+    for (let depth = 0; depth < 99; depth++) {
+      nested = [{
+        _tag: "List",
+        isOrdered: false,
+        startNumber: Option.none(),
+        items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
+      }]
+    }
     const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
       prose("a".repeat(n)),
       ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
@@ -793,7 +804,8 @@ describe("parseMarkdownLenient", () => {
       prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
       prose("x <br>\n".repeat(n / 7) + "x"),
       prose(":a{".repeat(n / 3)),
-      prose("x ::a{".repeat(n / 6) + "\"}")
+      prose("x ::a{".repeat(n / 6) + "\"}"),
+      [lists + " a" + ("\n" + " ".repeat(4000) + "b").repeat(1500), nested]
     ]
     for (const [source, blocks] of cases) {
       expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)

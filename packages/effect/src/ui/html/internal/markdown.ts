@@ -485,7 +485,7 @@ export const parse = (
   let lineNumber = 0
   let offset = 0
   let column = 0
-  let nextNonspace = 0
+  let nextNonspace = -1
   let nextNonspaceColumn = 0
   let indent = 0
   let indented = false
@@ -494,6 +494,12 @@ export const parse = (
 
   const current = (): BlockNode => tip ?? document
   const findNextNonspace = () => {
+    // The next nonspace column stays valid while consuming this whitespace run.
+    if (offset <= nextNonspace) {
+      indent = nextNonspaceColumn - column
+      indented = indent >= 4
+      return
+    }
     let i = offset
     let columns = column
     for (; isSpaceOrTab(line[i]); i++) {
@@ -1009,6 +1015,7 @@ export const parse = (
     lineNumber++
     offset = 0
     column = 0
+    nextNonspace = -1
     blank = false
     partialTab = false
     oldTip = current()
