@@ -10004,13 +10004,20 @@ export interface fromFormData<S extends Constraint> extends decodeTo<S, FormData
  *
  * The decoding process has two steps:
  *
- * 1. Parse `FormData` into a nested tree record.
+ * 1. Parse `FormData` into a nested tree record with `string` and `Blob` leaves.
  * 2. Decode the parsed value with the given schema.
  *
  * You can express nested values using bracket notation.
  *
  * If you want to decode string fields into non-string primitive values, use
  * `Schema.toCodecStringTree`.
+ *
+ * **Gotchas**
+ *
+ * `Schema.toCodecStringTree` also turns `Schema.File` into text fields, so the
+ * codec rejects native file parts. For forms that mix text fields and files,
+ * parse each text field with a schema such as `Schema.NumberFromString` and use
+ * `Schema.File` directly.
  *
  * **Example** (Decoding a flat structure)
  *
@@ -10053,7 +10060,7 @@ export interface fromFormData<S extends Constraint> extends decodeTo<S, FormData
  * Schema.decodeUnknownSync(schema)(formData) // => { a: "1", b: { c: "2", d: "3" } }
  * ```
  *
- * **Example** (Parsing non-string values)
+ * **Example** (Parsing values submitted as text)
  *
  * ```ts import.meta.vitest
  * import { Schema } from "effect"
@@ -10070,6 +10077,31 @@ export interface fromFormData<S extends Constraint> extends decodeTo<S, FormData
  * formData.append("a", "1")
  *
  * Schema.decodeUnknownSync(schema)(formData) // => { a: 1 }
+ * ```
+ *
+ * **Example** (Mixing text fields and native file parts)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ *
+ * const schema = Schema.fromFormData(
+ *   Schema.Struct({
+ *     count: Schema.NumberFromString,
+ *     file: Schema.File
+ *   })
+ * )
+ *
+ * const formData = new FormData()
+ * formData.append("count", "1")
+ * formData.append("file", new File(["hello"], "hello.txt"))
+ *
+ * const decoded = Schema.decodeUnknownSync(schema)(formData)
+ * decoded.count // => 1
+ * decoded.file instanceof File // => true
+ *
+ * const encoded = Schema.encodeSync(schema)(decoded)
+ * encoded.get("count") // => "1"
+ * encoded.get("file") instanceof File // => true
  * ```
  *
  * @stability stable
