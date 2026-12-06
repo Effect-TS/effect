@@ -705,11 +705,11 @@ export const toHttpEffect = <A, E, R>(
 ): Effect.Effect<
   Effect.Effect<
     HttpServerResponse.HttpServerResponse,
-    Request.Only<"Error", R> | Request.Only<"GlobalError", R> | HttpServerError.HttpServerError,
-    Scope.Scope | HttpServerRequest.HttpServerRequest | Request.Only<"Requires", R> | Request.Only<"GlobalRequires", R>
+    Request.Only<"Error" | "GlobalError", R> | HttpServerError.HttpServerError,
+    Scope.Scope | HttpServerRequest.HttpServerRequest | Request.Only<"Requires" | "GlobalRequires", R>
   >,
   Request.Without<E>,
-  Exclude<Request.Without<R>, HttpRouter> | Scope.Scope
+  Exclude<R, Request<string, unknown> | HttpRouter> | Scope.Scope
 > =>
   Effect.contextWith((context) =>
     Effect.map(
@@ -946,7 +946,7 @@ export declare namespace Request {
    * @category utility types
    * @since 4.0.0
    */
-  export type From<Kind extends string, R> = R extends infer T ? Request<Kind, T> : never
+  export type From<Kind extends string, R> = R extends unknown ? Request<Kind, R> : never
 
   /**
    * Extracts the payload types from request-level markers that have the supplied
@@ -956,7 +956,7 @@ export declare namespace Request {
    * @category utility types
    * @since 4.0.0
    */
-  export type Only<Kind extends string, A> = A extends Request<Kind, infer T> ? T : never
+  export type Only<Kind extends string, A> = A extends Request<Kind, unknown> ? A["type"] : never
 
   /**
    * Removes request-level markers from a union, leaving only ordinary requirement
@@ -966,7 +966,7 @@ export declare namespace Request {
    * @category utility types
    * @since 4.0.0
    */
-  export type Without<A> = A extends Request<infer _Kind, infer _> ? never : A
+  export type Without<A> = A extends Request<string, unknown> ? never : A
 }
 
 /**
@@ -1398,6 +1398,15 @@ export const provideRequest =
       })).layer
     )
 
+type ServeRequirements<R, HR> = 0 extends 1 & HR ? any
+  : [HR] extends [Types.unassigned] ? [Types.unassigned] extends [HR] ? (
+        R extends Request<"Requires" | "GlobalRequires", unknown> ? Exclude<R["type"], GlobalProvided | HttpRouter>
+          : R extends Request<string, unknown> | HttpRouter ? never
+          : R
+      )
+    : Exclude<R, Request<string, unknown> | HttpRouter>
+  : Exclude<R, Request<string, unknown> | HttpRouter> | Exclude<HR, GlobalProvided | HttpRouter>
+
 /**
  * Runs the provided application layer as an HTTP server.
  *
@@ -1419,7 +1428,7 @@ export const provideRequest =
  * @category layers
  * @since 4.0.0
  */
-export const serve = <A, E, R, HE, HR = Request.Only<"Requires", R> | Request.Only<"GlobalRequires", R>>(
+export const serve = <A, E, R, HE, HR = Types.unassigned>(
   appLayer: Layer.Layer<A, E, R>,
   options?: {
     readonly routerConfig?: Partial<FindMyWay.RouterConfig> | undefined
@@ -1438,18 +1447,17 @@ export const serve = <A, E, R, HE, HR = Request.Only<"Requires", R> | Request.On
     readonly middleware?: (
       effect: Effect.Effect<
         HttpServerResponse.HttpServerResponse,
-        Request.Only<"Error", R> | Request.Only<"GlobalError", R> | HttpServerError.HttpServerError,
+        Request.Only<"Error" | "GlobalError", R> | HttpServerError.HttpServerError,
         | Scope.Scope
         | HttpServerRequest.HttpServerRequest
-        | Request.Only<"Requires", R>
-        | Request.Only<"GlobalRequires", R>
+        | Request.Only<"Requires" | "GlobalRequires", R>
       >
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse, HE, HR>
   }
 ): Layer.Layer<
   A,
   Request.Without<E>,
-  HttpServer.HttpServer | Exclude<Request.Without<R> | Exclude<HR, GlobalProvided>, HttpRouter>
+  HttpServer.HttpServer | ServeRequirements<R, Types.NoInfer<HR>>
 > => {
   let middleware: any = options?.middleware
   if (options?.disableLogger !== true) {
@@ -1542,8 +1550,8 @@ export const toWebHandler = <
     | Request<"Error", any>
     | Request<"GlobalError", any>,
   HE,
-  HR = Exclude<Request.Only<"Requires", R> | Request.Only<"GlobalRequires", R>, A>,
-  ReqR = Exclude<HR, A | Scope.Scope | HttpServerRequest.HttpServerRequest>
+  HR = Request.Only<"Requires" | "GlobalRequires", R>,
+  ReqR = Exclude<HR, A | GlobalProvided>
 >(
   appLayer: Layer.Layer<A, E, R>,
   options?: {
@@ -1563,11 +1571,10 @@ export const toWebHandler = <
     readonly middleware?: (
       effect: Effect.Effect<
         HttpServerResponse.HttpServerResponse,
-        Request.Only<"Error", R> | Request.Only<"GlobalError", R> | HttpServerError.HttpServerError,
+        Request.Only<"Error" | "GlobalError", R> | HttpServerError.HttpServerError,
         | Scope.Scope
         | HttpServerRequest.HttpServerRequest
-        | Request.Only<"Requires", R>
-        | Request.Only<"GlobalRequires", R>
+        | Request.Only<"Requires" | "GlobalRequires", R>
       >
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse, HE, HR | GlobalProvided>
   }
