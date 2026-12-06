@@ -775,7 +775,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), end(1010))
     }))
 
-  it.effect("follows an end that moves away from the user in steps under a pixel", () =>
+  it.effect("follows an end that comes within the threshold and moves away in steps under a pixel", () =>
     Effect.gen(function*() {
       const { scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd: { threshold: 10 } }], { page: true })
       const original = Element.prototype.getBoundingClientRect
@@ -786,15 +786,16 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
       yield* Effect.addFinalizer(() => Effect.sync(() => void (Element.prototype.getBoundingClientRect = original)))
       const end = 1000 * itemSize - window.innerHeight
-      scrollTo(end - 10)
+      scrollTo(end - 20)
       yield* tick
-      for (let step = 0; step < 3; step++) {
-        extra += 0.25
+      // The end comes to the threshold without a scroll, then moves away.
+      for (const by of [-10, 0.25, 0.25, 0.25]) {
+        extra += by
         setTrailing(extra)
         window.dispatchEvent(new Event("resize"))
         yield* tick
       }
-      assert.strictEqual(scrollTop(), end + 0.75)
+      assert.strictEqual(scrollTop(), end - 9.25)
     }))
 
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
