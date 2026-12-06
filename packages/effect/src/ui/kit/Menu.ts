@@ -122,7 +122,8 @@
  * direction, Enter and Space open it, and in the submenu the arrow key
  * back in the submenu's direction closes it. Escape
  * closes the popup, or with `closeParentOnEsc` the whole menu, and Tab
- * closes it and moves focus on from the trigger.
+ * closes it and moves focus on from the trigger. Apart from Escape, keys
+ * held with Alt, Ctrl or Meta are left to the browser.
  *
  * With a filter, focus stays in the input and the highlighted item is its
  * `aria-activedescendant`. The arrow keys move the highlight, Enter picks
@@ -1710,7 +1711,8 @@ const watch = (
       }
       const nav = keys(current.orientation, current.provider ?? rtl)
       if (
-        current.orientation === "vertical" &&
+        current.orientation === "vertical" && !event.altKey &&
+        !event.ctrlKey && !event.metaKey &&
         (event.key === nav.next || event.key === nav.previous)
       ) {
         event.preventDefault()
@@ -2450,8 +2452,9 @@ export const MenuTrigger = <Msg, R = never>(
         (pointerType) => message(onPress, methodOf(pointerType), "trigger-press")
       ).on(
         "keydown",
-        ({ composing, key }) =>
-          !open && !composing && (key === "ArrowDown" || key === "ArrowUp")
+        ({ alt, composing, ctrl, key, meta }) =>
+          !open && !composing && !alt && !ctrl && !meta &&
+            (key === "ArrowDown" || key === "ArrowUp")
             ? message(onPress, "keyboard", "trigger-press")
             : undefined,
         { preventDefault: true }
@@ -3158,7 +3161,10 @@ export const Menu = Html.component({
           .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
-            ({ composing, key: pressed }) => composing ? undefined : triggerKey(pressed, key, triggerId),
+            ({ alt, composing, ctrl, key: pressed, meta }) =>
+              composing || alt || ctrl || meta
+                ? undefined
+                : triggerKey(pressed, key, triggerId),
             {
               preventDefault: true
             }
@@ -3276,8 +3282,8 @@ export const Menu = Html.component({
       )
         .on(
           "keydown",
-          ({ composing, key }) =>
-            !composing &&
+          ({ alt, composing, ctrl, key, meta }) =>
+            !composing && !alt && !ctrl && !meta &&
               (key === parentKeys.open || key === "Enter" || key === " ")
               ? MenuMessage.PressedSubmenuTriggerKey({ key })
               : undefined,
@@ -3386,9 +3392,11 @@ export const Menu = Html.component({
     const keyMessage = (action: ItemAction | null) => (event: Html.KeyPayload) =>
       event.composing || (event.key === "Enter" && action?.kind === "link")
         ? undefined
-        : event.key.startsWith("Arrow") || event.key === "Home" ||
-            event.key === "End" || event.key === "Enter" ||
-            event.key === "Escape" || Typeahead.isPrintable(event)
+        : event.key === "Escape" ||
+            (!event.alt && !event.ctrl && !event.meta &&
+              (event.key.startsWith("Arrow") || event.key === "Home" ||
+                event.key === "End" || event.key === "Enter" ||
+                Typeahead.isPrintable(event)))
         ? MenuMessage.PressedKey({ key: event.key, action })
         : undefined
 

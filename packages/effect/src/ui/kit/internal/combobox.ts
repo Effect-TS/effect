@@ -1222,6 +1222,7 @@ const TrackComboboxChips = Mount.makeStream(
         const chip = event.target
         if (
           event.defaultPrevented || current.locked || event.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey ||
           !isHTMLElement(chip) ||
           !chip.hasAttribute("data-combobox-chip")
         ) return
@@ -1786,7 +1787,7 @@ export const make = <P, E, V extends string = string>(
         .on(
           "keydown",
           (event) =>
-            event.composing
+            event.composing || event.alt || event.ctrl || event.meta
               ? undefined
               : event.key === "ArrowDown" || event.key === "ArrowUp" ||
                   (inPopup && selectable && !multiple && !open && !readOnly &&

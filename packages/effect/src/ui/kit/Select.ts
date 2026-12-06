@@ -99,7 +99,8 @@
  * items, disabled ones included, and typing moves to the next item whose
  * label starts with what's typed, skipping disabled ones. Enter and Space
  * pick the focused item. Escape closes the popup, and Shift+Tab closes it
- * and returns focus to the trigger.
+ * and returns focus to the trigger. Apart from Escape, keys held with Alt,
+ * Ctrl or Meta are left to the browser.
  *
  * Placement:
  *
@@ -1691,6 +1692,8 @@ export const makeSelect = <V extends string>(
                 ? undefined
                 : open && event.key === "Escape"
                 ? SelectMessage.PressedPopupKey({ key: event.key })
+                : event.alt || event.ctrl || event.meta
+                ? undefined
                 : (arrowsOpen &&
                     (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
                     (Typeahead.isPrintable(event) &&
@@ -1815,11 +1818,13 @@ export const makeSelect = <V extends string>(
             (event) =>
               event.composing
                 ? undefined
-                : event.key === "ArrowDown" || event.key === "ArrowUp" ||
-                    event.key === "Home" || event.key === "End" ||
-                    event.key === "Enter" || event.key === "Escape" ||
-                    (event.key === "Tab" && event.shift) ||
-                    Typeahead.isPrintable(event)
+                : event.key === "Escape" ||
+                    (!event.alt && !event.ctrl && !event.meta &&
+                      (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                        event.key === "Home" || event.key === "End" ||
+                        event.key === "Enter" ||
+                        (event.key === "Tab" && event.shift) ||
+                        Typeahead.isPrintable(event)))
                 ? SelectMessage.PressedPopupKey({ key: event.key })
                 : undefined,
             { preventDefault: true }
