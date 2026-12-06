@@ -612,6 +612,8 @@ describe("Menu in a document", { concurrent: false }, () => {
       yield* tick
       keydown(input, "ArrowDown")
       yield* tick
+      assert.isFalse(keydown(input, "Enter", { ctrlKey: true }).defaultPrevented)
+      yield* tick
       keydown(input, "Enter")
       yield* tick
       assert.deepStrictEqual(log(), [

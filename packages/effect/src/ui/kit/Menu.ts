@@ -1699,7 +1699,8 @@ const watch = (
       const plain = !chord && !event.shiftKey
       if (
         item !== null &&
-        (event.key === "Enter" || (event.key === " " && !hasValue && plain))
+        ((event.key === "Enter" && !chord) ||
+          (event.key === " " && !hasValue && plain))
       ) {
         event.preventDefault()
         event.stopPropagation()
@@ -3641,12 +3642,9 @@ export const Menu = Html.component({
         .disabled(disabled)
         .on("input", ({ value }) => MenuMessage.ChangedInput({ value }))
         .on("keydown", ({ alt, composing, ctrl, key, meta, shift }) =>
-          composing
+          composing || alt || ctrl || meta
             ? undefined
-            : MenuMessage.PressedInputKey({
-              key,
-              modified: alt || ctrl || meta || shift
-            }))
+            : MenuMessage.PressedInputKey({ key, modified: shift }))
         .on("mousedown", MenuMessage.PressedInput())
         .on("focus", MenuMessage.FocusedInput())
         .on("blur", MenuMessage.BlurredInput())
