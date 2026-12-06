@@ -3698,12 +3698,21 @@ describe("HtmlServer", { concurrent: false }, () => {
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
       expect(withRef.head).toContain("<style nonce=\"ref-nonce\" data-eui>")
+      expect(withOption.nonce).toBe("n0\"n<c&e")
+      expect(withRef.nonce).toBe("ref-nonce")
       const optionWins = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "opt-nonce" }).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
       expect(optionWins.head).toContain("<style nonce=\"opt-nonce\" data-eui>")
-      expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
-      expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
+      expect(optionWins.nonce).toBe("opt-nonce")
+      const omitted = yield* HtmlServer.renderToHtml(Page, {})
+      expect(omitted.head).not.toContain("nonce")
+      expect(omitted.nonce).toBeUndefined()
+      const suppressed = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" }).pipe(
+        Effect.provideService(HtmlServer.Nonce, "ref-nonce")
+      )
+      expect(suppressed.head).not.toContain("nonce")
+      expect(suppressed.nonce).toBeUndefined()
     }))
 
   it.effect("ssr() fails when the root crashes on both sides", () =>
@@ -4626,5 +4635,56 @@ describe("HtmlServer.document", () => {
     expect(() => HtmlServer.document("<html><head></head><body></body></html>", rendered)).toThrowError(
       /<!--app-html-->/
     )
+  })
+
+  it("applies an escaped CSP nonce to the state script and static template placeholders only", () => {
+    const template = "<!doctype html><html><head><style nonce='__CSP_NONCE__'>h1 {color: red}</style></head>" +
+      "<body><div id=\"app\"><!--app-html--></div>" +
+      "<script type=\"module\" nonce=\"__CSP_NONCE__\" src=\"/app.js\"></script></body></html>"
+    const renderedWithPlaceholder: HtmlServer.Rendered<unknown> = {
+      ...rendered,
+      html: "<h1>__CSP_NONCE__</h1>",
+      head: "<title>__CSP_NONCE__</title>",
+      state: { note: "__CSP_NONCE__" },
+      htmlAttributes: "lang=\"en\" data-note=\"__CSP_NONCE__\"",
+      bodyAttributes: "data-note=\"__CSP_NONCE__\""
+    }
+
+    expect(HtmlServer.document(template, renderedWithPlaceholder, {
+      nonce: "abc$&\"'<>",
+      noncePlaceholder: "__CSP_NONCE__"
+    })).toBe(
+      "<!doctype html><html lang=\"en\" data-note=\"__CSP_NONCE__\"><head>" +
+        "<style nonce='abc$&amp;&quot;&#39;&lt;&gt;'>h1 {color: red}</style>" +
+        "<title>__CSP_NONCE__</title></head>" +
+        "<body data-note=\"__CSP_NONCE__\"><div id=\"app\"><h1>__CSP_NONCE__</h1></div>" +
+        "<script type=\"module\" nonce=\"abc$&amp;&quot;&#39;&lt;&gt;\" src=\"/app.js\"></script>" +
+        "<script type=\"application/json\" id=\"state\" nonce=\"abc$&amp;&quot;&#39;&lt;&gt;\">" +
+        "{\"note\":\"__CSP_NONCE__\"}</script></body></html>"
+    )
+
+    const plain = "<html><head></head><body><!--app-html--></body></html>"
+    const expectedNoPlaceholder = "<html lang=\"en\"><head><title>Home</title></head><body><h1>Home</h1>" +
+      "<script type=\"application/json\" id=\"state\" nonce=\"request-1\">" +
+      "{\"~static\":true,\"note\":\"\\u003c/script>\"}</script></body></html>"
+    expect(HtmlServer.document(plain, rendered, { nonce: "request-1" })).toBe(expectedNoPlaceholder)
+    expect(HtmlServer.document(plain, rendered, { nonce: "request-1", noncePlaceholder: "" })).toBe(
+      expectedNoPlaceholder
+    )
+    const withNonce = { ...rendered, nonce: "request-1" }
+    expect(HtmlServer.document(plain, withNonce)).toBe(expectedNoPlaceholder)
+    expect(HtmlServer.document(plain, { ...rendered, nonce: "stale" }, { nonce: "request-1" })).toBe(
+      expectedNoPlaceholder
+    )
+    expect(HtmlServer.document(plain, withNonce, { nonce: "" })).toBe(HtmlServer.document(plain, rendered))
+  })
+
+  it("keeps output unchanged when the nonce is omitted or empty", () => {
+    const template = "<html><head></head><body><!--app-html-->" +
+      "<script nonce=\"__CSP_NONCE__\" src=\"/app.js\"></script></body></html>"
+    const expected = HtmlServer.document(template, rendered)
+
+    expect(HtmlServer.document(template, rendered, { noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
+    expect(HtmlServer.document(template, rendered, { nonce: "", noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
   })
 })

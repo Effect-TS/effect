@@ -205,7 +205,7 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     assert.strictEqual((await request(pages, "/%2Fevil.com/")).status, 404)
   })
 
-  it("reads a per-request HtmlServer.Nonce provided by middleware", async () => {
+  it("applies a per-request HtmlServer.Nonce from middleware to head styles and the state script", async () => {
     const HomeRoute = Route.union({ Home: Route.make("/") })
     const Styled = Html.component({
       name: "Styled",
@@ -221,13 +221,18 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
       Effect.provideService(httpEffect, HtmlServer.Nonce, "req-nonce")
     ).layer
-    const styledPages = layerHttp(Styled, { routes: HomeRoute, document }).pipe(
+    const styledPages = layerHttp(Styled, {
+      routes: HomeRoute,
+      document: (page) => HtmlServer.document("<html><head></head><body><!--app-html--></body></html>", page)
+    }).pipe(
       Layer.provide(NonceMiddleware)
     )
     const { dispose, handler } = HttpRouter.toWebHandler(styledPages, { disableLogger: true })
     try {
       const response = await handler(new Request("http://localhost/"))
-      assert.include(await response.text(), "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
+      const html = await response.text()
+      assert.include(html, "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
+      assert.include(html, "<script type=\"application/json\" id=\"state\" nonce=\"req-nonce\">")
     } finally {
       await dispose()
     }
