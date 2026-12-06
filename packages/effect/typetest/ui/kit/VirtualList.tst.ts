@@ -71,6 +71,7 @@ describe("VirtualList", () => {
             readonly offset: number
             readonly height: number
             readonly length: number
+            readonly firstOffset: number
             readonly scrolling: boolean
           }>()
           return Msg.Scrolled({ first: event.first, last: event.last })

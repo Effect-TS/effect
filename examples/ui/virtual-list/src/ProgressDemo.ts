@@ -31,6 +31,7 @@ export const ProgressDemo = Html.component({
     offset: 0,
     height: 0,
     length: 0,
+    firstOffset: 0,
     scrolling: false,
     first: -1,
     last: -1,

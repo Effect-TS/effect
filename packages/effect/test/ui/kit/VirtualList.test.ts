@@ -44,6 +44,7 @@ const scrolled = (
     offset: 0,
     height: 100,
     length: 0,
+    firstOffset: (fields.offset ?? 0) - first * base.itemSize,
     scrolling: false,
     ...fields
   })
@@ -200,6 +201,12 @@ describe("VirtualList", () => {
 
       scene.mounted(tracked(scene), moved(1010, 90))
       assert.deepStrictEqual(scene.current.emitted, [])
+
+      // The item the host found at the viewport's start says how far into it.
+      scene.mounted(
+        tracked(scene),
+        moved(1030, 90, { anchor: { index: 51, key: null, offset: 7 } })
+      ).emitted(scrolled(51, 55, { offset: 1030, height: 90, firstOffset: 7 }))
     }))
 
   it.effect("renders ahead as far as the last scroll moved, and not after a jump", () =>
@@ -366,7 +373,7 @@ describe("VirtualList", () => {
         makeStandIn()
       )
       scene.mounted(tracked(scene), moved(60, 60)).emitted(
-        scrolled(1, 3, { offset: 60, height: 60 })
+        scrolled(1, 3, { offset: 60, height: 60, firstOffset: 10 })
       )
       assert.include(
         scene.get(listLoc).attrs?.style ?? "",
