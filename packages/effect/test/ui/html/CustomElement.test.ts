@@ -242,8 +242,8 @@ describe("Html.customElement", () => {
         properties: { pressed: Schema.Boolean },
         events: { "pressed-change": Schema.Struct({ value: Schema.Boolean }) }
       })
-      const ToggleMessage = UiSchema.TaggedEnum({ Asked: { value: Schema.Boolean } })
-      // Accepts pressing and declines releasing.
+      const ToggleMessage = UiSchema.TaggedEnum({ Asked: { value: Schema.Boolean }, Reset: {} })
+      // Accepts pressing, declines releasing, and resets from a button.
       const Pin = Html.component({
         name: "Pin",
         model: Schema.Struct({ pressed: Schema.Boolean }),
@@ -251,12 +251,16 @@ describe("Html.customElement", () => {
       }).make({
         init: () => ({ pressed: false }),
         update: {
-          Asked: ($, { value }) => value ? { pressed: true } : $.model
+          Asked: ($, { value }) => value ? { pressed: true } : $.model,
+          Reset: () => ({ pressed: false })
         },
         view: (h, { pressed }) =>
-          Toggle(h)
-            .pressed(pressed)
-            .on("pressed-change", ({ value }) => ToggleMessage.Asked({ value }), { preventDefault: "always" })
+          h.div(
+            Toggle(h)
+              .pressed(pressed)
+              .on("pressed-change", ({ value }) => ToggleMessage.Asked({ value }), { preventDefault: "always" }),
+            h.button.on("click", ToggleMessage.Reset())
+          )
       })
       const app = yield* container
       yield* BrowserHost.mountEffect(Pin, {}, app)
@@ -273,6 +277,11 @@ describe("Html.customElement", () => {
       expect(toggle.request(false)).toBe(true)
       yield* tick
       expect(toggle.pressed).toBe(true)
+
+      // Reset from outside the widget: the host writes `false` back.
+      app.querySelector("button")!.click()
+      yield* tick
+      expect(toggle.pressed).toBe(false)
     }).pipe(Effect.scoped))
 
   it("throws for a tag that isn't a custom element name", () => {

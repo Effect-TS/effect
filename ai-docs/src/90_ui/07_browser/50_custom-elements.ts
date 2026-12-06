@@ -119,15 +119,17 @@ export const PinnedNotes = Html.component({
 }).make({
   init: () => ({ pinned: [], notice: "" }),
   update: {
-    // Declining leaves `pinned` as it was, so the toggle stays off, and the
-    // notice says why instead of a control that just won't move.
-    AskedToPin: ($, { pinned, title }) =>
-      pinned && $.model.pinned.length >= 2
-        ? { ...$.model, notice: "Unpin a note to pin another" }
-        : {
-          pinned: pinned ? [...$.model.pinned, title] : $.model.pinned.filter((t) => t !== title),
-          notice: ""
-        },
+    AskedToPin: ($, { pinned, title }) => {
+      // The widget shows a change only once the host writes it back, so two
+      // quick presses both ask to pin: drop the title first so asking twice
+      // pins it once.
+      const others = $.model.pinned.filter((t) => t !== title)
+      if (!pinned) return { pinned: others, notice: "" }
+      // Declining leaves `pinned` as it was, so the toggle stays off, and
+      // the notice says why instead of a control that just won't move.
+      if (others.length >= 2) return { ...$.model, notice: "Unpin a note to pin another" }
+      return { pinned: [...others, title], notice: "" }
+    },
     // A reset from outside the widget is an ordinary Model change: the host
     // writes `pressed` on every toggle whose value changed.
     UnpinnedAll: () => ({ pinned: [], notice: "" })
@@ -166,6 +168,7 @@ const pin = (title: string) => Locator.text(title, { exact: true })
 export const vetoed = Effect.gen(function*() {
   const s = yield* HtmlScene.make(PinnedNotes, {})
   s.fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
+    .fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Rent"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Trip"), "pressed-change", { value: true })
     // Cancelled though `update` declined it, so the widget stays off.
