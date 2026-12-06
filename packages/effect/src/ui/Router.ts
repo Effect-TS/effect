@@ -1889,10 +1889,9 @@ const prefetchProblems: prefetchWalk.Problems = {
   PrefetchEntryNotWatched
 }
 
-/** Adds `router` and the navigation Commands bound to it. */
-const addRouter = (router: Router) => <S>(context: Context.Context<S>): Context.Context<S | Services> =>
-  context.pipe(
-    Context.add(Router, router),
+/** `router` and the navigation Commands bound to it. */
+const routerContext = (router: Router): Context.Context<Services> =>
+  Context.make(Router, router).pipe(
     Context.add(Push, pushHandler(router)),
     Context.add(Replace, replaceHandler(router)),
     Context.add(PatchSearch, patchSearchHandler(router)),
@@ -2814,9 +2813,7 @@ const build = (
         }
       }
     })
-    return Context.make(services.RootHooks, hooks).pipe(
-      addRouter(router)
-    ) as Context.Context<Services>
+    return Context.add(routerContext(router), services.RootHooks, hooks)
   })
 
 /**
@@ -2947,7 +2944,7 @@ const static_ = (
         intent: () => Effect.void,
         awaitPrefetch: () => Effect.void
       }
-      return Effect.succeed(Context.empty().pipe(addRouter(router)))
+      return Effect.succeed(routerContext(router))
     })
   )
 
