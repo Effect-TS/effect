@@ -835,6 +835,9 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       scrollTo(limit(108))
       yield* tick
+      // The place inside an item counts the footer the list follows past.
+      const { first, firstOffset } = events.at(-1)!
+      assert.strictEqual(first * itemSize + firstOffset, limit(108))
       growFooter(168)
       yield* tick
       assert.strictEqual(scrollTop(), limit(168))

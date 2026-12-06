@@ -423,6 +423,7 @@ const TrackVirtualGrid = Mount.makeStream(
                   offset: now[i].start,
                   height: now[i].height,
                   length: now[i].length,
+                  anchor: null,
                   scrolling
                 })
               ]

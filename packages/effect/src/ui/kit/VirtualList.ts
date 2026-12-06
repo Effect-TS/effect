@@ -644,9 +644,19 @@ const TrackVirtualList = Mount.makeStream(
           }
         }
 
+        const above = () => viewport === null && placement(box().top) > 0.5
+        // The item at `start`, or the list's start while it's below the top of the page.
+        const anchorOf = (start: number) => above() ? { index: 0, key: null, offset: start } : anchorAt(start)
+
         const sendMetrics = (next: Tracked) => {
           tracked = next
-          send(Virtualizer.Message.ScrolledViewport({ ...next, scrolling }))
+          send(
+            Virtualizer.Message.ScrolledViewport({
+              ...next,
+              anchor: hidden() ? null : anchorOf(next.offset),
+              scrolling
+            })
+          )
         }
 
         const report = (scrolled: VirtualListScrollTo | null) => {
@@ -662,12 +672,11 @@ const TrackVirtualList = Mount.makeStream(
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
-          const above = viewport === null && placement(box().top) > 0.5
           const unchanged = reported !== null &&
             Virtualizer.same(height, reported.height) &&
             atStart === reported.atStart &&
             atEnd === reported.atEnd && overflowing === reported.overflowing &&
-            above === reported.above
+            above() === reported.above
           if (
             scrolled === null && unchanged &&
             (Virtualizer.same(start, reported!.start) ||
@@ -679,7 +688,7 @@ const TrackVirtualList = Mount.makeStream(
             ) sendMetrics(next)
             return
           }
-          reported = { start, height, atStart, atEnd, overflowing, above }
+          reported = { start, height, atStart, atEnd, overflowing, above: above() }
           tracked = next
           send(
             Virtualizer.Message.MovedViewport({
@@ -689,9 +698,7 @@ const TrackVirtualList = Mount.makeStream(
               atEnd,
               overflowing,
               length,
-              anchor: above
-                ? { index: 0, key: null, offset: start }
-                : anchorAt(start),
+              anchor: anchorOf(start),
               scrolled
             })
           )

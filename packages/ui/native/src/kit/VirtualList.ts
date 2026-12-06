@@ -450,6 +450,7 @@ const scrolling = (
       offset: model.offset,
       height: model.height,
       length: model.length,
+      anchor: model.position,
       scrolling: on
     })
   )
