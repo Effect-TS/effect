@@ -32,12 +32,17 @@ const Settings = Html.component({
             props: { checked: false, name: "alerts", uncheckedValue: "off", required: true },
             view: (parts) => field.control(parts.root(h.button))
           })
+      }),
+      // A `disabled` chained after the part, which would submit "off".
+      Switch(h, {
+        props: { checked: false, name: "muted", uncheckedValue: "off" },
+        view: (parts) => parts.root(h.button).disabled(true)
       })
     )
 })
 
 describe("Switch in a document", { concurrent: false }, () => {
-  it.effect("a required switch blocks its form until on, and hands invalid focus to its button, and a disabled field's blocks and submits nothing", () =>
+  it.effect("a required switch blocks its form until on, and hands invalid focus to its button, and a disabled one blocks and submits nothing", () =>
     Effect.gen(function*() {
       const app = yield* container
       yield* BrowserHost.mountEffect(Settings, {}, app)

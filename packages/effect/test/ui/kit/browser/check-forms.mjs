@@ -25,12 +25,12 @@ await run("forms", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(200)
   const picked = await state()
   expect(picked.valid && picked.submits === "1", "A picked group submits", picked)
-  for (const kind of ["inner", "outer"]) {
+  for (const kind of ["inner", "outer", "chained"]) {
     await page.goto(url + "forms.html?kind=" + kind)
     await page.waitForTimeout(200)
     await page.locator("#submit").click()
     await page.waitForTimeout(200)
     const s = await state()
-    expect(s.valid && s.submits === "1" && s.switchDisabled && s.data.length === 0, "A disabled field's required switch is disabled, valid and submits nothing, " + kind, s)
+    expect(s.valid && s.submits === "1" && s.switchDisabled && s.data.length === 0, "A switch disabled by a field or a chained disabled is disabled, valid and submits nothing, " + kind, s)
   }
 }, { root: import.meta.dirname })

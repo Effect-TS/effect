@@ -30,6 +30,11 @@ const Page = Html.component({
               ...items.map(({ value }) => g.radio({ element: h.button.attr("id", value), value }).children(value))
             )
         })
+        : kind === "chained"
+        ? Switch(h, {
+          props: { checked: false, name: "notify", uncheckedValue: "off" },
+          view: (parts) => parts.root(h.button).disabled(true)
+        })
         : Field(h, {
           props: { disabled: true },
           view: (field) =>

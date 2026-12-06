@@ -96,9 +96,9 @@
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
-import type * as View from "../View.ts"
+import * as View from "../View.ts"
 import { type Attributed, flag } from "./internal/attributes.ts"
-import { field, validated } from "./internal/field.ts"
+import { field, validated, withoutField } from "./internal/field.ts"
 
 /**
  * The controlled value, interaction state and form settings for `Switch`.
@@ -234,9 +234,9 @@ const state = <B extends Attributed<B>>(
  * the thumb's `aria-hidden="true"`, which keeps its content out of the
  * switch's name, and the data attributes. That includes the ones a state
  * leaves absent. A `disabled` set on the button before the part is removed
- * unless the `disabled` prop is set. One added after it stays, and the root
- * reports it, so `field.control(parts.root(h.button))` in a disabled field
- * disables the switch too.
+ * unless the `disabled` prop is set. One added after it stays, and the switch
+ * reports it and submits nothing, so `field.control(parts.root(h.button))`
+ * in a disabled field disables the switch too.
  *
  * @stability experimental
  * @category components
@@ -289,7 +289,13 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
         const clickable = interactive && onToggle !== undefined
           ? root.on("click", () => onToggle({ checked: !props.checked }))
           : root
-        return props.required === true ? validated(clickable, props.checked) : clickable
+        // A `disabled` chained after the part came after the hidden input
+        // too, so a disabled root leaves it out.
+        return props.required === true
+          ? validated(clickable, props.checked)
+          : disabled
+          ? withoutField(View.build(clickable, []))
+          : clickable
       }),
     thumb: (element) => element.forward((node) => state(node, props).attr("aria-hidden", "true"))
   })
