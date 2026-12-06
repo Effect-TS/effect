@@ -32,6 +32,7 @@ import type * as AsyncResult from "../reactivity/AsyncResult.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Scope from "../Scope.ts"
+import type * as Stream from "../Stream.ts"
 import type * as Component from "./Component.ts"
 import type * as Kernel from "./internal/kernel.ts"
 import * as owners from "./internal/owners.ts"
@@ -167,9 +168,11 @@ export interface HostMount<Node> {
  * `Html`. A host that never runs `onMount` work, or shows a vocabulary on
  * other nodes, sets it to `false`. A function runs in place of each mount's
  * body, with the mount's lifecycle and log unchanged: `send` delivers a
- * result as the body would, and the Effect is interrupted when the element
- * goes. `commit` is called once at the end of each flush and after mounting,
- * for hosts that apply changes in a batch.
+ * result as the body would, `changes` gives the mount's args as the body's
+ * `changes` does, and the Effect is interrupted when the element goes.
+ * `Mount.run` runs the body itself, such as on another host's node.
+ * `commit` is called once at the end of each flush and after mounting, for
+ * hosts that apply changes in a batch.
  *
  * `head` receives the head the runtime folded, in the root vocabulary's form
  * (an `HtmlHead` for `Html` when `HtmlHead` is imported, else a title-only
@@ -269,7 +272,8 @@ export interface Host<Node> {
     | boolean
     | ((
       mount: HostMount<Node>,
-      send: (result: unknown) => Effect.Effect<void>
+      send: (result: unknown) => Effect.Effect<void>,
+      changes: Stream.Stream<unknown>
     ) => Effect.Effect<void>)
   /**
    * Returns `attrs` keyed by the names `setAttr` stores them under on `node`,

@@ -43,6 +43,7 @@ import { dual } from "../Function.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import type * as Command from "./Command.ts"
@@ -218,11 +219,7 @@ export interface Issued<
   readonly name: string
   /** The args struct the mount was issued with. Data a test asserts on without running the body. */
   readonly args: unknown
-  /**
-   * The args Schema, for the log and for comparing args.
-   *
-   * @internal
-   */
+  /** The args Schema, for encoding the args, such as to send them to another host, and for comparing them. */
   readonly argsSchema: Schema.Top
   /**
    * Whether the body gives any number of results, as `makeStream`'s does,
@@ -602,6 +599,82 @@ export const map: {
     return makeIssued({ ...self, resolve: (result) => f(resolve(result)) })
   }
 )
+
+/**
+ * Runs an issued mount's body on `node`, in the current Scope.
+ *
+ * **When to use**
+ *
+ * Use when a host runs mounts for a tree rendered elsewhere, such as a
+ * browser running the DOM mounts of a page whose components live on a server.
+ * The server's `runsMounts` function sends each mount's args and `changes`,
+ * and relays the results back through its `send`.
+ *
+ * **Details**
+ *
+ * The body gets the mount's args and a `changes` Stream that behaves as the
+ * renderer's: it starts each reader with the latest args, gets each value of
+ * `options.changes` that differs by the args Schema's equivalence, and ends
+ * when the Scope closes. `send` receives each of the body's results before
+ * any `map`, as a `runsMounts` function's `send` does.
+ *
+ * **Example** (Running a mount sent from a server)
+ *
+ * ```ts import.meta.vitest
+ * import { Component, Mount } from "effect/ui"
+ * import { Effect, Schema, Stream } from "effect"
+ *
+ * declare const draw: (canvas: HTMLCanvasElement, points: ReadonlyArray<number>) => void
+ * declare const canvas: HTMLCanvasElement
+ * // What the server's `runsMounts` function sent: the encoded args, then their changes
+ * declare const encoded: unknown
+ * declare const encodedChanges: Stream.Stream<unknown>
+ * declare const reply: (result: unknown) => Effect.Effect<void>
+ *
+ * const ChartArgs = Schema.Struct({ points: Schema.Array(Schema.Number) })
+ * const DrawChart = Mount.make("DrawChart", { args: ChartArgs }, (canvas: HTMLCanvasElement, _args, changes) =>
+ *   Stream.runForEach(changes, ({ points }) => Effect.sync(() => draw(canvas, points))).pipe(
+ *     Effect.as(Component.noop)
+ *   ))
+ *
+ * const decode = Schema.decodeUnknownEffect(ChartArgs)
+ * const program = Effect.gen(function*() {
+ *   const args = yield* decode(encoded)
+ *   yield* Mount.run(DrawChart(args), {
+ *     node: canvas,
+ *     changes: Stream.mapEffect(encodedChanges, decode),
+ *     send: reply
+ *   })
+ * }).pipe(Effect.scoped)
+ * ```
+ *
+ * @stability experimental
+ * @category running
+ * @since 4.3.0
+ */
+export const run = <Msg, R, Node, Source>(
+  self: Issued<Msg, R, Node, Source>,
+  options: {
+    readonly node: Node
+    readonly changes?: Stream.Stream<unknown> | undefined
+    readonly send: (result: Source) => Effect.Effect<void>
+  }
+): Effect.Effect<void, never, R | Scope.Scope> =>
+  Effect.suspend(() => {
+    const kept = self["~args"]
+    const state = kept.make(self.args)
+    const same = Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)
+    const follow = options.changes === undefined ? Effect.void : Effect.forkScoped(
+      Stream.runForEach(options.changes, (args) =>
+        Effect.sync(() => {
+          if (state.latest !== args && !same(state.latest, args)) kept.publish(state, args)
+        }))
+    )
+    return Effect.addFinalizer(() => Effect.sync(() => kept.close(state))).pipe(
+      Effect.andThen(follow),
+      Effect.andThen(self.run(options.node, self.args, kept.changes(state), options.send))
+    )
+  })
 
 /**
  * Whether two issued mounts are one mount with the same args: the same name,
