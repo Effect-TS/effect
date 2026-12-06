@@ -509,11 +509,12 @@ export const zoneMakeLocal = (): DateTime.TimeZone.Named => {
 }
 
 const offsetZoneRegExp = /^(?:GMT)?[+-]/
+const standaloneOffsetRegExp = /^(?:GMT)?([+-])([01]\d|2[0-3]):?([0-5]\d)$/
 
 /** @internal */
 export const zoneFromString = (zone: string): Option.Option<DateTime.TimeZone> => {
   if (offsetZoneRegExp.test(zone)) {
-    const offset = parseOffset(zone)
+    const offset = parseOffset(zone, standaloneOffsetRegExp)
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset))
   }
   return zoneMakeNamed(zone)
@@ -917,9 +918,9 @@ const makeZonedFromAdjusted = (
   return makeZonedProto(adjustedMillis - afterOffset, zone)
 }
 
-const offsetRegExp = /([+-])(\d{2}):?(\d{2})$/
-const parseOffset = (offset: string): number | null => {
-  const match = offsetRegExp.exec(offset)
+const offsetRegExp = /([+-])([01]\d|2[0-3]):?([0-5]\d)$/
+const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | null => {
+  const match = regExp.exec(offset)
   if (match === null) {
     return null
   }
