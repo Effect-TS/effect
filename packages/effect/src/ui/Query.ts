@@ -1588,6 +1588,35 @@ export interface EntryTarget<R extends Query.Any = Query.Any> {
 export type Target = Query.Any | EntryTarget | Tag
 
 /**
+ * Invalidates queries from an Effect, as a Command's `invalidates` does:
+ * whole queries, one entry or every query listing a `Tag`.
+ *
+ * **When to use**
+ *
+ * Use when no Command declares the change, such as in a service that learns
+ * from elsewhere that data changed, or in code loaded apart from the queries:
+ * a `Tag` invalidates the queries that list it without importing them.
+ *
+ * **Details**
+ *
+ * A watched entry that is hit refetches at once, and an unwatched one is
+ * marked stale for its next watcher. A query's own `invalidate` does the
+ * same for that query or one of its entries. On a per-request server cache
+ * it does nothing and reports `InvalidateIgnored`.
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.2
+ */
+export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<void, never, Cache> =>
+  withCache((cache, context) =>
+    Effect.sync(() => {
+      const span = Context.getOrUndefined(context, Tracer.ParentSpan)
+      cache.invalidate(targets, { byHand: true, parent: span && queryCore.spanContextOf(span) })
+    })
+  )
+
+/**
  * An optimistic patch, built by a query's `patch` or `patchAll`. It is a
  * pure function from a server value to the value to show.
  *
