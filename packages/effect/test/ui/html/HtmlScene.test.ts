@@ -315,6 +315,7 @@ describe("HtmlScene", () => {
         .expect(log).toHaveText("agree:true|agree:false")
         .expect(HtmlLocator.label("Off")).toBeDisabled()
         .expect(HtmlLocator.label("Agree")).toBeDisabled(false)
+        .expect(HtmlLocator.label("Agree")).toBeEnabled()
         .expect(HtmlLocator.label("Off")).toHaveAttribute("disabled", "")
         .expect(HtmlLocator.label("Zip code")).toHaveAccessibleName("Zip code")
       const started = HtmlScene.start(Settings, {})
@@ -325,6 +326,10 @@ describe("HtmlScene", () => {
       assert.throws(
         () => started.expect(HtmlLocator.label("Agree")).toBeDisabled(),
         /toBeDisabled\(\): it is enabled/
+      )
+      assert.throws(
+        () => started.expect(HtmlLocator.label("Off")).toBeEnabled(),
+        /toBeEnabled\(\): it is disabled/
       )
       assert.throws(
         () => started.expect(HtmlLocator.label("Zip code")).toHaveValue("1"),
