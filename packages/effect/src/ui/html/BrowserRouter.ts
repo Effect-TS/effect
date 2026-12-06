@@ -28,6 +28,9 @@
  * root to flush, Layer builds begun since navigation and state decoding to
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
  * or to its `#hash` element, and back and forward restore the saved position.
+ * When web fonts are still loading and fallback fonts leave the page too short
+ * to reach that position, it is restored again once they load, unless the
+ * reader, the page or a navigation has moved on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
@@ -271,6 +274,52 @@ const make = (
       if (element !== null) element.scrollIntoView()
       else window.scrollTo(0, 0)
     }
+    const listenOptions = (signal: AbortSignal) => ({ capture: true, passive: true, signal })
+    /** Calls `stop` on the reader's first input, until `signal` aborts. */
+    const stopOnInput = (stop: () => void, signal: AbortSignal) => {
+      for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+        window.addEventListener(type, stop, listenOptions(signal))
+      }
+    }
+    /** Whether `value` lies between `a` and `b`, give or take a pixel. */
+    const between = (value: number, a: number, b: number) => value >= Math.min(a, b) - 1 && value <= Math.max(a, b) + 1
+
+    /** Stops retrying a restored position that the page was too short for. */
+    let stopRestoring = () => {}
+    yield* Effect.addFinalizer(() => Effect.sync(() => stopRestoring()))
+    /**
+     * Scrolls to a saved position. While web fonts load, fallback fonts can
+     * leave the page too short to reach it, so scroll there again once they
+     * have loaded, unless the reader, the page or a navigation moved on.
+     */
+    const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
+      stopRestoring()
+      const x = saved?.x ?? 0
+      const y = saved?.y ?? 0
+      window.scrollTo(x, y)
+      const fonts = document.fonts as FontFaceSet | undefined
+      const fromX = window.scrollX
+      const fromY = window.scrollY
+      if (fonts?.status !== "loading" || (between(fromX, x, x) && between(fromY, y, y))) return
+      const left = () => !between(window.scrollX, fromX, x) || !between(window.scrollY, fromY, y)
+      const expected = router.location()
+      const view = window as Window & typeof globalThis
+      const listening = new view.AbortController()
+      let active = true
+      const stop = () => {
+        active = false
+        stopRestoring = () => {}
+        listening.abort()
+      }
+      stopRestoring = stop
+      stopOnInput(stop, listening.signal)
+      window.addEventListener("scroll", () => left() && stop(), listenOptions(listening.signal))
+      fonts.ready.then(() => {
+        if (!active) return
+        stop()
+        if (router.location() === expected && !left()) window.scrollTo(x, y)
+      }, stop)
+    }
 
     // --- announcements -----------------------------------------------------
     let region: HTMLElement | undefined
@@ -330,13 +379,11 @@ const make = (
       const { action, hash } = settled.location
       if (action === "initial") return
       stopWaiting()
+      stopRestoring()
       if (settled.quiet) {
         // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
         if (scroll && settled.scroll) {
-          const saved = action === "pop"
-            ? positions.get(settled.index)
-            : undefined
-          window.scrollTo(saved?.x ?? 0, saved?.y ?? 0)
+          restoreScroll(action === "pop" ? positions.get(settled.index) : undefined)
         }
         return
       }
@@ -349,10 +396,8 @@ const make = (
         ? target(hash)
         : null
       if (scroll) {
-        if (action === "pop") {
-          const saved = positions.get(settled.index)
-          window.scrollTo(saved?.x ?? 0, saved?.y ?? 0)
-        } else scrollTo(inFragment ? "" : hash)
+        if (action === "pop") restoreScroll(positions.get(settled.index))
+        else scrollTo(inFragment ? "" : hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)
@@ -429,9 +474,10 @@ const make = (
       onSettled,
       onHash: (hash, action, index) => {
         stopWaiting()
+        stopRestoring()
         if (!scroll) return
         const saved = action === "pop" ? positions.get(index) : undefined
-        if (saved !== undefined) window.scrollTo(saved.x, saved.y)
+        if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
       onLeave: (index) => {
@@ -472,13 +518,7 @@ const make = (
         attributeFilter: ["id", "name"]
       })
       stopWaiting = stop
-      for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-        window.addEventListener(type, stop, {
-          capture: true,
-          passive: true,
-          signal: listening.signal
-        })
-      }
+      stopOnInput(stop, listening.signal)
       yield* Effect.addFinalizer(() => Effect.sync(stop))
     }
 

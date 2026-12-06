@@ -559,40 +559,59 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(90)
     }).pipe(Effect.scoped))
 
-  it.effect("restores a Back scroll the shorter fallback-font page clamped once web fonts load", () =>
-    Effect.gen(function*() {
-      // Happy DOM has no layout or FontFaceSet; stand in for a page shortened by fallback fonts.
-      let maxY = Infinity
-      const scrollTo = window.scrollTo.bind(window)
-      const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
-        ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
-      )
-      let loaded!: () => void
-      const fonts = {
-        status: "loading",
-        ready: new Promise<void>((resolve) => (loaded = resolve))
-      }
-      Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          clamp.mockRestore()
-          delete (document as { fonts?: unknown }).fonts
-        })
-      )
-      const { app } = yield* start("/")
-      window.scrollTo(0, 2000)
-      clickReporting(link(app, "Person 1"))
-      yield* tick
-      maxY = 1972
-      window.history.back()
-      yield* tick
-      expect(window.scrollY).toBe(1972)
-
+  /**
+   * Stands in for web fonts that load when `load` is called, with fallback fonts leaving the page
+   * 1972 px of scroll until then. Happy DOM has no layout or FontFaceSet.
+   */
+  const loadingFonts = Effect.gen(function*() {
+    let maxY = 1972
+    const scrollTo = window.scrollTo.bind(window)
+    const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
+      ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
+    )
+    let resolve!: () => void
+    const fonts = { status: "loading", ready: new Promise<void>((f) => (resolve = f)) }
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        clamp.mockRestore()
+        delete (document as { fonts?: unknown }).fonts
+      })
+    )
+    return () => {
       maxY = Infinity
       fonts.status = "loaded"
-      loaded()
-      yield* tick
+      resolve()
+      return tick
+    }
+  })
+
+  /** Scrolls to 2000 px at Home, follows Person 1, and goes back while `loadingFonts` holds the page short. */
+  const backWhileFontsLoad = Effect.gen(function*() {
+    const { app } = yield* start("/")
+    window.scrollTo(0, 2000)
+    clickReporting(link(app, "Person 1"))
+    yield* tick
+    const load = yield* loadingFonts
+    window.history.back()
+    yield* tick
+    return load
+  })
+
+  it.effect("restores a Back scroll the shorter fallback-font page clamped once web fonts load", () =>
+    Effect.gen(function*() {
+      const load = yield* backWhileFontsLoad
+      expect(window.scrollY).toBe(1972)
+      yield* load()
       expect(window.scrollY).toBe(2000)
+    }).pipe(Effect.scoped))
+
+  it.effect("leaves a clamped Back scroll alone once the reader scrolls elsewhere", () =>
+    Effect.gen(function*() {
+      const load = yield* backWhileFontsLoad
+      window.scrollTo(0, 500)
+      yield* load()
+      expect(window.scrollY).toBe(500)
     }).pipe(Effect.scoped))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>
