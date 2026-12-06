@@ -57,6 +57,7 @@ const group = Locator.attr("class", "group")
 const trigger = Locator.attr("class", "trigger")
 const clearButton = Locator.attr("class", "clear")
 const positioner = Locator.attr("class", "positioner")
+const list = Locator.attr("class", "list")
 const item = (value: string) => Locator.testId(value)
 
 const pointer = (pointerType: string, button = 0) => ({
@@ -85,12 +86,23 @@ const typed = (value: string, inputType = "insertText") => ({
 
 type Tracked = Mount.Issued<unknown, never, never, unknown>
 type Rendered = { readonly get: (locator: Locator.Locator) => Locator.Node }
-const tracked = (scene: Rendered): Tracked =>
-  (scene.get(positioner) as unknown as View.Element<unknown>).owned?.find((
+const trackedOn = (locator: Locator.Locator) => (scene: Rendered): Tracked =>
+  (scene.get(locator) as unknown as View.Element<unknown>).owned?.find((
     layer
   ) => layer.mount !== undefined)
     ?.mount as unknown as Tracked
+const tracked = trackedOn(positioner)
+const listTracked = trackedOn(list)
 const sent = (tag: string, fields: object = {}) => ({ _tag: tag, ...fields }) as never
+const show = <
+  S extends Rendered & {
+    readonly mounted: (mount: Tracked, message: never) => S
+    readonly expectMount: (mount: Tracked) => S
+  }
+>(scene: S): S =>
+  scene.mounted(tracked(scene), sent("ShowedPopup")).expectMount(
+    listTracked(scene)
+  )
 
 const partsOf = (
   scene: { readonly parts: (f: (autocomplete: Parts) => void) => unknown }
@@ -119,9 +131,7 @@ const shownText = (scene: Rendered) => scene.get(input).attrs?.value
 const base: AutocompleteProps = { open: false, value: "", items: fruits }
 
 const shown = Effect.fnUntraced(function*(props: AutocompleteProps) {
-  const scene = yield* HtmlScene.make(Autocomplete, props, standIn)
-  scene.mounted(tracked(scene), sent("ShowedPopup"))
-  return scene
+  return show(yield* HtmlScene.make(Autocomplete, props, standIn))
 })
 
 describe("Autocomplete", () => {
@@ -167,10 +177,7 @@ describe("Autocomplete", () => {
         updated("ap"),
         opened("input-change")
       )
-      scene.props({ ...base, open: true, value: "ap" }).mounted(
-        tracked(scene),
-        sent("ShowedPopup")
-      )
+      show(scene.props({ ...base, open: true, value: "ap" }))
       assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
       scene.fire(input, "input", typed("")).emitted(
         updated(""),
@@ -188,10 +195,7 @@ describe("Autocomplete", () => {
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         opened("list-navigation")
       ).expectDefaultPrevented()
-      scene.props({ ...base, open: true }).mounted(
-        tracked(scene),
-        sent("ShowedPopup")
-      )
+      show(scene.props({ ...base, open: true }))
       assert.isNull(partsOf(scene).highlighted)
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
         highlighted("apple", 0)
@@ -215,7 +219,7 @@ describe("Autocomplete", () => {
         highlighted("grape", 4)
       )
       const props = { ...base, open: true, value: "ap", name: "q" }
-      scene.props(props).mounted(tracked(scene), sent("ShowedPopup"))
+      show(scene.props(props))
       scene.fire(item("apricot"), "click", pointer("mouse"))
         .emitted(updated("Apricot", "item-press"), dismissed("item-press"))
         .expectNone()
@@ -247,7 +251,9 @@ describe("Autocomplete", () => {
         opened("input-change"),
         highlighted("apple", 0)
       )
-      scene.props({ ...both, open: true, value: "ap" })
+      scene.props({ ...both, open: true, value: "ap" }).expectMount(
+        listTracked(scene)
+      )
       assert.strictEqual(partsOf(scene).highlighted, "apple")
       assert.strictEqual(shownText(scene), "ap")
       scene.fire(input, "keydown", key("ArrowDown")).emitted(
@@ -256,7 +262,8 @@ describe("Autocomplete", () => {
       assert.strictEqual(shownText(scene), "Apricot")
       scene.props({ ...both, value: "ap" })
       assert.strictEqual(shownText(scene), "ap")
-      scene.props({ ...base, open: true })
+      scene.props({ ...base, open: true }).expectMount(listTracked(scene))
+      scene.mounted(listTracked(scene), sent("MovedPointer", { value: null }))
       scene.fire(item("banana"), "pointerenter").emitted(
         highlighted("banana", 2, "pointer")
       )
@@ -285,6 +292,7 @@ describe("Autocomplete", () => {
       )
       assert.strictEqual(shownText(scene), "Apricot")
       assert.deepStrictEqual(values(scene), ["apple", "apricot", "grape"])
+      scene.mounted(listTracked(scene), sent("MovedPointer", { value: null }))
       scene.fire(item("grape"), "pointerenter").emitted(
         highlighted("grape", 2, "pointer")
       )
