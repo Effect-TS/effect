@@ -933,51 +933,41 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     occurrences.set(key, index + 1)
     return index
   }
-  const nextIslandOccurrence = (node: Island | InlineIsland) => nextOccurrence(`Island:${node.name}`)
-  const countOmitted = (nodes: ReadonlyArray<Block | Inline>): void => {
-    type Node = Block | Inline | ListItem | TableRow | TableCell
-    const pending: Array<Node> = [...nodes]
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      let children: ReadonlyArray<Node>
+  // Counts the occurrences under an omitted island without rendering them, so
+  // later nodes get the same index whether or not the island has a view.
+  const skip = (nodes: ReadonlyArray<Block | Inline>): void => {
+    for (const node of nodes) {
       switch (node._tag) {
         case "CodeBlock":
           nextOccurrence("CodeBlock")
-          continue
+          break
         case "Island":
-          nextIslandOccurrence(node)
-          children = node.blocks
+          nextOccurrence(`Island:${node.name}`)
+          skip(node.blocks)
           break
         case "InlineIsland":
-          nextIslandOccurrence(node)
-          children = node.content
+          nextOccurrence(`Island:${node.name}`)
+          skip(node.content)
           break
         case "List":
-          children = node.items
+          for (const item of node.items) skip(item.blocks)
           break
-        case "ListItem":
         case "Blockquote":
-          children = node.blocks
+          skip(node.blocks)
           break
         case "Table":
-          pending.push(node.headerRow)
-          children = node.bodyRows
+          for (const row of [node.headerRow, ...node.bodyRows]) {
+            for (const cell of row.cells) skip(cell.content)
+          }
           break
-        case "TableRow":
-          children = node.cells
-          break
-        case "TableCell":
         case "Heading":
         case "Paragraph":
         case "Emphasis":
         case "Strong":
         case "Strikethrough":
         case "Link":
-          children = node.content
-          break
-        default:
-          continue
+          skip(node.content)
       }
-      for (const child of children) pending.push(child)
     }
   }
   const island = (
@@ -986,7 +976,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     option: "islands" | "inlineIslands",
     content: () => InlineContent<Msg, R>
   ): View.Content<Msg, R> | undefined => {
-    const occurrenceIndex = nextIslandOccurrence(node)
+    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
     const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
     if (view === undefined) {
       warnOnce(
@@ -994,8 +984,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         () =>
           `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
       )
-      const children = node._tag === "Island" ? node.blocks : node.content
-      countOmitted(children)
+      skip(node._tag === "Island" ? node.blocks : node.content)
       return undefined
     }
     return view(h, node.attributes, content(), occurrenceIndex)
