@@ -982,6 +982,37 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(0)
     }))
 
+  it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
+    Effect.gen(function*() {
+      let page = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(page, Exit.void))
+      const reload = Effect.gen(function*() {
+        window.dispatchEvent(new Event("pagehide"))
+        yield* Scope.close(page, Exit.void)
+        window.scrollTo(0, 0)
+        page = yield* Scope.make()
+        return yield* load().pipe(Scope.provide(page))
+      })
+      // Entries an earlier version wrote: an index, and no scroll key.
+      window.history.replaceState({ "effect/ui": { index: 0 } }, "", "/")
+      window.history.pushState({ "effect/ui": { index: 1 } }, "", "/people/1")
+      yield* load().pipe(Scope.provide(page))
+      window.history.back()
+      yield* tick
+      window.scrollTo(0, 250)
+      const { router } = yield* reload
+      expect(window.scrollY).toBe(250)
+
+      // Slow settles after a second, so its saved position is still pending when it is replaced.
+      yield* router.navigate("/slow")
+      yield* tick
+      window.scrollTo(0, 600)
+      const reloaded = yield* reload
+      yield* reloaded.router.replace(AppRoute.Person({ params: { id: 1 } }))
+      yield* reload
+      expect(window.scrollY).toBe(0)
+    }))
+
   it.effect("restores the scroll position on back when sessionStorage is blocked", () =>
     Effect.gen(function*() {
       const blocked = new Proxy(window, {

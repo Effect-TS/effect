@@ -49,8 +49,9 @@ export const run = async (
       "pageerror",
       (error) => failures.push("page error " + String(error))
     )
+    // Every path serves the page, so a client router can reload any of them.
     await page.route(
-      "http://check.test/",
+      "http://check.test/**",
       (route) =>
         route.fulfill({ contentType: "text/html", body: html, headers })
     )
