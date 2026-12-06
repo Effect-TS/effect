@@ -8335,4 +8335,164 @@ describe("Runtime", () => {
         ])
       })))
   })
+
+  describe("onFlush", () => {
+    it.effect("Renderer.onFlush brackets each render from its first write to after its commit", () => {
+      const host = TestHost.makeHost()
+      const events: Array<string> = []
+      let trackCommit = false
+      const Watch = Mount.make("Watch", {}, (node) =>
+        Effect.gen(function*() {
+          const list = node as TestHost.TestElement
+          const rows = () => list.children.map((child) => Locator.textOf(child)).join(",")
+          const context = yield* Effect.context<Scope.Scope>()
+          // A hook registered from the first `before` starts with the next pair.
+          let late = Renderer.onFlush({
+            before: () => {
+              events.push("late:before")
+            },
+            after: () => {
+              events.push("late:after")
+            }
+          }).pipe(Effect.provideContext(context))
+          yield* Renderer.onFlush({
+            before: () => {
+              events.push(`before:${rows()}`)
+              const register = late
+              late = Effect.void
+              Effect.runSync(register)
+            },
+            after: () => {
+              events.push(`after:${rows()}`)
+            }
+          })
+          return Component.noop
+        }))
+      const Ids = Schema.Array(Schema.String)
+      // A mount whose message queues another render from the commit's callbacks.
+      const AddG = Mount.make("AddG", {}, () => Effect.succeed(["b", "c", "d", "e", "f", "g"]))
+      const List = Component.define({
+        name: "List",
+        model: Ids,
+        message: Ids
+      }).make({
+        init: () => ["a", "b", "c", "d", "e"],
+        update: (_, ids) => ids,
+        view: (h, ids) =>
+          h.el("ul").onMount(Watch()).children(
+            ids.map((id) => (id === "f" ? h.el("li").onMount(AddG()) : h.el("li")).key(id).children(id))
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(List, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [])
+        trackCommit = true
+        // Removing the first keyed row moves the others, which don't render.
+        root.send(["b", "c", "d", "e"])
+        yield* TestHost.settle
+        root.send(["b", "c", "d", "e", "f"])
+        yield* TestHost.settle
+        assert.deepStrictEqual(events, [
+          "before:a,b,c,d,e",
+          "commit",
+          "after:b,c,d,e",
+          "before:b,c,d,e",
+          "late:before",
+          "commit",
+          "after:b,c,d,e,f",
+          "late:after",
+          "before:b,c,d,e,f",
+          "late:before",
+          "commit",
+          "after:b,c,d,e,f,g",
+          "late:after"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({
+            ...host,
+            runsMounts: true,
+            commit: () => {
+              if (trackCommit) events.push("commit")
+              host.commit?.()
+            }
+          })
+        ),
+        provideHost
+      )
+    })
+
+    it.effect("Renderer.onFlush opens a pair before an early ancestor render and ends each hook's pair before its next", () => {
+      const events: Array<string> = []
+      let send: ((name: string) => void) | undefined
+      const Watch = Mount.make("Watch", { args: { name: Schema.String } }, (node, { name }) => {
+        const text = () => (node as TestHost.TestElement).children.map((child) => Locator.textOf(child)).join("|")
+        return Renderer.onFlush({
+          before: () => {
+            events.push(`${name}:before:${text()}`)
+          },
+          after: () => {
+            events.push(`${name}:after:${text()}`)
+            send?.(name)
+          }
+        }).pipe(Effect.as(Component.noop))
+      })
+      const ChildMsg = UiSchema.TaggedEnum({ Read: {} })
+      const Child = Component.define({
+        name: "Child",
+        props: Schema.Struct({ n: Schema.Number }),
+        model: Schema.Number,
+        message: ChildMsg
+      }).make({
+        init: () => -1,
+        update: ($) => $.props.n,
+        view: (h, seen) => h.el("button").on("click", ChildMsg.Read()).children(`${h.props.n}/${seen}`)
+      })
+      const ParentMsg = UiSchema.TaggedEnum({ Inc: {} })
+      const Parent = Component.define({
+        name: "Parent",
+        model: Schema.Number,
+        message: ParentMsg
+      }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          h.el("div").onMount(Watch({ name: "A" })).children(
+            h.el("span").onMount(Watch({ name: "B" })).children(`parent:${n}`),
+            Child(h, { key: "child", props: { n } })
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Parent, {})
+        yield* TestHost.settle
+        // Each hook's first `after` dirties the parent and sends to the child, which
+        // renders the parent first. B's runs A's `after`, whose write opens the next pair.
+        const once = new Set(["A", "B"])
+        send = (name) => {
+          if (!once.delete(name)) return
+          root.send(ParentMsg.Inc())
+          Locator.fire(root.get(Locator.tag("button")), "click")
+        }
+        root.send(ParentMsg.Inc())
+        yield* TestHost.settle
+        // The second pair's `before` sees what the first committed, before the parent's early render.
+        assert.deepStrictEqual(events, [
+          "B:before:parent:0",
+          "A:before:parent:0|0/-1",
+          "B:after:parent:1",
+          "A:after:parent:1|1/-1",
+          "B:before:parent:1",
+          "A:before:parent:1|1/-1",
+          "B:after:parent:3",
+          "A:after:parent:3|3/3"
+        ])
+      }).pipe(
+        Effect.provide(
+          Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
+        ),
+        provideHost
+      )
+    })
+  })
 })

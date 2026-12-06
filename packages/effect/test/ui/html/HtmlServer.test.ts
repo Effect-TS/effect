@@ -3049,6 +3049,55 @@ describe("HtmlServer", { concurrent: false }, () => {
       ])
     })))
 
+  it.effect("Renderer.onFlush brackets the slot content a waiting child applies once it adopts", () =>
+    hosted(Effect.gen(function*() {
+      class Slow extends Context.Service<Slow, string>()("test/Slow") {}
+      const events: Array<string> = []
+      const Watch = Mount.make("Watch", {}, (node: HTMLElement) =>
+        Renderer.onFlush({
+          before: () => {
+            events.push(`before:${node.textContent}`)
+          },
+          after: () => {
+            events.push(`after:${node.textContent}`)
+          }
+        }).pipe(Effect.as(Component.noop)))
+      const Framed = Html.component({
+        name: "Framed",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        slots: ["body"]
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) => h.div(h.slots.body)
+      }).pipe(
+        Component.provide(
+          Layer.effect(Slow, Effect.as(Effect.sleep("30 millis"), "ready"))
+        )
+      )
+      const Message = UiSchema.TaggedEnum({ Mounted: {} })
+      const Parent = Html.component({
+        name: "Parent",
+        model: Schema.String,
+        message: Message
+      }).make({
+        init: () => "Server",
+        update: () => "Mounted",
+        // Only the slot's text changes while the child waits.
+        view: (h, title) =>
+          h.div.onMount(Watch()).children(
+            h.span.onMount(mountSending("Rename", Message.Mounted())),
+            Framed(h, { key: "c", slots: { body: title } })
+          )
+      })
+      const { container } = yield* ssr(Parent, {})
+      yield* TestHost.settle
+      expect(container.textContent).toBe("Mounted")
+      // The parent's render holds the waiting child's view; its replay is a pair of its own.
+      expect(events).toEqual(["before:Server", "after:Server", "before:Server", "after:Mounted"])
+    })))
+
   it.effect("compares the client's first fold, so removing an instance while another waits isn't a mismatch", () =>
     hosted(Effect.gen(function*() {
       class Slow extends Context.Service<Slow, string>()("test/Slow") {}
