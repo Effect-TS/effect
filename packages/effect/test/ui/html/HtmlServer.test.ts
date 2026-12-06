@@ -1267,6 +1267,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         staleTime: "1 minute",
         server: false
       }) {}
+      // A stream that follows the opted-out query can't settle on the server either.
+      class GetSeen extends Query.StreamService<GetSeen>()("GetSeen", {
+        success: Schema.String
+      }) {}
       let joins = 0
       const Deck = Html.component({
         name: "Deck",
@@ -1274,7 +1278,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         message: Schema.Never,
         queries: {
           title: { query: GetTitle, args: () => ({}) },
-          presence: { query: GetPresence, args: () => ({}) }
+          presence: { query: GetPresence, args: () => ({}) },
+          seen: { query: GetSeen, args: () => ({}) }
         }
       }).make({
         init: () => null,
@@ -1283,22 +1288,29 @@ describe("HtmlServer", { concurrent: false }, () => {
           h.p(
             AsyncResult.isSuccess(h.queries.title) ? h.queries.title.value : "Loading",
             " · ",
-            AsyncResult.isSuccess(h.queries.presence) ? h.queries.presence.value : h.queries.presence._tag
+            AsyncResult.isSuccess(h.queries.presence) ? h.queries.presence.value : h.queries.presence._tag,
+            " · ",
+            AsyncResult.isSuccess(h.queries.seen) ? h.queries.seen.value : h.queries.seen._tag
           )
       })
       // Under the TestClock, a render waiting out its budget would never end.
       const result = yield* ssr(Deck, {}, { budget: "1 hour" }).pipe(
         Effect.provide([
           GetTitle.toLayer(() => Effect.succeed("Roadmap")),
-          GetPresence.toLayer(() => Effect.sync(() => ++joins + " present"))
+          GetSeen.toLayer(() =>
+            GetPresence.changes({}).pipe(
+              Stream.filter(AsyncResult.isSuccess),
+              Stream.map((result) => "seen " + result.value)
+            )
+          ).pipe(Layer.provideMerge(GetPresence.toLayer(() => Effect.sync(() => ++joins + " present"))))
         ])
       )
-      assert.include(result.html, "<p>Roadmap · Initial</p>")
+      assert.include(result.html, "<p>Roadmap · Initial · Initial</p>")
       assert.deepStrictEqual(Object.keys(result.state["~query"]!), ["GetTitle"])
       assert.deepStrictEqual(result.misses, [])
-      assert.deepStrictEqual(result.root.fetches().map((fetch) => fetch.query), ["GetPresence"])
+      assert.deepStrictEqual(result.root.fetches().map((fetch) => fetch.query).sort(), ["GetPresence", "GetSeen"])
       yield* TestHost.settle
-      assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present")
+      assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present · seen 1 present")
       assert.strictEqual(joins, 1)
     })))
 

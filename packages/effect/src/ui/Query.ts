@@ -403,10 +403,10 @@ export declare namespace Service {
  *   query.
  * - `server: false` keeps the query off a server render: its entries are
  *   neither fetched nor shipped there. A watcher sees `Initial` without
- *   holding the render open, and a `get` is interrupted. The client fetches
- *   them after hydration. Use it for a read with a side effect, such as
- *   joining presence, a read of device state, or data the first HTML
- *   doesn't need.
+ *   holding the render open, and `get`, `loadMore` and `changes` are
+ *   interrupted. The client fetches them after hydration. Use it for a read
+ *   with a side effect, such as joining presence, a read of device state, or
+ *   data the first HTML doesn't need.
  *
  * `toLayer` takes a fetcher function or an Effect that builds one once per
  * Layer build. Retries go inside the fetcher (`Effect.retry`); the cache never
@@ -618,6 +618,8 @@ const queryClass = (def: QueryDef) => {
           Effect.uninterruptible(
             withCache((cache, context) =>
               Effect.suspend(() => {
+                // Its first value would never come, holding the render open.
+                if (cache.offServer(def)) return Effect.interrupt
                 type Item = AsyncResult.AsyncResult<any, any>
                 const pending: Array<Item> = []
                 let failed: Cause.Cause<any> | undefined
@@ -3188,6 +3190,8 @@ interface CacheInternals {
   readonly [CacheTypeId]: typeof CacheTypeId
   /** Hands the cache a query's definition. Its hydrated entries are decoded now. */
   readonly register: (def: QueryDef) => void
+  /** Registers a definition, and returns whether it's a `server: false` query in a server render. */
+  readonly offServer: (def: QueryDef) => boolean
   /**
    * Registers a watcher. The count rises and the zero-to-one fetch decision is
    * made here, but the fetcher starts one scheduler step later and `onChange`
@@ -5014,11 +5018,12 @@ const listOps: ListOps = {
           : Effect.failCause(out.cause!)
     ),
   loadMore: (env, def, args, fetcher, resume, watcher) => {
-    if (env.isDisposed() || env.offServer(def)) {
+    const registered = env.isDisposed() ? undefined : env.register(def)
+    if (registered === undefined || env.offServer(registered)) {
       resume(Exit.interrupt())
       return constVoid
     }
-    const entry = env.ensureEntry(env.register(def), args)
+    const entry = env.ensureEntry(registered, args)
     const build = env.buildOf(fetcher)
     const result = entry.result
     if (env.settleOnce && result !== undefined) {
@@ -7361,6 +7366,7 @@ const buildCache = (
     register: (def) => {
       register(def)
     },
+    offServer: (def) => offServer(register(def)),
     watch,
     hold,
     peek,
