@@ -115,7 +115,7 @@
  * A toast closes after its `timeout`, or the provider's, 5000 ms by
  * default. `0` and `type: "loading"` turn it off. Every timer pauses
  * while the stack is expanded, the window doesn't have focus or the page is
- * hidden, and starts again from the full timeout when it resumes. A toast
+ * hidden, and goes on with the time it had left when it resumes. A toast
  * added while paused waits for the resume.
  *
  * **Layering**
@@ -207,6 +207,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as Clock from "../../Clock.ts"
 import * as Effect from "../../Effect.ts"
 import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
@@ -389,17 +390,23 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   FinishedExit: { id: Schema.String },
   StartedSwipe: { id: Schema.String },
   EndedSwipe: { id: Schema.String, dismissed: Schema.Boolean },
-  CompletedWaitBeforeDismissal: { id: Schema.String }
+  CompletedWaitBeforeDismissal: { id: Schema.String },
+  StartedTimers: { ids: Schema.Array(Schema.String), at: Schema.Number },
+  PausedTimers: { at: Schema.Number }
 })
 
 type ToastProviderMessage = typeof ToastProviderMessage.Type
 
-// A toast in the Model: its content, where it is in its life, and its
-// natural height, 0 until measured and once it closes.
+// A toast in the Model: its content, where it is in its life, its natural
+// height, 0 until measured and once it closes, the milliseconds its timer had
+// left when it last paused (`null` for the full timeout), and the `Clock` time
+// its running wait started (`null` while none runs).
 const Entry = Schema.Struct({
   ...ToastData.fields,
   transition: Schema.Literals(["starting", "shown", "ending"]),
-  height: Schema.Number
+  height: Schema.Number,
+  left: Schema.NullOr(Schema.Number),
+  since: Schema.NullOr(Schema.Number)
 })
 
 type Entry = typeof Entry.Type
@@ -431,6 +438,17 @@ const WaitBeforeDismissal = Command.make(
     Effect.as(
       sleep(timeout),
       ToastProviderMessage.CompletedWaitBeforeDismissal({ id })
+    )
+)
+
+// Reads the time the waits of `ids` started, or the time the timers paused.
+const ReadTimerClock = Command.make(
+  "ReadTimerClock",
+  { args: { ids: Schema.Array(Schema.String), paused: Schema.Boolean } },
+  ({ ids, paused }) =>
+    Effect.map(
+      Clock.currentTimeMillis,
+      (at) => paused ? ToastProviderMessage.PausedTimers({ at }) : ToastProviderMessage.StartedTimers({ ids, at })
     )
 )
 
@@ -798,7 +816,14 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
   timeoutOf(entry, props) > 0
 
 const wait = (entry: Entry, props: ToastProviderProps) =>
-  WaitBeforeDismissal.make({ id: entry.id, timeout: timeoutOf(entry, props) })
+  WaitBeforeDismissal.make({ id: entry.id, timeout: entry.left ?? timeoutOf(entry, props) })
+
+// Starts the waits of `entries` and reads when they started.
+const start = (entries: ReadonlyArray<Entry>, props: ToastProviderProps) =>
+  entries.length === 0 ? [] : [
+    ...entries.map((entry) => wait(entry, props)),
+    ReadTimerClock.make({ ids: entries.map((entry) => entry.id), paused: false })
+  ]
 
 const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
 
@@ -859,22 +884,24 @@ const replace = (model: ToastProviderModel, entry: Entry) =>
 // Start a toast's timer, unless the timers are paused, or stop it.
 const timer = ($: ProviderUpdate, entry: Entry) =>
   timed(entry, $.props)
-    ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
+    ? (pausedBy($.model) ? [] : start([entry], $.props))
     : [stop(entry.id)]
 
-// End tap expansion once no toast shows, then pause or restart the timers
-// when the combined pause state changes.
+// End tap expansion once no toast shows, then pause or resume the timers
+// when the combined pause state changes. A pause reads the time, so each
+// timer keeps what it had left.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
   const next = model.tapped && !showsAny(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
-    return step.run(Command.interrupt(WaitBeforeDismissal))
+    return step.run(
+      Command.interrupt(WaitBeforeDismissal),
+      ReadTimerClock.make({ ids: [], paused: true })
+    )
   }
   if (paused && !pausedBy(next)) {
-    return step.run(
-      ...next.toasts.filter((toast) => timed(toast, $.props)).map((toast) => wait(toast, $.props))
-    )
+    return step.run(...start(next.toasts.filter((toast) => timed(toast, $.props)), $.props))
   }
   return step
 }
@@ -984,7 +1011,9 @@ export const ToastProvider = Html.component({
       const entry: Entry = {
         ...toast,
         transition: existing?.transition ?? "starting",
-        height: existing?.height ?? 0
+        height: existing?.height ?? 0,
+        left: null,
+        since: null
       }
       const toasts = existing === undefined
         ? [entry, ...$.model.toasts.filter((other) => other.id !== toast.id)]
@@ -992,15 +1021,16 @@ export const ToastProvider = Html.component({
       return $.evolve({ toasts }).run(...timer($, entry))
     },
     // A running timer goes on, unless the update sets a timeout. One starts
-    // when the update makes the toast timed, as when a loading toast gets
-    // its result.
+    // in full when the update makes the toast timed, as when a loading toast
+    // gets its result.
     RequestedUpdate: ($, { _tag, id, ...changes }) => {
       const entry = shown($.model, id)
       if (entry === undefined) return $.model
-      const next: Entry = { ...entry, ...changes }
-      const step = $.evolve({ toasts: replace($.model, next) })
-      const running = timed(entry, $.props) && timed(next, $.props) &&
+      const updated: Entry = { ...entry, ...changes }
+      const running = timed(entry, $.props) && timed(updated, $.props) &&
         changes.timeout === undefined
+      const next = running ? updated : UiStruct.evolve(updated, { left: null, since: null })
+      const step = $.evolve({ toasts: replace($.model, next) })
       return running ? step : step.run(...timer($, next))
     },
     RequestedClose: ($, { id }) => close($, id, false),
@@ -1010,6 +1040,23 @@ export const ToastProvider = Html.component({
       $,
       message
     ) => (pausedBy($.model) ? $.model : dismiss($, message)),
+    // A start read after a pause is dropped: the resume starts the wait again.
+    StartedTimers: ($, { at, ids }) =>
+      pausedBy($.model) ? $.model : $.evolve({
+        toasts: $.model.toasts.map((toast) =>
+          ids.includes(toast.id) && timed(toast, $.props) ? UiStruct.evolve(toast, { since: at }) : toast
+        )
+      }),
+    // Each wait that started before the pause keeps what it had left.
+    PausedTimers: ($, { at }) =>
+      $.evolve({
+        toasts: $.model.toasts.map((toast) =>
+          toast.since === null || toast.since > at ? toast : UiStruct.evolve(toast, {
+            left: Math.max((toast.left ?? timeoutOf(toast, $.props)) - (at - toast.since), 0),
+            since: null
+          })
+        )
+      }),
     EnteredViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: true })),
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
@@ -1060,7 +1107,7 @@ export const ToastProvider = Html.component({
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)
     const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
-      { height: _, transition, ...data }
+      { height: _, left: _left, since: _since, transition, ...data }
     ) => ({
       ...data,
       transitionStatus: transition === "shown" ? undefined : transition,
