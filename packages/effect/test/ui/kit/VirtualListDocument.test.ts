@@ -786,7 +786,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
       yield* Effect.addFinalizer(() => Effect.sync(() => void (Element.prototype.getBoundingClientRect = original)))
       const end = 1000 * itemSize - window.innerHeight
-      scrollTo(end - 5)
+      scrollTo(end - 10)
       yield* tick
       for (let step = 0; step < 3; step++) {
         extra += 0.25

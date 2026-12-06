@@ -440,9 +440,8 @@ const TrackVirtualList = Mount.makeStream(
           readonly top: number
           readonly placed: number
         } | null = null
-        let atEnd = false
-        // How far from the end the last scroll left the list.
-        let gap = 0
+        // How far from the end the last scroll or follow left the list.
+        let gap: number | undefined
         let reported: {
           readonly start: number
           readonly height: number
@@ -644,9 +643,10 @@ const TrackVirtualList = Mount.makeStream(
           // Mid-glide, report the end, which is the window already rendered.
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
-          atEnd = glide !== 0 ||
-            (ownViewport === null ? length - offset - height : toEnd()) <=
-              (args.threshold ?? Virtualizer.edgeThreshold)
+          const distance = ownViewport === null ? length - offset - height : toEnd()
+          gap ??= distance
+          const atEnd = glide !== 0 ||
+            distance <= (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -1002,10 +1002,12 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            // Short of the end, follow only once it moves further away than
-            // the last scroll left it, so other syncs keep the user's place.
+            // Follow when the last scroll or follow left the list within the
+            // threshold, and short of the end only once the end moves further
+            // away, so other syncs keep the user's place.
             else if (
-              args.threshold !== null && atEnd &&
+              args.threshold !== null && gap !== undefined &&
+              (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
