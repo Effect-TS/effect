@@ -475,6 +475,21 @@ describe("Route", () => {
     )
   })
 
+  it("throws when printing an empty or dot-segment param", () => {
+    const routes = Route.union({
+      Root: Route.make("/:slug", { params: { slug: Schema.String } }),
+      Posts: Route.make("/people/:slug/posts", { params: { slug: Schema.String } }),
+      Person: Route.make("/people/:slug", { params: { slug: Schema.String } }),
+      Files: Route.make("/files/*")
+    })
+    for (const slug of ["", ".", ".."]) {
+      assert.throws(() => routes.Root.href({ params: { slug } }), /can't print .* as its :slug param/)
+      assert.throws(() => routes.Posts.href({ params: { slug } }), /can't print .* as its :slug param/)
+      assert.throws(() => routes.Person.href({ params: { slug } }), /can't print .* as its :slug param/)
+    }
+    assert.strictEqual(routes.Files.href({ params: { "*": "a/" } }), "/files/a")
+  })
+
   it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
     const routes = makeRoutes()
 
@@ -493,7 +508,6 @@ describe("Route", () => {
     assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
 
     assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
-    assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
     for (const base of ["/en/../admin", "/\t/evil.com"]) {
       routes.setBase(base)
       assert.strictEqual(routes.base(), "")
