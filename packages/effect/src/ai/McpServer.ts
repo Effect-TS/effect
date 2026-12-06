@@ -2805,6 +2805,7 @@ const mcpStdioSerialization = (
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: (options) => {
       const frames = RpcSerialization.ndjson.makeUnsafe(options)
       const parser = serialization.makeUnsafe(options)
@@ -3197,6 +3198,7 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
       return {
@@ -3211,28 +3213,10 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
   })
 })()
 
-const isEncodedMcpFailureCause = Schema.is(Schema.TaggedStruct("Cause", {
-  data: Schema.Tuple([Schema.TaggedStruct("Fail", {
-    error: Schema.toEncoded(McpSchema.McpError)
-  })])
-}))
-
-const normalizeMcpJsonRpcResponse = (response: unknown): unknown => {
-  if (Array.isArray(response)) {
-    return response.map(normalizeMcpJsonRpcResponse)
-  }
-  if (!Predicate.isReadonlyObject(response) || !Predicate.hasProperty(response, "error")) {
-    return response
-  }
-  return isEncodedMcpFailureCause(response.error)
-    ? { ...response, error: response.error.data[0].error }
-    : response
-}
-
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }): RpcSerialization.RpcSerialization["Service"] {
-  const serialization = RpcSerialization.jsonRpc({ ...options, controlMessages: false })
+  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
   return RpcSerialization.RpcSerialization.of({
     ...serialization,
     makeUnsafe: (options) => {
@@ -3250,23 +3234,18 @@ function mcpJsonRpcSerialization(options?: {
           }
           const encoded = parser.encode(response)
           if (typeof encoded !== "string") return encoded
-          if (cancelledIds.size === 0 && !encoded.includes("\"_tag\":\"Cause\"")) return encoded
-          let message: unknown = JSON.parse(encoded)
-          if (cancelledIds.size > 0) {
-            // Count cancelled completions toward the batch, but never write their responses.
-            // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
-            const keep = (message: unknown) =>
-              !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
-                (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
-            if (Array.isArray(message)) {
-              const remaining = message.filter(keep)
-              if (remaining.length === 0) return undefined
-              message = remaining
-            } else if (!keep(message)) {
-              return undefined
-            }
+          if (cancelledIds.size === 0) return encoded
+          // Count cancelled completions toward the batch, but never write their responses.
+          // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
+          const keep = (message: unknown) =>
+            !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
+              (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
+          const message: unknown = JSON.parse(encoded)
+          if (Array.isArray(message)) {
+            const remaining = message.filter(keep)
+            return remaining.length === 0 ? undefined : JSON.stringify(remaining)
           }
-          return JSON.stringify(normalizeMcpJsonRpcResponse(message))
+          return keep(message) ? encoded : undefined
         }
       }
     }
