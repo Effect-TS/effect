@@ -198,6 +198,13 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     assert.strictEqual(other.base(), "")
   })
 
+  it("keeps canonical redirects on the same origin", async () => {
+    const collapsed = await request(pages, "//evil.com/")
+    assert.strictEqual(collapsed.status, 301)
+    assert.strictEqual(collapsed.headers.get("location"), "/evil.com")
+    assert.strictEqual((await request(pages, "/%2Fevil.com/")).status, 404)
+  })
+
   it("reads a per-request HtmlServer.Nonce provided by middleware", async () => {
     const HomeRoute = Route.union({ Home: Route.make("/") })
     const Styled = Html.component({

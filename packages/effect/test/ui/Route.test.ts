@@ -474,4 +474,35 @@ describe("Route", () => {
       /no Schema for its :id param/
     )
   })
+
+  it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
+    const routes = makeRoutes()
+
+    for (
+      const [url, _tag, params] of [
+        ["/people/%2Fevil.com", "PersonBySlug", { slug: "/evil.com" }],
+        ["/files/a%2F%2Fb", "Files", { "*": "a//b" }],
+        ["/people/%2E%2E", "NotFound", { "*": "people/.." }],
+        ["/files/a/%2Fb", "NotFound", { "*": "files/a//b" }],
+        ["/files/..%2Fadmin", "NotFound", { "*": "files/../admin" }]
+      ] as const
+    ) {
+      assert.deepStrictEqual(parse(routes, url), { _tag, params, search: {} })
+    }
+    const requiredSearch = Route.union({ NotFound: Route.make("/*", { search: { lang: Schema.String } }) })
+    assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
+
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
+    for (const base of ["/en/../admin", "/\t/evil.com"]) {
+      routes.setBase(base)
+      assert.strictEqual(routes.base(), "")
+    }
+    assert.throws(() => Route.make("//evil.com"), /invalid static segment/)
+
+    const history = Router.memoryHistory("/\\evil.com")
+    return Effect.scoped(Effect.provide(Effect.void, Router.make({ routes, history }))).pipe(
+      Effect.map(() => assert.deepStrictEqual(history.entries(), ["/%5Cevil.com"]))
+    )
+  })
 })
