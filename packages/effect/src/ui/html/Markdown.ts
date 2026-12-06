@@ -933,46 +933,44 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     occurrences.set(key, index + 1)
     return index
   }
-  // Counts the occurrences under an omitted island without rendering them, so
-  // later nodes get the same index whether or not the island has a view. Uses
-  // a worklist rather than recursion, since only the final counts matter.
+  // Counts the occurrences in nodes that render nothing, so later nodes get the
+  // same index whether or not an enclosing island has a view. Uses a stack
+  // rather than recursion, since only the final counts matter.
   const skip = (nodes: ReadonlyArray<Block | Inline>): void => {
-    const pending: Array<Block | Inline> = []
-    const visit = (children: ReadonlyArray<Block | Inline>) => {
-      for (const child of children) pending.push(child)
-    }
-    visit(nodes)
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      switch (node._tag) {
-        case "CodeBlock":
-          nextOccurrence("CodeBlock")
-          break
-        case "Island":
-          nextOccurrence(`Island:${node.name}`)
-          visit(node.blocks)
-          break
-        case "InlineIsland":
-          nextOccurrence(`Island:${node.name}`)
-          visit(node.content)
-          break
-        case "List":
-          for (const item of node.items) visit(item.blocks)
-          break
-        case "Blockquote":
-          visit(node.blocks)
-          break
-        case "Table":
-          for (const row of [node.headerRow, ...node.bodyRows]) {
-            for (const cell of row.cells) visit(cell.content)
-          }
-          break
-        case "Heading":
-        case "Paragraph":
-        case "Emphasis":
-        case "Strong":
-        case "Strikethrough":
-        case "Link":
-          visit(node.content)
+    const stack = [nodes]
+    for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+      for (const node of next) {
+        switch (node._tag) {
+          case "CodeBlock":
+            nextOccurrence("CodeBlock")
+            break
+          case "Island":
+            nextOccurrence(`Island:${node.name}`)
+            stack.push(node.blocks)
+            break
+          case "InlineIsland":
+            nextOccurrence(`Island:${node.name}`)
+            stack.push(node.content)
+            break
+          case "List":
+            for (const item of node.items) stack.push(item.blocks)
+            break
+          case "Blockquote":
+            stack.push(node.blocks)
+            break
+          case "Table":
+            for (const row of [node.headerRow, ...node.bodyRows]) {
+              for (const cell of row.cells) stack.push(cell.content)
+            }
+            break
+          case "Heading":
+          case "Paragraph":
+          case "Emphasis":
+          case "Strong":
+          case "Strikethrough":
+          case "Link":
+            stack.push(node.content)
+        }
       }
     }
   }
@@ -982,7 +980,6 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     option: "islands" | "inlineIslands",
     content: () => InlineContent<Msg, R>
   ): View.Content<Msg, R> | undefined => {
-    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
     const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
     if (view === undefined) {
       warnOnce(
@@ -990,9 +987,10 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         () =>
           `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
       )
-      skip(node._tag === "Island" ? node.blocks : node.content)
+      skip([node])
       return undefined
     }
+    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
     return view(h, node.attributes, content(), occurrenceIndex)
   }
   const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.flatMap((node) => inline(node) ?? [])
