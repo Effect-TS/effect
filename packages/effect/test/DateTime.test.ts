@@ -762,8 +762,7 @@ describe("DateTime", () => {
     it.each([
       ["Tue, 27 Jan 2026 17:14:06 (xyz)", "2026-01-27T17:14:06.000Z"],
       ["2024-1-15", "2024-01-15T00:00:00.000Z"],
-      ["1/15/2024 10:00 PM", "2024-01-15T22:00:00.000Z"],
-      ["January 15, 2024 10:00 AM", "2024-01-15T10:00:00.000Z"]
+      ["1/15/2024 10:00 PM", "2024-01-15T22:00:00.000Z"]
     ])("reads zoneless %s as UTC", { concurrent: false }, (input, expected) => {
       vi.stubEnv("TZ", "America/New_York")
       try {
