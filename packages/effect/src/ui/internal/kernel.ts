@@ -59,6 +59,10 @@ export interface Host<N = any> {
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   readonly form?: ((node: N) => void) | undefined
+  /** Track delivered `input` and `change` events during adoption. */
+  readonly track?: ((node: N, on: boolean) => void) | undefined
+  /** Bubble an event unless its handler already received the current control state. */
+  readonly replay?: ((node: N, type: string) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void

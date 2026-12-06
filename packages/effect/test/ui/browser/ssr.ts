@@ -1,5 +1,6 @@
 import { Effect, Layer, Schema } from "effect"
-import { Html } from "effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
 // The `effect/testing` barrel pulls in `node:assert`.
@@ -42,12 +43,82 @@ const hydrates = (App: typeof Popover, selector: string) =>
     )
   ).catch(String)
 
+const NativeDefaultsMsg = UiSchema.TaggedEnum({
+  Input: { field: Schema.String, value: Schema.String },
+  Change: { field: Schema.String, value: Schema.String }
+})
+
+const makeNativeDefaults = (seen: Array<string>) =>
+  Html.component({
+    name: "NativeDefaults",
+    model: Schema.Struct({
+      boundedRange: Schema.String,
+      movedRange: Schema.String,
+      size: Schema.String,
+      pick: Schema.String
+    }),
+    message: NativeDefaultsMsg
+  }).make({
+    init: () => ({
+      boundedRange: "20",
+      movedRange: "20",
+      size: "b",
+      pick: "b"
+    }),
+    update: ($, message) => {
+      seen.push(`${message._tag} ${message.field}=${message.value}`)
+      return { ...$.model, [message.field]: message.value }
+    },
+    view: (h) =>
+      h.form(
+        h.input.attrs({ type: "range", name: "boundedRange", min: "10", max: "30" }).on(
+          "input",
+          ({ value }) => NativeDefaultsMsg.Input({ field: "boundedRange", value })
+        ),
+        h.input.attrs({ type: "range", name: "movedRange", min: "10", max: "30" }).on(
+          "input",
+          ({ value }) => NativeDefaultsMsg.Input({ field: "movedRange", value })
+        ),
+        // The browser selects the last of several `checked` radios.
+        ...["size", "pick"].flatMap((name) =>
+          ["a", "b"].map((value) =>
+            h.input.attrs({ type: "radio", name, value, checked: "" }).on(
+              "change",
+              ({ value }) => NativeDefaultsMsg.Change({ field: name, value })
+            )
+          )
+        )
+      )
+  })
+
+const hydrateNativeDefaults = () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Form = makeNativeDefaults(seen)
+        const rendered = yield* HtmlServer.renderToHtml(Form, {})
+        const app = document.createElement("div")
+        app.innerHTML = rendered.html
+        document.body.appendChild(app)
+        yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+        app.querySelector<HTMLInputElement>("[name=\"movedRange\"]")!.value = "26"
+        app.querySelector<HTMLInputElement>("[name=\"pick\"][value=\"a\"]")!.checked = true
+        const root = yield* HtmlHydrate.hydrateEffect(Form, {}, app, rendered.state)
+        yield* root.adopted
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        return seen
+      })
+    )
+  ).catch(String)
+
 // One page per case, so each is checked against the iframe gate on its own.
 Promise.all([
   hydrates(Popover, ":popover-open"),
   hydrates(Modal, ":modal"),
-  hydrates(Dialog, "dialog[open]")
-]).then(([popover, modal, dialog]) => {
-  Object.assign(globalThis, { results: { popover, modal, dialog } })
+  hydrates(Dialog, "dialog[open]"),
+  hydrateNativeDefaults()
+]).then(([popover, modal, dialog, nativeDefaults]) => {
+  Object.assign(globalThis, { results: { popover, modal, dialog, nativeDefaults } })
   document.body.setAttribute("data-ready", "")
 })
