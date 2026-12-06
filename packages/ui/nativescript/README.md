@@ -14,7 +14,14 @@ NativeScript hosts for `effect/ui`. `MasonHost` renders `Html.component` trees o
 - `NativeScript`: the vocabulary of `@nativescript/core` views, with `component`, `ref`, the event payloads, and the `Host` service
 - `NativeScriptHost`: `run`, `mount`, `mountEffect`, and `layer` for `NativeScript` components; `makeHost`, the `Renderer.Host`
 - `NativeScriptCommand`: `focus`, `blur`, `measure`, and `animate` on refs
-- `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views, and `TestDialogPresenter`, a presenter that records open dialogs, for running the host in Node
+- `NativeScriptList`: virtual list windowing backed by `effect/ui/Virtualizer`, kept in a component's Model; it reads no host
+- `NativeScriptKeyboard`: the `Keyboard` service, `watchKeyboard` (a Subscription to its height and phase), the `DismissKeyboard` Command, `dockedComposerStyle`, and `layer`, which reads the iOS and Android keyboards
+- `NativeScriptMotion`: animations on the UI thread, Core Animation on iOS and a `ViewPropertyAnimator` on Android: the `track` Mount, the `animateTo` Command, and the `MotionDriver` service
+- `NativeScriptCrash`: crash reports and `fallback` screens for a failed root, for the HTML and NativeScript vocabularies
+- `NativeScriptDevTools`: sends the app's `MessageLog` to an `@effect/ui-devtools` server
+- `Platform`: host-agnostic `Haptics`, `DeviceInfo`, `AppLifecycle` and `Clipboard` services, with browser implementations in `layerWeb`; it imports nothing from NativeScript
+- `NativeScriptPlatform`: the `Platform` services on iOS and Android, with no plugins
+- `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views for running the host in Node; `TestDialogPresenter`, a presenter that records open dialogs; `TestKeyboard`, `TestMotion` and `TestPlatform`, test implementations of the services above
 
 ## An app
 
@@ -128,6 +135,28 @@ Layouts hold views only. Text is the `text` property of a `label`, `button` or t
 NativeScript's iOS and Android runtimes have no ICU, so the host installs `Intl.DateTimeFormat`, `Intl.NumberFormat` and `toLocaleString` when it starts, formatting through `NSDateFormatter` and `NSNumberFormatter` on iOS and `android.icu` on Android. A runtime whose own `Intl` works keeps it.
 
 `effect/ui/kit` components render, and by default `runsMounts` selectively runs `@effect/ui-nativescript/` mounts while safely skipping browser-DOM mounts from `effect/ui/kit`. Pass `runsMounts: true` for trees whose mounts are all host-neutral, `runsMounts: false` to disable all mounts, or a custom stand-in function.
+
+## Platform services
+
+Components that read the device through `Platform`'s services run unchanged on a device, in a browser and in tests. Provide the implementation where the app starts:
+
+```ts
+import { MasonHost, NativeScriptPlatform } from "@effect/ui-nativescript"
+
+MasonHost.run(App, {}, { layer: NativeScriptPlatform.layer })
+```
+
+`Platform.layerWeb` provides the same services in a browser, and `TestPlatform.layer` in tests, recording the haptics played. Android haptics need the `VIBRATE` permission.
+
+## Keyboard and motion
+
+`NativeScriptKeyboard.layer` provides `Keyboard`, which `watchKeyboard` and `DismissKeyboard.layer` require. On iOS it observes UIKit's keyboard notifications. On Android it observes `ViewTreeObserver` layout passes and reads `ViewCompat.getRootWindowInsets`, leaving `@nativescript/core`'s edge-to-edge inset listener intact.
+
+`NativeScriptMotion.track` and `animateTo` animate the view directly unless a `MotionDriver` is provided; `TestMotion` records them instead. `track` runs automatically under `MasonHost`'s default selective `runsMounts`.
+
+## DevTools
+
+`NativeScriptDevTools.layer()` streams the app's `MessageLog` to an `@effect/ui-devtools` server, `effect-ui-devtools`, as a `native` session, at `http://127.0.0.1:4774` by default. On an Android emulator or device, forward the port first with `adb reverse tcp:4774 tcp:4774`; the emulator's `10.0.2.2` alias doesn't work, because the server rejects WebSockets whose `Origin` isn't loopback. NativeScript has no global `WebSocket`, so install a polyfill that provides one, or provide a `Socket.WebSocketConstructor` to `NativeScriptDevTools.layerWebSocket`. Keep the layer out of release builds.
 
 ## Testing
 
