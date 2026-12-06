@@ -1,7 +1,7 @@
 {
   "name": "@effect/ui-opentui",
   "type": "module",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "license": "MIT",
   "description": "OpenTUI terminal vocabulary and host for effect/ui",
   "homepage": "https://effect.website",
