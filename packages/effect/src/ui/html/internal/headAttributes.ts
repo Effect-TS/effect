@@ -55,5 +55,18 @@ export const attributes = (
   return out
 }
 
+/**
+ * Escape style end tags and normalize CR and NUL for HTML parsing.
+ * Idempotent so serializers can also normalize entries built without `HtmlHead.style`.
+ *
+ * @internal
+ */
+export const styleText = (css: string): string =>
+  css.replace(
+    // oxlint-disable-next-line no-control-regex
+    /\r\n?|\u0000|<\/style/gi,
+    (match) => match[0] === "<" ? `<\\${match.slice(1)}` : match === "\u0000" ? "\uFFFD" : "\n"
+  )
+
 /** The head with no entries. @internal */
 export const empty: HtmlHead.HtmlHead = emptyHtml
