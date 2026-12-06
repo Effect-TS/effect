@@ -237,7 +237,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     if (entry.waiting) return
     // Unplaced children also wake the tree so server rendering can detect completion.
     if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
-    // A placement that can't start shows the failure, in place of any server nodes it holds.
+    // Replace held server nodes with a fresh failure fallback.
     entry.holds = false
     show(owner, placed, false)
   }
@@ -295,7 +295,6 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (entry.placed !== undefined) show(owner, entry.placed)
 }
 
-// Draws `placed` again, with what its child shows now, and the server's nodes it holds when it adopts them.
 const show = (owner: Inst, placed: Rec, adopt?: boolean): void => {
   const tree = owner.tree
   const go = () => Kernel.settle(owner, placed, undefined)

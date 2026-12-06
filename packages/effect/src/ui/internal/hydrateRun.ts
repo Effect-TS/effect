@@ -121,7 +121,6 @@ const decodeRoot = (
     ? undefined
     : decode(component, state, path, shipped)
 
-// What a child runs: a lazy child once its module loads, a Feature once its owner's Layer builds.
 const resolvedOf = (env: Kernel.Env, component: any): Kernel.Runnable | undefined =>
   !(FeatureId in component)
     ? lazy.componentOf(component) as Kernel.Runnable | undefined
@@ -129,7 +128,6 @@ const resolvedOf = (env: Kernel.Env, component: any): Kernel.Runnable | undefine
     ? undefined
     : (Context.getOrUndefined(env.ctx, component) as any)?.component
 
-// Calls `f` once a lazy child's module loads, or a Feature's owner's Layer settles.
 const whenResolved = (env: Kernel.Env, component: any, f: () => void): void => {
   if (FeatureId in component) env.waiting.push(f)
   else component.preload().then(f)
@@ -218,8 +216,7 @@ export const make = (
     shipped.cancelPending(false)
     settled()
   }
-  // Runs `go` building over the server's nodes in `range`, or with fresh ones when it doesn't adopt,
-  // as a failure fallback, which must not take the served controls and what was typed in them.
+  // Failure fallbacks need fresh nodes so they do not inherit values typed into server-rendered controls.
   const within = (range: Adopting | undefined, adopt: boolean, go: () => void) => {
     const outer = active
     const wasResuming = resuming
@@ -234,7 +231,7 @@ export const make = (
       use(host, outer?.host ?? base)
     }
   }
-  // Builds the held placement's child with the server's nodes, or drops them when `go` is undefined.
+  // Without `go`, discard the held range without rendering a child.
   const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void, adopt = true) => {
     const range = adoption?.resume(rec.kids![0]!.node)
     if (go !== undefined) within(range, adopt, go)
@@ -255,7 +252,6 @@ export const make = (
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
-    // A served lazy child keeps the server's nodes while its module loads, a Feature while its owner's Layer builds.
     const later = lazy.isLazy(component) || FeatureId in component
     if (later && !served) return false
     const from = state as Saved
@@ -273,7 +269,6 @@ export const make = (
       state: shipped()?.inline(component, from[path]) ?? from[path],
       reported: from["~reported"]?.[path]
     }, component)
-    // Without `adopt`, the child failed to resolve and its fallback replaces the server's nodes.
     const go = (exit: Exit.Exit<Decoded, unknown>, adopt = true) => {
       const tree = owner.tree
       drops.delete(rec)
@@ -304,8 +299,8 @@ export const make = (
       drops.set(rec, [owner, () => exit.interruptUnsafe()])
     }
     if (later) {
-      // Decodes before resuming, so the range is held once. Runs once: when
-      // the child resolves, or when it is replaced first.
+      // Decode before resuming to avoid holding the same range twice.
+      // The first call wins, whether the child resolves or is replaced.
       const ready = () => {
         if (!drops.delete(rec)) return
         const page = resolvedOf(owner.env, component)
@@ -364,7 +359,6 @@ export const make = (
             })
           if (fiber !== undefined) fiber.addObserver(resume)
           else {
-            // Decodes once its module loads, or its owner's Layer builds.
             const ready = () => {
               const page = resolvedOf(owner.env, component)
               if (page === undefined || !held.has(key)) return resume(Exit.interrupt())

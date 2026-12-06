@@ -892,7 +892,6 @@ describe("HtmlHydrate", () => {
     class Panel extends Feature.Service<Panel>()("Panel", { props: Schema.Struct({}) }) {}
     const Failed = UiSchema.TaggedEnum({ Failed: {} })
     let gate: Effect.Effect<void, string> = Effect.void
-    // Holds `Section`'s Layer until the returned Effect runs, then runs `then`.
     const closeGate = Effect.fnUntraced(function*(then: Effect.Effect<void, string>) {
       const latch = yield* Deferred.make<void>()
       gate = Effect.andThen(Deferred.await(latch), then)
@@ -907,7 +906,6 @@ describe("HtmlHydrate", () => {
       )
       return open
     })
-    // Places `Panel` and binds it, under a Layer that waits for `gate`.
     const Section = Component.provide(
       Html.component({
         name: "Section",
