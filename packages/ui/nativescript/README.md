@@ -1,6 +1,6 @@
 # `@effect/ui-nativescript`
 
-NativeScript host for `effect/ui`. `MasonHost` renders `Html.component` trees on native iOS and Android views, laid out with CSS Flexbox and Grid by [MasonKit](https://github.com/triniwiz/mason). The same component runs in the browser and on a device.
+NativeScript hosts for `effect/ui`. `MasonHost` renders `Html.component` trees on native iOS and Android views, laid out with CSS Flexbox and Grid by [MasonKit](https://github.com/triniwiz/mason). The same component runs in the browser and on a device. `NativeScriptHost` renders the `NativeScript` vocabulary, whose tags are `@nativescript/core` views.
 
 ## Requirements
 
@@ -11,6 +11,9 @@ NativeScript host for `effect/ui`. `MasonHost` renders `Html.component` trees on
 
 - `MasonHost`: `run`, which starts the app; `mount`, `mountEffect`, and `layer` for a container view you own; `makeHost`, the `Renderer.Host`; `Extension`, for elements the host draws itself; and the built-in `selectExtension`, `svgExtension`, `videoExtension` and `dialogExtension`, which `defaultExtensions` composes
 - `MasonDialog`: `DialogPresenter`, which shows `<dialog>`, and the presenters `makeTopLayerPresenter`, `makeWindowPresenter` and `makeModalPresenter`
+- `NativeScript`: the vocabulary of `@nativescript/core` views, with `component`, `ref`, the event payloads, and the `Host` service
+- `NativeScriptHost`: `run`, `mount`, `mountEffect`, and `layer` for `NativeScript` components; `makeHost`, the `Renderer.Host`
+- `NativeScriptCommand`: `focus`, `blur`, `measure`, and `animate` on refs
 - `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views, and `TestDialogPresenter`, a presenter that records open dialogs, for running the host in Node
 
 ## An app
@@ -90,6 +93,35 @@ MasonHost.run(App, {}, { host: { extensions: [...MasonHost.defaultExtensions(), 
 ```
 
 `make` runs once per host. Its hooks run for every element and act on the ones the extension owns; a hook that returns `true` has handled the call. The children of an element whose tag `ownsChildren` accepts stay in the host's logical tree only, and `commit` runs after each flush.
+
+## NativeScript views
+
+`NativeScript.component` defines a component whose `h` builds `@nativescript/core` views directly: the layouts `stackLayout`, `flexboxLayout`, `gridLayout`, `wrapLayout`, `absoluteLayout`, `dockLayout`, `scrollView` and `contentView`, and the controls `label`, `button`, `textField`, `textView`, `switch`, `slider`, `progress`, `activityIndicator`, `image` and `searchBar`.
+
+```ts
+import * as NativeScript from "@effect/ui-nativescript/NativeScript"
+import * as NativeScriptHost from "@effect/ui-nativescript/NativeScriptHost"
+
+const Counter = NativeScript.component({ name: "Counter", model, message: Message }).make({
+  init: () => ({ count: 0 }),
+  update: { Tapped: ($) => $.evolve({ count: (n) => n + 1 }) },
+  view: (h, model) =>
+    h.stackLayout.style({ padding: 16 }).children(
+      h.label.text(`Count: ${model.count}`),
+      h.button.text("+1").on("tap", Message.Tapped())
+    )
+})
+
+NativeScriptHost.run(Counter, {}, { title: "Counter" })
+```
+
+Layouts hold views only. Text is the `text` property of a `label`, `button` or text input, and a string child is an error. `style` sets properties of the view's `style`, and `row`, `col`, `rowSpan`, `colSpan` and `dock` place a view in its `gridLayout` or `dockLayout`.
+
+- **Events.** Every view raises `tap`, `loaded` and `unloaded`. `textField` and `textView` add `textChange`, `returnPress`, `focus` and `blur`; `searchBar` adds `textChange`, `submit` and `clear`; `switch` has `checkedChange` and `slider` `valueChange`. Payloads are plain data, such as `{ value }` and `{ checked }`.
+- **Controlled props.** `text`, `checked` and `value` hold what the app set: an edit the Model doesn't follow is reverted.
+- **Commands.** Name a view with `NativeScript.ref("field", "textField")` and `.ref(...)`, then issue `NativeScriptCommand.focus`, `blur`, `measure` or `animate` with it. `focus`, `blur` and `measure` take a function that maps their result to a message.
+
+`run` renders the tree in a `ContentView` inside a `Page` and `Frame`, which shows the tree's first view, and keeps the `ActionBar` title in step with `Head.title`. `mount` and `mountEffect` render into a view of your own: a layout keeps its own children and gets the tree's views after them. `MakeHostOptions.elements` adds or replaces the view class for a tag.
 
 ## Platform
 
