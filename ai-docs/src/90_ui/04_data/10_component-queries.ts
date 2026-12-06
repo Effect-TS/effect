@@ -4,9 +4,9 @@
  * Query entries with args, `queryMany`, debounce, disabling, `waiting` and
  * `onChange`.
  */
-import { GetNote } from "#notes/queries/GetNote"
-import { SearchNotes } from "#notes/queries/SearchNotes"
-import { Notes } from "#notes/services/Notes"
+import { GetNote } from "#notes/GetNote"
+import { Notes } from "#notes/Notes"
+import { SearchNotes } from "#notes/SearchNotes"
 import { Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"

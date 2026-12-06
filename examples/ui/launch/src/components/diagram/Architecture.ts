@@ -1,7 +1,7 @@
-import { srOnly } from "#components/Classes"
 import { architectureDescription } from "#domain/scenarios"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
+import { srOnly } from "../Classes.ts"
 import { panel } from "./controls.ts"
 
 const parts = ["Model", "update", "view"]

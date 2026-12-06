@@ -1,3 +1,4 @@
+import { PostsApi } from "#posts/Posts"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
@@ -5,7 +6,6 @@ import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { PostsApi } from "../Posts.ts"
 import { Posts } from "./Posts.ts"
 
 const joins = Locator.text("Effect 4.1 release notes")
