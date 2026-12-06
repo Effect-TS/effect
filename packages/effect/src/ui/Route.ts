@@ -20,6 +20,8 @@
  *   the result is the catch-all `"/*"` route, with no fall-through.
  * - A trailing slash is stripped, a printed path never has one, and matching
  *   is case-sensitive.
+ * - A `:name` param never matches `""`, `"."` or `".."`, and `print` throws
+ *   for one, as no URL parses back to it.
  * - Redirects take part in the ranking like routes, and `parse` resolves
  *   them, so the server and the client agree.
  *
@@ -822,7 +824,10 @@ const build = (
           parts.push(segment.value)
         } else if (segment._tag === "Param") {
           const part = params[segment.name]!
-          if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
+          if (isDotOrEmpty(part)) {
+            throw new Error(`Route "${route.path}" can't print "${part}" as its :${segment.name} param`)
+          }
+          parts.push(encodeURIComponent(part))
         } else {
           for (const part of (params["*"] ?? "").split("/")) {
             if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
