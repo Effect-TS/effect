@@ -1,6 +1,6 @@
 {
   "name": "@effect/dprint",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "MIT",
   "description": "A dprint plugin that stacks fluent method chains and groups imports for Effect code",
   "homepage": "https://effect.website",
