@@ -170,6 +170,7 @@ export default defineConfig({
         }
       }),
       ...project("@effect/ui-nativescript", "packages/ui/nativescript", isNode && uiTestsEnabled),
+      ...project("@effect/ui-nativescript-desktop", "packages/ui/nativescript-desktop", isNode && uiTestsEnabled),
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         test: { execArgv: ["--experimental-ffi"] }
       }),

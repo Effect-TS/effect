@@ -86,6 +86,8 @@
       "@effect/ui-nativescript/node": ["./packages/ui/nativescript/src/node/index.ts"],
       "@effect/ui-nativescript/testing": ["./packages/ui/nativescript/src/testing/index.ts"],
       "@effect/ui-nativescript/*": ["./packages/ui/nativescript/src/*.ts"],
+      "@effect/ui-nativescript-desktop": ["./packages/ui/nativescript-desktop/src/index.ts"],
+      "@effect/ui-nativescript-desktop/*": ["./packages/ui/nativescript-desktop/src/*.ts"],
       "@effect/ui-opentui": ["./packages/ui/opentui/src/index.ts"],
       "@effect/ui-opentui/testing": ["./packages/ui/opentui/src/testing/index.ts"],
       "@effect/ui-opentui/*": ["./packages/ui/opentui/src/*.ts"],

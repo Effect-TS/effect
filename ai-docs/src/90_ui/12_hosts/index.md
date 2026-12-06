@@ -9,4 +9,5 @@ separate packages, and one component's logic can run on several hosts.
 - `@effect/ui-opentui`: terminal apps on OpenTUI (`packages/ui/opentui/README.md`).
 - `@effect/ui-native`: React Native apps through Fabric, without React (`packages/ui/native/README.md`).
 - `@effect/ui-nativescript`: HTML components on native iOS and Android views through NativeScript (`packages/ui/nativescript/README.md`).
+- `@effect/ui-nativescript-desktop`: HTML components in native macOS, Windows and Linux desktop windows through NativeScript desktop runtimes (`packages/ui/nativescript-desktop/README.md`).
 - `@effect/ui-devtools`: an in-page inspector and MCP server for an app's message log (`packages/ui/devtools/README.md`). Unrelated to the `effect/devtools` module.

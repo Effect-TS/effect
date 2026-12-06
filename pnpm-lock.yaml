@@ -1562,6 +1562,34 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
 
+  packages/ui/nativescript-desktop:
+    dependencies:
+      '@nativescript/linux':
+        specifier: ^0.1.0-alpha.0
+        version: 0.1.0-alpha.8
+      '@nativescript/linux-napi':
+        specifier: ^0.1.0-alpha.0
+        version: 0.1.0-alpha.8
+      '@nativescript/macos-node-api':
+        specifier: ^0.4.0 || ^0.5.0-beta.0
+        version: 0.4.0
+      '@nativescript/windows':
+        specifier: ^0.1.0-alpha.1 || ^1.0.0-beta.0
+        version: 0.1.0-alpha.1
+      '@nativescript/windows-napi':
+        specifier: ^1.0.0-beta.0
+        version: 1.0.0-beta.20
+    devDependencies:
+      '@effect/ui-nativescript':
+        specifier: workspace:^
+        version: link:../nativescript
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      effect:
+        specifier: workspace:^
+        version: link:../../effect
+
   packages/ui/opentui:
     devDependencies:
       '@effect/platform-node':
@@ -4408,10 +4436,31 @@ packages:
   '@nativescript/hook@3.0.5':
     resolution: {integrity: sha512-MzL7R/nPZU2qnvDWWuJ8RB7H3luEwANgFX/d/ILdg7bSYxl6uANCfzlueHnWgrQmBxu6dTkvPsFW2WNVUxlhUg==}
 
+  '@nativescript/linux-napi@0.1.0-alpha.8':
+    resolution: {integrity: sha512-q9xQnKPLBCOP7SnuVGf4ncBACaLRVusRCaEtwMW4OfCpKkocW6sDIpoxkCe2pAHbSAry2nhrfFbAAZdwh8KjKA==}
+    engines: {node: '>= 18'}
+
+  '@nativescript/linux@0.1.0-alpha.8':
+    resolution: {integrity: sha512-OvlG/lzK4+L6bGZNtrOL60TGd6cQO75QQ/680ubBrEH+g7yohNSNTld0HDHLwEkQvvAi0EtSyrwsdl10+XE6yg==}
+
+  '@nativescript/macos-node-api@0.4.0':
+    resolution: {integrity: sha512-UQmVtBdeNiEV/gssJPeXYHInb2RibEb59UVMC+VVjdMSpTpInpXzs6QoHmaAGx/gO6P8U6BRwDjYYZ7OQvi1bw==}
+
+  '@nativescript/objc-node-api@1.0.0-alpha.7':
+    resolution: {integrity: sha512-HCkKX46wmc/Oe+Td958HeRmlqKCKmzeeIm0Kofb8aU+6WqjslLK8xGj6HLQT1SyzLWNQdr3dYp7PLFixMjBymw==}
+
   '@nativescript/tailwind@4.0.10':
     resolution: {integrity: sha512-slLtvAZ+8xZcunMBaTciFpy+aQ2oalDe38o7dbGSv+SGr8R39EnwlFLuX72QwqQneUH02w1MKCsioIzvriYS4g==}
     peerDependencies:
       postcss: ^8.0.0
+
+  '@nativescript/windows-napi@1.0.0-beta.20':
+    resolution: {integrity: sha512-d6He0t6OQHgnnCC1l7BzYbYQD8i9ErDqtHJET6n8biWJQr78jdSaCqnLYmQ4pkWeWfiF7zReyi6eg/dnDQOQdA==}
+    engines: {node: '>= 18'}
+    os: [win32]
+
+  '@nativescript/windows@0.1.0-alpha.1':
+    resolution: {integrity: sha512-7h7yHCWeDd1k+ZyhD23GYDpennSk1GKsNtoSKY3QuJXbGPdfWkuYUdg5PzYzIdkc9rKStRl6OpdWUWfn6N9apw==}
 
   '@neon-rs/load@0.0.4':
     resolution: {integrity: sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw==}
@@ -14133,6 +14182,16 @@ snapshots:
 
   '@nativescript/hook@3.0.5': {}
 
+  '@nativescript/linux-napi@0.1.0-alpha.8': {}
+
+  '@nativescript/linux@0.1.0-alpha.8': {}
+
+  '@nativescript/macos-node-api@0.4.0':
+    dependencies:
+      '@nativescript/objc-node-api': 1.0.0-alpha.7
+
+  '@nativescript/objc-node-api@1.0.0-alpha.7': {}
+
   '@nativescript/tailwind@4.0.10(postcss@8.5.34)':
     dependencies:
       '@csstools/postcss-is-pseudo-class': 5.0.3(postcss@8.5.34)
@@ -14141,6 +14200,10 @@ snapshots:
       '@tailwindcss/postcss': 4.3.5
       postcss: 8.5.34
       postcss-preset-env: 10.6.1(postcss@8.5.34)
+
+  '@nativescript/windows-napi@1.0.0-beta.20': {}
+
+  '@nativescript/windows@0.1.0-alpha.1': {}
 
   '@neon-rs/load@0.0.4': {}
 

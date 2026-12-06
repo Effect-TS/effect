@@ -54,6 +54,7 @@
     { "path": "packages/ui/devtools" },
     { "path": "packages/ui/native" },
     { "path": "packages/ui/nativescript" },
+    { "path": "packages/ui/nativescript-desktop" },
     { "path": "packages/ui/opentui" },
     { "path": "packages/vitest" }
   ]
