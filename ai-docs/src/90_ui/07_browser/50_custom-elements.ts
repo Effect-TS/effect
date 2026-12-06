@@ -119,14 +119,15 @@ export const PinnedNotes = Html.component({
 }).make({
   init: () => ({ pinned: [], notice: "" }),
   update: {
+    // Declining leaves `pinned` as it was, so the toggle stays off, and the
+    // notice says why instead of a control that just won't move.
     AskedToPin: ($, { pinned, title }) =>
-      !pinned
-        ? { pinned: $.model.pinned.filter((t) => t !== title), notice: "" }
-        // Declining leaves `pinned` as it was, so the toggle stays off,
-        // and the notice says why instead of a control that just won't move.
-        : $.model.pinned.length >= 2
-        ? $.evolve({ notice: () => "Unpin a note to pin another" })
-        : { pinned: [...$.model.pinned, title], notice: "" },
+      pinned && $.model.pinned.length >= 2
+        ? { ...$.model, notice: "Unpin a note to pin another" }
+        : {
+          pinned: pinned ? [...$.model.pinned, title] : $.model.pinned.filter((t) => t !== title),
+          notice: ""
+        },
     // A reset from outside the widget is an ordinary Model change: the host
     // writes `pressed` on every toggle whose value changed.
     UnpinnedAll: () => ({ pinned: [], notice: "" })
@@ -150,12 +151,11 @@ export const PinnedNotes = Html.component({
     )
 })
 
-// Why not cancel only when `update` will decline? The view can only decide
-// from the Model it last rendered, and if the widget commits while `update`
-// declines, the view renders the same `pressed` as before, so the host
-// writes nothing and the widget and the Model disagree. Cancelling every
-// event keeps them together, at the cost of the widget showing a change one
-// render later.
+// Cancel every event, not only the ones `update` will decline: if the
+// widget commits and `update` declines, the view renders the same `pressed`,
+// so the host writes nothing and the two drift apart. Unlike `true`,
+// `"always"` cancels even when the handler sends nothing. The cost is that
+// the widget shows a change one render later.
 //
 // This suits value state, such as `pressed` or `checked`. Don't use it for
 // `open` on a menu or a dialog: opened later by a property write, it misses
@@ -168,10 +168,10 @@ export const vetoed = Effect.gen(function*() {
   s.fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Rent"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Trip"), "pressed-change", { value: true })
+    // Cancelled though `update` declined it, so the widget stays off.
+    .expectDefaultPrevented()
     .expect(Locator.tag("output"))
     .toHaveText("Unpin a note to pin another")
-  // Cancelled though `update` declined it, so the widget stays off.
-  assert.isTrue(s.defaultPrevented)
   assert.isFalse(s.get(pin("Trip")).props?.pressed)
   assert.isTrue(s.get(pin("Rent")).props?.pressed)
   s.click("Unpin all")
