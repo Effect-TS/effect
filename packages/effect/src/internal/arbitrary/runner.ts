@@ -287,10 +287,31 @@ export function filterMap<A, B, X>(
   ))
 }
 
+function uniqueElements<A>(
+  child: Model.Generator<A>,
+  uniqueBy: (value: A) => unknown,
+  length: number
+): Model.Generator<A> {
+  const add = Compiler.makeUniqueAdderBy(uniqueBy)
+  return Model.makeGenerator(child.minCost, (state) => {
+    const budget = state.budget.remaining
+    let collisions = 0
+    const next = (): Model.Generation<A> =>
+      Model.flatMapGeneration(child.generate(state), (attempt) => {
+        if (attempt._tag === "Discarded" || add(attempt.value)) return attempt
+        if (++collisions >= length) return Model.discarded
+        state.budget.remaining = budget
+        return Effect.suspend(() => Model.toEffectGeneration(next()))
+      })
+    return next()
+  })
+}
+
 /** @internal */
-export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+export function array<A>(item: Arbitrary<A>, options?: ArrayOptions<A>): Arbitrary<Array<A>> {
   const minimum = options?.minLength ?? 0
   const maximum = options?.maxLength ?? 0xffffffff
+  const uniqueBy = options?.uniqueBy
   if (
     !Number.isInteger(minimum) || minimum < 0 || minimum > 0xffffffff ||
     !Number.isInteger(maximum) || maximum < minimum || maximum > 0xffffffff
@@ -307,7 +328,8 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
     )
     if (upper < minimum) return Model.discarded
     const length = Model.randomLength(state, minimum, upper)
-    const children = Array.from({ length }, () => child)
+    const element = uniqueBy === undefined ? child : uniqueElements(child, uniqueBy, length)
+    const children = Array.from({ length }, () => element)
     const order = length < 2 ? undefined : Model.shuffle(state, children.keys())
     const itemState = state.size >= length ? state : { ...state, size: length }
     return Model.mapComputation(
@@ -318,7 +340,8 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
           optionalCount: 0,
           repeatCount: length,
           tailCount: 0,
-          minimum
+          minimum,
+          uniqueBy
         }, state.shrinks)
     )
   }))
