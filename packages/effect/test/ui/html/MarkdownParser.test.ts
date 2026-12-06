@@ -471,6 +471,41 @@ describe("parseMarkdown", () => {
     )
   })
 
+  it("drops block and inline HTML comments, including island fences inside them", () => {
+    const options = { islands: { Note: Schema.Struct({}) } }
+    const source = lines(
+      ":::Note",
+      "<!--",
+      ":::",
+      "-->",
+      "- <!-- unclosed",
+      ":::",
+      ":::Note",
+      "<!-- note -->:::",
+      "Before<!-- note --> after."
+    )
+    const expected = parseMarkdown(lines(":::Note", "-", ":::", ":::Note", ":::", "Before after."), options)
+
+    expect(parseMarkdown(source, options)).toStrictEqual(expected)
+    expect(parseMarkdownLenient(source, options)).toStrictEqual({
+      document: expected,
+      frontmatter: Option.none(),
+      problems: []
+    })
+  })
+
+  it("keeps HTML comments in code literal and reports raw HTML after a comment at its line", () => {
+    const { document, problems } = parseMarkdownLenient(
+      lines("`<!-- span -->`", "```", "<!-- fenced -->", "```", "<!--", "note", "--><div>raw</div>")
+    )
+    expect(document.blocks).toStrictEqual([
+      { _tag: "Paragraph", content: [{ _tag: "InlineCode", value: "<!-- span -->" }] },
+      { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "<!-- fenced -->" },
+      { _tag: "Paragraph", content: [{ _tag: "Text", value: "<div>raw</div>" }] }
+    ])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([7])
+  })
+
   it("reports the earliest problem with its line as a ParseError", () => {
     try {
       parseMarkdown(
