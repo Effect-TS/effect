@@ -1256,6 +1256,52 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     })))
 
+  it.effect("keeps a server: false query off the server render, and the client fetches it once", () =>
+    hosted(Effect.gen(function*() {
+      class GetTitle extends Query.Service<GetTitle>()("GetTitle", {
+        success: Schema.String,
+        staleTime: "1 minute"
+      }) {}
+      class GetPresence extends Query.Service<GetPresence>()("GetPresence", {
+        success: Schema.String,
+        staleTime: "1 minute",
+        server: false
+      }) {}
+      let joins = 0
+      const Deck = Html.component({
+        name: "Deck",
+        model: Schema.Null,
+        message: Schema.Never,
+        queries: {
+          title: { query: GetTitle, args: () => ({}) },
+          presence: { query: GetPresence, args: () => ({}) }
+        }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.p(
+            AsyncResult.isSuccess(h.queries.title) ? h.queries.title.value : "Loading",
+            " · ",
+            AsyncResult.isSuccess(h.queries.presence) ? h.queries.presence.value : h.queries.presence._tag
+          )
+      })
+      // Under the TestClock, a render waiting out its budget would never end.
+      const result = yield* ssr(Deck, {}, { budget: "1 hour" }).pipe(
+        Effect.provide([
+          GetTitle.toLayer(() => Effect.succeed("Roadmap")),
+          GetPresence.toLayer(() => Effect.sync(() => ++joins + " present"))
+        ])
+      )
+      assert.include(result.html, "<p>Roadmap · Initial</p>")
+      assert.deepStrictEqual(Object.keys(result.state["~query"]!), ["GetTitle"])
+      assert.deepStrictEqual(result.misses, [])
+      assert.deepStrictEqual(result.root.fetches().map((fetch) => fetch.query), ["GetPresence"])
+      yield* TestHost.settle
+      assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present")
+      assert.strictEqual(joins, 1)
+    })))
+
   it.effect("runs no Command on the server, applies events, and defers failures and opted-out Layers", () =>
     Effect.gen(function*() {
       class GetText extends Query.Service<GetText>()("GetText", {

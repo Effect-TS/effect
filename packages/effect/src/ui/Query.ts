@@ -401,6 +401,12 @@ export declare namespace Service {
  *   entry invalidates on matching publications when `Reactivity.Reactivity`
  *   is in context. Pick either `reactivityKeys` or Command `invalidates` per
  *   query.
+ * - `server: false` keeps the query off a server render: its entries are
+ *   neither fetched nor shipped there. A watcher sees `Initial` without
+ *   holding the render open, and a `get` is interrupted. The client fetches
+ *   them after hydration. Use it for a read with a side effect, such as
+ *   joining presence, a read of device state, or data the first HTML
+ *   doesn't need.
  *
  * `toLayer` takes a fetcher function or an Effect that builds one once per
  * Layer build. Retries go inside the fetcher (`Effect.retry`); the cache never
@@ -512,6 +518,7 @@ export const Service: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
     }
 ) => Service<
   Self,
@@ -532,6 +539,7 @@ export const Service: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any => {
   const def = makeDef(name, options)
@@ -1105,6 +1113,7 @@ export const InfiniteService: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
     }
 ) => InfiniteService<
   Self,
@@ -1131,6 +1140,7 @@ export const InfiniteService: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any => {
   const def = makeDef(
@@ -1350,7 +1360,8 @@ export interface StreamService<
  *   requested again, or immediately if the entry is watched and has a patch.
  * - A stream that ends before its first element is a defect.
  * - A server render stores the first element and closes the stream. The
- *   client opens it once the fetch-free window closes.
+ *   client opens it once the fetch-free window closes. With `server: false`,
+ *   the server opens no stream, and the client opens it after hydration.
  * - A stream that reads `Other.changes(args)` follows that entry's server
  *   value. A `get` in a `Service` fetcher reads it once.
  *
@@ -1435,6 +1446,7 @@ export const StreamService: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
       readonly staleTime?: never
       readonly refetchInterval?: never
     }
@@ -1455,6 +1467,7 @@ export const StreamService: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any =>
   queryClass(makeDef(
@@ -2603,6 +2616,8 @@ interface QueryDef {
   /** Opts into `QueryPersistence`. */
   readonly persist: boolean | undefined
   readonly reactivityKeys: ((args: any) => Reactivity.KeysInput) | undefined
+  /** `false` keeps the query off a server render. */
+  readonly server: boolean | undefined
   /** Throws when the args don't encode, or encode to something JSON can't carry. */
   readonly argsKey: (args: unknown) => string
   /** The args with the optional `undefined` properties of an args struct dropped, as the key sees them. */
@@ -2704,6 +2719,7 @@ const makeDef = (
     readonly tags?: ReadonlyArray<{ readonly name: string }> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   },
   list?: ListDef,
   live?: LiveOps
@@ -2790,6 +2806,7 @@ const makeDef = (
     argsKey,
     logKey,
     persist: options.persist,
+    server: options.server,
     list,
     live
   }
@@ -3330,7 +3347,7 @@ interface CacheInternals {
   /**
    * The entries with no settled result whose fetch is in flight, or, with
    * fetches off, that a watcher or `get` waits on. An entry whose fetcher
-   * died isn't one: its fetch ended.
+   * died isn't one: its fetch ended, nor is one of a `server: false` query.
    */
   readonly misses: () => ReadonlyArray<
     { readonly query: string; readonly logKey: string }
@@ -4550,7 +4567,8 @@ const cacheIdleMs = (input: Duration.Input | undefined): number => {
 
 interface CacheEnv {
   readonly settleOnce: boolean
-  readonly fetches: boolean
+  /** Whether a fetch of the query may start: never with fetches off, nor on the server for a `server: false` query. */
+  readonly fetches: (def: QueryDef) => boolean
   readonly isDisposed: () => boolean
   readonly now: () => number
   readonly report: (problem: Problem) => void
@@ -5032,7 +5050,7 @@ const listOps: ListOps = {
       if (env.hasLive(entry)) holdBack(entry, "loadMore", watcher)
       else if (env.inWindow(entry)) {
         if (first) entry.deferredWatcher = watcher
-      } else if (env.fetches) {
+      } else if (env.fetches(entry.def)) {
         listStart(env, entry, "loadMore", build, undefined, watcher)
       }
     }
@@ -5222,7 +5240,8 @@ const buildCache = (
   const clock = Context.get(context, Clock.Clock)
   const defaultIdleMs = options.idleMs ?? cacheIdleMs(options.idleTimeToLive)
   const settleOnce = options.settleOnce === true
-  const fetches = options.fetches !== false
+  const fetchesOff = options.fetches === false
+  const fetches = (def: QueryDef): boolean => !fetchesOff && !(settleOnce && def.server === false)
   const persistence = settleOnce
     ? undefined
     : Context.get(context, queryCore.Persistence)
@@ -5932,7 +5951,7 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined
   ): void => {
-    if (entry.fetch !== undefined || disposed || !fetches) return
+    if (entry.fetch !== undefined || disposed || !fetches(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
     if (hasLive(entry)) {
       holdBack(entry, trigger, watcher)
@@ -6499,6 +6518,8 @@ const buildCache = (
         resetIdle(entry)
         return settledEffect(result)
       }
+      // Waiting would hold the render for a fetch that never starts.
+      if (settleOnce && registered.server === false) return Effect.interrupt
       const build = buildOf(fetcher)
       if (entry.live?.reconnecting) return getStored(entry, build)
       if (hasLive(entry)) {
@@ -7376,7 +7397,7 @@ const buildCache = (
       for (const entry of allEntries()) {
         if (entry.result !== undefined) continue
         const missed = entry.fetch !== undefined ||
-          (!fetches && (entry.watchers.size > 0 || entry.waiters.size > 0))
+          (fetchesOff && entry.def.server !== false && (entry.watchers.size > 0 || entry.waiters.size > 0))
         if (missed) out.push({ query: entry.def.name, logKey: logKeyOf(entry) })
       }
       return out
