@@ -136,14 +136,14 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       yield* geometry
       document.body.innerHTML =
         `<div id="card" style="position:relative;overflow:hidden"><button id="anchor"></button><div id="positioner" style="position:absolute"></div></div>`
-      // The card at (50, 20) is scaled by 2, so it is 300 by `height` inside.
+      // The card at (50.5, 20) is scaled by 2, so it is 300 by `height` inside.
       const card = document.getElementById("card")!
       const resize = (height: number) => {
-        rects.set("card", { x: 50, y: 20, width: 600, height: height * 2 })
+        rects.set("card", { x: 50.5, y: 20, width: 600, height: height * 2 })
         sized(card, 300, height)
       }
       resize(200)
-      rects.set("anchor", { x: 150, y: 200, width: 160, height: 40 })
+      rects.set("anchor", { x: 150, y: 200.6, width: 160, height: 40 })
       rects.set("positioner", { x: 0, y: 0, width: 240, height: 120 })
       const node = document.getElementById("positioner")!
       sized(node, 120, 60)
@@ -158,15 +158,16 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       )
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "bottom")
-      assert.strictEqual(node.style.left, "30px")
-      assert.strictEqual(node.style.top, "110px")
+      // Viewport edges snap to whole pixels: 50.5 + 29.75 * 2 = 110, 20 + 110.5 * 2 = 241.
+      assert.strictEqual(node.style.left, "29.75px")
+      assert.strictEqual(node.style.top, "110.5px")
       assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "80px")
       // Shrunk, the card leaves no room below, so the popup flips above.
       resize(130)
       resized.get(card)!()
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "top")
-      assert.strictEqual(node.style.top, "30px")
+      assert.strictEqual(node.style.top, "30.5px")
     }).pipe(Effect.scoped))
 
   it.effect("with leaveCoordinates, it leaves left and top to the caller and still writes the variables", () =>
@@ -273,6 +274,20 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "200px")
       assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "0px")
       assert.isFalse(placements[0]?.anchorHidden)
+    }).pipe(Effect.scoped))
+
+  it.effect("snaps left and top to whole device pixels", () =>
+    Effect.gen(function*() {
+      const view = window as { devicePixelRatio: number }
+      const original = view.devicePixelRatio
+      yield* Effect.addFinalizer(() => Effect.sync(() => (view.devicePixelRatio = original)))
+      const at = { anchor: { x: 300.3, y: 200.6, width: 0, height: 0 } }
+      for (const [dpr, left, top] of [[1, "300px", "201px"], [2, "300.5px", "200.5px"]] as const) {
+        view.devicePixelRatio = dpr
+        const { node } = yield* Effect.scoped(track(false, at))
+        assert.strictEqual(node.style.left, left)
+        assert.strictEqual(node.style.top, top)
+      }
     }).pipe(Effect.scoped))
 
   it.effect("a scroll inside the positioner doesn't place it again, and one outside does", () =>

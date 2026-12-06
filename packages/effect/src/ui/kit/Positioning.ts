@@ -1681,15 +1681,15 @@ export const trackPosition = (
       const dpr = view.devicePixelRatio || 1
       const snap = (start: number, length: number) =>
         (Math.round((start + length) * dpr) - Math.round(start * dpr)) / dpr
+      // Snap in viewport space so text and 1px borders land on whole device pixels.
+      const pixel = (value: number, axis: "x" | "y") => {
+        const at = origin[axis]
+        const scale = origin.scale[axis]
+        return (Math.round((at + value * scale) * dpr) / dpr - at) / scale
+      }
       const next = new Map<string, string>([
-        [
-          "left",
-          (placed.x - (side === "right" ? bridge : 0)) + "px"
-        ],
-        [
-          "top",
-          (placed.y - (side === "bottom" ? bridge : 0)) + "px"
-        ],
+        ["left", pixel(placed.x - (side === "right" ? bridge : 0), "x") + "px"],
+        ["top", pixel(placed.y - (side === "bottom" ? bridge : 0), "y") + "px"],
         ["--anchor-width", snap(anchorRect.x, anchorRect.width) + "px"],
         ["--anchor-height", snap(anchorRect.y, anchorRect.height) + "px"],
         ["--available-width", placed.availableWidth + "px"],
