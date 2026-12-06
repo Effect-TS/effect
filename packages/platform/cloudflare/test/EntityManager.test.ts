@@ -8,7 +8,7 @@ import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRu
 import type { EntityManager, EntityManagerOptions } from "@effect/platform-cloudflare/internal/entityRuntime"
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
 import { afterAll, assert, beforeAll, describe, it, vi } from "@effect/vitest"
-import { Context, Deferred, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Option, Schedule, Schema, Stream } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { Rpc, RpcSchema } from "effect/rpc"
 import { TestClock } from "effect/testing"
@@ -979,5 +979,301 @@ describe("EntityManager", () => {
       assert(original._tag === "Success")
       assert.deepStrictEqual(JSON.parse(original.replies[0]).values, [1])
       assert.deepStrictEqual(duplicate, original)
+    }))
+
+  it.effect("ends a non-persisted stream and runs finalizers when a chunk is not acknowledged", () =>
+    Effect.gen(function*() {
+      const finalized = yield* Deferred.make<void>()
+      let builds = 0
+      let runs = 0
+      let streamFinalizers = 0
+      let scopeFinalizers = 0
+      const entity = Entity.make("UnackedNonPersistedStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        }),
+        Rpc.make("Ping", { success: Schema.String })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.sync(() => {
+          builds++
+          return entity.of({
+            Watch: () =>
+              Stream.unwrap(
+                Effect.gen(function*() {
+                  runs++
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      scopeFinalizers++
+                      Deferred.doneUnsafe(finalized, Effect.void)
+                    })
+                  )
+                  return Stream.iterate(1, (n) => n + 1).pipe(
+                    Stream.rechunk(1),
+                    Stream.ensuring(Effect.sync(() => {
+                      streamFinalizers++
+                    }))
+                  )
+                })
+              ),
+            Ping: () => Effect.succeed("pong")
+          })
+        }),
+        options: { concurrency: 1, defectRetryPolicy: Schedule.recurs(2) },
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registerEntity(entity.type, handlers)),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("unacked-non-persisted", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
+
+      yield* TestClock.adjust("59 seconds")
+      assert.strictEqual(streamFinalizers, 0)
+      assert.strictEqual(scopeFinalizers, 0)
+
+      yield* TestClock.adjust("1 second")
+      yield* Deferred.await(finalized).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      yield* Fiber.awaitAll(waitUntilFibers).pipe(Effect.timeout("1 second"), TestClock.withLive)
+
+      assert.strictEqual(streamFinalizers, 1)
+      assert.strictEqual(scopeFinalizers, 1)
+      assert.strictEqual(runs, 1)
+      assert.strictEqual(builds, 1)
+      assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
+
+      const ping = yield* manager.invoke(envelope("Ping"), false).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert(ping._tag === "Success")
+      assert.deepStrictEqual(exitOf(ping.replies[0]), { _tag: "Success", value: "pong" })
+    }))
+
+  it.effect("resets the acknowledgement timeout on each chunk and ends when a later chunk goes unacknowledged", () =>
+    Effect.gen(function*() {
+      const finalized = yield* Deferred.make<void>()
+      let finalizers = 0
+      const entity = Entity.make("LaterUnackedNonPersistedStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Stream.iterate(1, (n) => n + 1).pipe(
+              Stream.rechunk(1),
+              Stream.ensuring(Effect.sync(() => {
+                finalizers++
+                Deferred.doneUnsafe(finalized, Effect.void)
+              }))
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registerEntity(entity.type, handlers)),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, manager, waitUntilFibers } = yield* makeMailbox("later-unacked", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk1 = JSON.parse(first.replies[0])
+      assert.deepStrictEqual(chunk1.values, [1])
+
+      yield* TestClock.adjust("40 seconds")
+      const second = yield* manager.acknowledge(requestId, chunk1.id)
+      assert.deepStrictEqual(JSON.parse(second[0]).values, [2])
+
+      // Acknowledging chunk 1 started a fresh timeout window for chunk 2.
+      yield* TestClock.adjust("59 seconds")
+      assert.strictEqual(finalizers, 0)
+
+      yield* TestClock.adjust("1 second")
+      yield* Deferred.await(finalized).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      yield* Fiber.awaitAll(waitUntilFibers).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert.strictEqual(finalizers, 1)
+    }))
+
+  it.effect("keeps a non-persisted stream alive while chunks are acknowledged within the timeout", () =>
+    Effect.gen(function*() {
+      let finalizers = 0
+      const entity = Entity.make("AckedNonPersistedStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Stream.fromIterable([1, 2, 3]).pipe(
+              Stream.rechunk(1),
+              Stream.ensuring(Effect.sync(() => {
+                finalizers++
+              }))
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registerEntity(entity.type, handlers)),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("acked-non-persisted", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk1 = JSON.parse(first.replies[0])
+      assert.deepStrictEqual(chunk1.values, [1])
+
+      yield* TestClock.adjust("40 seconds")
+      const second = yield* manager.acknowledge(requestId, chunk1.id)
+      const chunk2 = JSON.parse(second[0])
+      assert.deepStrictEqual(chunk2.values, [2])
+      assert.strictEqual(finalizers, 0)
+
+      yield* TestClock.adjust("40 seconds")
+      const third = yield* manager.acknowledge(requestId, chunk2.id)
+      const chunk3 = JSON.parse(third[0])
+      assert.deepStrictEqual(chunk3.values, [3])
+      assert.strictEqual(finalizers, 0)
+
+      yield* TestClock.adjust("40 seconds")
+      const terminal = yield* manager.acknowledge(requestId, chunk3.id)
+      assert.strictEqual(JSON.parse(terminal[0])._tag, "WithExit")
+      assert.strictEqual(exitOf(terminal[0])._tag, "Success")
+      yield* Fiber.awaitAll(waitUntilFibers).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert.strictEqual(finalizers, 1)
+    }))
+
+  const preservedWatchRpc = Rpc.make("Watch", {
+    success: RpcSchema.Stream(Schema.Number, Schema.Never)
+  })
+  for (
+    const variant of [
+      { name: "persisted", rpc: preservedWatchRpc.annotate(ClusterSchema.Persisted, true) },
+      { name: "Uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, true) },
+      { name: "server-uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, "server") },
+      { name: "client-uninterruptible", rpc: preservedWatchRpc.annotate(ClusterSchema.Uninterruptible, "client") }
+    ] as const
+  ) {
+    it.effect(`does not time out a ${variant.name} stream waiting for acknowledgement`, () =>
+      Effect.gen(function*() {
+        let finalizers = 0
+        const entity = Entity.make(`PreservedStream-${variant.name}`, [
+          variant.rpc
+        ])
+        const handlers: EntityRegistration = {
+          entity,
+          keepAliveHeartbeat: 30_000,
+          build: Effect.succeed(entity.of({
+            Watch: () =>
+              Stream.fromIterable([1, 2]).pipe(
+                Stream.rechunk(1),
+                Stream.ensuring(Effect.sync(() => {
+                  finalizers++
+                }))
+              )
+          })),
+          options: undefined,
+          context: Context.empty()
+        }
+        yield* Effect.acquireRelease(
+          Effect.sync(() => registerEntity(entity.type, handlers)),
+          () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+        )
+        const { envelope, manager, waitUntilFibers } = yield* makeMailbox(`preserved-${variant.name}`, entity.type)
+        const requestId = nextRequestId()
+        const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+        assert(first._tag === "Success")
+        const chunk1 = JSON.parse(first.replies[0])
+        assert.deepStrictEqual(chunk1.values, [1])
+
+        yield* TestClock.adjust("1 day")
+        assert.strictEqual(finalizers, 0)
+
+        const second = yield* manager.acknowledge(requestId, chunk1.id).pipe(
+          Effect.timeout("1 second"),
+          TestClock.withLive
+        )
+        const chunk2 = JSON.parse(second[0])
+        assert.deepStrictEqual(chunk2.values, [2])
+        const terminal = yield* manager.acknowledge(requestId, chunk2.id).pipe(
+          Effect.timeout("1 second"),
+          TestClock.withLive
+        )
+        assert.strictEqual(JSON.parse(terminal[0])._tag, "WithExit")
+        yield* Fiber.awaitAll(waitUntilFibers).pipe(Effect.timeout("1 second"), TestClock.withLive)
+        assert.strictEqual(finalizers, 1)
+      }))
+  }
+
+  it.effect("returns empty for a late acknowledge while a timed-out non-persisted stream finalizes", () =>
+    Effect.gen(function*() {
+      const finalizing = yield* Deferred.make<void>()
+      const releaseFinalizer = yield* Deferred.make<void>()
+      const entity = Entity.make("SlowFinalizerStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        }),
+        Rpc.make("Ping", { success: Schema.String })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Stream.iterate(1, (n) => n + 1).pipe(
+              Stream.rechunk(1),
+              Stream.ensuring(Effect.andThen(
+                Deferred.succeed(finalizing, undefined),
+                Deferred.await(releaseFinalizer)
+              ))
+            ),
+          Ping: () => Effect.succeed("pong")
+        })),
+        options: { concurrency: 1 },
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registerEntity(entity.type, handlers)),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("slow-finalizer", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+
+      yield* TestClock.adjust("1 minute")
+      yield* Deferred.await(finalizing).pipe(Effect.timeout("1 second"), TestClock.withLive)
+
+      // Late acknowledge must not block on storage or on the running finalizer.
+      const late = yield* manager.acknowledge(requestId, chunk.id).pipe(
+        Effect.timeout("1 second"),
+        TestClock.withLive
+      )
+      assert.deepStrictEqual(late, [])
+
+      // Other requests are still served while the finalizer runs.
+      const ping = yield* manager.invoke(envelope("Ping"), false).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert(ping._tag === "Success")
+      assert.deepStrictEqual(exitOf(ping.replies[0]), { _tag: "Success", value: "pong" })
+
+      yield* Deferred.succeed(releaseFinalizer, undefined)
+      yield* Fiber.awaitAll(waitUntilFibers).pipe(Effect.timeout("1 second"), TestClock.withLive)
     }))
 })
