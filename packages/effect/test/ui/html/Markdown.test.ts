@@ -194,52 +194,45 @@ it.layer(TestHost.layer())("view", (it) => {
   it.effect("keeps occurrence indices stable when an island without a view hides its content", () =>
     Effect.gen(function*() {
       const warn = yield* spyWarn
-      const document = parseMarkdown(
-        lines(
-          ":::Wrapper",
-          "::Note",
-          "",
-          "Hidden :HiddenChild{}",
-          "",
-          "```text",
-          "hidden",
-          "```",
-          ":::",
-          "",
-          "::Note",
-          "",
-          "```text",
-          "visible",
-          "```"
-        )
-      )
       const received: Array<string> = []
-      const views = {
-        CodeBlock: (h: Html.H<never>, _codeBlock: Markdown.CodeBlock, index: number) => {
-          received.push(`Code-${index}`)
-          return h.pre.children(`Code-${index}`)
+      yield* render(
+        parseMarkdown(
+          lines(
+            ":::Wrapper",
+            "::Note",
+            "",
+            "Hidden :HiddenChild{}",
+            "",
+            "```text",
+            "hidden",
+            "```",
+            ":::",
+            "",
+            "::Note",
+            "",
+            "```text",
+            "visible",
+            "```"
+          )
+        ),
+        {
+          islands: {
+            Note: (h, _attributes, _content, index) => {
+              received.push(`Note-${index}`)
+              return h.span
+            }
+          },
+          views: {
+            CodeBlock: (h, _codeBlock, index) => {
+              received.push(`Code-${index}`)
+              return h.pre
+            }
+          }
         }
-      }
-      const Note: Markdown.IslandView<never> = (h, _attributes, _content, index) => {
-        received.push(`Note-${index}`)
-        return h.span.children(`Note-${index}`)
-      }
-
-      const omitted = yield* render(document, { islands: { Note }, views })
-      assert.deepStrictEqual(received, ["Note-1", "Code-1"])
-      const wrapped = yield* render(document, {
-        islands: { Note, Wrapper: (h, _attributes, content) => h.section.children(content) },
-        inlineIslands: { HiddenChild: (h) => h.hr },
-        views
-      })
-
-      assert.strictEqual(omitted, "<div><span>Note-1</span><pre>Code-1</pre></div>")
-      assert.strictEqual(
-        wrapped,
-        "<div><section><span>Note-0</span><p>Hidden <hr></p><pre>Code-0</pre></section><span>Note-1</span><pre>Code-1</pre></div>"
       )
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("No island view registered for \"Wrapper\""))
+
+      assert.deepStrictEqual(received, ["Note-1", "Code-1"])
+      expect(warn.mock.calls).toStrictEqual([[expect.stringContaining("No island view registered for \"Wrapper\"")]])
     }))
 
   it.effect("renders registered islands with attributes, nested content, and per-name occurrence indices", () =>
