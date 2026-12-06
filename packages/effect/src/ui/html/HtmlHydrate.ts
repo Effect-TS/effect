@@ -139,7 +139,8 @@ class Edits {
   readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
-  readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
+  /** Per waiting env, each deferred node with its instance and the control it was tracked under. */
+  readonly waiting = new WeakMap<Kernel.Env, Map<Element, readonly [Kernel.Instance, Element]>>()
   readonly held = new WeakMap<Node, HeldProp>()
   /** How many waiting envs track each control's deliveries; the last to flush stops tracking. */
   readonly tracked = new Map<Element, number>()
@@ -262,7 +263,7 @@ class Edits {
       this.watch(env)
     }
     if (pending.has(node)) return
-    pending.set(node, inst)
+    pending.set(node, [inst, control])
     const owners = this.tracked.get(control) ?? 0
     this.tracked.set(control, owners + 1)
     if (owners === 0) this.base.track?.(control, true)
@@ -279,14 +280,14 @@ class Edits {
     this.waiting.delete(env)
     try {
       if (env.cause !== undefined) return
-      for (const [node, inst] of pending) {
+      for (const [node, [inst]] of pending) {
         if (inst.closed || !node.isConnected) continue
         this.reclaim(env, node)
         if (node.localName !== "option") this.check(node)
       }
       this.report()
     } finally {
-      for (const node of pending.keys()) this.untrack(controlOf(node))
+      for (const [, control] of pending.values()) this.untrack(control)
     }
   }
   report(): void {
