@@ -377,6 +377,88 @@ describe("reads", () => {
     )
   })
 
+  it.effect("fetchMessage and history read back the metadata the app stamped", () => {
+    const ts = "1794509111.000001"
+    const stamped = {
+      ts,
+      user: botUserId,
+      text: "Done",
+      metadata: { event_type: "outbox_post", event_payload: { outboxId: "o-1" } }
+    }
+    const fake = makeFake({
+      "auth.test": authTest,
+      "conversations.replies": { ok: true, messages: [stamped] },
+      "conversations.history": {
+        ok: true,
+        messages: [
+          stamped,
+          { ts: "1794509110.000002", user: botUserId, text: "hi", metadata: { event_type: "outbox_post" } }
+        ]
+      }
+    })
+    const expected = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        const fetched = yield* slack.fetchMessage(channelThread, ts)
+        const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
+        assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
+        for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
+          assert.strictEqual(call.params.include_all_metadata, "true")
+        }
+      })
+    )
+  })
+
+  it.effect("findPosts reads one page and keeps the app's own posts with the whole stamp", () => {
+    const metadata = { event_type: "outbox_post", event_payload: { outboxId: "o-1" } }
+    const message = (ts: string, fields: object) => ({ ts, user: botUserId, text: ts, metadata, ...fields })
+    const more = { next_cursor: "page2" }
+    const fake = makeFake({
+      "auth.test": authTest,
+      "conversations.replies": {
+        ok: true,
+        messages: [
+          message(root, {}),
+          message("1794509111.000001", { thread_ts: root }),
+          message("1794509112.000001", { thread_ts: root, user: "U1" }),
+          message("1794509113.000001", { thread_ts: root, metadata: { ...metadata, event_type: "other" } }),
+          message("1794509114.000001", {
+            thread_ts: root,
+            metadata: { ...metadata, event_payload: { outboxId: "o-1", part: 2 } }
+          })
+        ],
+        response_metadata: more
+      },
+      "conversations.history": [
+        {
+          ok: true,
+          messages: [message("1794509116.000001", {}), message("1794509110.000005", {})],
+          response_metadata: more
+        },
+        { status: 429, headers: { "retry-after": "1" } }
+      ]
+    })
+    const stamp = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* SlackChat.SlackChat
+        const inThread = yield* slack.findPosts(replyThread, stamp, { after: root })
+        const inChannel = yield* slack.findPosts(channelThread, stamp)
+        assert.deepStrictEqual(inThread.map((m) => m.id), ["1794509111.000001"])
+        assert.deepStrictEqual(inChannel.map((m) => m.id), ["1794509110.000005", "1794509116.000001"])
+        assert.strictEqual(fake.called("conversations.replies").length, 1)
+        assert.strictEqual(fake.called("conversations.replies")[0].params.oldest, root)
+        assert.strictEqual(fake.called("conversations.history").length, 1)
+        assert.strictEqual((yield* reason(slack.findPosts(channelThread, stamp))).tag, "RateLimited")
+        assert.strictEqual(fake.called("conversations.history").length, 2)
+      })
+    )
+  })
+
   it.effect("thread history pages in both directions, from exclusive", () => {
     const message = (ts: string) => ({ ts, thread_ts: root, user: "U080YLYB277", text: ts })
     const fake = makeFake({
