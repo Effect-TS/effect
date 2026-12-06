@@ -19,7 +19,7 @@ describe("Quantity", () => {
     expect(Quantity.divide(euros, seats)).type.toBe<
       Quantity.Outcome<
         Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>,
-        "division-by-zero" | "non-terminating"
+        "division-by-zero" | "out-of-range"
       >
     >()
     expect(Quantity.powUnit(m, 2)).type.toBe<Quantity.Unit<{ readonly m: 2 }>>()
@@ -228,10 +228,10 @@ describe("Quantity operations", () => {
       Quantity.Outcome<R, "out-of-domain">
     >()
     expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<
-      Quantity.Outcome<Array<R>, "division-by-zero" | "out-of-domain">
+      Quantity.Outcome<Array<R>, "out-of-domain">
     >()
     expect(Quantity.split(Quantity.make(amount, kilo), { parts: 3, quantum: cent })).type.toBe<
-      Quantity.Outcome<Array<R>, "division-by-zero" | "out-of-domain">
+      Quantity.Outcome<Array<R>, "out-of-domain">
     >()
     expect(Quantity.partition(euros, { breakpoints: [cent, Quantity.make(amount, kilo)] })).type.toBe<
       Quantity.Outcome<Array<R>, "out-of-domain">
@@ -243,7 +243,7 @@ describe("Quantity operations", () => {
       Quantity.Outcome<readonly [quotient: bigint, remainder: R], "division-by-zero">
     >()
     expect(Quantity.ratio(Quantity.make(amount, kilo), euros)).type.toBe<
-      Quantity.Outcome<BigDecimal.BigDecimal, "division-by-zero" | "non-terminating">
+      Quantity.Outcome<Quantity.Quantity<{}>, "division-by-zero" | "out-of-range">
     >()
     expect(Quantity.ratioRounded(euros, cent, { scale: 2, mode: "half-even" })).type.toBe<
       Quantity.Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range">
@@ -506,13 +506,13 @@ describe("pow", () => {
   const three = Quantity.make(BigDecimal.fromBigInt(3n), m)
   it("raises the dimension", () => {
     expect(Quantity.pow(three, 2)).type.toBe<
-      Quantity.Outcome<Quantity.Quantity<{ readonly m: 2 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: 2 }>, "division-by-zero" | "out-of-range">
     >()
     expect(Quantity.pow(three, -1)).type.toBe<
-      Quantity.Outcome<Quantity.Quantity<{ readonly m: -1 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: -1 }>, "division-by-zero" | "out-of-range">
     >()
     expect(three.pipe(Quantity.pow(3))).type.toBe<
-      Quantity.Outcome<Quantity.Quantity<{ readonly m: 3 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: 3 }>, "division-by-zero" | "out-of-range">
     >()
   })
   it("refuses non-integer and runtime exponents", () => {

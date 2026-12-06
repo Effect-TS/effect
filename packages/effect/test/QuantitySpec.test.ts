@@ -5,12 +5,12 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { BigDecimal, Dimension, Quantity, QuantityPoint, QuantitySI, Result } from "effect"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
-import { generated, targetPath } from "../scripts/quantity/generate.ts"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "quantity-spec")
 const json = (path: string): any => JSON.parse(readFileSync(join(root, path), "utf8"))
@@ -245,14 +245,17 @@ const operatePoints = (c: any): unknown => {
     case "max":
       return isP(a) && isP(b) ? pointJson(QuantityPoint.Order(a.point, b.point) < 0 ? b.point : a.point) : "refused"
     case "convert":
-      if (isP(a) && target !== undefined) return outcome(QuantityPoint.convert(a.point, target), pointJson)
+      if (isP(a) && target !== undefined) return outcome(QuantityPoint.convert(a.point, target as any), pointJson)
       if (isQ(a) && target !== undefined && K(a.quantity)) {
         return outcome(Quantity.convert(a.quantity, target.unit as any), valueOf)
       }
       return "refused"
     case "convertRounded":
       if (isP(a) && target !== undefined) {
-        return outcome(QuantityPoint.convertRounded(a.point, target, { scale: c.scale, mode: modeOf(c) }), pointJson)
+        return outcome(
+          QuantityPoint.convertRounded(a.point, target as any, { scale: c.scale, mode: modeOf(c) }),
+          pointJson
+        )
       }
       return "refused"
   }
@@ -284,7 +287,9 @@ const operate = (c: any): unknown => {
     const codec = c.write === "as-given" ?
       Quantity.makeCodec(vocabulary, { ...plainOptions, unit: { [Dimension.format(y.unit.dimension)]: symbol } }) :
       Result.succeed(codecs.get("plain")!)
-    const t = Result.isSuccess(codec) ? Quantity.encode(y as any, codec.success as any) : codec
+    const t: Result.Result<string, unknown> = Result.isSuccess(codec) ?
+      Quantity.encode(y as any, codec.success as any) :
+      (codec as any)
     return Result.isSuccess(t) ? { text: t.success } : "refused"
   }
   switch (c.op) {
@@ -307,7 +312,7 @@ const operate = (c: any): unknown => {
     case "convertRounded": {
       const u = unitOf(c.unit)
       if (!Dimension.equals(u.dimension, a.unit.dimension)) return "refused"
-      return valueOf(Quantity.convertRounded(a, u as any, { scale: c.scale, mode: modeOf(c) }))
+      return valueOf(Quantity.convertRounded(a as any, u as any, { scale: c.scale, mode: modeOf(c) }))
     }
     case "divideRounded": {
       // to decimals of the unit given, the dimensionless one when empty; another dimension refuses first
@@ -373,9 +378,11 @@ const outcomeOf = (c: any): unknown => {
 
 describe("Quantity against its quantity-spec suite", () => {
   it("ships the specification's SI vocabulary, generated from it (scripts/quantity/generate.ts)", () => {
-    const source = readFileSync(targetPath, "utf8")
-    // stale: run pnpm quantity-codegen
-    strictEqual(generated(source, json("spec/vocabulary/si.json")), source)
+    // fails, naming the fix (pnpm quantity-codegen), while src/QuantitySI.ts differs from the generator's output
+    execFileSync(process.execPath, [
+      fileURLToPath(new URL("../scripts/quantity/generate.ts", import.meta.url)),
+      "--check"
+    ])
   })
 
   it("runs the pinned release of the suite (scripts/quantity/vendor.ts)", () => {

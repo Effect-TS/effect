@@ -344,7 +344,7 @@ describe("Quantity operations", () => {
 
     it("rounds divideRounded to decimals of the unit asked", () => {
       // 1 k€ / 3 €: 333.33 to 2 decimals of one, not 0.33 of the quotient's unit k€/€ (1000)
-      const r = Quantity.divideRounded(q("1 k€"), q("3 €"), { scale: 2, mode: "half-even", unit: Quantity.one })
+      const r = Quantity.divideRounded(q("1 k€"), q("3 €"), { scale: 2, mode: "half-even", unit: Quantity.one as any })
       assertTrue(Quantity.isDefined(r))
       deepStrictEqual(r.amount, BigDecimal.fromStringUnsafe("333.33"))
       assertTrue(Equal.equals(r.unit, Quantity.one))
@@ -404,7 +404,7 @@ describe("Quantity operations", () => {
         Quantity.convertRounded(third, Quantity.one, { scale: 4, mode: "half-even" }).amount,
         BigDecimal.fromStringUnsafe("0.3333")
       )
-      strictEqual(Quantity.convert(third, Quantity.one), "non-terminating")
+      strictEqual<unknown>(Quantity.convert(third, Quantity.one), "non-terminating")
       throws(() => Quantity.ratio(q("1 €") as any, q("1 seat") as any), isQuantityError)
     })
   })
@@ -487,7 +487,7 @@ describe("Quantity operations", () => {
           const parts = defined(Quantity.split(x, { parts: n, quantum }))
           const allocated = Quantity.allocate(x, { ratios: Array.from({ length: n }, () => 1), quantum })
           assertTrue(Equal.equals(parts, defined(allocated)))
-          const sorted = parts.map(value).sort(cmp)
+          const sorted = parts.map((x) => value(x)).sort(cmp)
           assertTrue(cmp(sub(sorted[sorted.length - 1], sorted[0]), value(quantum)) <= 0)
         }),
         runs

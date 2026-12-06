@@ -80,7 +80,7 @@ describe("Quantity corner cases", () => {
       Quantity.makeUnit(Dimension.make("m")),
       defined(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)))
     )
-    const r = Quantity.convertRounded(far, thirds as any, { scale: 2, mode: "half-even" })
+    const r = Quantity.convertRounded(far as any, thirds as any, { scale: 2, mode: "half-even" })
     strictEqual(r.amount.value, 0n)
     const d = defined(Quantity.divideRounded(far, q("3 €"), { scale: 2, mode: "half-even" }))
     strictEqual(d.amount.value, 0n)
@@ -97,9 +97,9 @@ describe("Quantity corner cases", () => {
   })
 
   it("returns out-of-range for a power past the exponent bound", () => {
-    strictEqual(Quantity.pow(q("1 k€"), 562949953421312), "out-of-range")
+    strictEqual<unknown>(Quantity.pow(q("1 k€"), 562949953421312), "out-of-range")
     // trailing zeros of the amount: its exponent past the bound
-    strictEqual(Quantity.pow(q("1000 €"), 562949953421312), "out-of-range")
-    strictEqual(Quantity.pow(q("1000 €"), -562949953421312), "out-of-range")
+    strictEqual<unknown>(Quantity.pow(q("1000 €"), 562949953421312), "out-of-range")
+    strictEqual<unknown>(Quantity.pow(q("1000 €"), -562949953421312), "out-of-range")
   })
 })

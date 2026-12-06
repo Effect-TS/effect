@@ -23,6 +23,9 @@
     "packages/effect/src/StandardSchema.ts",
     "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
     "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",
+    // vendored conformance data, pinned by hash: kept byte for byte as released
+    "packages/effect/test/fixtures/quantity-spec/**",
+    "packages/effect/test/fixtures/units-golden/**",
     "!scratchpad/**/*",
     "**/.*",
     "!.agents",
