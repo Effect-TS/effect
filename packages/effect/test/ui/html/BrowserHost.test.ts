@@ -4296,6 +4296,82 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
+    it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
+      Effect.gen(function*() {
+        const mounted = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              host.appendChild(mounted)
+              return Component.noop
+            })
+        )
+        const Mode = Schema.Literals(["initial", "replaced", "empty"])
+        const Box = Html.component({
+          name: "Box",
+          model: Mode,
+          message: Mode
+        }).make({
+          init: () => "initial" as const,
+          update: (_, next) => next,
+          view: (h, mode) =>
+            h.div.onMount(Attach()).children(
+              mode === "initial"
+                ? [h.span("a"), h.span("b")]
+                : mode === "replaced"
+                ? [h.p("c"), h.p("d")]
+                : []
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.strictEqual(mounted.parentNode, host)
+
+        root.send("replaced")
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
+
+        root.send("empty")
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.childNodes), [mounted])
+      }).pipe(Effect.scoped))
+
+    it.effect("preserves a node a Mount adds while clearing closes a rendered dialog", () =>
+      Effect.gen(function*() {
+        const added = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              host.querySelector("dialog")!.addEventListener("close", () => host.appendChild(added))
+              return Component.noop
+            })
+        )
+        const Box = Html.component({
+          name: "Box",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, next) => next,
+          view: (h, open) => h.div.onMount(Attach()).children(open ? [h.dialog.modal(true).children("Hi")] : [])
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.isTrue(host.querySelector("dialog")!.open)
+
+        root.send(false)
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.childNodes), [added])
+      }).pipe(Effect.scoped))
+
     const Field = Html.ref("Field", "input")
     const Missing = Html.ref("Missing", "input")
     const Message = UiSchema.TaggedEnum({

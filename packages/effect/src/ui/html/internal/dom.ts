@@ -1065,9 +1065,15 @@ export const makeHost = (
       if (focused !== null && node.contains(focused)) refocus = focused
       parent.removeChild(node)
     },
-    clear(parent) {
-      if (shown.size > 0) closeShownIn(parent, false)
+    clear(parent, count) {
+      if (parent.childNodes.length !== count) return false
+      if (shown.size > 0) {
+        closeShownIn(parent, false)
+        // Closing a dialog runs handlers that can add to `parent`.
+        if (parent.childNodes.length !== count) return false
+      }
       parent.textContent = ""
+      return true
     },
     parentOf: (node) => node.parentNode!,
     nextOf: (node) => node.nextSibling,

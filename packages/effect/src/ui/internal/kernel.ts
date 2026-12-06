@@ -66,7 +66,8 @@ export interface Host<N = any> {
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
-  readonly clear?: ((parent: N) => void) | undefined
+  /** Empty `parent` and return `true` if the `count` nodes the renderer placed there are all it holds. */
+  readonly clear?: ((parent: N, count: number) => boolean) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
   readonly commit?: (() => void) | undefined
@@ -1451,20 +1452,18 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A bound child's old placement may hold only a placeholder while its nodes await a move.
-// Clearing the container would detach those nodes and lose keyboard focus.
+// A bound child's old placement may hold only a placeholder while its nodes await a move,
+// and the container may hold nodes the renderer did not place. Clearing it would detach them.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
+  const nodes: Array<unknown> = []
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
+    nodesOf(olds[index]!, nodes)
   }
-  if (host.clear !== undefined && boundReleases === from) {
-    host.clear(parent)
-  } else {
-    for (let index = 0; index < olds.length; index++) {
-      unplace(host, parent, olds[index]!)
-    }
+  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, nodes.length)) {
+    for (const node of nodes) host.remove(parent, node)
   }
 }
 
