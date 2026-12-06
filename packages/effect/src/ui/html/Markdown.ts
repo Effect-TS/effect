@@ -933,9 +933,8 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     occurrences.set(key, index + 1)
     return index
   }
-  // Counts the occurrences in nodes that render nothing, so later nodes get the
-  // same index whether or not an enclosing island has a view. Uses a stack
-  // rather than recursion, since only the final counts matter.
+  // Count hidden descendants so later indices stay stable. Traversal order
+  // does not matter because only the final counts are used.
   const skip = (nodes: ReadonlyArray<Block | Inline>): void => {
     const stack = [nodes]
     for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
