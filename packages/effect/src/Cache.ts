@@ -451,14 +451,10 @@ const runLookup = <Key, A, E, R>(
   const clock = fiber.getRef(effect.ClockRef)
   const entry = new EntryImpl<A, E>(fiber)
   entry.onInterrupt = () => removeEntry(self, key, entry)
-  if (!existing) {
-    MutableHashMap.set(self.map, key, entry)
-  }
-  // Count the first waiter before lookup can resume other callers.
-  const joined = entry.await(fiber)
   let ttl: Duration.Duration | undefined
-  // Runs after forked children shut down, so the previous value stays readable until then.
-  const settle = (): void => {
+  // Registered before the entry is published so it runs before any waiter resumes. It runs
+  // after forked children shut down, so a refreshed key keeps its previous value until then.
+  entry.fiber.addObserver(() => {
     entry.onInterrupt = undefined
     if (ttl === undefined) {
       removeEntry(self, key, entry)
@@ -474,7 +470,12 @@ const runLookup = <Key, A, E, R>(
         checkCapacity(self)
       }
     }
+  })
+  if (!existing) {
+    MutableHashMap.set(self.map, key, entry)
   }
+  // Count the first waiter before lookup can resume other callers.
+  const joined = entry.await(fiber)
   let lookup: Effect.Effect<A, E, R>
   try {
     // Compute TTL inside the lookup so a throwing timeToLive fails every waiter.
@@ -486,8 +487,6 @@ const runLookup = <Key, A, E, R>(
     lookup = core.exitDie(error)
   }
   entry.fiber.evaluate(lookup as any)
-  if (entry.fiber.pollUnsafe()) settle()
-  else entry.fiber.addObserver(settle)
   if (!existing) {
     checkCapacity(self)
   }

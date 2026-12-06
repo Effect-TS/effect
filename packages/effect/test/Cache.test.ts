@@ -658,6 +658,31 @@ describe("Cache", () => {
           })
       )
 
+      it.effect("a waiter reading again after a zero-TTL lookup starts a new lookup", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const started = yield* Deferred.make<void>()
+          const gate = yield* Deferred.make<void>()
+          const cache = yield* Cache.makeWith(
+            (_key: string) =>
+              Effect.sync(() => ++lookups).pipe(
+                Effect.tap(() => Deferred.succeed(started, undefined)),
+                Effect.tap(() => Deferred.await(gate))
+              ),
+            { capacity: 10, timeToLive: () => Duration.zero }
+          )
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          const waiter = yield* Effect.all([Cache.get(cache, "k"), Cache.get(cache, "k")]).pipe(
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Deferred.succeed(gate, undefined)
+
+          assert.strictEqual(yield* Fiber.join(first), 1)
+          assert.deepStrictEqual(yield* Fiber.join(waiter), [1, 2])
+        }))
+
       it.effect("a waiter leaving during lookup startup does not interrupt the first caller", () =>
         Effect.gen(function*() {
           let lookups = 0
