@@ -267,6 +267,16 @@ const start = (
     enter,
     () => drawn(inst)
   )
+  // Emitting during `attach` can stop this subscription.
+  if (!current()) {
+    try {
+      attached?.close()
+    } finally {
+      // `close()` may still need the scope's resources.
+      hold(inst, [fork(tree, context, Scope.close(scope, Exit.void))])
+    }
+    return
+  }
   running.attached = attached
   const fiber = fork(
     tree,
