@@ -160,4 +160,48 @@ describe("Client", () => {
       assert(Option.isSome(result), "the queued request was never consumed")
       assert(Exit.isSuccess(result.value))
     }))
+
+  it.effect("keeps worker BEGIN uninterruptible so the shared connection semaphore is not released early", () =>
+    Effect.gen(function*() {
+      const beginPosted = yield* Deferred.make<void>()
+      const commands: Array<string> = []
+      let respondBegin!: () => void
+      class GatedBeginWorker extends EventTarget {
+        onerror: unknown = null
+        override addEventListener(
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: unknown
+        ): void {
+          super.addEventListener(type, listener, options as boolean)
+          if (type === "message") {
+            queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: ["ready"] })))
+          }
+        }
+        postMessage(message: ReadonlyArray<unknown>): void {
+          if (typeof message[0] === "number" && typeof message[1] === "string") {
+            const [id, sql] = message as [number, string]
+            commands.push(sql)
+            if (sql === "BEGIN") {
+              respondBegin = () => this.dispatchEvent(new MessageEvent("message", { data: [id, undefined, [[], []]] }))
+              Effect.runSync(Deferred.succeed(beginPosted, undefined))
+              return
+            }
+            queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: [id, undefined, [[], []]] })))
+          }
+        }
+      }
+
+      const worker = new GatedBeginWorker()
+      const sql = yield* SqliteClient.make({ worker: Effect.succeed(worker as unknown as Worker) })
+      const tx = yield* Effect.forkChild(sql.withTransaction(Effect.void))
+      yield* Deferred.await(beginPosted)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
+      yield* Effect.yieldNow
+      assert.isUndefined(interrupting.pollUnsafe())
+
+      respondBegin()
+      yield* Fiber.join(interrupting)
+      assert.deepStrictEqual(commands, ["BEGIN", "ROLLBACK"])
+    }).pipe(Effect.provide(Reactivity.layer)))
 })
