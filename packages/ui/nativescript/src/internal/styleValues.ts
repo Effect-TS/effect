@@ -60,7 +60,8 @@ const VIEWPORT_VARIANT = /(\d|\.)[dsl](vh|vw|vmin|vmax)\b/gi
  * - `position: sticky` → `relative` (MasonKit has no sticky positioning)
  * - `position: fixed` → `absolute`: MasonKit re-parents fixed boxes natively,
  *   placing them offset by their root's window origin twice and aborting the
- *   app when one is removed.
+ *   app when one is removed. `MasonHost` renders `<dialog>` in a full-window
+ *   top layer, so `absolute` inside a dialog still covers the viewport.
  * - `Ndvh/svh/lvh` (and `vw`/`vmin`/`vmax` variants) → `Nvh` etc.
  * - `line-height` / `--tw-leading` lengths keep a unit (see {@link normalizeLineHeight})
  * - modern colour functions → `#rrggbb` / `rgba()` (see {@link convertModernColor})

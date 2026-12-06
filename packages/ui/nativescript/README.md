@@ -9,8 +9,9 @@ NativeScript host for `effect/ui`. `MasonHost` renders `Html.component` trees on
 
 ## Modules
 
-- `MasonHost`: `run`, which starts the app; `mount`, `mountEffect`, and `layer` for a container view you own; `makeHost`, the `Renderer.Host`; and `Extension`, for elements the host draws itself
-- `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views for running the host in Node
+- `MasonHost`: `run`, which starts the app; `mount`, `mountEffect`, and `layer` for a container view you own; `makeHost`, the `Renderer.Host`; `Extension`, for elements the host draws itself; and the built-in `selectExtension`, `svgExtension`, `videoExtension` and `dialogExtension`, which `defaultExtensions` composes
+- `MasonDialog`: `DialogPresenter`, which shows `<dialog>`, and the presenters `makeTopLayerPresenter`, `makeWindowPresenter` and `makeModalPresenter`
+- `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views, and `TestDialogPresenter`, a presenter that records open dialogs, for running the host in Node
 
 ## An app
 
@@ -30,20 +31,40 @@ To render into a view of your own, such as one page of an existing app, use `Mas
 
 ## Elements
 
-Each HTML tag gets a MasonKit view that keeps the tag as its CSS type, so `button { ... }` and Tailwind classes apply as they do in a browser. Block, phrasing and list tags, headings, tables, `<a>`, `<img>`, `<input>`, `<textarea>`, and `<label>` render natively; an unknown tag renders as a block. `MakeHostOptions.elements` replaces the class for a tag.
+Each HTML tag gets a MasonKit view that keeps the tag as its CSS type, so `button { ... }` and Tailwind classes apply as they do in a browser. Block, phrasing and list tags, headings, tables, `<a>`, `<img>`, `<input>`, `<textarea>`, and `<label>` render natively; `<select>`, `<svg>`, `<video>` and `<dialog>` come from the built-in [extensions](#extensions); an unknown tag renders as a block. `MakeHostOptions.elements` replaces the class for a tag.
 
 - **Controlled props.** `value`, `checked`, `selected`, `open`, and `popoverOpen` hold what the app set: a user edit the app rejects is reverted, as in the browser host.
 - **Forms.** A `<button>` submits its form, `submit` carries the form's fields, and Return in a single-line input submits.
 - **Text inputs.** On iOS, `type`, `inputmode`, `autocapitalize`, `autocorrect`, `spellcheck`, `enterkeyhint`, and `autocomplete` set the keyboard, and in an app started with `run`, tapping outside a field dismisses it.
 - **Links.** A tapped `<a href>` whose click handler does not prevent it navigates the `Router` in context when the routes parse it, and opens `http(s):`, `mailto:`, `tel:` and `sms:` URLs with the system. `onNavigate` takes over.
-- **Asset URLs.** There is no document origin, so root-relative `src` and `poster` URLs resolve against `assetBaseUrl` (such as `~/assets` or a CDN), or through `resolveUrl`.
+- **Asset URLs.** There is no document origin, so root-relative `src` and `poster` URLs, `<source src>` included, resolve against `assetBaseUrl` (such as `~/assets` or a CDN), or through `resolveUrl`.
 - **Accessibility.** Buttons and links are native accessibility elements labelled with their text unless they have `aria-label`, and ARIA roles map to native accessibility roles.
 
 `Html.Host` and the `HtmlSubscription` services work natively: focus, blur, measuring and `requestSubmit` on refs, animation frames, media queries over the screen size and appearance, and app resume and suspend as window focus and blur.
 
+## Dialogs
+
+A `<dialog>` keeps its place in the logical tree, but a `DialogPresenter` shows it outside its parent. In an app started with `run`, dialogs render in a top layer stacked above the `Frame`, so they keep MasonKit layout and the page's CSS, with their content inside the safe area. Under `mount`, `mountEffect`, `layer`, or `run` with `createRoot`, the host attaches a top layer to the app window when the first dialog opens, and uses a native modal if there is no window yet. `MakeHostOptions.dialogPresenter` replaces the presenter.
+
+In the top layer, `.modal(open)` shows the dialog centered over a dimmed backdrop, and a tap on the backdrop raises `cancel`: the Model decides whether it closes. `.open(open)` and the `open` attribute show it centered with no backdrop. A `<dialog>` used as a popover (`popoverOpen`) has no backdrop and is stretched over the safe area, for components that position their own content. On Android the back button raises `cancel` for the top dialog.
+
+`<dialog data-presentation="sheet">` shows as a native sheet: a `UISheetPresentationController` on iOS and a dialog window docked to the bottom on Android. A sheet the user dismisses raises `close`. It reads these attributes:
+
+- `data-detents` (iOS): `medium`, `large`, or both, comma separated. Both by default.
+- `data-grabber="false"` (iOS) hides the grabber.
+- `data-corner-radius` (iOS): the corner radius in points. 24 by default.
+- `data-undimmed-medium="true"` (iOS) leaves the content behind a medium sheet undimmed and interactive.
+- `data-dismissable="false"` stops the user dismissing it.
+
+## Select, SVG and video
+
+- **`<select>`** shows its selected option's label, and a tap opens the platform's action dialog (`Dialogs.action`) listing the enabled options, `<optgroup>` children included. The option picked sets `value` and raises `input` then `change`, as a user edit does.
+- **`<svg>`** draws `<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<line>`, `<polyline>` and `<polygon>`, grouped by `<g>`, `<a>` and nested `<svg>`, with `viewBox`, `preserveAspectRatio`, `transform`, the fill and stroke presentation attributes, and `currentColor` from the element's CSS `color`. Gradient and pattern paints use their fallback colour, if any. Its `width` and `height` attributes size it unless CSS does.
+- **`<video>`** fills its CSS box with `AVPlayerViewController` on iOS and `VideoView` on Android. It plays `src` or the first `<source>` whose type the platform can play, shows `poster` until playback starts, reads `controls`, `autoplay`, `muted` and `loop`, and raises `play`, `pause`, `ended` and `loadedmetadata`.
+
 ## Extensions
 
-An `Extension` adds an element that the core host would render as a plain block: one whose native view is drawn from its logical subtree, or shown outside its parent.
+An `Extension` adds an element that the core host would render as a plain block: one whose native view is drawn from its logical subtree, or shown outside its parent. The four built-in extensions, for `<select>`, `<svg>`, `<video>` and `<dialog>`, are on by default. `extensions` replaces them: pass `[]` to turn them off, or list the ones to keep. When you pass `extensions`, `dialogPresenter` has no effect, so pass `MasonHost.dialogExtension(presenter)` yourself.
 
 ```ts
 import type { View } from "@nativescript/core"
@@ -65,7 +86,7 @@ const gauge: MasonHost.Extension = {
   }
 }
 
-MasonHost.run(App, {}, { host: { extensions: [gauge] } })
+MasonHost.run(App, {}, { host: { extensions: [...MasonHost.defaultExtensions(), gauge] } })
 ```
 
 `make` runs once per host. Its hooks run for every element and act on the ones the extension owns; a hook that returns `true` has handled the call. The children of an element whose tag `ownsChildren` accepts stay in the host's logical tree only, and `commit` runs after each flush.
@@ -94,3 +115,5 @@ it("increments", () =>
 ```
 
 `TestMasonView.find` searches the native subtree, `TestMasonView.textContent` reads its text, and `emit` raises a native event on a view.
+
+`TestDialogPresenter.make` records the dialogs the host opens instead of showing them. Pass its `presenter` as `dialogPresenter`; `openDialogs` holds each open dialog's view, mode, and the `onCancel` and `onClose` callbacks a user dismissal or a platform close would call.

@@ -91,7 +91,7 @@ vi.mock("@triniwiz/nativescript-masonkit", () => {
 })
 
 import * as MasonHost from "@effect/ui-nativescript/MasonHost"
-import { TestMasonView } from "@effect/ui-nativescript/testing"
+import { TestDialogPresenter, TestMasonView } from "@effect/ui-nativescript/testing"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { UiSchema } from "effect/ui"
@@ -235,6 +235,69 @@ describe("MasonHost (HTML-compatible NativeScript host)", () => {
     )
   })
 
+  it("presents <dialog> through the DialogPresenter and handles cancel events", async () => {
+    const Msg = UiSchema.TaggedEnum({
+      ClickedOpen: {},
+      CancelledDialog: {}
+    })
+
+    const DialogDemo = Html.component({
+      name: "DialogDemo",
+      model: Schema.Struct({ open: Schema.Boolean }),
+      message: Msg
+    }).make({
+      init: () => ({ open: false }),
+      update: {
+        ClickedOpen: ($) => $.evolve({ open: true }),
+        CancelledDialog: ($) => $.evolve({ open: false })
+      },
+      view: (h, model) =>
+        h.div(
+          h.button.id("open-btn").on("click", Msg.ClickedOpen()).children("Open"),
+          h.dialog
+            .id("modal-dialog")
+            .modal(model.open)
+            .on("cancel", Msg.CancelledDialog())
+            .children(h.p("Native Modal Content"))
+        )
+    })
+
+    const rootContainer = TestMasonView.make("scroll")
+    const dialogs = TestDialogPresenter.make()
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function*() {
+          const mounted = yield* MasonHost.mountEffect(DialogDemo, {}, rootContainer, {
+            host: {
+              createElement: (tag) => TestMasonView.make(tag),
+              dialogPresenter: dialogs.presenter
+            }
+          })
+
+          expect(dialogs.openDialogs.size).toBe(0)
+
+          TestMasonView.find(rootContainer, (v) => v.id === "open-btn")[0]!.emit("click")
+          yield* Effect.promise(flushMicrotasks)
+
+          expect(mounted.model()).toEqual({ open: true })
+          expect(dialogs.openDialogs.size).toBe(1)
+
+          const [record] = [...dialogs.openDialogs.values()]
+          expect(record?.mode).toBe("modal")
+          expect(TestMasonView.textContent(record?.dialog)).toBe("Native Modal Content")
+
+          // A backdrop tap cancels; the Model closes the dialog.
+          record?.onCancel()
+          yield* Effect.promise(flushMicrotasks)
+
+          expect(mounted.model()).toEqual({ open: false })
+          expect(dialogs.openDialogs.size).toBe(0)
+        })
+      )
+    )
+  })
+
   it("renders @effect/ui-kit Switch with data-checked / data-unchecked CSS state notifications", async () => {
     const Msg = UiSchema.TaggedEnum({
       ToggledHaptics: { checked: Schema.Boolean }
@@ -356,8 +419,8 @@ describe("MasonHost (HTML-compatible NativeScript host)", () => {
 describe("MasonHost extensions", () => {
   const make = (tag: string) => TestMasonView.make(tag)
 
-  it("attaches <select> and <dialog> children inline", () => {
-    const host = MasonHost.makeHost({ createElement: make })
+  it("attaches <select> and <dialog> children inline when no extension owns them", () => {
+    const host = MasonHost.makeHost({ createElement: make, extensions: [] })
     const root = make("div")
     const select = host.createElement("select", {})
     const option = host.createElement("option", {})

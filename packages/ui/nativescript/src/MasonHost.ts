@@ -3,7 +3,8 @@
  * `Html.component` trees onto native iOS and Android views from
  * `@triniwiz/nativescript-masonkit`, which lays them out with CSS Flexbox and
  * Grid. Controlled inputs, events, links and the `Html` services work as in
- * the browser host.
+ * the browser host, and extensions draw `<select>`, `<svg>`, `<video>` and
+ * `<dialog>` natively.
  *
  * @stability experimental
  * @since 4.2.0
@@ -22,9 +23,11 @@ import * as HtmlSubscription from "effect/ui/html/HtmlSubscription"
 import * as Renderer from "effect/ui/Renderer"
 import * as Router from "effect/ui/Router"
 import type * as View from "effect/ui/View"
+import * as internalDialog from "./internal/dialogExtension.ts"
 import { createMasonElement, createTextNode, getTagName, isTextNode, isViewNode } from "./internal/elements.ts"
 import { createEventController, type EventController } from "./internal/events.ts"
 import { installTapToDismissKeyboard, syncNativeInput } from "./internal/inputNative.ts"
+import * as internalSelect from "./internal/select.ts"
 import {
   ensureRuntimeGlobals,
   makeNativeAnimationFrames,
@@ -33,6 +36,10 @@ import {
   makeNativeMediaQueries
 } from "./internal/services.ts"
 import { applyAttr, applyNonControlledProp, initAccessibility, setPopoverOpenState } from "./internal/styles.ts"
+import * as internalSvg from "./internal/svg.ts"
+import { createTopLayerView, safeAreaInsetsOf } from "./internal/topLayer.ts"
+import * as internalVideo from "./internal/video.ts"
+import type { DialogPresenter } from "./MasonDialog.ts"
 
 /**
  * A text node MasonKit adopts natively: writing `data` updates the native
@@ -68,6 +75,34 @@ export type MasonNode = NSView | MasonTextNode
  * @since 4.2.0
  */
 export type ElementConstructor = new() => NSView
+
+/**
+ * Window safe-area insets in DIPs.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface SafeAreaInsets {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+}
+
+/**
+ * A MasonKit root stacked above the app, which extensions present overlays
+ * such as `<dialog>` into.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface TopLayer {
+  readonly view: NSView
+  /** The window's safe-area insets in DIPs, read when an overlay opens. */
+  readonly safeAreaInsets: () => SafeAreaInsets
+}
 
 /**
  * The host's event dispatch, as extensions drive it.
@@ -111,6 +146,8 @@ export interface ExtensionHost {
   /** Whether the app controls `name` on `view` through `setProp`. */
   readonly isControlled: (view: NSView, name: string) => boolean
   readonly resolveAssetUrl: (url: string, tag: string, attribute: string) => string
+  /** The host's top layer; `undefined` when it has none. */
+  readonly topLayer: TopLayer | undefined
 }
 
 /**
@@ -236,10 +273,22 @@ export interface MakeHostOptions {
    */
   readonly onNavigate?: ((href: string) => boolean | void) | undefined
   /**
-   * Element behaviors to compose. An element no extension owns renders as a
-   * block with its children inline.
+   * Element behaviors to compose, in place of {@link defaultExtensions}
+   * (`<select>`, `<svg>`, `<video>` and `<dialog>`); `[]` composes none. An
+   * element no extension owns renders as a block with its children inline,
+   * so a `<dialog>` without {@link dialogExtension} is always shown.
    */
   readonly extensions?: ReadonlyArray<Extension> | undefined
+  /**
+   * Presents `<dialog>` for the default extensions. With `extensions`, pass it
+   * to {@link dialogExtension} instead.
+   */
+  readonly dialogPresenter?: DialogPresenter | undefined
+  /**
+   * The MasonKit root above the app that extensions present overlays such as
+   * `<dialog>` into. `run` provides the one it stacks above its `Frame`.
+   */
+  readonly topLayer?: TopLayer | undefined
 }
 
 /**
@@ -329,6 +378,8 @@ const defaultRunsMounts: MountRunner = (
     : Effect.void
 }
 
+const NO_INSETS: SafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 }
+
 const INPUT_TRAIT_ATTRS: ReadonlySet<string> = new Set([
   "type",
   "inputmode",
@@ -365,6 +416,79 @@ type MasonParentView = NSView & {
 }
 
 /**
+ * `<select>`, `<optgroup>` and `<datalist>`: a `<select>` shows its selected
+ * option's label and opens the platform's action dialog when tapped. A picked
+ * option sets `value` and raises `input` then `change`. Options stay in the
+ * logical tree only.
+ *
+ * @stability experimental
+ * @category extensions
+ * @since 4.2.0
+ */
+export const selectExtension: () => Extension = internalSelect.selectExtension
+
+/**
+ * `<svg>` drawn natively, with Core Animation shape layers on iOS and a
+ * Canvas overlay on Android. The outermost `<svg>` redraws its subtree of
+ * `<g>`, `<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<line>`, `<polyline>`
+ * and `<polygon>` at commit. Its `width` and `height` attributes size it at
+ * stylesheet precedence, so CSS still overrides them.
+ *
+ * @stability experimental
+ * @category extensions
+ * @since 4.2.0
+ */
+export const svgExtension: () => Extension = internalSvg.svgExtension
+
+/**
+ * `<video>` on `AVPlayerViewController` (iOS) and `VideoView` (Android),
+ * filling the element's CSS box. It reads `src` or the first playable
+ * `<source>` child, `poster`, `controls`, `autoplay`, `muted` and `loop`, and
+ * raises `play`, `pause`, `ended` and `loadedmetadata`.
+ *
+ * @stability experimental
+ * @category extensions
+ * @since 4.2.0
+ */
+export const videoExtension: () => Extension = internalVideo.videoExtension
+
+/**
+ * `<dialog>` shown by `presenter` instead of inside its parent: from
+ * `showModal()` (the `modal` prop), the `open` attribute or prop, or
+ * `popoverOpen`. A dismissal the user asks for, such as a backdrop tap,
+ * raises `cancel`, and a dialog the platform closes, such as a dismissed
+ * sheet, raises `close`.
+ *
+ * **Details**
+ *
+ * Without `presenter`, dialogs show in the host's {@link TopLayer}, or in one
+ * attached to the app window when the host has none, and sheets
+ * (`data-presentation="sheet"`) show as native sheets.
+ *
+ * @stability experimental
+ * @category extensions
+ * @since 4.2.0
+ */
+export const dialogExtension: (presenter?: DialogPresenter | undefined) => Extension = internalDialog.dialogExtension
+
+/**
+ * The extensions {@link makeHost} composes when `MakeHostOptions.extensions`
+ * is not given: {@link selectExtension}, {@link svgExtension},
+ * {@link videoExtension}, and {@link dialogExtension} with
+ * `options.dialogPresenter`.
+ *
+ * @stability experimental
+ * @category extensions
+ * @since 4.2.0
+ */
+export const defaultExtensions = (options?: MakeHostOptions | undefined): ReadonlyArray<Extension> => [
+  selectExtension(),
+  svgExtension(),
+  videoExtension(),
+  dialogExtension(options?.dialogPresenter)
+]
+
+/**
  * Builds the `Renderer.Host` for HTML trees on MasonKit views, with the event
  * controller the `Html` services dispatch through and `dispose`, which
  * releases what its extensions hold.
@@ -396,7 +520,7 @@ const makeHostWith = (
   let revertScheduled = false
   let lastTitle: string | undefined
 
-  const extensions = options?.extensions ?? []
+  const extensions = options?.extensions ?? defaultExtensions(options)
   let elements: Readonly<Record<string, ElementConstructor>> | undefined
   const elementsOf = (): Readonly<Record<string, ElementConstructor>> => {
     if (elements !== undefined) return elements
@@ -461,7 +585,8 @@ const makeHostWith = (
       createElement: createView,
       createText: createTextNode,
       isControlled: (view, name) => wantedControlled.get(view)?.has(name) === true,
-      resolveAssetUrl
+      resolveAssetUrl,
+      topLayer: options?.topLayer
     })
   )
   const anyHook = (test: (h: ExtensionHooks) => boolean | undefined): boolean => hooks.some(test)
@@ -920,8 +1045,8 @@ export const mount = <
 
 /**
  * Starts a NativeScript application that renders `component` in a `Frame`,
- * `Page` and MasonKit `Scroll`, and keeps the `ActionBar` title in step with
- * `Head.title`.
+ * `Page` and MasonKit `Scroll`, with a {@link TopLayer} above them for
+ * `<dialog>`, and keeps the `ActionBar` title in step with `Head.title`.
  *
  * @stability experimental
  * @category constructors
@@ -949,14 +1074,19 @@ export const run = <
     ;(MasonView as unknown as { preflight: boolean }).preflight = true
   }
 
-  const mountInto = (container: NSView, page?: Page): void => {
+  let safeAreaOf: (() => SafeAreaInsets) | undefined
+  const mountInto = (container: NSView, page?: Page, topLayer?: NSView): void => {
     const onTitle = (title: string) => {
       if (page?.actionBar) page.actionBar.title = title
       options?.host?.onTitle?.(title)
     }
     const app = mount(component, props, container, {
       ...options,
-      host: { ...options?.host, onTitle }
+      host: {
+        ...(topLayer ? { topLayer: { view: topLayer, safeAreaInsets: () => safeAreaOf?.() ?? NO_INSETS } } : {}),
+        ...options?.host,
+        onTitle
+      }
     })
     const provided = options?.layer ? Layer.provide(app, options.layer) : app
     Effect.runFork(Layer.launch(provided as Layer.Layer<never>))
@@ -965,6 +1095,9 @@ export const run = <
   Application.run({
     create: () => {
       if (options?.createRoot) return options.createRoot(mountInto)
+
+      // Covers the whole window; dialog presenters keep content inside the safe area.
+      const topLayer = createTopLayerView()
 
       const frame = new Frame()
       frame.navigate({
@@ -980,7 +1113,7 @@ export const run = <
           scrollStyle["height"] = "100%"
 
           page.content = scroll
-          mountInto(scroll, page)
+          mountInto(scroll, page, topLayer)
           return page
         },
         animated: false
@@ -989,6 +1122,7 @@ export const run = <
       const appRoot = new GridLayout()
       ;(appRoot as unknown as Record<string, unknown>)["iosOverflowSafeArea"] = true
       appRoot.addChild(frame)
+      appRoot.addChild(topLayer)
       let uninstallTapDismiss: (() => void) | undefined
       appRoot.on("loaded", () => {
         uninstallTapDismiss?.()
@@ -998,6 +1132,7 @@ export const run = <
         uninstallTapDismiss?.()
         uninstallTapDismiss = undefined
       })
+      safeAreaOf = () => safeAreaInsetsOf(appRoot)
       return appRoot
     }
   })
