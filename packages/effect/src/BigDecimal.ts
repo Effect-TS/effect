@@ -156,9 +156,13 @@ export const make = (value: bigint, scale: number): BigDecimal => {
   return o
 }
 
+// Non-enumerable so the self-referencing cache does not break recursive property walks.
+const setNormalized = (self: BigDecimal, normalized: BigDecimal): BigDecimal =>
+  Object.defineProperty(self, "normalized", { value: normalized }).normalized!
+
 const makeNormalized = (value: bigint, scale: number): BigDecimal => {
   const o = make(value, scale)
-  o.normalized = o
+  setNormalized(o, o)
   return o
 }
 
@@ -212,17 +216,15 @@ const one = makeNormalizedUnsafe(bigint1, 0)
  * @since 2.0.0
  */
 export const normalize = (self: BigDecimal): BigDecimal => {
-  if (self.normalized === undefined) {
-    if (self.value === bigint0) {
-      self.normalized = zero
-    } else {
-      const digits = `${self.value}`
-      const zeros = trailingZeros(digits)
-      self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros)
-    }
+  if (self.normalized !== undefined) {
+    return self.normalized
   }
-
-  return self.normalized
+  if (self.value === bigint0) {
+    return setNormalized(self, zero)
+  }
+  const digits = `${self.value}`
+  const zeros = trailingZeros(digits)
+  return setNormalized(self, makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros))
 }
 
 const trailingZeros = (digits: string): number => {

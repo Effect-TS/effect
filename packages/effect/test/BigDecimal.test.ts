@@ -360,6 +360,13 @@ describe("BigDecimal", () => {
     }
   })
 
+  it("normalize keeps its cache out of enumerable properties", () => {
+    const decimal = $("12.50")
+    BigDecimal.format(decimal)
+    deepStrictEqual(Object.keys(decimal), ["value", "scale"])
+    deepStrictEqual(Object.keys(BigDecimal.normalize($("0.00"))), ["value", "scale"])
+  })
+
   it("normalize rejects an unsafe resulting scale", () => {
     const decimal = BigDecimal.make(10n, Number.MIN_SAFE_INTEGER)
     const error = new RangeError(`Scale must be a safe integer, got ${Number.MIN_SAFE_INTEGER - 1}`)
