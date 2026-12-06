@@ -595,12 +595,11 @@ const between = (
           ? into.firstChild
           : previous.nextSibling
         // A fresh node goes right after the previous one, outside the next child's markers.
-        while (
-          top.parentNode === into && ref !== top && ref !== null &&
-          ref !== end && ref.nodeType === COMMENT
-        ) {
-          if (!kept.has(ref)) passed.push(ref)
-          ref = ref.nextSibling
+        if (top.parentNode === into) {
+          while (ref !== top && ref !== null && ref !== end && ref.nodeType === COMMENT) {
+            if (!kept.has(ref)) passed.push(ref)
+            ref = ref.nextSibling
+          }
         }
         if (ref !== top && previous !== top) {
           into.insertBefore(node, ref)
