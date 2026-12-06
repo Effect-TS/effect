@@ -5971,24 +5971,30 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("Mount.run runs a mount's body on a node, following the args it's given", () =>
+    it.effect("Mount.run runs a mount's body on a node, and its readers follow the args it's given after it returns", () =>
       Effect.gen(function*() {
         const args = yield* Queue.unbounded<{ readonly n: number }>()
-        const sent = yield* Queue.unbounded<string>()
-        const Follow = Mount.makeStream(
+        const seen = yield* Queue.unbounded<string>()
+        const sent = yield* Deferred.make<string>()
+        const Follow = Mount.make(
           "Follow",
           { args: { n: Schema.Number } },
-          (node: string, _args, changes) => Stream.map(changes, ({ n }) => `${node} ${n}`)
+          (node: string, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Queue.offer(seen, `${node} ${n}`)).pipe(
+              Effect.forkScoped,
+              Effect.as(node)
+            )
         )
         yield* Mount.run(Follow, {
           node: "canvas",
           args: { n: 0 },
           changes: Stream.fromQueue(args),
-          send: (s) => Queue.offer(sent, s)
-        }).pipe(Effect.forkScoped)
-        assert.strictEqual(yield* Queue.take(sent), "canvas 0")
+          send: (s) => Deferred.succeed(sent, s)
+        })
+        assert.strictEqual(yield* Deferred.await(sent), "canvas")
+        assert.strictEqual(yield* Queue.take(seen), "canvas 0")
         yield* Queue.offerAll(args, [{ n: 0 }, { n: 1 }])
-        assert.strictEqual(yield* Queue.take(sent), "canvas 1")
+        assert.strictEqual(yield* Queue.take(seen), "canvas 1")
       }))
 
     it.effect("Mount.run ends the body and fails with a defect in the args it's given", () =>

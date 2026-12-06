@@ -39,6 +39,7 @@
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
+import * as Fiber from "../Fiber.ts"
 import { dual } from "../Function.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
@@ -616,8 +617,10 @@ export const map: {
  * The body gets `args` and a `changes` Stream that behaves as the
  * renderer's: it starts each reader with the latest args, gets each value of
  * `options.changes` that differs by the args Schema's equivalence, and ends
- * when the Scope closes. `send` receives each of the body's results. A
- * defect in `options.changes` interrupts the body and fails the run with it.
+ * when the Scope closes, so a reader the body leaves running keeps following
+ * `options.changes` after the body returns. `send` receives each of the
+ * body's results. A defect in `options.changes` while the body runs
+ * interrupts it and fails the run with it.
  *
  * **Example** (Running a mount sent from a server)
  *
@@ -672,13 +675,14 @@ export const run = <Args, A, Node, R>(
     let running = body
     if (changes !== undefined) {
       const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
-      // Once the input ends the body keeps the last args, but a failure in it ends the body.
-      running = Effect.raceFirst(
-        body,
-        Stream.runForEach(changes, (args) =>
+      // The publisher lives in the Scope, for readers the body leaves behind. While the body runs, a
+      // failure in it ends the body; once the input ends, the body keeps the last args.
+      running = Effect.flatMap(
+        Effect.forkScoped(Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             if (state.latest !== args && !same(state.latest, args)) mountArgs.publish(state, args)
-          })).pipe(Effect.andThen(Effect.never))
+          }))),
+        (publisher) => Effect.raceFirst(body, Effect.andThen(Fiber.join(publisher), Effect.never))
       )
     }
     return Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => mountArgs.close(state))), running)
