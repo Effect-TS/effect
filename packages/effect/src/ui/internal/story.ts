@@ -91,10 +91,7 @@ export interface State<Props, Model, Msg, Events> {
   /** The children `children` binds for the current Model, props and results. Throws on a path bound twice. */
   readonly bound: () => ReadonlyArray<BoundChild>
   readonly defaultPrevented: boolean
-  /**
-   * The types of the view transition the last step's `update` calls asked
-   * for, merged as the runtime merges them, or `undefined` when none did.
-   */
+  /** The view transition types the last step's `update` calls asked for, `undefined` for none. */
   readonly viewTransition: ReadonlyArray<string> | undefined
   readonly view: () => View.Node<Msg, any>
   readonly root: Locator.Node
@@ -1489,7 +1486,6 @@ export const apply = <Props, Model, Msg, Events>(
   story: State<Props, Model, Msg, Events>,
   next: Component.Next<Model, Msg, Events, any>
 ): State<Props, Model, Msg, Events> => {
-  // The transition is asked for before the commands run, as the runtime does.
   let out = update(story, {
     model: next.model,
     viewTransition: mergeTypes(story.viewTransition, next.viewTransition)

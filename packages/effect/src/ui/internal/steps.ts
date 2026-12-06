@@ -168,7 +168,6 @@ export abstract class Cursor {
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
-      // Cleared before the prune, so only an `onChange` the prune sends can ask for a transition.
       const state = given(withoutTransition(this.state))
       const pruned = engine.pruneSharing(state, this.module)
       if (pruned === state) {
@@ -473,7 +472,7 @@ export abstract class Cursor {
   }
 }
 
-// A step's view transition comes only from its own `update` calls, so each step starts without one.
+// Each step reports only the view transition its own `update` calls asked for.
 const withoutTransition = (state: engine.State<any, any, any, any>) =>
   state.viewTransition === undefined ? state : engine.update(state, { viewTransition: undefined })
 

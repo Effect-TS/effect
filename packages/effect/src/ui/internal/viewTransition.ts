@@ -1,6 +1,6 @@
 /**
- * How the view transition types several `update` calls ask for combine: `undefined` until one asks,
- * then the distinct types in the order first asked, as the host's transition gets them.
+ * Merges the view transition types of several `update` calls: `undefined` until one asks, then the
+ * distinct types in the order first asked.
  *
  * @internal
  */

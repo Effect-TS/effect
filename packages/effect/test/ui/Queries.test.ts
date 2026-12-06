@@ -1138,7 +1138,7 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const story = yield* Story.make(Inboxes, {})
       story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A").expectViewTransition(["enter"])
-      // Pruning the last key still calls onChange with an empty change list, and the step reports only its own transition.
+      // Pruning the last key still calls onChange with an empty change list.
       story.shared(Scopes, []).expectNoViewTransition()
       assert.deepStrictEqual(story.model, ["a", ""])
       // Returning to an old key must not restore its keepPending mark.
