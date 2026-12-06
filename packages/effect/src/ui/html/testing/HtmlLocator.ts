@@ -10,8 +10,9 @@
  *
  * Hidden elements (the `hidden` attribute or property, `aria-hidden="true"`,
  * `<input type="hidden">`) and their descendants are excluded from role
- * queries, as are inert elements. `hidden: true` includes both, but does not
- * make inert elements interactive.
+ * queries, as are inert elements and the content of a closed `<details>`
+ * outside its first `<summary>` child. `hidden: true` includes them, but does
+ * not make inert elements interactive.
  *
  * Inertness comes from `inert` on an element or ancestor, or being outside
  * the topmost modal. The last open modal in document order is treated as
@@ -266,6 +267,12 @@ const notShown = <N>(reader: Reader<N>, node: N): boolean => {
     (popover && popoverOpen(reader, node)))
 }
 
+const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
+  reader.tag(node) === "details" && !reader.flag(node, "open")
+
+const firstSummary = <N>(reader: Reader<N>, children: ReadonlyArray<N>): N | undefined =>
+  children.find((child) => reader.isElement(child) && reader.tag(child) === "summary")
+
 /** Approximates top-layer order with document order, including open shadow roots. */
 const topModal = <N>(reader: Reader<N>, root: N): N | undefined => {
   let modal: N | undefined
@@ -392,10 +399,13 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
-    for (const child of reader.children(node)) {
+    const children = reader.children(node)
+    const collapsed = !isHiddenHere && isClosedDetails(reader, node)
+    const summary = collapsed ? firstSummary(reader, children) : undefined
+    for (const child of children) {
       walk(
         child,
-        isHiddenHere,
+        isHiddenHere || (collapsed && child !== summary),
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -988,8 +998,7 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
   return path.every((at, i) =>
     !reader.flag(at, "hidden") && reader.tag(at) !== "template" &&
     !notShown(reader, at) &&
-    (i === 0 || reader.tag(at) !== "details" || reader.flag(at, "open") ||
-      reader.children(at).find((child) => reader.isElement(child) && reader.tag(child) === "summary") === path[i - 1])
+    (i === 0 || !isClosedDetails(reader, at) || firstSummary(reader, reader.children(at)) === path[i - 1])
   )
 }
 
