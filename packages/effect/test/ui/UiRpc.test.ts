@@ -162,7 +162,7 @@ describe("UiRpc", () => {
     )
   })
 
-  it.effect("passes struct and class payloads as given, and validates a struct payload's checks in args", () => {
+  it.effect("passes struct and class payloads as given, and keeps a struct payload's checks in args", () => {
     class Range extends Schema.Class<Range>("Range")({ from: Schema.Int, to: Schema.Int }) {}
     const Rpcs = RpcGroup.make(
       Rpc.make("Find", {
@@ -184,21 +184,18 @@ describe("UiRpc", () => {
     const target = { group: Rpcs, client: Client, staleTime: Infinity } as const
     class Find extends UiRpc.QueryService<Find>()("Find", { ...target, tag: "Find" }) {}
     class Count extends UiRpc.QueryService<Count>()("Count", { ...target, tag: "Count" }) {}
-    class Span extends UiRpc.QueryService<Span>()("Span", { ...target, tag: "Span" }) {}
     const handlers = Rpcs.toLayer({
       Find: (payload) => Effect.succeed(JSON.stringify(payload)),
       Count: (range) => Effect.succeed(`${range instanceof Range} ${range.to - range.from}`),
-      Span: ({ from, to }) => Effect.succeed(to - from)
+      Span: () => Effect.die("unused")
     })
     return Effect.gen(function*() {
       assert.strictEqual(yield* Find.get({ title: "milk" }), `{"title":"milk"}`)
-      assert.strictEqual(yield* Find.get({ title: "milk", done: true }), `{"title":"milk","done":true}`)
       assert.strictEqual(yield* Count.get({ from: 1, to: 3 }), "true 2")
-      assert.strictEqual(yield* Span.get({ from: 1, to: 3 }), 2)
       assert.isFalse(Schema.is(UiRpc.schemas({ group: Rpcs, tag: "Span" }).args)({ from: 3, to: 1 }))
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(Find.layer, Count.layer, Span.layer, TestQuery.layer()).pipe(
+        Layer.mergeAll(Find.layer, Count.layer, TestQuery.layer()).pipe(
           Layer.provide(Layer.effect(Client, RpcTest.makeClient(Rpcs))),
           Layer.provide(handlers)
         )

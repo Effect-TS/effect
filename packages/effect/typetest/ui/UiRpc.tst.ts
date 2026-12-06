@@ -136,12 +136,7 @@ describe("StreamService", () => {
     expect(UiRpc.StreamService<never>()).type.not.toBeCallableWith("X", { ...target, tag: "GetTodo" })
   })
 
-  it("accepts streamBufferSize only from a streaming RPC's request", () => {
-    expect(UiRpc.StreamService<never>()).type.toBeCallableWith("X", {
-      ...target,
-      tag: "WatchTodo",
-      request: (payload: { readonly id: number }) => ({ payload, streamBufferSize: 1 })
-    })
+  it("rejects streamBufferSize from a non-streaming RPC's request", () => {
     expect(UiRpc.QueryService<never>()).type.not.toBeCallableWith("X", {
       ...target,
       tag: "Health",

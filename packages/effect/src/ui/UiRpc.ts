@@ -403,21 +403,15 @@ const argsOf = (payload: AnyPayload): Schema.Struct<Schema.Struct.Fields> =>
 const payloadOf = (payload: AnyPayload): (args: any) => unknown =>
   isVoid(payload) ? () => undefined : payload.mapFields ? (args) => args : (args) => args.payload
 
-/**
- * A dropped connection or an unavailable server, as `HttpClient.isTransientError`
- * classifies them. A status code failure without a status is permanent.
- */
+/** As `HttpClient.isTransientError`; a status code failure without a status is permanent. */
 const isTransient = ({ kind, status }: UiRpcError) =>
   kind === "StatusCodeError"
     ? status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
     : /^(Socket|Worker|Transport)/.test(kind)
 
 /**
- * After an element arrives, a transient client failure reconnects with backoff
- * instead of closing the stream. The backoff resets once a connection has
- * lasted 30 seconds, so a server that fails right after its first element
- * isn't reconnected to every 500ms. Each attempt's scope closes before the next
- * one opens, so a long-lived subscription doesn't accumulate them.
+ * After the first element, a transient failure reconnects with backoff, which
+ * resets once a connection has lasted 30 seconds.
  */
 const reconnect = <A, E, R>(open: () => Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
   Stream.fromChannel(Channel.fromTransform((_, scope) =>
@@ -438,7 +432,7 @@ const reconnect = <A, E, R>(open: () => Stream.Stream<A, E, R>): Stream.Stream<A
             (pull) =>
               current = Effect.catchCause(pull, (cause) => {
                 const error = Cause.findErrorOption(cause)
-                // A defect or interruption alongside the failure ends the stream with the full cause.
+                // Defects and interruptions are never retried.
                 const retry = started && Option.isSome(error) && error.value instanceof UiRpcError &&
                   isTransient(error.value) && !Cause.hasDies(cause) && !Cause.hasInterrupts(cause)
                 return Effect.andThen(
@@ -497,8 +491,7 @@ const make = (
       }
       if (kind === "stream") return (args: object) => reconnect(() => wrapStream(run(args)))
       if (kind === "query") return (args: object) => wrap(run(args))
-      // Commands need the layer's services at execution time; issuing-fiber services take precedence.
-      // Query.toLayer already supplies its fetch context.
+      // Commands run outside the layer, so provide its services; the caller's take precedence.
       const provide = (current: Context.Context<never>) => Context.merge(context, current)
       return (args: object) => wrap(Effect.updateContext(run(args), provide))
     }))
