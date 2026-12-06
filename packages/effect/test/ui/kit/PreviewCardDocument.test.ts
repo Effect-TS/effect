@@ -282,10 +282,9 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
 
       const page = yield* container
       yield* BrowserHost.mountEffect(Link, {}, page)
+      shadow.appendChild(document.createElement("div")).id = "far"
       yield* tick
       mouse(byId("far"), "mouseenter", 1, 1)
-      yield* tick
-      shadow.appendChild(document.createElement("div")).remove()
       yield* tick
       assert.deepStrictEqual(log().slice(2), ["RequestedOpen far trigger-hover"])
       page.remove()
