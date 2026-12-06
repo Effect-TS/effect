@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
-import { byId, container, mouse, popovers, press, tick } from "./utils/document.ts"
+import { byId, container, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
 
 const rects = new Map<
   string,
@@ -306,26 +306,26 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isFalse(open())
     }).pipe(Effect.scoped))
 
-  it.effect("inside an open shadow root, leaving the trigger closes it, and the triangle keeps it open", () =>
+  it.effect("in an open shadow root, the triangle keeps it open, and a move away after one over the trigger closes it", () =>
     Effect.gen(function*() {
       rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
-      const app = yield* container
-      const host = app.appendChild(document.createElement("div"))
-      const shadow = host.attachShadow({ mode: "open" })
+      const shadow = (yield* container).attachShadow({ mode: "open" })
       const root = yield* mountPage(8, false, undefined, shadow)
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       const open = () => root.model()!.open
       const trigger = shadow.getElementById("trigger")!
-      // happy-dom doesn't retarget, so the document sees the host as a browser does.
+      // As in a browser: a move is composed and reaches the document as the
+      // host, and a leave isn't composed, so it stays in the shadow root.
       const send = (type: "pointerleave" | "pointermove", x: number, y: number) => {
+        const moved = type === "pointermove"
         const event = new PointerEvent(type, {
           clientX: x,
           clientY: y,
-          bubbles: true,
-          composed: true,
+          bubbles: moved,
+          composed: moved,
           pointerType: "mouse"
         })
-        Object.defineProperty(event, "target", { get: () => host })
+        retarget(event, trigger)
         trigger.dispatchEvent(event)
       }
 
