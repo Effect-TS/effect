@@ -388,7 +388,14 @@ describe("reads", () => {
     const fake = makeFake({
       "auth.test": authTest,
       "conversations.replies": { ok: true, messages: [stamped] },
-      "conversations.history": { ok: true, messages: [stamped, { ts: "1794509110.000001", user: "U1", text: "hi" }] }
+      "conversations.history": {
+        ok: true,
+        messages: [
+          stamped,
+          { ts: "1794509110.000002", user: botUserId, text: "hi", metadata: { event_type: "outbox_post" } },
+          { ts: "1794509110.000001", user: "U1", text: "hi" }
+        ]
+      }
     })
     const expected = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
     return run(
@@ -398,7 +405,7 @@ describe("reads", () => {
         const fetched = yield* slack.fetchMessage(channelThread, ts)
         const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
         assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
-        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none(), Option.none()])
         for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
           assert.strictEqual(call.params.include_all_metadata, "true")
         }
@@ -427,11 +434,14 @@ describe("reads", () => {
         ],
         response_metadata: more
       },
-      "conversations.history": {
-        ok: true,
-        messages: [message("1794509116.000001", {}), message("1794509110.000005", {})],
-        response_metadata: more
-      }
+      "conversations.history": [
+        {
+          ok: true,
+          messages: [message("1794509116.000001", {}), message("1794509110.000005", {})],
+          response_metadata: more
+        },
+        { status: 429, headers: { "retry-after": "1" } }
+      ]
     })
     const stamp = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
     return run(
@@ -445,6 +455,8 @@ describe("reads", () => {
         assert.strictEqual(fake.called("conversations.replies").length, 1)
         assert.strictEqual(fake.called("conversations.replies")[0].params.oldest, root)
         assert.strictEqual(fake.called("conversations.history").length, 1)
+        assert.strictEqual((yield* reason(slack.findPosts(channelThread, stamp))).tag, "RateLimited")
+        assert.strictEqual(fake.called("conversations.history").length, 2)
       })
     )
   })

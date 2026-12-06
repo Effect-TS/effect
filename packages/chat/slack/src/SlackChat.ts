@@ -106,9 +106,9 @@ export interface SlackUser {
  *   the response omits `bot_id`.
  * - `user` calls `users.info` each time. Nothing is cached.
  * - `findPosts` returns the app's own messages in `thread` whose metadata
- *   equals `metadata`, oldest first. It makes one history request, so a
- *   miss costs one request even under the rate limit for apps outside the
- *   Marketplace. See `SlackChat.metadata` for recovering an uncertain post.
+ *   equals `metadata`, oldest first. It makes one history request, with
+ *   no retry, so a miss costs one request even under the rate limit for apps
+ *   outside the Marketplace. See `SlackChat.metadata` for recovering an uncertain post.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
  *   is for Discord, and for a slash command: the form fields of its
@@ -688,7 +688,8 @@ export const withPostOptions: {
 )
 
 /**
- * Returns the metadata Slack stores on a message, or `None` when it has none.
+ * Returns the metadata Slack stores on a message, or `None` when it has no
+ * event type or no payload.
  *
  * **When to use**
  *

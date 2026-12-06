@@ -51,7 +51,8 @@ export const metadataOf = (raw: unknown): {
 } | undefined => {
   const found = object(raw, "metadata")
   const eventType = string(found, "event_type")
-  return eventType === undefined ? undefined : { eventType, payload: object(found, "event_payload") ?? {} }
+  const payload = object(found, "event_payload")
+  return eventType === undefined || payload === undefined ? undefined : { eventType, payload }
 }
 
 /** @internal */

@@ -562,20 +562,11 @@ export const make = (options: {
     const identity = yield* options.identity
     const after = findOptions?.after
     const bound = after === undefined ? {} : { oldest: after }
+    const body = { channel: parts.channel, limit: pageSize, include_all_metadata: true, ...bound }
+    // One request: no cursor, and no retry, which could wait out a 429 three more times.
     const answer = yield* parts.threadTs === undefined
-      ? call(op, "conversations.history", {
-        channel: parts.channel,
-        limit: pageSize,
-        include_all_metadata: true,
-        ...bound
-      })
-      : call(op, "conversations.replies", {
-        channel: parts.channel,
-        ts: parts.threadTs,
-        limit: pageSize,
-        include_all_metadata: true,
-        ...bound
-      })
+      ? call(op, "conversations.history", body, { retry: false })
+      : call(op, "conversations.replies", { ...body, ts: parts.threadTs }, { retry: false })
     const context = { ...identity, team: teamId, channel: parts.channel }
     const found: Array<ChatMessage> = []
     for (const raw of messages(answer)) {
