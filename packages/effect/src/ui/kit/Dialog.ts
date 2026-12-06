@@ -266,7 +266,16 @@ import * as Html from "../html/Html.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
-import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } from "./internal/attributes.ts"
+import {
+  type Attributed,
+  attrOf,
+  flag,
+  idOf,
+  noSelect,
+  visuallyHidden,
+  withStyle,
+  withTokens
+} from "./internal/attributes.ts"
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
@@ -775,6 +784,28 @@ const TrackDialog = Mount.makeStream(
             stop.remove()
             event.preventDefault()
           }
+        } else if (
+          isHTMLElement(focused) && root.contains(focused) &&
+          focused.tabIndex < 0 && focused.hasAttribute("tabindex")
+        ) {
+          // Let the browser navigate from actual focus, which may be inside
+          // a closed shadow root. The boundary stop catches an exit.
+          const to = event.shiftKey ? last : first
+          // Firefox navigates from the caret left by a click on static content.
+          const selection = document.getSelection()
+          if (selection?.isCollapsed && focused.contains(selection.anchorNode)) {
+            selection.removeAllRanges()
+          }
+          const bound = document.createElement("span")
+          bound.tabIndex = 0
+          bound.setAttribute("aria-hidden", "true")
+          bound.style.cssText = visuallyHidden
+          bound.addEventListener("focus", () => {
+            bound.remove()
+            if (!takes(to, true)) handOff(root, true)
+          }, { once: true })
+          root[event.shiftKey ? "prepend" : "append"](bound)
+          frame(() => bound.remove())
         }
       }
 

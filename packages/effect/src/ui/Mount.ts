@@ -39,10 +39,12 @@
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
+import * as Fiber from "../Fiber.ts"
 import { dual } from "../Function.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import type * as Command from "./Command.ts"
@@ -218,11 +220,7 @@ export interface Issued<
   readonly name: string
   /** The args struct the mount was issued with. Data a test asserts on without running the body. */
   readonly args: unknown
-  /**
-   * The args Schema, for the log and for comparing args.
-   *
-   * @internal
-   */
+  /** Schema for encoding and comparing the issued args. */
   readonly argsSchema: Schema.Top
   /**
    * Whether the body gives any number of results, as `makeStream`'s does,
@@ -602,6 +600,96 @@ export const map: {
     return makeIssued({ ...self, resolve: (result) => f(resolve(result)) })
   }
 )
+
+/**
+ * Returns an Effect that runs a mount factory's body with `node` and `args`
+ * in the caller's Scope, passing each result to `send`.
+ *
+ * **When to use**
+ *
+ * Use when a host runs mounts for a tree rendered elsewhere. For example,
+ * a server's `runsMounts` callback can encode args with `argsSchema` and
+ * forward updates to a browser. The browser calls `Mount.run` with its
+ * local factory and node, then relays results to the server's `send`.
+ *
+ * **Details**
+ *
+ * Each reader of the body's `changes` Stream starts with the latest args.
+ * Updates from `options.changes` are compared using the args Schema's
+ * equivalence; equal args are skipped. Slow readers keep only the latest
+ * unread update.
+ *
+ * The caller's Scope owns the args publisher and closes the body's `changes`
+ * Stream. Scoped readers can keep receiving updates after the body returns.
+ * If `options.changes` ends normally, readers retain the last args.
+ *
+ * A defect in `options.changes` while the body runs interrupts the body and
+ * fails `Mount.run` with that defect. After the body returns, a defect stops
+ * only the publisher; it cannot change the completed run's result.
+ *
+ * **Example** (Running a mount sent from a server)
+ *
+ * ```ts import.meta.vitest
+ * import { Component, Mount } from "effect/ui"
+ * import { Effect, Schema, Stream } from "effect"
+ *
+ * declare const draw: (canvas: HTMLCanvasElement, points: ReadonlyArray<number>) => void
+ * declare const canvas: HTMLCanvasElement
+ * // Encoded args and updates received from the server.
+ * declare const encoded: unknown
+ * declare const encodedChanges: Stream.Stream<unknown>
+ * declare const reply: (result: unknown) => Effect.Effect<void>
+ *
+ * const ChartArgs = Schema.Struct({ points: Schema.Array(Schema.Number) })
+ * const DrawChart = Mount.make("DrawChart", { args: ChartArgs }, (canvas: HTMLCanvasElement, _args, changes) =>
+ *   Stream.runForEach(changes, ({ points }) => Effect.sync(() => draw(canvas, points))).pipe(
+ *     Effect.as(Component.noop)
+ *   ))
+ *
+ * const decode = Schema.decodeUnknownEffect(ChartArgs)
+ * const program = Effect.gen(function*() {
+ *   const args = yield* decode(encoded)
+ *   yield* Mount.run(DrawChart, {
+ *     node: canvas,
+ *     args,
+ *     // Treat invalid updates as defects.
+ *     changes: Stream.orDie(Stream.mapEffect(encodedChanges, (u) => decode(u))),
+ *     send: reply
+ *   })
+ * }).pipe(Effect.scoped)
+ * ```
+ *
+ * @stability experimental
+ * @category running
+ * @since 4.3.0
+ */
+export const run = <Args, A, Node, R>(
+  self: Factory<Args, A, Node, R>,
+  options: {
+    readonly node: NoInfer<Node>
+    readonly args: NoInfer<Args>
+    readonly changes?: Stream.Stream<NoInfer<Args>> | undefined
+    readonly send: (result: NoInfer<A>) => Effect.Effect<void>
+  }
+): Effect.Effect<void, never, R | Scope.Scope> =>
+  Effect.suspend(() => {
+    const issued: Any = (self as any)(options.args)
+    const state = mountArgs.make(issued.args)
+    const body = issued.run(options.node as never, issued.args, mountArgs.changes(state), options.send as never)
+    const changes = options.changes
+    let running = body
+    if (changes !== undefined) {
+      const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
+      running = Effect.flatMap(
+        Effect.forkScoped(Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            if (state.latest !== args && !same(state.latest, args)) mountArgs.publish(state, args)
+          }))),
+        (publisher) => Effect.raceFirst(body, Effect.andThen(Fiber.join(publisher), Effect.never))
+      )
+    }
+    return Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => mountArgs.close(state))), running)
+  })
 
 /**
  * Whether two issued mounts are one mount with the same args: the same name,

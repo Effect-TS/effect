@@ -1228,11 +1228,34 @@ describe("Router", { concurrent: false }, () => {
         assert.strictEqual(settled.length, 2)
         assert.strictEqual(root.model()?.route._tag, "Person")
 
-        // A search that doesn't decode is the catch-all route, not a page load.
-        assert.strictEqual(yield* router.navigate("/people/1?%"), "navigated")
+        // A malformed path resolves to the catch-all without loading a new page.
+        assert.strictEqual(yield* router.navigate("/people/%"), "navigated")
         yield* TestHost.settle
         assert.strictEqual(root.model()?.route._tag, "NotFound")
         assert.deepStrictEqual(history.loaded(), [])
+      })
+    )
+  })
+
+  it.effect("ignores script URLs, even while blocked", () => {
+    const { history, layer } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const heard: Array<Router.Attempt> = []
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* router.block("dirty", (attempt) => heard.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load(" Java\tScript:alert(1)")
+        yield* router.retry({ _tag: "Load", href: "vbscript:msgbox(1)" })
+        assert.deepStrictEqual(heard, [])
+
+        yield* Scope.close(scope, Exit.void)
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load("java script:notes")
+        yield* router.navigate("https://example.com/")
+        assert.deepStrictEqual(history.loaded(), ["java script:notes", "https://example.com/"])
       })
     )
   })
@@ -1431,6 +1454,36 @@ describe("Router", { concurrent: false }, () => {
       assert.strictEqual(router.location().route._tag, "Person")
       assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
     }).pipe(Effect.provide(Router.static({ routes: AppRoute, url: "/old/4" }))))
+
+  it.effect("does not call onLeave on a repeated notification for the same unmatched entry", () => {
+    const StrictRoute = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    const left: Array<number> = []
+    let notify: ((url: string, state: unknown) => void) | undefined
+    const base = Router.memoryHistory("/")
+    const history: Router.History = {
+      ...base,
+      listen: (popped) => {
+        notify = popped
+        return base.listen(popped)
+      }
+    }
+    return Effect.gen(function*() {
+      yield* Router.Router
+      base.push("/unknown", null)
+      notify!("/unknown", null)
+      const state = base.current().state
+      assert.deepStrictEqual(left, [0])
+
+      notify!("/unknown", state)
+      assert.deepStrictEqual(left, [0])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Router.make({ routes: StrictRoute, history, onLeave: (index) => left.push(index) }))
+    )
+  })
 })
 
 describe("Router.patchSearch", { concurrent: false }, () => {

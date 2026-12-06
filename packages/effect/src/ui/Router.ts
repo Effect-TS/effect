@@ -218,7 +218,8 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes` starts with the current location, then emits each route change.
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
- * anything else is a full page load.
+ * anything else is a full page load. `navigate` and `load` ignore
+ * `javascript:` and `vbscript:` hrefs.
  *
  * A target with the same tag and printed route doesn't start a navigation or
  * advance `seq`. A push preserves undeclared search parameters and writes a
@@ -655,6 +656,7 @@ export class Forward extends Command.Service<Forward>()(
 
 /**
  * Loads an href with a full page load, such as an external URL.
+ * `javascript:` and `vbscript:` hrefs are ignored.
  *
  * @stability experimental
  * @category commands
@@ -1637,7 +1639,8 @@ export class PrefetchEntryNotWatched extends Data.TaggedClass("PrefetchEntryNotW
  * `popstate` does. Pass `true` as the callback's third argument when the
  * host already animated the traversal to suppress a second view transition.
  * `state` is opaque to the history; the Router stores the entry's index and
- * its history-restore snapshot in it.
+ * its history-restore snapshot in it. An entry reported without Router state
+ * is taken as one the host pushed after the current entry.
  *
  * @stability experimental
  * @category models
@@ -1871,6 +1874,15 @@ const splitHash = (href: string): readonly [string, string] => {
 /** An href that starts with a URL scheme, such as `https:`. */
 const scheme = /^[a-z][a-z\d+.-]*:/i
 
+// oxlint-disable-next-line no-control-regex
+const scriptScheme = /^[\u0000-\u0020]*(?:javascript|vbscript):/i
+
+/**
+ * Checks for script schemes after ignoring leading C0 controls and spaces,
+ * and tabs, carriage returns and line feeds anywhere, as URL parsing does.
+ */
+const isScriptUrl = (href: string): boolean => scriptScheme.test(href.replace(/[\t\n\r]/g, ""))
+
 const pathnameOf = (url: string): string => {
   const at = url.indexOf("?")
   return at < 0 ? url : url.slice(0, at)
@@ -2089,6 +2101,12 @@ const build = (
     const leave = () => {
       options.onLeave?.(index)
       if (restore) snapshots.set(index, snapshot())
+    }
+    // A push replaces forward entries and their snapshots.
+    const prune = (from: number) => {
+      for (const key of snapshots.keys()) {
+        if (key >= from) snapshots.delete(key)
+      }
     }
     const report = (
       problem: SnapshotWriteFailed | PatchSearchLostBlock | HistoryWriteFailed
@@ -2411,15 +2429,13 @@ const build = (
         // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
         // memory gains the states that encode later, and a history that keeps its state by reference would too.
         if (restore) {
-          writeSnapshot(current.url + current.hash, {
+          writeSnapshot((queued ?? history.current()).url, {
             index,
             snapshot: { ...snapshots.get(index) }
           })
         } else flush()
         index++
-        for (const key of snapshots.keys()) {
-          if (key >= index) snapshots.delete(key)
-        }
+        prune(index)
         history.push(href, writeState({ index }))
       }
       set(
@@ -2441,6 +2457,7 @@ const build = (
       replace: boolean,
       source: "href" | "route"
     ): Outcome => {
+      if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace })
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
@@ -2537,6 +2554,7 @@ const build = (
       return "navigated"
     }
     const load = (href: string): Outcome => {
+      if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Load", href })
       flush()
       history.load(href)
@@ -2548,16 +2566,22 @@ const build = (
       const left = queued
       queued = undefined
       const entry = readState(state)
-      const target = entry?.index ?? 0
       if (reverting > 0) {
         reverting--
-        index = target
+        index = entry?.index ?? index
         if (reverting === 0 && reverted !== undefined) {
           const write = reverted
           reverted = undefined
-          if (write.index === target) replaceQuiet(write.url, write.state)
+          if (write.index === index) replaceQuiet(write.url, write.state)
         }
         return
+      }
+      const pushed = entry === undefined
+      const target = pushed ? index + 1 : entry.index
+      const action = pushed ? "push" : "pop"
+      if (pushed) {
+        prune(target)
+        replaceNow(href, writeState({ index: target }))
       }
       const [url, hash] = split(href)
       const found = routes.resolve(url)
@@ -2577,15 +2601,21 @@ const build = (
         }
         return
       }
-      if (Option.isNone(found) || printed === undefined) return
+      if (Option.isNone(found) || printed === undefined) {
+        // An entry outside the routes still moves the index, but not the location.
+        if (target !== index) leave()
+        index = target
+        return
+      }
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
         const moved = hash !== current.hash
-        if (moved) options.onLeave?.(index)
+        if (pushed) leave()
+        else if (moved) options.onLeave?.(index)
         index = target
-        current = { ...current, hash, index, action: "pop" }
-        if (moved) options.onHash?.(hash, "pop", target)
+        current = { ...current, hash, index, action }
+        if (moved) options.onHash?.(hash, action, target)
         publish(current)
         return
       }
@@ -2598,7 +2628,7 @@ const build = (
         route: found.value.route,
         url: printed,
         hash,
-        action: "pop",
+        action,
         seq: current.seq + 1,
         index
       }, {

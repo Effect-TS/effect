@@ -1681,15 +1681,15 @@ export const trackPosition = (
       const dpr = view.devicePixelRatio || 1
       const snap = (start: number, length: number) =>
         (Math.round((start + length) * dpr) - Math.round(start * dpr)) / dpr
+      // Snap in viewport space so text and 1px borders land on whole device pixels.
+      const pixel = (value: number, axis: "x" | "y") => {
+        const at = origin[axis]
+        const scale = origin.scale[axis]
+        return (Math.round((at + value * scale) * dpr) / dpr - at) / scale
+      }
       const next = new Map<string, string>([
-        [
-          "left",
-          (placed.x - (side === "right" ? bridge : 0)) + "px"
-        ],
-        [
-          "top",
-          (placed.y - (side === "bottom" ? bridge : 0)) + "px"
-        ],
+        ["left", pixel(placed.x - (side === "right" ? bridge : 0), "x") + "px"],
+        ["top", pixel(placed.y - (side === "bottom" ? bridge : 0), "y") + "px"],
         ["--anchor-width", snap(anchorRect.x, anchorRect.width) + "px"],
         ["--anchor-height", snap(anchorRect.y, anchorRect.height) + "px"],
         ["--available-width", placed.availableWidth + "px"],
@@ -1724,6 +1724,8 @@ export const trackPosition = (
       }
     }
 
+    let placedSize: Size | null = null
+
     const update = (): void => {
       const before = popupSize()
       pass(before)
@@ -1731,6 +1733,7 @@ export const trackPosition = (
       if (before.width !== after.width || before.height !== after.height) {
         pass(after)
       }
+      placedSize = after
     }
 
     const onScroll = (event: Event): void => {
@@ -1758,12 +1761,16 @@ export const trackPosition = (
       const watch = () => sizes?.observe(node, { box: "border-box" })
       const sizes = typeof view.ResizeObserver === "function"
         ? new view.ResizeObserver((entries) => {
-          if (entries.some((entry) => entry.target !== node)) {
-            // A size the update gives the popup after an observed element resized would be reported as a loop.
-            sizes?.unobserve(node)
-            view.cancelAnimationFrame(frame)
-            frame = view.requestAnimationFrame(watch)
+          if (!entries.some((entry) => entry.target !== node) && placedSize !== null) {
+            const size = popupSize()
+            if (size.width === placedSize.width && size.height === placedSize.height) {
+              return
+            }
           }
+          // Pause popup observation until the next frame to avoid reporting update()'s size changes as a loop.
+          sizes?.unobserve(node)
+          view.cancelAnimationFrame(frame)
+          frame = view.requestAnimationFrame(watch)
           update()
         })
         : null

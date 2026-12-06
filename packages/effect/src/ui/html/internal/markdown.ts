@@ -215,6 +215,7 @@ type BlockType =
   | "list"
   | "heading"
   | "thematicBreak"
+  | "comment"
   | "paragraph"
   | "code"
   | "table"
@@ -478,11 +479,13 @@ export const parse = (
   let oldTip: BlockNode = document
   let lastMatched: BlockNode = document
   let allClosed = true
+  // Outermost island to close if the comment cannot consume this line's fence.
+  let deferredIsland: BlockNode | undefined
   let line = ""
   let lineNumber = 0
   let offset = 0
   let column = 0
-  let nextNonspace = 0
+  let nextNonspace = -1
   let nextNonspaceColumn = 0
   let indent = 0
   let indented = false
@@ -491,6 +494,12 @@ export const parse = (
 
   const current = (): BlockNode => tip ?? document
   const findNextNonspace = () => {
+    // The next nonspace column stays valid while consuming this whitespace run.
+    if (offset <= nextNonspace) {
+      indent = nextNonspaceColumn - column
+      indented = indent >= 4
+      return
+    }
     let i = offset
     let columns = column
     for (; isSpaceOrTab(line[i]); i++) {
@@ -554,7 +563,7 @@ export const parse = (
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
-    siblings.splice(siblings.indexOf(block), 1)
+    siblings.splice(siblings.lastIndexOf(block), 1)
   }
 
   const stripDefinition = (block: BlockNode, consumed: string) => {
@@ -590,6 +599,8 @@ export const parse = (
       if (block.text.trim() === "" && block.definitions === "") {
         remove(block)
       }
+    } else if (block.type === "comment") {
+      remove(block)
     } else if (block.type === "code" && block.fenced) {
       const newline = block.text.indexOf("\n")
       block.info = unescape(block.text.slice(0, newline).trimStart())
@@ -648,6 +659,26 @@ export const parse = (
   const MATCHED = 0
   const NO_MATCH = 1
   const CONSUMED = 2
+  const closeDirective = (block: BlockNode, fence: string) => {
+    for (let open = tip; open !== undefined && open !== block; open = tip) {
+      finalize(open)
+    }
+    block.closing = fence
+    finalize(block)
+  }
+  const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
+  const endComment = (comment: BlockNode): boolean => {
+    const end = line.indexOf("-->", offset)
+    if (end === -1) {
+      return false
+    }
+    advanceOffset(end + 3 - offset, false)
+    findNextNonspace()
+    if (blank) {
+      finalize(comment)
+    }
+    return !blank
+  }
   const continues = (block: BlockNode): number => {
     switch (block.type) {
       case "document":
@@ -672,6 +703,8 @@ export const parse = (
           return NO_MATCH
         }
         return MATCHED
+      case "comment":
+        return endComment(block) ? NO_MATCH : CONSUMED
       case "code":
         if (block.fenced) {
           const closing = indent <= 3 && line[nextNonspace] === block.fenceChar
@@ -702,15 +735,15 @@ export const parse = (
         if (block.leaf) {
           return NO_MATCH
         }
-        const closing = indented ? null : /^:{3,}(?=[ \t]*$)/.exec(rest())
-        if (closing === null || closing[0].length < block.fenceLength) {
+        const fence = closingFence()
+        if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
-        for (let open = tip; open !== undefined && open !== block; open = tip) {
-          finalize(open)
+        if (current().type === "comment") {
+          deferredIsland ??= block
+          return MATCHED
         }
-        block.closing = rest().trimEnd()
-        finalize(block)
+        closeDirective(block, fence)
         return CONSUMED
       }
     }
@@ -796,6 +829,20 @@ export const parse = (
       return LEAF
     },
     () => {
+      if (indented || !line.startsWith("<!--", nextNonspace)) {
+        return NONE
+      }
+      closeUnmatched()
+      const comment = addChild("comment")
+      advanceNextNonspace()
+      advanceOffset(2, false)
+      if (!endComment(comment)) {
+        return LEAF_CONSUMED
+      }
+      finalize(comment)
+      return CONTAINER
+    },
+    () => {
       if (!indented && reHtmlBlock.test(rest())) {
         report("html", lineNumber)
       }
@@ -865,6 +912,30 @@ export const parse = (
       }
       addChild("item", { markerOffset, padding })
       return CONTAINER
+    },
+    (container) => {
+      // Close a deferred island even if a list or quote ended the comment.
+      // Otherwise, a fence after `-->` closes only directly enclosing islands.
+      const fence = closingFence()
+      if (fence === undefined) {
+        return NONE
+      }
+      let island = deferredIsland
+      for (
+        let block = island === undefined ? container : undefined;
+        block?.type === "directive";
+        block = block.parent
+      ) {
+        if (fence.length >= block.fenceLength) {
+          island = block
+        }
+      }
+      if (island === undefined) {
+        return NONE
+      }
+      closeUnmatched()
+      closeDirective(island, fence)
+      return LEAF_CONSUMED
     },
     (container) => {
       const match = indented ? null : reDirective.exec(rest())
@@ -944,9 +1015,11 @@ export const parse = (
     lineNumber++
     offset = 0
     column = 0
+    nextNonspace = -1
     blank = false
     partialTab = false
     oldTip = current()
+    deferredIsland = undefined
     let container = document
     let consumed = false
     for (
@@ -1555,7 +1628,14 @@ export const parse = (
         })
         return
       }
-      // Comments, processing instructions, CDATA and declarations end at their first terminator.
+      if (subject.startsWith("<!--", pos)) {
+        const end = seek("-->", pos + 2)
+        if (end !== -1) {
+          pos = end + 3
+          return
+        }
+      }
+      // Processing instructions, CDATA and declarations end at their first terminator.
       const through = (terminator: string, from: number) => {
         const found = seek(terminator, from)
         return found === -1 ? undefined : subject.slice(pos, found + terminator.length)
@@ -1564,8 +1644,6 @@ export const parse = (
         ? through("?>", pos + 2)
         : subject[pos + 1] !== "!"
         ? match(reHtmlTag)?.[0]
-        : subject.startsWith("--", pos + 2)
-        ? through("-->", pos + 2)
         : subject.startsWith("[CDATA[", pos + 2)
         ? through("]]>", pos + 9)
         : /[A-Za-z]/.test(subject[pos + 2] ?? "")

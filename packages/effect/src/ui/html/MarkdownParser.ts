@@ -8,6 +8,7 @@
  * images, footnotes, leaf directive labels, a block island written inside
  * a line, nesting more than 100 levels deep, and URLs that fail
  * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is text.
+ * HTML comments are omitted outside code.
  *
  * Block quotes, list items, container islands, emphasis, strong,
  * strikethrough, links and labelled inline islands share the 100-level

@@ -108,6 +108,16 @@ const ListApp = Html.component({
     })
 })
 
+const Draft = Html.component({
+  name: "Draft",
+  model: Schema.String,
+  message: Schema.String
+}).make({
+  init: () => "",
+  update: (_, text) => text,
+  view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
+})
+
 /** Lets popstate, the render flush, Commands and the announcement frame run. */
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
@@ -1219,15 +1229,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
   it.effect("restore: false writes only the entry index and ignores saved snapshots", () =>
     Effect.gen(function*() {
-      const Draft = Html.component({
-        name: "Draft",
-        model: Schema.String,
-        message: Schema.String
-      }).make({
-        init: () => "",
-        update: (_, text) => text,
-        view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
-      })
       const mount = Effect.gen(function*() {
         const app = yield* container
         const context = yield* Layer.build(BrowserRouter.layer({ routes: AppRoute, restore: false }))
@@ -1254,4 +1255,82 @@ describe("BrowserRouter", { concurrent: false }, () => {
         expect(root.model()).toBe("")
       }).pipe(Effect.scoped)
     }))
+
+  it.effect("numbers native fragment entries after the current one, keeping drafts and blocked reverts", () =>
+    Effect.gen(function*() {
+      // No catch-all, so `#/unknown` is outside the routes.
+      const HashRoute = Route.union({
+        Home: Route.make("/"),
+        Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+      })
+      const HashDraftApp = Html.component({
+        name: "HashDraftApp",
+        props: Schema.Struct({ route: HashRoute }),
+        model: HashRoute,
+        message: HashRoute
+      }).make({
+        init: ($) => $.props.route,
+        update: (_, route) => route,
+        subscriptions: ({ model: route }) => [Router.subscription(HashRoute, route, (next) => next)],
+        view: (h, route) =>
+          HashRoute.match(route, {
+            Person: (person) => Draft(h, { key: HashRoute.print(person), props: {} }),
+            Home: () => h.h1("Home")
+          })
+      })
+      // What the browser does for `location.hash = ...`.
+      const nativeHashPush = (hash: string) => {
+        window.history.pushState(null, "", hash)
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      }
+
+      window.history.replaceState(null, "", "/#/")
+      const app = yield* container
+      const context = yield* Layer.build(BrowserRouter.layerHash({ routes: HashRoute }))
+      const router = Context.get(context, Router.Router)
+      yield* Effect.flatMap(
+        Router.currentRoute(HashRoute),
+        (route) => BrowserHost.mountEffect(HashDraftApp, { route }, app)
+      ).pipe(Effect.provideContext(context))
+      yield* tick
+      const input = () => HtmlLocator.getByRole(app, "textbox") as HTMLInputElement
+      const back = Effect.suspend(() => {
+        window.history.back()
+        return tick
+      })
+
+      yield* router.push(HashRoute.Person({ params: { id: 1 } }))
+      yield* tick
+      HtmlLocator.type(input(), "draft 1")
+      yield* router.push(HashRoute.Person({ params: { id: 2 } }))
+      yield* tick
+      HtmlLocator.type(input(), "draft 2")
+      yield* tick
+
+      const block = yield* Scope.make()
+      yield* router.block("editing").pipe(Scope.provide(block))
+      nativeHashPush("#/people/7")
+      yield* tick
+      yield* tick
+      expect(window.location.hash).toBe("#/people/2")
+      yield* Scope.close(block, Exit.void)
+
+      nativeHashPush("#/people/5")
+      yield* tick
+      expect(router.location()).toMatchObject({ index: 3, action: "push" })
+      nativeHashPush("#/unknown")
+      yield* tick
+      yield* router.push(HashRoute.Person({ params: { id: 9 } }))
+      yield* tick
+      expect(router.location().index).toBe(5)
+
+      yield* back
+      expect(window.location.hash).toBe("#/unknown")
+      yield* back
+      yield* back
+      expect(router.location().index).toBe(2)
+      expect(input().value).toBe("draft 2")
+      yield* back
+      expect(input().value).toBe("draft 1")
+    }).pipe(Effect.scoped))
 })

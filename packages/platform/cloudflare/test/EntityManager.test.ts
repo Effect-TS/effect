@@ -1,7 +1,7 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
-import { loadNextReply } from "@effect/platform-cloudflare/internal/entityMailbox"
+import { ackChunk, loadNextReply } from "@effect/platform-cloudflare/internal/entityMailbox"
 import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
 import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRuntime"
@@ -141,6 +141,103 @@ const pastDeadline = Effect.sleep("50 millis").pipe(TestClock.withLive)
 // request finishing proves that every earlier one has been admitted.
 const admitted = (manager: EntityManager, envelope: (tag: string) => string) =>
   manager.invoke(envelope("Ping"), false).pipe(Effect.timeout("1 second"), TestClock.withLive)
+
+// A persisted stream that emits indefinitely from its last sent value. Its
+// start and finalizer can be gated to hold the handler open.
+const makeIdleStream = Effect.fnUntraced(function*(name: string, options?: {
+  readonly start?: Effect.Effect<void> | undefined
+  readonly finalizer?: Effect.Effect<void> | undefined
+  readonly uninterruptible?: "rpc" | "schema" | undefined
+}) {
+  const state = { runs: 0, finalized: 0 }
+  const watch = Rpc.make("Watch", {
+    success: RpcSchema.Stream(Schema.Number, Schema.Never)
+  }).annotate(ClusterSchema.Persisted, true)
+  const entity = Entity.make(name, [
+    options?.uninterruptible === "schema" ? watch.annotate(ClusterSchema.Uninterruptible, "server") : watch
+  ])
+  const handlers: EntityRegistration = {
+    entity,
+    keepAliveHeartbeat: 30_000,
+    build: Effect.succeed(entity.of({
+      Watch: ({ lastSentChunkValue }) => {
+        state.runs++
+        const stream = Stream.iterate(Option.getOrElse(lastSentChunkValue, () => 0) + 1, (n) => n + 1).pipe(
+          Stream.rechunk(1),
+          Stream.onStart(options?.start ?? Effect.void),
+          Stream.ensuring(Effect.andThen(
+            options?.finalizer ?? Effect.void,
+            Effect.sync(() => state.finalized++)
+          ))
+        )
+        return options?.uninterruptible === "rpc" ? Rpc.uninterruptible(stream) : stream
+      }
+    })),
+    options: undefined,
+    context: Context.empty()
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+    () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+  )
+  return { entity, state }
+})
+
+const valuesOf = (replies: ReadonlyArray<string>) => replies.map((reply) => JSON.parse(reply).values)
+
+// A persisted two-chunk stream that has sent its first chunk while `HoldTx`
+// holds the SQL transaction gate, so acknowledgement writes wait until `release`.
+const makeGatedAckStream = Effect.fnUntraced(function*(name: string, uninterruptible: boolean) {
+  const inTransaction = yield* Deferred.make<void>()
+  const releaseTransaction = yield* Deferred.make<void>()
+  const state = { runs: 0 }
+  const entity = Entity.make(name, [
+    Rpc.make("Watch", {
+      success: RpcSchema.Stream(Schema.Number, Schema.Never)
+    }).annotate(ClusterSchema.Persisted, true),
+    Rpc.make("HoldTx", { success: Schema.String }).annotate(ClusterSchema.Persisted, true)
+  ])
+  const handlers: EntityRegistration = {
+    entity,
+    keepAliveHeartbeat: 30_000,
+    build: Effect.gen(function*() {
+      const sql = yield* CloudflareCluster.DurableObjectSqlClient
+      return entity.of({
+        Watch: () => {
+          state.runs++
+          const stream = Stream.make(1, 2).pipe(Stream.rechunk(1))
+          return uninterruptible ? Rpc.uninterruptible(stream) : stream
+        },
+        HoldTx: () =>
+          sql.withTransaction(
+            Effect.andThen(
+              Deferred.succeed(inTransaction, undefined),
+              Effect.as(Deferred.await(releaseTransaction), "held")
+            )
+          ).pipe(Effect.orDie)
+      })
+    }).pipe(Effect.orDie) as unknown as EntityRegistration["build"],
+    options: undefined,
+    context: Context.empty()
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+    () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+  )
+  const mailbox = yield* makeMailbox(name, entity.type)
+  const requestId = nextRequestId()
+  const first = yield* mailbox.manager.invoke(mailbox.envelope("Watch", null, requestId), false)
+  assert(first._tag === "Success")
+  yield* Effect.forkChild(mailbox.manager.invoke(mailbox.envelope("HoldTx"), false))
+  yield* Deferred.await(inTransaction)
+  return {
+    ...mailbox,
+    requestId,
+    chunkId: JSON.parse(first.replies[0]).id as string,
+    release: Deferred.succeed(releaseTransaction, undefined),
+    state
+  }
+})
 
 describe("EntityManager", () => {
   beforeAll(() => {
@@ -901,14 +998,15 @@ describe("EntityManager", () => {
         Effect.sync(() => registerEntity(entity.type, handlers)),
         () => Effect.sync(() => unregisterEntity(entity.type, handlers))
       )
-      const { envelope, manager, restart } = yield* makeMailbox("replaying", entity.type)
+      const { envelope, manager, restart, storage } = yield* makeMailbox("replaying", entity.type)
       const requestId = nextRequestId()
       const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
       assert(first._tag === "Success")
       const chunk = JSON.parse(first.replies[0])
 
-      // Another request replays the stream after the restart, so it has a
-      // session before the caller's acknowledgement arrives.
+      // Restart between storing the ack and the next chunk, then replay
+      // before the caller retries the ack.
+      yield* ackChunk(storage.sql, requestId, chunk.id)
       const restarted = restart()
       yield* admitted(restarted, envelope)
       yield* Deferred.await(replaying)
@@ -980,4 +1078,246 @@ describe("EntityManager", () => {
       assert.deepStrictEqual(JSON.parse(original.replies[0]).values, [1])
       assert.deepStrictEqual(duplicate, original)
     }))
+
+  it.effect("cancels an unacknowledged non-persisted stream after its idle timeout", () =>
+    Effect.gen(function*() {
+      let emitted = 0
+      let finalized = 0
+      const entity = Entity.make("AbandonedStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Stream.iterate(1, (n) => n + 1).pipe(
+              Stream.rechunk(1),
+              Stream.tap(() => Effect.sync(() => emitted++)),
+              Stream.ensuring(Effect.sync(() => finalized++))
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, manager, waitUntilFibers } = yield* makeMailbox("abandoned", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
+
+      yield* TestClock.adjust("4 minutes")
+      yield* settle
+      assert.strictEqual(finalized, 0)
+
+      yield* TestClock.adjust("1 minute")
+      yield* settle
+      assert.strictEqual(finalized, 1)
+      assert.strictEqual(emitted, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+      assert.deepStrictEqual(yield* manager.acknowledge(requestId, chunk.id), [])
+    }))
+
+  it.effect("does not time out a non-persisted stream wrapped in Rpc.uninterruptible", () =>
+    Effect.gen(function*() {
+      let finalized = 0
+      const entity = Entity.make("UninterruptibleStream", [
+        Rpc.make("Watch", {
+          success: RpcSchema.Stream(Schema.Number, Schema.Never)
+        })
+      ])
+      const handlers: EntityRegistration = {
+        entity,
+        keepAliveHeartbeat: 30_000,
+        build: Effect.succeed(entity.of({
+          Watch: () =>
+            Rpc.uninterruptible(
+              Stream.make(1).pipe(
+                Stream.ensuring(Effect.sync(() => finalized++))
+              )
+            )
+        })),
+        options: undefined,
+        context: Context.empty()
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => assert.isTrue(registerEntity(entity.type, handlers))),
+        () => Effect.sync(() => unregisterEntity(entity.type, handlers))
+      )
+      const { envelope, exitOf, manager, waitUntilFibers } = yield* makeMailbox("uninterruptible-stream", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+      const chunk = JSON.parse(first.replies[0])
+      assert.strictEqual(chunk._tag, "Chunk")
+      assert.deepStrictEqual(chunk.values, [1])
+
+      yield* TestClock.adjust("6 minutes")
+      yield* settle
+      assert.strictEqual(finalized, 0)
+
+      const next = yield* manager.acknowledge(requestId, chunk.id).pipe(
+        Effect.timeout("1 second"),
+        TestClock.withLive
+      )
+      assert.strictEqual(next.length, 1)
+      assert.strictEqual(JSON.parse(next[0])._tag, "WithExit")
+      assert.strictEqual(exitOf(next[0])._tag, "Success")
+      yield* settle
+      assert.strictEqual(finalized, 1)
+      assert.isTrue(waitUntilFibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+    }))
+
+  it.effect("suspends an idle persisted stream and resumes it from storage after a restart", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const { entity, state } = yield* makeIdleStream("IdleStream", {
+        start: Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release))
+      })
+      const { envelope, exitOf, manager, restart, storage } = yield* makeMailbox("idle", entity.type)
+      const requestId = nextRequestId()
+      // The caller disconnects before it takes the first chunk.
+      const invoke = yield* Effect.forkChild(manager.invoke(envelope("Watch", null, requestId), false))
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(invoke)
+      yield* Deferred.succeed(release, undefined)
+      yield* settle
+
+      yield* TestClock.adjust("5 minutes")
+      yield* settle
+      assert.strictEqual(state.finalized, 1)
+      assert.isNull(storage.alarm)
+
+      // A restart's alarm does not run the handler while its chunk waits.
+      const restarted = restart()
+      yield* restarted.alarm
+      assert.isNull(storage.alarm)
+
+      const duplicate = yield* restarted.invoke(envelope("Watch", null, requestId), false)
+      assert(duplicate._tag === "Success")
+      assert.deepStrictEqual(valuesOf(duplicate.replies), [[1]])
+      assert.strictEqual(state.runs, 1)
+
+      // A restart right after the acknowledgement commits must still find an alarm.
+      const exec = storage.sql.exec.bind(storage.sql)
+      let alarmAtAck: number | null | undefined
+      storage.sql.exec = ((query: string, ...bindings: Array<unknown>) => {
+        if (query.includes("SET acked = 1")) alarmAtAck = storage.alarm
+        return exec(query, ...bindings)
+      }) as typeof storage.sql.exec
+      const firstId = JSON.parse(duplicate.replies[0]).id
+      // The resumed handler inherits this fiber's clock, so it stays on the TestClock.
+      const next = yield* restarted.acknowledge(requestId, firstId)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.isNotNull(alarmAtAck ?? null)
+      assert.strictEqual(state.runs, 2)
+
+      // A stale acknowledgement must leave the object asleep.
+      yield* TestClock.adjust("5 minutes")
+      yield* settle
+      assert.isNull(storage.alarm)
+      const stale = yield* restarted.acknowledge(requestId, firstId)
+      assert.deepStrictEqual(stale, next)
+      assert.isNull(storage.alarm)
+
+      yield* restarted.interrupt(requestId)
+      const reply = yield* loadNextReply(storage.sql, requestId)
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
+    }))
+
+  it.effect("resumes a stream acknowledged while its suspension is finalizing", () =>
+    Effect.gen(function*() {
+      const finalizing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let gated = true
+      const { entity, state } = yield* makeIdleStream("SuspendingStream", {
+        finalizer: Effect.suspend(() => {
+          if (!gated) return Effect.void
+          gated = false
+          return Effect.andThen(Deferred.succeed(finalizing, undefined), Deferred.await(release))
+        })
+      })
+      const { envelope, manager } = yield* makeMailbox("suspending", entity.type)
+      const requestId = nextRequestId()
+      const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+      assert(first._tag === "Success")
+
+      yield* TestClock.adjust("5 minutes")
+      yield* Deferred.await(finalizing)
+      const acknowledged = yield* Effect.forkChild(manager.acknowledge(requestId, JSON.parse(first.replies[0]).id), {
+        startImmediately: true
+      })
+      yield* settle
+      assert.strictEqual(state.runs, 1, "A replay started before the suspended handler finished")
+      yield* Deferred.succeed(release, undefined)
+
+      const next = yield* Fiber.join(acknowledged).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.strictEqual(state.runs, 2)
+    }))
+
+  it.effect("resumes a live stream when a duplicate acknowledgement commits after the first is interrupted", () =>
+    Effect.gen(function*() {
+      const { chunkId, manager, release, requestId, state } = yield* makeGatedAckStream("DuplicateAck", false)
+      // Both acknowledgements wait on the transaction gate; the first one,
+      // which claimed the live acknowledgement, is interrupted.
+      const claimed = yield* Effect.forkChild(manager.acknowledge(requestId, chunkId), { startImmediately: true })
+      const retried = yield* Effect.forkChild(manager.acknowledge(requestId, chunkId), { startImmediately: true })
+      yield* settle
+      yield* Fiber.interrupt(claimed)
+      yield* release
+
+      const next = yield* Fiber.join(retried).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      assert.deepStrictEqual(valuesOf(next), [[2]])
+      assert.strictEqual(state.runs, 1)
+    }))
+
+  it.effect("finishes cancelling an Rpc.uninterruptible stream whose acknowledgement write is interrupted", () =>
+    Effect.gen(function*() {
+      const { chunkId, exitOf, manager, release, requestId, storage } = yield* makeGatedAckStream("CancelledAck", true)
+      // The acknowledgement claims the chunk and waits on the transaction gate
+      // while the stream is interrupted; then the acknowledgement gives up.
+      const acknowledged = yield* Effect.forkChild(manager.acknowledge(requestId, chunkId), { startImmediately: true })
+      yield* settle
+      const interrupted = yield* Effect.forkChild(manager.interrupt(requestId), { startImmediately: true })
+      yield* settle
+      yield* Fiber.interrupt(acknowledged)
+      yield* release
+
+      yield* Fiber.join(interrupted).pipe(Effect.timeout("1 second"), TestClock.withLive)
+      const reply = yield* loadNextReply(storage.sql, requestId)
+      assert.strictEqual(exitOf(reply!.reply)._tag, "Failure")
+    }))
+
+  for (const uninterruptible of ["rpc", "schema"] as const) {
+    it.effect(`does not suspend a server-uninterruptible persisted stream (${uninterruptible})`, () =>
+      Effect.gen(function*() {
+        const { entity, state } = yield* makeIdleStream(`UninterruptibleIdleStream-${uninterruptible}`, {
+          uninterruptible
+        })
+        const { envelope, manager } = yield* makeMailbox(`uninterruptible-idle-${uninterruptible}`, entity.type)
+        const requestId = nextRequestId()
+        const first = yield* manager.invoke(envelope("Watch", null, requestId), false)
+        assert(first._tag === "Success")
+
+        yield* TestClock.adjust("6 minutes")
+        yield* settle
+        assert.strictEqual(state.finalized, 0)
+        const next = yield* manager.acknowledge(requestId, JSON.parse(first.replies[0]).id).pipe(
+          Effect.timeout("1 second"),
+          TestClock.withLive
+        )
+        assert.deepStrictEqual(valuesOf(next), [[2]])
+        assert.strictEqual(state.runs, 1)
+      }))
+  }
 })

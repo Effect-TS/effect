@@ -28,17 +28,43 @@ const tsPattern = /^\d+\.\d+$/
 /** When a Slack `ts` was sent. @internal */
 export const timestamp = (ts: string): DateTime.Utc => DateTime.makeUnsafe(Math.floor(Number(ts) * 1000))
 
+/**
+ * App identifiers from `auth.test`. Custom-author posts carry `bot_id`
+ * instead of `user`.
+ *
+ * @internal
+ */
+export interface Identity {
+  readonly botUserId: string
+  readonly botId?: string | undefined
+}
+
+/**
+ * The `metadata` Slack stores on a message, when a read asked for
+ * `include_all_metadata`.
+ *
+ * @internal
+ */
+export const metadataOf = (raw: unknown): {
+  readonly eventType: string
+  readonly payload: JsonObject
+} | undefined => {
+  const found = object(raw, "metadata")
+  const eventType = string(found, "event_type")
+  const payload = object(found, "event_payload")
+  return eventType === undefined || payload === undefined ? undefined : { eventType, payload }
+}
+
 /** @internal */
-export interface MessageContext {
+export interface MessageContext extends Identity {
   readonly team: string
   readonly channel: string
-  readonly botUserId: string
 }
 
 const authorName = (message: JsonObject): string | undefined => {
   const profile = object(message, "user_profile")
   return string(profile, "display_name") ?? string(profile, "real_name") ?? string(profile, "name") ??
-    string(object(message, "bot_profile"), "name") ?? string(message, "username")
+    string(message, "username") ?? string(object(message, "bot_profile"), "name")
 }
 
 const attachments = (message: JsonObject): Array<ChatMessage.Attachment> => {
@@ -69,8 +95,10 @@ const attachments = (message: JsonObject): Array<ChatMessage.Attachment> => {
  *
  * - The address is the channel when `thread_ts` is missing or equal to
  *   `ts`, and the thread otherwise. It never depends on later replies.
- * - A `bot_message` has `bot_id` and no `user`: `author.id` is the
- *   `bot_id`, with `isBot` true.
+ * - Without a `user`, a message's `bot_id` becomes `author.id`. If it
+ *   matches the app's known `botId`, `author.id` is the bot user id and
+ *   `isSelf` is true. Both cases set `isBot` to true.
+ * - `username` takes precedence over `bot_profile.name` for the author name.
  * - `text` is Slack's field as stored, except for a message the bot itself
  *   wrote that has a `rich_text` block. Its `text` is rendered from the
  *   blocks as Markdown, and its mentions are the mention elements outside
@@ -88,10 +116,12 @@ export const message = (raw: unknown, context: MessageContext): ChatMessage.Chat
   if (ts === undefined || !tsPattern.test(ts)) return undefined
   const user = string(raw, "user")
   const botId = string(raw, "bot_id")
-  const authorId = user ?? botId
+  const isSelf = user === undefined
+    ? botId !== undefined && botId === context.botId
+    : user === context.botUserId
+  const authorId = isSelf ? context.botUserId : user ?? botId
   if (authorId === undefined) return undefined
   const threadTs = string(raw, "thread_ts")
-  const isSelf = user !== undefined && user === context.botUserId
   const rendered = isSelf && Array.isArray(raw.blocks) && RichText.hasRichText(raw.blocks)
     ? RichText.render(raw.blocks, context.botUserId)
     : undefined
@@ -107,7 +137,7 @@ export const message = (raw: unknown, context: MessageContext): ChatMessage.Chat
     author: {
       id: authorId,
       ...(name === undefined ? {} : { name }),
-      isBot: botId !== undefined || subtype === "bot_message" || user === context.botUserId,
+      isBot: botId !== undefined || subtype === "bot_message" || isSelf,
       isSelf
     },
     text,
@@ -149,7 +179,7 @@ export const emoji = (name: string): string => Emoji.fromName(name) ?? `custom:$
  */
 export const normalize = (
   envelope: unknown,
-  context: { readonly teamId: string; readonly botUserId: string }
+  context: Identity & { readonly teamId: string }
 ): ReadonlyArray<ChatEvent.ChatEvent> => {
   if (!isObject(envelope) || envelope.type !== "event_callback") return []
   if (!forWorkspace(envelope, context.teamId)) return []
@@ -163,7 +193,7 @@ export const normalize = (
       if (event.type === "app_mention" && event.edited !== undefined) return []
       const channel = string(event, "channel")
       if (channel === undefined) return []
-      const normalized = message(event, { team, channel, botUserId: context.botUserId })
+      const normalized = message(event, { ...context, team, channel })
       if (normalized === undefined) return []
       return [{
         _tag: "MessageCreated",

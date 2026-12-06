@@ -2573,11 +2573,11 @@ const Proto = Object.assign(Object.create(Function.prototype), {
     sharedRun.rendered(inst as never)
     if (this["~queries"] !== undefined) queryCore.loaded!.run.rendered(inst as never)
   },
-  "~sync"(this: Any, inst: unknown, next: unknown, seq: unknown) {
+  "~sync"(this: Any, inst: unknown, next: unknown, seq: unknown, swapped?: boolean) {
     if (this["~queries"] !== undefined) {
       queryCore.loaded!.run.sync(inst as never, next as never)
     } else if (this.subscriptions !== undefined) {
-      subscriptionCore.loaded?.(inst as never)
+      subscriptionCore.loaded?.(inst as never, swapped)
     }
     if (sharing(this) || (next as Next<any, any, any, any>)?.sends?.length) {
       sharedRun.sync(inst as never, next as never, seq as never)

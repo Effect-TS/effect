@@ -440,7 +440,9 @@ const TrackVirtualList = Mount.makeStream(
           readonly top: number
           readonly placed: number
         } | null = null
-        let atEnd = false
+        // Closest measured distance to the end since the last scroll or follow.
+        // Infinity prevents following before a visible report measures the gap.
+        let gap = Infinity
         let reported: {
           readonly start: number
           readonly height: number
@@ -642,9 +644,10 @@ const TrackVirtualList = Mount.makeStream(
           // Mid-glide, report the end, which is the window already rendered.
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
-          atEnd = glide !== 0 ||
-            (ownViewport === null ? length - offset - height : toEnd()) <=
-              (args.threshold ?? Virtualizer.edgeThreshold)
+          const distance = ownViewport === null ? length - offset - height : toEnd()
+          gap = Math.min(gap, distance)
+          const atEnd = glide !== 0 ||
+            distance <= (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -918,6 +921,7 @@ const TrackVirtualList = Mount.makeStream(
           }
           startScroll()
           capture()
+          gap = Infinity
           report(null)
         }
 
@@ -999,8 +1003,15 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            else if (args.threshold !== null && atEnd && toEnd() > -0.5) follow()
-            else {
+            // Preserve a small scroll away from the end until the end moves away.
+            else if (
+              args.threshold !== null &&
+              (glide !== 0 || gap <= args.threshold) &&
+              toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
+            ) {
+              follow()
+              gap = Infinity
+            } else {
               halt()
               keepAnchor()
             }

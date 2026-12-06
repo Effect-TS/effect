@@ -1538,7 +1538,12 @@ const copyResponse = (
  * **Details**
  *
  * `Set-Cookie` headers are parsed into the response cookie collection and removed
- * from the header map. A present Web body is exposed as a stream body.
+ * from the header map. A present Web body is exposed as an Effect stream, which
+ * request finalizers wait for and an abort signal cancels.
+ *
+ * With `raw: true`, the original `ReadableStream` is passed to the runtime
+ * unchanged. The reader of the outgoing response owns its cancellation, and the
+ * request scope may close before the body is read.
  *
  * **Gotchas**
  *
@@ -1550,7 +1555,12 @@ const copyResponse = (
  * @category converting
  * @since 4.0.0
  */
-export const fromWeb = (response: Response): HttpServerResponse => {
+export const fromWeb = (
+  response: Response,
+  options?: {
+    readonly raw?: boolean | undefined
+  } | undefined
+): HttpServerResponse => {
   const headers = new globalThis.Headers(response.headers)
   const setCookieHeaders = headers.getSetCookie()
   headers.delete("set-cookie")
@@ -1560,18 +1570,23 @@ export const fromWeb = (response: Response): HttpServerResponse => {
     headers: headers as any,
     cookies: Cookies.fromSetCookie(setCookieHeaders)
   })
-  if (response.body) {
-    const contentType = response.headers.get("content-type")
+  const body = response.body
+  if (body) {
+    const contentType = response.headers.get("content-type") ?? undefined
+    const contentLength = bodyInternal.parseContentLength(response.headers.get("content-length"))
     self = setBody(
       self,
-      Body.stream(
-        Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: (e) => e
-        }),
-        contentType ?? undefined,
-        bodyInternal.parseContentLength(response.headers.get("content-length"))
-      )
+      options?.raw ?
+        Body.raw(body, { contentType, contentLength }) :
+        Body.stream(
+          Stream.fromReadableStream({
+            // Read lazily: `Response.clone` replaces `response.body`.
+            evaluate: () => response.body!,
+            onError: (e) => e
+          }),
+          contentType,
+          contentLength
+        )
     )
   }
   return self

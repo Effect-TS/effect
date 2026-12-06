@@ -1,4 +1,4 @@
-import { elementOf } from "./dom.ts"
+import { elementOf, listenTrees } from "./dom.ts"
 import { isHover } from "./interaction.ts"
 import { inSafeArea, type Point } from "./safeArea.ts"
 
@@ -8,15 +8,16 @@ import { inSafeArea, type Point } from "./safeArea.ts"
 // point outside the trigger, so the point is clamped to the trigger's box.
 // `report` receives `true` outside the area and `false` inside it. After
 // the first report, it is called only when that value changes.
-// Touch is skipped, since a tap doesn't hover. The listeners stay until
-// `signal` aborts.
+// Touch is skipped, since a tap doesn't hover. Listen in `node`'s tree and
+// its ancestor trees: `pointerleave` does not cross shadow boundaries, and
+// outer listeners see the shadow host as the target of `pointermove`.
+// The listeners stay until `signal` aborts.
 export const watchHoverArea = (
   node: HTMLElement,
   signal: AbortSignal,
   triggers: () => string,
   report: (away: boolean) => void
 ): void => {
-  const document = node.ownerDocument
   let from: Point | null = null
   let away: boolean | null = null
   const inside = (target: EventTarget | null) => {
@@ -30,7 +31,7 @@ export const watchHoverArea = (
     report(next)
   }
   const options = { capture: true, passive: true, signal }
-  document.addEventListener("pointerleave", (event) => {
+  listenTrees(node, "pointerleave", (event) => {
     if (!isHover(event)) return
     const trigger = elementOf(event.target)
     if (trigger?.matches(triggers()) !== true) return
@@ -40,7 +41,7 @@ export const watchHoverArea = (
       y: Math.min(Math.max(event.clientY, box.top), box.bottom)
     }
   }, options)
-  document.addEventListener("pointermove", (event) => {
+  listenTrees(node, "pointermove", (event) => {
     if (!isHover(event)) return
     if (inside(event.target)) return change(false)
     const point = { x: event.clientX, y: event.clientY }
@@ -52,7 +53,7 @@ export const watchHoverArea = (
     from = null
     change(true)
   }, options)
-  document.addEventListener("pointerout", (event) => {
+  listenTrees(node, "pointerout", (event) => {
     if (!isHover(event) || event.relatedTarget !== null) return
     from = null
     change(true)

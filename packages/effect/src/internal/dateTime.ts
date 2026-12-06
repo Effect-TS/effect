@@ -257,7 +257,10 @@ export const makeUnsafe = <A extends DateTime.DateTime.Input>(input: A): DateTim
     setPartsDate(date, input)
     return fromDateUnsafe(date) as DateTime.DateTime.PreserveZone<A>
   } else if (typeof input === "string" && !hasZone(input) && !dateOnlyRegExp.test(input)) {
-    return fromDateUnsafe(new Date(input + "Z")) as DateTime.DateTime.PreserveZone<A>
+    const date = new Date(input + "Z")
+    // `Date.parse` rejects "Z" after a 12-hour time ("1/15/2024 10:00 PMZ")
+    const utc = isNaN(date.getTime()) ? new Date(input + " UTC") : date
+    return fromDateUnsafe(utc) as DateTime.DateTime.PreserveZone<A>
   }
   return fromDateUnsafe(new Date(input)) as DateTime.DateTime.PreserveZone<A>
 }
@@ -506,11 +509,12 @@ export const zoneMakeLocal = (): DateTime.TimeZone.Named => {
 }
 
 const offsetZoneRegExp = /^(?:GMT)?[+-]/
+const standaloneOffsetRegExp = /^(?:GMT)?([+-])([01]\d|2[0-3]):?([0-5]\d)$/
 
 /** @internal */
 export const zoneFromString = (zone: string): Option.Option<DateTime.TimeZone> => {
   if (offsetZoneRegExp.test(zone)) {
-    const offset = parseOffset(zone)
+    const offset = parseOffset(zone, standaloneOffsetRegExp)
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset))
   }
   return zoneMakeNamed(zone)
@@ -914,9 +918,9 @@ const makeZonedFromAdjusted = (
   return makeZonedProto(adjustedMillis - afterOffset, zone)
 }
 
-const offsetRegExp = /([+-])(\d{2}):?(\d{2})$/
-const parseOffset = (offset: string): number | null => {
-  const match = offsetRegExp.exec(offset)
+const offsetRegExp = /([+-])([01]\d|2[0-3]):?([0-5]\d)$/
+const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | null => {
+  const match = regExp.exec(offset)
   if (match === null) {
     return null
   }
@@ -1282,13 +1286,6 @@ export const nearest: {
 // formatting
 // =============================================================================
 
-const intlTimeZone = (self: DateTime.TimeZone): string => {
-  if (self._tag === "Named") {
-    return self.id
-  }
-  return offsetToString(self.offset)
-}
-
 /** @internal */
 export const format: {
   (
@@ -1314,15 +1311,17 @@ export const format: {
     }
     | undefined
 ): string => {
+  const timeZone = options?.timeZone
   try {
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone),
-      ...options
+      ...options,
+      timeZone: timeZone !== undefined ? timeZone : self._tag === "Utc" ? "UTC" : zoneToString(self.zone)
     }).format(self.epochMilliseconds)
   } catch {
+    // runtimes without fixed-offset support format the adjusted date in UTC
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: "UTC",
-      ...options
+      ...options,
+      timeZone: timeZone === undefined ? "UTC" : timeZone
     }).format(toDate(self))
   }
 })

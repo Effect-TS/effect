@@ -193,13 +193,18 @@ describe("RpcSerialization", () => {
         assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
 
-      it("preserves a protocol defect", () => {
+      it("encodes a protocol defect as an internal error without a request id", () => {
         const response: RpcMessage.ResponseDefectEncoded = {
           _tag: "Defect",
           defect: { message: "protocol failed" }
         }
         const encoded = serialization.makeUnsafe().encode(response)
         assert.isDefined(encoded)
+        assert.deepStrictEqual(JSON.parse(encoded as string), {
+          jsonrpc: "2.0",
+          id: null,
+          error: { _tag: "Defect", code: -32603, message: "Internal error", data: { message: "protocol failed" } }
+        })
         assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded!), [response])
       })
     })
@@ -590,6 +595,208 @@ describe("RpcSerialization", () => {
       encoded,
       "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"},\"headers\":[[\"x-test\",\"value\"]],\"traceId\":\"trace\",\"spanId\":\"span\",\"sampled\":true}"
     )
+  })
+
+  describe("strict JSON-RPC 2.0", () => {
+    for (
+      const [name, serialization, delimiter] of [
+        ["jsonRpc", RpcSerialization.jsonRpc({ strict: true }), ""],
+        ["ndJsonRpc", RpcSerialization.ndJsonRpc({ strict: true }), "\n"]
+      ] as const
+    ) {
+      it(`${name} encodes plain JSON-RPC 2.0 messages and drops control frames`, () => {
+        const parser = serialization.makeUnsafe()
+        const encodeJson = (message: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded) => {
+          const encoded = parser.encode(message)
+          assert.isDefined(encoded)
+          if (delimiter !== "") {
+            assert.isTrue((encoded as string).endsWith(delimiter))
+          }
+          return JSON.parse(encoded as string)
+        }
+
+        assert.deepStrictEqual(
+          encodeJson({
+            _tag: "Request",
+            id: 1,
+            tag: "users.get",
+            payload: { id: 1 },
+            headers: [["x-test", "value"]],
+            traceId: "trace",
+            spanId: "span",
+            sampled: true
+          }),
+          { jsonrpc: "2.0", id: 1, method: "users.get", params: { id: 1 } }
+        )
+
+        assert.deepStrictEqual(
+          encodeJson({ _tag: "Request", id: 2, tag: "ping", payload: null, headers: [] }),
+          { jsonrpc: "2.0", id: 2, method: "ping" }
+        )
+
+        assert.deepStrictEqual(
+          encodeJson({
+            _tag: "Request",
+            id: 3,
+            tag: "notifications/log",
+            payload: { level: "info" },
+            headers: [["x-test", "value"]],
+            discard: true,
+            traceId: "trace",
+            spanId: "span",
+            sampled: true
+          }),
+          { jsonrpc: "2.0", method: "notifications/log", params: { level: "info" } }
+        )
+
+        assert.deepStrictEqual(
+          encodeJson({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: undefined } }),
+          { jsonrpc: "2.0", id: 2, result: null }
+        )
+
+        assert.deepStrictEqual(
+          encodeJson({
+            _tag: "Exit",
+            requestId: 3,
+            exit: {
+              _tag: "Failure",
+              cause: [{
+                _tag: "Fail",
+                error: { _tag: "MethodNotFound", code: -32601, message: "Method not found", data: { method: "x" } }
+              }]
+            }
+          }),
+          {
+            jsonrpc: "2.0",
+            id: 3,
+            error: { code: -32601, message: "Method not found", data: { method: "x" } }
+          }
+        )
+
+        assert.deepStrictEqual(
+          encodeJson({
+            _tag: "Exit",
+            requestId: 4,
+            exit: {
+              _tag: "Failure",
+              cause: [{ _tag: "Fail", error: { _tag: "InvalidParams", code: -32602, message: "Bad params" } }]
+            }
+          }),
+          {
+            jsonrpc: "2.0",
+            id: 4,
+            error: { code: -32602, message: "Bad params" }
+          }
+        )
+
+        for (
+          const cause of [
+            [{ _tag: "Fail", error: { _tag: "AppError", reason: "internal detail" } }],
+            [{ _tag: "Fail", error: { code: 1.5, message: "non-integer code" } }],
+            [{ _tag: "Die", defect: { message: "boom" } }],
+            [{ _tag: "Interrupt", fiberId: 1 }],
+            []
+          ] as const
+        ) {
+          assert.deepStrictEqual(
+            encodeJson({ _tag: "Exit", requestId: 5, exit: { _tag: "Failure", cause } }),
+            { jsonrpc: "2.0", id: 5, error: { code: -32603, message: "Internal error" } }
+          )
+        }
+
+        assert.deepStrictEqual(
+          encodeJson({ _tag: "Defect", defect: { message: "secret defect" } }),
+          { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } }
+        )
+
+        for (
+          const control of [
+            { _tag: "Ping" },
+            { _tag: "Pong" },
+            { _tag: "Ack", requestId: 1 },
+            { _tag: "Eof" },
+            { _tag: "Interrupt", requestId: 1 },
+            { _tag: "Chunk", requestId: 1, values: ["a"] }
+          ] as const
+        ) {
+          assert.isUndefined(parser.encode(control))
+        }
+
+        // Batched responses are emitted as one JSON-RPC array frame.
+        parser.decode(
+          JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "a" }, { jsonrpc: "2.0", id: 2, method: "b" }]) + delimiter
+        )
+        assert.isUndefined(parser.encode({ _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: 1 } }))
+        assert.strictEqual(
+          parser.encode({ _tag: "Exit", requestId: 2, exit: { _tag: "Success", value: 2 } }),
+          JSON.stringify([{ jsonrpc: "2.0", id: 1, result: 1 }, { jsonrpc: "2.0", id: 2, result: 2 }]) + delimiter
+        )
+      })
+
+      it(`${name} ignores Effect-only protocol extensions when decoding`, () => {
+        const parser = serialization.makeUnsafe()
+        const decode = (message: unknown) => parser.decode(JSON.stringify(message) + delimiter)
+
+        assert.deepStrictEqual(decode({ jsonrpc: "2.0", method: "@effect/rpc/Eof" }), [{
+          _tag: "Request",
+          id: "",
+          tag: "@effect/rpc/Eof",
+          payload: null,
+          headers: [],
+          isNotification: true
+        }])
+
+        assert.deepStrictEqual(
+          decode({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "users.get",
+            params: { id: 1 },
+            headers: [["authorization", "spoofed"]],
+            discard: true,
+            traceId: "trace",
+            spanId: "span",
+            sampled: true
+          }),
+          [{
+            _tag: "Request",
+            id: 1,
+            tag: "users.get",
+            payload: { id: 1 },
+            headers: []
+          }]
+        )
+
+        assert.deepStrictEqual(
+          decode({ jsonrpc: "2.0", id: 2, chunk: true, result: ["a"] }),
+          [{
+            _tag: "Exit",
+            requestId: 2,
+            exit: { _tag: "Success", value: ["a"] }
+          }]
+        )
+
+        const causeLikeError = { _tag: "Cause", code: -32000, message: "err", data: [{ _tag: "Die", defect: "x" }] }
+        assert.deepStrictEqual(
+          decode({ jsonrpc: "2.0", id: 3, error: causeLikeError }),
+          [{
+            _tag: "Exit",
+            requestId: 3,
+            exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: causeLikeError }] }
+          }]
+        )
+
+        const defectLikeError = { _tag: "Defect", code: -32000, message: "err", data: "x" }
+        assert.deepStrictEqual(
+          decode({ jsonrpc: "2.0", id: 4, error: defectLikeError }),
+          [{
+            _tag: "Exit",
+            requestId: 4,
+            exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: defectLikeError }] }
+          }]
+        )
+      })
+    }
   })
 
   describe("SchemaBinary", () => {

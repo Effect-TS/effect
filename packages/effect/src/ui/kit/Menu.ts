@@ -794,6 +794,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  focus: Schema.Number,
   typeahead: Typeahead.State,
   spaceDown: Schema.Boolean,
   placement: Schema.NullOr(Positioning.Placement),
@@ -951,6 +952,17 @@ const commit = (
       MenuEvents.Highlighted({ value: after.active, reason })
     )
 
+const initialActive = (
+  props: MenuProps,
+  keyboard: boolean,
+  last = false
+): string | null =>
+  filteringOf(props) && props.autoHighlight === "always"
+    ? visibleOf(props)[0]?.value ?? null
+    : keyboard
+    ? firstEnabled(visibleOf(props), last)?.value ?? null
+    : null
+
 const open = (
   model: MenuModel,
   $: MenuUpdate,
@@ -971,11 +983,7 @@ const open = (
   const sticks = hoverOpened(reason, $) || reason === "trigger-focus"
   const keyboard = method === "keyboard" && reason !== "trigger-hover" &&
     reason !== "trigger-focus"
-  const active = filteringOf(props) && props.autoHighlight === "always"
-    ? visibleOf(props)[0]?.value ?? null
-    : keyboard
-    ? firstEnabled(visibleOf(props), last)?.value ?? null
-    : null
+  const active = initialActive(props, keyboard, last)
   const next = UiStruct.evolve(model, {
     openMethod: method,
     closeMethod: null,
@@ -1129,7 +1137,13 @@ const typeKey = (model: MenuModel, $: MenuUpdate, key: string) => {
   const from = model.active === null
     ? -1
     : items.findIndex((item) => item.value === model.active)
-  const { index, state } = Typeahead.step(model.typeahead, key, items, from)
+  // Omit disabled flags to include disabled matches.
+  const { index, state } = Typeahead.step(
+    model.typeahead,
+    key,
+    items.map(({ label }) => ({ label })),
+    from
+  )
   const item = items[index]
   const moved = item === undefined
     ? {}
@@ -1271,6 +1285,26 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
+const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
+  commit(
+    $,
+    $.model,
+    UiStruct.evolve($.model, {
+      openMethod: "keyboard",
+      reason,
+      trigger: "submenu",
+      hovering: false,
+      stick: false,
+      keyboard: true,
+      active: initialActive($.props, true),
+      activeByKey: true,
+      focus: $.model.focus + 1,
+      typeahead: Typeahead.reset($.model.typeahead),
+      spaceDown: false
+    }),
+    "none"
+  ).run(Command.interrupt(WaitBeforeHoverClose))
+
 const hoverOpen = (model: MenuModel, $: MenuUpdate) =>
   open(
     UiStruct.evolve(model, { closeDelay: model.hoverCloseDelay }),
@@ -1375,6 +1409,7 @@ const TrackMenuArgs = {
   initialFocus: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
+  focus: Schema.Number,
   pressing: Schema.Boolean,
   finalFocus: Schema.Boolean,
   focusLeft: Schema.Boolean,
@@ -1484,7 +1519,8 @@ const watch = (
 
     const focusActive = (
       scroll: boolean,
-      visible: boolean | undefined
+      visible: boolean | undefined,
+      enter = false
     ) => {
       if (!current.open) return
       const item = current.active === null
@@ -1501,7 +1537,7 @@ const watch = (
       if (item === null) {
         if (
           current.initialFocus && document.activeElement !== popup() &&
-          node.contains(document.activeElement)
+          (enter || node.contains(document.activeElement))
         ) {
           focusWith(popup(), visible)
         }
@@ -1948,16 +1984,18 @@ const watch = (
       if (previous.open && next.open && next.lock !== previous.lock) {
         cut(trigger())
       }
+      // Re-entry must move focus even if the active item is unchanged.
+      const entered = next.focus !== previous.focus
       if (previous.open && !next.open) {
         closing()
       } else if (!previous.open && next.open) {
         opening()
       } else if (
         next.open &&
-        (next.active !== previous.active ||
+        (entered || next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
-        focusActive(next.scroll, next.scroll)
+        focusActive(next.scroll, next.scroll, entered)
       }
       const switched = next.open && next.trigger !== viewportKey &&
         viewportKey !== null && next.trigger !== null
@@ -2619,6 +2657,7 @@ export const Menu = Html.component({
     stick: false,
     active: null,
     activeByKey: false,
+    focus: 0,
     typeahead: Typeahead.initial,
     spaceDown: false,
     placement: null,
@@ -2726,11 +2765,13 @@ export const Menu = Html.component({
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)
-      if ($.props.open || parent === undefined || disabledOf($)) return $.model
+      if (parent === undefined || disabledOf($)) return $.model
       const reason = key === keys(parent.orientation, parent.rtl).open
         ? "list-navigation"
         : "trigger-press"
-      return open($.model, $, reason, "keyboard", "submenu", null)
+      return $.props.open
+        ? enterSubmenu($, reason)
+        : open($.model, $, reason, "keyboard", "submenu", null)
     },
     PressedKey: ($, { action, key }) => pressKey($.model, $, key, action),
     ReleasedSpace: ($, { action }) => {
@@ -3313,6 +3354,7 @@ export const Menu = Html.component({
             ? itemId(highlighted)
             : null,
           scroll: model.activeByKey,
+          focus: model.focus,
           pressing: model.pressing,
           finalFocus: props.finalFocus !== false,
           focusLeft: model.focusLeft,
@@ -3441,11 +3483,14 @@ export const Menu = Html.component({
         hidden: flag(!shownItem),
         "data-menu-item": value
       })
-      const own = onHover(
-        checks ? checkedAttrs(attrs, item.checked === true) : attrs,
-        () => hovers && !active ? MenuMessage.EnteredItem({ value }) : undefined,
-        () => hovers ? MenuMessage.LeftItem() : undefined
-      )
+      const base = checks ? checkedAttrs(attrs, item.checked === true) : attrs
+      const own = (hovers
+        ? onHover(
+          base,
+          () => active ? undefined : MenuMessage.EnteredItem({ value }),
+          MenuMessage.LeftItem()
+        )
+        : base)
         .on("mousedown", MenuMessage.PressedItem())
         .on(
           "mouseup",

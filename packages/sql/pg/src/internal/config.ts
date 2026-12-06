@@ -6,6 +6,7 @@ import * as EffectResult from "effect/Result"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import type { Duplex } from "node:stream"
 import type { ConnectionOptions } from "node:tls"
+import type { ScramSaltedPassword } from "../PgAuth.ts"
 import type { Config } from "../PgConnection.ts"
 import type * as PgProtocol from "../PgProtocol.ts"
 
@@ -17,11 +18,29 @@ export interface ResolvedConfig {
   readonly sslOptional: boolean
   readonly username: string
   readonly password: Redacted.Redacted | Effect.Effect<Redacted.Redacted> | undefined
+  readonly scramSlot: ScramSlot | undefined
   readonly connectTimeout: Duration.Duration
   readonly keepAlive: number | undefined
   readonly startupParameters: PgProtocol.StartupParameters
   readonly stream: (() => Duplex) | undefined
   readonly maxMessageSize: number | undefined
+}
+
+export interface ScramSlot {
+  current: ScramSaltedPassword | undefined
+}
+
+// Separate slots: the same wrapper yields different passwords as a URL and as a literal.
+const passwordSlots = new WeakMap<Redacted.Redacted, ScramSlot>()
+const urlSlots = new WeakMap<Redacted.Redacted, ScramSlot>()
+
+const slotFor = (slots: WeakMap<Redacted.Redacted, ScramSlot>, secret: Redacted.Redacted): ScramSlot => {
+  let slot = slots.get(secret)
+  if (slot === undefined) {
+    slot = { current: undefined }
+    slots.set(secret, slot)
+  }
+  return slot
 }
 
 const configError = (message: string, cause?: unknown): SqlError =>
@@ -44,8 +63,10 @@ const keepAliveMillis = (input: Duration.Input): number | undefined => {
 
 export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, SqlError> =>
   Effect.suspend(() => {
-    const parsed: EffectResult.Result<UrlConfig, SqlError> = options.url !== undefined
-      ? parseUrl(Redacted.value(options.url))
+    // Read each secret once so the credential and its SCRAM slot always match.
+    const { password, url: urlSecret } = options
+    const parsed: EffectResult.Result<UrlConfig, SqlError> = urlSecret !== undefined
+      ? parseUrl(Redacted.value(urlSecret))
       : EffectResult.succeed({})
     if (EffectResult.isFailure(parsed)) return Effect.fail(parsed.failure)
     const url = parsed.success
@@ -99,7 +120,12 @@ export const resolveConfig = (options: Config): Effect.Effect<ResolvedConfig, Sq
       ssl: options.ssl ?? (url.ssl === "prefer" ? true : url.ssl ?? false),
       sslOptional: options.ssl === undefined && url.ssl === "prefer",
       username,
-      password: options.password ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
+      password: password ?? (url.password !== undefined ? Redacted.make(url.password) : undefined),
+      scramSlot: password === undefined
+        ? urlSecret !== undefined && url.password !== undefined ? slotFor(urlSlots, urlSecret) : undefined
+        : Effect.isEffect(password)
+        ? undefined
+        : slotFor(passwordSlots, password),
       connectTimeout: Duration.fromInputUnsafe(options.connectTimeout ?? url.connectTimeout ?? Duration.seconds(5)),
       keepAlive,
       startupParameters,

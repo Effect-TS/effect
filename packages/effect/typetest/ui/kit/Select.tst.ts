@@ -77,6 +77,12 @@ describe("Select", () => {
             >()
             expect(select.scrollUpArrow({ element: h.div, keepMounted: true }))
               .type.toBe<Div | undefined>()
+            const wrapList = <B extends View.PartTarget<"div">>(element: B) => select.list(element)
+            const wrapUp = <B extends View.PartTarget<"div">>(element: B) => select.scrollUpArrow({ element })
+            const wrapDown = <B extends View.PartTarget<"div">>(element: B) => select.scrollDownArrow({ element })
+            expect(wrapList(h.div)).type.toBe<Div>()
+            expect(wrapUp(h.div)).type.toBe<Div | undefined>()
+            expect(wrapDown(h.div)).type.toBe<Div | undefined>()
             expect(select.finalFocus(h.button)).type.toBe<Button>()
             return select.trigger(h.button)
           }

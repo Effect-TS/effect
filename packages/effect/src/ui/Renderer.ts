@@ -32,7 +32,9 @@ import type * as AsyncResult from "../reactivity/AsyncResult.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Scope from "../Scope.ts"
+import type * as Stream from "../Stream.ts"
 import type * as Component from "./Component.ts"
+import * as flushes from "./internal/flushes.ts"
 import type * as Kernel from "./internal/kernel.ts"
 import * as owners from "./internal/owners.ts"
 import * as runtime from "./internal/runtime.ts"
@@ -167,9 +169,12 @@ export interface HostMount<Node> {
  * `Html`. A host that never runs `onMount` work, or shows a vocabulary on
  * other nodes, sets it to `false`. A function runs in place of each mount's
  * body, with the mount's lifecycle and log unchanged: `send` delivers a
- * result as the body would, and the Effect is interrupted when the element
- * goes. `commit` is called once at the end of each flush and after mounting,
- * for hosts that apply changes in a batch.
+ * result as the body would, `changes` starts each reader with the latest args
+ * and supplies subsequent updates, and the Effect is interrupted when the
+ * element goes.
+ * Use `Mount.run` to run a local mount factory on another host's node.
+ * `commit` is called once at the end of each flush and after mounting, for
+ * hosts that apply changes in a batch.
  *
  * `head` receives the head the runtime folded, in the root vocabulary's form
  * (an `HtmlHead` for `Html` when `HtmlHead` is imported, else a title-only
@@ -269,7 +274,8 @@ export interface Host<Node> {
     | boolean
     | ((
       mount: HostMount<Node>,
-      send: (result: unknown) => Effect.Effect<void>
+      send: (result: unknown) => Effect.Effect<void>,
+      changes: Stream.Stream<unknown>
     ) => Effect.Effect<void>)
   /**
    * Returns `attrs` keyed by the names `setAttr` stores them under on `node`,
@@ -737,6 +743,74 @@ export const slowPhases = (options: {
 
 const budgetOf = (input: Duration.Input | undefined): number | undefined =>
   input === undefined ? undefined : Duration.toMillis(input)
+
+/**
+ * Registers synchronous callbacks before the current tree's renderer writes
+ * and after the following commit, until the Scope closes.
+ *
+ * **When to use**
+ *
+ * Use to read layout for FLIP animations or scroll anchoring before and after
+ * nodes move, including nodes whose views did not re-render.
+ *
+ * **Details**
+ *
+ * - `before` runs before the first renderer write since the last commit,
+ *   including dirty ancestors rendered before a message's `update`.
+ * - `after` runs once per pair, after the host's `commit`, new mounts and
+ *   `onCommit` Commands run. A render they queue gets its own pair. If they
+ *   trigger a renderer write, the pending `after` runs before that write.
+ * - A flush with no rendering or other renderer writes runs neither callback.
+ *   An unchanged view still runs both, since `before` runs before the diff.
+ * - Registrations join the next pair, never one already open. A hook registered
+ *   by a mount does not observe the render that started that mount.
+ * - Closing the Scope stops both callbacks, including a pending `after`.
+ *   Exceptions thrown by either callback are logged with `Effect.logError`.
+ *
+ * **Gotchas**
+ *
+ * `before` must only read; sending messages or writing to the host is unsupported.
+ * `after` may do both. A renderer write triggered by `after` runs all remaining
+ * `after` callbacks before opening the next pair. Direct host writes, such as
+ * setting `scrollTop`, do not trigger these callbacks.
+ *
+ * Outside a mounted tree, `onFlush` registers nothing.
+ *
+ * **Example** (Animating moved rows)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Component, Mount, Renderer } from "effect/ui"
+ *
+ * const AnimateLayout = Mount.make("AnimateLayout", {}, (list: HTMLElement) =>
+ *   Effect.gen(function*() {
+ *     const rects = new Map<Element, DOMRect>()
+ *     yield* Renderer.onFlush({
+ *       before: () => {
+ *         for (const row of list.children) rects.set(row, row.getBoundingClientRect())
+ *       },
+ *       after: () => {
+ *         for (const [row, from] of rects) {
+ *           const to = row.getBoundingClientRect()
+ *           if (row.isConnected && from.top !== to.top) {
+ *             row.animate([{ translate: `0 ${from.top - to.top}px` }, { translate: "0" }], 200)
+ *           }
+ *         }
+ *         rects.clear()
+ *       }
+ *     })
+ *     return Component.noop
+ *   }))
+ * ```
+ *
+ * @stability experimental
+ * @category resource management
+ * @since 4.2.1
+ */
+export const onFlush: (options: {
+  readonly before?: (() => void) | undefined
+  readonly after?: (() => void) | undefined
+}) => Effect.Effect<void, never, Scope.Scope> = flushes.onFlush
 
 /**
  * A mounted tree.

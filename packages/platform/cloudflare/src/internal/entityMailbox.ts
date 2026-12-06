@@ -230,18 +230,48 @@ const rowToMessage = (row: StoredMessageRow): StoredMessage => {
   return message
 }
 
+/**
+ * Matches stream asks with an unacknowledged chunk for the SQL alias `m`.
+ * Excludes tells and scheduled asks.
+ *
+ * @internal
+ */
+export const awaitingAck = `(m.discard = 0 AND m.deliver_at IS NULL AND EXISTS (
+  SELECT 1 FROM cluster_replies u
+  WHERE u.request_id = m.request_id AND u.kind = 'Chunk' AND u.acked = 0
+))`
+
+const selectUnprocessed = `SELECT m.request_id, m.envelope, m.discard, m.deliver_at, m.reply_to, r.reply AS last_reply
+  FROM cluster_messages m
+  LEFT JOIN cluster_replies r ON r.reply_id = m.last_reply_id
+  WHERE m.processed = 0 AND (m.deliver_at IS NULL OR m.deliver_at <= ?) AND NOT ${awaitingAck}`
+
 /** @internal */
 export const loadUnprocessed = (sql: SqlStorage, now?: number): Effect.Effect<Array<StoredMessage>> =>
   Effect.sync(() =>
-    sql.exec<StoredMessageRow>(
-      `SELECT m.request_id, m.envelope, m.discard, m.deliver_at, m.reply_to, r.reply AS last_reply
-       FROM cluster_messages m
-       LEFT JOIN cluster_replies r ON r.reply_id = m.last_reply_id
-       WHERE m.processed = 0 AND (m.deliver_at IS NULL OR m.deliver_at <= ?)
-       ORDER BY m.rowid ASC`,
-      now ?? Date.now()
-    ).toArray().map(rowToMessage)
+    sql.exec<StoredMessageRow>(`${selectUnprocessed} ORDER BY m.rowid ASC`, now ?? Date.now())
+      .toArray().map(rowToMessage)
   )
+
+/** @internal */
+export const loadUnprocessedRequest = (sql: SqlStorage, requestId: string): Effect.Effect<StoredMessage | undefined> =>
+  Effect.sync(() => {
+    const row = sql.exec<StoredMessageRow>(`${selectUnprocessed} AND m.request_id = ?`, Date.now(), requestId)
+      .toArray()[0]
+    return row === undefined ? undefined : rowToMessage(row)
+  })
+
+/**
+ * The envelope of an unfinished stream ask waiting for its caller to
+ * acknowledge a chunk.
+ *
+ * @internal
+ */
+export const loadAwaitingAck = (sql: SqlStorage, requestId: string): string | undefined =>
+  sql.exec<{ readonly envelope: string }>(
+    `SELECT m.envelope FROM cluster_messages m WHERE m.request_id = ? AND m.processed = 0 AND ${awaitingAck}`,
+    requestId
+  ).toArray()[0]?.envelope
 
 /** @internal */
 export const loadMessage = (sql: SqlStorage, requestId: string): Effect.Effect<StoredMessage | undefined> =>
@@ -298,6 +328,22 @@ export const completeTell = (sql: SqlStorage, requestId: string): Effect.Effect<
       requestId
     )
   })
+
+/**
+ * Whether acknowledging `replyId` would release an unfinished request's
+ * outstanding chunk.
+ *
+ * @internal
+ */
+export const isOutstandingChunk = (sql: SqlStorage, requestId: string, replyId: string): boolean =>
+  sql.exec(
+    `SELECT 1
+     FROM cluster_replies r
+     JOIN cluster_messages m ON m.request_id = r.request_id
+     WHERE r.request_id = ? AND r.reply_id = ? AND r.kind = 'Chunk' AND r.acked = 0 AND m.processed = 0`,
+    requestId,
+    replyId
+  ).toArray().length > 0
 
 /** @internal */
 export const ackChunk = (sql: SqlStorage, requestId: string, replyId: string): Effect.Effect<void> =>

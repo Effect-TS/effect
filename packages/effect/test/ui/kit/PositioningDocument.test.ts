@@ -14,6 +14,8 @@ type Rect = {
 const rects = new Map<string, Rect>()
 const lines = new Map<string, ReadonlyArray<Rect>>()
 const resized = new Map<Element, () => void>()
+const observed = new Set<Element>()
+let delivering = false
 
 const edgesOf = ({ height, width, x, y }: Rect) => ({
   x,
@@ -38,13 +40,23 @@ const geometry = Effect.acquireRelease(
     ;(window as any).ResizeObserver = class {
       constructor(readonly callback: ResizeObserverCallback) {}
       observe(target: Element) {
-        resized.set(
-          target,
-          () => this.callback([{ target } as any], this as any)
-        )
+        observed.add(target)
+        resized.set(target, () => {
+          const previous = delivering
+          delivering = true
+          try {
+            this.callback([{ target } as any], this as any)
+          } finally {
+            delivering = previous
+          }
+        })
       }
-      unobserve() {}
-      disconnect() {}
+      unobserve(target: Element) {
+        observed.delete(target)
+      }
+      disconnect() {
+        observed.clear()
+      }
     }
     element.getBoundingClientRect = function(this: Element) {
       return edgesOf(rects.get(this.id) ?? { x: 0, y: 0, width: 0, height: 0 })
@@ -72,6 +84,7 @@ const geometry = Effect.acquireRelease(
       rects.clear()
       lines.clear()
       resized.clear()
+      observed.clear()
     }
   }),
   (restore) => Effect.sync(restore)
@@ -123,14 +136,14 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       yield* geometry
       document.body.innerHTML =
         `<div id="card" style="position:relative;overflow:hidden"><button id="anchor"></button><div id="positioner" style="position:absolute"></div></div>`
-      // The card at (50, 20) is scaled by 2, so it is 300 by `height` inside.
+      // The card at (50.5, 20) is scaled by 2, so it is 300 by `height` inside.
       const card = document.getElementById("card")!
       const resize = (height: number) => {
-        rects.set("card", { x: 50, y: 20, width: 600, height: height * 2 })
+        rects.set("card", { x: 50.5, y: 20, width: 600, height: height * 2 })
         sized(card, 300, height)
       }
       resize(200)
-      rects.set("anchor", { x: 150, y: 200, width: 160, height: 40 })
+      rects.set("anchor", { x: 150, y: 200.6, width: 160, height: 40 })
       rects.set("positioner", { x: 0, y: 0, width: 240, height: 120 })
       const node = document.getElementById("positioner")!
       sized(node, 120, 60)
@@ -145,15 +158,16 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       )
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "bottom")
-      assert.strictEqual(node.style.left, "30px")
-      assert.strictEqual(node.style.top, "110px")
+      // Viewport edges snap to whole pixels: 50.5 + 29.75 * 2 = 110, 20 + 110.5 * 2 = 241.
+      assert.strictEqual(node.style.left, "29.75px")
+      assert.strictEqual(node.style.top, "110.5px")
       assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "80px")
       // Shrunk, the card leaves no room below, so the popup flips above.
       resize(130)
       resized.get(card)!()
       yield* tick
       assert.strictEqual(placements.at(-1)?.side, "top")
-      assert.strictEqual(node.style.top, "30px")
+      assert.strictEqual(node.style.top, "30.5px")
     }).pipe(Effect.scoped))
 
   it.effect("with leaveCoordinates, it leaves left and top to the caller and still writes the variables", () =>
@@ -176,6 +190,81 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "120px")
     }).pipe(Effect.scoped))
 
+  it.effect("flips a height-capped popup on its own resize without a ResizeObserver loop", () =>
+    Effect.gen(function*() {
+      const { node, placements } = yield* track(false)
+      const anchor = document.getElementById("anchor")!
+      Object.defineProperty(document.documentElement, "clientHeight", {
+        configurable: true,
+        value: 370
+      })
+      rects.set("anchor", { x: 100, y: 200, width: 80, height: 20 })
+      sized(node, 120, 40)
+      resized.get(anchor)!()
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+      assert.strictEqual(node.style.top, "220px")
+
+      // Simulate CSS capping the height and text wrapping during the second positioning pass.
+      const setProperty = node.style.setProperty.bind(node.style)
+      let desiredHeight = 180
+      let wrapBack = true
+      const resizeTo = (height: number) => {
+        if (height === node.offsetHeight) return
+        sized(node, 120, height)
+        if (delivering && observed.has(node)) {
+          throw new Error("ResizeObserver loop completed with undelivered notifications.")
+        }
+      }
+      node.style.setProperty = (name: string, value: string, priority?: string) => {
+        setProperty(name, value, priority)
+        if (name === "--available-height") resizeTo(Math.min(desiredHeight, parseFloat(value)))
+        else if (name === "top" && value === "20px" && wrapBack) {
+          wrapBack = false
+          desiredHeight = 155
+          resizeTo(155)
+        }
+      }
+
+      const { cancelAnimationFrame, requestAnimationFrame } = window
+      let frame: FrameRequestCallback | null = null
+      window.requestAnimationFrame = (callback) => ((frame = callback), 1)
+      window.cancelAnimationFrame = () => {
+        frame = null
+      }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          window.requestAnimationFrame = requestAnimationFrame
+          window.cancelAnimationFrame = cancelAnimationFrame
+        })
+      )
+      const flush = () => {
+        assert.isNotNull(frame)
+        const callback = frame!
+        frame = null
+        callback(0)
+      }
+
+      // Flipping raises the height from 155px to 180px; wrapping then reduces it to 155px.
+      sized(node, 120, 155)
+      resized.get(node)!()
+      assert.strictEqual(node.style.top, "20px")
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "top")
+
+      // The next resize notification must account for wrapping during the previous update.
+      flush()
+      resized.get(node)!()
+      assert.strictEqual(node.style.top, "45px")
+      flush()
+      resized.get(node)!()
+      assert.isNull(frame)
+
+      rects.set("anchor", { x: 100, y: 210, width: 80, height: 20 })
+      resized.get(anchor)!()
+      assert.strictEqual(node.style.top, "55px")
+    }).pipe(Effect.scoped))
+
   it.effect("a rectangle given as the anchor takes the element's place", () =>
     Effect.gen(function*() {
       const { node, placements } = yield* track(false, {
@@ -185,6 +274,20 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.strictEqual(node.style.top, "200px")
       assert.strictEqual(node.style.getPropertyValue("--anchor-width"), "0px")
       assert.isFalse(placements[0]?.anchorHidden)
+    }).pipe(Effect.scoped))
+
+  it.effect("snaps left and top to whole device pixels", () =>
+    Effect.gen(function*() {
+      const view = window as { devicePixelRatio: number }
+      const original = view.devicePixelRatio
+      yield* Effect.addFinalizer(() => Effect.sync(() => (view.devicePixelRatio = original)))
+      const at = { anchor: { x: 300.3, y: 200.6, width: 0, height: 0 } }
+      for (const [dpr, left, top] of [[1, "300px", "201px"], [2, "300.5px", "200.5px"]] as const) {
+        view.devicePixelRatio = dpr
+        const { node } = yield* Effect.scoped(track(false, at))
+        assert.strictEqual(node.style.left, left)
+        assert.strictEqual(node.style.top, top)
+      }
     }).pipe(Effect.scoped))
 
   it.effect("a scroll inside the positioner doesn't place it again, and one outside does", () =>

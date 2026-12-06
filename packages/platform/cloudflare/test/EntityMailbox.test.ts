@@ -1,4 +1,5 @@
 import {
+  ackChunk,
   clearReplies,
   EncodedMessageTooLargeError,
   loadUnprocessed,
@@ -80,10 +81,20 @@ describe("EntityMailbox", () => {
       assert.instanceOf(error, EncodedMessageTooLargeError)
     }))
 
-  it.effect("replays an unprocessed row with its last sent chunk", () =>
+  it.effect("replays an unprocessed row with its last acknowledged chunk", () =>
     Effect.gen(function*() {
       const sql = yield* makeMailbox
       yield* persistRequest(sql, envelope, null)
+      yield* saveReply(sql, chunk("chunk-1"))
+      yield* ackChunk(sql, requestId, "chunk-1")
+      const [row] = yield* loadUnprocessed(sql)
+      assert.strictEqual(row.lastSentChunk, chunk("chunk-1"))
+    }))
+
+  it.effect("replays a tell whose stream chunks are never acknowledged", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeMailbox
+      yield* persistRequest(sql, envelope, null, true)
       yield* saveReply(sql, chunk("chunk-1"))
 
       const [row] = yield* loadUnprocessed(sql)

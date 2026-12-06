@@ -338,7 +338,7 @@ describe("BigDecimal", () => {
     deepStrictEqual(BigDecimal.normalize($("12300000")), BigDecimal.makeNormalizedUnsafe(123n, -5))
   })
 
-  it("normalize caches results without changing the original value or scale", () => {
+  it("normalize caches results without changing the original's enumerable properties", () => {
     for (
       const [value, scale, expectedValue, expectedScale] of [
         [0n, Number.MAX_SAFE_INTEGER, 0n, 0],
@@ -357,7 +357,24 @@ describe("BigDecimal", () => {
       strictEqual(BigDecimal.normalize(normalized), normalized)
       strictEqual(decimal.value, value)
       strictEqual(decimal.scale, scale)
+      deepStrictEqual(Object.keys(decimal), ["value", "scale"])
+      deepStrictEqual(Object.keys(normalized), ["value", "scale"])
     }
+  })
+
+  it("normalize returns the same cached result through a proxy", () => {
+    const wrappers = new WeakMap<object, object>()
+    const handler: ProxyHandler<object> = {
+      get(target, key) {
+        const value = Reflect.get(target, key)
+        if (typeof value !== "object" || value === null) return value
+        let wrapper = wrappers.get(value)
+        if (wrapper === undefined) wrappers.set(value, wrapper = new Proxy(value, handler))
+        return wrapper
+      }
+    }
+    const decimal = new Proxy($("12.50"), handler) as BigDecimal.BigDecimal
+    strictEqual(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
   })
 
   it("normalize rejects an unsafe resulting scale", () => {

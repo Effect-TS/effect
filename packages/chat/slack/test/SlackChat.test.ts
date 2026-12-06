@@ -1,6 +1,7 @@
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import { SlackWebApi } from "@effect/chat-slack/SlackWebApi"
 import { assert, describe, it } from "@effect/vitest"
+import * as ChatMarkdown from "effect/chat/ChatMarkdown"
 import { checkMessage } from "effect/chat/ChatTest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -106,6 +107,71 @@ describe("post", () => {
         // 1,400 😀 are 14,000 with shortcodes: Slack refuses, nothing is posted.
         const failure = yield* reason(slack.post(channelThread, { markdown: "😀".repeat(1_400) }))
         assert.deepStrictEqual(failure, { op: "post", tag: "TooLarge", detail: "msg_blocks_too_long", retry: "denied" })
+      })
+    )
+  })
+
+  it.effect("withPostOptions sends metadata, author, and extra blocks on post and edit", () => {
+    const fake = makeFake({ "chat.postMessage": posted("1794509200.000102") })
+    const footer = { type: "context", elements: [{ type: "plain_text", text: "Source: Support" }] }
+    const button = { _tag: "Button", id: "go", label: "Go", value: "v" } as const
+    const options = SlackChat.withPostOptions({
+      metadata: { eventType: "answer_posted", payload: { id: "42" } },
+      author: { name: "Relay", iconUrl: "https://example.com/avatar.png" },
+      blocks: [footer]
+    })
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        yield* slack.post(channelThread, { markdown: "Answer", actions: [button] }).pipe(options)
+        const post = fake.called("chat.postMessage")[0].params
+        assert.deepStrictEqual(JSON.parse(post.metadata), {
+          event_type: "answer_posted",
+          event_payload: { id: "42" }
+        })
+        assert.strictEqual(post.username, "Relay")
+        assert.strictEqual(post.icon_url, "https://example.com/avatar.png")
+        const postBlocks = JSON.parse(post.blocks)
+        assert.deepStrictEqual(postBlocks.map((block: { readonly type: string }) => block.type), [
+          "markdown",
+          "actions",
+          "context"
+        ])
+        assert.deepStrictEqual(postBlocks[2], footer)
+
+        yield* slack.edit(channelThread, "1794509200.000102", { markdown: "Updated" }).pipe(options)
+        const edit = fake.called("chat.update")[0].params
+        assert.deepStrictEqual(JSON.parse(edit.metadata), {
+          event_type: "answer_posted",
+          event_payload: { id: "42" }
+        })
+        assert.deepStrictEqual(JSON.parse(edit.blocks), [{ type: "markdown", text: "Updated" }, footer])
+        assert.isUndefined(edit.username)
+        assert.isUndefined(edit.icon_url)
+      })
+    )
+  })
+
+  it.effect("refuses more than 50 blocks with TooLarge before calling Slack", () => {
+    const fake = makeFake({})
+    const extra = Array.from({ length: 50 }, () => ({ type: "divider" }))
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        const failure = yield* reason(
+          slack.post(channelThread, { markdown: "Answer" }).pipe(
+            SlackChat.withPostOptions({ blocks: extra })
+          )
+        )
+        assert.deepStrictEqual(failure, {
+          op: "post",
+          tag: "TooLarge",
+          detail: "msg_blocks_too_many",
+          retry: "denied"
+        })
+        assert.strictEqual(fake.calls.length, 0)
       })
     )
   })
@@ -311,6 +377,88 @@ describe("reads", () => {
     )
   })
 
+  it.effect("fetchMessage and history read back the metadata the app stamped", () => {
+    const ts = "1794509111.000001"
+    const stamped = {
+      ts,
+      user: botUserId,
+      text: "Done",
+      metadata: { event_type: "outbox_post", event_payload: { outboxId: "o-1" } }
+    }
+    const fake = makeFake({
+      "auth.test": authTest,
+      "conversations.replies": { ok: true, messages: [stamped] },
+      "conversations.history": {
+        ok: true,
+        messages: [
+          stamped,
+          { ts: "1794509110.000002", user: botUserId, text: "hi", metadata: { event_type: "outbox_post" } }
+        ]
+      }
+    })
+    const expected = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        const fetched = yield* slack.fetchMessage(channelThread, ts)
+        const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
+        assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
+        for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
+          assert.strictEqual(call.params.include_all_metadata, "true")
+        }
+      })
+    )
+  })
+
+  it.effect("findPosts reads one page and keeps the app's own posts with the whole stamp", () => {
+    const metadata = { event_type: "outbox_post", event_payload: { outboxId: "o-1" } }
+    const message = (ts: string, fields: object) => ({ ts, user: botUserId, text: ts, metadata, ...fields })
+    const more = { next_cursor: "page2" }
+    const fake = makeFake({
+      "auth.test": authTest,
+      "conversations.replies": {
+        ok: true,
+        messages: [
+          message(root, {}),
+          message("1794509111.000001", { thread_ts: root }),
+          message("1794509112.000001", { thread_ts: root, user: "U1" }),
+          message("1794509113.000001", { thread_ts: root, metadata: { ...metadata, event_type: "other" } }),
+          message("1794509114.000001", {
+            thread_ts: root,
+            metadata: { ...metadata, event_payload: { outboxId: "o-1", part: 2 } }
+          })
+        ],
+        response_metadata: more
+      },
+      "conversations.history": [
+        {
+          ok: true,
+          messages: [message("1794509116.000001", {}), message("1794509110.000005", {})],
+          response_metadata: more
+        },
+        { status: 429, headers: { "retry-after": "1" } }
+      ]
+    })
+    const stamp = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* SlackChat.SlackChat
+        const inThread = yield* slack.findPosts(replyThread, stamp, { after: root })
+        const inChannel = yield* slack.findPosts(channelThread, stamp)
+        assert.deepStrictEqual(inThread.map((m) => m.id), ["1794509111.000001"])
+        assert.deepStrictEqual(inChannel.map((m) => m.id), ["1794509110.000005", "1794509116.000001"])
+        assert.strictEqual(fake.called("conversations.replies").length, 1)
+        assert.strictEqual(fake.called("conversations.replies")[0].params.oldest, root)
+        assert.strictEqual(fake.called("conversations.history").length, 1)
+        assert.strictEqual((yield* reason(slack.findPosts(channelThread, stamp))).tag, "RateLimited")
+        assert.strictEqual(fake.called("conversations.history").length, 2)
+      })
+    )
+  })
+
   it.effect("thread history pages in both directions, from exclusive", () => {
     const message = (ts: string) => ({ ts, thread_ts: root, user: "U080YLYB277", text: ts })
     const fake = makeFake({
@@ -399,6 +547,46 @@ describe("nativeStream", () => {
         for (const start of cases) assert.strictEqual((yield* reason(start)).tag, "Unsupported")
       })
     ))
+
+  it.effect("falls back from native streaming with metadata, and sends author on chat.startStream", () => {
+    const fake = makeFake({
+      "chat.postMessage": posted("1794509200.000201"),
+      "chat.startStream": posted("1794509200.000202")
+    })
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const withMetadata = yield* ChatMarkdown.stream(replyThread, Stream.make("Answer"), {
+          recipient: "U1",
+          minWriteInterval: Duration.zero
+        }).pipe(
+          SlackChat.withPostOptions({
+            metadata: { eventType: "answer_posted", payload: { id: "42" } }
+          })
+        )
+        assert.strictEqual(fake.called("chat.startStream").length, 0)
+        assert.strictEqual(withMetadata.parts[0].transport, "edit")
+        assert.deepStrictEqual(JSON.parse(fake.called("chat.postMessage")[0].params.metadata), {
+          event_type: "answer_posted",
+          event_payload: { id: "42" }
+        })
+
+        const withAuthor = yield* ChatMarkdown.stream(replyThread, Stream.make("Answer"), {
+          recipient: "U1",
+          minWriteInterval: Duration.zero
+        }).pipe(
+          SlackChat.withPostOptions({
+            author: { name: "Relay", iconUrl: "https://example.com/avatar.png" },
+            blocks: []
+          })
+        )
+        assert.strictEqual(withAuthor.parts[0].transport, "native")
+        const start = fake.called("chat.startStream")[0].params
+        assert.strictEqual(start.username, "Relay")
+        assert.strictEqual(start.icon_url, "https://example.com/avatar.png")
+      })
+    )
+  })
 
   it.effect("closed, too large and stopped", () => {
     const fake = makeFake({
