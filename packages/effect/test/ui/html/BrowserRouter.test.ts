@@ -598,7 +598,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
     return load
   })
 
-  it.effect("restores a Back scroll the shorter fallback-font page clamped once web fonts load", () =>
+  it.effect("finishes a Back scroll that loading web fonts held short once they load", () =>
     Effect.gen(function*() {
       const load = yield* backWhileFontsLoad
       expect(window.scrollY).toBe(1972)
@@ -606,7 +606,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(2000)
     }).pipe(Effect.scoped))
 
-  it.effect("leaves a clamped Back scroll alone once the page scrolls elsewhere, even if it comes back", () =>
+  it.effect("leaves a short Back scroll alone once the page scrolls elsewhere, even if it comes back", () =>
     Effect.gen(function*() {
       const load = yield* backWhileFontsLoad
       window.scrollTo(0, 500)

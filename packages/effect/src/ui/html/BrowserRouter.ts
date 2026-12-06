@@ -28,9 +28,8 @@
  * root to flush, Layer builds begun since navigation and state decoding to
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
  * or to its `#hash` element, and back and forward restore the saved position.
- * When web fonts are still loading and fallback fonts leave the page too short
- * to reach that position, it is restored again once they load, unless the
- * reader, the page or a navigation has moved on.
+ * If loading web fonts leave the page too short to reach it, it is restored
+ * again once they load, unless the reader, the page or a navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
