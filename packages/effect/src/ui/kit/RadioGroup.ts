@@ -126,9 +126,9 @@ import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
-import { type Attributed, flag, visuallyHidden } from "./internal/attributes.ts"
+import { type Attributed, flag } from "./internal/attributes.ts"
 import { rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
-import { field } from "./internal/field.ts"
+import { field, validator } from "./internal/field.ts"
 import { input } from "./internal/formInputs.ts"
 import { keyed } from "./internal/list.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
@@ -636,14 +636,7 @@ export const makeRadioGroup = <V extends string>(
       // validates nothing.
       const validation = p.part("input", (b, tabStop: string) =>
         b
-          .attrs({
-            type: "radio",
-            form: props.form,
-            required: "",
-            tabindex: "-1",
-            "aria-hidden": "true",
-            style: visuallyHidden
-          })
+          .attrs({ type: "radio", form: props.form, ...validator })
           .checked(checkedItem !== undefined)
           .on("focus", RadioGroupMessage.FocusedInput({ value: tabStop })))
 
