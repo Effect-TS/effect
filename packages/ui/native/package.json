@@ -1,7 +1,7 @@
 {
   "name": "@effect/ui-native",
   "type": "module",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "license": "MIT",
   "description": "React Native vocabulary and Fabric host for effect/ui, without React",
   "homepage": "https://effect.website",
