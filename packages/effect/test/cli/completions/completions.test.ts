@@ -1,11 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Argument, Command, Flag } from "effect/cli"
+import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
 import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -1240,4 +1243,86 @@ describe("Repeatable flags", () => {
     assert.include(completions, "--tag")
     assert.notInclude(completions, "--label")
   }, 20_000)
+})
+
+describe("Built-in global flags", () => {
+  const CliTestLayer = Layer.mergeAll(
+    TestConsole.layer,
+    FileSystem.layerNoop({}),
+    Path.layer,
+    TestTerminal.layer(),
+    Stdio.layerTest({}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+    )
+  )
+
+  it.effect("--completions offers the active CliConfig.builtIns on every command", () =>
+    Effect.gen(function*() {
+      const app = Command.make("demo").pipe(Command.withSubcommands([Command.make("sub")]))
+      yield* Command.runWith(app, { version: "0.0.0" })(["--completions", "bash"]).pipe(
+        Effect.provide(CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
+      )
+      const script = (yield* TestConsole.logLines).join("\n")
+      const root = script.indexOf("_demo()")
+      const sub = script.indexOf("_demo_sub()")
+      for (const section of [script.slice(root, sub), script.slice(sub)]) {
+        assert.include(section, "--help")
+        assert.include(section, "--completions")
+        assert.notInclude(section, "--version")
+      }
+    }).pipe(Effect.provide(CliTestLayer)))
+
+  it("offers a global flag spelling only where the parser resolves it to that flag", () => {
+    const tag = Flag.String("tag").pipe(Flag.optional)
+    const release = Command.make("release", {
+      version: Flag.String("version"),
+      cache: Flag.String("cache"),
+      tag
+    }).pipe(Command.withGlobalFlags([
+      GlobalFlag.Setting("cache")({
+        flag: Flag.Boolean("cache").pipe(Flag.withNegation("x"), Flag.withDefault(true))
+      }),
+      GlobalFlag.Setting("source")({
+        flag: Flag.String("file").pipe(Flag.orElse(() => Flag.String("url")), Flag.optional)
+      }),
+      GlobalFlag.Setting("tag")({ flag: tag })
+    ]))
+    const app = Command.make("app", {
+      verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v")),
+      debug: Flag.Boolean("debug").pipe(Flag.withHidden)
+    }).pipe(Command.withSubcommands([release]))
+
+    const root = Completions.fromCommand(app, { builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
+    const forms = (descriptor: Completions.CommandDescriptor) =>
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.negation, flag.short] as const)
+
+    // --verbose takes -v from the built-in --version flag at the root.
+    assert.deepStrictEqual(forms(root), [
+      ["verbose", ["v"], undefined, undefined],
+      ["help", ["h"], undefined, undefined],
+      ["version", [], undefined, undefined]
+    ])
+
+    // Local --version leaves the built-in -v and --no-version available.
+    // Local --cache leaves only the global flag's negation, --x.
+    const releaseDesc = root.subcommands[0]
+    assert.deepStrictEqual(forms(releaseDesc), [
+      ["version", [], undefined, undefined],
+      ["cache", [], undefined, undefined],
+      ["tag", [], undefined, undefined],
+      ["help", ["h"], undefined, undefined],
+      ["v", [], "no-version", true],
+      ["x", [], false, undefined],
+      ["file", [], undefined, undefined],
+      ["url", [], undefined, undefined]
+    ])
+
+    for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
+      const script = Completions.generate("release", shell, releaseDesc)
+      assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
+      assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+    }
+  })
 })
