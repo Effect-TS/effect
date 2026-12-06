@@ -606,12 +606,15 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(2000)
     }).pipe(Effect.scoped))
 
-  it.effect("leaves a clamped Back scroll alone once the reader scrolls elsewhere", () =>
+  it.effect("leaves a clamped Back scroll alone once the page scrolls elsewhere, even if it comes back", () =>
     Effect.gen(function*() {
       const load = yield* backWhileFontsLoad
       window.scrollTo(0, 500)
+      // Happy DOM doesn't fire scroll events.
+      window.dispatchEvent(new Event("scroll"))
+      window.scrollTo(0, 1972)
       yield* load()
-      expect(window.scrollY).toBe(500)
+      expect(window.scrollY).toBe(1972)
     }).pipe(Effect.scoped))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>

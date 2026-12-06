@@ -277,6 +277,8 @@ const make = (
     }
     /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
     let stopPending = () => {}
+    /** Stops a restore web fonts held short, which leaving its entry makes obsolete. */
+    let stopRestoring = () => {}
     /** Calls `stop` on the reader's first input, until `signal` aborts. */
     const stopOnInput = (stop: () => void, signal: AbortSignal) => {
       for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
@@ -302,15 +304,16 @@ const make = (
       const expected = router.location()
       const listening = new view.AbortController()
       const stop = () => listening.abort()
-      stopPending = stop
+      stopPending = stopRestoring = stop
       stopOnInput(stop, listening.signal)
+      // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
+      const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
+      window.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
       fonts.ready.then(() => {
         if (listening.signal.aborted) return
         stop()
-        if (
-          router.location() === expected &&
-          between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
-        ) window.scrollTo(x, y)
+        // A scroll whose event is still queued counts too.
+        if (router.location() === expected && inRange()) window.scrollTo(x, y)
       }, stop)
     }
 
@@ -469,6 +472,8 @@ const make = (
         else scrollTo(hash)
       },
       onLeave: (index) => {
+        // An entry outside the routes changes neither the location nor calls the hooks above.
+        stopRestoring()
         positions.set(index, { x: window.scrollX, y: window.scrollY })
       },
       onBlocked
