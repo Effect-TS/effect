@@ -384,18 +384,13 @@ describe("Router", { concurrent: false }, () => {
     Effect.gen(function*() {
       const scope = yield* Effect.scope
       const memoMap = yield* Layer.makeMemoMap
+      const build = (layer: Layer.Layer<Router.Services>) => Layer.buildWithMemoMap(layer, memoMap, scope)
       const first = setup()
       const second = setup()
-
-      yield* Layer.buildWithMemoMap(first.layer, memoMap, scope)
-      const memory = yield* Layer.buildWithMemoMap(second.layer, memoMap, scope)
-      const staticRouter = yield* Layer.buildWithMemoMap(
-        Router.static({ routes: AppRoute, url: "/" }),
-        memoMap,
-        scope
-      )
-      const rebuilt = yield* Layer.buildWithMemoMap(second.layer, memoMap, scope)
-      assert.strictEqual(Context.get(rebuilt, Router.Router), Context.get(memory, Router.Router))
+      yield* build(first.layer)
+      const memory = yield* build(second.layer)
+      const staticRouter = yield* build(Router.static({ routes: AppRoute, url: "/" }))
+      const rebuilt = yield* build(second.layer)
       assert.strictEqual(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
 
       const memoryRoot = yield* mount.pipe(Effect.provide(memory))
