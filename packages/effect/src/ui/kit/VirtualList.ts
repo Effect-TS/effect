@@ -440,9 +440,8 @@ const TrackVirtualList = Mount.makeStream(
           readonly top: number
           readonly placed: number
         } | null = null
-        // How far from the end the last scroll or follow left the list, or
-        // less if the end has since come closer. Infinity until a visible
-        // report measures it.
+        // Closest measured distance to the end since the last scroll or follow.
+        // Infinity prevents following before a visible report measures the gap.
         let gap = Infinity
         let reported: {
           readonly start: number
@@ -1004,9 +1003,7 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            // Follow when the last scroll or follow left the list within the
-            // threshold, and short of the end only once the end moves further
-            // away, so other syncs keep the user's place.
+            // Preserve a small scroll away from the end until the end moves away.
             else if (
               args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&

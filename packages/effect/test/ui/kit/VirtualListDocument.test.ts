@@ -767,7 +767,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       scrollTo(end(1000) - 5)
       yield* tick
-      // As a ScrollArea sharing the viewport writes on every scroll.
+      // Simulate ScrollArea updating its shared viewport on scroll.
       document.querySelector<HTMLElement>(".viewport")!.style.setProperty("--overflow-end", "5px")
       yield* tick
       assert.strictEqual(scrollTop(), end(1000) - 5)
@@ -788,7 +788,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       const end = 1000 * itemSize - window.innerHeight
       scrollTo(end - 20)
       yield* tick
-      // The end comes to the threshold without a scroll, then moves away.
       for (const by of [-10, 0.25, 0.25, 0.25]) {
         extra += by
         setTrailing(extra)

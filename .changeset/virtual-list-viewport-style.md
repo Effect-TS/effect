@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix a `VirtualList` with `followEnd` snapping back to the end after a small scroll up, such as when a `ScrollArea` shares its viewport. It now follows only once the end moves further away.
+Fix `VirtualList` with `followEnd` snapping back to the end after a small scroll up when sharing a viewport with `ScrollArea` or receiving other updates that leave the end unchanged.
