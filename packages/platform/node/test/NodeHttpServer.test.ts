@@ -1453,6 +1453,27 @@ describe("HttpServer", () => {
           assert.isTrue(body.destroyed)
         }).pipe(Effect.timeout("2 seconds"), Effect.provide(NodeHttpServer.layerTest))
     )
+
+    it.live("cancels a raw fromWeb body when the headers are rejected", () =>
+      Effect.gen(function*() {
+        const cancelled = yield* Deferred.make<void>()
+        const body = new ReadableStream({
+          cancel() {
+            Deferred.doneUnsafe(cancelled, Exit.void)
+          }
+        })
+        yield* HttpServer.serve(
+          Effect.succeed(
+            HttpServerResponse.fromWeb(new Response(body), { raw: true }).pipe(
+              HttpServerResponse.setHeader("x-invalid", "a\nb")
+            )
+          )
+        ).pipe(Layer.build)
+
+        const response = yield* HttpClient.get("/")
+        assert.strictEqual(response.status, 500)
+        yield* Deferred.await(cancelled)
+      }).pipe(Effect.timeout("2 seconds"), Effect.provide(NodeHttpServer.layerTest)))
   })
 
   it.live("answers keep-alive requests while graceful shutdown drains an existing connection", () => {

@@ -1543,8 +1543,8 @@ const copyResponse = (
  *
  * With `raw: true`, the original `ReadableStream` is kept as a raw body and
  * handed to the runtime unchanged, so it can use its native streaming path.
- * Whoever reads the outgoing response then owns its cancellation, and request
- * finalizers do not wait for it.
+ * Whoever reads the outgoing response then owns its cancellation, and the
+ * request scope is not guaranteed to stay open while the body is read.
  *
  * **Gotchas**
  *

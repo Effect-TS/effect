@@ -1030,12 +1030,15 @@ const writeResponse = (
       return end(nodeResponse, response)
     }
     case "Raw": {
-      const raw = body.body instanceof ReadableStream ? Readable.fromWeb(body.body as any) : body.body
-      const piped = typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function"
+      const raw = body.body
+      const web = raw instanceof ReadableStream
+      const piped = web ||
+        (typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function")
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          try: (signal) => pipeTo(raw as Readable, nodeResponse, headers, signal),
+          // Lock a Web stream only after `writeHead`, so a rejected head can still cancel it.
+          try: (signal) => pipeTo(web ? Readable.fromWeb(raw as any) : raw as Readable, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
