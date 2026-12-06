@@ -1,6 +1,7 @@
 import { PgliteClient } from "@effect/sql-pglite"
-import { assert, describe, layer } from "@effect/vitest"
-import { Deferred, Effect } from "effect"
+import { assert, describe, it as vitestIt, layer } from "@effect/vitest"
+import { Deferred, Effect, Fiber } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 
@@ -124,4 +125,37 @@ describe("PgliteClient transactions", () => {
         assert.deepStrictEqual(rows, [{ name: "first" }])
       }).pipe(TestClock.withLive))
   })
+
+  vitestIt.effect(
+    "keeps BEGIN uninterruptible so an interrupted transaction settles and rolls back cleanly",
+    () =>
+      Effect.gen(function*() {
+        const beginStarted = yield* Deferred.make<void>()
+        let finishBegin!: () => void
+        const queries: Array<string> = []
+        const liveClient = {
+          query: (sql: string) => {
+            queries.push(sql)
+            if (sql === "BEGIN") {
+              return new Promise((resolve) => {
+                finishBegin = () => resolve({ rows: [] })
+                Effect.runSync(Deferred.succeed(beginStarted, undefined))
+              })
+            }
+            return Promise.resolve({ rows: [] })
+          }
+        }
+
+        const sql = yield* PgliteClient.fromClient({ liveClient: liveClient as any })
+        const tx = yield* Effect.forkChild(sql.withTransaction(Effect.void))
+        yield* Deferred.await(beginStarted)
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
+        yield* Effect.yieldNow
+        assert.isUndefined(interrupting.pollUnsafe())
+
+        finishBegin()
+        yield* Fiber.join(interrupting)
+        assert.deepStrictEqual(queries, ["BEGIN", "ROLLBACK"])
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  )
 })

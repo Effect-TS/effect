@@ -453,11 +453,22 @@ export const make = (
       ...options.spanAttributes
     })
 
+    // If BEGIN (or a preceding SET TRANSACTION) is interrupted, the server may
+    // have already opened a transaction or changed next-transaction isolation
+    // state. Destroy the pooled connection so it is retired rather than reused.
+    const beginTransaction = (conn: Connection, statement: string | undefined) => {
+      const effect = Effect.asVoid(begin(conn, statement))
+      return conn instanceof ConnectionImpl
+        ? Effect.onInterrupt(effect, () => Effect.sync(() => conn.conn.destroy()))
+        : effect
+    }
+
     return Object.assign(
       yield* Client.make({
         driver: "mysql2",
         acquirer,
-        begin,
+        begin: beginTransaction,
+        interruptibleBegin: true,
         releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
         compiler,
         spanAttributes,

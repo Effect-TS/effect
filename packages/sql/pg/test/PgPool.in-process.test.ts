@@ -1,6 +1,20 @@
 import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Latch,
+  Option,
+  Queue,
+  Redacted,
+  References,
+  Schedule,
+  Tracer
+} from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -700,6 +714,67 @@ describe("PgClient failed transaction cleanup", () => {
       assert.strictEqual(opened, 2)
       assert.strictEqual(status, "I")
     })))
+
+  it.live("interrupts a hanging BEGIN in PgClient.withTransaction and retires the dirty session", () =>
+    Effect.scoped(Effect.gen(function*() {
+      let opened = 0
+      let status = "I"
+      const beginStarted = yield* Deferred.make<void>()
+      let finishBegin!: () => void
+      const sql = yield* PgClient.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          const id = ++opened
+          status = "I"
+          let startup = true
+          const socket = new Duplex({
+            read() {},
+            write(chunk: Buffer, _encoding, callback) {
+              if (startup) {
+                startup = false
+                queueMicrotask(() => socket.push(ready))
+              } else if (chunk[0] === 0x50) {
+                if (id === 1 && chunk.includes("BEGIN")) {
+                  finishBegin = () => {
+                    status = "T"
+                    socket.push(completed("BEGIN", "T"))
+                  }
+                  Effect.runSync(Deferred.succeed(beginStarted, undefined))
+                } else {
+                  const tag = chunk.includes("BEGIN") ? "BEGIN" : chunk.includes("COMMIT") ? "COMMIT" : "SELECT 1"
+                  status = tag === "BEGIN" ? "T" : "I"
+                  queueMicrotask(() => socket.push(completed(tag, status)))
+                }
+              }
+              callback()
+            }
+          })
+          return socket
+        }
+      })
+
+      let bodyRan = false
+      const tx = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => {
+        bodyRan = true
+      })))
+      yield* Deferred.await(beginStarted)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
+      yield* Effect.yieldNow
+      // Settle the in-flight BEGIN with transaction status "T" during drainAborted:
+      // PgConnection must retire the session instead of returning it open to the pool.
+      finishBegin()
+      yield* Fiber.join(interrupting)
+      const exit = yield* Fiber.await(tx)
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+      assert.isFalse(bodyRan)
+
+      // The pool must open a fresh idle session for the next query.
+      yield* sql`SELECT 1`
+      assert.strictEqual(opened, 2)
+      assert.strictEqual(status, "I")
+    })).pipe(Effect.provide(Reactivity.layer)))
 })
 
 const readyStream = () => {
