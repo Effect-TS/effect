@@ -41,7 +41,7 @@ import * as Interactions from "./interactions.ts"
 import { isObject, type JsonObject, object, parse, string } from "./json.ts"
 import * as Length from "./length.ts"
 import * as Normalize from "./normalize.ts"
-import { CurrentPostOptions, type SessionStatus } from "./options.ts"
+import { CurrentPostOptions, type PostOptions, type SessionStatus } from "./options.ts"
 import * as Text from "./text.ts"
 
 type Json = Schema.Json
@@ -111,6 +111,8 @@ const fileCallTimeout = Duration.seconds(30)
  */
 const attachDeadline = Duration.minutes(1)
 
+const maxBlocks = 50
+
 /** Codes on `chat.startStream` that mean the feature is off for this thread. */
 const streamUnsupported = new Set(["channel_type_not_supported", "feature_disabled", "not_allowed_token_type"])
 
@@ -171,7 +173,7 @@ export const make = (options: {
   readonly http: HttpClient.HttpClient
   readonly botToken: Redacted.Redacted
   readonly teamId: string
-  readonly botUserId: Effect.Effect<string, ChatError>
+  readonly identity: Effect.Effect<Normalize.Identity, ChatError>
   /** Builds the `SlackAttachFailed` cause, which lives in the public module. */
   readonly attachFailed: (fields: {
     readonly thread: ChatThread
@@ -289,13 +291,34 @@ export const make = (options: {
    * is sent, so `markdown_text` is never used on these two calls.
    */
   const messageContent = Effect.fnUntraced(
-    function*(op: string, body: Text.Body) {
+    function*(op: string, body: Text.Body, postOptions: PostOptions) {
       yield* checkSent(op, body.sent)
       if (body.text === "" && !Text.hasActions(body)) return yield* fail(op, Errors.invalidRequest("no_text"))
+      const blocks = postOptions.blocks === undefined ? body.blocks : [...body.blocks, ...postOptions.blocks]
+      if (blocks.length > maxBlocks) {
+        return yield* fail(op, new TooLarge({ subject: "text", detail: "msg_blocks_too_many" }))
+      }
       if (body.dropped > 0) yield* Effect.annotateCurrentSpan("slack.text.dropped_tokens", body.dropped)
-      return { blocks: body.blocks, text: body.text }
+      const metadata = postOptions.metadata
+      return {
+        blocks,
+        text: body.text,
+        ...(metadata === undefined
+          ? {}
+          : { metadata: { event_type: metadata.eventType, event_payload: metadata.payload } })
+      }
     }
   )
+
+  const sender = (postOptions: PostOptions) => ({
+    username: postOptions.author?.name,
+    icon_url: postOptions.author?.iconUrl
+  })
+
+  const postFields = (postOptions: PostOptions) => {
+    const unfurl = postOptions.unfurl === true
+    return { ...sender(postOptions), unfurl_links: unfurl, unfurl_media: unfurl }
+  }
 
   const messages = (answer: Json): ReadonlyArray<Json> =>
     isObject(answer) && Array.isArray(answer.messages) ? answer.messages : []
@@ -314,9 +337,9 @@ export const make = (options: {
 
   const fetchMessage = Effect.fnUntraced(function*(op: string, thread: ChatThread, messageId: string) {
     const parts = yield* resolve(op, thread)
-    const botUserId = yield* options.botUserId
+    const identity = yield* options.identity
     const raw = yield* fetchRaw(op, parts.channel, messageId)
-    const message = Normalize.message(raw, { team: teamId, channel: parts.channel, botUserId })
+    const message = Normalize.message(raw, { ...identity, team: teamId, channel: parts.channel })
     return message === undefined ? yield* fail(op, Errors.notFound("not_a_message")) : message
   })
 
@@ -385,9 +408,9 @@ export const make = (options: {
     markdown: string,
     files: ReadonlyArray<File>,
     actions: ReadonlyArray<Action>,
-    notify: Escape.Notify,
-    unfurl: boolean
+    postOptions: PostOptions
   ) {
+    const notify = postOptions.notify ?? {}
     if (
       files.length > descriptor.limits.filesPerMessage ||
       files.some((file) => file.content.length > descriptor.limits.uploadBytes)
@@ -400,7 +423,8 @@ export const make = (options: {
       Text.withActions(
         content.text === "" ? Text.placeholder(files.map((file) => file.name), Text.updateBudget) : content,
         actions
-      )
+      ),
+      postOptions
     )
     const staged = yield* Effect.forEach(files, stage)
     yield* call("post", "files.completeUploadExternal", { files: staged }).pipe(Effect.mapError(refused))
@@ -420,8 +444,7 @@ export const make = (options: {
           channel,
           thread_ts: parts.threadTs,
           ...body,
-          unfurl_links: unfurl,
-          unfurl_media: unfurl
+          ...postFields(postOptions)
         }, { write: true }).pipe(Effect.flatMap(tsOf("post", true))),
         Errors.transport(true, "timeout")
       ).pipe(Effect.tapError(() => removeFiles))
@@ -473,8 +496,8 @@ export const make = (options: {
   const history: ChatAdapter["history"] = (thread, { direction, from }) =>
     Stream.unwrap(Effect.gen(function*() {
       const parts = yield* resolve("history", thread)
-      const botUserId = yield* options.botUserId
-      const context = { team: teamId, channel: parts.channel, botUserId }
+      const identity = yield* options.identity
+      const context = { ...identity, team: teamId, channel: parts.channel }
       const after = (message: ChatMessage) =>
         from === undefined ||
         (direction === "forward"
@@ -601,6 +624,10 @@ export const make = (options: {
       if (postOptions.nativeStream === false) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "disabled" }))
       }
+      // Let ChatMarkdown fall back to posts and edits to preserve metadata and blocks.
+      if (postOptions.metadata !== undefined || (postOptions.blocks?.length ?? 0) > 0) {
+        return yield* fail(op, new Unsupported({ capability: "nativeStream", detail: "post_options" }))
+      }
       const parts = yield* resolve(op, thread)
       if (parts.threadTs === undefined || start.recipient === undefined || start.replyTo !== undefined) {
         return yield* fail(op, new Unsupported({ capability: "nativeStream" }))
@@ -614,7 +641,8 @@ export const make = (options: {
         thread_ts: parts.threadTs,
         recipient_user_id: start.recipient,
         recipient_team_id: postOptions.recipientTeamId ?? parts.team,
-        markdown_text: sent === "" ? undefined : sent
+        markdown_text: sent === "" ? undefined : sent,
+        ...sender(postOptions)
       }, { write: true, retry: false }).pipe(
         Effect.catchIf(
           (error) => error.reason.detail !== undefined && streamUnsupported.has(error.reason.detail),
@@ -762,9 +790,9 @@ export const make = (options: {
       })
     )
 
-  /** A `bot_message` author is a bot id, which `users.info` answers with `NotFound`. */
+  /** Another app's bot id cannot be looked up with `users.info`. */
   const getUser: ChatAdapter["getUser"] = Effect.fnUntraced(function*(id) {
-    const botUserId = yield* options.botUserId
+    const { botUserId } = yield* options.identity
     const found = yield* user(id).pipe(Effect.mapError(Errors.withOp("getUser")))
     return { id: found.id, name: found.name, isBot: found.isBot, isSelf: found.id === botUserId, raw: found.raw }
   })
@@ -782,7 +810,7 @@ export const make = (options: {
   ) {
     const actions = content.actions ?? []
     yield* checkActions(op, actions)
-    const body = yield* messageContent(op, Text.body(content.markdown, {}, Text.postBudget, actions))
+    const body = yield* messageContent(op, Text.body(content.markdown, {}, Text.postBudget, actions), {})
     return { response_type: responseType(visibility), ...body, unfurl_links: false, unfurl_media: false }
   })
 
@@ -831,18 +859,19 @@ export const make = (options: {
       const actions = content.actions ?? []
       yield* checkActions("post", actions)
       const postOptions = yield* CurrentPostOptions
-      const notify = postOptions.notify ?? {}
-      const unfurl = postOptions.unfurl === true
       if (content.files !== undefined && content.files.length > 0) {
-        return yield* postFiles(thread, parts, content.markdown, content.files, actions, notify, unfurl)
+        return yield* postFiles(thread, parts, content.markdown, content.files, actions, postOptions)
       }
-      const body = yield* messageContent("post", Text.body(content.markdown, notify, Text.postBudget, actions))
+      const body = yield* messageContent(
+        "post",
+        Text.body(content.markdown, postOptions.notify ?? {}, Text.postBudget, actions),
+        postOptions
+      )
       const ts = yield* call("post", "chat.postMessage", {
         channel: parts.channel,
         thread_ts: parts.threadTs,
         ...body,
-        unfurl_links: unfurl,
-        unfurl_media: unfurl
+        ...postFields(postOptions)
       }, { write: true }).pipe(Effect.flatMap(tsOf("post", true)))
       return { id: ts, thread, timestamp: Normalize.timestamp(ts) }
     }),
@@ -853,7 +882,8 @@ export const make = (options: {
       const postOptions = yield* CurrentPostOptions
       const body = yield* messageContent(
         "edit",
-        Text.body(content.markdown, postOptions.notify ?? {}, Text.updateBudget, actions)
+        Text.body(content.markdown, postOptions.notify ?? {}, Text.updateBudget, actions),
+        postOptions
       )
       yield* retrySafe(paced(
         messageId,
