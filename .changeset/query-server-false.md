@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add a `server: false` option to `Query.Service`, `Query.InfiniteService` and `Query.StreamService` that keeps a query out of server renders; the client fetches it after hydration.
+Add `server: false` to `Query.Service`, `Query.InfiniteService` and `Query.StreamService` to keep a query out of server renders; the client fetches it after hydration.

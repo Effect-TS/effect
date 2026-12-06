@@ -401,12 +401,11 @@ export declare namespace Service {
  *   entry invalidates on matching publications when `Reactivity.Reactivity`
  *   is in context. Pick either `reactivityKeys` or Command `invalidates` per
  *   query.
- * - `server: false` keeps the query off a server render: its entries are
- *   neither fetched nor shipped there. A watcher sees `Initial` without
- *   holding the render open, and `get`, `loadMore` and `changes` are
- *   interrupted. The client fetches them after hydration. Use it for a read
- *   with a side effect, such as joining presence, a read of device state, or
- *   data the first HTML doesn't need.
+ * - `server: false` keeps the query out of server renders: watchers see
+ *   `Initial` without delaying the render, `get`, `loadMore` and
+ *   `changes` are interrupted, and the client fetches after hydration. Use
+ *   it for reads with side effects, of device state, or not needed in the
+ *   first HTML.
  *
  * `toLayer` takes a fetcher function or an Effect that builds one once per
  * Layer build. Retries go inside the fetcher (`Effect.retry`); the cache never
@@ -618,7 +617,7 @@ const queryClass = (def: QueryDef) => {
           Effect.uninterruptible(
             withCache((cache, context) =>
               Effect.suspend(() => {
-                // Its first value would never come, holding the render open.
+                // Its first value would never come.
                 if (cache.offServer(def)) return Effect.interrupt
                 type Item = AsyncResult.AsyncResult<any, any>
                 const pending: Array<Item> = []
@@ -1363,7 +1362,7 @@ export interface StreamService<
  * - A stream that ends before its first element is a defect.
  * - A server render stores the first element and closes the stream. The
  *   client opens it once the fetch-free window closes. With `server: false`,
- *   the server opens no stream, and the client opens it after hydration.
+ *   only the client opens it.
  * - A stream that reads `Other.changes(args)` follows that entry's server
  *   value. A `get` in a `Service` fetcher reads it once.
  *
@@ -3190,7 +3189,7 @@ interface CacheInternals {
   readonly [CacheTypeId]: typeof CacheTypeId
   /** Hands the cache a query's definition. Its hydrated entries are decoded now. */
   readonly register: (def: QueryDef) => void
-  /** Registers a definition, and returns whether it's a `server: false` query in a server render. */
+  /** Registers the definition, then `offServer` on it. */
   readonly offServer: (def: QueryDef) => boolean
   /**
    * Registers a watcher. The count rises and the zero-to-one fetch decision is
@@ -3350,8 +3349,8 @@ interface CacheInternals {
   readonly pending: () => ReadonlyArray<PendingFetch>
   /**
    * The entries with no settled result whose fetch is in flight, or, with
-   * fetches off, that a watcher or `get` waits on. Neither an entry whose
-   * fetcher died (its fetch ended) nor one of a `server: false` query is one.
+   * fetches off, that a watcher or `get` waits on. An entry whose fetcher
+   * died isn't one: its fetch ended. Nor is a `server: false` query's.
    */
   readonly misses: () => ReadonlyArray<
     { readonly query: string; readonly logKey: string }
@@ -4572,7 +4571,7 @@ const cacheIdleMs = (input: Duration.Input | undefined): number => {
 interface CacheEnv {
   readonly settleOnce: boolean
   readonly fetches: boolean
-  /** A `server: false` query in a server render: never fetched, waited on or missed. */
+  /** A `server: false` query in a server render. */
   readonly offServer: (def: QueryDef) => boolean
   readonly isDisposed: () => boolean
   readonly now: () => number
@@ -6474,7 +6473,7 @@ const buildCache = (
     Effect.suspend((): Effect.Effect<any, any> => {
       if (disposed) return Effect.interrupt
       const registered = register(def)
-      // Waiting would hold the render for a fetch that never starts.
+      // Its fetch never starts.
       if (offServer(registered)) return Effect.interrupt
       const argsKey = registered.argsKey(args)
       // A started run reading back an entry it invalidates calls the fetcher itself: never from the store, never

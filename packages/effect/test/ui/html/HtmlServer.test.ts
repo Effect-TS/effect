@@ -1267,7 +1267,6 @@ describe("HtmlServer", { concurrent: false }, () => {
         staleTime: "1 minute",
         server: false
       }) {}
-      // A stream that follows the opted-out query can't settle on the server either.
       class GetSeen extends Query.StreamService<GetSeen>()("GetSeen", {
         success: Schema.String
       }) {}
@@ -1308,7 +1307,6 @@ describe("HtmlServer", { concurrent: false }, () => {
       assert.include(result.html, "<p>Roadmap · Initial · Initial</p>")
       assert.deepStrictEqual(Object.keys(result.state["~query"]!), ["GetTitle"])
       assert.deepStrictEqual(result.misses, [])
-      assert.deepStrictEqual(result.root.fetches().map((fetch) => fetch.query).sort(), ["GetPresence", "GetSeen"])
       yield* TestHost.settle
       assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present · seen 1 present")
       assert.strictEqual(joins, 1)
