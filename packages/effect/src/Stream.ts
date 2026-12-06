@@ -8570,8 +8570,7 @@ const throttleEnforceEffect = <A, E, R, E2, R2>(
           return Effect.flatMap(cost(arr), (weight) => {
             const currentMs = clock.currentTimeMillisUnsafe()
             const currentNanos = clock.monotonicTimeNanosUnsafe()
-            // Positive intervals use monotonic time so wall-clock rollbacks cannot refill the bucket.
-            // Subtract the bigint readings before converting so exact refill boundaries keep full precision.
+            // Subtract before converting to avoid rounding errors at refill boundaries.
             const elapsed = durationMs > 0 ? Number(currentNanos - timestampNanos) / 1_000_000 : currentMs - timestampMs
             const cycles = elapsed / durationMs
             const sum = tokens + (cycles * units)
