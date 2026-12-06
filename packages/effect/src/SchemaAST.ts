@@ -2950,7 +2950,7 @@ export const Objects: new(
 
     const makeFallback = (): SchemaParser.Parser => {
       const expectedKeys = new Set<PropertyKey>(
-        ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name)
+        ast.propertySignatures.map((ps) => InternalRecord.canonicalPropertyKey(ps.name))
       )
       const finishIndex = (
         s: ObjectParserState,
@@ -3319,11 +3319,17 @@ export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): O
   let propertySignatures = ast.propertySignatures
   let indexSignatures = ast.indexSignatures
   let checks = ast.checks
+  const seen = new Set<string | symbol>()
+  for (const propertySignature of propertySignatures) {
+    seen.add(InternalRecord.canonicalPropertyKey(propertySignature.name))
+  }
   for (const record of records) {
     for (const propertySignature of record.propertySignatures) {
-      if (propertySignatures.some((ps) => ps.name === propertySignature.name)) {
-        throw new Error(`Duplicate identifier: ${JSON.stringify(propertySignature.name)}. ts(2300)`)
+      const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
+      if (seen.has(key)) {
+        throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
       }
+      seen.add(key)
     }
     propertySignatures = propertySignatures.concat(record.propertySignatures)
     indexSignatures = indexSignatures.concat(record.indexSignatures)
@@ -3509,7 +3515,7 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
  * @internal
  */
 export const requiresOwnProperty = (key: PropertyKey): boolean =>
-  objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
+  objectPrototypeKeys.has(InternalRecord.canonicalPropertyKey(key))
 
 // Check own properties first so the name rule only runs for inherited keys.
 const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
@@ -4602,8 +4608,11 @@ function parseParameter(ast: AST): {
 } {
   const literals: Array<PropertyKey> = []
   const parameters: Array<AST> = []
+  const seen = new Set<string | symbol>()
   function addLiteral(literal: PropertyKey) {
-    if (!literals.includes(literal)) {
+    const key = InternalRecord.canonicalPropertyKey(literal)
+    if (!seen.has(key)) {
+      seen.add(key)
       literals.push(literal)
     }
   }

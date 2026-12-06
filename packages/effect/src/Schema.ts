@@ -3670,8 +3670,6 @@ export interface encodeKeys<
   >
 {}
 
-const canonicalPropertyKey = (key: PropertyKey): string | symbol =>
-  typeof key === "symbol" ? key : globalThis.String(key)
 /**
  * Renames struct keys in the encoded form without changing the decoded type.
  *
@@ -3716,7 +3714,7 @@ export function encodeKeys<
       const encoded = toEncoded(self.fields[k])
       const hasMapping = Object.hasOwn(mapping, k)
       const encodedKey = hasMapping ? (mapping as any)[k] as PropertyKey : k
-      const canonical = canonicalPropertyKey(encodedKey)
+      const canonical = InternalRecord.canonicalPropertyKey(encodedKey)
       if (seenEncodedKeys.has(canonical)) {
         throw new globalThis.Error(`Duplicate encoded keys: ${formatPropertyKey(encodedKey)}`)
       }
@@ -6527,7 +6525,7 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
       if (sentinels.length > 0) {
         const literal = sentinels.find((s) => s.key === tag)?.literal
         if (Predicate.isPropertyKey(literal)) {
-          const key = typeof literal === "number" ? globalThis.String(literal) : literal
+          const key = InternalRecord.canonicalPropertyKey(literal)
           if (discriminantKeys.has(key)) {
             throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
           }
