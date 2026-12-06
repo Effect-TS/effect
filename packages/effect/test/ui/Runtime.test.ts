@@ -5971,7 +5971,7 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("Mount.run runs an issued mount's body on a node, following the args it's given", () =>
+    it.effect("Mount.run runs a mount's body on a node, following the args it's given", () =>
       Effect.gen(function*() {
         const args = yield* Queue.unbounded<{ readonly n: number }>()
         const sent = yield* Queue.unbounded<string>()
@@ -5980,8 +5980,9 @@ describe("Runtime", () => {
           { args: { n: Schema.Number } },
           (node: string, _args, changes) => Stream.map(changes, ({ n }) => `${node} ${n}`)
         )
-        yield* Mount.run(Follow({ n: 0 }).pipe(Mount.map((s) => s.length)), {
+        yield* Mount.run(Follow, {
           node: "canvas",
+          args: { n: 0 },
           changes: Stream.fromQueue(args),
           send: (s) => Queue.offer(sent, s)
         }).pipe(Effect.forkScoped)

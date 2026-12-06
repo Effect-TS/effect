@@ -601,22 +601,22 @@ export const map: {
 )
 
 /**
- * Runs an issued mount's body on `node`, in the current Scope.
+ * Runs a mount's body on `node` with `args`, in the current Scope.
  *
  * **When to use**
  *
  * Use when a host runs mounts for a tree rendered elsewhere, such as a
  * browser running the DOM mounts of a page whose components live on a server.
  * The server's `runsMounts` function sends each mount's args and `changes`,
- * and relays the results back through its `send`.
+ * encoded with the mount's `argsSchema`, and relays the results back through
+ * its `send`.
  *
  * **Details**
  *
- * The body gets the mount's args and a `changes` Stream that behaves as the
+ * The body gets `args` and a `changes` Stream that behaves as the
  * renderer's: it starts each reader with the latest args, gets each value of
  * `options.changes` that differs by the args Schema's equivalence, and ends
- * when the Scope closes. `send` receives each of the body's results before
- * any `map`, as a `runsMounts` function's `send` does.
+ * when the Scope closes. `send` receives each of the body's results.
  *
  * **Example** (Running a mount sent from a server)
  *
@@ -640,9 +640,11 @@ export const map: {
  * const decode = Schema.decodeUnknownEffect(ChartArgs)
  * const program = Effect.gen(function*() {
  *   const args = yield* decode(encoded)
- *   yield* Mount.run(DrawChart(args), {
+ *   yield* Mount.run(DrawChart, {
  *     node: canvas,
- *     changes: Stream.mapEffect(encodedChanges, decode),
+ *     args,
+ *     // A malformed update is a bug in the sender, so it ends the mount with a defect
+ *     changes: Stream.orDie(Stream.mapEffect(encodedChanges, (u) => decode(u))),
  *     send: reply
  *   })
  * }).pipe(Effect.scoped)
@@ -652,18 +654,20 @@ export const map: {
  * @category running
  * @since 4.3.0
  */
-export const run = <Msg, R, Node, Source>(
-  self: Issued<Msg, R, Node, Source>,
+export const run = <Args, A, Node, R>(
+  self: Factory<Args, A, Node, R>,
   options: {
-    readonly node: Node
-    readonly changes?: Stream.Stream<unknown> | undefined
-    readonly send: (result: Source) => Effect.Effect<void>
+    readonly node: NoInfer<Node>
+    readonly args: NoInfer<Args>
+    readonly changes?: Stream.Stream<NoInfer<Args>> | undefined
+    readonly send: (result: NoInfer<A>) => Effect.Effect<void>
   }
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   Effect.suspend(() => {
-    const kept = self["~args"]
-    const state = kept.make(self.args)
-    const same = Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)
+    const issued: Any = (self as any)(options.args)
+    const kept = issued["~args"]
+    const state = kept.make(issued.args)
+    const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
     const follow = options.changes === undefined ? Effect.void : Effect.forkScoped(
       Stream.runForEach(options.changes, (args) =>
         Effect.sync(() => {
@@ -672,7 +676,7 @@ export const run = <Msg, R, Node, Source>(
     )
     return Effect.addFinalizer(() => Effect.sync(() => kept.close(state))).pipe(
       Effect.andThen(follow),
-      Effect.andThen(self.run(options.node, self.args, kept.changes(state), options.send))
+      Effect.andThen(issued.run(options.node as never, issued.args, kept.changes(state), options.send as never))
     )
   })
 
