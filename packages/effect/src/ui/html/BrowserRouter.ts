@@ -28,6 +28,8 @@
  * root to flush, Layer builds begun since navigation and state decoding to
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
  * or to its `#hash` element, and back and forward restore the saved position.
+ * If loading web fonts leave the page too short to reach it, it is restored
+ * again once they load, unless the reader, the page or a navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
@@ -231,6 +233,7 @@ const make = (
     const focus = options.focus !== false
     const location = window.location
     const history = window.history
+    const view = window as Window & typeof globalThis
 
     const segment = location.pathname.split("/")[1] ?? ""
     yield* base.scoped(
@@ -270,6 +273,47 @@ const make = (
       const element = target(hash)
       if (element !== null) element.scrollIntoView()
       else window.scrollTo(0, 0)
+    }
+    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
+    let stopPending = () => {}
+    /** Stops a restore web fonts held short, which leaving its entry makes obsolete. */
+    let stopRestoring = () => {}
+    /** Calls `stop` on the reader's first input, until `signal` aborts. */
+    const stopOnInput = (stop: () => void, signal: AbortSignal) => {
+      for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+        window.addEventListener(type, stop, { capture: true, passive: true, signal })
+      }
+    }
+    /** Whether `value` lies between `a` and `b`, give or take a pixel. */
+    const between = (value: number, a: number, b: number) => value >= Math.min(a, b) - 1 && value <= Math.max(a, b) + 1
+    /**
+     * Scrolls to a saved position. While web fonts load, fallback fonts can
+     * leave the page too short to reach it, so scroll there again once they
+     * have loaded, unless the reader, the page or a navigation moved on.
+     */
+    const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
+      const x = saved?.x ?? 0
+      const y = saved?.y ?? 0
+      window.scrollTo(x, y)
+      const fonts = document.fonts as FontFaceSet | undefined
+      if (fonts?.status !== "loading") return
+      const fromX = window.scrollX
+      const fromY = window.scrollY
+      if (between(fromX, x, x) && between(fromY, y, y)) return
+      const expected = router.location()
+      const listening = new view.AbortController()
+      const stop = () => listening.abort()
+      stopPending = stopRestoring = stop
+      stopOnInput(stop, listening.signal)
+      // Anything else that scrolls outside the clamped and saved positions moved on, even if it comes back.
+      const inRange = () => between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
+      window.addEventListener("scroll", () => inRange() || stop(), { passive: true, signal: listening.signal })
+      fonts.ready.then(() => {
+        if (listening.signal.aborted) return
+        stop()
+        // A scroll whose event is still queued counts too.
+        if (router.location() === expected && inRange()) window.scrollTo(x, y)
+      }, stop)
     }
 
     // --- announcements -----------------------------------------------------
@@ -322,21 +366,15 @@ const make = (
       else body.setAttribute("tabindex", tabindex)
     }
 
-    /** Stops watching for a late initial `#hash` target. */
-    let stopWaiting = () => {}
-
     const onSettled = (settled: Router.Settled) => {
       // The browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
       const { action, hash } = settled.location
       if (action === "initial") return
-      stopWaiting()
+      stopPending()
       if (settled.quiet) {
         // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
         if (scroll && settled.scroll) {
-          const saved = action === "pop"
-            ? positions.get(settled.index)
-            : undefined
-          window.scrollTo(saved?.x ?? 0, saved?.y ?? 0)
+          restoreScroll(action === "pop" ? positions.get(settled.index) : undefined)
         }
         return
       }
@@ -349,10 +387,8 @@ const make = (
         ? target(hash)
         : null
       if (scroll) {
-        if (action === "pop") {
-          const saved = positions.get(settled.index)
-          window.scrollTo(saved?.x ?? 0, saved?.y ?? 0)
-        } else scrollTo(inFragment ? "" : hash)
+        if (action === "pop") restoreScroll(positions.get(settled.index))
+        else scrollTo(inFragment ? "" : hash)
       }
       if (focus) {
         if (autofocus !== null) focusOn(autofocus)
@@ -428,19 +464,22 @@ const make = (
       },
       onSettled,
       onHash: (hash, action, index) => {
-        stopWaiting()
+        stopPending()
         if (!scroll) return
         const saved = action === "pop" ? positions.get(index) : undefined
-        if (saved !== undefined) window.scrollTo(saved.x, saved.y)
+        if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
       onLeave: (index) => {
+        // An entry outside the routes changes neither the location nor calls the hooks above.
+        stopRestoring()
         positions.set(index, { x: window.scrollX, y: window.scrollY })
       },
       onBlocked
     })
     const context = yield* Layer.build(routerLayer)
     const router = Context.get(context, Router.Router)
+    yield* Effect.addFinalizer(() => Effect.sync(() => stopPending()))
 
     // --- late initial #hash ------------------------------------------------
     // Browsers only go to the fragment during load, so watch for a target rendered later. The
@@ -450,10 +489,9 @@ const make = (
       !inFragment && (scroll || focus) && initial.hash.length > 1 &&
       target(initial.hash) === null
     ) {
-      const view = window as Window & typeof globalThis
       const listening = new view.AbortController()
       const stop = () => {
-        stopWaiting = () => {}
+        stopPending = () => {}
         observer.disconnect()
         listening.abort()
       }
@@ -471,15 +509,8 @@ const make = (
         attributes: true,
         attributeFilter: ["id", "name"]
       })
-      stopWaiting = stop
-      for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-        window.addEventListener(type, stop, {
-          capture: true,
-          passive: true,
-          signal: listening.signal
-        })
-      }
-      yield* Effect.addFinalizer(() => Effect.sync(stop))
+      stopPending = stop
+      stopOnInput(stop, listening.signal)
     }
 
     // --- interception ------------------------------------------------------
