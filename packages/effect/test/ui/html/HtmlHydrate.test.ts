@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, SchemaGetter } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, SchemaGetter } from "effect"
 import { Component, Feature, MessageLog, UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
@@ -885,6 +885,198 @@ describe("HtmlHydrate", () => {
         yield* root.adopted
         assert.strictEqual(app.querySelector("form"), served)
         assert.isFalse(submitted(served))
+      }).pipe(Effect.scoped))
+  })
+
+  describe("a place whose dependencies load after the first pass", () => {
+    class Panel extends Feature.Service<Panel>()("Panel", { props: Schema.Struct({}) }) {}
+    class Theme extends Context.Service<Theme, { readonly name: string }>()("Theme") {}
+    const Gate = Layer.effectDiscard(Effect.suspend(() => layerGate))
+    const List = Html.component({
+      name: "List",
+      props: Panel.props,
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.ul(h.li("one"), h.li("two"))
+    })
+    const Article = Html.component({
+      name: "Article",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.article(h.h2("title"), h.p("body"))
+    })
+    const gate = Effect.gen(function*() {
+      const latch = yield* Deferred.make<void>()
+      layerGate = Deferred.await(latch)
+      const open = Deferred.succeed(latch, undefined)
+      yield* Effect.addFinalizer(() =>
+        Effect.andThen(
+          open,
+          Effect.sync(() => {
+            layerGate = Effect.void
+          })
+        )
+      )
+      return open
+    })
+    const loading = <A>(module: A) => {
+      let release!: () => void
+      const loaded = new Promise<void>((resolve) => release = resolve)
+      return [() => loaded.then(() => module), release] as const
+    }
+
+    it.effect("keeps a Feature's nodes while its owner's Layer builds, then adopts them", () =>
+      Effect.gen(function*() {
+        const Section = Html.component({
+          name: "Section",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(Panel.render(h, { key: "p", props: {}, fallback: () => h.p("loading") }))
+        }).pipe(Component.provide(Gate))
+        const App = Html.component({
+          name: "App",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.main(Section(h, {}))
+        }).pipe(Component.provide(Panel.toLayer(List)))
+        const rendered = yield* HtmlServer.renderToHtml(App, {})
+        const open = yield* gate
+        const app = yield* container(rendered.html)
+        const server = [...app.querySelectorAll("*")]
+        const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+        yield* tick
+        sameElements(app, server)
+        yield* open
+        yield* root.adopted
+        sameElements(app, server)
+        assert.strictEqual(comments(app), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("keeps a bound Feature child's nodes while its owner's Layer builds, then adopts them", () =>
+      Effect.gen(function*() {
+        const Section = Html.component({
+          name: "Section",
+          model: Schema.Null,
+          message: Schema.Never,
+          children: () => ({ panel: Component.child(Panel, { key: "p" }) })
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.section(h.children.panel({ fallback: () => h.p("loading") }))
+        }).pipe(Component.provide(Gate))
+        const App = Html.component({
+          name: "App",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.main(Section(h, {}))
+        }).pipe(Component.provide(Panel.toLayer(List)))
+        const rendered = yield* HtmlServer.renderToHtml(App, {})
+        const open = yield* gate
+        const app = yield* container(rendered.html)
+        const server = [...app.querySelectorAll("*")]
+        const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+        yield* tick
+        sameElements(app, server)
+        yield* open
+        yield* root.adopted
+        sameElements(app, server)
+        assert.strictEqual(comments(app), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("keeps a lazy child's nodes inside a Feature whose owner's Layer builds first", () =>
+      Effect.gen(function*() {
+        const app = (load: () => Promise<typeof Article>) => {
+          const LazyArticle = Component.lazy("LazyArticle", load)
+          const Outlet = Html.component({
+            name: "Outlet",
+            props: Panel.props,
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => LazyArticle(h, { key: "a", fallback: () => h.p("loading article") })
+          })
+          return Html.component({
+            name: "App",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.main(Panel.render(h, { key: "p", props: {}, fallback: () => h.p("loading") }))
+          }).pipe(Component.provide(Layer.merge(Panel.toLayer(Outlet), Gate)))
+        }
+        const rendered = yield* HtmlServer.renderToHtml(app(() => Promise.resolve(Article)), {})
+        const open = yield* gate
+        const [load, release] = loading(Article)
+        const App = app(load)
+        const root = yield* container(rendered.html)
+        const server = [...root.querySelectorAll("*")]
+        const hydrated = yield* HtmlHydrate.hydrateEffect(App, {}, root, rendered.state)
+        yield* tick
+        sameElements(root, server)
+        yield* open
+        yield* tick
+        sameElements(root, server)
+        release()
+        yield* hydrated.adopted
+        sameElements(root, server)
+        assert.strictEqual(comments(root), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("adopts a provided lazy child after an empty text child once its module loads", () =>
+      Effect.gen(function*() {
+        const Empty = Html.component({
+          name: "Empty",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.text("")
+        })
+        const Provided = Article.pipe(Component.provide(Layer.succeed(Theme, { name: "now" })))
+        const app = (load: () => Promise<typeof Provided>) => {
+          const LazyArticle = Component.lazy("LazyArticle", load)
+          return Html.component({
+            name: "App",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.section(Empty(h, {}), LazyArticle(h, { key: "a", fallback: () => h.p("loading") }))
+          })
+        }
+        const rendered = yield* HtmlServer.renderToHtml(app(() => Promise.resolve(Provided)), {})
+        const [load, release] = loading(Provided)
+        const root = yield* container(rendered.html)
+        const server = [...root.querySelectorAll("*")]
+        const hydrated = yield* HtmlHydrate.hydrateEffect(app(load), {}, root, rendered.state)
+        yield* tick
+        sameElements(root, server)
+        release()
+        yield* hydrated.adopted
+        yield* tick
+        sameElements(root, server)
+        assert.strictEqual(root.textContent, "titlebody")
+        assert.strictEqual(comments(root), 0)
       }).pipe(Effect.scoped))
   })
 
