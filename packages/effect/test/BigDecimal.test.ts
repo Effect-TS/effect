@@ -363,7 +363,6 @@ describe("BigDecimal", () => {
   })
 
   it("normalize returns the same cached result through a proxy", () => {
-    // Mimics reactive proxies that wrap object reads and reuse one wrapper per object.
     const wrappers = new WeakMap<object, object>()
     const handler: ProxyHandler<object> = {
       get(target, key) {

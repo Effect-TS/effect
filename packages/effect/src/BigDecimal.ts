@@ -156,9 +156,8 @@ export const make = (value: bigint, scale: number): BigDecimal => {
   return o
 }
 
-// Non-enumerable so the self-referencing cache does not break recursive property walks.
 const setNormalized = (self: BigDecimal, normalized: BigDecimal): BigDecimal =>
-  // Read back through `self` so proxies return the same wrapper as later cached reads.
+  // Read through `self` so proxies that reuse wrappers return the same object on every call.
   Object.defineProperty(self, "normalized", { value: normalized, writable: true, configurable: true }).normalized!
 
 const makeNormalized = (value: bigint, scale: number): BigDecimal => {

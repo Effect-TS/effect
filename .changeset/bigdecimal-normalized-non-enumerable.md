@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep the `BigDecimal` normalization cache non-enumerable so formatting or normalizing a decimal no longer breaks recursive property walks such as Prisma argument cloning.
+Keep only `value` and `scale` enumerable on a `BigDecimal`, even after formatting or normalization. Recursive property walks such as Prisma argument cloning no longer encounter the cache's circular reference.
