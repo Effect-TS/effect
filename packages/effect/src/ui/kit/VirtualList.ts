@@ -441,6 +441,8 @@ const TrackVirtualList = Mount.makeStream(
           readonly placed: number
         } | null = null
         let atEnd = false
+        // The distance to the end as of the last report.
+        let gap = 0
         let reported: {
           readonly start: number
           readonly height: number
@@ -642,9 +644,9 @@ const TrackVirtualList = Mount.makeStream(
           // Mid-glide, report the end, which is the window already rendered.
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
+          gap = ownViewport === null ? length - offset - height : toEnd()
           atEnd = glide !== 0 ||
-            (ownViewport === null ? length - offset - height : toEnd()) <=
-              (args.threshold ?? Virtualizer.edgeThreshold)
+            gap <= (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -814,17 +816,11 @@ const TrackVirtualList = Mount.makeStream(
             })
           }
           for (const element of ancestors) {
-            // The viewport's size reaches the ResizeObserver. Its attributes
-            // can change on every scroll, as a ScrollArea's inline style does,
-            // and a sync then would pull a list near its end back to it.
-            structureObserver?.observe(
-              element,
-              element === viewport ? { childList: true } : {
-                childList: true,
-                attributes: true,
-                attributeFilter: layoutAttributes
-              }
-            )
+            structureObserver?.observe(element, {
+              childList: true,
+              attributes: true,
+              attributeFilter: layoutAttributes
+            })
           }
         }
 
@@ -1005,7 +1001,12 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            else if (args.threshold !== null && atEnd && toEnd() > -0.5) follow()
+            // Short of the end, follow only once it moves further away, so a
+            // sync for anything else keeps the user's scroll back from it.
+            else if (
+              args.threshold !== null && atEnd &&
+              toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
+            ) follow()
             else {
               halt()
               keepAnchor()

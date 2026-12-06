@@ -758,18 +758,21 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), 4000)
     }))
 
-  it.effect("stays a little above the end when the viewport's inline style changes", () =>
+  it.effect("stays a little above the end through other updates until the end moves", () =>
     Effect.gen(function*() {
-      const { scrollTo, scrollTop } = yield* Steps([{ followEnd: { threshold: 10 } }], { trailing: 10 })
-      const end = 1000 * itemSize + 10 - 100
-      scrollTo(end)
+      const followEnd = { threshold: 10 }
+      const { next, scrollTo, scrollTop } = yield* Steps([{ followEnd }, { followEnd, count: 1010 }])
+      const end = (count: number) => count * itemSize - 100
+      scrollTo(end(1000))
       yield* tick
-      scrollTo(end - 5)
+      scrollTo(end(1000) - 5)
       yield* tick
       // As a ScrollArea sharing the viewport writes on every scroll.
       document.querySelector<HTMLElement>(".viewport")!.style.setProperty("--overflow-end", "5px")
       yield* tick
-      assert.strictEqual(scrollTop(), end - 5)
+      assert.strictEqual(scrollTop(), end(1000) - 5)
+      yield* next
+      assert.strictEqual(scrollTop(), end(1010))
     }))
 
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
