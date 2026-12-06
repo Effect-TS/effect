@@ -899,7 +899,7 @@ const maxInlineSteps = 32
 
 const fiberMiddleware = {
   interruptChildren: undefined as
-    | (<A, E>(fiber: FiberImpl<any, any>, exit: Exit.Exit<A, E>) => Effect.Effect<A, E> | undefined)
+    | (<A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A, E>) => Effect.Effect<A, E> | undefined)
     | undefined
 }
 
@@ -910,7 +910,7 @@ const fiberStackAnnotations = (fiber: Fiber.Fiber<any, any>) => {
   return Context.makeUnsafe(annotations)
 }
 
-const fiberInterruptChildren = <A, E>(fiber: FiberImpl<any, any>, exit: Exit.Exit<A, E>) => {
+const fiberInterruptChildren = <A, E>(fiber: FiberImpl<A, E>, exit: Exit.Exit<A, E>) => {
   if (fiber._children === undefined || fiber._children.size === 0) {
     return undefined
   }
@@ -4349,26 +4349,6 @@ export const onExitPrimitive: <A, E, R, XE = never, XR = never>(
   interruptible?: boolean
 ) => Effect.Effect<A, E | XE, R | XR> = (effect, onExit, interruptible) =>
   new OnExitImpl(effect, onExit, interruptible) as any
-
-/** @internal */
-export const onFiberExit = <A, E, R>(
-  self: Effect.Effect<A, E, R>,
-  fiber: FiberImpl<any, any>,
-  f: (exit: Exit.Exit<A, E>) => void
-): Effect.Effect<A, E, R> =>
-  onExitPrimitive(
-    self,
-    (exit) => {
-      fiber.interruptible = false
-      const interruptChildren = fiberMiddleware.interruptChildren?.(fiber, exitVoid)
-      if (interruptChildren !== undefined) {
-        return flatMap(interruptChildren, () => sync(() => f(exit)))
-      }
-      f(exit)
-      return undefined
-    },
-    true
-  )
 
 /**
  * Pushes an exit finalizer for the current `withFiber` evaluation. Only call inside `withFiber`.

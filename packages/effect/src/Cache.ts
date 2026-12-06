@@ -456,7 +456,9 @@ const runLookup = <Key, A, E, R>(
   }
   // Count the first waiter before lookup can resume other callers.
   const joined = entry.await(fiber)
-  const finalize = (exit: Exit.Exit<A, E>): void => {
+  // Runs when the lookup effect exits, before its forked children are interrupted. A zero TTL
+  // removes the entry then, so the next get can start a new lookup while that shutdown is still running.
+  const finalize = (exit: Exit.Exit<A, E>): undefined => {
     entry.onInterrupt = undefined
     if (effect.exitHasInterrupts(exit)) {
       removeEntry(self, key, entry)
@@ -484,7 +486,7 @@ const runLookup = <Key, A, E, R>(
   }
   let lookup: Effect.Effect<A, E, R>
   try {
-    lookup = effect.onFiberExit(self.lookup(key), entry.fiber, finalize)
+    lookup = effect.onExitPrimitive(self.lookup(key), finalize)
   } catch (error) {
     entry.onInterrupt = undefined
     removeEntry(self, key, entry)
