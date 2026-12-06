@@ -281,7 +281,7 @@ interface ListMarker {
   readonly width: number
 }
 
-// `literal` marks recovered source, which email autolinking skips.
+// `literal` marks recovered source and escaped `@`s, which email autolinking skips.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -349,7 +349,7 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-// Keep recovered text separate until email autolinking has finished.
+// Keep literal text separate until email autolinking has finished.
 const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {
@@ -1848,7 +1848,8 @@ export const parse = (
           nodes.push({ _tag: "HardBreak" })
           match(/^[ \t]*/)
         } else if (reEscapable.test(subject[pos] ?? "")) {
-          text(subject[pos++])
+          const escaped = subject[pos++]
+          text(escaped, escaped === "@")
         } else {
           text("\\")
         }
@@ -1869,7 +1870,8 @@ export const parse = (
         if (entity === null) {
           pos++
         }
-        text(entity === null ? "&" : decodeEntity(entity[0]))
+        const decoded = entity === null ? "&" : decodeEntity(entity[0])
+        text(decoded, decoded === "@")
       } else if (char === ":" && subject[pos - 1] !== ":") {
         colon()
       } else if (char === ":" || char === "!") {
