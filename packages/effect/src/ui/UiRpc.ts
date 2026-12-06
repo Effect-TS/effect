@@ -438,8 +438,9 @@ const reconnect = <A, E, R>(open: () => Stream.Stream<A, E, R>): Stream.Stream<A
             (pull) =>
               current = Effect.catchCause(pull, (cause) => {
                 const error = Cause.findErrorOption(cause)
+                // A defect or interruption alongside the failure ends the stream with the full cause.
                 const retry = started && Option.isSome(error) && error.value instanceof UiRpcError &&
-                  isTransient(error.value)
+                  isTransient(error.value) && !Cause.hasDies(cause) && !Cause.hasInterrupts(cause)
                 return Effect.andThen(
                   Scope.close(attemptScope, Pull.doneExitFromCause(cause)),
                   retry

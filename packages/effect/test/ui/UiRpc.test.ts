@@ -267,7 +267,18 @@ describe("UiRpc", () => {
       assert.deepStrictEqual(exit, Exit.fail(new UiRpc.UiRpcError({ kind: "SocketCloseError", code: 1011 })))
       yield* advance(5000)
       assert.strictEqual(opened.length, 5)
-      assert.deepStrictEqual(bufferSizes, [1, 1, 1, 1, 1])
+
+      // A defect alongside a dropped connection reaches the watcher instead of reconnecting.
+      const watcher = yield* Effect.forkScoped(Stream.runDrain(WatchTodo.changes({ id: 3 })))
+      yield* flush
+      Queue.offerUnsafe(opened[5], { id: 3, title: "v1" })
+      yield* flush
+      Queue.failCauseUnsafe(opened[5], Cause.combine(Cause.fail(drop), Cause.die("boom")))
+      yield* advance(5000)
+      const watched = watcher.pollUnsafe()
+      assert.isTrue(watched !== undefined && Exit.isFailure(watched) && Cause.hasDies(watched.cause))
+      assert.strictEqual(opened.length, 6)
+      assert.deepStrictEqual(bufferSizes, [1, 1, 1, 1, 1, 1])
     }).pipe(Effect.provide(Layer.merge(WatchTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
   })
 
