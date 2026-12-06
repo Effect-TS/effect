@@ -66,7 +66,7 @@ export interface Host<N = any> {
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
-  /** Empty `parent` if `count`, the number of nodes the renderer placed there, is all it holds. */
+  /** Empty `parent` and return `true` if the `count` nodes the renderer placed there are all it holds. */
   readonly clear?: ((parent: N, count: number) => boolean) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
@@ -1458,26 +1458,14 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
-  let count = 0
+  const nodes: Array<unknown> = []
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
-    count += countOf(olds[index]!)
+    nodesOf(olds[index]!, nodes)
   }
-  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, count)) {
-    for (let index = 0; index < olds.length; index++) {
-      unplace(host, parent, olds[index]!)
-    }
+  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, nodes.length)) {
+    for (const node of nodes) host.remove(parent, node)
   }
-}
-
-const countOf = (rec: Rec): number => {
-  if (rec.node !== undefined) return 1
-  if (rec.kids === undefined) return countOf(rec.inst.rendered!)
-  let count = 0
-  for (let index = 0; index < rec.kids.length; index++) {
-    count += countOf(rec.kids[index]!)
-  }
-  return count
 }
 
 /** @internal */
