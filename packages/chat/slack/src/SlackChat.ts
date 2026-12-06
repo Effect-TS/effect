@@ -248,6 +248,10 @@ export class SlackChat extends Context.Service<SlackChat, {
  * - A thread root whose subtype is not a message, such as an agent-view
  *   chat's `assistant_app_thread` root, is treated as deleted: `opener`
  *   gives `None` and history starts at the first reply.
+ * - Slack pages thread replies oldest first and channel history newest
+ *   first, so a `backward` thread read or a `forward` channel read
+ *   collects everything before it emits. Apps distributed outside the
+ *   Marketplace may make 1 history request a minute, of 15 messages.
  * - Edits to one message are at least 3 seconds apart.
  * - After a 429 on a stream append or an edit, the next write to that
  *   message waits for the retry-after, and later writes to it wait twice
@@ -688,14 +692,8 @@ export const withPostOptions: {
  * - `fetchMessage` and `history` ask Slack for `include_all_metadata`,
  *   which needs no scope beyond the `*:history` ones. An inbound event's
  *   message has metadata only when Slack sent it with the event.
- * - Every part of a `ChatMarkdown` reply carries the same metadata, so a
- *   forward read finds the parts in order.
- * - In a thread, read `forward` from a message known to come before the
- *   post. Slack pages thread replies oldest first, so the read stops as soon
- *   as the stream does.
- * - In a channel, read `backward` and cap it with `Stream.take`. Slack pages
- *   channel history newest first, so a `forward` read collects every message
- *   after `from` before it emits the first.
+ * - Look in one page of `history`: `forward` from an earlier message in a
+ *   thread, `backward` capped with `Stream.take` in a channel.
  *
  * **Gotchas**
  *
@@ -705,49 +703,33 @@ export const withPostOptions: {
  *   read may stop short, and Slack still posts a message whose metadata it
  *   drops, for example one that fails the schema declared in the app manifest.
  * - For a post with files, a hit confirms the message, not its attachments.
- * - Slack limits apps distributed outside the Marketplace to 1 history request
- *   a minute and 15 messages a page, so keep a lookup to one page.
  *
  * **Example** (Finding a reply after an uncertain post)
  *
  * ```ts
  * import { SlackChat } from "@effect/chat-slack"
  * import { Effect, Option, Stream } from "effect"
- * import { Chat, type ChatThread } from "effect/chat"
+ * import { Chat, type ChatMessage, type ChatThread } from "effect/chat"
  *
- * const stamp = (outboxId: string) =>
- *   SlackChat.withPostOptions({ metadata: { eventType: "outbox_post", payload: { outboxId } } })
- *
- * // `before` is a message in the thread known to precede the attempt,
+ * // `before` is a message in the thread known to precede the post,
  * // such as the message being answered.
- * const findPosted = Effect.fnUntraced(
- *   function*(thread: ChatThread.ChatThread, before: string, outboxId: string) {
- *     const chat = yield* Chat.Chat
- *     return yield* chat.history(thread, { direction: "forward", from: before }).pipe(
- *       Stream.take(15),
- *       Stream.filter((message) =>
- *         message.author.isSelf &&
- *         Option.exists(
- *           SlackChat.metadata(message),
- *           (metadata) => metadata.eventType === "outbox_post" && metadata.payload.outboxId === outboxId
- *         )
- *       ),
- *       Stream.runHead
- *     )
- *   }
- * )
- *
  * const reply = Effect.fnUntraced(
  *   function*(thread: ChatThread.ChatThread, before: string, outboxId: string) {
  *     const chat = yield* Chat.Chat
+ *     const isOurs = (message: ChatMessage.ChatMessage) =>
+ *       message.author.isSelf &&
+ *       Option.exists(SlackChat.metadata(message), (metadata) => metadata.payload.outboxId === outboxId)
  *     return yield* chat.post(thread, { markdown: "Done" }).pipe(
- *       stamp(outboxId),
+ *       SlackChat.withPostOptions({ metadata: { eventType: "outbox_post", payload: { outboxId } } }),
  *       Effect.map((posted) => posted.id),
- *       // On a miss, the post stays uncertain.
  *       Effect.catchIf(
  *         (error) => error.retry === "uncertain",
  *         (error) =>
- *           findPosted(thread, before, outboxId).pipe(
+ *           chat.history(thread, { direction: "forward", from: before }).pipe(
+ *             Stream.take(15),
+ *             Stream.filter(isOurs),
+ *             Stream.runHead,
+ *             // On a miss, the post stays uncertain.
  *             Effect.flatMap(Option.match({
  *               onNone: () => Effect.fail(error),
  *               onSome: (message) => Effect.succeed(message.id)
