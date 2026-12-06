@@ -559,6 +559,42 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(90)
     }).pipe(Effect.scoped))
 
+  it.effect("restores a Back scroll the shorter fallback-font page clamped once web fonts load", () =>
+    Effect.gen(function*() {
+      // Happy DOM has no layout or FontFaceSet; stand in for a page shortened by fallback fonts.
+      let maxY = Infinity
+      const scrollTo = window.scrollTo.bind(window)
+      const clamp = vi.spyOn(window, "scrollTo").mockImplementation(
+        ((x: number, y: number) => scrollTo(x, Math.min(y, maxY))) as typeof window.scrollTo
+      )
+      let loaded!: () => void
+      const fonts = {
+        status: "loading",
+        ready: new Promise<void>((resolve) => (loaded = resolve))
+      }
+      Object.defineProperty(document, "fonts", { configurable: true, value: fonts })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          clamp.mockRestore()
+          delete (document as { fonts?: unknown }).fonts
+        })
+      )
+      const { app } = yield* start("/")
+      window.scrollTo(0, 2000)
+      clickReporting(link(app, "Person 1"))
+      yield* tick
+      maxY = 1972
+      window.history.back()
+      yield* tick
+      expect(window.scrollY).toBe(1972)
+
+      maxY = Infinity
+      fonts.status = "loaded"
+      loaded()
+      yield* tick
+      expect(window.scrollY).toBe(2000)
+    }).pipe(Effect.scoped))
+
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>
     Effect.gen(function*() {
       const frames = manualFrames()
