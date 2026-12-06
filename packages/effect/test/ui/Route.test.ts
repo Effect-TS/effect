@@ -93,6 +93,42 @@ describe("Route", () => {
     )
   })
 
+  it("handles malformed query escapes per field", () => {
+    let calls = 0
+    const routes = Route.union({
+      Search: Route.make("/search", {
+        search: {
+          q: Schema.String.pipe(
+            Schema.withDecodingDefaultKey(Effect.sync(() => `default ${++calls}`))
+          )
+        }
+      }),
+      Required: Route.make("/req", { search: { q: Schema.String } }),
+      NotFound: Route.make("/*")
+    })
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q%=1&q=ok&ref=%E0%A4")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: "ok" } },
+        redirected: false,
+        notFound: false,
+        invalid: []
+      }
+    )
+    const before = calls
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q=%")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: `default ${before + 1}` } },
+        redirected: false,
+        notFound: false,
+        invalid: ["q"]
+      }
+    )
+    assert.strictEqual(calls, before + 1)
+    assert.isTrue(Option.getOrThrow(routes.resolve("/req?q=%")).notFound)
+  })
+
   it("decodes a lone value into an array field", () => {
     const routes = Route.union({
       Tags: Route.make("/", {
@@ -236,6 +272,22 @@ describe("Route", () => {
       notFound: false,
       invalid: []
     })
+  })
+
+  it("omits keys with malformed query values from redirect search data", () => {
+    let seen: Readonly<Record<string, string | ReadonlyArray<string>>> | undefined
+    const routes = Route.union(
+      {
+        Home: Route.make("/"),
+        NotFound: Route.make("/*")
+      },
+      Route.redirect("/old", (_params, search) => {
+        seen = search
+        return { _tag: "Home", params: {}, search: {} }
+      })
+    )
+    assert.isTrue(Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=%")).redirected)
+    assert.deepStrictEqual({ ...seen }, { a: "1" })
   })
 
   it("reports notFound when the URL resolves to the catch-all", () => {
