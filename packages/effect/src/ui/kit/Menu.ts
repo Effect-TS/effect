@@ -122,8 +122,8 @@
  * direction, Enter and Space open it, and in the submenu the arrow key
  * back in the submenu's direction closes it. Escape
  * closes the popup, or with `closeParentOnEsc` the whole menu, and Tab
- * closes it and moves focus on from the trigger. Apart from Escape, keys
- * held with Alt, Ctrl or Meta are left to the browser.
+ * closes it and moves focus on from the trigger. Keys held with Alt, Ctrl
+ * or Meta, Escape included, are left to the browser.
  *
  * With a filter, focus stays in the input and the highlighted item is its
  * `aria-activedescendant`. The arrow keys move the highlight, Enter picks
@@ -1691,7 +1691,7 @@ const watch = (
       const field = input()
       if (field === null || event.target !== field || event.isComposing) return
       // The input's handler takes every key, so its Escape is cancelled here for the document listener to skip.
-      if (event.key === "Escape") return event.preventDefault()
+      if (event.key === "Escape" && !chord) return event.preventDefault()
       const item = current.active === null
         ? null
         : document.getElementById(current.active)
@@ -2069,7 +2069,8 @@ const watch = (
             node,
             signal,
             () => send(MenuMessage.PressedKey({ key: "Escape", action: null })),
-            open
+            open,
+            true
           )
         }
         document.addEventListener("mouseout", onTriggerLeave, {
@@ -3389,11 +3390,10 @@ export const Menu = Html.component({
     const keyMessage = (action: ItemAction | null) => (event: Html.KeyPayload) =>
       event.composing || (event.key === "Enter" && action?.kind === "link")
         ? undefined
-        : event.key === "Escape" ||
-            (!event.alt && !event.ctrl && !event.meta &&
-              (event.key.startsWith("Arrow") || event.key === "Home" ||
-                event.key === "End" || event.key === "Enter" ||
-                Typeahead.isPrintable(event)))
+        : !event.alt && !event.ctrl && !event.meta &&
+            (event.key.startsWith("Arrow") || event.key === "Home" ||
+              event.key === "End" || event.key === "Enter" ||
+              event.key === "Escape" || Typeahead.isPrintable(event))
         ? MenuMessage.PressedKey({ key: event.key, action })
         : undefined
 

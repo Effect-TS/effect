@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Leave Alt, Ctrl and Meta key chords, such as Alt+ArrowLeft, to the browser on `Select`, `Menu` and `Combobox` triggers, popups and chips instead of handling and cancelling them; Escape still closes.
+Leave Alt, Ctrl and Meta key chords, such as Alt+ArrowLeft or Ctrl+Escape, to the browser on `Select` and `Menu`, and on `Combobox` triggers and chips, instead of handling and cancelling them.
