@@ -1240,6 +1240,28 @@ describe("Cache", () => {
           assert.deepStrictEqual(results, [1, 2, 3])
         }))
 
+      it.effect("refresh publishes its value after forked children shut down", () =>
+        Effect.gen(function*() {
+          let seen: number | undefined
+          const cache: Cache.Cache<string, number> = yield* Cache.make({
+            capacity: 10,
+            lookup: Effect.fnUntraced(function*(key: string) {
+              yield* Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Cache.get(cache, key).pipe(Effect.tap((value) => Effect.sync(() => seen = value)))
+                ),
+                Effect.forkChild({ startImmediately: true })
+              )
+              return 1
+            })
+          })
+
+          yield* Cache.set(cache, "k", 0)
+          assert.strictEqual(yield* Cache.refresh(cache, "k"), 1)
+          assert.strictEqual(seen, 0)
+          assert.strictEqual(yield* Cache.get(cache, "k"), 1)
+        }))
+
       it.effect(
         "refresh over a cached value keeps it readable and does not lose invalidations during lookup startup",
         () =>

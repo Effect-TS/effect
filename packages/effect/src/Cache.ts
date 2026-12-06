@@ -456,43 +456,38 @@ const runLookup = <Key, A, E, R>(
   }
   // Count the first waiter before lookup can resume other callers.
   const joined = entry.await(fiber)
-  // Runs when the lookup effect exits, before its forked children are interrupted. A zero TTL
-  // removes the entry then, so the next get can start a new lookup while that shutdown is still running.
-  const finalize = (exit: Exit.Exit<A, E>): undefined => {
+  let ttl: Duration.Duration | undefined
+  // Runs after forked children shut down, so the previous value stays readable until then.
+  const settle = (): void => {
     entry.onInterrupt = undefined
-    if (effect.exitHasInterrupts(exit)) {
+    if (ttl === undefined) {
       removeEntry(self, key, entry)
-      return
-    }
-    let ttl: Duration.Duration
-    try {
-      ttl = self.timeToLive(exit, key)
-    } catch (defect) {
-      removeEntry(self, key, entry)
-      throw defect
-    }
-    if (Duration.isZero(ttl)) {
+    } else if (Duration.isZero(ttl)) {
       if (existing) MutableHashMap.remove(self.map, key)
       else removeEntry(self, key, entry)
-      return
-    }
-    if (Duration.isFinite(ttl)) {
-      entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-    }
-    if (existing) {
-      MutableHashMap.set(self.map, key, entry)
-      checkCapacity(self)
+    } else {
+      if (Duration.isFinite(ttl)) {
+        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+      }
+      if (existing) {
+        MutableHashMap.set(self.map, key, entry)
+        checkCapacity(self)
+      }
     }
   }
   let lookup: Effect.Effect<A, E, R>
   try {
-    lookup = effect.onExitPrimitive(self.lookup(key), finalize)
+    // Compute TTL inside the lookup so a throwing timeToLive fails every waiter.
+    lookup = effect.onExitPrimitive(self.lookup(key), (exit) => {
+      if (!effect.exitHasInterrupts(exit)) ttl = self.timeToLive(exit, key)
+      return undefined
+    })
   } catch (error) {
-    entry.onInterrupt = undefined
-    removeEntry(self, key, entry)
     lookup = core.exitDie(error)
   }
   entry.fiber.evaluate(lookup as any)
+  if (entry.fiber.pollUnsafe()) settle()
+  else entry.fiber.addObserver(settle)
   if (!existing) {
     checkCapacity(self)
   }
