@@ -3441,11 +3441,14 @@ export const Menu = Html.component({
         hidden: flag(!shownItem),
         "data-menu-item": value
       })
-      const own = onHover(
-        checks ? checkedAttrs(attrs, item.checked === true) : attrs,
-        () => hovers && !active ? MenuMessage.EnteredItem({ value }) : undefined,
-        () => hovers ? MenuMessage.LeftItem() : undefined
-      )
+      const base = checks ? checkedAttrs(attrs, item.checked === true) : attrs
+      const own = (hovers
+        ? onHover(
+          base,
+          () => active ? undefined : MenuMessage.EnteredItem({ value }),
+          MenuMessage.LeftItem()
+        )
+        : base)
         .on("mousedown", MenuMessage.PressedItem())
         .on(
           "mouseup",
