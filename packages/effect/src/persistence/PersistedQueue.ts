@@ -1790,8 +1790,12 @@ export const makeStorageSql: (
   // rows under a fresh lock, so a settlement only matches the acquisition it
   // belongs to, even after the same store re-claims a lapsed row.
   const held = new Set<Element>()
+  const heldLatch = Latch.makeUnsafe()
   const refreshLocks: Effect.Effect<void, SqlError> = Effect.suspend((): Effect.Effect<void, SqlError> => {
-    if (held.size === 0) return Effect.void
+    if (held.size === 0) {
+      heldLatch.closeUnsafe()
+      return Effect.void
+    }
     const sequences = new Set<number | string>()
     const locks = new Set<string>()
     for (const element of held) {
@@ -1864,7 +1868,13 @@ export const makeStorageSql: (
   yield* refreshLocks.pipe(
     Effect.tapCause(Effect.logWarning),
     Effect.retry(Schedule.spaced(500)),
-    Effect.schedule(Schedule.fixed(lockRefreshInterval)),
+    Effect.schedule(
+      Schedule.fixed(lockRefreshInterval).pipe(
+        Schedule.while(() => heldLatch.isOpen())
+      )
+    ),
+    heldLatch.whenOpen,
+    Effect.forever,
     Effect.annotateLogs({
       package: "@effect/sql",
       module: "SqlPersistedQueue",
@@ -2022,6 +2032,7 @@ export const makeStorageSql: (
             row.lock = lock
             held.add(row)
           }
+          heldLatch.openUnsafe()
           yield* Queue.offerAll(queue, results)
           yield* takenLatch.await
           yield* Effect.yieldNow
