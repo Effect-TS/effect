@@ -71,7 +71,6 @@ function loaded(
       unwatch()
       watched.delete(rec)
     }
-    if (rec.inst !== owner || owner.closed) return
     Kernel.settle(owner, rec, at)
   })
   watched.set(rec, unwatch)
