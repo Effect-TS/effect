@@ -126,8 +126,20 @@ const trimEnd = (text: string, characters: string): string => {
   return text.slice(0, end)
 }
 
+// Unlike `String.prototype.trim`, keeps Unicode spaces such as U+00A0, which CommonMark treats as content.
+const trim = (text: string, characters: string): string => {
+  let start = 0
+  while (start < text.length && characters.includes(text[start])) {
+    start++
+  }
+  return trimEnd(text.slice(start), characters)
+}
+const reNonBlank = /[^ \t\n]/
+const isBlank = (text: string): boolean => !reNonBlank.test(text)
+
 const splitRow = (row: string): Array<string> => {
-  const trimmed = row.trim().replace(/^\|/, "")
+  // Leading spaces stay in the first cell, which is trimmed below.
+  const trimmed = trimEnd(row, " \t").replace(/^[ \t]*\|/, "")
   const cells: Array<string> = []
   let current = ""
   let closed = false
@@ -146,7 +158,7 @@ const splitRow = (row: string): Array<string> => {
   if (!closed) {
     cells.push(current)
   }
-  return cells.map((cell) => cell.trim())
+  return cells.map((cell) => trim(cell, " \t"))
 }
 
 const decodeEntity = (entity: string): string => {
@@ -409,7 +421,8 @@ const emails = (node: RawInline): Array<RawInline> => {
 const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 
 // Lowering then raising the case folds a label as CommonMark matches it, so "ẞ" matches "SS".
-const normalizeLabel = (label: string): string => label.trim().replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
+const normalizeLabel = (label: string): string =>
+  trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
 /**
  * Parses the whole source, keeping every unsupported construct as text, and
@@ -584,7 +597,7 @@ export const parse = (
         continue
       }
       const definition = reDefinition.exec(block.text)
-      if (definition === null || definition[1].trim() === "") {
+      if (definition === null || isBlank(definition[1])) {
         return
       }
       definitions.add(normalizeLabel(definition[1]))
@@ -596,7 +609,7 @@ export const parse = (
     block.open = false
     if (block.type === "paragraph") {
       stripDefinitions(block)
-      if (block.text.trim() === "" && block.definitions === "") {
+      if (isBlank(block.text) && block.definitions === "") {
         remove(block)
       }
     } else if (block.type === "comment") {
@@ -766,7 +779,7 @@ export const parse = (
     }
     if (
       container.type === "paragraph" &&
-      line.slice(nextNonspace + marker[0].length).trim() === ""
+      isBlank(line.slice(nextNonspace + marker[0].length))
     ) {
       return null
     }
@@ -793,7 +806,7 @@ export const parse = (
       return CONTAINER
     },
     () => {
-      const match = indented ? null : /^#{1,6}(?:[ \t]+|$)/.exec(rest())
+      const match = indented ? null : /^(#{1,6})(?:[ \t]+|$)/.exec(rest())
       if (match === null) {
         return NONE
       }
@@ -805,7 +818,7 @@ export const parse = (
       const closed = trimEnd(text, " \t")
       const opened = trimEnd(closed, "#")
       addChild("heading", {
-        level: match[0].trim().length as Markdown.HeadingLevel
+        level: match[1].length as Markdown.HeadingLevel
       }).text = opened.length < closed.length && (opened === "" || isSpaceOrTab(opened.at(-1)))
         ? trimEnd(opened, " \t")
         : text
@@ -857,7 +870,7 @@ export const parse = (
       }
       closeUnmatched()
       stripDefinitions(container)
-      if (container.text.trim() === "") {
+      if (isBlank(container.text)) {
         return NONE
       }
       container.type = "heading"
@@ -1913,7 +1926,7 @@ export const parse = (
     switch (block.type) {
       case "heading": {
         const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
-        return block.definitions === "" ? heading : [literalParagraph(block.definitions.trimEnd()), heading]
+        return block.definitions === "" ? heading : [literalParagraph(trimEnd(block.definitions, " \t\n")), heading]
       }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
@@ -1980,7 +1993,7 @@ export const parse = (
           return { _tag: "Paragraph", content: inlines }
         }
         if (inlines.length === 0) {
-          return literalParagraph(block.definitions.trimEnd())
+          return literalParagraph(trimEnd(block.definitions, " \t\n"))
         }
         return { _tag: "Paragraph", content: tidy([{ _tag: "Text", value: block.definitions }, ...inlines]) }
       }
