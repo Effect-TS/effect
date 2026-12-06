@@ -933,13 +933,52 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
     occurrences.set(key, index + 1)
     return index
   }
+  // Count hidden descendants so later indices stay stable. Traversal order
+  // does not matter because only the final counts are used.
+  const skip = (nodes: ReadonlyArray<Block | Inline>): void => {
+    const stack = [nodes]
+    for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+      for (const node of next) {
+        switch (node._tag) {
+          case "CodeBlock":
+            nextOccurrence("CodeBlock")
+            break
+          case "Island":
+            nextOccurrence(`Island:${node.name}`)
+            stack.push(node.blocks)
+            break
+          case "InlineIsland":
+            nextOccurrence(`Island:${node.name}`)
+            stack.push(node.content)
+            break
+          case "List":
+            for (const item of node.items) stack.push(item.blocks)
+            break
+          case "Blockquote":
+            stack.push(node.blocks)
+            break
+          case "Table":
+            for (const row of [node.headerRow, ...node.bodyRows]) {
+              for (const cell of row.cells) stack.push(cell.content)
+            }
+            break
+          case "Heading":
+          case "Paragraph":
+          case "Emphasis":
+          case "Strong":
+          case "Strikethrough":
+          case "Link":
+            stack.push(node.content)
+        }
+      }
+    }
+  }
   const island = (
     node: Island | InlineIsland,
     islands: Islands<Msg, R> | undefined,
     option: "islands" | "inlineIslands",
     content: () => InlineContent<Msg, R>
   ): View.Content<Msg, R> | undefined => {
-    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
     const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
     if (view === undefined) {
       warnOnce(
@@ -947,8 +986,10 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
         () =>
           `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
       )
+      skip([node])
       return undefined
     }
+    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
     return view(h, node.attributes, content(), occurrenceIndex)
   }
   const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.flatMap((node) => inline(node) ?? [])

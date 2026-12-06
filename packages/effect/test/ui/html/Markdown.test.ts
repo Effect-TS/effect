@@ -191,6 +191,50 @@ it.layer(TestHost.layer())("view", (it) => {
       assert.deepStrictEqual(received, [0, 1])
     }))
 
+  it.effect("keeps occurrence indices stable when an island without a view hides its content", () =>
+    Effect.gen(function*() {
+      const warn = yield* spyWarn
+      const received: Array<string> = []
+      yield* render(
+        parseMarkdown(
+          lines(
+            ":::Wrapper",
+            "::Note",
+            "",
+            "Hidden :HiddenChild{}",
+            "",
+            "```text",
+            "hidden",
+            "```",
+            ":::",
+            "",
+            "::Note",
+            "",
+            "```text",
+            "visible",
+            "```"
+          )
+        ),
+        {
+          islands: {
+            Note: (h, _attributes, _content, index) => {
+              received.push(`Note-${index}`)
+              return h.span
+            }
+          },
+          views: {
+            CodeBlock: (h, _codeBlock, index) => {
+              received.push(`Code-${index}`)
+              return h.pre
+            }
+          }
+        }
+      )
+
+      assert.deepStrictEqual(received, ["Note-1", "Code-1"])
+      expect(warn.mock.calls).toStrictEqual([[expect.stringContaining("No island view registered for \"Wrapper\"")]])
+    }))
+
   it.effect("renders registered islands with attributes, nested content, and per-name occurrence indices", () =>
     Effect.gen(function*() {
       const received: Array<number> = []
