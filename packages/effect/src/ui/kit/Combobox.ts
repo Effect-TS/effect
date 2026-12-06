@@ -143,7 +143,8 @@
  *
  * With `inputInPopup`, ArrowDown and ArrowUp on the trigger open the
  * popup, and typing a letter on the closed trigger selects the next
- * matching item without opening.
+ * matching item without opening. On the trigger and on a chip, keys held
+ * with Alt, Ctrl or Meta are left to the browser.
  *
  * Form:
  *

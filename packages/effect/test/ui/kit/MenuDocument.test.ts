@@ -516,6 +516,13 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(share, "Enter")
       yield* tick
       assert.strictEqual(document.activeElement, item("email"))
+      assert.isFalse(
+        keydown(item("email"), "Escape", { ctrlKey: true }).defaultPrevented
+      )
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, item("email"))
       keydown(item("email"), "Escape")
       yield* tick
       assert.isFalse(shown("share-positioner"))
@@ -611,6 +618,9 @@ describe("Menu in a document", { concurrent: false }, () => {
       input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
       keydown(input, "ArrowDown")
+      yield* tick
+      assert.isFalse(keydown(input, "Enter", { ctrlKey: true }).defaultPrevented)
+      assert.isFalse(keydown(input, "Escape", { ctrlKey: true }).defaultPrevented)
       yield* tick
       keydown(input, "Enter")
       yield* tick

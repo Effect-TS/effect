@@ -775,6 +775,8 @@ describe("Combobox", () => {
         "aria-labelledby": labelId
       })
       assert.deepInclude(scene.get(list).attrs, { "aria-labelledby": labelId })
+      scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
+        .expectIgnored()
       scene.fire(trigger, "keydown", key("g")).emitted(picked("grape", "none"))
       scene.resolve(Typeahead.WaitReset, undefined)
       scene.props({ ...props, value: "grape" })

@@ -323,6 +323,8 @@ describe("Select", () => {
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
       assert.strictEqual(partsOf(scene).highlighted, "solar")
+      scene.fire(trigger, "keydown", key("Escape", { ctrl: true }))
+        .expectIgnored()
       scene.fire(trigger, "keydown", key("Escape")).emitted(
         dismissed("escape-key")
       ).expectDefaultPrevented()
@@ -342,6 +344,7 @@ describe("Select", () => {
       step("ArrowDown", "solar")
       step("Home", "light")
       scene.fire(popup, "keydown", key("ArrowLeft")).expectIgnored()
+      scene.fire(popup, "keydown", key("Escape", { meta: true })).expectIgnored()
       scene.fire(popup, "keydown", key("Tab")).expectIgnored()
       scene.fire(popup, "keydown", key("Tab", { shift: true })).emitted(
         dismissed("focus-out")

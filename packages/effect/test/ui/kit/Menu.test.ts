@@ -466,6 +466,8 @@ describe("Menu", () => {
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Menu, { open: false, items }, standIn)
       scene.fire(trigger, "keydown", key("Enter")).expectIgnored()
+      scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
+        .expectIgnored()
       scene.fire(trigger, "click", pointer("mouse")).expectIgnored()
       scene.fire(trigger, "click", pointer("")).emitted(
         highlighted("copy", "none"),
