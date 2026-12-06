@@ -543,6 +543,23 @@ describe("parseMarkdown", () => {
       }
     ])
   })
+
+  it("strips only spaces and tabs from paragraph and table cell edges, keeping Unicode spaces", () => {
+    const text = (value: string) => [{ _tag: "Text", value }]
+    for (const space of ["\u00a0", "\u3000"]) {
+      expect(parseMarkdown(lines(space, "", ` ${space}a${space} `, "", "| a |", "| - |", `| ${space} |`)).blocks)
+        .toStrictEqual([
+          { _tag: "Paragraph", content: text(space) },
+          { _tag: "Paragraph", content: text(`${space}a${space}`) },
+          {
+            _tag: "Table",
+            alignments: ["None"],
+            headerRow: { _tag: "TableRow", cells: [{ _tag: "TableCell", content: text("a") }] },
+            bodyRows: [{ _tag: "TableRow", cells: [{ _tag: "TableCell", content: text(space) }] }]
+          }
+        ])
+    }
+  })
 })
 
 describe("parseMarkdownWithFrontmatter", () => {
