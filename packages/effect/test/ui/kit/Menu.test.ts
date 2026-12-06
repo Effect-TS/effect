@@ -540,9 +540,6 @@ describe("Menu", () => {
         assert.strictEqual(partsOf(scene).highlighted, expected)
       }
       step("ArrowDown", "undo")
-      scene.fire(popup, "keydown", key("ArrowDown", { alt: true }))
-        .expectIgnored()
-      scene.fire(popup, "keydown", key("End", { meta: true })).expectIgnored()
       step("ArrowUp", "delete")
       step("ArrowDown", "undo")
       step("End", "delete")

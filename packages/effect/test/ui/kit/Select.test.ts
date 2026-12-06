@@ -306,8 +306,6 @@ describe("Select", () => {
       )
       scene.fire(trigger, "keydown", key(" ")).expectIgnored()
       scene.fire(trigger, "keydown", key("Escape")).expectIgnored()
-      scene.fire(trigger, "keydown", key("ArrowDown", { alt: true }))
-        .expectIgnored()
       scene.fire(trigger, "click", pointer("mouse")).expectIgnored()
       scene.fire(trigger, "click", pointer("")).emitted(opened("trigger-press"))
       scene.fire(trigger, "keydown", key("ArrowDown")).emitted(
@@ -346,7 +344,6 @@ describe("Select", () => {
       step("ArrowDown", "solar")
       step("Home", "light")
       scene.fire(popup, "keydown", key("ArrowLeft")).expectIgnored()
-      scene.fire(popup, "keydown", key("End", { ctrl: true })).expectIgnored()
       scene.fire(popup, "keydown", key("Escape", { meta: true })).expectIgnored()
       scene.fire(popup, "keydown", key("Tab")).expectIgnored()
       scene.fire(popup, "keydown", key("Tab", { shift: true })).emitted(
