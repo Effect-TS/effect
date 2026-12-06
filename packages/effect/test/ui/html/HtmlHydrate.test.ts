@@ -931,26 +931,36 @@ describe("HtmlHydrate", () => {
       return [() => loaded.then(() => module), release] as const
     }
 
+    const Failed = UiSchema.TaggedEnum({ Failed: {} })
+    const Placed = Html.component({
+      name: "Section",
+      model: Schema.Null,
+      message: Failed
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        h.section(
+          Panel.render(h, {
+            key: "p",
+            props: {},
+            fallback: (result) => h.p(result._tag === "Failure" ? "failed" : "loading")
+          })
+        )
+    })
+    const Section = Placed.pipe(Component.provide(Gate))
+    const App = Html.component({
+      name: "App",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.main(Section(h, {}))
+    }).pipe(Component.provide(Panel.toLayer(List)))
+
     it.effect("keeps a Feature's nodes while its owner's Layer builds, then adopts them", () =>
       Effect.gen(function*() {
-        const Section = Html.component({
-          name: "Section",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.section(Panel.render(h, { key: "p", props: {}, fallback: () => h.p("loading") }))
-        }).pipe(Component.provide(Gate))
-        const App = Html.component({
-          name: "App",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.main(Section(h, {}))
-        }).pipe(Component.provide(Panel.toLayer(List)))
         const rendered = yield* HtmlServer.renderToHtml(App, {})
         const open = yield* gate
         const app = yield* container(rendered.html)
@@ -962,6 +972,37 @@ describe("HtmlHydrate", () => {
         yield* root.adopted
         sameElements(app, server)
         assert.strictEqual(comments(app), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("replaces a Feature's held nodes with its fallback when its owner's Layer fails", () =>
+      Effect.gen(function*() {
+        let gate: Effect.Effect<void, string> = Effect.void
+        const Failing = Component.provide(Placed, Layer.effectDiscard(Effect.suspend(() => gate)), {
+          onFailure: () => Failed.Failed()
+        })
+        const App = Html.component({
+          name: "App",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.main(Failing(h, {}))
+        }).pipe(Component.provide(Panel.toLayer(List)))
+        const rendered = yield* HtmlServer.renderToHtml(App, {})
+        const latch = yield* Deferred.make<void>()
+        gate = Effect.andThen(Deferred.await(latch), Effect.fail("offline"))
+        const app = yield* container(rendered.html)
+        const server = [...app.querySelectorAll("*")]
+        const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+        yield* tick
+        sameElements(app, server)
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        assert.strictEqual(app.innerHTML, "<main><section><p>failed</p></section></main>")
+        const [main, section] = server
+        assert.strictEqual(app.querySelector("main"), main)
+        assert.strictEqual(app.querySelector("section"), section)
       }).pipe(Effect.scoped))
 
     it.effect("keeps a bound Feature child's nodes while its owner's Layer builds, then adopts them", () =>

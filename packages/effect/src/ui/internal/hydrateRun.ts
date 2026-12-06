@@ -1,7 +1,9 @@
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import type * as Component from "../Component.ts"
+import { TypeId as FeatureId } from "../Feature.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
@@ -118,6 +120,10 @@ const decodeRoot = (
   state["~deferred"]?.includes(path) === true || !Object.hasOwn(state, path)
     ? undefined
     : decode(component, state, path, shipped)
+
+// What a Feature resolves to once its owner's Layer has built.
+const implementationOf = (env: Kernel.Env, feature: any): Kernel.Runnable | undefined =>
+  env.ctx === undefined ? undefined : (Context.getOrUndefined(env.ctx, feature) as any)?.component
 
 const noEvents: ReadonlyArray<unknown> = []
 
@@ -236,14 +242,15 @@ export const make = (
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
-    // A served lazy child keeps the server's nodes while its module loads.
+    // A served lazy child keeps the server's nodes while its module loads, a Feature while its owner's Layer builds.
     const pending = lazy.isLazy(component)
-    if (pending && !served) return false
+    const feature = !pending && FeatureId in component
+    if ((pending || feature) && !served) return false
     const from = state as Saved
     if (!served || from[path] === undefined) {
       return fallback?.(owner, rec, at, component) === true
     }
-    const exit = pending ? undefined : decode(component, from, path, shipped()?.lookup)
+    const exit = pending || feature ? undefined : decode(component, from, path, shipped()?.lookup)
     if (exit !== undefined && Exit.isExit(exit)) {
       decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
       return false
@@ -303,6 +310,16 @@ export const make = (
       }
       component.preload().then(loaded)
       drops.set(rec, [owner, loaded])
+    } else if (feature) {
+      // Runs once: when the owner's Layer settles, or when the child is replaced first.
+      const ready = () => {
+        if (!drops.delete(rec)) return
+        const page = implementationOf(owner.env, component)
+        if (rec.inst !== owner || page === undefined) return go(Exit.interrupt())
+        run(decode(page, from, path, shipped()?.lookup))
+      }
+      owner.env.waiting.push(ready)
+      drops.set(rec, [owner, ready])
     } else run(exit!)
     return true
   }
@@ -322,7 +339,8 @@ export const make = (
         tree.defer = (owner, rec, path, component, go) => {
           const outer = defer?.(owner, rec, path, component, go)
           if (outer !== undefined || decoded.has(path) || !serves(owner, path)) return outer
-          const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+          const feature = FeatureId in (component as object)
+          const page = feature ? undefined : lazy.componentOf(component) as Kernel.Runnable | undefined
           const first = page && decode(page, state, path, shipped()?.lookup)
           if (first !== undefined && Exit.isExit(first)) {
             decoded.set(path, Exit.isSuccess(first) ? first.value : undefined)
@@ -353,14 +371,18 @@ export const make = (
             })
           if (fiber !== undefined) fiber.addObserver(resume)
           else {
-            // Decodes once its module loads.
-            ;(component as unknown as Component.Lazy.Any).preload().then(() => {
-              const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+            // Decodes once its module loads, or its owner's Layer builds.
+            const ready = () => {
+              const page = feature
+                ? implementationOf(owner.env, component)
+                : lazy.componentOf(component) as Kernel.Runnable | undefined
               if (page === undefined || !held.has(key)) return resume(Exit.interrupt())
               const next = decode(page, state, path, shipped()?.lookup)
               if (Exit.isExit(next)) resume(next)
               else (fiber = next).addObserver(resume)
-            })
+            }
+            if (feature) owner.env.waiting.push(ready)
+            else (component as unknown as Component.Lazy.Any).preload().then(ready)
           }
           // The binding ends first: hydration no longer waits for it, nor for its decode to stop.
           return () => {

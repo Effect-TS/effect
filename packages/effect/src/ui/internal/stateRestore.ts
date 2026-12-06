@@ -5,6 +5,7 @@ import type * as Fiber from "../../Fiber.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
 import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
+import { TypeId as FeatureId } from "../Feature.ts"
 import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
@@ -244,7 +245,7 @@ export const make = (options: Options): StateRestore => {
       }
     }
     const component = lazy.componentOf(held.component)
-    if (component === undefined) return
+    if (component === undefined || FeatureId in component) return
     const restore = component.definition.restore
     const state = saved[path]
     if (state === undefined || restore === false) return
@@ -290,7 +291,7 @@ export const make = (options: Options): StateRestore => {
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
-    if (lazy.isLazy(component)) return false
+    if (lazy.isLazy(component) || FeatureId in component) return false
     const path = (at || owner.path) + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
@@ -403,7 +404,7 @@ export const make = (options: Options): StateRestore => {
       tree.defer = (owner, rec, path, resolved, go) => {
         const component = resolved as unknown as Component.Any
         const outer = defer?.(owner, rec, path, resolved, go)
-        if (outer !== undefined || lazy.isLazy(component)) return outer
+        if (outer !== undefined || lazy.isLazy(component) || FeatureId in component) return outer
         return later(owner, rec, path, undefined, component, go)
       }
     }

@@ -275,7 +275,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (FeatureId in component) {
     const ctx = env.ctx
     if (ctx === undefined) {
-      if (env.cause !== undefined) return
+      if (env.cause !== undefined || defer(component)) return
       entry.waiting = true
       env.waiting.push(again)
       return

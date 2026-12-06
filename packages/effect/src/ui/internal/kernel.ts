@@ -1466,9 +1466,14 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
     const ctx = env.ctx
     if (ctx === undefined) {
       if (dev) checkFallback(owner.path, view)
-      held = showFallback(owner, view, env.cause, parent)
-      if (env.cause === undefined) {
-        env.waiting.push(() => settle(owner, rec, at))
+      // Hydration can keep the server's nodes until the Layer builds.
+      if (env.cause === undefined && owner.tree.host.hold?.(owner, rec, at, component)) {
+        held = create(owner, heldText)
+      } else {
+        held = showFallback(owner, view, env.cause, parent)
+        if (env.cause === undefined) {
+          env.waiting.push(() => settle(owner, rec, at))
+        }
       }
     } else {
       const found = Context.getOrUndefined(ctx, component) as any
