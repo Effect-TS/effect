@@ -86,6 +86,7 @@ import * as queryCore from "./internal/queryCore.ts"
 import * as sharedReads from "./internal/shared.ts"
 import * as sharedRun from "./internal/sharedRun.ts"
 import * as subscriptionCore from "./internal/subscriptions.ts"
+import { mergeTypes } from "./internal/viewTransition.ts"
 import type * as Query from "./Query.ts"
 import type * as Subscription from "./Subscription.ts"
 import * as UiStruct from "./UiStruct.ts"
@@ -1167,11 +1168,6 @@ const StepProto = {
     })
   }
 }
-
-const mergeTypes = (
-  a: ReadonlyArray<string> | undefined,
-  b: ReadonlyArray<string> | undefined
-): ReadonlyArray<string> | undefined => a === undefined ? b : b === undefined ? a : [...new Set([...a, ...b])]
 
 const makeStep = (
   model: unknown,
