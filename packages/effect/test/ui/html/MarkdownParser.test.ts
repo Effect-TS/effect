@@ -544,7 +544,7 @@ describe("parseMarkdown", () => {
     ])
   })
 
-  it("strips only spaces and tabs from paragraph and table cell edges, keeping Unicode spaces", () => {
+  it("keeps Unicode spaces in paragraphs and table cells", () => {
     const text = (value: string) => [{ _tag: "Text", value }]
     for (const space of ["\u00a0", "\u3000"]) {
       expect(parseMarkdown(lines(space, "", ` ${space}a${space} `, "", "| a |", "| - |", `| ${space} |`)).blocks)

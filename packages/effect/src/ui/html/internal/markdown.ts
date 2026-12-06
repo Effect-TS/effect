@@ -126,8 +126,7 @@ const trimEnd = (text: string, characters: string): string => {
   return text.slice(0, end)
 }
 
-// CommonMark strips only spaces, tabs and line endings, unlike `String.prototype.trim`,
-// which also strips content such as a no-break space.
+// Unlike `String.prototype.trim`, keeps Unicode spaces such as U+00A0, which CommonMark treats as content.
 const trim = (text: string, characters: string): string => {
   let start = 0
   while (start < text.length && characters.includes(text[start])) {
@@ -139,7 +138,7 @@ const reNonBlank = /[^ \t\n]/
 const isBlank = (text: string): boolean => !reNonBlank.test(text)
 
 const splitRow = (row: string): Array<string> => {
-  // Without a leading pipe, leading spaces stay in the first cell, which is trimmed below.
+  // Leading spaces stay in the first cell, which is trimmed below.
   const trimmed = trimEnd(row, " \t").replace(/^[ \t]*\|/, "")
   const cells: Array<string> = []
   let current = ""

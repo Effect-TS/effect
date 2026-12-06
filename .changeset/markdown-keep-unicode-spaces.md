@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep paragraphs, list items, block quotes and table cells that hold only Unicode spaces such as a no-break space in `MarkdownParser`, trimming only spaces and tabs as CommonMark and GFM do.
+`MarkdownParser` keeps content made only of Unicode spaces such as U+00A0, trimming only spaces and tabs as CommonMark does.
