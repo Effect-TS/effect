@@ -1453,8 +1453,7 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
 }
 
 // A bound child's old placement may hold only a placeholder while its nodes await a move,
-// and the container may hold nodes the renderer did not place, such as a Mount's.
-// Clearing the container would detach those nodes and lose keyboard focus.
+// and the container may hold nodes the renderer did not place. Clearing it would detach them.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
