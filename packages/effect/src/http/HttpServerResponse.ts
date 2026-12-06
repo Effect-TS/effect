@@ -1538,13 +1538,12 @@ const copyResponse = (
  * **Details**
  *
  * `Set-Cookie` headers are parsed into the response cookie collection and removed
- * from the header map. A present Web body is exposed as a stream body, so Effect
- * owns it: request finalizers wait for it and an abort signal cancels it.
+ * from the header map. A present Web body is exposed as an Effect stream, which
+ * request finalizers wait for and an abort signal cancels.
  *
- * With `raw: true`, the original `ReadableStream` is kept as a raw body and
- * handed to the runtime unchanged, so it can use its native streaming path.
- * Whoever reads the outgoing response then owns its cancellation, and the
- * request scope is not guaranteed to stay open while the body is read.
+ * With `raw: true`, the original `ReadableStream` is passed to the runtime
+ * unchanged. The reader of the outgoing response owns its cancellation, and the
+ * request scope may close before the body is read.
  *
  * **Gotchas**
  *
@@ -1581,7 +1580,7 @@ export const fromWeb = (
         Body.raw(body, { contentType, contentLength }) :
         Body.stream(
           Stream.fromReadableStream({
-            // `Response.clone` replaces the body, so read it when the stream starts.
+            // Read lazily: `Response.clone` replaces `response.body`.
             evaluate: () => response.body!,
             onError: (e) => e
           }),

@@ -1268,7 +1268,7 @@ const end = (
 }
 
 // Check lengths before writing: Node's strictContentLength throws uncaught inside pipeline.
-// Call after `writeHead`: a Web stream is locked here, and a rejected head must still be able to cancel it.
+// Call after `writeHead`, so a rejected head can still cancel an unlocked Web stream.
 const pipeTo = (
   source: Readable | ReadableStream,
   nodeResponse: Http.ServerResponse,
