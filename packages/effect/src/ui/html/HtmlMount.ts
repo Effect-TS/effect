@@ -79,28 +79,12 @@ export const OnScreenArgs = Schema.Struct({
  */
 export type OnScreenArgs = typeof OnScreenArgs.Type
 
-const observe = (node: Element, { rootMargin = "0px", threshold = 0 }: OnScreenArgs) =>
-  Stream.callback<boolean>((queue) => {
-    const Observer = node.ownerDocument.defaultView?.IntersectionObserver
-    if (Observer === undefined) return Queue.offer(queue, true)
-    return Effect.acquireRelease(
-      Effect.sync(() => {
-        const observer = new Observer((entries) => {
-          const entry = entries[entries.length - 1]!
-          Queue.offerUnsafe(queue, entry.isIntersecting && entry.intersectionRatio >= threshold)
-        }, { rootMargin, threshold })
-        observer.observe(node)
-        return observer
-      }),
-      (observer) => Effect.sync(() => observer.disconnect())
-    )
-  })
-
 /**
  * Returns a stream of whether `node` is on screen: `true` once `threshold`
  * of it is inside the viewport grown by `rootMargin`, and `false` once it
- * isn't. Without `changes`, it uses fixed args; otherwise, changed args
- * observe again.
+ * isn't. Without `changes`, it uses fixed args; otherwise, it observes
+ * with each args `changes` gives, so `changes` has to start with the
+ * current args, as a mount body's does.
  *
  * **Details**
  *
@@ -117,7 +101,25 @@ export const onScreen = (
   changes?: Stream.Stream<OnScreenArgs>
 ): Stream.Stream<boolean> =>
   Stream.changes(
-    changes === undefined ? observe(node, args) : Stream.switchMap(changes, (args) => observe(node, args))
+    Stream.switchMap(changes ?? Stream.succeed(args), ({ rootMargin = "0px", threshold = 0 }) =>
+      Stream.callback<boolean>((queue) => {
+        const Observer = node.ownerDocument.defaultView?.IntersectionObserver
+        if (Observer === undefined) {
+          return Queue.offer(queue, true)
+        }
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            const observer = new Observer((entries) => {
+              const entry = entries[entries.length - 1]!
+              Queue.offerUnsafe(queue, entry.isIntersecting && entry.intersectionRatio >= threshold)
+            }, { rootMargin, threshold })
+            observer.observe(node)
+            return observer
+          }),
+          (observer) =>
+            Effect.sync(() => observer.disconnect())
+        )
+      }))
   )
 
 /**
