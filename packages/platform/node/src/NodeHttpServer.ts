@@ -1031,14 +1031,12 @@ const writeResponse = (
     }
     case "Raw": {
       const raw = body.body
-      const web = raw instanceof ReadableStream
-      const piped = web ||
+      const piped = raw instanceof ReadableStream ||
         (typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function")
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          // Lock a Web stream only after `writeHead`, so a rejected head can still cancel it.
-          try: (signal) => pipeTo(web ? Readable.fromWeb(raw as any) : raw as Readable, nodeResponse, headers, signal),
+          try: (signal) => pipeTo(raw as Readable | ReadableStream, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
@@ -1071,7 +1069,7 @@ const writeResponse = (
       const formHeaders = { ...headers, ...Object.fromEntries(r.headers) }
       writeHead(nodeResponse, response, formHeaders)
       return Effect.tryPromise({
-        try: (signal) => pipeTo(Readable.fromWeb(r.body as any), nodeResponse, formHeaders, signal),
+        try: (signal) => pipeTo(r.body!, nodeResponse, formHeaders, signal),
         catch: (cause) =>
           new HttpServerError({
             reason: new ResponseError({
@@ -1270,12 +1268,14 @@ const end = (
 }
 
 // Check lengths before writing: Node's strictContentLength throws uncaught inside pipeline.
+// Call after `writeHead`: a Web stream is locked here, and a rejected head must still be able to cancel it.
 const pipeTo = (
-  readable: Readable,
+  source: Readable | ReadableStream,
   nodeResponse: Http.ServerResponse,
   headers: Record<string, string | Array<string>>,
   signal: AbortSignal
 ): Promise<void> => {
+  const readable = source instanceof ReadableStream ? Readable.fromWeb(source as any) : source
   const contentLength = headers["content-length"]
   if (typeof contentLength !== "string") {
     return pipeline(readable, nodeResponse, { signal })

@@ -1571,16 +1571,17 @@ export const fromWeb = (
     headers: headers as any,
     cookies: Cookies.fromSetCookie(setCookieHeaders)
   })
-  if (response.body) {
+  const body = response.body
+  if (body) {
     const contentType = response.headers.get("content-type") ?? undefined
     const contentLength = bodyInternal.parseContentLength(response.headers.get("content-length"))
     self = setBody(
       self,
       options?.raw ?
-        Body.raw(response.body, { contentType, contentLength }) :
+        Body.raw(body, { contentType, contentLength }) :
         Body.stream(
           Stream.fromReadableStream({
-            evaluate: () => response.body!,
+            evaluate: () => body,
             onError: (e) => e
           }),
           contentType,
