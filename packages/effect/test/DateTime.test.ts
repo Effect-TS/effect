@@ -156,6 +156,14 @@ describe("DateTime", () => {
     strictEqual(DateTime.formatIso(DateTime.endOf(stJohnsNoon, "day")), "1919-05-06T02:30:51.999Z")
   })
 
+  it("adjusts a wall-clock time with a seconds offset before a time zone change", () => {
+    const bangkok = DateTime.makeZonedUnsafe({ year: 1920, month: 3, day: 31, hour: 17, minute: 18 }, {
+      timeZone: "Asia/Bangkok",
+      adjustForTimeZone: true
+    })
+    strictEqual(DateTime.formatIso(bangkok), "1920-03-31T10:35:56.000Z")
+  })
+
   describe("endOf", () => {
     it("month", () => {
       const mar = DateTime.makeUnsafe("2024-03-15T12:00:00.000Z")
