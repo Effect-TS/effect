@@ -267,7 +267,9 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage(shadow)
       mouse(shadow.getElementById("b")!, "mouseenter", 1, 1)
       yield* tick
-      document.body.appendChild(document.createElement("div")).remove()
+      // IDs are per tree, so an element with the link's ID in the page isn't it.
+      const twin = yield* container
+      twin.id = "b"
       yield* tick
       assert.deepStrictEqual(log(), ["RequestedOpen b trigger-hover"])
       ;(shadow.getElementById("outside") as HTMLElement).click()

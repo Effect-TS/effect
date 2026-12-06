@@ -729,9 +729,13 @@ const watchPointer = (
 ) =>
   Stream.callback<PreviewCardMessage>((queue) => {
     // A trigger shares the card's tree, which can be a shadow root, and a
-    // detached one can also be in the document.
-    const roots = new Set([rootOf(node), node.ownerDocument])
+    // detached one can also be in the document. IDs are per tree, so the
+    // active trigger is looked for only in the tree it was found in.
+    const roots = Array.from(new Set([rootOf(node), node.ownerDocument]))
+    const ownerOf = (active: string | null) =>
+      active === null ? null : roots.find((root) => root.querySelector(active) !== null) ?? null
     let current = args
+    let owner = ownerOf(current.active)
     let removed = false
     const send = (message: PreviewCardMessage) => {
       Queue.offerUnsafe(queue, message)
@@ -748,8 +752,7 @@ const watchPointer = (
     const check = () => {
       const active = current.active
       if (
-        removed || active === null ||
-        Array.from(roots).some((root) => root.querySelector(active) !== null)
+        removed || active === null || owner?.querySelector(active) != null
       ) return
       removed = true
       send(PreviewCardMessage.RemovedTrigger())
@@ -779,7 +782,10 @@ const watchPointer = (
         Effect.tap(() =>
           Effect.forkScoped(Stream.runForEach(changes, (next) =>
             Effect.sync(() => {
-              if (next.active !== current.active) removed = false
+              if (next.active !== current.active) {
+                removed = false
+                owner = ownerOf(next.active)
+              }
               current = next
               check()
             })))
