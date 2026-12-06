@@ -354,11 +354,11 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       expect(rendered.html).toBe(
-        "<!--[/Animated--><div><svg><a><set attributename=\"href\"></set>" +
+        "<!--[/Animated--><div><svg><a><set attributeName=\"href\"></set>" +
           "<Animate attributename=\"href\"></Animate>" +
-          "<animateTransform attributename=\"href\"></animateTransform>" +
-          "<animate attributename=\"href\" values=\"/a;/b\"></animate>" +
-          "<set attributename=\"href\" to=\"/docs;note=1;javascript:\"></set></a></svg>" +
+          "<animateTransform attributeName=\"href\"></animateTransform>" +
+          "<animate attributeName=\"href\" values=\"/a;/b\"></animate>" +
+          "<set attributeName=\"href\" to=\"/docs;note=1;javascript:\"></set></a></svg>" +
           "<x-data attributename=\"href\" values=\"javascript:\"></x-data></div><!--]/Animated-->"
       )
       for (const hydrate of [false, true]) {
@@ -699,7 +699,11 @@ describe("HtmlServer", { concurrent: false }, () => {
               h.option.attr("VALUE", "chosen").children("label")
             ),
             h.el("svg").attr("viewBox", "0 0 10 10").children(
-              h.el("linearGradient").attr("gradientUnits", "userSpaceOnUse")
+              h.el("linearGradient").attr("gradientUnits", "userSpaceOnUse"),
+              h.el("feGaussianBlur").attr("stdDeviation", "2").prop("scrollTop", 0),
+              h.foreignObject(
+                h.el("use").attrs({ "DATA-X": "first", "data-x": "last" })
+              )
             )
           )
       })
@@ -707,7 +711,9 @@ describe("HtmlServer", { concurrent: false }, () => {
       expect(rendered.html).toBe(
         "<!--[/AttributeCase--><div type=\"last\"><x-safe data-x=\"last\"></x-safe>" +
           "<select><option value=\"chosen\" selected>label</option></select>" +
-          "<svg viewBox=\"0 0 10 10\"><linearGradient gradientUnits=\"userSpaceOnUse\"></linearGradient></svg></div><!--]/AttributeCase-->"
+          "<svg viewBox=\"0 0 10 10\"><linearGradient gradientUnits=\"userSpaceOnUse\"></linearGradient>" +
+          "<feGaussianBlur stdDeviation=\"2\"></feGaussianBlur>" +
+          "<foreignObject><use data-x=\"last\"></use></foreignObject></svg></div><!--]/AttributeCase-->"
       )
       for (const hydrate of [false, true]) {
         const app = yield* container(hydrate ? rendered.html : "")
@@ -727,6 +733,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         ])
         expect(div.querySelector("linearGradient")!.getAttributeNames())
           .toEqual(["gradientUnits"])
+        expect(div.querySelector("feGaussianBlur")!.getAttributeNames())
+          .toEqual(["stdDeviation"])
       }
     }).pipe(Effect.scoped))
 
