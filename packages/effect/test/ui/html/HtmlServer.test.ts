@@ -3698,12 +3698,21 @@ describe("HtmlServer", { concurrent: false }, () => {
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
       expect(withRef.head).toContain("<style nonce=\"ref-nonce\" data-eui>")
+      expect(withOption.nonce).toBe("n0\"n<c&e")
+      expect(withRef.nonce).toBe("ref-nonce")
       const optionWins = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "opt-nonce" }).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
       expect(optionWins.head).toContain("<style nonce=\"opt-nonce\" data-eui>")
-      expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
-      expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
+      expect(optionWins.nonce).toBe("opt-nonce")
+      const omitted = yield* HtmlServer.renderToHtml(Page, {})
+      expect(omitted.head).not.toContain("nonce")
+      expect(omitted.nonce).toBeUndefined()
+      const suppressed = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" }).pipe(
+        Effect.provideService(HtmlServer.Nonce, "ref-nonce")
+      )
+      expect(suppressed.head).not.toContain("nonce")
+      expect(suppressed.nonce).toBeUndefined()
     }))
 
   it.effect("ssr() fails when the root crashes on both sides", () =>
@@ -4662,6 +4671,12 @@ describe("HtmlServer.document", () => {
     expect(HtmlServer.document(plain, rendered, { nonce: "request-1", noncePlaceholder: "" })).toBe(
       expectedNoPlaceholder
     )
+    const withNonce = { ...rendered, nonce: "request-1" }
+    expect(HtmlServer.document(plain, withNonce)).toBe(expectedNoPlaceholder)
+    expect(HtmlServer.document(plain, { ...rendered, nonce: "stale" }, { nonce: "request-1" })).toBe(
+      expectedNoPlaceholder
+    )
+    expect(HtmlServer.document(plain, withNonce, { nonce: "" })).toBe(HtmlServer.document(plain, rendered))
   })
 
   it("keeps output unchanged when the nonce is omitted or empty", () => {

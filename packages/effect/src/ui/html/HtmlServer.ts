@@ -89,7 +89,8 @@ import * as server from "./internal/server.ts"
  * failures, including the root's (see `Renderer.ServerFailure`). `head` holds the
  * `<title>`, meta, link, style and JSON-LD tags, and `htmlAttributes` and
  * `bodyAttributes` the attributes for `<html ${htmlAttributes}>` and
- * `<body ${bodyAttributes}>`. All of them are escaped.
+ * `<body ${bodyAttributes}>`. All of them are escaped. `nonce` is the
+ * unescaped CSP nonce on the head's `<style>` tags, which `document` reuses.
  *
  * @stability experimental
  * @category models
@@ -103,6 +104,7 @@ export interface Rendered<out Model> {
   readonly head: string
   readonly htmlAttributes: string
   readonly bodyAttributes: string
+  readonly nonce?: string | undefined
 }
 
 /**
@@ -120,8 +122,9 @@ export const Static: Context.Reference<boolean> = Context.Reference<boolean>(
 )
 
 /**
- * The CSP nonce `renderToHtml` puts on the head's `<style>` tags when
- * `options.nonce` is omitted. Defaults to `undefined`, for no nonce.
+ * The CSP nonce `renderToHtml` puts on the head's `<style>` tags and on
+ * `Rendered.nonce`, for `document`, when `options.nonce` is omitted.
+ * Defaults to `undefined`, for no nonce.
  *
  * **When to use**
  *
@@ -174,8 +177,9 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * `RouteMismatch`. When `options.static` is omitted, it reads `Static`.
  * The default is `false`, for per-request HTML whose entries hydrate fresh.
  *
- * `options.nonce` sets the CSP nonce on head `<style>` tags. When omitted
- * or `undefined`, it falls back to `Nonce`; `""` suppresses the attribute.
+ * `options.nonce` sets the CSP nonce on head `<style>` tags and on the
+ * result's `nonce`, for `document`. When omitted or `undefined`, it falls
+ * back to `Nonce`; `""` suppresses the nonce.
  *
  * Use distinct `key` options when rendering the same root component more than
  * once in one document. Each key sets the root's path to `/<name>[<key>]`
@@ -239,15 +243,17 @@ export const renderToHtml = <
       Effect.provideService(Html.Host, noopHost),
       Effect.map((rendered) => {
         const head = server.htmlHead(rendered.head)
+        const nonce = (options?.nonce ?? Context.get(context, Nonce)) || undefined
         return {
           // Written here, after the render's Scope has closed.
           html: writer.html(),
           state: rendered.state,
           model: rendered.model,
           failures: rendered.failures,
-          head: server.headTags(head, options?.nonce ?? Context.get(context, Nonce)),
+          head: server.headTags(head, nonce),
           htmlAttributes: server.attributes(server.htmlOwned(head)),
-          bodyAttributes: server.attributes(server.bodyOwned(head))
+          bodyAttributes: server.attributes(server.bodyOwned(head)),
+          nonce
         }
       })
     )
@@ -275,7 +281,7 @@ export const serializeState = (state: Renderer.State): string =>
  * @since 4.2.0
  */
 export interface DocumentOptions {
-  /** Nonce matching the response's CSP header. Empty values are ignored. */
+  /** Overrides `rendered.nonce`. `""` suppresses the nonce. */
   readonly nonce?: string | undefined
 
   /** Unique token for nonce attributes in the static template. Use quoted attribute values. */
@@ -297,9 +303,11 @@ export interface DocumentOptions {
  * `<!--app-html-->` marker with `html`, and adds the state as
  * `<script type="application/json" id="state">` before `</body>`.
  *
- * A non-empty `options.nonce` adds an escaped `nonce` attribute to the state
- * script and replaces any non-empty `options.noncePlaceholder` in the static
- * template. Rendered markup, attributes and state are not substituted.
+ * The CSP nonce, `options.nonce` or else `rendered.nonce`, is escaped and
+ * added to the state script, and replaces any non-empty
+ * `options.noncePlaceholder` in the static template. Rendered markup,
+ * attributes and state are not substituted. With `HtmlServer.Nonce`
+ * provided per request, `renderToHtml` sets `rendered.nonce`.
  *
  * **Gotchas**
  *
@@ -336,7 +344,8 @@ export const document = (
   rendered: Rendered<unknown>,
   options?: DocumentOptions
 ): string => {
-  const nonce = options?.nonce && server.escapeAttribute(options.nonce).replaceAll("'", "&#39;")
+  const rawNonce = options?.nonce ?? rendered.nonce
+  const nonce = rawNonce && server.escapeAttribute(rawNonce).replaceAll("'", "&#39;")
   const placeholder = options?.noncePlaceholder
   let html = nonce && placeholder ? template.replaceAll(placeholder, () => nonce) : template
   if (!html.includes(appMarker)) {

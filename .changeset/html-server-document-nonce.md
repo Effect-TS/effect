@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Pass `{ nonce }` as the third argument to `HtmlServer.document` to add the response's CSP nonce to the hydration state script; set `noncePlaceholder` to also replace a token in the static template. With `virtual:effect/ui/document`, pass these options as the second argument; `noncePlaceholder` defaults to Vite's `html.cspNonce`.
+`HtmlServer.document` and `virtual:effect/ui/document` now add the CSP nonce from `HtmlServer.Nonce` (via the new `Rendered.nonce`) to the hydration state script and replace Vite's `html.cspNonce` placeholder in the template. Pass `{ nonce }` to override it, or `""` to suppress it.

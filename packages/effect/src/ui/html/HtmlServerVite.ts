@@ -14,7 +14,8 @@
  * `<!--app-html-->` marker where the page goes.
  *
  * To use a CSP nonce, configure Vite's `html.cspNonce` with a placeholder
- * and pass the response's nonce to `document(rendered, { nonce })`.
+ * and provide `HtmlServer.Nonce` per request; `document` replaces the
+ * placeholder with `rendered.nonce`.
  *
  * In dev, Vite answers module, asset and `/@vite` requests first, and every
  * other request goes to the server entry. The template is `index.html`

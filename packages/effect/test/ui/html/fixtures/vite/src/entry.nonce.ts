@@ -1,13 +1,17 @@
-import { Effect } from "effect"
-import { HttpRouter, HttpServerResponse } from "effect/http"
+import { Effect, Layer } from "effect"
+import { HttpRouter, HttpServerRequest } from "effect/http"
 import { HtmlServer } from "effect/ui/html"
+import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { document } from "virtual:effect/ui/document"
 import { App, AppRoute, People } from "../../routed.ts"
 
-export default HttpRouter.add("GET", "*", (request) =>
-  Effect.gen(function*() {
-    const rendered = yield* HtmlServer.renderToHtml(App, { route: AppRoute.Home() })
-    return HttpServerResponse.text(document(rendered, { nonce: request.headers["x-nonce"] }), {
-      contentType: "text/html; charset=utf-8"
-    })
-  }).pipe(Effect.provide(People.layer)))
+const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
+  Effect.flatMap(
+    HttpServerRequest.HttpServerRequest,
+    (request) => Effect.provideService(httpEffect, HtmlServer.Nonce, request.headers["x-nonce"])
+  )
+).layer
+
+export default layerHttp(App, { routes: AppRoute, document }).pipe(
+  Layer.provide([People.layer, NonceMiddleware])
+)
