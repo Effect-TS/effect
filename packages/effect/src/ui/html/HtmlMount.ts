@@ -109,9 +109,11 @@ export const onScreen = (
         }
         return Effect.acquireRelease(
           Effect.sync(() => {
+            // One callback can carry several crossings of the element: report each, in order.
             const observer = new Observer((entries) => {
-              const entry = entries[entries.length - 1]!
-              Queue.offerUnsafe(queue, entry.isIntersecting && entry.intersectionRatio >= threshold)
+              for (const entry of entries) {
+                Queue.offerUnsafe(queue, entry.isIntersecting && entry.intersectionRatio >= threshold)
+              }
             }, { rootMargin, threshold })
             observer.observe(node)
             return observer

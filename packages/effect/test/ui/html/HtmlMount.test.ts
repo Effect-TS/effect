@@ -5,7 +5,8 @@ import { HtmlMount } from "effect/ui/html"
 
 interface Observer {
   readonly options: IntersectionObserverInit
-  readonly report: (isIntersecting: boolean, intersectionRatio: number) => void
+  /** Delivers one callback with an entry per `[isIntersecting, intersectionRatio]`, in order. */
+  readonly report: (...entries: ReadonlyArray<readonly [boolean, number]>) => void
   connected: boolean
 }
 
@@ -23,8 +24,13 @@ const run = Effect.fnUntraced(function*(options: {
       const observer: Observer = {
         options: init,
         connected: true,
-        report: (isIntersecting, intersectionRatio) =>
-          callback([{ isIntersecting, intersectionRatio } as IntersectionObserverEntry], this as never)
+        report: (...entries) =>
+          callback(
+            entries.map(([isIntersecting, intersectionRatio]) =>
+              ({ isIntersecting, intersectionRatio }) as IntersectionObserverEntry
+            ),
+            this as never
+          )
       }
       this.disconnect = () => (observer.connected = false)
       Queue.offerUnsafe(observers, observer)
@@ -54,11 +60,10 @@ describe("HtmlMount.OnScreen", () => {
       const { fiber, observers, sent } = yield* run({ args: { rootMargin: "200px", threshold: 0.5 } })
       const observer = yield* Queue.take(observers)
       assert.deepStrictEqual(observer.options, { rootMargin: "200px", threshold: 0.5 })
-      observer.report(false, 0)
-      observer.report(true, 0.25)
-      observer.report(true, 0.5)
-      observer.report(true, 1)
-      observer.report(true, 0.25)
+      observer.report([false, 0])
+      observer.report([true, 0.25])
+      // One callback can carry several crossings: each is reported in order.
+      observer.report([true, 0.5], [true, 1], [true, 0.25])
       assert.deepStrictEqual(yield* Queue.takeN(sent, 3), [false, true, false])
       yield* Fiber.interrupt(fiber)
       assert.isFalse(observer.connected)
@@ -69,13 +74,13 @@ describe("HtmlMount.OnScreen", () => {
       const changes = yield* Queue.unbounded<HtmlMount.OnScreenArgs>()
       const { observers, sent } = yield* run({ args: {}, changes: Stream.fromQueue(changes) })
       const first = yield* Queue.take(observers)
-      first.report(true, 0.1)
+      first.report([true, 0.1])
       assert.isTrue(yield* Queue.take(sent))
       yield* Queue.offer(changes, { rootMargin: "50%" })
       const second = yield* Queue.take(observers)
       assert.deepStrictEqual(second.options, { rootMargin: "50%", threshold: 0 })
-      second.report(true, 0.1)
-      second.report(false, 0)
+      second.report([true, 0.1])
+      second.report([false, 0])
       assert.isFalse(yield* Queue.take(sent))
       assert.isFalse(first.connected)
     }))
