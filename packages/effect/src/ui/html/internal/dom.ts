@@ -118,6 +118,34 @@ export const radioGroup = (
   ).filter((other) => other.name === radio.name && other.form === radio.form)
 }
 
+/** @internal */
+export const userProp = (node: globalThis.Node): string | undefined => {
+  switch ((node as globalThis.Element).localName) {
+    case "input": {
+      const type = (node as HTMLInputElement).type
+      return type === "checkbox" || type === "radio" ? "checked" : "value"
+    }
+    case "textarea":
+    case "select":
+      return "value"
+    case "option":
+      return "selected"
+  }
+}
+
+/** @internal */
+export const selection = (selected: ReadonlyArray<boolean>): string => selected.map(Number).join("")
+
+/**
+ * A control's value or checkedness; for a select, which options are selected, so options with equal values still differ.
+ *
+ * @internal
+ */
+export const stateOf = (node: globalThis.Node): unknown =>
+  (node as globalThis.Element).localName === "select"
+    ? selection(Array.from((node as HTMLSelectElement).options, (option) => option.selected))
+    : (node as any)[userProp(node)!]
+
 const canonicalAttrs = (
   attrs: Readonly<Record<string, string>>
 ): Readonly<Record<string, string>> => {
@@ -635,6 +663,19 @@ export const makeHost = (
     }
   }
 
+  // Remember delivered edits to avoid replaying them to the same handler.
+  const delivered = new WeakMap<globalThis.Node, Map<string, readonly [globalThis.Node, unknown]>>()
+  const handlerOf = (target: globalThis.Node, type: string): globalThis.Node | undefined => {
+    for (
+      let node: globalThis.Node | null = target;
+      node !== null && node !== container;
+      node = node.parentNode ?? (node as ShadowRoot).host ?? null
+    ) {
+      if (elementOf(node)?.handlers[type] !== undefined) return node
+    }
+    return undefined
+  }
+
   const deliver = (
     event: Event,
     path: ReadonlyArray<Node>,
@@ -644,10 +685,16 @@ export const makeHost = (
     let node: Node
     const payload = () => payloadFor(node)
     const from = own ? Math.max(path.indexOf(event.target as Node), 0) : 0
+    const target = path[0] ?? event.target as Node
+    const seen = event.type === "input" || event.type === "change" ? delivered.get(target) : undefined
+    const snapshot = seen === undefined ? undefined : stateOf(target)
     for (let index = from; index < path.length; index++) {
       node = path[index]!
       if (node === container) break
-      if (dispatch(node, event.type, payload, event)) return true
+      if (dispatch(node, event.type, payload, event)) {
+        seen?.set(event.type, [node, snapshot])
+        return true
+      }
       if (own) break
     }
     return false
@@ -819,6 +866,16 @@ export const makeHost = (
   }
 
   return {
+    track(node, on) {
+      if (on) delivered.set(node, new Map())
+      else delivered.delete(node)
+    },
+    replay(node, type) {
+      const last = delivered.get(node)?.get(type)
+      if (last === undefined || last[0] !== handlerOf(node, type) || last[1] !== stateOf(node)) {
+        node.dispatchEvent(new Event(type, { bubbles: true }))
+      }
+    },
     createElement(tag, _props, parent) {
       if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
       const element = document.createElement(tag)

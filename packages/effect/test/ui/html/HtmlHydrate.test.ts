@@ -886,6 +886,307 @@ describe("HtmlHydrate", () => {
         assert.strictEqual(app.querySelector("form"), served)
         assert.isFalse(submitted(served))
       }).pipe(Effect.scoped))
+
+    const UncontrolledMsg = UiSchema.TaggedEnum({
+      Input: { field: Schema.String, value: Schema.String },
+      Change: { field: Schema.String, value: Schema.String }
+    })
+
+    const named = <A extends HTMLElement>(app: Element, name: string) => app.querySelector<A>(`[name="${name}"]`)!
+
+    for (const delayed of [false, true]) {
+      it.effect(`reports pre-hydration edits to uncontrolled fields once (${delayed ? "Layer-backed" : "immediate"})`, () =>
+        Effect.gen(function*() {
+          const seen: Array<string> = []
+          let served = true
+          const Fields = Html.component({
+            name: "UncontrolledForm",
+            model: Schema.Null,
+            message: UncontrolledMsg
+          }).make({
+            init: () => null,
+            update: ($, message) => {
+              seen.push(`${message._tag} ${message.field}=${message.value}`)
+              return $.model
+            },
+            view: (h) => {
+              const input = (name: string) =>
+                h.input.attr("name", name).on("input", ({ value }) => UncontrolledMsg.Input({ field: name, value }))
+              const prefilled = (name: string) => served ? input(name).attr("value", "draft") : input(name)
+              return h.form(
+                input("q"),
+                prefilled("cleared"),
+                prefilled("untouched"),
+                h.input.attrs({ type: "checkbox", name: "agree" }).on(
+                  "change",
+                  ({ checked }) => UncontrolledMsg.Change({ field: "agree", value: String(checked) })
+                ),
+                h.el("textarea").attr("name", "note").on(
+                  "input",
+                  (payload) =>
+                    UncontrolledMsg.Input({ field: "note", value: (payload as { readonly value: string }).value })
+                ).children("memo"),
+                h.select.attr("name", "pick").on(
+                  "change",
+                  ({ value }) => UncontrolledMsg.Change({ field: "pick", value })
+                ).children(
+                  h.option.attr("value", "").children("None"),
+                  h.option.attrs({ value: "b", selected: "" }).children("B")
+                )
+              )
+            }
+          })
+          const Form = delayed
+            ? Component.provide(Fields, Layer.effectDiscard(Effect.suspend(() => layerGate)))
+            : Fields
+          const rendered = yield* HtmlServer.renderToHtml(Form, {})
+          served = false
+          const latch = yield* Deferred.make<void>()
+          if (delayed) layerGate = Deferred.await(latch)
+          const app = yield* container(rendered.html)
+          // Exercise edits made while the Layer is pending.
+          const editLater = () => {
+            named<HTMLInputElement>(app, "agree").checked = true
+            named<HTMLTextAreaElement>(app, "note").value = ""
+            named<HTMLSelectElement>(app, "pick").value = ""
+          }
+          named<HTMLInputElement>(app, "q").value = "shoes"
+          named<HTMLInputElement>(app, "cleared").value = ""
+          if (!delayed) editLater()
+
+          const root = yield* HtmlHydrate.hydrateEffect(Form, {}, app, rendered.state)
+          yield* tick
+          if (delayed) {
+            assert.deepStrictEqual(seen, [])
+            editLater()
+          }
+          yield* Deferred.succeed(latch, undefined)
+          yield* root.adopted
+          yield* tick
+
+          assert.deepStrictEqual(
+            [
+              named<HTMLInputElement>(app, "q").value,
+              named<HTMLInputElement>(app, "cleared").value,
+              named<HTMLInputElement>(app, "agree").checked,
+              named<HTMLTextAreaElement>(app, "note").value,
+              named<HTMLSelectElement>(app, "pick").value
+            ],
+            ["shoes", "", true, "", ""]
+          )
+          assert.deepStrictEqual(seen, [
+            "Input q=shoes",
+            "Input cleared=",
+            "Change agree=true",
+            "Input note=",
+            "Change pick="
+          ])
+        }).pipe(
+          Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+          Effect.scoped
+        ))
+    }
+
+    it.effect("replays a Layer-backed child's edits to a live parent handler only if it missed them", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const GatedFields = Component.provide(
+          Html.component({
+            name: "GatedFields",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.fieldset(h.input.attr("name", "early"), h.input.attr("name", "live"))
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const Parent = Html.component({
+          name: "ParentForm",
+          model: Schema.Struct({ q: Schema.String }),
+          message: UncontrolledMsg
+        }).make({
+          init: () => ({ q: "" }),
+          update: (_, message) => {
+            seen.push(message.value)
+            return { q: message.value }
+          },
+          view: (h) =>
+            h.el("form").on(
+              "input",
+              (payload) => UncontrolledMsg.Input({ field: "q", value: (payload as { readonly value: string }).value })
+            ).children(GatedFields(h, { key: "fields" }))
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Parent, {})
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        named<HTMLInputElement>(app, "early").value = "shoes"
+
+        const root = yield* HtmlHydrate.hydrateEffect(Parent, {}, app, rendered.state)
+        yield* tick
+        const live = named<HTMLInputElement>(app, "live")
+        live.value = "socks"
+        live.dispatchEvent(new Event("input", { bubbles: true }))
+        yield* tick
+        assert.deepStrictEqual(seen, ["socks"])
+
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.strictEqual(named<HTMLInputElement>(app, "early").value, "shoes")
+        assert.deepStrictEqual(root.model(), { q: "shoes" })
+        assert.deepStrictEqual(seen, ["socks", "shoes"])
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
+
+    it.effect("reports an edit to a field the view leaves unbound while its Layer waits", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Fields = Component.provide(
+          Html.component({
+            name: "UnboundFields",
+            props: Schema.Struct({ bound: Schema.Boolean }),
+            model: Schema.Null,
+            message: Schema.String
+          }).make({
+            init: () => null,
+            update: ($, message) => {
+              seen.push(message)
+              return $.model
+            },
+            view: (h) => {
+              const field = (name: string) => h.input.attr("name", name).on("input", ({ value }) => `${name}=${value}`)
+              const released = (name: string) => h.props.bound ? field(name).value("server") : field(name)
+              return h.form(released("released"), released("untouched"), field("unset").prop("value", undefined))
+            }
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const rendered = yield* HtmlServer.renderToHtml(Fields, { bound: true })
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Fields, { bound: true }, app, rendered.state)
+        root.setProps({ bound: false })
+        yield* tick
+        named<HTMLInputElement>(app, "released").value = "typed"
+        named<HTMLInputElement>(app, "unset").value = "typed"
+
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.deepStrictEqual(seen, ["released=typed", "unset=typed"])
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
+
+    it.effect("reports a live select's pre-hydration selection once when its bound options wait for a Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Options = Component.provide(
+          Html.component({
+            name: "GatedOptions",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) =>
+              h.el("optgroup").attr("label", "Letters").children(
+                h.option.attr("value", "a").prop("selected", true).children("A"),
+                h.option.attr("value", "b").prop("selected", false).children("B")
+              )
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const Picker = Html.component({
+          name: "Picker",
+          model: Schema.Null,
+          message: Schema.String
+        }).make({
+          init: () => null,
+          update: ($, message) => {
+            seen.push(message)
+            return $.model
+          },
+          view: (h) =>
+            h.select.attr("name", "pick").on("change", ({ value }) => value).children(Options(h, { key: "options" }))
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Picker, {})
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        const select = named<HTMLSelectElement>(app, "pick")
+        select.value = "b"
+
+        const root = yield* HtmlHydrate.hydrateEffect(Picker, {}, app, rendered.state)
+        yield* tick
+        assert.deepStrictEqual(seen, [])
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+        // The options are bound again, so the selection the model didn't follow is restored.
+        assert.strictEqual(select.value, "a")
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
+
+    it.effect("doesn't replay a select edit its live handler got while another options Layer still waits", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const gates = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const
+        let gated = false
+        const group = (value: string, gate: Deferred.Deferred<void>) =>
+          Component.provide(
+            Html.component({ name: `Group${value}`, model: Schema.Null, message: Schema.Never }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) =>
+                h.el("optgroup").attr("label", value).children(h.option.attr("value", value).prop("selected", false))
+            }),
+            Layer.effectDiscard(Effect.suspend(() => gated ? Deferred.await(gate) : Effect.void))
+          )
+        const [First, Second] = [group("a", gates[0]), group("b", gates[1])]
+        const Picker = Html.component({ name: "MultiPicker", model: Schema.Null, message: Schema.String }).make({
+          init: () => null,
+          update: ($, message) => {
+            seen.push(message)
+            return $.model
+          },
+          view: (h) =>
+            h.select.attrs({ name: "pick", multiple: "" }).on("change", ({ value }) => value).children(
+              First(h, { key: "a" }),
+              Second(h, { key: "b" })
+            )
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Picker, {})
+        gated = true
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Picker, {}, app, rendered.state)
+        yield* tick
+        yield* Deferred.succeed(gates[0], undefined)
+        yield* tick
+
+        const select = named<HTMLSelectElement>(app, "pick")
+        select.options[1]!.selected = true
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+
+        yield* Deferred.succeed(gates[1], undefined)
+        yield* root.adopted
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+      }).pipe(Effect.scoped))
   })
 
   describe("a place whose dependencies load after the first pass", () => {

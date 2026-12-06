@@ -19,7 +19,7 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup, written } from "./internal/dom.ts"
+import { attributeOf, inSvg, isRadio, radioGroup, selection, stateOf, userProp, written } from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -76,43 +76,23 @@ const changeOnBlur: ReadonlySet<string> = new Set([
   "number"
 ])
 
-/** The property the user changes on `node`, if it's a control. */
-const userProp = (node: Node): string | undefined => {
-  switch ((node as Element).localName) {
-    case "input": {
-      const type = (node as HTMLInputElement).type
-      return type === "checkbox" || type === "radio" ? "checked" : "value"
-    }
-    case "textarea":
-    case "select":
-      return "value"
-    case "option":
-      return "selected"
-  }
-}
-
 const optionDisabled = (option: HTMLOptionElement): boolean =>
   option.disabled ||
   (option.parentElement?.localName === "optgroup" &&
     option.parentElement.hasAttribute("disabled"))
 
-const defaultSelection = (select: HTMLSelectElement): ReadonlyArray<HTMLOptionElement> => {
+/** Server selection encoded for comparison with `stateOf`. */
+const servedSelection = (select: HTMLSelectElement): string => {
   const options = Array.from(select.options)
-  const marked = options.filter((option) => option.hasAttribute("selected"))
-  if (select.multiple) return marked
-  if (marked.length > 0) return [marked[marked.length - 1]!]
-  if (select.size > 1) return []
-  const first = options.find((option) => !optionDisabled(option))
-  return first === undefined ? [] : [first]
-}
-
-const sameSelection = (select: HTMLSelectElement, expected: ReadonlyArray<HTMLOptionElement>): boolean => {
-  let matched = 0
-  for (const option of select.options) {
-    if (!option.selected) continue
-    if (expected[matched++] !== option) return false
-  }
-  return matched === expected.length
+  const marked = options.map((option) => option.hasAttribute("selected"))
+  if (select.multiple) return selection(marked)
+  const last = marked.lastIndexOf(true)
+  const index = last !== -1
+    ? last
+    : select.size > 1
+    ? -1
+    : options.findIndex((option) => !optionDisabled(option))
+  return selection(options.map((_, i) => i === index))
 }
 
 /** The control an option's change is reported on and held for: its `select`, if it has one. */
@@ -121,6 +101,32 @@ const controlOf = (node: Node): Element =>
     ? (node as Element).closest("select") ?? (node as Element)
     : node as Element
 
+const inputDefaultAttrs = ["min", "max", "step", "alpha", "colorspace", "multiple", "value", "type"] as const
+
+/** Let the browser resolve defaults such as a range's midpoint. */
+const inputDefault = (field: HTMLInputElement): string => {
+  const probe = field.ownerDocument.createElement("input")
+  for (const name of inputDefaultAttrs) {
+    const value = field.getAttribute(name)
+    if (value !== null) probe.setAttribute(name, value)
+  }
+  return probe.value
+}
+
+const served = (control: Element): unknown => {
+  switch (control.localName) {
+    case "input": {
+      const field = control as HTMLInputElement
+      if (field.type === "checkbox") return field.defaultChecked
+      return field.value === field.defaultValue ? field.value : inputDefault(field)
+    }
+    case "select":
+      return servedSelection(control as HTMLSelectElement)
+    default:
+      return (control as HTMLTextAreaElement).defaultValue
+  }
+}
+
 const waits = (inst: Kernel.Instance): boolean =>
   inst.tree.served?.(inst) !== undefined && inst.env.ctx === undefined &&
   inst.env.cause === undefined
@@ -128,19 +134,24 @@ const waits = (inst: Kernel.Instance): boolean =>
 type HeldProp = readonly [inst: Kernel.Instance, env: Kernel.Env, name: string, value: unknown]
 
 class Edits {
-  readonly base: Kernel.Host<Node>
-  readonly setProp: Kernel.Host<Node>["setProp"]
-  constructor(base: Kernel.Host<Node>) {
-    this.base = base
-    this.setProp = base.setProp
-  }
   readonly adopted = new WeakSet<Node>()
-  /** Edit baselines when default attributes no longer reflect the bound value. */
+  /** Server defaults captured before adoption rewrites attributes. */
   readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
   readonly changedBefore = new Map<Node, boolean>()
-  readonly waiting = new WeakMap<Kernel.Env, Array<Node>>()
+  /** Per waiting env, each deferred node with its instance and the control it was tracked under. */
+  readonly waiting = new WeakMap<Kernel.Env, Map<Element, readonly [Kernel.Instance, Element]>>()
   readonly held = new WeakMap<Node, HeldProp>()
+  /** How many waiting envs track each control's deliveries; the last to flush stops tracking. */
+  readonly tracked = new Map<Element, number>()
+  readonly watch: (env: Kernel.Env) => void
+  readonly base: Kernel.Host<Node>
+  readonly setProp: Kernel.Host<Node>["setProp"]
+  constructor(watch: (env: Kernel.Env) => void, base: Kernel.Host<Node>) {
+    this.watch = watch
+    this.base = base
+    this.setProp = base.setProp
+  }
   hold(inst: Kernel.Instance, node: Node, name: string, value: unknown): void {
     if (this.base.setProp === this.setProp) {
       // Later renders bypass hydration, so intercept host writes to preserve edits.
@@ -148,68 +159,54 @@ class Edits {
         if (!this.patched(node, name, value)) this.setProp(node, name, value)
       }
     }
-    this.edited.delete(this.release(node, name, false))
-    const env = inst.env
-    this.held.set(node, [inst, env, name, value])
-    const nodes = this.waiting.get(env)
-    if (nodes === undefined) this.waiting.set(env, [node])
-    else nodes.push(node)
+    this.release(node, name, false)
+    this.held.set(node, [inst, inst.env, name, value])
   }
-  /**
-   * Disable host restoration. Rebase after a bound-value change so later edits compare against it.
-   * Also save an unedited select's state because hydration removes its `selected` attributes.
-   */
-  release(node: Node, name: string, rebase: boolean): Element {
+  /** Disable host restoration. Rebase after a bound-value change so later edits compare against it. */
+  release(node: Node, name: string, rebase: boolean): void {
     written.get(node)?.delete(name)
-    const control = controlOf(node)
-    if (control.localName === "select") {
-      if (rebase || !this.wasChanged(control)) {
-        this.defaults.set(control, Array.from((control as HTMLSelectElement).selectedOptions))
-      }
-    } else if (rebase) this.defaults.set(control, (control as any)[name])
-    return control
+    if (rebase) {
+      const control = controlOf(node)
+      this.defaults.set(control, stateOf(control))
+    }
   }
   /** Skip unchanged bindings; a new bound value replaces the edit and resets its baseline. */
   patched(node: Node, name: string, value: unknown): boolean {
     const entry = this.held.get(node)
     if (entry === undefined || entry[2] !== name) return false
     const [inst, env, , held] = entry
-    if (
-      value === undefined || inst.closed || inst.env !== env ||
-      env.ctx !== undefined || env.cause !== undefined
-    ) {
+    if (inst.closed || inst.env !== env || env.ctx !== undefined || env.cause !== undefined) {
       this.held.delete(node)
       return false
     }
-    if (!Object.is(held, value)) {
+    if (value === undefined) {
+      // Released: the field is now uncontrolled, measured from what the view left.
+      this.held.delete(node)
+      this.setProp(node, name, value)
+      this.release(node, name, true)
+    } else if (!Object.is(held, value)) {
       this.setProp(node, name, value)
       this.release(node, name, true)
       this.held.set(node, [inst, env, name, value])
     }
     return true
   }
-  reclaim(env: Kernel.Env, nodes?: ReadonlyArray<Node>): boolean {
-    const all = this.waiting.get(env)
-    if (all === undefined) return false
-    nodes ??= all
-    let reclaimed = false
-    for (const node of nodes) {
-      const entry = this.held.get(node)
-      if (entry === undefined || entry[1] !== env) continue
-      this.held.delete(node)
-      const [inst, , name, value] = entry
-      if (inst.closed || inst.env !== env) continue
-      this.write(node, name, value)
-      reclaimed = true
-    }
-    const rest = all.filter((node) => this.held.get(node)?.[1] === env)
-    if (rest.length === 0) this.waiting.delete(env)
-    else this.waiting.set(env, rest)
-    return reclaimed
+  /** Writes `node`'s held binding back, keeping an edit. */
+  reclaim(env: Kernel.Env, node: Node): void {
+    const entry = this.held.get(node)
+    if (entry === undefined || entry[1] !== env) return
+    this.held.delete(node)
+    const [inst, , name, value] = entry
+    if (!inst.closed && inst.env === env) this.write(node, name, value)
   }
-  write(node: Node, name: string, value: unknown): void {
+  /** Whether the view binds what the user changes on `control` or, for a select, on its options. */
+  bound(control: Element): boolean {
+    const nodes = control.localName === "select" ? [control, ...(control as HTMLSelectElement).options] : [control]
+    return nodes.some((node) => this.held.has(node) || written.get(node)?.has(userProp(node)!) === true)
+  }
+  write(node: Node, name: string, value: unknown, report = true): void {
     if (this.patched(node, name, value)) return
-    if (this.keeps(node, name, value)) {
+    if (this.keeps(node, name, value, report)) {
       keeping(node, name, value, () => this.setProp(node, name, value))
     } else this.setProp(node, name, value)
   }
@@ -219,30 +216,18 @@ class Edits {
       tag !== "option"
     ) return
     this.adopted.add(node)
-    if (tag === "textarea") {
-      this.defaults.set(node, (node as HTMLTextAreaElement).defaultValue)
-    } else if (tag === "select") {
-      this.defaults.set(node, defaultSelection(node as HTMLSelectElement))
-    } else return
-    this.changedBefore.set(node, this.changed(node as Element))
+    if (tag === "option" || this.defaults.has(node)) return
+    if (isRadio(node)) {
+      // The browser checks the last of several `checked` radios.
+      const group = radioGroup(node)
+      let checked: HTMLInputElement | undefined
+      for (const radio of group) if (radio.defaultChecked) checked = radio
+      for (const radio of group) this.defaults.set(radio, radio === checked)
+    } else this.defaults.set(node, served(node as Element))
+    this.wasChanged(node as Element)
   }
   changed(control: Element): boolean {
-    switch (control.localName) {
-      case "input":
-      case "textarea": {
-        const field = control as HTMLInputElement
-        return userProp(field) === "checked"
-          ? field.checked !== (this.defaults.get(field) ?? field.defaultChecked)
-          : field.value !== (this.defaults.get(field) ?? field.defaultValue)
-      }
-      case "select": {
-        const select = control as HTMLSelectElement
-        const baseline = this.defaults.get(select) as ReadonlyArray<HTMLOptionElement> | undefined
-        return !sameSelection(select, baseline ?? defaultSelection(select))
-      }
-      default:
-        return false
-    }
+    return stateOf(control) !== this.defaults.get(control)
   }
   wasChanged(control: Element): boolean {
     let changed = this.changedBefore.get(control)
@@ -253,15 +238,57 @@ class Edits {
     }
     return changed
   }
-  keeps(node: Node, name: string, value: unknown): boolean {
+  keeps(node: Node, name: string, value: unknown, report = true): boolean {
     if (name !== userProp(node)) return false
     const control = controlOf(node)
+    if (!this.adopted.has(control) || !this.wasChanged(control)) return false
     if (
-      !this.edited.has(control) && this.adopted.has(control) &&
-      this.wasChanged(control) &&
-      (node as any)[name] !== (value === undefined ? emptyValue(name) : value)
-    ) this.edited.add(control)
-    return this.edited.has(control)
+      !this.edited.has(control) &&
+      (node as any)[name] === (value === undefined ? emptyValue(name) : value)
+    ) return false
+    if (report) this.edited.add(control)
+    return true
+  }
+  check(control: Element): void {
+    if (!this.edited.has(control) && !this.bound(control) && this.wasChanged(control)) this.edited.add(control)
+  }
+  /** Reports `node`'s edits once `env`'s handlers attach; `node` is a control or a held option. */
+  defer(env: Kernel.Env, node: Element, inst: Kernel.Instance): void {
+    const control = controlOf(node)
+    // Measure later edits from the client view if there was no earlier edit.
+    if (!this.wasChanged(control)) this.defaults.set(control, stateOf(control))
+    let pending = this.waiting.get(env)
+    if (pending === undefined) {
+      this.waiting.set(env, pending = new Map())
+      this.watch(env)
+    }
+    if (pending.has(node)) return
+    pending.set(node, [inst, control])
+    const owners = this.tracked.get(control) ?? 0
+    this.tracked.set(control, owners + 1)
+    if (owners === 0) this.base.track?.(control, true)
+  }
+  untrack(control: Element): void {
+    const owners = this.tracked.get(control)! - 1
+    if (owners > 0) return void this.tracked.set(control, owners)
+    this.tracked.delete(control)
+    this.base.track?.(control, false)
+  }
+  flush(env: Kernel.Env): void {
+    const pending = this.waiting.get(env)
+    if (pending === undefined) return
+    this.waiting.delete(env)
+    try {
+      if (env.cause !== undefined) return
+      for (const [node, [inst]] of pending) {
+        if (inst.closed || !node.isConnected) continue
+        this.reclaim(env, node)
+        if (node.localName !== "option") this.check(node)
+      }
+      this.report()
+    } finally {
+      for (const [, control] of pending.values()) this.untrack(control)
+    }
   }
   report(): void {
     this.changedBefore.clear()
@@ -270,14 +297,16 @@ class Edits {
     for (const control of controls) {
       const field = control as HTMLInputElement
       if (!field.isConnected || (isRadio(field) && !field.checked)) continue
-      field.dispatchEvent(new Event("input", { bubbles: true }))
+      this.replay(field, "input")
       // A focused text field gets no `change`: the browser fires it when focus leaves.
       const typing = field.localName === "textarea" ||
         (field.localName === "input" && changeOnBlur.has(field.type))
-      if (!typing || field.ownerDocument.activeElement !== field) {
-        field.dispatchEvent(new Event("change", { bubbles: true }))
-      }
+      if (!typing || field.ownerDocument.activeElement !== field) this.replay(field, "change")
     }
+  }
+  replay(field: Element, type: string): void {
+    if (this.base.replay !== undefined) this.base.replay(field, type)
+    else field.dispatchEvent(new Event(type, { bubbles: true }))
   }
 }
 
@@ -330,7 +359,6 @@ const between = (
   holds: Map<Node, Held>,
   edits: Edits
 ): hydrateRun.Adopting<Node> => {
-  const waited = new Map<Kernel.Env, Array<Node>>()
   let at = start
   let parent = container
   const ranges: Array<Opened> = []
@@ -618,6 +646,7 @@ const between = (
     made(node, inst) {
       if (freshDepth > 0 && fresh.delete(node)) freshDepth--
       const entry = building(node)
+      const waiting = waits(inst)
       // As on a mount, stale attributes go and properties are written before handlers.
       if (entry !== undefined) {
         entry.written = true
@@ -634,27 +663,26 @@ const between = (
           }
         }
         if (props !== undefined) {
-          let user = userProp(node)
-          if (user !== undefined && !waits(inst)) user = undefined
+          const user = waiting ? userProp(node) : undefined
           for (let index = 0; index < props.length; index += 2) {
             const name = props[index] as string
             const value = props[index + 1]
-            edits.write(node, name, value)
+            edits.write(node, name, value, !waiting)
             // Defer restoration and edit reporting until the instance can handle events.
-            if (name === user && value !== undefined) {
-              edits.hold(inst, node, name, value)
-              const nodes = waited.get(inst.env)
-              if (nodes === undefined) waited.set(inst.env, [node])
-              else nodes.push(node)
-            }
+            if (name === user && value !== undefined) edits.hold(inst, node, name, value)
           }
+        }
+        if (edits.adopted.has(element)) {
+          // An option is deferred only when held, as its select may belong to a live instance.
+          if (element.localName === "option" ? edits.held.has(element) : waiting) edits.defer(inst.env, element, inst)
+          else if (element.localName !== "option") edits.check(element)
         }
       }
       if (
         (node as Element).localName === "form" &&
         (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
       ) {
-        if (waits(inst)) inst.env.waiting.push(() => base.form?.(node))
+        if (waiting) inst.env.waiting.push(() => base.form?.(node))
         else base.form?.(node)
       }
     },
@@ -777,21 +805,14 @@ const between = (
       }
       for (const node of passed) node.parentNode?.removeChild(node)
       edits.report()
-      // Report after this pass's handlers attach. Later passes must wait for their own handlers.
-      for (const [env, nodes] of waited) {
-        env.waiting.push(() => {
-          if (edits.reclaim(env, nodes)) edits.report()
-        })
-      }
-      waited.clear()
     }
   }
 }
 
 /** @internal */
-export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
+export const adopt: hydrateRun.Adopt<Node> = (base, container, path, watch) => {
   const holds = new Map<Node, Held>()
-  const edits = new Edits(base)
+  const edits = new Edits(watch, base)
   let open = container.firstChild
   while (open !== null && !isOpen(open, path)) open = open.nextSibling
   const close = open === null ? null : closeOf(open, path)
@@ -836,14 +857,8 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
           edits
         )
     },
-    live(nodes) {
-      if (nodes.length > 0) edits.reclaim(nodes[0]![1].inst.env)
-      for (const [node, rec] of nodes) {
-        const name = userProp(node)
-        if (name === undefined || !edits.adopted.has(node)) continue
-        edits.keeps(node, name, (rec.v as View.Element<any, any>).props[name])
-      }
-      edits.report()
+    live(env) {
+      edits.flush(env)
     }
   }
 }

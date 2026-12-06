@@ -27,16 +27,15 @@ export interface Adopting<N = any> {
 export interface Adoption<N = any> {
   readonly root: Adopting<N> | undefined
   readonly resume: (placeholder: N) => Adopting<N> | undefined
-  readonly live?:
-    | ((nodes: ReadonlyArray<readonly [N, Kernel.Rec]>) => void)
-    | undefined
+  readonly live?: ((env: Kernel.Env) => void) | undefined
 }
 
 /** @internal */
 export type Adopt<N = any> = (
   base: Kernel.Host<N>,
   container: N,
-  path: string
+  path: string,
+  watch: (env: Kernel.Env) => void
 ) => Adoption<N>
 
 /** @internal */
@@ -142,7 +141,7 @@ export const make = (
   state: Renderer.State,
   host: Kernel.Host,
   base: Kernel.Host,
-  adoption: Adoption | undefined,
+  openAdoption: ((watch: (env: Kernel.Env) => void) => Adoption | undefined) | undefined,
   settled: () => void,
   root?: readonly [string, Exit.Exit<Decoded, unknown>],
   waits?: (
@@ -169,19 +168,36 @@ export const make = (
   const placing = new Map<string, readonly [Kernel.Instance, Kernel.Rec]>()
   const owners: Array<Kernel.Instance> = []
   let hooked = false
-  let active = adoption?.root
   let pass = true
   let resuming = false
   const serves = (owner: Kernel.Instance | undefined, path: string) =>
     (owner === undefined ? pass : adopting.has(owner) && (pass || resuming || placing.has(path))) &&
     (deferred.size === 0 || !deferred.has(path)) &&
     Object.hasOwn(state, path)
-  if (active !== undefined) use(host, active.host)
   const setEvents = host.setEvents
   const inert = new WeakMap<
     Kernel.Env,
     Map<unknown, [Kernel.Rec, boolean | undefined]>
   >()
+  const watch = (env: Kernel.Env): Map<unknown, [Kernel.Rec, boolean | undefined]> => {
+    let queued = inert.get(env)
+    if (queued === undefined) {
+      const wanted = queued = new Map()
+      inert.set(env, wanted)
+      env.waiting.push(() => {
+        inert.delete(env)
+        for (const [node, [rec, first]] of wanted) {
+          if (rec.inst.closed) continue
+          setEvents(node, rec, first)
+        }
+        adoption?.live?.(env)
+      })
+    }
+    return queued
+  }
+  const adoption = openAdoption?.(watch)
+  let active = adoption?.root
+  if (active !== undefined) use(host, active.host)
   ;(host as { setEvents: Kernel.Host["setEvents"] }).setEvents = (
     node,
     rec,
@@ -192,21 +208,7 @@ export const make = (
       !adopting.has(rec.inst) || env.ctx !== undefined ||
       env.cause !== undefined
     ) return setEvents(node, rec, first)
-    let queued = inert.get(env)
-    if (queued === undefined) {
-      const wanted = queued = new Map()
-      inert.set(env, wanted)
-      env.waiting.push(() => {
-        inert.delete(env)
-        const live: Array<readonly [unknown, Kernel.Rec]> = []
-        for (const [node, [rec, first]] of wanted) {
-          if (rec.inst.closed) continue
-          setEvents(node, rec, first)
-          live.push([node, rec])
-        }
-        adoption?.live?.(live)
-      })
-    }
+    const queued = watch(env)
     queued.set(node, [rec, queued.get(node)?.[1] ?? first])
   }
   const finish = () => {
@@ -669,9 +671,9 @@ export const hydrating = (
         state,
         input.bridged,
         input.base,
-        !input.dom
+        !input.dom || adopt === undefined
           ? undefined
-          : adopt?.(input.base, input.container, input.path),
+          : (watch) => adopt(input.base, input.container, input.path, watch),
         checkAdopted,
         input.decodedRoot,
         input.heldFor,
