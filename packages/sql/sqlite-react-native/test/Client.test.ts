@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { createRequire } from "node:module"
 import * as Semver from "semver"
@@ -8,7 +8,10 @@ import { vi } from "vitest"
 const state = vi.hoisted(() => ({
   database: {
     close() {},
-    execute: async () => ({ rowsAffected: 0, rows: [{ value: 1 }] }),
+    execute: async (_sql?: string): Promise<{ rowsAffected: number; rows: Array<Record<string, unknown>> }> => ({
+      rowsAffected: 0,
+      rows: [{ value: 1 }]
+    }),
     executeRaw: async () => ({ rowsAffected: 0, rawRows: [[1]], columnNames: ["value"] }),
     executeRawSync: () => ({ rowsAffected: 0, rawRows: [[1]], columnNames: ["value"] }),
     executeSync: () => ({ rowsAffected: 0, rows: [{ value: 1 }] })
@@ -50,4 +53,38 @@ describe("Client", () => {
     assert.isTrue(Semver.satisfies("17.1.2", peerRange))
     assert.isTrue(Semver.satisfies(testedVersion, peerRange), `${testedVersion} is outside ${peerRange}`)
   })
+
+  it.effect("keeps AsyncQuery BEGIN uninterruptible so the shared connection is not leaked", () =>
+    Effect.gen(function*() {
+      const originalExecute = state.database.execute
+      const beginStarted = yield* Deferred.make<void>()
+      let finishBegin!: () => void
+      const queries: Array<string> = []
+      state.database.execute = (sql?: string) => {
+        queries.push(sql ?? "")
+        if (sql === "BEGIN") {
+          return new Promise<{ rowsAffected: number; rows: Array<Record<string, unknown>> }>((resolve) => {
+            finishBegin = () => resolve({ rowsAffected: 0, rows: [] })
+            Effect.runSync(Deferred.succeed(beginStarted, undefined))
+          })
+        }
+        return Promise.resolve({ rowsAffected: 0, rows: [] })
+      }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          state.database.execute = originalExecute
+        })
+      )
+
+      const sql = yield* SqliteClient.make({ filename: "test.db" })
+      const tx = yield* Effect.forkChild(SqliteClient.withAsyncQuery(sql.withTransaction(Effect.void)))
+      yield* Deferred.await(beginStarted)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
+      yield* Effect.yieldNow
+      assert.isUndefined(interrupting.pollUnsafe())
+
+      finishBegin()
+      yield* Fiber.join(interrupting)
+      assert.deepStrictEqual(queries, ["BEGIN", "ROLLBACK"])
+    }).pipe(Effect.provide(Reactivity.layer)))
 })

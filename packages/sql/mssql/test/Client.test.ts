@@ -27,6 +27,10 @@ const state = vi.hoisted(() => ({
   type: {},
   connections: [] as Array<MockConnection>,
   pendingStarted: undefined as Deferred.Deferred<void> | undefined,
+  holdBegin: false,
+  beginStarted: undefined as Deferred.Deferred<void> | undefined,
+  completeBegin: undefined as (() => void) | undefined,
+  rollbackCalls: 0,
   errorAfterConnect: false,
   emissionError: undefined as unknown
 }))
@@ -126,6 +130,13 @@ vi.mock("tedious", async (importOriginal) => {
     }
 
     beginTransaction(callback: (cause: unknown) => void) {
+      if (state.holdBegin) {
+        state.completeBegin = () => callback(null)
+        if (state.beginStarted) {
+          Effect.runSync(Deferred.succeed(state.beginStarted, undefined))
+        }
+        return
+      }
       callback(null)
     }
 
@@ -138,6 +149,7 @@ vi.mock("tedious", async (importOriginal) => {
     }
 
     rollbackTransaction(callback: (cause: unknown) => void) {
+      state.rollbackCalls++
       callback(null)
     }
   }
@@ -371,6 +383,10 @@ const reset = () => {
   state.completeRequests = true
   state.connections = []
   state.pendingStarted = Deferred.makeUnsafe<void>()
+  state.holdBegin = false
+  state.beginStarted = undefined
+  state.completeBegin = undefined
+  state.rollbackCalls = 0
   state.errorAfterConnect = false
   state.emissionError = undefined
 }
@@ -509,5 +525,23 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
       assert.deepStrictEqual(rows, [{ value: 42 }])
       assert.isFalse(failed.queries.includes("SELECT recovered"))
       assert.isTrue(state.connections.slice(2).some((connection) => connection.queries.includes("SELECT recovered")))
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it.live("keeps BEGIN uninterruptible so an interrupted transaction settles and rolls back cleanly", () =>
+    Effect.gen(function*() {
+      reset()
+      const client = yield* bounded(makeClient)
+      state.holdBegin = true
+      state.beginStarted = yield* Deferred.make<void>()
+
+      const tx = yield* Effect.forkScoped(client.withTransaction(Effect.void))
+      yield* bounded(Deferred.await(state.beginStarted))
+      const interrupting = yield* Effect.forkScoped(Fiber.interrupt(tx))
+      yield* Effect.yieldNow
+      assert.isUndefined(interrupting.pollUnsafe())
+
+      state.completeBegin!()
+      yield* bounded(Fiber.join(interrupting))
+      assert.strictEqual(state.rollbackCalls, 1)
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 })

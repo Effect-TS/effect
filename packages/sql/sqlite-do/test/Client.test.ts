@@ -554,4 +554,39 @@ describe("Client", () => {
       assert.strictEqual(storage.transactionCalls, 1)
       assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
     }))
+
+  it.effect("keeps storage-backed BEGIN uninterruptible so interrupting does not wedge the transaction gate", () =>
+    Effect.gen(function*() {
+      const storage = new FakeDurableObjectStorage()
+      const beginStarted = yield* Deferred.make<void>()
+      let releaseOpen!: () => void
+      const originalTransaction = storage.transaction.bind(storage)
+      let first = true
+      storage.transaction = <T>(body: (txn: { rollback: () => void }) => Promise<T>): Promise<T> => {
+        if (!first) {
+          return originalTransaction(body)
+        }
+        first = false
+        return new Promise<void>((resolve) => {
+          releaseOpen = resolve
+          Effect.runSync(Deferred.succeed(beginStarted, undefined))
+        }).then(() => originalTransaction(body))
+      }
+
+      const sql = yield* makeClient({ storage: storage as unknown as DurableObjectStorage })
+      yield* sql`CREATE TABLE gate_test (id INTEGER PRIMARY KEY)`
+      const tx = yield* Effect.forkChild(sql.withTransaction(sql`INSERT INTO gate_test (id) VALUES (1)`))
+      yield* Deferred.await(beginStarted)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
+      yield* Effect.yieldNow
+      assert.isUndefined(interrupting.pollUnsafe())
+
+      releaseOpen()
+      yield* Fiber.join(interrupting)
+      assert.strictEqual(storage.rollbackCalls, 1)
+
+      // The storage transaction gate must remain usable for subsequent transactions.
+      yield* sql.withTransaction(sql`INSERT INTO gate_test (id) VALUES (2)`)
+      assert.deepStrictEqual(yield* sql`SELECT * FROM gate_test`, [{ id: 2 }])
+    }))
 })

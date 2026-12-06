@@ -328,6 +328,17 @@ export declare namespace SqlClient {
     readonly begin?:
       | ((conn: Connection.Connection, statement: string | undefined) => Effect.Effect<void, SqlError>)
       | undefined
+    /**
+     * Whether a top-level `BEGIN` runs inside `restore` so a hanging `BEGIN`
+     * can be interrupted.
+     *
+     * **Details**
+     *
+     * Off by default: interrupting an in-flight `BEGIN` is only safe when the
+     * driver cancels the statement and retires any connection whose transaction
+     * state may be dirty when the transaction scope closes.
+     */
+    readonly interruptibleBegin?: boolean | undefined
     readonly rollback?: string | undefined
     /** Commit SQL, or an effect that commits on the connection and checks the result. */
     readonly commit?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
@@ -407,6 +418,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
+    interruptibleBegin: options.interruptibleBegin,
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
     savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
@@ -713,6 +725,13 @@ export const makeWithTransaction = <I, S>(options: {
    * transactions with a SQL statement ignores it.
    */
   readonly begin: (conn: NoInfer<S>, statement: string | undefined) => Effect.Effect<void, SqlError>
+  /**
+   * Whether a top-level `begin` runs inside `restore` so a hanging `BEGIN` can
+   * be interrupted. Defaults to `false`; enable only when the driver cancels an
+   * interrupted `BEGIN` and retires connections whose transaction state may be
+   * dirty when the transaction scope closes.
+   */
+  readonly interruptibleBegin?: boolean | undefined
   readonly savepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
   /**
    * Releases a nested savepoint after success or a successful rollback.
@@ -789,7 +808,12 @@ export const makeWithTransaction = <I, S>(options: {
             let committed = false
             const start = (conn: S) =>
               id === 0
-                ? control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
+                ? options.interruptibleBegin === true
+                  ? Effect.andThen(
+                    restore(Effect.void),
+                    control("BEGIN", restore(options.begin(conn, fiber.getRef(BeginTransaction))))
+                  )
+                  : control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
                 : control("SAVEPOINT", options.savepoint(conn, id))
             const transaction = Effect.flatMap(
               conn,
