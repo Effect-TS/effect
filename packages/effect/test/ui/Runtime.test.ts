@@ -5936,6 +5936,75 @@ describe("Runtime", () => {
         provideHost
       ))
 
+    it.effect("a runsMounts function follows the mount's changed args", () => {
+      const seen: Array<unknown> = []
+      const Track = Mount.make("Track", { args: { n: Schema.Number } }, () => Effect.never)
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) => h.field.onMount(Track({ n }))
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(seen, [{ n: 0 }, { n: 1 }])
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...TestHost.makeHost(),
+          runsMounts: (_mount, _send, changes) =>
+            Stream.runForEach(changes, (args) => Effect.sync(() => seen.push(args)))
+        })),
+        provideHost
+      )
+    })
+
+    it.effect("Mount.run runs a mount's body on a node, and its readers follow the args it's given after it returns", () =>
+      Effect.gen(function*() {
+        const args = yield* Queue.unbounded<{ readonly n: number }>()
+        const seen = yield* Queue.unbounded<string>()
+        const sent = yield* Deferred.make<string>()
+        const Follow = Mount.make(
+          "Follow",
+          { args: { n: Schema.Number } },
+          (node: string, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Queue.offer(seen, `${node} ${n}`)).pipe(
+              Effect.forkScoped,
+              Effect.as(node)
+            )
+        )
+        yield* Mount.run(Follow, {
+          node: "canvas",
+          args: { n: 0 },
+          changes: Stream.fromQueue(args),
+          send: (s) => Deferred.succeed(sent, s)
+        })
+        assert.strictEqual(yield* Deferred.await(sent), "canvas")
+        assert.strictEqual(yield* Queue.take(seen), "canvas 0")
+        yield* Queue.offerAll(args, [{ n: 0 }, { n: 1 }])
+        assert.strictEqual(yield* Queue.take(seen), "canvas 1")
+      }))
+
+    it.effect("Mount.run ends the body and fails with a defect in the args it's given", () =>
+      Effect.gen(function*() {
+        const Wait = Mount.make("Wait", { args: { n: Schema.Number } }, (_node, _args, changes) =>
+          Stream.runDrain(changes).pipe(Effect.as(Component.noop)))
+        const exit = yield* Mount.run(Wait, {
+          node: null,
+          args: { n: 0 },
+          changes: Stream.die("malformed"),
+          send: () =>
+            Effect.void
+        }).pipe(Effect.exit)
+        assert.deepStrictEqual(exit, Exit.die("malformed"))
+      }))
+
     it.effect("a mount returning during scope closure logs one closed end caused by removal", () =>
       Effect.gen(function*() {
         const finishBody = yield* Deferred.make<void>()
