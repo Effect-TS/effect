@@ -199,7 +199,7 @@ export const grouped = <Req extends Schema.Constraint, Res extends Schema.Constr
   >({
     key: transactionKey,
     resolver: Effect.fnUntraced(function*(entries) {
-      const [inputs] = yield* partitionRequests(entries, options.Request)
+      const [inputs, encodedEntries] = yield* partitionRequests(entries, options.Request)
       if (!Arr.isArrayNonEmpty(inputs)) return
       const resultMap = MutableHashMap.empty<K, Arr.NonEmptyArray<Res["Type"]>>()
       const results = yield* options.execute(inputs).pipe(
@@ -218,8 +218,8 @@ export const grouped = <Req extends Schema.Constraint, Res extends Schema.Constr
           group.value.push(result)
         }
       }
-      for (let i = 0, len = entries.length; i < len; i++) {
-        const entry = entries[i]
+      for (let i = 0, len = encodedEntries.length; i < len; i++) {
+        const entry = encodedEntries[i]
         const key = options.RequestGroupKey(entry.request.payload)
         const result = MutableHashMap.get(resultMap, key)
         entry.completeUnsafe(
