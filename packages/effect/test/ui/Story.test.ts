@@ -681,7 +681,8 @@ describe("Story", () => {
         init: () => 0,
         update: ($, message) =>
           Message.match(message, {
-            Next: () => $.set($.model + 1).viewTransition(["slide-fade"]).viewTransition(["forward"]),
+            // A repeated type counts once, as the host's transition gets it.
+            Next: () => $.set($.model + 1).viewTransition(["slide-fade", "forward", "forward"]),
             Select: () => $.model,
             Jump: () => $.set(0).viewTransition()
           }),

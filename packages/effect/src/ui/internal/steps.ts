@@ -168,10 +168,11 @@ export abstract class Cursor {
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
-      const state = given(this.state)
+      // Cleared before the prune, so only an `onChange` the prune sends can ask for a transition.
+      const state = given(withoutTransition(this.state))
       const pruned = engine.pruneSharing(state, this.module)
       if (pruned === state) {
-        return this.replace(this.givenShared(engine.endKeptSharing(withoutTransition(state)), step))
+        return this.replace(this.givenShared(engine.endKeptSharing(state), step))
       }
       return this.act("shared", "message", () => pruned)
     }
