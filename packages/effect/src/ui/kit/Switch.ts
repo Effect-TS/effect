@@ -13,6 +13,10 @@
  * | `root`  | `<button role="switch">`, with the hidden input |
  * | `thumb` | `<span>` inside the root                        |
  *
+ * A required switch draws its root inside a `<span style="display:contents">`,
+ * next to a visually hidden native checkbox the browser validates. Turning
+ * `required` on or off rebuilds the button, so it loses focus.
+ *
  * Each part takes the consumer's builder and returns it, so the consumer
  * goes on chaining: `parts.root(h.button.class("switch")).children(...)`.
  * `root` adds the hidden `<input>` that carries the form value to the
@@ -45,8 +49,12 @@
  *
  * **Form behavior**
  *
- * The form value is a hidden input inside the root. The `required` prop
- * sets `aria-required` and `data-required` but does not block submission.
+ * The form value is a hidden input inside the root. A required switch that
+ * is off blocks the form's submission and matches `:invalid`, as a native
+ * checkbox does, and the focus the browser gives it on submit goes to the
+ * button. A disabled one blocks nothing. That checkbox passes focus on with
+ * the `FocusControl` mount, which a `Scene` test acknowledges with
+ * `expectMount`.
  *
  * **Example** (A labelled switch whose value lives in the consumer's Model)
  *
@@ -90,7 +98,7 @@
 import type * as Html from "../html/Html.ts"
 import type * as View from "../View.ts"
 import { type Attributed, flag } from "./internal/attributes.ts"
-import { field } from "./internal/field.ts"
+import { field, validated } from "./internal/field.ts"
 
 /**
  * The controlled value, interaction state and form settings for `Switch`.
@@ -102,7 +110,8 @@ import { field } from "./internal/field.ts"
  *   skipped by Tab and ignores clicks.
  * - `readOnly`: ignores clicks but stays focusable, and sets
  *   `aria-readonly`.
- * - `required`: sets `aria-required` and `data-required`.
+ * - `required`: sets `aria-required` and `data-required`, and blocks
+ *   the form's submission while the switch is off.
  * - `name`, `value` and `uncheckedValue`: the form field. An on switch
  *   submits `value`, `"on"` by default. An off switch submits
  *   `uncheckedValue`, or nothing when it is unset. A disabled switch, or
@@ -272,9 +281,10 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
             "aria-disabled": undefined
           })
           .disabled(props.disabled === true)
-        return interactive && onToggle !== undefined
+        const clickable = interactive && onToggle !== undefined
           ? root.on("click", () => onToggle({ checked: !props.checked }))
           : root
+        return props.required === true ? validated(clickable, props.checked) : clickable
       }),
     thumb: (element) => element.forward((node) => state(node, props).attr("aria-hidden", "true"))
   })

@@ -44,7 +44,7 @@ const Settings = Html.component({
 })
 
 const root = Locator.attr("role", "switch")
-const thumb = Locator.tag("span")
+const thumb = Locator.className("thumb")
 const rowClicks = (
   scene: { readonly get: (locator: Locator.Locator) => Locator.Node }
 ) => scene.get(Locator.tag("output")).children?.[0]?.text
@@ -95,6 +95,10 @@ describe("Switch", () => {
       assert.strictEqual(disabled?.["data-disabled"], "")
       assert.strictEqual(scene.get(thumb).attrs?.["data-disabled"], "")
       scene.props({ readOnly: true, required: true })
+      // A required switch's native checkbox passes the browser's focus on with a mount.
+      scene.expectMount(
+        (scene.get(Locator.attr("type", "checkbox")) as unknown as View.Element<unknown>).mount!
+      )
       const attrs = scene.get(root).attrs
       assert.isUndefined(attrs?.disabled)
       assert.strictEqual(attrs?.["aria-readonly"], "true")
