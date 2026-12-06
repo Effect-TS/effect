@@ -835,9 +835,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       scrollTo(limit(108))
       yield* tick
-      // The place inside an item counts the footer the list follows past.
-      const { first, firstOffset } = events.at(-1)!
-      assert.strictEqual(first * itemSize + firstOffset, limit(108))
       growFooter(168)
       yield* tick
       assert.strictEqual(scrollTop(), limit(168))
@@ -848,6 +845,15 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* next
       assert.strictEqual(scrollTop(), limit(168))
       assert.strictEqual(atEnd(), true)
+    }))
+
+  it.effect("reports the item the viewport starts in while it follows the end past a footer", () =>
+    Effect.gen(function*() {
+      const { events, scrollTo } = yield* Steps([{ followEnd: true }], { trailing: 48, footer: true })
+      scrollTo(1000 * itemSize + 48 - 100)
+      yield* tick
+      const { atEnd, first, firstOffset } = events.at(-1)!
+      assert.deepStrictEqual([first, firstOffset, atEnd], [997, 8, true])
     }))
 
   it.effect("follows the end of a list that starts shorter than a viewport with space after it", () =>

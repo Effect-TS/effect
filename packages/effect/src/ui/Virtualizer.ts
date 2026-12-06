@@ -676,11 +676,6 @@ interface Band {
   readonly end: number
 }
 
-// Where a position puts the viewport's start.
-const startOf = (position: Position, props: Props, layout: Layout): number =>
-  layout.offsets[rowOf(layout, resolve(props, position, true) ?? 0)]! +
-  position.offset
-
 // The position of a viewport that starts at `start`, by the layout.
 const positionAt = (props: Props, layout: Layout, start: number): Position => {
   const row = rowAt(layout, start)
@@ -700,7 +695,8 @@ const restingBand = (
   if (endThreshold(props) !== null && model.atEnd) {
     return { start: layout.total - model.height, end: layout.total }
   }
-  const start = startOf(model.position, props, layout)
+  const index = resolve(props, model.position, true) ?? 0
+  const start = layout.offsets[rowOf(layout, index)]! + model.position.offset
   return { start, end: start + model.height }
 }
 
@@ -824,19 +820,6 @@ const visibleRows = (
       rowAt(layout, band.start),
       rowAt(layout, Math.max(band.start, band.end - 1))
     ]
-
-const visibleItems = (
-  layout: Layout,
-  band: Band | null
-): readonly [number, number] | null => {
-  const rows = visibleRows(layout, band)
-  return rows === null
-    ? null
-    : [
-      rows[0] * layout.lanes,
-      Math.min(layout.count, (rows[1] + 1) * layout.lanes) - 1
-    ]
-}
 
 // Adds a range of rows to keep rendered, merged with any it touches.
 const keep = (
@@ -1052,24 +1035,25 @@ const announce = <M extends Model>(
   props: Props,
   layout = layoutOf(next, props)
 ): Updated<M> => {
-  const band = restingBand(next, props, layout)
-  if (next.position === null || band === null) {
+  const { position } = next
+  if (position === null || layout.rows === 0) {
     return { model: next, events: none }
   }
-  const [first, last] = visibleItems(layout, band)!
-  // From the position rather than the band, which `followEnd` pins to the
-  // list's end, before any content after the list.
-  const firstOffset = startOf(next.position, props, layout) -
-    layout.offsets[rowOf(layout, first)]!
+  // The items the host saw, from its position rather than the band, which
+  // `followEnd` pins to the list's end, before any content after the list.
+  // The position's item is first even when its offset is past its estimated
+  // size.
+  const row = rowOf(layout, resolve(props, position, true)!)
+  const end = rowAt(layout, layout.offsets[row]! + position.offset + next.height - 1)
   const announced = {
-    first,
-    last,
+    first: row * layout.lanes,
+    last: Math.min(layout.count, (Math.max(row, end) + 1) * layout.lanes) - 1,
     atStart: next.atStart,
     atEnd: next.atEnd,
     offset: next.offset,
     height: next.height,
     length: next.length,
-    firstOffset,
+    firstOffset: position.offset,
     scrolling: next.scrolling
   }
   return next.announced !== null && sameVisible(next.announced, announced) &&
