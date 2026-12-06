@@ -616,7 +616,8 @@ export const map: {
  * The body gets `args` and a `changes` Stream that behaves as the
  * renderer's: it starts each reader with the latest args, gets each value of
  * `options.changes` that differs by the args Schema's equivalence, and ends
- * when the Scope closes. `send` receives each of the body's results.
+ * when the Scope closes. `send` receives each of the body's results. A
+ * defect in `options.changes` interrupts the body and fails the run with it.
  *
  * **Example** (Running a mount sent from a server)
  *
@@ -668,15 +669,18 @@ export const run = <Args, A, Node, R>(
     const kept = issued["~args"]
     const state = kept.make(issued.args)
     const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
-    const follow = options.changes === undefined ? Effect.void : Effect.forkScoped(
-      Stream.runForEach(options.changes, (args) =>
-        Effect.sync(() => {
-          if (state.latest !== args && !same(state.latest, args)) kept.publish(state, args)
-        }))
-    )
+    const body = issued.run(options.node as never, issued.args, kept.changes(state), options.send as never)
     return Effect.addFinalizer(() => Effect.sync(() => kept.close(state))).pipe(
-      Effect.andThen(follow),
-      Effect.andThen(issued.run(options.node as never, issued.args, kept.changes(state), options.send as never))
+      Effect.andThen(
+        options.changes === undefined ? body : Effect.raceFirst(
+          body,
+          // Once the input ends the body keeps the last args, but a failure in it ends the body.
+          Stream.runForEach(options.changes, (args) =>
+            Effect.sync(() => {
+              if (state.latest !== args && !same(state.latest, args)) kept.publish(state, args)
+            })).pipe(Effect.andThen(Effect.never))
+        )
+      )
     )
   })
 

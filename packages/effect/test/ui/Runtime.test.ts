@@ -5991,6 +5991,20 @@ describe("Runtime", () => {
         assert.strictEqual(yield* Queue.take(sent), "canvas 1")
       }))
 
+    it.effect("Mount.run ends the body and fails with a defect in the args it's given", () =>
+      Effect.gen(function*() {
+        const Wait = Mount.make("Wait", { args: { n: Schema.Number } }, (_node, _args, changes) =>
+          Stream.runDrain(changes).pipe(Effect.as(Component.noop)))
+        const exit = yield* Mount.run(Wait, {
+          node: null,
+          args: { n: 0 },
+          changes: Stream.die("malformed"),
+          send: () =>
+            Effect.void
+        }).pipe(Effect.exit)
+        assert.deepStrictEqual(exit, Exit.die("malformed"))
+      }))
+
     it.effect("a mount returning during scope closure logs one closed end caused by removal", () =>
       Effect.gen(function*() {
         const finishBody = yield* Deferred.make<void>()
