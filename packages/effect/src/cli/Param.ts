@@ -1365,30 +1365,12 @@ export const mapTryCatch: {
   self: Param<Kind, A>,
   f: (a: A) => B,
   onError: (error: unknown) => string
-) => {
-  const single = getUnderlyingSingleOrThrow(self)
-
-  return transform(
-    self,
-    (parse: Parse<A>) => (args: ParsedArgs) =>
-      Effect.flatMap(parse(args), ([leftover, a]) =>
-        Effect.try({
-          try: () => f(a),
-          catch: (error) => onError(error)
-        }).pipe(
-          Effect.mapError(
-            (error) =>
-              new CliError.InvalidValue({
-                option: single.name,
-                value: globalThis.String(a),
-                expected: error,
-                kind: single.kind
-              })
-          ),
-          Effect.map((b) => [leftover, b] as const)
-        ))
-  )
-})
+) =>
+  mapEffect(self, (a) =>
+    Effect.try({
+      try: () => f(a),
+      catch: (error) => invalidValue(self, a, onError(error))
+    })))
 
 /**
  * Makes a flag or positional argument optional.
@@ -1870,13 +1852,7 @@ export const filterMap: {
       if (Option.isSome(result)) {
         return result.value
       }
-      const single = getUnderlyingSingleOrThrow(self)
-      return yield* new CliError.InvalidValue({
-        option: single.name,
-        value: globalThis.String(a),
-        expected: onNone(a),
-        kind: single.kind
-      })
+      return yield* invalidValue(self, a, onNone(a))
     })
   ))
 
@@ -2104,15 +2080,10 @@ export const withSchema: {
 ) => {
   const decodeParam = Schema.decodeUnknownEffect(schema)
   return mapEffect(self, (value) =>
-    Effect.mapError(decodeParam(value), (error) => {
-      const single = getUnderlyingSingleOrThrow(self)
-      return new CliError.InvalidValue({
-        option: single.name,
-        value: globalThis.String(value),
-        expected: `Schema validation failed: ${error.message}`,
-        kind: single.kind
-      })
-    }))
+    Effect.mapError(
+      decodeParam(value),
+      (error) => invalidValue(self, value, `Schema validation failed: ${error.message}`)
+    ))
 })
 
 /**
@@ -2453,6 +2424,26 @@ export const extractSingleParams = <Kind extends ParamKind, A>(
     ],
     Optional: (optional) => extractSingleParams(optional.param),
     Variadic: (variadic) => extractSingleParams(variadic.param)
+  })
+}
+
+/**
+ * Alternative parameters do not identify the selected flag or argument for error reporting.
+ */
+const invalidValue = <Kind extends ParamKind, A>(
+  self: Param<Kind, A>,
+  value: unknown,
+  expected: string
+): CliError.InvalidValue | CliError.ValidationError => {
+  const singles = extractSingleParams(self)
+  if (singles.length !== 1) {
+    return new CliError.ValidationError({ message: expected })
+  }
+  return new CliError.InvalidValue({
+    option: singles[0].name,
+    value: globalThis.String(value),
+    expected,
+    kind: singles[0].kind
   })
 }
 
