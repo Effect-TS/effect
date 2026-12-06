@@ -222,6 +222,25 @@ describe("parseMarkdown", () => {
       ])
   })
 
+  it("links a bare email unless its @ is escaped", () => {
+    const paragraph = (source: string) => parseMarkdown(source).blocks[0]
+    expect(paragraph("x@b.co")).toStrictEqual({
+      _tag: "Paragraph",
+      content: [{
+        _tag: "Link",
+        url: "mailto:x@b.co",
+        title: Option.none(),
+        content: [{ _tag: "Text", value: "x@b.co" }]
+      }]
+    })
+    for (const source of ["x\\@b.co", "x&#64;b.co"]) {
+      expect(paragraph(source)).toStrictEqual({
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: "x@b.co" }]
+      })
+    }
+  })
+
   it("splits a table cell after an escaped backslash and ends the table at an indented line", () => {
     expect(
       parseMarkdown(lines("| a | b |", "| - | - |", "| x\\\\| y |", "    code"))
