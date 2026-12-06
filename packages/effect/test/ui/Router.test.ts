@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -379,6 +379,33 @@ describe("Router", { concurrent: false }, () => {
         "Person"
       )
     }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/" }))))
+
+  it.effect("binds navigation commands to each Router built with the same memo map", () =>
+    Effect.gen(function*() {
+      const scope = yield* Effect.scope
+      const memoMap = yield* Layer.makeMemoMap
+      const build = (layer: Layer.Layer<Router.Services>) => Layer.buildWithMemoMap(layer, memoMap, scope)
+      const first = setup()
+      const second = setup()
+      yield* build(first.layer)
+      const memory = yield* build(second.layer)
+      const staticRouter = yield* build(Router.static({ routes: AppRoute, url: "/" }))
+      const rebuilt = yield* build(second.layer)
+      assert.strictEqual(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
+
+      const memoryRoot = yield* mount.pipe(Effect.provide(memory))
+      const staticRoot = yield* mount.pipe(Effect.provide(staticRouter))
+      yield* TestHost.settle
+
+      click(memoryRoot, "Person 1")
+      click(staticRoot, "Person 1")
+      yield* TestHost.settle
+
+      assert.deepStrictEqual(memoryRoot.model()?.outcomes, ["navigated"])
+      assert.deepStrictEqual(staticRoot.model()?.outcomes, ["blocked"])
+      assert.deepStrictEqual(first.history.entries(), ["/"])
+      assert.deepStrictEqual(second.history.entries(), ["/", "/people/1"])
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("navigates by Command, back and forward, and the head follows the route", () => {
     const { history, layer, settled } = setup()
