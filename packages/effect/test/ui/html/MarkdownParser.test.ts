@@ -477,12 +477,18 @@ describe("parseMarkdown", () => {
       ":::Note",
       "<!--",
       ":::",
-      "-->",
+      "--> :::",
+      ":::Note",
       "> <!-- unclosed",
       ":::",
+      ":::Note",
+      "<!-- note -->:::",
       "Before<!-- note --> after."
     )
-    const expected = parseMarkdown(lines(":::Note", ">", ":::", "Before after."), options)
+    const expected = parseMarkdown(
+      lines(":::Note", ":::", ":::Note", ">", ":::", ":::Note", ":::", "Before after."),
+      options
+    )
 
     expect(parseMarkdown(source, options)).toStrictEqual(expected)
     expect(parseMarkdownLenient(source, options)).toStrictEqual({

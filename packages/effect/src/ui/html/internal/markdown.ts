@@ -664,6 +664,25 @@ export const parse = (
     block.closing = fence
     finalize(block)
   }
+  const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
+  // A fence after a comment closes the islands that directly enclose the comment, outermost first.
+  const closeIslandsAfter = (comment: BlockNode): boolean => {
+    const fence = closingFence()
+    if (fence === undefined) {
+      return false
+    }
+    let island: BlockNode | undefined
+    for (let block = comment.parent; block?.type === "directive"; block = block.parent) {
+      if (fence.length >= block.fenceLength) {
+        island = block
+      }
+    }
+    if (island === undefined) {
+      return false
+    }
+    closeDirective(island, fence)
+    return true
+  }
   const continues = (block: BlockNode): number => {
     switch (block.type) {
       case "document":
@@ -692,8 +711,8 @@ export const parse = (
         const end = line.indexOf("-->", offset)
         if (end !== -1) {
           if (advancePastComment(end)) {
-            // Run the block starts again on the text after the comment.
-            return NO_MATCH
+            // Otherwise run the block starts again on the text after the comment.
+            return closeIslandsAfter(block) ? CONSUMED : NO_MATCH
           }
           finalize(block)
         }
@@ -729,15 +748,15 @@ export const parse = (
         if (block.leaf) {
           return NO_MATCH
         }
-        const closing = indented ? null : /^:{3,}(?=[ \t]*$)/.exec(rest())
-        if (closing === null || closing[0].length < block.fenceLength) {
+        const fence = closingFence()
+        if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
         // A nested comment can consume the fence if its containers continue.
         if (current().type === "comment") {
           return DEFERRED_CLOSE
         }
-        closeDirective(block, closing[0].trimEnd())
+        closeDirective(block, fence)
         return CONSUMED
       }
     }
@@ -831,7 +850,7 @@ export const parse = (
       const comment = addChild("comment")
       if (end !== -1) {
         finalize(comment)
-        if (advancePastComment(end)) {
+        if (advancePastComment(end) && !closeIslandsAfter(comment)) {
           return CONTAINER
         }
       }
