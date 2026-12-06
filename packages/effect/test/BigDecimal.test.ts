@@ -357,6 +357,8 @@ describe("BigDecimal", () => {
       strictEqual(BigDecimal.normalize(normalized), normalized)
       strictEqual(decimal.value, value)
       strictEqual(decimal.scale, scale)
+      deepStrictEqual(Object.keys(decimal), ["value", "scale"])
+      deepStrictEqual(Object.keys(normalized), ["value", "scale"])
     }
   })
 
