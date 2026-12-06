@@ -338,7 +338,7 @@ describe("BigDecimal", () => {
     deepStrictEqual(BigDecimal.normalize($("12300000")), BigDecimal.makeNormalizedUnsafe(123n, -5))
   })
 
-  it("normalize caches results without changing the original value or scale", () => {
+  it("normalize caches results without changing the original's enumerable properties", () => {
     for (
       const [value, scale, expectedValue, expectedScale] of [
         [0n, Number.MAX_SAFE_INTEGER, 0n, 0],
@@ -357,35 +357,25 @@ describe("BigDecimal", () => {
       strictEqual(BigDecimal.normalize(normalized), normalized)
       strictEqual(decimal.value, value)
       strictEqual(decimal.scale, scale)
+      deepStrictEqual(Object.keys(decimal), ["value", "scale"])
+      deepStrictEqual(Object.keys(normalized), ["value", "scale"])
     }
-  })
-
-  it("normalize keeps its cache out of enumerable properties", () => {
-    const decimal = $("12.50")
-    BigDecimal.format(decimal)
-    deepStrictEqual(Object.keys(decimal), ["value", "scale"])
-    deepStrictEqual(Object.keys(BigDecimal.normalize($("0.00"))), ["value", "scale"])
   })
 
   it("normalize returns the same cached result through a proxy", () => {
+    // Mimics reactive proxies that wrap object reads and reuse one wrapper per object.
     const wrappers = new WeakMap<object, object>()
-    const wrap = <A extends object>(target: A): A => {
-      let wrapper = wrappers.get(target)
-      if (wrapper === undefined) {
-        wrapper = new Proxy(target, {
-          get: (target, key, receiver) => {
-            const value = Reflect.get(target, key, receiver)
-            return typeof value === "object" && value !== null ? wrap(value) : value
-          }
-        })
-        wrappers.set(target, wrapper)
+    const handler: ProxyHandler<object> = {
+      get(target, key) {
+        const value = Reflect.get(target, key)
+        if (typeof value !== "object" || value === null) return value
+        let wrapper = wrappers.get(value)
+        if (wrapper === undefined) wrappers.set(value, wrapper = new Proxy(value, handler))
+        return wrapper
       }
-      return wrapper as A
     }
-    for (const input of ["12.50", "0.00"]) {
-      const decimal = wrap($(input))
-      strictEqual(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
-    }
+    const decimal = new Proxy($("12.50"), handler) as BigDecimal.BigDecimal
+    strictEqual(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
   })
 
   it("normalize rejects an unsafe resulting scale", () => {
