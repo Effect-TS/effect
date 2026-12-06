@@ -430,7 +430,17 @@ const make = Effect.fnUntraced(function*(options: LayerOptions) {
             call: (stub) => stub.acknowledge(entry.storageRequestId, lastChunkId),
             retry: boundedRetry
           }).pipe(
-            Effect.flatMap((replies) => deliverReplies(entry, replies))
+            Effect.flatMap((replies): Effect.Effect<void, PersistenceError> => {
+              if (replies.length === 0) {
+                entries.delete(entry.clientRequestId)
+                return Effect.fail(
+                  new PersistenceError({
+                    cause: new Error("Entity stream closed without a terminal reply")
+                  })
+                )
+              }
+              return deliverReplies(entry, replies)
+            })
           )
         }
         case "Interrupt": {
