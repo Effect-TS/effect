@@ -16,7 +16,7 @@ const columnName = (index: number): string =>
 
 export const SheetDemo = Html.component({
   name: "SheetDemo",
-  model: Schema.Struct({ rtl: Schema.Boolean, jump: Schema.Number }),
+  model: Schema.Struct({ rtl: Schema.Boolean, jump: Schema.Finite }),
   message: SheetMessage
 }).make({
   init: () => ({ rtl: false, jump: 0 }),

@@ -28,10 +28,10 @@ import { ListDemo } from "./ListDemo.ts"
 import { AppRoute } from "./routes.ts"
 
 const Rect = Schema.Struct({
-  x: Schema.Number,
-  y: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Schema.Finite,
+  height: Schema.Finite
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -44,7 +44,7 @@ const Message = UiSchema.TaggedEnum({
   SelectedItem: { item: Schema.String },
   HoveredItem: { item: Schema.String },
   Pointed: { pointer: Schema.String },
-  Dragged: { dx: Schema.Number },
+  Dragged: { dx: Schema.Finite },
   Dropped: {},
   CancelledDrag: {},
   ToggledVirtual: {},
@@ -122,7 +122,7 @@ export const Home = Native.component({
   name: "Home",
   props: Schema.Struct({ backdrop: Schema.Boolean, apple: Schema.Boolean }),
   model: Schema.Struct({
-    count: Schema.Number,
+    count: Schema.Finite,
     name: Schema.String,
     notes: Schema.String,
     items: Schema.Array(Schema.String),
@@ -130,8 +130,8 @@ export const Home = Native.component({
     hovered: Schema.String,
     pointer: Schema.String,
     // The handle's offset while dragged, and where it was last dropped.
-    dragged: Schema.Number,
-    dropped: Schema.Number,
+    dragged: Schema.Finite,
+    dropped: Schema.Finite,
     showVirtual: Schema.Boolean,
     showList: Schema.Boolean,
     showControls: Schema.Boolean,
