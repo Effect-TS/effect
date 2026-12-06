@@ -14,6 +14,8 @@ type Rect = {
 const rects = new Map<string, Rect>()
 const lines = new Map<string, ReadonlyArray<Rect>>()
 const resized = new Map<Element, () => void>()
+const observed = new Set<Element>()
+let delivering = false
 
 const edgesOf = ({ height, width, x, y }: Rect) => ({
   x,
@@ -38,13 +40,23 @@ const geometry = Effect.acquireRelease(
     ;(window as any).ResizeObserver = class {
       constructor(readonly callback: ResizeObserverCallback) {}
       observe(target: Element) {
-        resized.set(
-          target,
-          () => this.callback([{ target } as any], this as any)
-        )
+        observed.add(target)
+        resized.set(target, () => {
+          const previous = delivering
+          delivering = true
+          try {
+            this.callback([{ target } as any], this as any)
+          } finally {
+            delivering = previous
+          }
+        })
       }
-      unobserve() {}
-      disconnect() {}
+      unobserve(target: Element) {
+        observed.delete(target)
+      }
+      disconnect() {
+        observed.clear()
+      }
     }
     element.getBoundingClientRect = function(this: Element) {
       return edgesOf(rects.get(this.id) ?? { x: 0, y: 0, width: 0, height: 0 })
@@ -72,6 +84,7 @@ const geometry = Effect.acquireRelease(
       rects.clear()
       lines.clear()
       resized.clear()
+      observed.clear()
     }
   }),
   (restore) => Effect.sync(restore)
@@ -174,6 +187,81 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       const { node } = yield* track(false)
       assert.strictEqual(node.style.left, "140px")
       assert.strictEqual(node.style.top, "120px")
+    }).pipe(Effect.scoped))
+
+  it.effect("flips a height-capped popup on its own resize without a ResizeObserver loop", () =>
+    Effect.gen(function*() {
+      const { node, placements } = yield* track(false)
+      const anchor = document.getElementById("anchor")!
+      Object.defineProperty(document.documentElement, "clientHeight", {
+        configurable: true,
+        value: 370
+      })
+      rects.set("anchor", { x: 100, y: 200, width: 80, height: 20 })
+      sized(node, 120, 40)
+      resized.get(anchor)!()
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "bottom")
+      assert.strictEqual(node.style.top, "220px")
+
+      // Simulate CSS capping the height and text wrapping during the second positioning pass.
+      const setProperty = node.style.setProperty.bind(node.style)
+      let desiredHeight = 180
+      let wrapBack = true
+      const resizeTo = (height: number) => {
+        if (height === node.offsetHeight) return
+        sized(node, 120, height)
+        if (delivering && observed.has(node)) {
+          throw new Error("ResizeObserver loop completed with undelivered notifications.")
+        }
+      }
+      node.style.setProperty = (name: string, value: string, priority?: string) => {
+        setProperty(name, value, priority)
+        if (name === "--available-height") resizeTo(Math.min(desiredHeight, parseFloat(value)))
+        else if (name === "top" && value === "20px" && wrapBack) {
+          wrapBack = false
+          desiredHeight = 155
+          resizeTo(155)
+        }
+      }
+
+      const { cancelAnimationFrame, requestAnimationFrame } = window
+      let frame: FrameRequestCallback | null = null
+      window.requestAnimationFrame = (callback) => ((frame = callback), 1)
+      window.cancelAnimationFrame = () => {
+        frame = null
+      }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          window.requestAnimationFrame = requestAnimationFrame
+          window.cancelAnimationFrame = cancelAnimationFrame
+        })
+      )
+      const flush = () => {
+        assert.isNotNull(frame)
+        const callback = frame!
+        frame = null
+        callback(0)
+      }
+
+      // Flipping raises the height from 155px to 180px; wrapping then reduces it to 155px.
+      sized(node, 120, 155)
+      resized.get(node)!()
+      assert.strictEqual(node.style.top, "20px")
+      yield* tick
+      assert.strictEqual(placements.at(-1)?.side, "top")
+
+      // The next resize notification must account for wrapping during the previous update.
+      flush()
+      resized.get(node)!()
+      assert.strictEqual(node.style.top, "45px")
+      flush()
+      resized.get(node)!()
+      assert.isNull(frame)
+
+      rects.set("anchor", { x: 100, y: 210, width: 80, height: 20 })
+      resized.get(anchor)!()
+      assert.strictEqual(node.style.top, "55px")
     }).pipe(Effect.scoped))
 
   it.effect("a rectangle given as the anchor takes the element's place", () =>
