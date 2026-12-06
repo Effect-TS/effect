@@ -974,6 +974,18 @@ describe("HttpServer", () => {
       expect((body as any).parent.value.spanId).toEqual(requestSpan.spanId)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
+  it.effect("serves a raw fromWeb body", () =>
+    Effect.gen(function*() {
+      yield* HttpRouter.add(
+        "GET",
+        "/",
+        Effect.sync(() => HttpServerResponse.fromWeb(new Response("body"), { raw: true }))
+      ).pipe(HttpRouter.serve, Layer.build)
+      const client = yield* HttpClient.HttpClient
+      const text = yield* client.get("/").pipe(Effect.flatMap((r) => r.text))
+      assert.strictEqual(text, "body")
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
   it.effect("html", () =>
     Effect.gen(function*() {
       yield* HttpRouter.addAll([

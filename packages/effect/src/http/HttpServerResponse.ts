@@ -39,7 +39,6 @@ import type { HttpPlatform } from "./HttpPlatform.ts"
 import * as headersInternal from "./internal/headers.ts"
 import * as bodyInternal from "./internal/httpBody.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
-import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Template from "./Template.ts"
 import * as UrlParams from "./UrlParams.ts"
 
@@ -1069,14 +1068,12 @@ const mergeHeaders = (target: globalThis.Headers, headers: globalThis.Headers): 
  * **Details**
  *
  * Cookies are appended as `Set-Cookie` headers. Stream bodies are converted using
- * the supplied context, and are interrupted when `signal` aborts. Without a
- * `signal`, an unread, unlocked `fromWeb` body passes through unchanged.
- * The reader is responsible for cancelling a passed-through stream.
+ * the supplied context, and are interrupted when `signal` aborts.
  *
  * Bodies are omitted for statuses 204, 205, and 304, or when `withoutBody` is true
  * (for example, for HEAD responses). Statuses 204 and 205 also omit
- * `content-length`. Omitted raw and `fromWeb` `ReadableStream` bodies are
- * cancelled without awaiting completion, and cancellation errors are ignored.
+ * `content-length`. Omitted raw `ReadableStream` bodies are cancelled without
+ * awaiting completion, and cancellation errors are ignored.
  *
  * A raw `Response` is returned as-is unless its body or `content-length` must
  * be omitted, or outer headers or cookies must be merged. Copies leave the
@@ -1126,9 +1123,8 @@ export const toWeb = (
     return copy
   }
   if (withoutBody) {
-    const stream = body._tag === "Raw" ? body.body : getWebSource(body)?.body
-    if (isReadableStream(stream)) {
-      stream.cancel().catch(constVoid)
+    if (body._tag === "Raw" && isReadableStream(body.body)) {
+      body.body.cancel().catch(constVoid)
     }
     if (omitsContentLength(response.status)) headers.delete("content-length")
     return new Response(undefined, {
@@ -1168,8 +1164,11 @@ export const toWeb = (
     }
     case "Stream": {
       return new Response(
-        (options?.signal === undefined ? bodyInternal.getWebStream(body) : undefined) ??
-          Stream.toReadableStreamWith(body.stream, options?.context ?? Context.empty(), { signal: options?.signal }),
+        Stream.toReadableStreamWith(
+          body.stream,
+          options?.context ?? Context.empty(),
+          { signal: options?.signal }
+        ),
         {
           status: response.status,
           statusText: response.statusText!,
@@ -1539,8 +1538,13 @@ const copyResponse = (
  * **Details**
  *
  * `Set-Cookie` headers are parsed into the response cookie collection and removed
- * from the header map. A present Web body is exposed as an Effect stream.
- * `toWeb` can reuse the original `ReadableStream`; see its passthrough conditions.
+ * from the header map. A present Web body is exposed as a stream body, so Effect
+ * owns it: request finalizers wait for it and an abort signal cancels it.
+ *
+ * With `raw: true`, the original `ReadableStream` is kept as a raw body and
+ * handed to the runtime unchanged, so it can use its native streaming path.
+ * Whoever reads the outgoing response then owns its cancellation, and request
+ * finalizers do not wait for it.
  *
  * **Gotchas**
  *
@@ -1552,7 +1556,12 @@ const copyResponse = (
  * @category converting
  * @since 4.0.0
  */
-export const fromWeb = (response: Response): HttpServerResponse => {
+export const fromWeb = (
+  response: Response,
+  options?: {
+    readonly raw?: boolean | undefined
+  } | undefined
+): HttpServerResponse => {
   const headers = new globalThis.Headers(response.headers)
   const setCookieHeaders = headers.getSetCookie()
   headers.delete("set-cookie")
@@ -1563,21 +1572,20 @@ export const fromWeb = (response: Response): HttpServerResponse => {
     cookies: Cookies.fromSetCookie(setCookieHeaders)
   })
   if (response.body) {
-    const contentType = response.headers.get("content-type")
+    const contentType = response.headers.get("content-type") ?? undefined
+    const contentLength = bodyInternal.parseContentLength(response.headers.get("content-length"))
     self = setBody(
       self,
-      Object.defineProperty(
+      options?.raw ?
+        Body.raw(response.body, { contentType, contentLength }) :
         Body.stream(
           Stream.fromReadableStream({
             evaluate: () => response.body!,
             onError: (e) => e
           }),
-          contentType ?? undefined,
-          bodyInternal.parseContentLength(response.headers.get("content-length"))
-        ),
-        WebSourceSymbol,
-        { value: () => response }
-      )
+          contentType,
+          contentLength
+        )
     )
   }
   return self

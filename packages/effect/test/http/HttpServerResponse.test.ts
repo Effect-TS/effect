@@ -250,27 +250,12 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
-  it("toWeb reads the current body of a cloned fromWeb source", async () => {
+  it("fromWeb with raw passes the original body to toWeb", () => {
     const upstream = new Response("body")
-    const response = HttpServerResponse.fromWeb(upstream)
-    upstream.clone()
-    const web = HttpServerResponse.toWeb(response)
+    const response = HttpServerResponse.fromWeb(upstream, { raw: true })
+    const web = HttpServerResponse.toWeb(response, { signal: new AbortController().signal })
 
     assert.strictEqual(web.body, upstream.body)
-    assert.strictEqual(await web.text(), "body")
-  })
-
-  it("toWeb cancels an omitted fromWeb body", () => {
-    let cancelled = false
-    const body = new ReadableStream({
-      cancel() {
-        cancelled = true
-      }
-    })
-    const web = HttpServerResponse.toWeb(HttpServerResponse.fromWeb(new Response(body)), { withoutBody: true })
-
-    assert.strictEqual(web.body, null)
-    assert.isTrue(cancelled)
   })
 
   describe("toClientResponse", () => {

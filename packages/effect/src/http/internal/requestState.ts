@@ -25,14 +25,6 @@ export class RequestState {
 export const CurrentRequestState = Context.Service<RequestState>("effect/http/HttpEffect/CurrentRequestState")
 
 /**
- * Marks middleware that adds no request finalizers, allowing Web stream passthrough.
- * The value must be the middleware itself.
- *
- * @internal
- */
-export const AddsNoFinalizers = "~effect/http/HttpMiddleware/AddsNoFinalizers"
-
-/**
  * @internal
  */
 export const appendPreResponseHandlerUnsafe = (context: Context.Context<never>, handler: PreResponseHandler): void => {

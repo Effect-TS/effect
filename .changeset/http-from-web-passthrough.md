@@ -1,5 +1,6 @@
 ---
 "effect": patch
+"@effect/platform-node": patch
 ---
 
-`HttpServerResponse.toWeb` now reuses an unread, unlocked `fromWeb` body when no abort signal is supplied, avoiding conversion through an Effect stream. It also cancels `fromWeb` bodies when the outgoing response omits them.
+Add a `raw` option to `HttpServerResponse.fromWeb` that hands the original `ReadableStream` to the runtime instead of converting it through an Effect stream.

@@ -1030,12 +1030,12 @@ const writeResponse = (
       return end(nodeResponse, response)
     }
     case "Raw": {
-      const piped = typeof body.body === "object" && body.body !== null && "pipe" in body.body &&
-        typeof body.body.pipe === "function"
+      const raw = body.body instanceof ReadableStream ? Readable.fromWeb(body.body as any) : body.body
+      const piped = typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function"
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          try: (signal) => pipeTo(body.body as Readable, nodeResponse, headers, signal),
+          try: (signal) => pipeTo(raw as Readable, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
@@ -1050,7 +1050,7 @@ const writeResponse = (
           Effect.tapCause(handleCause(nodeResponse, response))
         )
       }
-      return endAndAwait(nodeResponse, body.body).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
+      return endAndAwait(nodeResponse, raw).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
     }
     case "Uint8Array": {
       writeHead(nodeResponse, response, headers)
@@ -1224,6 +1224,11 @@ const cancelResponseBody = (body: HttpServerResponse["body"]): Effect.Effect<voi
   const stream = body._tag === "Raw" ? body.body : undefined
   if (stream instanceof Readable) {
     return Effect.sync(() => stream.destroy())
+  }
+  if (stream instanceof ReadableStream) {
+    return Effect.sync(() => {
+      stream.cancel().catch(constVoid)
+    })
   }
   return Effect.void
 }

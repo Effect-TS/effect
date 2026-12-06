@@ -30,7 +30,6 @@ import * as Request from "./HttpServerRequest.ts"
 import { isRespondable } from "./HttpServerRespondable.ts"
 import type { HttpServerResponse } from "./HttpServerResponse.ts"
 import * as Response from "./HttpServerResponse.ts"
-import * as bodyInternal from "./internal/httpBody.ts"
 import * as requestState from "./internal/requestState.ts"
 
 /**
@@ -411,10 +410,6 @@ export const withPreResponseHandler: {
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
  *
- * An unread, unlocked `HttpServerResponse.fromWeb` body can pass through unchanged
- * with no request finalizers and no middleware other than `HttpMiddleware.logger`.
- * The reader owns cancellation of that stream; aborting the request does not cancel it.
- *
  * @stability unstable
  * @category converting
  * @since 4.0.0
@@ -430,20 +425,15 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
   : (request: Request, context: Context.Context<ReqR>) => Promise<globalThis.Response> =>
 {
   const resolveSymbol = Symbol.for("@effect/platform/HttpApp/resolve")
-  // Other middleware can add request finalizers after the response is sent.
-  const canPassThrough = middleware === undefined || (middleware as any)[requestState.AddsNoFinalizers] === middleware
   const httpApp = toHandled(self, (request, response) => {
     const withoutBody = request.method === "HEAD"
-    let signal: AbortSignal | undefined = (request.source as globalThis.Request).signal
     if (!Response.omitsBody(response, withoutBody)) {
-      if (canPassThrough && !signal?.aborted && isWebStreamUnscoped(response)) {
-        signal = undefined
-      } else {
-        // Aborting closes the request scope even if the reader stops reading.
-        response = scopeTransferToStream(response)
-      }
+      // The transferred request scope closes when an abort interrupts the body, even if it is no longer read.
+      response = scopeTransferToStream(response)
     }
-    ;(request as any)[resolveSymbol](Response.toWeb(response, { withoutBody, context, signal }))
+    ;(request as any)[resolveSymbol](
+      Response.toWeb(response, { withoutBody, context, signal: (request.source as globalThis.Request).signal })
+    )
     return Effect.void
   }, middleware)
   return (request: Request, _context?: Context.Context<never> | undefined): Promise<globalThis.Response> =>
@@ -471,12 +461,6 @@ export const toWebHandlerWith = <Provided, R = never, ReqR = Exclude<R, Provided
     })
 }
 
-const isWebStreamUnscoped = (response: HttpServerResponse): boolean => {
-  if (bodyInternal.getWebStream(response.body) === undefined) return false
-  const scope = Context.getUnsafe(Fiber.getCurrent()!.context, Scope.Scope) as Scope.Closeable
-  return scope.state._tag === "Empty" && !(scopeEjected in scope)
-}
-
 /**
  * Converts an HTTP server effect into a Web `Request` handler using an empty base context.
  *
@@ -485,10 +469,6 @@ const isWebStreamUnscoped = (response: HttpServerResponse): boolean => {
  * The effect runs uninterruptibly by default, so aborting the request's
  * `signal` does not stop it before it produces a response. Wrap the effect in
  * `Effect.interruptible` to let an abort interrupt it.
- *
- * An unread, unlocked `HttpServerResponse.fromWeb` body can pass through unchanged
- * with no request finalizers and no middleware other than `HttpMiddleware.logger`.
- * The reader owns cancellation of that stream; aborting the request does not cancel it.
  *
  * @stability unstable
  * @category converting

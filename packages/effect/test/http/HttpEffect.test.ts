@@ -2,14 +2,7 @@ import { describe, it, test } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Cause, Context, Effect, ErrorReporter, Exit, Option, References, Schema, Scope, Stream, Tracer } from "effect"
 import { identity } from "effect/Function"
-import {
-  HttpEffect,
-  HttpMiddleware,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse
-} from "effect/http"
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http"
 import * as Layer from "effect/Layer"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
@@ -778,55 +771,6 @@ describe("HttpEffect", () => {
       const handler = HttpEffect.toWebHandler(app)
       const response = await handler(new Request("http://localhost:3000/"))
       strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
-    })
-
-    test("passes fromWeb ReadableStream bodies through until they are read", async () => {
-      let cancel!: () => void
-      const cancelled = new Promise<void>((resolve) => cancel = resolve)
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new Uint8Array([1]))
-        },
-        cancel
-      })
-      const handler = HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))))
-      const first = await handler(new Request("http://localhost:3000/"))
-      strictEqual(first.body, stream)
-      const reader = stream.getReader()
-      await reader.read()
-      reader.releaseLock()
-      // A read stream falls back to the Effect stream, which the request signal still cancels.
-      const controller = new AbortController()
-      const second = await handler(new Request("http://localhost:3000/", { signal: controller.signal }))
-      assertTrue(second.body !== stream)
-      const read = second.body!.getReader().read()
-      controller.abort()
-      await cancelled
-      await read
-    })
-
-    test("keeps request finalizers open until a fromWeb body finishes", async () => {
-      let finalized = false
-      let controller!: ReadableStreamDefaultController<Uint8Array>
-      const stream = new ReadableStream<Uint8Array>({
-        start(c) {
-          controller = c
-        }
-      })
-      // The middleware adds its finalizer after the response is sent, and copies the logger's properties.
-      const handler = HttpEffect.toWebHandler(
-        Effect.succeed(HttpServerResponse.fromWeb(new Response(stream))),
-        Object.assign(
-          (app: Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, any>) =>
-            Effect.tap(app, () => Effect.addFinalizer(() => Effect.sync(() => (finalized = true)))),
-          HttpMiddleware.logger
-        )
-      )
-      const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(finalized, false)
-      controller.close()
-      strictEqual(await response.text(), "")
-      strictEqual(finalized, true)
     })
   })
 })

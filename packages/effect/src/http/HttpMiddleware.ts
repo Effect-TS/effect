@@ -45,12 +45,7 @@ import * as compressionInternal from "./internal/compression.ts"
 import * as decompressionInternal from "./internal/decompression.ts"
 import * as bodyInternal from "./internal/httpBody.ts"
 import * as RedactedPath from "./internal/redactedPath.ts"
-import {
-  AddsNoFinalizers,
-  appendPreResponseHandlerUnsafe,
-  CurrentRequestState,
-  type RequestState
-} from "./internal/requestState.ts"
+import { appendPreResponseHandlerUnsafe, CurrentRequestState, type RequestState } from "./internal/requestState.ts"
 import * as tracing from "./internal/tracing.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
 import * as UrlParams from "./UrlParams.ts"
@@ -215,10 +210,6 @@ export const TracerHeaderFilter = Context.Reference<
   defaultValue: () => constFalse
 })
 
-// The marker holds the middleware itself, so a copy on another function does not match.
-const addsNoFinalizers = <M extends HttpMiddleware>(middleware: M): M =>
-  Object.defineProperty(middleware, AddsNoFinalizers, { value: middleware })
-
 /**
  * Middleware that logs sent HTTP responses with request method, request URL, and response status annotations.
  *
@@ -228,7 +219,7 @@ const addsNoFinalizers = <M extends HttpMiddleware>(middleware: M): M =>
  */
 export const logger: <E, R>(
   httpApp: Effect.Effect<HttpServerResponse, E, HttpServerRequest | R>
-) => Effect.Effect<HttpServerResponse, E, HttpServerRequest | R> = addsNoFinalizers((httpApp) =>
+) => Effect.Effect<HttpServerResponse, E, HttpServerRequest | R> = make((httpApp) =>
   Effect.withFiber((fiber) => {
     const request = Context.getUnsafe(fiber.context, HttpServerRequest)
     const state = Context.getOrUndefined(fiber.context, CurrentRequestState)
