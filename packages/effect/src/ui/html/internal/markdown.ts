@@ -135,10 +135,12 @@ const trim = (text: string, characters: string): string => {
   }
   return trimEnd(text.slice(start), characters)
 }
-const isBlank = (text: string): boolean => trimEnd(text, " \t\n") === ""
+const reNonBlank = /[^ \t\n]/
+const isBlank = (text: string): boolean => !reNonBlank.test(text)
 
 const splitRow = (row: string): Array<string> => {
-  const trimmed = trim(row, " \t").replace(/^\|/, "")
+  // Without a leading pipe, leading spaces stay in the first cell, which is trimmed below.
+  const trimmed = trimEnd(row, " \t").replace(/^[ \t]*\|/, "")
   const cells: Array<string> = []
   let current = ""
   let closed = false
@@ -805,7 +807,7 @@ export const parse = (
       return CONTAINER
     },
     () => {
-      const match = indented ? null : /^#{1,6}(?:[ \t]+|$)/.exec(rest())
+      const match = indented ? null : /^(#{1,6})(?:[ \t]+|$)/.exec(rest())
       if (match === null) {
         return NONE
       }
@@ -817,7 +819,7 @@ export const parse = (
       const closed = trimEnd(text, " \t")
       const opened = trimEnd(closed, "#")
       addChild("heading", {
-        level: match[0].trim().length as Markdown.HeadingLevel
+        level: match[1].length as Markdown.HeadingLevel
       }).text = opened.length < closed.length && (opened === "" || isSpaceOrTab(opened.at(-1)))
         ? trimEnd(opened, " \t")
         : text
@@ -1925,7 +1927,7 @@ export const parse = (
     switch (block.type) {
       case "heading": {
         const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
-        return block.definitions === "" ? heading : [literalParagraph(block.definitions.trimEnd()), heading]
+        return block.definitions === "" ? heading : [literalParagraph(trimEnd(block.definitions, " \t\n")), heading]
       }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
@@ -1992,7 +1994,7 @@ export const parse = (
           return { _tag: "Paragraph", content: inlines }
         }
         if (inlines.length === 0) {
-          return literalParagraph(block.definitions.trimEnd())
+          return literalParagraph(trimEnd(block.definitions, " \t\n"))
         }
         return { _tag: "Paragraph", content: tidy([{ _tag: "Text", value: block.definitions }, ...inlines]) }
       }
