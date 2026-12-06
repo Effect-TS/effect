@@ -452,8 +452,8 @@ const runLookup = <Key, A, E, R>(
   const entry = new EntryImpl<A, E>(fiber)
   entry.onInterrupt = () => removeEntry(self, key, entry)
   let ttl: Duration.Duration | undefined
-  // Registered before the entry is published so it runs before any waiter resumes. It runs
-  // after forked children shut down, so a refreshed key keeps its previous value until then.
+  // Registered first so it runs before any waiter resumes. It runs after forked children shut
+  // down, so a refreshed key keeps its old value until then.
   entry.fiber.addObserver(() => {
     entry.onInterrupt = undefined
     if (ttl === undefined) {
