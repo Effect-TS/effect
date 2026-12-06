@@ -3209,6 +3209,67 @@ describe.concurrent("Sharding active teardowns", () => {
       }
       assert.deepStrictEqual(failures, [])
     }), 20_000)
+
+  it.effect("parks the idle reaper when no finite-idle entity is resident and resumes on activation", () =>
+    Effect.gen(function*() {
+      const clock = yield* Clock.Clock
+      let sleeps = 0
+      const countingClock: Clock.Clock = {
+        ...clock,
+        sleep: (duration) =>
+          Effect.suspend(() => {
+            sleeps++
+            return clock.sleep(duration)
+          })
+      }
+
+      const ImmortalEntity = Entity.make("ImmortalIdleEntity", [
+        Rpc.make("Ping").annotate(ClusterSchema.Persisted, false)
+      ])
+      const layer = Layer.merge(
+        ReapStormEntity.toLayer({ Ping: () => Effect.void }, { maxIdleTime: "10 seconds" }),
+        ImmortalEntity.toLayer({ Ping: () => Effect.void }, { maxIdleTime: Infinity })
+      ).pipe(Layer.provideMerge(UnregisteredSharding({
+        shardsPerGroup: 1,
+        shardLockRefreshInterval: "365 days",
+        shardLockExpiration: "365 days",
+        entityMessagePollInterval: "365 days",
+        refreshAssignmentsInterval: "365 days",
+        runnerHealthCheckInterval: "365 days"
+      })))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const sharding = yield* Sharding.Sharding
+        const makeClient = yield* ReapStormEntity.client
+        const makeImmortal = yield* ImmortalEntity.client
+
+        // Infinite maxIdleTime activations must not wake the reaper.
+        sleeps = 0
+        yield* makeImmortal("1").Ping()
+        yield* TestClock.adjust("1 day")
+        assert.strictEqual(sleeps, 0)
+
+        // Finite maxIdleTime activates and reaps, then parks again.
+        yield* makeClient("1").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 2)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+
+        sleeps = 0
+        yield* TestClock.adjust("1 day")
+        assert.strictEqual(sleeps, 0)
+
+        // Re-activating after parking wakes the reaper and evicts again.
+        yield* makeClient("2").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 2)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(Clock.Clock, countingClock)
+      )
+    }))
 })
 
 const ReapStormEntity = Entity.make("ReapStormEntity", [
@@ -3239,8 +3300,8 @@ const ReaperProbeSharding = (gate: Deferred.Deferred<void>) =>
 const sendAsReaperWakes = Effect.fnUntraced(function*(budget: number) {
   const gate = yield* Deferred.make<void>()
   return yield* Effect.gen(function*() {
-    const reapAt = (yield* Clock.currentTimeMillis) + 5000
     yield* TestClock.adjust(1)
+    const reapAt = (yield* Clock.currentTimeMillis) + 5000
     const probe = (yield* ReaperProbe.client)("1")
     yield* probe.Ping()
     const held = yield* Effect.gen(function*() {
