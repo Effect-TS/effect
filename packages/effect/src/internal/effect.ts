@@ -5674,10 +5674,8 @@ export const forkChild: {
   }))
 
 /** @internal */
-export const forkUnsafe = <FA, FE, A, E, R>(
+export const forkUnstartedUnsafe = <FA, FE, A, E>(
   parent: Fiber.Fiber<FA, FE>,
-  effect: Effect.Effect<A, E, R>,
-  immediate = false,
   daemon = false,
   uninterruptible: boolean | "inherit" = false
 ): FiberImpl<A, E> => {
@@ -5688,6 +5686,19 @@ export const forkUnsafe = <FA, FE, A, E, R>(
     parentRuntime.children().add(child)
     child._parent = parentRuntime
   }
+  return child
+}
+
+/** @internal */
+export const forkUnsafe = <FA, FE, A, E, R>(
+  parent: Fiber.Fiber<FA, FE>,
+  effect: Effect.Effect<A, E, R>,
+  immediate = false,
+  daemon = false,
+  uninterruptible: boolean | "inherit" = false
+): FiberImpl<A, E> => {
+  const parentRuntime = parent as FiberImpl<FA, FE>
+  const child = forkUnstartedUnsafe<FA, FE, A, E>(parent, daemon, uninterruptible)
   if (immediate) {
     child.evaluate(effect as any)
   } else {
