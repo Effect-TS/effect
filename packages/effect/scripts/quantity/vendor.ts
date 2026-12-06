@@ -1,5 +1,5 @@
 // Vendors a quantity-spec release into test/fixtures/quantity-spec: the suite of this module's profile (quantity-ts),
-// the specification's vocabulary and codecs, and the profile, from the release's tag; pin.json records the version
+// the specification's vocabulary, codecs and properties, and the profile, from the release's tag; pin.json records the version
 // and the suite's SHA-256 as the release's SHA256SUMS states it, which test/QuantitySpec.test.ts checks. Then run
 // generate.ts, since the SI vocabulary of src/QuantitySI.ts is generated from the vendored one.
 //
@@ -45,6 +45,7 @@ for (const f of readdirSync(join(work, "spec", "vocabulary"))) {
   if (f.endsWith(".json")) cpSync(join(work, "spec", "vocabulary", f), join(fixtures, "spec", "vocabulary", f))
 }
 cpSync(join(work, "spec", "codecs.json"), join(fixtures, "spec", "codecs.json"))
+cpSync(join(work, "spec", "properties.json"), join(fixtures, "spec", "properties.json"))
 cpSync(join(work, "profiles", `${profile}.json`), join(fixtures, "profile.json"))
 writeFileSync(join(fixtures, `${profile}.jsonl.gz`), suite)
 writeFileSync(join(fixtures, "pin.json"), JSON.stringify({ version, profile, sha256 }, null, 2) + "\n")

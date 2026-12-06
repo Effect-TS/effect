@@ -1,0 +1,55 @@
+{
+  "about": "The properties every suite satisfies, as propositions: what a conformant library and the oracle are both held to, run by each property-testing interpreter as by the generator (QuantitySpec/Properties.lean). Each has a checker and a planted error it must catch; a table over the levels names every level; a property that examines nothing in any suite, or whose planted error no suite catches, is drift. o_L(c) is a case's outcome at the level L (its levels[L], else its expect); Reasons the reasons of the schema.",
+  "properties": {
+    "holdable": {
+      "statement": "∀ c, ∀ L ∈ levels, ∀ v ∈ values(o_L(c)): o_L(c) ∈ Reasons ∨ H_L(c, v)",
+      "levels": {
+        "decimal-amounts": "the amount in the unit asked (the value less the unit's origin, over its factor) is a rational with a finite decimal; with no unit asked, a ratio's value and a sequence's amounts are",
+        "decimal-in-base": "a quotient asked in no unit (an operation of domains.quotients) is a rational with a finite decimal in the base unit",
+        "rational-only": "no value has π",
+        "integer-exponents": "no dimension has a fractional exponent",
+        "no-complex": "no value has an imaginary part",
+        "no-calendar": "no value is a date",
+        "no-logarithmic": "no value is a level",
+        "linear-only": "no value is a point, a date or a level",
+        "no-state": "a sequence's outcome is a reason",
+        "dimensions-only": {"none": "it gives values where the theory refuses, and holds every value"}
+      },
+      "domains": {"quotients": ["divide", "pow", "ratio", "mean", "variance", "sampleVariance", "stdev"]}
+    },
+    "level-direction": {
+      "statement": "∀ c, ∀ L ∈ levels(c): refines(L) ∧ (o_L(c) = expect ∨ o_L(c) ∈ Reasons ∨ a sequence equal up to its first reason) ∨ coarsens(L) ∧ (o_L(c) = expect ∨ expect ∈ Reasons)",
+      "levels": {
+        "decimal-amounts": "refines", "decimal-in-base": "refines", "rational-only": "refines",
+        "integer-exponents": "refines", "no-complex": "refines", "no-calendar": "refines", "no-logarithmic": "refines",
+        "linear-only": "refines",
+        "no-state": "refines", "dimensions-only": "coarsens"
+      }
+    },
+    "groups": {
+      "statement": "∀ c with group g, h the case named g: expect(c) = expect(h) ∧ ∀ L: o_L(c) = o_L(h) ∨ o_L(c) ∈ Reasons"
+    },
+    "profile-levels": {
+      "statement": "∀ L declared: L not parametric ∧ ∃ c: L ∈ levels(c); ∀ (L, k) ∈ needs: no representation holds k ∧ ∃ c: L ∈ levels(c) ⇒ L declared",
+      "needs": {"decimal-amounts": "rational", "rational-only": "symbolic"}
+    },
+    "unsupported-first": {
+      "statement": "∀ c not malformed, ∀ L: uses_L(c) ⇒ o_L(c) = unsupported (a level answers before the operation: unsupported precedes every reason)",
+      "levels": {
+        "rational-only": "an input has π, or a unit with a factor in π",
+        "linear-only": "an input has a point unit or a level unit",
+        "no-calendar": "an input is a date",
+        "no-logarithmic": "an input has a level unit",
+        "no-complex": "an input is a complex value",
+        "integer-exponents": "a power, at the top or nested, has an exponent that is not an integer",
+        "no-state": "the case is a sequence",
+        "decimal-amounts": {"none": "it lacks no capability: it refuses values, not inputs"},
+        "decimal-in-base": {"none": "it lacks no capability: it refuses values, not inputs"},
+        "dimensions-only": {"none": "it lacks no capability: it merges kinds"}
+      }
+    },
+    "affine": {
+      "statement": "∀ c = a ± b: (a, b points ∧ op = sum) ∨ (a a displacement, b a point ∧ op = subtract) ⇒ expect(c) = refused (points of an affine space: a point plus a displacement is a point, a point minus a point a displacement; nothing else combines a point). Points are temperatures on a scale, levels, and dates."
+    }
+  }
+}

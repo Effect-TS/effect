@@ -239,9 +239,9 @@ const fromOrigin = (self: Point, scale: Scale): Quantity.Quantity => unchecked.s
 
 /**
  * Creates a point from an amount of a scale's degrees: `"out-of-domain"`
- * below the scale's lowest point (`-300 °C`).
+ * below the lowest point of a scale that has one (the SI
+ * temperature scales have none).
  *
- * @see {@link makeUnsafe} for a point known to be on its scale
  * @stability unstable
  * @category constructors
  * @since 4.2.1
@@ -258,7 +258,7 @@ export const make = <D extends Exponents>(
  *
  * **When to use**
  *
- * Use for constants known to be on their scale.
+ * Use with constants known to be on their scale.
  *
  * @see {@link make} for points that may be below the scale's lowest point
  * @stability unstable

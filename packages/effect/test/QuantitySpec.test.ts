@@ -376,6 +376,9 @@ const outcomeOf = (c: any): unknown => {
   }
 }
 
+// The library's answer to each case, by its about, kept by the agreement test for the properties
+const answers = new Map<string, { readonly group: string | undefined; readonly got: unknown }>()
+
 describe("Quantity against its quantity-spec suite", () => {
   it("ships the specification's SI vocabulary, generated from it (scripts/quantity/generate.ts)", () => {
     // fails, naming the fix (pnpm quantity-codegen), while src/QuantitySI.ts differs from the generator's output
@@ -420,6 +423,7 @@ describe("Quantity against its quantity-spec suite", () => {
     for (const line of lines) {
       const c = JSON.parse(line)
       const got = outcomeOf(c)
+      answers.set(c.about, { group: c.group, got })
       const accepted = [c.expect, ...declared.flatMap((l) => c.levels?.[l] === undefined ? [] : [c.levels[l]])]
       const same = (x: unknown) => JSON.stringify(x) === JSON.stringify(got)
       const refusable = c.refusable === true && got === "refused"
@@ -466,5 +470,31 @@ describe("Quantity against its quantity-spec suite", () => {
       new: detail.filter((_, i) => !listed.includes(found[i])),
       fixed: listed.filter((a) => !found.includes(a))
     }, { new: [], fixed: [] })
+  })
+
+  it("is held to every property of the specification (spec/properties.json)", () => {
+    // How the library is held to each property the release states; a property it adds fails here until decided
+    const held: Record<string, string> = {
+      groups: "below, on the library's own answers; and QuantityLaws, equal operands give equal results",
+      affine: "QuantityPoint: points do not add, scale, or mix with quantities",
+      holdable: "a property of the suite's outcomes, which the library's answers equal exactly",
+      "level-direction": "a property of the suite's outcomes, which the library's answers equal exactly",
+      "profile-levels": "a property of the profile, quantity-ts, checked by the specification's generator",
+      "unsupported-first": "a property of the suite's outcomes, which the library's answers equal exactly"
+    }
+    deepStrictEqual(Object.keys(json("spec/properties.json").properties).sort(), Object.keys(held).sort())
+    // groups: every writing of a case's value is answered as the case is, or with a reason
+    assertTrue(answers.size > 0)
+    const differ: Array<string> = []
+    let compared = 0
+    for (const [about, { group, got }] of answers) {
+      if (group === undefined || typeof got === "string") continue
+      compared++
+      const h = answers.get(group)
+      if (h === undefined || JSON.stringify(h.got) !== JSON.stringify(got)) differ.push(about)
+    }
+    deepStrictEqual(differ, [])
+    // a check that examines nothing is drift
+    assertTrue(compared > 10000, `${compared} writings compared`)
   })
 })
