@@ -157,14 +157,12 @@ const hydrate = Effect.fnUntraced(function*(
   return root
 })
 
-/** Mounts the app at `url` under a browser Router, for the life of the returned Scope. */
-const start = Effect.fnUntraced(
+/** Mounts the app under a browser Router at the current history entry, for the life of the returned Scope. */
+const load = Effect.fnUntraced(
   function*(
-    url: string,
     options?: Partial<BrowserRouter.Options>,
     shadow?: ShadowRootMode
   ) {
-    window.history.replaceState(null, "", url)
     const host = yield* container
     const app = shadow === undefined
       ? host
@@ -187,6 +185,33 @@ const start = Effect.fnUntraced(
     return { app, root, router }
   }
 )
+
+/** Mounts the app at `url` under a browser Router, for the life of the returned Scope. */
+const start = (
+  url: string,
+  options?: Partial<BrowserRouter.Options>,
+  shadow?: ShadowRootMode
+) =>
+  Effect.suspend(() => {
+    window.history.replaceState(null, "", url)
+    return load(options, shadow)
+  })
+
+/**
+ * Returns an Effect that loads the app on the current entry as a new document, at the top, after the
+ * last one's `pagehide`, as the browser reloads. Each document lasts until the next or the Scope's end.
+ */
+const reloader = Effect.gen(function*() {
+  let page = yield* Scope.make()
+  yield* Effect.addFinalizer(() => Scope.close(page, Exit.void))
+  return Effect.gen(function*() {
+    window.dispatchEvent(new Event("pagehide"))
+    yield* Scope.close(page, Exit.void)
+    window.scrollTo(0, 0)
+    page = yield* Scope.make()
+    return yield* load().pipe(Scope.provide(page))
+  })
+})
 
 /** The global window, with animation frames that only run when `run` is called. */
 const manualFrames = () => {
@@ -843,6 +868,16 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(40)
       // Traversing entries that differ only by hash announces nothing.
       expect(region()?.textContent).toBe(announced)
+
+      // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
+      window.scrollTo(0, 600)
+      window.history.pushState(null, "", "#missing")
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      yield* tick
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#top")
+      expect(window.scrollY).toBe(600)
     }).pipe(Effect.scoped))
 
   it.effect("goes to a link's #hash and moves focus there, and to the top for a bare #", () =>
@@ -940,6 +975,71 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const { router } = yield* start("/people/1#late")
       yield* router.navigate("/people/1#other")
       expect(disconnect).toHaveBeenCalled()
+    }).pipe(Effect.scoped))
+
+  it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      const { router } = yield* reload
+      window.scrollTo(0, 120)
+      yield* router.navigate("/people/1#late")
+      yield* tick
+      window.scrollTo(0, 600)
+      const { app } = yield* reload
+      // The saved position wins over a late initial #hash.
+      renderLate(app)
+      yield* tick
+      expect(window.scrollY).toBe(600)
+      window.history.back()
+      yield* tick
+      expect(window.scrollY).toBe(120)
+      // A new visit to the same URL starts at the top.
+      window.history.replaceState(null, "", "/")
+      yield* reload
+      expect(window.scrollY).toBe(0)
+    }))
+
+  it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      // Entries an earlier version wrote: an index, and no scroll key.
+      window.history.replaceState({ "effect/ui": { index: 0 } }, "", "/")
+      window.history.pushState({ "effect/ui": { index: 1 } }, "", "/people/1")
+      yield* reload
+      window.history.back()
+      yield* tick
+      window.scrollTo(0, 250)
+      const { router } = yield* reload
+      expect(window.scrollY).toBe(250)
+
+      // Slow settles after a second, so its saved position is still pending when it is replaced.
+      yield* router.navigate("/slow")
+      yield* tick
+      window.scrollTo(0, 600)
+      const reloaded = yield* reload
+      yield* reloaded.router.replace(AppRoute.Person({ params: { id: 1 } }))
+      yield* reload
+      expect(window.scrollY).toBe(0)
+    }))
+
+  it.effect("restores the scroll position on back when sessionStorage is blocked", () =>
+    Effect.gen(function*() {
+      const blocked = new Proxy(window, {
+        get(target, key) {
+          if (key === "sessionStorage") throw new DOMException("Access is denied", "SecurityError")
+          const value = Reflect.get(target, key)
+          return typeof value === "function" ? value.bind(target) : value
+        }
+      })
+      const { router } = yield* start("/", { window: blocked })
+      window.scrollTo(0, 70)
+      yield* router.navigate("/people/1")
+      yield* tick
+      window.dispatchEvent(new Event("pagehide"))
+      window.history.back()
+      yield* tick
+      expect(window.scrollY).toBe(70)
     }).pipe(Effect.scoped))
 
   it.effect("ignores links and reverts back and forward while blocked", () =>
@@ -1304,7 +1404,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
         yield* tick
         window.history.back()
         yield* tick
-        expect(window.history.state).toEqual({ "effect/ui": { index: 0 } })
+        expect(window.history.state["effect/ui"]).toEqual({ index: 0 })
       }).pipe(Effect.scoped)
 
       window.history.replaceState({ "effect/ui": { index: 0, snapshot: { "/Draft": "unsent" } } }, "", "/")

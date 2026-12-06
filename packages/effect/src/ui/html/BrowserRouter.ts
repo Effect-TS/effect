@@ -27,15 +27,19 @@
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
- * or to its `#hash` element, and back and forward restore the saved position.
- * If loading web fonts leave the page too short to reach it, it is restored
- * again once they load, unless the reader, the page or a navigation moves on.
+ * or to its `#hash` element, and back and forward restore the saved position,
+ * also from another document or after a reload, unless the reader interacts
+ * first. Positions are kept in `sessionStorage`, under a key the router adds
+ * to each entry's `history.state`. If loading web fonts leave the page too
+ * short to reach a saved position, it is restored again once they load,
+ * unless the reader, the page or a navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
  * stays where the page moved it while rendering.
  * An initial `#hash` element that renders after load is scrolled to and
- * focused once it appears, unless the reader interacts or navigates first.
+ * focused once it appears, unless the reader interacts or navigates first or
+ * a saved position is restored.
  * A quiet navigation (see `Router.Settled`), such as `Router.patchSearch`,
  * stays on the page: nothing is announced and focus stays. Back and forward
  * still restore the saved position, and a `patchSearch` given
@@ -110,6 +114,7 @@ import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
+import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
@@ -129,6 +134,24 @@ const intentDelay = "50 millis"
  */
 const replaceInterval = "200 millis"
 
+/** Where an entry's scroll key is kept in `history.state`, and its saved positions in `sessionStorage`. */
+const scrollKey = "effect/ui/scroll"
+
+/** The most positions kept in `sessionStorage`: Chromium keeps at most 50 entries per tab. */
+const savedLimit = 50
+
+interface Position {
+  readonly x: number
+  readonly y: number
+}
+
+const keyOf = (state: unknown): string | undefined =>
+  Predicate.hasProperty(state, scrollKey) && Predicate.isString(state[scrollKey]) ? state[scrollKey] : undefined
+
+const withKey = (state: unknown, key: string): unknown => ({ ...(state as object), [scrollKey]: key })
+
+const newKey = () => Math.random().toString(36).slice(2)
+
 /**
  * The options of `layer`.
  *
@@ -145,7 +168,7 @@ export interface Options {
    * as with an i18n prefix like `/en`.
    */
   readonly base?: string | ((segment: string) => boolean) | undefined
-  /** Scroll to the top, a `#hash` or the saved position after a navigation. Defaults to `true`. */
+  /** Scroll to the top, a `#hash` or the saved position after a navigation or reload. Defaults to `true`. */
   readonly scroll?: boolean | undefined
   /** Announce each navigation in a live region. Defaults to `true`. */
   readonly announce?: boolean | undefined
@@ -253,14 +276,69 @@ const make = (
         : location.pathname + location.search + hashOf(location)
 
     // --- scroll ------------------------------------------------------------
-    const positions = new Map<
-      number,
-      { readonly x: number; readonly y: number }
-    >()
-    if (scroll && "scrollRestoration" in history) {
-      const previous = history.scrollRestoration
-      history.scrollRestoration = "manual"
-      yield* Effect.addFinalizer(() => Effect.sync(() => (history.scrollRestoration = previous)))
+    // Each entry has a key in its `history.state`. Positions are saved under it, and in
+    // `sessionStorage` on `pagehide`, so they outlive the document. They can't be kept in
+    // `history.state` itself: back and forward have already left the entry, and Chromium drops a
+    // `replaceState` made on `pagehide` across a reload.
+    /** The positions in `sessionStorage`, oldest first, or none when it is blocked. */
+    const readSaved = (): Map<string, Position> => {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem(scrollKey) ?? "[]") as Array<
+          readonly [string, number, number]
+        >
+        return new Map(saved.map(([key, x, y]) => [key, { x, y }]))
+      } catch {
+        return new Map()
+      }
+    }
+    /** The positions this document saved. */
+    const positions = new Map<string, Position>()
+    /** The positions in `sessionStorage` when this document loaded. */
+    const stored = scroll ? readSaved() : new Map<string, Position>()
+    const savedPosition = (): Position | undefined => {
+      const key = keyOf(history.state)
+      return key === undefined ? undefined : positions.get(key) ?? stored.get(key)
+    }
+    /** The current entry's key, which `history.state` no longer holds once back or forward has left it. */
+    let activeKey: string | undefined
+    /** Tracks the current entry's key, giving one to an entry written without, as by an earlier version. */
+    const track = () => {
+      activeKey = keyOf(history.state)
+      if (activeKey !== undefined) return
+      activeKey = newKey()
+      history.replaceState(withKey(history.state, activeKey), "")
+    }
+    // The Router's start-up replace keeps the key.
+    if (scroll) track()
+    /** The position a reloaded entry goes back to once it settles, unless the reader interacts first. */
+    let reloaded = savedPosition()
+    const reloading = new view.AbortController()
+    const dropReloaded = () => {
+      reloaded = undefined
+      reloading.abort()
+    }
+    const save = () => {
+      if (activeKey === undefined) return
+      positions.delete(activeKey)
+      // A position not restored yet is still the entry's.
+      positions.set(activeKey, reloaded ?? { x: window.scrollX, y: window.scrollY })
+      if (positions.size > savedLimit) positions.delete(positions.keys().next().value!)
+    }
+    const persist = () => {
+      save()
+      const all = readSaved()
+      for (const [key, position] of positions) {
+        all.delete(key)
+        all.set(key, position)
+      }
+      try {
+        window.sessionStorage.setItem(
+          scrollKey,
+          JSON.stringify([...all].slice(-savedLimit).map(([key, { x, y }]) => [key, x, y]))
+        )
+      } catch {
+        // Blocked or full storage keeps the positions in memory only.
+      }
     }
     const target = (hash: string): HTMLElement | null => {
       if (hash.length <= 1) return null
@@ -315,6 +393,15 @@ const make = (
         if (router.location() === expected && inRange()) window.scrollTo(x, y)
       }, stop)
     }
+    if (scroll) {
+      if ("scrollRestoration" in history) {
+        const previous = history.scrollRestoration
+        history.scrollRestoration = "manual"
+        yield* Effect.addFinalizer(() => Effect.sync(() => (history.scrollRestoration = previous)))
+      }
+      if (reloaded !== undefined) stopOnInput(dropReloaded, reloading.signal)
+      yield* Effect.addFinalizer(() => Effect.sync(() => reloading.abort()))
+    }
 
     // --- announcements -----------------------------------------------------
     let region: HTMLElement | undefined
@@ -367,15 +454,20 @@ const make = (
     }
 
     const onSettled = (settled: Router.Settled) => {
-      // The browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
       const { action, hash } = settled.location
-      if (action === "initial") return
+      const restored = reloaded
+      dropReloaded()
+      if (action === "initial") {
+        // Otherwise the browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
+        if (restored !== undefined) restoreScroll(restored)
+        return
+      }
       stopPending()
       if (settled.quiet) {
         // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
         if (scroll && settled.scroll) {
-          restoreScroll(action === "pop" ? positions.get(settled.index) : undefined)
-        }
+          restoreScroll(action === "pop" ? savedPosition() : undefined)
+        } else if (restored !== undefined) restoreScroll(restored)
         return
       }
       const container = settled.container as Element
@@ -387,7 +479,7 @@ const make = (
         ? target(hash)
         : null
       if (scroll) {
-        if (action === "pop") restoreScroll(positions.get(settled.index))
+        if (action === "pop") restoreScroll(savedPosition())
         else scrollTo(inFragment ? "" : hash)
       }
       if (focus) {
@@ -417,14 +509,45 @@ const make = (
     }
 
     // --- history -----------------------------------------------------------
+    /** The path of a URL the Router writes: up to its search, or its `#hash` outside the fragment. */
+    const pathOf = (url: string) => /^#?[^?#]*/.exec(url)![0]
+    let popping = false
+    // A push gets a new scroll key. A replace keeps the entry's, unless it shows another page there.
     const browserHistory: Router.History = {
       current: () => ({ url: currentUrl(), state: history.state }),
-      push: (url, state) => history.pushState(state, "", url),
-      replace: (url, state) => history.replaceState(state, "", url),
+      push: (url, state) => {
+        if (!scroll) return history.pushState(state, "", url)
+        const key = newKey()
+        history.pushState(withKey(state, key), "", url)
+        activeKey = key
+      },
+      replace: (url, state) => {
+        if (!scroll) return history.replaceState(state, "", url)
+        // While a pop is handled, the entry is the one the browser moved to: `activeKey` stays on the
+        // one left until `onLeave` has saved it.
+        if (popping) return history.replaceState(withKey(state, keyOf(history.state) ?? newKey()), "", url)
+        let key = keyOf(history.state)
+        if (key === undefined || pathOf(url) !== pathOf(currentUrl())) {
+          key = newKey()
+          // A position still to be restored was the last page's.
+          dropReloaded()
+        }
+        history.replaceState(withKey(state, key), "", url)
+        activeKey = key
+      },
       go: (delta) => history.go(delta),
       load: (href) => location.assign(href),
       listen: (popped) => {
-        const f = (event: PopStateEvent) => popped(currentUrl(), history.state, event.hasUAVisualTransition)
+        const f = (event: PopStateEvent) => {
+          popping = true
+          try {
+            popped(currentUrl(), history.state, event.hasUAVisualTransition)
+          } finally {
+            popping = false
+          }
+          // After `onLeave` saved the entry the Router left.
+          if (scroll) track()
+        }
         window.addEventListener("popstate", f)
         return () => window.removeEventListener("popstate", f)
       }
@@ -458,22 +581,28 @@ const make = (
         interval: replaceInterval,
         flushOn: (flush) => {
           flushHistory = flush
-          window.addEventListener("pagehide", flush)
-          return () => window.removeEventListener("pagehide", flush)
+          const hide = () => {
+            flush()
+            if (scroll) persist()
+          }
+          window.addEventListener("pagehide", hide)
+          return () => window.removeEventListener("pagehide", hide)
         }
       },
       onSettled,
-      onHash: (hash, action, index) => {
+      onHash: (hash, action) => {
         stopPending()
         if (!scroll) return
-        const saved = action === "pop" ? positions.get(index) : undefined
+        const saved = action === "pop" ? savedPosition() : undefined
         if (saved !== undefined) restoreScroll(saved)
         else scrollTo(hash)
       },
-      onLeave: (index) => {
+      onLeave: () => {
         // An entry outside the routes changes neither the location nor calls the hooks above.
         stopRestoring()
-        positions.set(index, { x: window.scrollX, y: window.scrollY })
+        if (!scroll) return
+        save()
+        dropReloaded()
       },
       onBlocked
     })
@@ -483,11 +612,12 @@ const make = (
 
     // --- late initial #hash ------------------------------------------------
     // Browsers only go to the fragment during load, so watch for a target rendered later. The
-    // location check covers a navigation that renders before it settles.
+    // location check covers a navigation that renders before it settles. A reload restores its
+    // saved position instead.
     const initial = router.location()
     if (
       !inFragment && (scroll || focus) && initial.hash.length > 1 &&
-      target(initial.hash) === null
+      reloaded === undefined && target(initial.hash) === null
     ) {
       const listening = new view.AbortController()
       const stop = () => {
