@@ -291,11 +291,10 @@ const make = (
         return new Map()
       }
     }
-    /** The positions this document saved, oldest first. */
+    /** The positions this document saved. */
     const positions = new Map<string, Position>()
     /** The positions in `sessionStorage` when this document loaded. */
     const stored = scroll ? readSaved() : new Map<string, Position>()
-    /** The current entry's saved position. */
     const savedPosition = (): Position | undefined => {
       const key = keyOf(history.state)
       return key === undefined ? undefined : positions.get(key) ?? stored.get(key)
@@ -456,7 +455,6 @@ const make = (
 
     const onSettled = (settled: Router.Settled) => {
       const { action, hash } = settled.location
-      // A reloaded entry goes back to its saved position once it first settles.
       const restored = reloaded
       dropReloaded()
       if (action === "initial") {
