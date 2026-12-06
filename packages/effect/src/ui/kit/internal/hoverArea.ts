@@ -8,9 +8,10 @@ import { inSafeArea, type Point } from "./safeArea.ts"
 // point outside the trigger, so the point is clamped to the trigger's box.
 // `report` receives `true` outside the area and `false` inside it. After
 // the first report, it is called only when that value changes.
-// Touch is skipped, since a tap doesn't hover. It listens in `node`'s tree
-// and every tree above it, since a shadow root keeps its `pointerleave`
-// events. The listeners stay until `signal` aborts.
+// Touch is skipped, since a tap doesn't hover. Listen in `node`'s tree and
+// its ancestor trees: `pointerleave` does not cross shadow boundaries, and
+// outer listeners see the shadow host as the target of `pointermove`.
+// The listeners stay until `signal` aborts.
 export const watchHoverArea = (
   node: HTMLElement,
   signal: AbortSignal,

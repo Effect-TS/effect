@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix a hoverable `Tooltip`, `PreviewCard` or `NavigationMenu` inside a shadow root never closing after the pointer leaves, and its safe triangle not working there. A `PreviewCard` there also no longer closes as `trigger-removed` when the page changes elsewhere.
+Fix hoverable `Tooltip`, `PreviewCard`, and `NavigationMenu` popups in shadow roots so they stay open while the pointer crosses the safe triangle and close when it leaves the hover area. A `PreviewCard` in a shadow root now detects trigger removal without closing when unrelated elements change elsewhere on the page.

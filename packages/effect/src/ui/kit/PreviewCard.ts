@@ -728,8 +728,8 @@ const watchPointer = (
   changes: Stream.Stream<TrackPositionerArgs>
 ) =>
   Stream.callback<PreviewCardMessage>((queue) => {
-    // A trigger shares the card's tree, which can be a shadow root, and a
-    // detached one can also be in the document.
+    // Triggers can be in the card's shadow root or, for detached triggers,
+    // in the document. Watch both trees for trigger removal.
     const roots = new Set([rootOf(node), node.ownerDocument])
     let current = args
     let removed = false
@@ -1110,7 +1110,8 @@ export const PreviewCard = Html.component({
     const active = activeOf(model, props)
     const placement = model.placement
     const triggers = attrSelector("data-preview-card-trigger", cardId)
-    // IDs are per tree, so the marker keeps another tree's element out.
+    // IDs can repeat across trees. Require the card's trigger marker too,
+    // so an unrelated element with the same ID cannot match.
     const triggerSelector = active === null ? triggers : idSelector(active) + triggers
     const tracked = Positioning.trackArgs(props, {
       side: "bottom",

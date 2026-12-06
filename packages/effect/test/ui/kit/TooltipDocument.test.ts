@@ -314,8 +314,8 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       const open = () => root.model()!.open
       const trigger = shadow.getElementById("trigger")!
-      // As in a browser: a move is composed and reaches the document as the
-      // host, and a leave isn't composed, so it stays in the shadow root.
+      // Match browser behavior: document listeners see the shadow host as
+      // the pointermove target; pointerleave stays inside the shadow root.
       const send = (type: "pointerleave" | "pointermove", x: number, y: number) => {
         const moved = type === "pointermove"
         const event = new PointerEvent(type, {

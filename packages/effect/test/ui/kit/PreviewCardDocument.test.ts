@@ -103,7 +103,6 @@ const Page = Html.component({
     )
 })
 
-// A detached link in the page, for a card in a shadow root.
 const Link = Html.component({
   name: "Link",
   model: Schema.Struct({}),
@@ -267,7 +266,7 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage(shadow)
       mouse(shadow.getElementById("b")!, "mouseenter", 1, 1)
       yield* tick
-      // IDs are per tree, so an element with the link's ID in the page isn't it.
+      // A same-ID element in the document must not mask removal of the shadow trigger.
       const twin = yield* container
       twin.id = "b"
       yield* tick
