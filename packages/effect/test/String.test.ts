@@ -862,6 +862,11 @@ describe("String", () => {
       strictEqual(S.camelCase("CaféÜber"), "caféÜber")
     })
 
+    it("capitalizes astral letters at the start of a word", () => {
+      strictEqual(S.pascalCase("𐐨foo"), "𐐀foo")
+      strictEqual(S.camelCase("hello 𐐨foo"), "hello𐐀foo")
+    })
+
     it("preserves caseless letters at number boundaries", () => {
       strictEqual(S.snakeCase("日本語2テキスト"), "日本語_2_テキスト")
     })
