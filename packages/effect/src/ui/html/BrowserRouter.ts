@@ -518,6 +518,7 @@ const make = (
     // --- history -----------------------------------------------------------
     /** The path of a URL the Router writes: up to its search, or its `#hash` outside the fragment. */
     const pathOf = (url: string) => /^#?[^?#]*/.exec(url)![0]
+    let popping = false
     // A push gets a new scroll key. A replace keeps the entry's, unless it shows another page there.
     const browserHistory: Router.History = {
       current: () => ({ url: currentUrl(), state: history.state }),
@@ -529,6 +530,9 @@ const make = (
       },
       replace: (url, state) => {
         if (!scroll) return history.replaceState(state, "", url)
+        // While a pop is handled, the entry is the one the browser moved to: `activeKey` stays on the
+        // one left until `onLeave` has saved it.
+        if (popping) return history.replaceState(withKey(state, keyOf(history.state) ?? newKey()), "", url)
         let key = keyOf(history.state)
         if (key === undefined || pathOf(url) !== pathOf(currentUrl())) {
           key = newKey()
@@ -542,7 +546,12 @@ const make = (
       load: (href) => location.assign(href),
       listen: (popped) => {
         const f = (event: PopStateEvent) => {
-          popped(currentUrl(), history.state, event.hasUAVisualTransition)
+          popping = true
+          try {
+            popped(currentUrl(), history.state, event.hasUAVisualTransition)
+          } finally {
+            popping = false
+          }
           // After `onLeave` saved the entry the Router left.
           if (scroll) track()
         }

@@ -852,6 +852,16 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(40)
       // Traversing entries that differ only by hash announces nothing.
       expect(region()?.textContent).toBe(announced)
+
+      // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
+      window.scrollTo(0, 600)
+      window.history.pushState(null, "", "#missing")
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+      yield* tick
+      window.history.back()
+      yield* tick
+      expect(window.location.hash).toBe("#top")
+      expect(window.scrollY).toBe(600)
     }).pipe(Effect.scoped))
 
   it.effect("goes to a link's #hash and moves focus there, and to the top for a bare #", () =>
