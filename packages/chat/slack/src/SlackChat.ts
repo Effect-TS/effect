@@ -106,9 +106,8 @@ export interface SlackUser {
  *   the response omits `bot_id`.
  * - `user` calls `users.info` each time. Nothing is cached.
  * - `findPosts` returns the app's own messages in `thread` whose metadata
- *   equals `metadata`, oldest first. It makes one history request, with
- *   no retry, so a miss costs one request even under the rate limit for apps
- *   outside the Marketplace. See `SlackChat.metadata` for recovering an uncertain post.
+ *   equals `metadata`, oldest first, from one history request with no
+ *   retry. See `SlackChat.metadata`.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
  *   is for Discord, and for a slash command: the form fields of its
@@ -702,20 +701,18 @@ export const withPostOptions: {
  * - `fetchMessage` and `history` ask Slack for `include_all_metadata`,
  *   which needs no scope beyond the `*:history` ones. An inbound event's
  *   message has metadata only when Slack sent it with the event.
- * - `findPosts` reads one page: in a thread, the replies after `after`,
- *   oldest first; in a channel, the newest messages. In a thread, pass a
- *   message known to precede the post, such as the one being answered.
+ * - `findPosts` reads one page: the replies after `after` in a thread, or
+ *   the newest messages in a channel.
  *
  * **Gotchas**
  *
  * - Every app and member of the workspace can read metadata, so never put a
- *   secret in it. `findPosts` only returns the app's own messages.
+ *   secret in it.
  * - Give each logical post its own stamp: every part of a `ChatMarkdown`
  *   reply carries the same one, so `findPosts` returns all of them.
- * - A miss does not make a resend safe. The write may still be in flight, the
- *   post may be past the page, and Slack still posts a message whose metadata
- *   it drops, for example one that fails the schema declared in the app
- *   manifest.
+ * - A miss does not make a resend safe: the write may still be in flight,
+ *   the post may be past the page, or Slack may have dropped metadata that
+ *   fails the app manifest's schema.
  * - For a post with files, a hit confirms the message, not its attachments.
  *
  * **Example** (Finding a post after an uncertain failure)

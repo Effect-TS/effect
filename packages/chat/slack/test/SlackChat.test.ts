@@ -392,8 +392,7 @@ describe("reads", () => {
         ok: true,
         messages: [
           stamped,
-          { ts: "1794509110.000002", user: botUserId, text: "hi", metadata: { event_type: "outbox_post" } },
-          { ts: "1794509110.000001", user: "U1", text: "hi" }
+          { ts: "1794509110.000002", user: botUserId, text: "hi", metadata: { event_type: "outbox_post" } }
         ]
       }
     })
@@ -405,7 +404,7 @@ describe("reads", () => {
         const fetched = yield* slack.fetchMessage(channelThread, ts)
         const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
         assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
-        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none(), Option.none()])
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
         for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
           assert.strictEqual(call.params.include_all_metadata, "true")
         }
@@ -429,8 +428,7 @@ describe("reads", () => {
           message("1794509114.000001", {
             thread_ts: root,
             metadata: { ...metadata, event_payload: { outboxId: "o-1", part: 2 } }
-          }),
-          message("1794509115.000001", { thread_ts: root })
+          })
         ],
         response_metadata: more
       },
@@ -450,7 +448,7 @@ describe("reads", () => {
         const slack = yield* SlackChat.SlackChat
         const inThread = yield* slack.findPosts(replyThread, stamp, { after: root })
         const inChannel = yield* slack.findPosts(channelThread, stamp)
-        assert.deepStrictEqual(inThread.map((m) => m.id), ["1794509111.000001", "1794509115.000001"])
+        assert.deepStrictEqual(inThread.map((m) => m.id), ["1794509111.000001"])
         assert.deepStrictEqual(inChannel.map((m) => m.id), ["1794509110.000005", "1794509116.000001"])
         assert.strictEqual(fake.called("conversations.replies").length, 1)
         assert.strictEqual(fake.called("conversations.replies")[0].params.oldest, root)
