@@ -276,17 +276,18 @@ export const make = (
         unwait?.()
         const placeholder = rec.kids?.[0]!.node
         const range = adoption?.resume(placeholder)
-        if (rec.inst === owner && !owner.closed && !tree.closed) {
-          decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-          if (adopt) resumed.add(rec)
-          try {
-            within(range, adopt, () => Kernel.settle(owner, rec, at))
-          } finally {
-            decoded.delete(path)
+        Kernel.flushAfter(tree, () => {
+          if (rec.inst === owner && !owner.closed && !tree.closed) {
+            decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
+            if (adopt) resumed.add(rec)
+            try {
+              within(range, adopt, () => Kernel.settle(owner, rec, at))
+            } finally {
+              decoded.delete(path)
+            }
           }
-        }
-        range?.done()
-        Kernel.flush(tree)
+          range?.done()
+        })
         held.delete(rec)
         finish()
       })
@@ -348,13 +349,14 @@ export const make = (
               unwait?.()
               decoded.set(path, Exit.isSuccess(done) ? done.value : undefined)
               resuming = true
-              try {
-                go()
-              } finally {
-                resuming = false
-                decoded.delete(path)
-              }
-              Kernel.flush(tree)
+              Kernel.flushAfter(tree, () => {
+                try {
+                  go()
+                } finally {
+                  resuming = false
+                  decoded.delete(path)
+                }
+              })
               finish()
             })
           if (fiber !== undefined) fiber.addObserver(resume)

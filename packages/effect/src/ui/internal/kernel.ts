@@ -661,12 +661,12 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
+    if (parentNode != null) wake(tree)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
       tree.flushes?.writing()
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
-      wake(tree)
     }
     if (at === undefined) inst.rendered = fallback
     else {
@@ -974,6 +974,16 @@ export const flush = (
     flushNow(tree, from)
   } finally {
     leave(tree)
+  }
+}
+
+/** @internal */
+export const flushAfter = (tree: Tree, work: () => void): void => {
+  tree.scheduled = true
+  try {
+    work()
+  } finally {
+    flush(tree)
   }
 }
 
@@ -1540,6 +1550,8 @@ export const settle = (
   if (rec.inst !== owner || owner.closed) return
   const host = owner.tree.host
   owner.tree.flushes?.writing()
+  // Queue mounts until after node placement.
+  wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
   slot = at

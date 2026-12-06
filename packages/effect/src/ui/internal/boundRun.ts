@@ -300,7 +300,6 @@ const show = (owner: Inst, placed: Rec, adopt?: boolean): void => {
   const go = () => Kernel.settle(owner, placed, undefined)
   if (tree.resumePlace === undefined) go()
   else tree.resumePlace(placed, go, adopt)
-  Kernel.wake(tree)
 }
 
 const end = (entry: Entry): void => {
