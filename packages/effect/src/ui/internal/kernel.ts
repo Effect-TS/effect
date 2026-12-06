@@ -66,7 +66,8 @@ export interface Host<N = any> {
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
-  readonly clear?: ((parent: N) => void) | undefined
+  /** Empty `parent` if `count`, the number of nodes the renderer placed there, is all it holds. */
+  readonly clear?: ((parent: N, count: number) => boolean) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
   readonly commit?: (() => void) | undefined
@@ -1452,26 +1453,31 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
 }
 
 // A bound child's old placement may hold only a placeholder while its nodes await a move,
-// and an element with a Mount may own DOM children the renderer did not place.
+// and the container may hold nodes the renderer did not place, such as a Mount's.
 // Clearing the container would detach those nodes and lose keyboard focus.
-const removeAll = (
-  inst: Instance,
-  parent: unknown,
-  olds: ReadonlyArray<Rec>,
-  whole: boolean
-): void => {
+const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
+  let count = 0
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
+    count += countOf(olds[index]!)
   }
-  if (whole && host.clear !== undefined && boundReleases === from) {
-    host.clear(parent)
-  } else {
+  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, count)) {
     for (let index = 0; index < olds.length; index++) {
       unplace(host, parent, olds[index]!)
     }
   }
+}
+
+const countOf = (rec: Rec): number => {
+  if (rec.node !== undefined) return 1
+  if (rec.kids === undefined) return countOf(rec.inst.rendered!)
+  let count = 0
+  for (let index = 0; index < rec.kids.length; index++) {
+    count += countOf(rec.kids[index]!)
+  }
+  return count
 }
 
 /** @internal */
@@ -2024,9 +2030,6 @@ const patchElement = (
   }
   const views = view.children
   const olds = rec.kids
-  const mount = view.mount as unknown as Attachable | undefined
-  const was = prev.mount as unknown as Attachable | undefined
-  const whole = was === undefined && mount === undefined
   if (dev && views.length > 1) checkKeys(inst.path, views)
   if (olds === undefined) {
     if (views.length > 0) {
@@ -2037,7 +2040,7 @@ const patchElement = (
       rec.kids = kids
     }
   } else if (views.length === 0) {
-    removeAll(inst, node, olds, whole)
+    removeAll(inst, node, olds)
     rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
     const old = olds[0]!
@@ -2050,7 +2053,7 @@ const patchElement = (
     ) {
       patchElement(inst, old, old.v as View.Element<any, any>, next)
     } else olds[0] = patch(inst, old, next)
-  } else rec.kids = patchList(inst, node, olds, views, null, whole)
+  } else rec.kids = patchList(inst, node, olds, views, null, true)
   // After the children, so a select's value wins over its options'.
   if (
     prev.props !== view.props ||
@@ -2058,6 +2061,8 @@ const patchElement = (
   ) {
     patchProps(host, node, prev.props, view.props)
   }
+  const mount = view.mount as unknown as Attachable | undefined
+  const was = prev.mount as unknown as Attachable | undefined
   if (mount !== was) {
     if (mount === undefined) {
       inst.live--
@@ -2161,7 +2166,7 @@ const patchList = (
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
-    if (whole && gone.length === olds.length) removeAll(inst, parent, olds, true)
+    if (whole && gone.length === olds.length) removeAll(inst, parent, olds)
     else for (const old of gone) remove(inst, parent, old)
   }
   for (let index = end + 1; index < views.length; index++) {

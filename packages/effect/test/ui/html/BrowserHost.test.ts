@@ -4345,6 +4345,53 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(Array.from(host.children), [original])
       }).pipe(Effect.scoped))
 
+    it.effect("preserves a removed Mount's DOM child while its release is pending", () =>
+      Effect.gen(function*() {
+        const released = yield* Deferred.make<void>()
+        const mounted = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.gen(function*() {
+              host.appendChild(mounted)
+              yield* Effect.addFinalizer(() =>
+                Deferred.await(released).pipe(Effect.andThen(Effect.sync(() => mounted.remove())))
+              )
+              return Component.noop
+            })
+        )
+        const Mode = Schema.Literals(["mounted", "released", "empty"])
+        const Box = Html.component({
+          name: "Box",
+          model: Mode,
+          message: Mode
+        }).make({
+          init: () => "mounted" as const,
+          update: (_, next) => next,
+          view: (h, mode) =>
+            mode === "mounted"
+              ? h.div.onMount(Attach()).children(h.span("a"), h.span("b"))
+              : h.div.children(mode === "released" ? [h.span("a"), h.span("b")] : [])
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* Effect.addFinalizer(() => Deferred.succeed(released, undefined))
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.strictEqual(mounted.parentNode, host)
+
+        root.send("released")
+        yield* tick
+        root.send("empty")
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.children), [mounted])
+
+        yield* Deferred.succeed(released, undefined)
+        yield* tick
+        assert.strictEqual(host.childNodes.length, 0)
+      }).pipe(Effect.scoped))
+
     const Field = Html.ref("Field", "input")
     const Missing = Html.ref("Missing", "input")
     const Message = UiSchema.TaggedEnum({
