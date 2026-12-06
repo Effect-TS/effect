@@ -3155,6 +3155,14 @@ Expected array
       )
     })
 
+    it("preserves empty record keys in XML metadata", async () => {
+      await assertXml(
+        Schema.Record(Schema.String, Schema.String),
+        { "": "empty", "_": "underscore" },
+        "<root>\n  <_ data-name=\"\">empty</_>\n  <_>underscore</_>\n</root>"
+      )
+    })
+
     it("Array", async () => {
       await assertXml(Schema.Array(Schema.Number), [], "<root/>")
       await assertXml(
