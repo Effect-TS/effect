@@ -1198,8 +1198,7 @@ const step = (
  *
  * History restore keeps the measured sizes and the position, so the list is
  * as tall as before when the page's scroll position comes back, and not the
- * focused item. A list mounted again without it comes back to a saved
- * `first` and `firstOffset` with a `scrollTo` for that item and `offset`.
+ * focused item.
  *
  * @stability experimental
  * @category components

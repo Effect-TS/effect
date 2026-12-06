@@ -847,9 +847,9 @@ const windowOf = (
   props: Props,
   layout: Layout,
   band: Band | null,
-  lead: number,
-  requested: number | null
+  request: ScrollRequest | null
 ): Window => {
+  const lead = request === null ? model.lead : 0
   const overscan = Math.max(0, Math.floor(props.overscan ?? defaultOverscan))
   const visible = visibleRows(layout, band)
   const ahead = band === null ? null : visibleRows(layout, {
@@ -878,8 +878,8 @@ const windowOf = (
   }
   // Keep a requested item rendered, since the host scrolls from where it
   // really is and an offset can start the viewport past its estimated size.
-  if (requested !== null) {
-    const row = rowOf(layout, requested)
+  if (request !== null && request.index !== null) {
+    const row = rowOf(layout, request.index)
     keep(rows, [row, row + 1])
   }
   // Keep the last sticky item before the window, and the next one once it
@@ -1032,18 +1032,16 @@ const announce = <M extends Model>(
   next: M,
   props: Props,
   layout = layoutOf(next, props),
-  fresh = false
+  fromViewport = false
 ): Updated<M> => {
   const band = restingBand(next, props, layout)
   if (band === null) return { model: next, events: none }
   const [first, last] = visibleItems(layout, band)!
   const row = rowOf(layout, first)
-  // A scroll that keeps the visible items only moves the offset, so it's
-  // newer than the position within the first row. Outside it, or as a
-  // viewport move reports it, the position holds to its item while a
-  // measurement moves the rows before it, which the offset only follows once
-  // the host has drawn them.
-  const start = !fresh && within(boundsOf(layout, row), next.offset)
+  // A scroll within the first row only updates the offset, so it's newer than
+  // the position. Otherwise the position holds to its item, also while a
+  // measurement moves the rows before it.
+  const start = !fromViewport && within(boundsOf(layout, row), next.offset)
     ? next.offset
     : band.start
   const announced = {
@@ -1279,8 +1277,7 @@ export const plan = (stored: Model, props: Props): Plan => {
     props,
     layout,
     band,
-    request === null ? model.lead : 0,
-    request?.index ?? null
+    request
   )
   return {
     epoch: model.epoch,
