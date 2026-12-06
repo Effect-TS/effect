@@ -215,7 +215,7 @@ import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { type Attributed, attrSelector, flag, idOf, idSelector, type Keyed, withStyle } from "./internal/attributes.ts"
 import { detachedChannel } from "./internal/detached.ts"
-import { elementOf, focusVisible } from "./internal/dom.ts"
+import { elementOf, focusVisible, rootOf } from "./internal/dom.ts"
 import { watchHoverArea } from "./internal/hoverArea.ts"
 import { lineUnder } from "./internal/inlineRect.ts"
 import { isHover, onHover, Point, pointOf } from "./internal/interaction.ts"
@@ -728,7 +728,8 @@ const watchPointer = (
   changes: Stream.Stream<TrackPositionerArgs>
 ) =>
   Stream.callback<PreviewCardMessage>((queue) => {
-    const document = node.ownerDocument
+    // The trigger shares the card's tree, which can be a shadow root.
+    const root = rootOf(node)
     let current = args
     let removed = false
     const send = (message: PreviewCardMessage) => {
@@ -746,7 +747,7 @@ const watchPointer = (
     const check = () => {
       if (
         removed || current.active === null ||
-        document.querySelector(current.active) !== null
+        root.querySelector(current.active) !== null
       ) return
       removed = true
       send(PreviewCardMessage.RemovedTrigger())
@@ -771,9 +772,7 @@ const watchPointer = (
           ))
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("focusout", onFocusOut, { signal })
-        if (document.body !== null) {
-          page.observe(document.body, { subtree: true, childList: true })
-        }
+        page.observe(root, { subtree: true, childList: true })
       }).pipe(
         Effect.tap(() =>
           Effect.forkScoped(Stream.runForEach(changes, (next) =>

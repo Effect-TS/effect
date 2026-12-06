@@ -103,9 +103,9 @@ const Page = Html.component({
     )
 })
 
-const mountPage = Effect.fnUntraced(function*() {
+const mountPage = Effect.fnUntraced(function*(shadow?: ShadowRoot) {
   yield* popovers
-  const app = yield* container
+  const app = shadow?.appendChild(document.createElement("div")) ?? (yield* container)
   const root = yield* BrowserHost.mountEffect(Page, {}, app)
   yield* tick
   return { log: () => root.model()!.log }
@@ -238,6 +238,24 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(byId("b").getAttribute("data-popup-open"), "")
       byId("outside").click()
+      yield* tick
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen b trigger-hover",
+        "RequestedClose trigger-removed"
+      ])
+    }))
+
+  it.effect("in an open shadow root, a change elsewhere in the page keeps it open, and removing its link closes it", () =>
+    Effect.gen(function*() {
+      const shadow = (yield* container).attachShadow({ mode: "open" })
+      const { log } = yield* mountPage(shadow)
+      mouse(shadow.getElementById("b")!, "mouseenter", 1, 1)
+      yield* tick
+      document.body.appendChild(document.createElement("div")).remove()
+      yield* tick
+      assert.deepStrictEqual(log(), ["RequestedOpen b trigger-hover"])
+      ;(shadow.getElementById("outside") as HTMLElement).click()
       yield* tick
       yield* tick
       assert.deepStrictEqual(log(), [
