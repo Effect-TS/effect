@@ -22,6 +22,7 @@ NativeScript hosts for `effect/ui`. `MasonHost` renders `Html.component` trees o
 - `Platform`: host-agnostic `Haptics`, `DeviceInfo`, `AppLifecycle` and `Clipboard` services, with browser implementations in `layerWeb`; it imports nothing from NativeScript
 - `NativeScriptPlatform`: the `Platform` services on iOS and Android, with no plugins
 - `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views for running the host in Node; `TestDialogPresenter`, a presenter that records open dialogs; `TestKeyboard`, `TestMotion` and `TestPlatform`, test implementations of the services above
+- `@effect/ui-nativescript/node`: `MasonPostcss`, the build-time PostCSS pipeline for Tailwind v4 stylesheets
 
 ## An app
 
@@ -129,6 +130,24 @@ Layouts hold views only. Text is the `text` property of a `label`, `button` or t
 - **Commands.** Name a view with `NativeScript.ref("field", "textField")` and `.ref(...)`, then issue `NativeScriptCommand.focus`, `blur`, `measure` or `animate` with it. `focus`, `blur` and `measure` take a function that maps their result to a message.
 
 `run` renders the tree in a `ContentView` inside a `Page` and `Frame`, which shows the tree's first view, and keeps the `ActionBar` title in step with `Head.title`. `mount` and `mountEffect` render into a view of your own: a layout keeps its own children and gets the tree's views after them. `MakeHostOptions.elements` adds or replaces the view class for a tag.
+
+## Tailwind and PostCSS
+
+`@nativescript/tailwind` deletes the declarations and `@media` rules NativeScript core can't apply, including ones MasonKit lays out, such as `grid-template-columns`, `gap` and `flex-grow`. `MasonPostcss.plugins` runs `@tailwindcss/postcss`, then `@nativescript/tailwind`, and restores what it deleted, with the unit handling it gives the declarations it keeps. Along the way it flattens CSS nesting, converts `oklch()`, `lab()` and `color-mix()` colors to sRGB, splits `padding-inline` and the other logical axis shorthands into physical sides, and rewrites `@media` queries into the `min-width`/`max-width` form core evaluates, dropping the ones it can't.
+
+It runs in Node, from the bundler config. Install `postcss`, `postcss-nesting`, `@tailwindcss/postcss` and `@nativescript/tailwind` in the app:
+
+```ts
+// vite.config.ts
+import { MasonPostcss } from "@effect/ui-nativescript/node"
+import { defineConfig } from "vite"
+
+export default defineConfig({
+  css: { postcss: { plugins: MasonPostcss.plugins({ projectRoot: import.meta.dirname }) } }
+})
+```
+
+`tailwind` passes options to `@tailwindcss/postcss`, or `false` leaves it out. `MasonPostcss.plugin` is the step after Tailwind on its own, for a chain you assemble yourself.
 
 ## Platform
 
