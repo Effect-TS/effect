@@ -671,11 +671,6 @@ interface Band {
   readonly end: number
 }
 
-// Where a position puts the viewport's start.
-const startOf = (position: Position, props: Props, layout: Layout): number =>
-  layout.offsets[rowOf(layout, resolve(props, position, true) ?? 0)]! +
-  position.offset
-
 const restingBand = (
   model: Model,
   props: Props,
@@ -685,7 +680,8 @@ const restingBand = (
   if (endThreshold(props) !== null && model.atEnd) {
     return { start: layout.total - model.height, end: layout.total }
   }
-  const start = startOf(model.position, props, layout)
+  const index = resolve(props, model.position, true) ?? 0
+  const start = layout.offsets[rowOf(layout, index)]! + model.position.offset
   return { start, end: start + model.height }
 }
 
@@ -1038,20 +1034,21 @@ const announce = <M extends Model>(
   layout = layoutOf(next, props),
   fresh = false
 ): Updated<M> => {
-  const visible = visibleItems(layout, restingBand(next, props, layout))
-  if (next.position === null || visible === null) {
-    return { model: next, events: none }
-  }
-  const row = rowOf(layout, visible[0])
-  // The position holds to its item when a measurement moves the rows before
-  // it, which the offset only follows once the host has drawn them. A scroll
-  // that keeps the visible items moves the offset alone, within the first row.
-  const start = fresh || !within(boundsOf(layout, row), next.offset)
-    ? startOf(next.position, props, layout)
-    : next.offset
+  const band = restingBand(next, props, layout)
+  if (band === null) return { model: next, events: none }
+  const [first, last] = visibleItems(layout, band)!
+  const row = rowOf(layout, first)
+  // A scroll that keeps the visible items only moves the offset, so it's
+  // newer than the position within the first row. Outside it, or as a
+  // viewport move reports it, the position holds to its item while a
+  // measurement moves the rows before it, which the offset only follows once
+  // the host has drawn them.
+  const start = !fresh && within(boundsOf(layout, row), next.offset)
+    ? next.offset
+    : band.start
   const announced = {
-    first: visible[0],
-    last: visible[1],
+    first,
+    last,
     atStart: next.atStart,
     atEnd: next.atEnd,
     offset: next.offset,
