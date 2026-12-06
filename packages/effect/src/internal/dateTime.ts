@@ -257,7 +257,10 @@ export const makeUnsafe = <A extends DateTime.DateTime.Input>(input: A): DateTim
     setPartsDate(date, input)
     return fromDateUnsafe(date) as DateTime.DateTime.PreserveZone<A>
   } else if (typeof input === "string" && !hasZone(input) && !dateOnlyRegExp.test(input)) {
-    return fromDateUnsafe(new Date(input + "Z")) as DateTime.DateTime.PreserveZone<A>
+    const date = new Date(input + "Z")
+    // `Date.parse` rejects "Z" after a 12-hour time ("1/15/2024 10:00 PMZ")
+    const utc = isNaN(date.getTime()) ? new Date(input + " UTC") : date
+    return fromDateUnsafe(utc) as DateTime.DateTime.PreserveZone<A>
   }
   return fromDateUnsafe(new Date(input)) as DateTime.DateTime.PreserveZone<A>
 }
