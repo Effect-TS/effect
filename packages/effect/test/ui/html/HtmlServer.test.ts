@@ -3705,6 +3705,26 @@ describe("HtmlServer", { concurrent: false }, () => {
       expect((yield* HtmlServer.renderToHtml(Page, {})).head).not.toContain("nonce")
       expect((yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" })).head).not.toContain("nonce")
     }))
+
+  it.effect("ssr() fails when the root crashes on both sides", () =>
+    Effect.gen(function*() {
+      const App = Html.component({
+        name: "App",
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: () => {
+          throw new Error("view crashed")
+        }
+      })
+      const error = yield* hosted(Effect.flip(ssr(App, {})))
+      expect(error.problems).toEqual([
+        expect.stringMatching(/^\/App: the root failed on the server in view:[\s\S]*view crashed/),
+        expect.stringMatching(/^\/App: the root failed on the client:[\s\S]*view crashed/)
+      ])
+    }))
 })
 
 /** A query that counts its fetches and fails for id 404, and an `Item` that watches it by its props. */
@@ -4243,7 +4263,7 @@ describe("HtmlServer queries", { concurrent: false }, () => {
       expect(result.adopted).toEqual(["/Page", "/Page/Panel[p]"])
     })))
 
-  it.effect("fails ssr naming the instances still waiting for their Layer when the budget is spent", () =>
+  it.effect("fails ssr naming an unencodable Model and the instances still waiting for their Layer when the budget is spent", () =>
     hosted(Effect.gen(function*() {
       class Store extends Context.Service<Store, string>()("test/Store") {}
       let builds = 0
@@ -4261,6 +4281,15 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           Effect.suspend(() => builds++ === 0 ? Effect.succeed("ready") : Effect.never)
         ))
       )
+      const Clock = Html.component({
+        name: "Clock",
+        model: Schema.Struct({ at: Schema.Date }),
+        message: Schema.Never
+      }).make({
+        init: () => ({ at: new Date(NaN) }),
+        update: ($) => $.model,
+        view: (h, { at }) => h.p(String(at.getTime()))
+      })
       const Page = Html.component({
         name: "Page",
         model: Schema.Struct({}),
@@ -4268,10 +4297,15 @@ describe("HtmlServer queries", { concurrent: false }, () => {
       }).make({
         init: () => ({}),
         update: ($) => $.model,
-        view: (h) => h.div(Panel(h, { key: "p", props: {} }))
+        view: (h) =>
+          h.div(
+            Clock(h, { key: "c", props: {} }),
+            Panel(h, { key: "p", props: {} })
+          )
       })
       const error = yield* Effect.flip(ssr(Page, {}, { budget: "1 second" }))
       expect(error.problems).toEqual([
+        expect.stringMatching(/^\/Page\/Clock\[c\]:[\s\S]*Expected a valid Date/),
         "/Page/Panel[p]: still waiting for its Layer to adopt when the budget was spent"
       ])
     })))
