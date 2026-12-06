@@ -60,6 +60,8 @@
  * Set on the positioner:
  *
  * - `--anchor-width`, `--anchor-height`: the trigger's size
+ * - `--item-aligned-width`: while aligned, the trigger's width plus any
+ *   extra inset of the item's text, limited to the viewport's 5px side gaps
  * - `--available-width`, `--available-height`: the space between the
  *   trigger and the edge of the collision boundary, for a `max-height`
  *
@@ -104,11 +106,15 @@
  *
  * Placement:
  *
- * By default the popup covers the trigger, with the selected item over the
- * trigger's text, and grows as its list scrolls. It falls back to placing
- * the popup below the trigger when the trigger is within 20px of the top
- * or bottom of the viewport, when there's no room for the popup's
- * `min-height` (100px when unset), and for a select opened by touch.
+ * By default the popup aligns the selected item's text with the trigger's
+ * text and grows as its list scrolls. When the item text's start inset
+ * stays fixed as the popup widens, set `box-sizing: border-box` and
+ * `min-width: var(--item-aligned-width)` on the popup or positioner to
+ * reach the trigger's far edge within the viewport.
+ * It falls back to placing the popup below the trigger when the trigger is
+ * within 20px of the top or bottom of the viewport, when there's no room
+ * for the popup's `min-height` (100px when unset), and for a select opened
+ * by touch.
  * While aligned, the positioner's `margin-top` and `margin-bottom` in CSS
  * are the gaps it keeps to the top and bottom of the viewport, 10px each
  * when unset. A margin of 0 puts it against that edge, also when the 0
@@ -423,10 +429,10 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  *   `modal` popup. `"Dismiss"` when left out.
  * - `highlightItemOnHover`: the pointer highlights the item it's over.
  *   True when left out.
- * - `alignItemWithTrigger`: the popup covers the trigger, with the
- *   selected item over the trigger's text. True when left out. It's off for
- *   a select opened by touch, and falls back to placing the popup next to
- *   the trigger when there isn't room.
+ * - `alignItemWithTrigger`: the popup aligns the selected item's text with
+ *   the trigger's text and exposes `--item-aligned-width` for sizing.
+ *   True when left out. A touch-opened select or one without room to align
+ *   places the popup next to the trigger.
  * - `finalFocus`: on close, focus goes back to the trigger, or to a
  *   `finalFocus` part. False leaves it where it is. True when left out.
  * - `holdExit`: keeps the closing popup shown, for an exit animation the
@@ -922,6 +928,19 @@ const watch = (
         const popupStyle = view.getComputedStyle(list)
         const rtl = positionerStyle.direction === "rtl"
         const triggerRect = anchor.getBoundingClientRect()
+        const valueRect = value?.getBoundingClientRect()
+        const viewportWidth = html.clientWidth
+        const padding = 5
+        let width = triggerRect.width
+        if (text !== null && valueRect !== undefined) {
+          const box = node.getBoundingClientRect()
+          const label = text.getBoundingClientRect()
+          const itemInset = rtl ? box.right - label.right : label.left - box.left
+          const valueInset = rtl ? triggerRect.right - valueRect.right : valueRect.left - triggerRect.left
+          width += Math.max(0, itemInset - valueInset)
+        }
+        // CSS can use this width on either box. Measure the resulting layout for placement.
+        write(node, "--item-aligned-width", Math.min(width, Math.max(0, viewportWidth - 2 * padding)) + "px")
         const positionerRect = node.getBoundingClientRect()
         const element = scroller()
         const scrollHeight = element.scrollHeight
@@ -930,15 +949,13 @@ const watch = (
         const minHeight = parseFloat(positionerStyle.minHeight) || 100
         const maxPopupHeight = maxHeightOf(popupStyle)
         const viewportHeight = html.clientHeight - marginTop - marginBottom
-        const viewportWidth = html.clientWidth
         const beneath = viewportHeight - triggerRect.bottom + triggerRect.height
         let left = rtl
           ? triggerRect.right - positionerRect.width
           : triggerRect.left
         let offsetY = 0
         let textRect: DOMRect | undefined
-        if (text !== null && value !== null) {
-          const valueRect = value.getBoundingClientRect()
+        if (text !== null && valueRect !== undefined) {
           textRect = text.getBoundingClientRect()
           left = positionerRect.left + (rtl
             ? valueRect.right - textRect.right
@@ -956,7 +973,7 @@ const watch = (
         write(
           node,
           "left",
-          clamp(left, 5, viewportWidth - 5 - positionerRect.width) + "px"
+          clamp(left, padding, viewportWidth - padding - positionerRect.width) + "px"
         )
         write(node, "height", height + "px")
         write(node, "max-height", "none")
