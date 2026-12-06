@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
 import { Cause, Effect, Exit, Fiber, Redacted, Schema, SchemaTransformation, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
-import { type HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import {
   HttpApi,
   HttpApiClient,
@@ -1567,30 +1567,15 @@ describe("HttpApiClient", () => {
           })
         )
       )
-      const bodies: Array<HttpBody.HttpBody> = []
-      const client = yield* HttpApiClient.makeWith(Api, {
-        baseUrl: "http://test",
-        httpClient: HttpClient.make((request) =>
-          Effect.sync(() => {
-            bodies.push(request.body)
-            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-          })
-        )
-      })
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
 
       yield* client.group.echo({ payload: { name: "x" } })
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`{"name":"x"}`, "application/json"))
       yield* client.group.echo({ payload: undefined })
-      const exit = yield* Effect.exit(client.group.echo({ payload: { name: 1 } as never }))
-
-      assert.strictEqual(bodies.length, 2)
-      const [present, omitted] = bodies
-      assert.strictEqual(present._tag, "Uint8Array")
-      if (present._tag === "Uint8Array") {
-        assert.strictEqual(present.contentType, "application/json")
-        assert.strictEqual(new TextDecoder().decode(present.body), `{"name":"x"}`)
-      }
-      assert.strictEqual(omitted._tag, "Empty")
-      assert.ok(Exit.isFailure(exit) && Schema.isSchemaError(Cause.squash(exit.cause)))
+      assert.deepStrictEqual(capture.sent.body, HttpBody.empty)
+      const error = yield* Effect.flip(client.group.echo({ payload: { name: 1 } as never }))
+      assert.ok(Schema.isSchemaError(error))
     }))
 
   it.effect("encodes a payload codec targeting Void using its wire schema", () =>
@@ -1605,32 +1590,13 @@ describe("HttpApiClient", () => {
         )
       )
       const Api = HttpApi.make("Api").add(
-        HttpApiGroup.make("group").add(
-          HttpApiEndpoint.post("ping", "/ping", {
-            payload: Ping
-          })
-        )
+        HttpApiGroup.make("group").add(HttpApiEndpoint.post("ping", "/ping", { payload: Ping }))
       )
-      const bodies: Array<HttpBody.HttpBody> = []
-      const client = yield* HttpApiClient.makeWith(Api, {
-        baseUrl: "http://test",
-        httpClient: HttpClient.make((request) =>
-          Effect.sync(() => {
-            bodies.push(request.body)
-            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-          })
-        )
-      })
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
 
       yield* client.group.ping({ payload: undefined })
-
-      assert.strictEqual(bodies.length, 1)
-      const [body] = bodies
-      assert.strictEqual(body._tag, "Uint8Array")
-      if (body._tag === "Uint8Array") {
-        assert.strictEqual(body.contentType, "application/json")
-        assert.strictEqual(new TextDecoder().decode(body.body), `"ping"`)
-      }
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`"ping"`, "application/json"))
     }))
 
   it.effect("runs checks on NoContent payloads", () =>
@@ -1645,27 +1611,13 @@ describe("HttpApiClient", () => {
           })
         )
       )
-      const bodies: Array<HttpBody.HttpBody> = []
-      const client = yield* HttpApiClient.makeWith(Api, {
-        baseUrl: "http://test",
-        httpClient: HttpClient.make((request) =>
-          Effect.sync(() => {
-            bodies.push(request.body)
-            return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
-          })
-        )
-      })
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
 
-      const exit = yield* Effect.exit(client.group.echo({ payload: undefined }))
+      const error = yield* Effect.flip(client.group.echo({ payload: undefined }))
+      assert.ok(Schema.isSchemaError(error))
       yield* client.group.echo({ payload: { name: "x" } })
-
-      assert.ok(Exit.isFailure(exit) && Schema.isSchemaError(Cause.squash(exit.cause)))
-      assert.strictEqual(bodies.length, 1)
-      const [body] = bodies
-      assert.strictEqual(body._tag, "Uint8Array")
-      if (body._tag === "Uint8Array") {
-        assert.strictEqual(new TextDecoder().decode(body.body), `{"name":"x"}`)
-      }
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`{"name":"x"}`, "application/json"))
     }))
 
   it.effect("encodes path parameters when executing requests", () =>
@@ -1963,7 +1915,9 @@ const ErrorContentTypeApi = HttpApi.make("ErrorContentTypeApi").add(
 // Records the client span and the request that reaches the wire.
 const captureRequest = () => {
   let span: Tracer.NativeSpan | undefined
-  let sent: { readonly url: string; readonly headers: Record<string, string> } | undefined
+  let sent:
+    | { readonly url: string; readonly headers: Record<string, string>; readonly body: HttpBody.HttpBody }
+    | undefined
   const tracer = Tracer.make({
     span(options) {
       span = new Tracer.NativeSpan(options)
@@ -1973,7 +1927,7 @@ const captureRequest = () => {
   return {
     httpClient: HttpClient.make((request, url) =>
       Effect.sync(() => {
-        sent = { url: url.toString(), headers: request.headers }
+        sent = { url: url.toString(), headers: request.headers, body: request.body }
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
       })
     ),

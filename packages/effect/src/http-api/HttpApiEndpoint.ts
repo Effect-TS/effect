@@ -1458,9 +1458,10 @@ function getPayload(
     const encoding = HttpApiSchema.getPayloadEncoding(schema.ast, method)
     const contentType = MediaType.normalize(encoding.contentType)
     const existing = result.get(contentType)
-    const transformed = hasBody(method) && AST.isVoid(AST.toEncoded(schema.ast))
-      ? transform(schema, method).annotate({ "~httpApiNoContent": true })
-      : transform(schema, method)
+    let transformed = transform(schema, method)
+    if (hasBody(method) && AST.isVoid(AST.toEncoded(schema.ast))) {
+      transformed = transformed.annotate({ "~httpApiNoContent": true })
+    }
     if (existing) {
       if (existing.encoding._tag === "Stream") {
         throw new Error(`Cannot combine buffered and streaming payloads for content-type: ${encoding.contentType}`)
