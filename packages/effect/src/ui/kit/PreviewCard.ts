@@ -728,8 +728,9 @@ const watchPointer = (
   changes: Stream.Stream<TrackPositionerArgs>
 ) =>
   Stream.callback<PreviewCardMessage>((queue) => {
-    // The trigger shares the card's tree, which can be a shadow root.
-    const root = rootOf(node)
+    // A trigger shares the card's tree, which can be a shadow root, and a
+    // detached one can also be in the document.
+    const roots = new Set([rootOf(node), node.ownerDocument])
     let current = args
     let removed = false
     const send = (message: PreviewCardMessage) => {
@@ -745,9 +746,10 @@ const watchPointer = (
       if (!within(event.relatedTarget)) send(PreviewCardMessage.BlurredPopup())
     }
     const check = () => {
+      const active = current.active
       if (
-        removed || current.active === null ||
-        root.querySelector(current.active) !== null
+        removed || active === null ||
+        Array.from(roots).some((root) => root.querySelector(active) !== null)
       ) return
       removed = true
       send(PreviewCardMessage.RemovedTrigger())
@@ -772,7 +774,7 @@ const watchPointer = (
           ))
         node.addEventListener("focusin", onFocusIn, { signal })
         node.addEventListener("focusout", onFocusOut, { signal })
-        page.observe(root, { subtree: true, childList: true })
+        roots.forEach((root) => page.observe(root, { subtree: true, childList: true }))
       }).pipe(
         Effect.tap(() =>
           Effect.forkScoped(Stream.runForEach(changes, (next) =>
