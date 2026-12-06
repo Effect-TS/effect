@@ -234,6 +234,7 @@ const make = (
     const focus = options.focus !== false
     const location = window.location
     const history = window.history
+    const view = window as Window & typeof globalThis
 
     const segment = location.pathname.split("/")[1] ?? ""
     yield* base.scoped(
@@ -274,50 +275,42 @@ const make = (
       if (element !== null) element.scrollIntoView()
       else window.scrollTo(0, 0)
     }
-    const listenOptions = (signal: AbortSignal) => ({ capture: true, passive: true, signal })
+    /** Stops a scroll waiting for the page: a late initial `#hash` target, or a restore web fonts held short. */
+    let stopPending = () => {}
     /** Calls `stop` on the reader's first input, until `signal` aborts. */
     const stopOnInput = (stop: () => void, signal: AbortSignal) => {
       for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-        window.addEventListener(type, stop, listenOptions(signal))
+        window.addEventListener(type, stop, { capture: true, passive: true, signal })
       }
     }
     /** Whether `value` lies between `a` and `b`, give or take a pixel. */
     const between = (value: number, a: number, b: number) => value >= Math.min(a, b) - 1 && value <= Math.max(a, b) + 1
-
-    /** Stops retrying a restored position that the page was too short for. */
-    let stopRestoring = () => {}
-    yield* Effect.addFinalizer(() => Effect.sync(() => stopRestoring()))
     /**
      * Scrolls to a saved position. While web fonts load, fallback fonts can
      * leave the page too short to reach it, so scroll there again once they
      * have loaded, unless the reader, the page or a navigation moved on.
      */
     const restoreScroll = (saved: { readonly x: number; readonly y: number } | undefined) => {
-      stopRestoring()
       const x = saved?.x ?? 0
       const y = saved?.y ?? 0
       window.scrollTo(x, y)
       const fonts = document.fonts as FontFaceSet | undefined
+      if (fonts?.status !== "loading") return
       const fromX = window.scrollX
       const fromY = window.scrollY
-      if (fonts?.status !== "loading" || (between(fromX, x, x) && between(fromY, y, y))) return
-      const left = () => !between(window.scrollX, fromX, x) || !between(window.scrollY, fromY, y)
+      if (between(fromX, x, x) && between(fromY, y, y)) return
       const expected = router.location()
-      const view = window as Window & typeof globalThis
       const listening = new view.AbortController()
-      let active = true
-      const stop = () => {
-        active = false
-        stopRestoring = () => {}
-        listening.abort()
-      }
-      stopRestoring = stop
+      const stop = () => listening.abort()
+      stopPending = stop
       stopOnInput(stop, listening.signal)
-      window.addEventListener("scroll", () => left() && stop(), listenOptions(listening.signal))
       fonts.ready.then(() => {
-        if (!active) return
+        if (listening.signal.aborted) return
         stop()
-        if (router.location() === expected && !left()) window.scrollTo(x, y)
+        if (
+          router.location() === expected &&
+          between(window.scrollX, fromX, x) && between(window.scrollY, fromY, y)
+        ) window.scrollTo(x, y)
       }, stop)
     }
 
@@ -371,15 +364,11 @@ const make = (
       else body.setAttribute("tabindex", tabindex)
     }
 
-    /** Stops watching for a late initial `#hash` target. */
-    let stopWaiting = () => {}
-
     const onSettled = (settled: Router.Settled) => {
       // The browser owns scroll and focus on load, and the late `#hash` watcher keeps waiting.
       const { action, hash } = settled.location
       if (action === "initial") return
-      stopWaiting()
-      stopRestoring()
+      stopPending()
       if (settled.quiet) {
         // Within the page: no announcement and no focus move, and scroll only for a pop or when asked.
         if (scroll && settled.scroll) {
@@ -473,8 +462,7 @@ const make = (
       },
       onSettled,
       onHash: (hash, action, index) => {
-        stopWaiting()
-        stopRestoring()
+        stopPending()
         if (!scroll) return
         const saved = action === "pop" ? positions.get(index) : undefined
         if (saved !== undefined) restoreScroll(saved)
@@ -487,6 +475,7 @@ const make = (
     })
     const context = yield* Layer.build(routerLayer)
     const router = Context.get(context, Router.Router)
+    yield* Effect.addFinalizer(() => Effect.sync(() => stopPending()))
 
     // --- late initial #hash ------------------------------------------------
     // Browsers only go to the fragment during load, so watch for a target rendered later. The
@@ -496,10 +485,9 @@ const make = (
       !inFragment && (scroll || focus) && initial.hash.length > 1 &&
       target(initial.hash) === null
     ) {
-      const view = window as Window & typeof globalThis
       const listening = new view.AbortController()
       const stop = () => {
-        stopWaiting = () => {}
+        stopPending = () => {}
         observer.disconnect()
         listening.abort()
       }
@@ -517,9 +505,8 @@ const make = (
         attributes: true,
         attributeFilter: ["id", "name"]
       })
-      stopWaiting = stop
+      stopPending = stop
       stopOnInput(stop, listening.signal)
-      yield* Effect.addFinalizer(() => Effect.sync(stop))
     }
 
     // --- interception ------------------------------------------------------
