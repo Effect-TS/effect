@@ -341,10 +341,10 @@ export interface Tree {
    * Whether `rec`, a placement of the bound child at `path` that waits for
    * its module or state, keeps the nodes the server wrote for it there.
    * `resumePlace` then calls `go`, which builds the child's nodes, with
-   * those nodes.
+   * those nodes, or in their place when `adopt` is `false`.
    */
   holdPlace?: ((owner: Instance, rec: Rec, path: string) => boolean) | undefined
-  resumePlace?: ((rec: Rec, go: () => void) => void) | undefined
+  resumePlace?: ((rec: Rec, go: () => void, adopt?: boolean) => void) | undefined
   work?: ((idle: boolean) => boolean) | undefined
   committing?: Array<() => void> | undefined
   committed?: Array<() => void> | undefined
@@ -1466,9 +1466,13 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
     const ctx = env.ctx
     if (ctx === undefined) {
       if (dev) checkFallback(owner.path, view)
-      held = showFallback(owner, view, env.cause, parent)
-      if (env.cause === undefined) {
-        env.waiting.push(() => settle(owner, rec, at))
+      if (env.cause === undefined && owner.tree.host.hold?.(owner, rec, at, component)) {
+        held = create(owner, heldText)
+      } else {
+        held = showFallback(owner, view, env.cause, parent)
+        if (env.cause === undefined) {
+          env.waiting.push(() => settle(owner, rec, at))
+        }
       }
     } else {
       const found = Context.getOrUndefined(ctx, component) as any

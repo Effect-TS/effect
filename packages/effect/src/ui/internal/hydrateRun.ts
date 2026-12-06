@@ -1,7 +1,9 @@
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import type * as Component from "../Component.ts"
+import { TypeId as FeatureId } from "../Feature.ts"
 import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
@@ -119,6 +121,18 @@ const decodeRoot = (
     ? undefined
     : decode(component, state, path, shipped)
 
+const resolvedOf = (env: Kernel.Env, component: any): Kernel.Runnable | undefined =>
+  !(FeatureId in component)
+    ? lazy.componentOf(component) as Kernel.Runnable | undefined
+    : env.ctx === undefined
+    ? undefined
+    : (Context.getOrUndefined(env.ctx, component) as any)?.component
+
+const whenResolved = (env: Kernel.Env, component: any, f: () => void): void => {
+  if (FeatureId in component) env.waiting.push(f)
+  else component.preload().then(f)
+}
+
 const noEvents: ReadonlyArray<unknown> = []
 
 type Saved = Record<string, any>
@@ -202,23 +216,25 @@ export const make = (
     shipped.cancelPending(false)
     settled()
   }
-  // Builds the held placement's child with the server's nodes, or drops them when `go` is undefined.
-  const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void) => {
-    const range = adoption?.resume(rec.kids![0]!.node)
-    if (go !== undefined) {
-      const outer = active
-      const wasResuming = resuming
-      active = range
-      if (range !== undefined) use(host, range.host)
-      resuming = true
-      try {
-        go()
-      } finally {
-        resuming = wasResuming
-        active = outer
-        use(host, outer?.host ?? base)
-      }
+  // Failure fallbacks need fresh nodes so they do not inherit values typed into server-rendered controls.
+  const within = (range: Adopting | undefined, adopt: boolean, go: () => void) => {
+    const outer = active
+    const wasResuming = resuming
+    active = adopt ? range : undefined
+    use(host, active?.host ?? base)
+    resuming = adopt
+    try {
+      go()
+    } finally {
+      resuming = wasResuming
+      active = outer
+      use(host, outer?.host ?? base)
     }
+  }
+  // Without `go`, discard the held range without rendering a child.
+  const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void, adopt = true) => {
+    const range = adoption?.resume(rec.kids![0]!.node)
+    if (go !== undefined) within(range, adopt, go)
     placing.delete(path)
     range?.done()
     held.delete(rec)
@@ -236,14 +252,13 @@ export const make = (
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
-    // A served lazy child keeps the server's nodes while its module loads.
-    const pending = lazy.isLazy(component)
-    if (pending && !served) return false
+    const later = lazy.isLazy(component) || FeatureId in component
+    if (later && !served) return false
     const from = state as Saved
     if (!served || from[path] === undefined) {
       return fallback?.(owner, rec, at, component) === true
     }
-    const exit = pending ? undefined : decode(component, from, path, shipped()?.lookup)
+    const exit = later ? undefined : decode(component, from, path, shipped()?.lookup)
     if (exit !== undefined && Exit.isExit(exit)) {
       decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
       return false
@@ -254,7 +269,7 @@ export const make = (
       state: shipped()?.inline(component, from[path]) ?? from[path],
       reported: from["~reported"]?.[path]
     }, component)
-    const go = (exit: Exit.Exit<Decoded, unknown>) => {
+    const go = (exit: Exit.Exit<Decoded, unknown>, adopt = true) => {
       const tree = owner.tree
       drops.delete(rec)
       tree.schedule(() => {
@@ -263,17 +278,10 @@ export const make = (
         const range = adoption?.resume(placeholder)
         if (rec.inst === owner && !owner.closed && !tree.closed) {
           decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-          resumed.add(rec)
-          const outer = active
-          active = range
-          if (range !== undefined) use(host, range.host)
-          resuming = true
+          if (adopt) resumed.add(rec)
           try {
-            Kernel.settle(owner, rec, at)
+            within(range, adopt, () => Kernel.settle(owner, rec, at))
           } finally {
-            resuming = false
-            active = outer
-            use(host, outer?.host ?? base)
             decoded.delete(path)
           }
         }
@@ -290,19 +298,17 @@ export const make = (
       exit.addObserver(go)
       drops.set(rec, [owner, () => exit.interruptUnsafe()])
     }
-    if (pending) {
-      // Decodes before resuming, so the range is held once. Runs once: on
-      // load, or when the child is replaced first.
-      const loaded = () => {
+    if (later) {
+      // Decode before resuming to avoid holding the same range twice.
+      // The first call wins, whether the child resolves or is replaced.
+      const ready = () => {
         if (!drops.delete(rec)) return
-        const page = lazy.componentOf(component)
-        if (rec.inst !== owner || page === undefined) {
-          return go(Exit.interrupt())
-        }
+        const page = resolvedOf(owner.env, component)
+        if (rec.inst !== owner || page === undefined) return go(Exit.interrupt(), false)
         run(decode(page, from, path, shipped()?.lookup))
       }
-      component.preload().then(loaded)
-      drops.set(rec, [owner, loaded])
+      whenResolved(owner.env, component, ready)
+      drops.set(rec, [owner, ready])
     } else run(exit!)
     return true
   }
@@ -322,7 +328,7 @@ export const make = (
         tree.defer = (owner, rec, path, component, go) => {
           const outer = defer?.(owner, rec, path, component, go)
           if (outer !== undefined || decoded.has(path) || !serves(owner, path)) return outer
-          const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+          const page = resolvedOf(owner.env, component)
           const first = page && decode(page, state, path, shipped()?.lookup)
           if (first !== undefined && Exit.isExit(first)) {
             decoded.set(path, Exit.isSuccess(first) ? first.value : undefined)
@@ -353,14 +359,14 @@ export const make = (
             })
           if (fiber !== undefined) fiber.addObserver(resume)
           else {
-            // Decodes once its module loads.
-            ;(component as unknown as Component.Lazy.Any).preload().then(() => {
-              const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+            const ready = () => {
+              const page = resolvedOf(owner.env, component)
               if (page === undefined || !held.has(key)) return resume(Exit.interrupt())
               const next = decode(page, state, path, shipped()?.lookup)
               if (Exit.isExit(next)) resume(next)
               else (fiber = next).addObserver(resume)
-            })
+            }
+            whenResolved(owner.env, component, ready)
           }
           // The binding ends first: hydration no longer waits for it, nor for its decode to stop.
           return () => {
@@ -377,10 +383,10 @@ export const make = (
           held.set(rec, path)
           return true
         }
-        tree.resumePlace = (rec, go) => {
+        tree.resumePlace = (rec, go, adopt) => {
           const path = held.get(rec)
           if (path === undefined || placing.get(path)?.[1] !== rec) return go()
-          resumePlace(path, rec, go)
+          resumePlace(path, rec, go, adopt)
         }
         const work = tree.work
         tree.work = (idle) => {

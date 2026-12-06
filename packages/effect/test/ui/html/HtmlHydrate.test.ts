@@ -888,6 +888,178 @@ describe("HtmlHydrate", () => {
       }).pipe(Effect.scoped))
   })
 
+  describe("a place whose dependencies load after the first pass", () => {
+    class Panel extends Feature.Service<Panel>()("Panel", { props: Schema.Struct({}) }) {}
+    const Failed = UiSchema.TaggedEnum({ Failed: {} })
+    let gate: Effect.Effect<void, string> = Effect.void
+    const closeGate = Effect.fnUntraced(function*(then: Effect.Effect<void, string>) {
+      const latch = yield* Deferred.make<void>()
+      gate = Effect.andThen(Deferred.await(latch), then)
+      const open = Deferred.succeed(latch, undefined)
+      yield* Effect.addFinalizer(() =>
+        Effect.andThen(
+          open,
+          Effect.sync(() => {
+            gate = Effect.void
+          })
+        )
+      )
+      return open
+    })
+    const Section = Component.provide(
+      Html.component({
+        name: "Section",
+        model: Schema.Null,
+        message: Failed,
+        children: () => ({ panel: Component.child(Panel, { key: "b" }) })
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => {
+          const fallback = (result: { readonly _tag: string }) =>
+            result._tag === "Failure" ? h.input.value("failed") : h.p("loading")
+          return h.section(Panel.render(h, { key: "p", props: {}, fallback }), h.children.panel({ fallback }))
+        }
+      }),
+      Layer.effectDiscard(Effect.suspend(() => gate)),
+      { onFailure: () => Failed.Failed() }
+    )
+    const app = (panel: Layer.Layer<Panel>) =>
+      Html.component({
+        name: "App",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.main(Section(h, {}))
+      }).pipe(Component.provide(panel))
+    const Article = Html.component({
+      name: "Article",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.article(h.h2("title"), h.p("body"))
+    })
+    const loading = <A>(module: A) => {
+      let release!: () => void
+      const loaded = new Promise<void>((resolve) => release = resolve)
+      return [() => loaded.then(() => module), release] as const
+    }
+
+    it.effect("keeps Features' nodes, and a lazy child's inside them, while the Layer and module load, then adopts them", () =>
+      Effect.gen(function*() {
+        const outlet = (load: () => Promise<typeof Article>) => {
+          const LazyArticle = Component.lazy("LazyArticle", load)
+          return Panel.toLayer(
+            Html.component({
+              name: "Outlet",
+              props: Panel.props,
+              model: Schema.Null,
+              message: Schema.Never
+            }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => LazyArticle(h, { key: "a", fallback: () => h.p("loading article") })
+            })
+          )
+        }
+        const rendered = yield* HtmlServer.renderToHtml(app(outlet(() => Promise.resolve(Article))), {})
+        const open = yield* closeGate(Effect.void)
+        const [load, release] = loading(Article)
+        const root = yield* container(rendered.html)
+        const server = [...root.querySelectorAll("*")]
+        const hydrated = yield* HtmlHydrate.hydrateEffect(app(outlet(load)), {}, root, rendered.state)
+        yield* tick
+        sameElements(root, server)
+        yield* open
+        yield* tick
+        sameElements(root, server)
+        release()
+        yield* hydrated.adopted
+        sameElements(root, server)
+        assert.strictEqual(comments(root), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("builds fresh failure fallbacks over Features' held nodes when the Layer fails", () =>
+      Effect.gen(function*() {
+        const App = app(Panel.toLayer(
+          Html.component({
+            name: "Field",
+            props: Panel.props,
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.input.value("server")
+          })
+        ))
+        const rendered = yield* HtmlServer.renderToHtml(App, {})
+        const fail = yield* closeGate(Effect.fail("offline"))
+        const root = yield* container(rendered.html)
+        const server = [...root.querySelectorAll("*")]
+        const hydrated = yield* HtmlHydrate.hydrateEffect(App, {}, root, rendered.state)
+        yield* tick
+        sameElements(root, server)
+        const served = [...root.querySelectorAll("input")]
+        for (const input of served) {
+          input.value = "typed"
+          input.dispatchEvent(new Event("input", { bubbles: true }))
+        }
+        yield* fail
+        yield* hydrated.adopted
+        yield* tick
+        const [main, section] = server
+        assert.strictEqual(root.querySelector("main"), main)
+        assert.strictEqual(root.querySelector("section"), section)
+        assert.deepStrictEqual(
+          [...root.querySelectorAll("input")].map((input) => [served.includes(input), input.value]),
+          [[false, "failed"], [false, "failed"]]
+        )
+        assert.strictEqual(comments(root), 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("adopts a lazy child after an empty text child once its module loads", () =>
+      Effect.gen(function*() {
+        const Empty = Html.component({
+          name: "Empty",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.text("")
+        })
+        const app = (load: () => Promise<typeof Article>) => {
+          const LazyArticle = Component.lazy("LazyArticle", load)
+          return Html.component({
+            name: "App",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.section(Empty(h, {}), LazyArticle(h, { key: "a", fallback: () => h.p("loading") }))
+          })
+        }
+        const rendered = yield* HtmlServer.renderToHtml(app(() => Promise.resolve(Article)), {})
+        const [load, release] = loading(Article)
+        const root = yield* container(rendered.html)
+        const server = [...root.querySelectorAll("*")]
+        const hydrated = yield* HtmlHydrate.hydrateEffect(app(load), {}, root, rendered.state)
+        yield* tick
+        sameElements(root, server)
+        release()
+        yield* hydrated.adopted
+        sameElements(root, server)
+        assert.strictEqual(root.textContent, "titlebody")
+        assert.strictEqual(comments(root), 0)
+      }).pipe(Effect.scoped))
+  })
+
   describe("setProps", () => {
     it.effect("keeps props updated while a hydrated root waits for its Layer", () =>
       Effect.gen(function*() {
