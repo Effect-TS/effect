@@ -401,6 +401,11 @@ export declare namespace Service {
  *   entry invalidates on matching publications when `Reactivity.Reactivity`
  *   is in context. Pick either `reactivityKeys` or Command `invalidates` per
  *   query.
+ * - `server: false` keeps the query out of server renders: watchers see
+ *   `Initial` without delaying the render, `get`, `loadMore` and
+ *   `changes` are interrupted, and the client fetches after hydration. Use
+ *   it for reads with side effects, of device state, or not needed in the
+ *   first HTML.
  *
  * `toLayer` takes a fetcher function or an Effect that builds one once per
  * Layer build. Retries go inside the fetcher (`Effect.retry`); the cache never
@@ -512,6 +517,7 @@ export const Service: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
     }
 ) => Service<
   Self,
@@ -532,6 +538,7 @@ export const Service: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any => {
   const def = makeDef(name, options)
@@ -610,6 +617,8 @@ const queryClass = (def: QueryDef) => {
           Effect.uninterruptible(
             withCache((cache, context) =>
               Effect.suspend(() => {
+                // Its first value would never come.
+                if (cache.offServer(def)) return Effect.interrupt
                 type Item = AsyncResult.AsyncResult<any, any>
                 const pending: Array<Item> = []
                 let failed: Cause.Cause<any> | undefined
@@ -1105,6 +1114,7 @@ export const InfiniteService: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
     }
 ) => InfiniteService<
   Self,
@@ -1131,6 +1141,7 @@ export const InfiniteService: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any => {
   const def = makeDef(
@@ -1350,7 +1361,8 @@ export interface StreamService<
  *   requested again, or immediately if the entry is watched and has a patch.
  * - A stream that ends before its first element is a defect.
  * - A server render stores the first element and closes the stream. The
- *   client opens it once the fetch-free window closes.
+ *   client opens it once the fetch-free window closes. With `server: false`,
+ *   only the client opens it.
  * - A stream that reads `Other.changes(args)` follows that entry's server
  *   value. A `get` in a `Service` fetcher reads it once.
  *
@@ -1435,6 +1447,7 @@ export const StreamService: <Self>() => <
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
+      readonly server?: boolean | undefined
       readonly staleTime?: never
       readonly refetchInterval?: never
     }
@@ -1455,6 +1468,7 @@ export const StreamService: <Self>() => <
     readonly tags?: ReadonlyArray<Tag> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   }
 ): any =>
   queryClass(makeDef(
@@ -2603,6 +2617,8 @@ interface QueryDef {
   /** Opts into `QueryPersistence`. */
   readonly persist: boolean | undefined
   readonly reactivityKeys: ((args: any) => Reactivity.KeysInput) | undefined
+  /** `false` keeps the query off a server render. */
+  readonly server: boolean
   /** Throws when the args don't encode, or encode to something JSON can't carry. */
   readonly argsKey: (args: unknown) => string
   /** The args with the optional `undefined` properties of an args struct dropped, as the key sees them. */
@@ -2704,6 +2720,7 @@ const makeDef = (
     readonly tags?: ReadonlyArray<{ readonly name: string }> | undefined
     readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
+    readonly server?: boolean | undefined
   },
   list?: ListDef,
   live?: LiveOps
@@ -2790,6 +2807,7 @@ const makeDef = (
     argsKey,
     logKey,
     persist: options.persist,
+    server: options.server !== false,
     list,
     live
   }
@@ -3171,6 +3189,8 @@ interface CacheInternals {
   readonly [CacheTypeId]: typeof CacheTypeId
   /** Hands the cache a query's definition. Its hydrated entries are decoded now. */
   readonly register: (def: QueryDef) => void
+  /** Registers the definition, then `offServer` on it. */
+  readonly offServer: (def: QueryDef) => boolean
   /**
    * Registers a watcher. The count rises and the zero-to-one fetch decision is
    * made here, but the fetcher starts one scheduler step later and `onChange`
@@ -3330,7 +3350,7 @@ interface CacheInternals {
   /**
    * The entries with no settled result whose fetch is in flight, or, with
    * fetches off, that a watcher or `get` waits on. An entry whose fetcher
-   * died isn't one: its fetch ended.
+   * died isn't one: its fetch ended. Nor is a `server: false` query's.
    */
   readonly misses: () => ReadonlyArray<
     { readonly query: string; readonly logKey: string }
@@ -4551,6 +4571,8 @@ const cacheIdleMs = (input: Duration.Input | undefined): number => {
 interface CacheEnv {
   readonly settleOnce: boolean
   readonly fetches: boolean
+  /** A `server: false` query in a server render. */
+  readonly offServer: (def: QueryDef) => boolean
   readonly isDisposed: () => boolean
   readonly now: () => number
   readonly report: (problem: Problem) => void
@@ -4995,11 +5017,12 @@ const listOps: ListOps = {
           : Effect.failCause(out.cause!)
     ),
   loadMore: (env, def, args, fetcher, resume, watcher) => {
-    if (env.isDisposed()) {
+    const registered = env.isDisposed() ? undefined : env.register(def)
+    if (registered === undefined || env.offServer(registered)) {
       resume(Exit.interrupt())
       return constVoid
     }
-    const entry = env.ensureEntry(env.register(def), args)
+    const entry = env.ensureEntry(registered, args)
     const build = env.buildOf(fetcher)
     const result = entry.result
     if (env.settleOnce && result !== undefined) {
@@ -5223,6 +5246,7 @@ const buildCache = (
   const defaultIdleMs = options.idleMs ?? cacheIdleMs(options.idleTimeToLive)
   const settleOnce = options.settleOnce === true
   const fetches = options.fetches !== false
+  const offServer = (def: QueryDef): boolean => settleOnce && !def.server
   const persistence = settleOnce
     ? undefined
     : Context.get(context, queryCore.Persistence)
@@ -5811,6 +5835,7 @@ const buildCache = (
     envCache ??= {
       settleOnce,
       fetches,
+      offServer,
       isDisposed: () => disposed,
       now,
       report,
@@ -5932,7 +5957,7 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined
   ): void => {
-    if (entry.fetch !== undefined || disposed || !fetches) return
+    if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
     if (hasLive(entry)) {
       holdBack(entry, trigger, watcher)
@@ -6448,6 +6473,8 @@ const buildCache = (
     Effect.suspend((): Effect.Effect<any, any> => {
       if (disposed) return Effect.interrupt
       const registered = register(def)
+      // Its fetch never starts.
+      if (offServer(registered)) return Effect.interrupt
       const argsKey = registered.argsKey(args)
       // A started run reading back an entry it invalidates calls the fetcher itself: never from the store, never
       // joined and never stored.
@@ -7338,6 +7365,7 @@ const buildCache = (
     register: (def) => {
       register(def)
     },
+    offServer: (def) => offServer(register(def)),
     watch,
     hold,
     peek,
@@ -7376,7 +7404,7 @@ const buildCache = (
       for (const entry of allEntries()) {
         if (entry.result !== undefined) continue
         const missed = entry.fetch !== undefined ||
-          (!fetches && (entry.watchers.size > 0 || entry.waiters.size > 0))
+          (!fetches && !offServer(entry.def) && (entry.watchers.size > 0 || entry.waiters.size > 0))
         if (missed) out.push({ query: entry.def.name, logKey: logKeyOf(entry) })
       }
       return out

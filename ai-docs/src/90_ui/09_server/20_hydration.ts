@@ -37,6 +37,9 @@ const Main = HtmlHydrate.hydrate(
 // A Layer that can never be ready on the server, such as a WebSocket feed, is
 // kept off it with `Component.provide(C, layer, { server: false })`. The
 // server renders that child's `fallback` and the browser builds it fresh.
+// A query that mustn't run on the server, such as one that joins presence,
+// takes `server: false` instead: its component still renders there, with the
+// query `Initial`, and the browser fetches it after hydration.
 //
 // Clicks and submits made before an instance adopts are dropped (typed field
 // values are kept). If that matters, record them with a capture-phase
