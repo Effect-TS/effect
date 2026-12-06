@@ -377,6 +377,35 @@ describe("reads", () => {
     )
   })
 
+  it.effect("fetchMessage and history read back the metadata the app stamped", () => {
+    const ts = "1794509111.000001"
+    const stamped = {
+      ts,
+      user: botUserId,
+      text: "Done",
+      metadata: { event_type: "outbox_post", event_payload: { outboxId: "o-1" } }
+    }
+    const fake = makeFake({
+      "auth.test": authTest,
+      "conversations.replies": { ok: true, messages: [stamped] },
+      "conversations.history": { ok: true, messages: [stamped, { ts: "1794509110.000001", user: "U1", text: "hi" }] }
+    })
+    const expected = { eventType: "outbox_post", payload: { outboxId: "o-1" } }
+    return run(
+      fake,
+      Effect.gen(function*() {
+        const slack = yield* adapter
+        const fetched = yield* slack.fetchMessage(channelThread, ts)
+        const history = yield* Stream.runCollect(slack.history(channelThread, { direction: "backward" }))
+        assert.deepStrictEqual(SlackChat.metadata(fetched), Option.some(expected))
+        assert.deepStrictEqual(history.map(SlackChat.metadata), [Option.some(expected), Option.none()])
+        for (const call of fake.calls.filter((call) => call.method.startsWith("conversations."))) {
+          assert.strictEqual(call.params.include_all_metadata, "true")
+        }
+      })
+    )
+  })
+
   it.effect("thread history pages in both directions, from exclusive", () => {
     const message = (ts: string) => ({ ts, thread_ts: root, user: "U080YLYB277", text: ts })
     const fake = makeFake({

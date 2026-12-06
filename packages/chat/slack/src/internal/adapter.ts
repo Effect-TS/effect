@@ -328,7 +328,15 @@ export const make = (options: {
 
   /** One message by ts, in or out of a thread, as Slack stores it. */
   const fetchRaw = (op: string, channel: string, ts: string): Effect.Effect<Json, ChatError> =>
-    call(op, "conversations.replies", { channel, ts, latest: ts, oldest: ts, inclusive: true, limit: 2 }).pipe(
+    call(op, "conversations.replies", {
+      channel,
+      ts,
+      latest: ts,
+      oldest: ts,
+      inclusive: true,
+      limit: 2,
+      include_all_metadata: true
+    }).pipe(
       Effect.flatMap((answer) => {
         const found = messages(answer).find((message) => isObject(message) && message.ts === ts)
         return found === undefined ? fail(op, Errors.notFound("message_not_found")) : Effect.succeed(found)
@@ -489,7 +497,7 @@ export const make = (options: {
   // History
 
   const page = (op: string, method: string, body: Record<string, unknown>) => (cursor: string | undefined) =>
-    call(op, method, { ...body, cursor }).pipe(
+    call(op, method, { ...body, include_all_metadata: true, cursor }).pipe(
       Effect.map((answer) => [messages(answer), nextCursor(answer)] as const)
     )
 

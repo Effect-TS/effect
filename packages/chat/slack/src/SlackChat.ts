@@ -49,6 +49,7 @@ import { type ChatError, ChatErrorReason } from "effect/chat/ChatError"
 import type { ChatEvent } from "effect/chat/ChatEvent"
 import { ChatHandler } from "effect/chat/ChatHandler"
 import * as ChatInteraction from "effect/chat/ChatInteraction"
+import type { ChatMessage } from "effect/chat/ChatMessage"
 import type { ParseMention } from "effect/chat/ChatTest"
 import { ChatThread } from "effect/chat/ChatThread"
 import * as Context from "effect/Context"
@@ -559,6 +560,18 @@ export const normalize: (
 ) => ReadonlyArray<ChatEvent> = Normalize.normalize
 
 /**
+ * Message metadata as Slack stores it: an event type and a JSON payload.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface SlackMetadata {
+  readonly eventType: string
+  readonly payload: { readonly [key: string]: Schema.Json }
+}
+
+/**
  * Slack options for every write inside an effect.
  *
  * @stability unstable
@@ -601,11 +614,9 @@ export interface SlackPostOptions {
    *   instead of native streaming. Each part carries metadata from its first write.
    * - An edit without `metadata` keeps the message's metadata.
    * - Slack's `metadata_too_large` error becomes `TooLarge`.
+   * - Read it back with `SlackChat.metadata`.
    */
-  readonly metadata?: {
-    readonly eventType: string
-    readonly payload: { readonly [key: string]: Schema.Json }
-  } | undefined
+  readonly metadata?: SlackMetadata | undefined
   /**
    * Custom sender name and optional avatar, sent as `username` and
    * `icon_url`. Requires the `chat:write.customize` scope.
@@ -662,6 +673,103 @@ export const withPostOptions: {
   <A, E, R>(effect: Effect.Effect<A, E, R>, options: SlackPostOptions): Effect.Effect<A, E, R> =>
     Effect.updateService(effect, CurrentPostOptions, (current) => ({ ...current, ...options }))
 )
+
+/**
+ * Returns the metadata Slack stores on a message, or `None` when it has none.
+ *
+ * **When to use**
+ *
+ * Use to recover a post that failed with `retry: "uncertain"`. Stamp each
+ * post with an id you choose through `withPostOptions({ metadata })`, then
+ * look for that id in recent history before deciding what to do.
+ *
+ * **Details**
+ *
+ * - `fetchMessage` and `history` ask Slack for `include_all_metadata`,
+ *   which needs no scope beyond the `*:history` ones. An inbound event's
+ *   message has metadata only when Slack sent it with the event.
+ * - Every part of a `ChatMarkdown` reply carries the same metadata, so a
+ *   forward read finds the parts in order.
+ * - In a thread, read `forward` from a message known to come before the
+ *   post. Slack pages thread replies oldest first, so the read stops as soon
+ *   as the stream does.
+ * - In a channel, read `backward` and cap it with `Stream.take`. Slack pages
+ *   channel history newest first, so a `forward` read collects every message
+ *   after `from` before it emits the first.
+ *
+ * **Gotchas**
+ *
+ * - Any app can write metadata, and every app and member of the workspace can
+ *   read it. Check `author.isSelf`, and never put a secret in it.
+ * - A miss does not make a resend safe. The write may still be in flight, the
+ *   read may stop short, and Slack still posts a message whose metadata it
+ *   drops, for example one that fails the schema declared in the app manifest.
+ * - For a post with files, a hit confirms the message, not its attachments.
+ * - Slack limits apps distributed outside the Marketplace to 1 history request
+ *   a minute and 15 messages a page, so keep a lookup to one page.
+ *
+ * **Example** (Finding a reply after an uncertain post)
+ *
+ * ```ts
+ * import { SlackChat } from "@effect/chat-slack"
+ * import { Effect, Option, Stream } from "effect"
+ * import { Chat, type ChatThread } from "effect/chat"
+ *
+ * const stamp = (outboxId: string) =>
+ *   SlackChat.withPostOptions({ metadata: { eventType: "outbox_post", payload: { outboxId } } })
+ *
+ * // `before` is a message in the thread known to precede the attempt,
+ * // such as the message being answered.
+ * const findPosted = Effect.fnUntraced(
+ *   function*(thread: ChatThread.ChatThread, before: string, outboxId: string) {
+ *     const chat = yield* Chat.Chat
+ *     return yield* chat.history(thread, { direction: "forward", from: before }).pipe(
+ *       Stream.take(15),
+ *       Stream.filter((message) =>
+ *         message.author.isSelf &&
+ *         Option.exists(
+ *           SlackChat.metadata(message),
+ *           (metadata) => metadata.eventType === "outbox_post" && metadata.payload.outboxId === outboxId
+ *         )
+ *       ),
+ *       Stream.runHead
+ *     )
+ *   }
+ * )
+ *
+ * const reply = Effect.fnUntraced(
+ *   function*(thread: ChatThread.ChatThread, before: string, outboxId: string) {
+ *     const chat = yield* Chat.Chat
+ *     return yield* chat.post(thread, { markdown: "Done" }).pipe(
+ *       stamp(outboxId),
+ *       Effect.map((posted) => posted.id),
+ *       // On a miss, the post stays uncertain.
+ *       Effect.catchIf(
+ *         (error) => error.retry === "uncertain",
+ *         (error) =>
+ *           findPosted(thread, before, outboxId).pipe(
+ *             Effect.flatMap(Option.match({
+ *               onNone: () => Effect.fail(error),
+ *               onSome: (message) => Effect.succeed(message.id)
+ *             }))
+ *           )
+ *       )
+ *     )
+ *   }
+ * )
+ * ```
+ *
+ * @stability unstable
+ * @category accessors
+ * @since 4.2.1
+ */
+export const metadata = (message: ChatMessage): Option.Option<SlackMetadata> => {
+  const found = Json.object(message.raw, "metadata")
+  const eventType = Json.string(found, "event_type")
+  return eventType === undefined
+    ? Option.none()
+    : Option.some({ eventType, payload: Json.object(found, "event_payload") ?? {} })
+}
 
 /**
  * A Slack emoji name, with or without colons and with at most one skin tone
