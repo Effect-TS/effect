@@ -3650,7 +3650,7 @@ describe("Stream", () => {
         deepStrictEqual(result, [0, 2, 4, 6, 8])
       }))
 
-    it.effect("throttleEnforce does not refill when wall time moves backwards", () =>
+    it.effect("throttleEnforce - ignores wall clock rollback", () =>
       Effect.gen(function*() {
         yield* TestClock.setTime(10_000)
         const result = yield* Stream.make(1, 2).pipe(

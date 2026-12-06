@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix positive-duration `Stream.throttle` enforcement admitting chunks early when the system clock moves backward.
+Fix `Stream.throttle` with the `"enforce"` strategy admitting chunks early when the system clock moves backward.
