@@ -168,9 +168,10 @@ export interface HostMount<Node> {
  * `Html`. A host that never runs `onMount` work, or shows a vocabulary on
  * other nodes, sets it to `false`. A function runs in place of each mount's
  * body, with the mount's lifecycle and log unchanged: `send` delivers a
- * result as the body would, `changes` gives the mount's args as the body's
- * `changes` does, and the Effect is interrupted when the element goes.
- * `Mount.run` runs the body itself, such as on another host's node.
+ * result as the body would, `changes` starts each reader with the latest args
+ * and supplies subsequent updates, and the Effect is interrupted when the
+ * element goes.
+ * Use `Mount.run` to run a local mount factory on another host's node.
  * `commit` is called once at the end of each flush and after mounting, for
  * hosts that apply changes in a batch.
  *

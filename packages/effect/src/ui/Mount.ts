@@ -220,7 +220,7 @@ export interface Issued<
   readonly name: string
   /** The args struct the mount was issued with. Data a test asserts on without running the body. */
   readonly args: unknown
-  /** The args Schema, for encoding the args, such as to send them to another host, and for comparing them. */
+  /** Schema for encoding and comparing the issued args. */
   readonly argsSchema: Schema.Top
   /**
    * Whether the body gives any number of results, as `makeStream`'s does,
@@ -602,25 +602,30 @@ export const map: {
 )
 
 /**
- * Runs a mount's body on `node` with `args`, in the current Scope.
+ * Returns an Effect that runs a mount factory's body with `node` and `args`
+ * in the caller's Scope, passing each result to `send`.
  *
  * **When to use**
  *
- * Use when a host runs mounts for a tree rendered elsewhere, such as a
- * browser running the DOM mounts of a page whose components live on a server.
- * The server's `runsMounts` function sends each mount's args and `changes`,
- * encoded with the mount's `argsSchema`, and relays the results back through
- * its `send`.
+ * Use when a host runs mounts for a tree rendered elsewhere. For example,
+ * a server's `runsMounts` callback can encode args with `argsSchema` and
+ * forward updates to a browser. The browser calls `Mount.run` with its
+ * local factory and node, then relays results to the server's `send`.
  *
  * **Details**
  *
- * The body gets `args` and a `changes` Stream that behaves as the
- * renderer's: it starts each reader with the latest args, gets each value of
- * `options.changes` that differs by the args Schema's equivalence, and ends
- * when the Scope closes, so a reader the body leaves running keeps following
- * `options.changes` after the body returns. `send` receives each of the
- * body's results. A defect in `options.changes` while the body runs
- * interrupts it and fails the run with it.
+ * Each reader of the body's `changes` Stream starts with the latest args.
+ * Updates from `options.changes` are compared using the args Schema's
+ * equivalence; equal args are skipped. Slow readers keep only the latest
+ * unread update.
+ *
+ * The caller's Scope owns the args publisher and closes the body's `changes`
+ * Stream. Scoped readers can keep receiving updates after the body returns.
+ * If `options.changes` ends normally, readers retain the last args.
+ *
+ * A defect in `options.changes` while the body runs interrupts the body and
+ * fails `Mount.run` with that defect. After the body returns, a defect stops
+ * only the publisher; it cannot change the completed run's result.
  *
  * **Example** (Running a mount sent from a server)
  *
@@ -630,7 +635,7 @@ export const map: {
  *
  * declare const draw: (canvas: HTMLCanvasElement, points: ReadonlyArray<number>) => void
  * declare const canvas: HTMLCanvasElement
- * // What the server's `runsMounts` function sent: the encoded args, then their changes
+ * // Encoded args and updates received from the server.
  * declare const encoded: unknown
  * declare const encodedChanges: Stream.Stream<unknown>
  * declare const reply: (result: unknown) => Effect.Effect<void>
@@ -647,7 +652,7 @@ export const map: {
  *   yield* Mount.run(DrawChart, {
  *     node: canvas,
  *     args,
- *     // A malformed update is a bug in the sender, so it ends the mount with a defect
+ *     // Treat invalid updates as defects.
  *     changes: Stream.orDie(Stream.mapEffect(encodedChanges, (u) => decode(u))),
  *     send: reply
  *   })
@@ -675,8 +680,6 @@ export const run = <Args, A, Node, R>(
     let running = body
     if (changes !== undefined) {
       const same = Schema.toEquivalence(issued.argsSchema as Schema.Schema<unknown>)
-      // The publisher lives in the Scope, for readers the body leaves behind. While the body runs, a
-      // failure in it ends the body; once the input ends, the body keeps the last args.
       running = Effect.flatMap(
         Effect.forkScoped(Stream.runForEach(changes, (args) =>
           Effect.sync(() => {

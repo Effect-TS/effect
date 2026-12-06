@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-Pass a mount's args `changes` to a `Renderer.Host` `runsMounts` function, and add `Mount.run` and a public `argsSchema` on issued mounts so a host can run mounts sent from another host.
+Pass the mount argument stream to `Renderer.Host.runsMounts` callbacks. Add `Mount.run` and expose `argsSchema` so hosts can encode arguments and run a local mount factory with forwarded updates.
