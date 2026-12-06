@@ -38,6 +38,49 @@ describe("RouterStack.follow", () => {
     })
     assert.deepStrictEqual(ids(stack), [0, 2, 3])
   })
+
+  effectIt.effect(
+    "drops the screens above the destination when the app mounts past the first history entry",
+    () =>
+      Effect.gen(function*() {
+        const state = (index: number) => ({ "effect/ui": { index } })
+        const history = Router.memoryHistory("/")
+        history.replace("/", state(0))
+        history.push("/people/1", state(1))
+        history.push("/people/2", state(2))
+        history.push("/people/3", state(3))
+        const App = Component.define({
+          name: "App",
+          props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
+          model: RouterStack.Stack(AppRoute),
+          message: RouterStack.Navigation(AppRoute)
+        }).make({
+          init: ($) => $.props.stack,
+          update: ($, navigation) => RouterStack.follow(AppRoute, $.model, navigation),
+          subscriptions: ({ model }) => [RouterStack.subscription(AppRoute, model, (navigation) => navigation)],
+          view: (h, stack) =>
+            h.el(
+              "main",
+              RouterStack.Screens(h, {
+                entries: stack,
+                screen: (s, { route }) => s.el("section").children(titleOf(route))
+              })
+            )
+        })
+        yield* Effect.gen(function*() {
+          const router = yield* Router.Router
+          const root = yield* TestHost.mount(App, RouterStack.props(AppRoute))
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "Person 3")
+          yield* router.back
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "Person 2")
+          yield* router.replace(AppRoute.Home())
+          yield* TestHost.settle
+          assert.strictEqual(root.text(), "Home")
+        }).pipe(Effect.provide(Router.memory({ routes: AppRoute, history })))
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  )
 })
 
 describe("RouterStack.layer", () => {
