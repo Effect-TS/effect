@@ -82,9 +82,8 @@ export type OnScreenArgs = typeof OnScreenArgs.Type
 /**
  * Returns a stream of whether `node` is on screen: `true` once `threshold`
  * of it is inside the viewport grown by `rootMargin`, and `false` once it
- * isn't. Without `changes`, it uses fixed args; otherwise, it observes
- * with each args `changes` gives, so `changes` has to start with the
- * current args, as a mount body's does.
+ * isn't. With `changes`, it observes with each args it gives instead of
+ * `args`, so it has to start with the current args, as a mount body's does.
  *
  * **Details**
  *
@@ -109,7 +108,7 @@ export const onScreen = (
         }
         return Effect.acquireRelease(
           Effect.sync(() => {
-            // One callback can carry several crossings of the element: report each, in order.
+            // One callback can carry several crossings.
             const observer = new Observer((entries) => {
               for (const entry of entries) {
                 Queue.offerUnsafe(queue, entry.isIntersecting && entry.intersectionRatio >= threshold)

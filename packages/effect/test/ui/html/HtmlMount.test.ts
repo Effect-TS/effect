@@ -55,34 +55,29 @@ const run = Effect.fnUntraced(function*(options: {
 })
 
 describe("HtmlMount.OnScreen", () => {
-  it.effect("reports when the threshold of the element enters and leaves, without repeats", () =>
-    Effect.gen(function*() {
-      const { fiber, observers, sent } = yield* run({ args: { rootMargin: "200px", threshold: 0.5 } })
-      const observer = yield* Queue.take(observers)
-      assert.deepStrictEqual(observer.options, { rootMargin: "200px", threshold: 0.5 })
-      observer.report([false, 0])
-      observer.report([true, 0.25])
-      // One callback can carry several crossings: each is reported in order.
-      observer.report([true, 0.5], [true, 1], [true, 0.25])
-      assert.deepStrictEqual(yield* Queue.takeN(sent, 3), [false, true, false])
-      yield* Fiber.interrupt(fiber)
-      assert.isFalse(observer.connected)
-    }))
-
-  it.effect("observes again with changed args, without repeating the last report", () =>
+  it.effect("reports each threshold crossing once, observing again with changed args until it ends", () =>
     Effect.gen(function*() {
       const changes = yield* Queue.unbounded<HtmlMount.OnScreenArgs>()
-      const { observers, sent } = yield* run({ args: {}, changes: Stream.fromQueue(changes) })
+      const { fiber, observers, sent } = yield* run({
+        args: { rootMargin: "200px", threshold: 0.5 },
+        changes: Stream.fromQueue(changes)
+      })
       const first = yield* Queue.take(observers)
-      first.report([true, 0.1])
-      assert.isTrue(yield* Queue.take(sent))
-      yield* Queue.offer(changes, { rootMargin: "50%" })
+      assert.deepStrictEqual(first.options, { rootMargin: "200px", threshold: 0.5 })
+      first.report([false, 0])
+      first.report([true, 0.25], [true, 0.5], [true, 1], [false, 0])
+      assert.deepStrictEqual(yield* Queue.takeN(sent, 3), [false, true, false])
+
+      yield* Queue.offer(changes, {})
       const second = yield* Queue.take(observers)
-      assert.deepStrictEqual(second.options, { rootMargin: "50%", threshold: 0 })
-      second.report([true, 0.1])
+      assert.deepStrictEqual(second.options, { rootMargin: "0px", threshold: 0 })
       second.report([false, 0])
-      assert.isFalse(yield* Queue.take(sent))
+      second.report([true, 0.1])
+      assert.isTrue(yield* Queue.take(sent))
       assert.isFalse(first.connected)
+
+      yield* Fiber.interrupt(fiber)
+      assert.isFalse(second.connected)
     }))
 
   it.effect("reports true without an IntersectionObserver", () =>
