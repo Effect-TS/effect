@@ -6543,7 +6543,8 @@ class ClockImpl implements Clock.Clock {
 
 const nanosPerMilli = BigInt(1_000_000)
 
-const monotonicNowNanos = (function() {
+/** @internal */
+export const monotonicNowNanos = (function() {
   const processHrtime = (globalThis as {
     readonly process?: { readonly hrtime?: { readonly bigint?: () => bigint } }
   }).process?.hrtime
