@@ -579,8 +579,11 @@ describe("Menu", () => {
         highlighted(null, "pointer")
       )
       scene.props({ open: true, items, highlightItemOnHover: false })
-      scene.fire(item("paste"), "pointerenter").expectIgnored()
-      assert.isNull(partsOf(scene).highlighted)
+      assert.throws(() => scene.fire(item("paste"), "pointerenter"), /nothing handles/i)
+      scene.fire(item("paste"), "click", pointer("mouse")).emitted(
+        picked("paste"),
+        dismissed("item-press")
+      )
     }))
 
   it.effect("picking an item reports it, a checkbox's new state and a radio's, and closes unless told not to", () =>
