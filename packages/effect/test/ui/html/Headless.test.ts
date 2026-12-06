@@ -519,12 +519,12 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const app = yield* container
       const root = yield* BrowserHost.mountEffect(Mixed, {}, app)
       yield* tick
-      assert.deepStrictEqual(mounts, ["own start"])
+      assert.deepStrictEqual(mounts.splice(0), ["own start"])
 
       // A plain own mount gives way to a part's mount alone.
       root.send("next")
       yield* tick
-      assert.deepStrictEqual(mounts.splice(0), ["own start", "own stop", "start target"])
+      assert.deepStrictEqual(mounts.splice(0), ["own stop", "start target"])
 
       root.send("next")
       yield* tick
