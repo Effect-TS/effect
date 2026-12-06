@@ -259,7 +259,8 @@ describe("HttpServerResponse", () => {
   })
 
   it("fromWeb with raw passes the original body to toWeb", () => {
-    const upstream = new Response("body")
+    // Deno copies the stream of a body it created itself, such as a string's.
+    const upstream = new Response(new ReadableStream())
     const response = HttpServerResponse.fromWeb(upstream, { raw: true })
     const web = HttpServerResponse.toWeb(response, { signal: new AbortController().signal })
 
