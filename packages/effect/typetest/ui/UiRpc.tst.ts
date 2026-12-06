@@ -107,6 +107,20 @@ describe("client", () => {
     expect(UiRpc.QueryService<never>()).type.not.toBeCallableWith("X", { ...options, client: OtherFlat })
     expect(UiRpc.QueryService<never>()).type.not.toBeCallableWith("X", { ...options, client: OtherClient })
   })
+
+  it("rejects a client needing services the layer doesn't require", () => {
+    class Tenant extends Context.Service<Tenant, string>()("Tenant") {}
+    class TenantClient extends Context.Service<
+      TenantClient,
+      { readonly Health: () => Effect.Effect<string, RpcClientError.RpcClientError, Tenant> }
+    >()("TenantClient") {}
+    expect(UiRpc.QueryService<never>()).type.not.toBeCallableWith("X", {
+      group: TodoRpcs,
+      client: TenantClient,
+      tag: "Health",
+      staleTime: 0
+    })
+  })
 })
 
 describe("StreamService", () => {
@@ -120,6 +134,20 @@ describe("StreamService", () => {
       >
     >()
     expect(UiRpc.StreamService<never>()).type.not.toBeCallableWith("X", { ...target, tag: "GetTodo" })
+  })
+
+  it("accepts streamBufferSize only from a streaming RPC's request", () => {
+    expect(UiRpc.StreamService<never>()).type.toBeCallableWith("X", {
+      ...target,
+      tag: "WatchTodo",
+      request: (payload: { readonly id: number }) => ({ payload, streamBufferSize: 1 })
+    })
+    expect(UiRpc.QueryService<never>()).type.not.toBeCallableWith("X", {
+      ...target,
+      tag: "Health",
+      staleTime: 0,
+      request: () => ({ streamBufferSize: 1 })
+    })
   })
 })
 

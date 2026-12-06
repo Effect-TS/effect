@@ -69,13 +69,18 @@
  * @stability experimental
  * @since 4.2.1
  */
+import type * as Arr from "../Array.ts"
+import * as Cause from "../Cause.ts"
+import * as Channel from "../Channel.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as Headers from "../http/Headers.ts"
 import type * as Layer from "../Layer.ts"
+import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
+import * as Pull from "../Pull.ts"
 import type * as Reactivity from "../reactivity/Reactivity.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import type * as RpcClientError from "../rpc/RpcClientError.ts"
@@ -83,6 +88,7 @@ import type * as RpcGroup from "../rpc/RpcGroup.ts"
 import * as RpcSchema from "../rpc/RpcSchema.ts"
 import * as Schema from "../Schema.ts"
 import type * as SchemaAST from "../SchemaAST.ts"
+import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import * as Struct from "../Struct.ts"
 import * as Command from "./Command.ts"
@@ -189,12 +195,24 @@ export type Client<R, Tag extends string> =
   | { readonly [K in Tag]: Call<R> }
   | ((tag: Tag, ...args: Parameters<Call<R>>) => ReturnType<Call<R>>)
 
+// The environment is what the generated layer requires, so a client can't need more.
 type Call<R> = (
   payload: Rpc.PayloadConstructor<R>,
-  options?: { readonly headers?: Headers.Input | undefined; readonly context?: Context.Context<never> | undefined }
-) => R extends { readonly successSchema: RpcSchema.Stream<infer A, infer E> }
-  ? Stream.Stream<A["Type"], E["Type"] | Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>, any>
-  : Effect.Effect<Rpc.Success<R>, Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>, any>
+  options?: {
+    readonly headers?: Headers.Input | undefined
+    readonly context?: Context.Context<never> | undefined
+    readonly streamBufferSize?: number | undefined
+  }
+) => R extends { readonly successSchema: RpcSchema.Stream<infer A, infer E> } ? Stream.Stream<
+    A["Type"],
+    E["Type"] | Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>,
+    Rpc.ServicesClient<R>
+  >
+  : Effect.Effect<
+    Rpc.Success<R>,
+    Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>,
+    Rpc.ServicesClient<R>
+  >
 
 interface Streaming {
   readonly successSchema: RpcSchema.Stream<Schema.Top, Schema.Top>
@@ -256,7 +274,8 @@ export type Error<R> = Rpc.ErrorExit<R> | UiRpcError
 
 /**
  * The client call returned by a custom `request` function. `payload` may be
- * omitted for a void payload.
+ * omitted for a void payload, and `streamBufferSize` sets a streaming RPC's
+ * buffer.
  *
  * @stability experimental
  * @category utility types
@@ -269,6 +288,7 @@ export type Request<R> =
     readonly headers?: Headers.Input | undefined
     readonly context?: Context.Context<never> | undefined
   }
+  & (R extends Streaming ? { readonly streamBufferSize?: number | undefined } : {})
 
 /**
  * Identifies the RPC and the service holding its client.
@@ -383,43 +403,61 @@ const argsOf = (payload: AnyPayload): Schema.Struct<Schema.Struct.Fields> =>
 const payloadOf = (payload: AnyPayload): (args: any) => unknown =>
   isVoid(payload) ? () => undefined : payload.mapFields ? (args) => args : (args) => args.payload
 
-/** A dropped connection or an unavailable server, as `HttpClient.isTransientError` classifies them. */
+/**
+ * A dropped connection or an unavailable server, as `HttpClient.isTransientError`
+ * classifies them. A status code failure without a status is permanent.
+ */
 const isTransient = ({ kind, status }: UiRpcError) =>
   kind === "StatusCodeError"
-    ? status === undefined || status === 408 || status === 429 || status === 500 || (status >= 502 && status <= 504)
+    ? status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
     : /^(Socket|Worker|Transport)/.test(kind)
 
 /**
  * After an element arrives, a transient client failure reconnects with backoff
  * instead of closing the stream. The backoff resets once a connection has
  * lasted 30 seconds, so a server that fails right after its first element
- * isn't reconnected to every 500ms.
+ * isn't reconnected to every 500ms. Each attempt's scope closes before the next
+ * one opens, so a long-lived subscription doesn't accumulate them.
  */
 const reconnect = <A, E, R>(open: () => Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
-  Stream.suspend(() => {
-    let started = false
-    let attempt = 0
-    let failedAt = -Infinity
-    const start = Effect.sync(() => {
-      started = true
+  Stream.fromChannel(Channel.fromTransform((_, scope) =>
+    Effect.sync(() => {
+      let started = false
+      let attempt = 0
+      let openedAt = 0
+      let current: Pull.Pull<Arr.NonEmptyReadonlyArray<A>, E, void, R> | undefined
+      const start = Effect.sync(() => {
+        started = true
+      })
+      const connect = (): Pull.Pull<Arr.NonEmptyReadonlyArray<A>, E, void, R> =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          openedAt = now
+          const attemptScope = Scope.forkUnsafe(scope)
+          return Effect.flatMap(
+            Channel.toPullScoped(Stream.onFirst(open(), () => start).channel, attemptScope),
+            (pull) =>
+              current = Effect.catchCause(pull, (cause) => {
+                const error = Cause.findErrorOption(cause)
+                const retry = started && Option.isSome(error) && error.value instanceof UiRpcError &&
+                  isTransient(error.value)
+                return Effect.andThen(
+                  Scope.close(attemptScope, Pull.doneExitFromCause(cause)),
+                  retry
+                    ? Effect.flatMap(Clock.currentTimeMillis, (now) => {
+                      if (now - openedAt >= 30_000) attempt = 0
+                      return Query.reconnecting.pipe(
+                        Effect.andThen(Effect.sleep(Math.min(500 * 1.5 ** attempt++, 5000))),
+                        Effect.andThen(Effect.suspend(connect))
+                      )
+                    })
+                    : Effect.failCause(cause)
+                )
+              })
+          )
+        })
+      return Effect.suspend(() => current ?? connect())
     })
-    const loop = (): Stream.Stream<A, E, R> =>
-      Stream.catch(
-        Stream.onFirst(open(), () => start),
-        (error) =>
-          started && error instanceof UiRpcError && isTransient(error)
-            ? Stream.unwrap(Effect.flatMap(Clock.currentTimeMillis, (now) => {
-              if (now - failedAt >= 30_000) attempt = 0
-              failedAt = now
-              return Effect.as(
-                Effect.andThen(Query.reconnecting, Effect.sleep(Math.min(500 * 1.5 ** attempt++, 5000))),
-                Stream.suspend(loop)
-              )
-            }))
-            : Stream.fail(error)
-      )
-    return loop()
-  })
+  ))
 
 const make = (
   service: (name: string, options: any) => any,
@@ -450,9 +488,11 @@ const make = (
         ? (payload, options) => rpcClient(tag, payload, options)
         : (payload, options) => rpcClient[tag](payload, options)
       const run = (args: object) => {
-        const { context, headers, payload } = toRequest(args)
-        // Only headers and context reach the client: `discard` or `asQueue` would change the result.
-        return call(payload, { headers, context })
+        const { context, headers, payload, streamBufferSize } = toRequest(args) as Request<any> & {
+          readonly streamBufferSize?: number | undefined
+        }
+        // Options that change the result's shape, such as `discard` or `asQueue`, never reach the client.
+        return call(payload, { headers, context, streamBufferSize })
       }
       if (kind === "stream") return (args: object) => reconnect(() => wrapStream(run(args)))
       if (kind === "query") return (args: object) => wrap(run(args))
@@ -607,8 +647,8 @@ export const QueryService = <Self>() =>
  * accepts. The entry is marked `Query.reconnecting` and the RPC is called
  * again after a backoff of 500 milliseconds growing to 5 seconds,
  * which resets once a connection has lasted 30 seconds. Any other failure,
- * one before the first element, and every declared error are stored as
- * usual. Use `Query.StreamService` with `schemas` and `wrapStream` for
+ * including a status code failure whose status was lost in transit, one
+ * before the first element, and every declared error are stored as usual. Use `Query.StreamService` with `schemas` and `wrapStream` for
  * another retry policy.
  *
  * **Gotchas**

@@ -208,14 +208,18 @@ describe("UiRpc", () => {
 
   it.effect("a stream reconnects after a dropped connection with growing backoff, and stores other failures", () => {
     const opened: Array<Queue.Queue<Todo, RpcClientError.RpcClientError | Cause.Done>> = []
+    const bufferSizes: Array<number> = []
     const client = Layer.succeed(TodosClient, {
-      WatchTodo: () =>
-        Stream.callback<Todo, RpcClientError.RpcClientError>((queue) => Effect.sync(() => opened.push(queue)))
+      WatchTodo: (_: unknown, { streamBufferSize }: { readonly streamBufferSize: number }) => {
+        bufferSizes.push(streamBufferSize)
+        return Stream.callback<Todo, RpcClientError.RpcClientError>((queue) => Effect.sync(() => opened.push(queue)))
+      }
     } as any)
     class WatchTodo extends UiRpc.StreamService<WatchTodo>()("todos/WatchTodo", {
       group: TodoRpcs,
       client: TodosClient,
-      tag: "WatchTodo"
+      tag: "WatchTodo",
+      request: (payload) => ({ payload, streamBufferSize: 1 })
     }) {}
     const drop = failures[4]
     const advance = (millis: number) => flush.pipe(Effect.andThen(TestClock.adjust(millis)), Effect.andThen(flush))
@@ -247,8 +251,11 @@ describe("UiRpc", () => {
       Queue.failCauseUnsafe(opened[2], Cause.fail(drop))
       yield* advance(500)
       assert.strictEqual(opened.length, 4)
-      // A request the server rejects isn't retried.
-      Queue.failCauseUnsafe(opened[3], Cause.fail(statusCodeError(401)))
+      // A status code failure that lost its status isn't retried.
+      Queue.failCauseUnsafe(
+        opened[3],
+        Cause.fail(clientError(new HttpClientError.HttpClientErrorSchema({ kind: "StatusCodeError" })))
+      )
       yield* advance(5000)
       assert.strictEqual(opened.length, 4)
       assert.deepStrictEqual(seen, ["v1", "v1 waiting", "v2", "v2 waiting", "v3", "v3 waiting", "Failure"])
@@ -260,6 +267,7 @@ describe("UiRpc", () => {
       assert.deepStrictEqual(exit, Exit.fail(new UiRpc.UiRpcError({ kind: "SocketCloseError", code: 1011 })))
       yield* advance(5000)
       assert.strictEqual(opened.length, 5)
+      assert.deepStrictEqual(bufferSizes, [1, 1, 1, 1, 1])
     }).pipe(Effect.provide(Layer.merge(WatchTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
   })
 
