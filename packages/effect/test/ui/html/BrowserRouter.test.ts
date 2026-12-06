@@ -157,7 +157,7 @@ const hydrate = Effect.fnUntraced(function*(
   return root
 })
 
-/** Mounts the app under a browser Router at the current history entry, as a page load would, for the life of the returned Scope. */
+/** Mounts the app under a browser Router at the current history entry, for the life of the returned Scope. */
 const load = Effect.fnUntraced(
   function*(
     options?: Partial<BrowserRouter.Options>,
@@ -196,6 +196,22 @@ const start = (
     window.history.replaceState(null, "", url)
     return load(options, shadow)
   })
+
+/**
+ * Returns an Effect that loads the app on the current entry as a new document, at the top, after the
+ * last one's `pagehide`, as the browser reloads. Each document lasts until the next or the Scope's end.
+ */
+const reloader = Effect.gen(function*() {
+  let page = yield* Scope.make()
+  yield* Effect.addFinalizer(() => Scope.close(page, Exit.void))
+  return Effect.gen(function*() {
+    window.dispatchEvent(new Event("pagehide"))
+    yield* Scope.close(page, Exit.void)
+    window.scrollTo(0, 0)
+    page = yield* Scope.make()
+    return yield* load().pipe(Scope.provide(page))
+  })
+})
 
 /** The global window, with animation frames that only run when `run` is called. */
 const manualFrames = () => {
@@ -963,21 +979,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
-      let page = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(page, Exit.void))
-      const { router } = yield* start("/").pipe(Scope.provide(page))
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      const { router } = yield* reload
       window.scrollTo(0, 120)
       yield* router.navigate("/people/1#late")
       yield* tick
       window.scrollTo(0, 600)
-      // As the browser reloads: `pagehide`, then a new document on the same entry, at the top.
-      const reload = Effect.gen(function*() {
-        window.dispatchEvent(new Event("pagehide"))
-        yield* Scope.close(page, Exit.void)
-        window.scrollTo(0, 0)
-        page = yield* Scope.make()
-        return yield* load().pipe(Scope.provide(page))
-      })
       const { app } = yield* reload
       // The saved position wins over a late initial #hash.
       renderLate(app)
@@ -994,19 +1002,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
     Effect.gen(function*() {
-      let page = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(page, Exit.void))
-      const reload = Effect.gen(function*() {
-        window.dispatchEvent(new Event("pagehide"))
-        yield* Scope.close(page, Exit.void)
-        window.scrollTo(0, 0)
-        page = yield* Scope.make()
-        return yield* load().pipe(Scope.provide(page))
-      })
+      const reload = yield* reloader
       // Entries an earlier version wrote: an index, and no scroll key.
       window.history.replaceState({ "effect/ui": { index: 0 } }, "", "/")
       window.history.pushState({ "effect/ui": { index: 1 } }, "", "/people/1")
-      yield* load().pipe(Scope.provide(page))
+      yield* reload
       window.history.back()
       yield* tick
       window.scrollTo(0, 250)

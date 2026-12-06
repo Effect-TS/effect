@@ -27,14 +27,12 @@
  * polite live region and moves focus. Settlement waits for the receiving
  * root to flush, Layer builds begun since navigation and state decoding to
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
- * or to its `#hash` element, and back and forward restore the saved position.
- * A reload, or back or forward from another document, restores the entry's
- * saved position once the page settles, unless the reader interacts first.
- * Positions are kept per history entry in `sessionStorage`, under a key the
- * router adds to the entry's `history.state`.
- * If loading web fonts leave the page too short to reach a saved position, it
- * is restored again once they load, unless the reader, the page or a
- * navigation moves on.
+ * or to its `#hash` element, and back and forward restore the saved position,
+ * also from another document or after a reload, unless the reader interacts
+ * first. Positions are kept in `sessionStorage`, under a key the router adds
+ * to each entry's `history.state`. If loading web fonts leave the page too
+ * short to reach a saved position, it is restored again once they load,
+ * unless the reader, the page or a navigation moves on.
  * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
@@ -170,10 +168,7 @@ export interface Options {
    * as with an i18n prefix like `/en`.
    */
   readonly base?: string | ((segment: string) => boolean) | undefined
-  /**
-   * Scroll to the top, a `#hash` or the saved position after a navigation,
-   * and back to the saved position after a reload. Defaults to `true`.
-   */
+  /** Scroll to the top, a `#hash` or the saved position after a navigation or reload. Defaults to `true`. */
   readonly scroll?: boolean | undefined
   /** Announce each navigation in a live region. Defaults to `true`. */
   readonly announce?: boolean | undefined
