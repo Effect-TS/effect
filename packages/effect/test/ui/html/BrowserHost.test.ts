@@ -4392,6 +4392,38 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(host.childNodes.length, 0)
       }).pipe(Effect.scoped))
 
+    it.effect("preserves a node a Mount adds while clearing closes a rendered dialog", () =>
+      Effect.gen(function*() {
+        const added = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              host.querySelector("dialog")!.addEventListener("close", () => host.appendChild(added))
+              return Component.noop
+            })
+        )
+        const Box = Html.component({
+          name: "Box",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, next) => next,
+          view: (h, open) => h.div.onMount(Attach()).children(open ? [h.dialog.modal(true).children("Hi")] : [])
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.isTrue(host.querySelector("dialog")!.open)
+
+        root.send(false)
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.childNodes), [added])
+      }).pipe(Effect.scoped))
+
     const Field = Html.ref("Field", "input")
     const Missing = Html.ref("Missing", "input")
     const Message = UiSchema.TaggedEnum({

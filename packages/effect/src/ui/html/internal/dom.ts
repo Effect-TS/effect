@@ -1067,7 +1067,11 @@ export const makeHost = (
     },
     clear(parent, count) {
       if (parent.childNodes.length !== count) return false
-      if (shown.size > 0) closeShownIn(parent, false)
+      if (shown.size > 0) {
+        closeShownIn(parent, false)
+        // Closing a dialog runs handlers that can add to `parent`.
+        if (parent.childNodes.length !== count) return false
+      }
       parent.textContent = ""
       return true
     },
