@@ -758,6 +758,57 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), 4000)
     }))
 
+  it.effect("stays a little above the end through other updates until the end moves", () =>
+    Effect.gen(function*() {
+      const followEnd = { threshold: 10 }
+      const { next, scrollTo, scrollTop } = yield* Steps([{ followEnd }, { followEnd, count: 1010 }])
+      const end = (count: number) => count * itemSize - 100
+      scrollTo(end(1000))
+      yield* tick
+      scrollTo(end(1000) - 5)
+      yield* tick
+      // Simulate ScrollArea updating its shared viewport on scroll.
+      document.querySelector<HTMLElement>(".viewport")!.style.setProperty("--overflow-end", "5px")
+      yield* tick
+      assert.strictEqual(scrollTop(), end(1000) - 5)
+      yield* next
+      assert.strictEqual(scrollTop(), end(1010))
+    }))
+
+  it.effect("follows an end that comes within the threshold and moves away in steps under a pixel", () =>
+    Effect.gen(function*() {
+      const { scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd: { threshold: 10 } }], { page: true })
+      const original = Element.prototype.getBoundingClientRect
+      let extra = 0
+      Element.prototype.getBoundingClientRect = function(this: Element) {
+        const box = original.call(this)
+        return this.classList.contains("list") ? rect(box.top, box.height + extra) : box
+      }
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (Element.prototype.getBoundingClientRect = original)))
+      const end = 1000 * itemSize - window.innerHeight
+      scrollTo(end - 20)
+      yield* tick
+      for (const by of [-10, 0.25, 0.25, 0.25]) {
+        extra += by
+        setTrailing(extra)
+        window.dispatchEvent(new Event("resize"))
+        yield* tick
+      }
+      assert.strictEqual(scrollTop(), end - 9.25)
+    }))
+
+  it.effect("keeps the page offset when a list that follows its end is revealed after a scroll while hidden", () =>
+    Effect.gen(function*() {
+      const { hide, relayout, scrollTop } = yield* Steps([{ followEnd: true }], { page: true })
+      hide(true)
+      relayout()
+      yield* tick
+      hide(false)
+      window.dispatchEvent(new Event("resize"))
+      yield* tick
+      assert.strictEqual(scrollTop(), 0)
+    }))
+
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
