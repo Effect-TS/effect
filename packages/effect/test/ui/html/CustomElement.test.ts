@@ -267,18 +267,18 @@ describe("Html.customElement", () => {
       yield* tick
       const toggle = app.querySelector("test-toggle") as TestToggle
 
-      // Accepted: cancelled, then written back by the host.
+      // Accepted: cancelled, then written back.
       expect(toggle.request(true)).toBe(true)
       expect(toggle.pressed).toBe(false)
       yield* tick
       expect(toggle.pressed).toBe(true)
 
-      // Declined: cancelled, so the toggle keeps the Model's value.
+      // Declined: stays pressed.
       expect(toggle.request(false)).toBe(true)
       yield* tick
       expect(toggle.pressed).toBe(true)
 
-      // Reset from outside the widget: the host writes `false` back.
+      // Reset from outside.
       app.querySelector("button")!.click()
       yield* tick
       expect(toggle.pressed).toBe(false)

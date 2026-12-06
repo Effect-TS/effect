@@ -91,11 +91,10 @@ export const picked = Effect.gen(function*() {
     .toHaveText("#bfdbfe")
 })
 
-// Some widgets send a cancelable event before they change their own state,
-// such as a toggle's `pressed-change`. `{ preventDefault: "always" }`
-// cancels it before the handler runs, so the widget never commits on its
-// own: `update` accepts or declines, and the host writes `pressed` when the
-// Model changes it. The Model is the only writer.
+// A widget that sends a cancelable event before changing its own state,
+// such as a toggle's `pressed-change`, stays Model-controlled with
+// `{ preventDefault: "always" }`: every event is cancelled, `update`
+// decides, and the host writes `pressed` back.
 export const Toggle = Html.customElement({
   tag: "x-toggle",
   properties: { pressed: Schema.Boolean },
@@ -120,18 +119,15 @@ export const PinnedNotes = Html.component({
   init: () => ({ pinned: [], notice: "" }),
   update: {
     AskedToPin: ($, { pinned, title }) => {
-      // The widget shows a change only once the host writes it back, so two
-      // quick presses both ask to pin: drop the title first so asking twice
-      // pins it once.
+      // The widget changes only when the host writes back, so quick presses
+      // can ask twice: drop the title first so it pins once.
       const others = $.model.pinned.filter((t) => t !== title)
       if (!pinned) return { pinned: others, notice: "" }
-      // Declining leaves `pinned` as it was, so the toggle stays off, and
-      // the notice says why instead of a control that just won't move.
+      // Declining leaves the toggle off, and the notice says why.
       if (others.length >= 2) return { ...$.model, notice: "Unpin a note to pin another" }
       return { pinned: [...others, title], notice: "" }
     },
-    // A reset from outside the widget is an ordinary Model change: the host
-    // writes `pressed` on every toggle whose value changed.
+    // An outside reset is an ordinary Model change.
     UnpinnedAll: () => ({ pinned: [], notice: "" })
   },
   view: (h, model) =>
@@ -153,15 +149,13 @@ export const PinnedNotes = Html.component({
     )
 })
 
-// Cancel every event, not only the ones `update` will decline: if the
-// widget commits and `update` declines, the view renders the same `pressed`,
-// so the host writes nothing and the two drift apart. Unlike `true`,
-// `"always"` cancels even when the handler sends nothing. The cost is that
-// the widget shows a change one render later.
+// Cancel every event, not only declined ones: if the widget commits and
+// `update` declines, the view renders the same `pressed`, so the host writes
+// nothing and the two drift apart. Unlike `true`, `"always"` cancels even
+// when the handler sends nothing. The widget shows a change one render later.
 //
-// This suits value state, such as `pressed` or `checked`. Don't use it for
-// `open` on a menu or a dialog: opened later by a property write, it misses
-// the focus handling the widget does when the user opens it.
+// This suits value state such as `pressed` or `checked`, not `open`: a menu
+// opened by a property write misses the focus handling of a user's open.
 
 const pin = (title: string) => Locator.text(title, { exact: true })
 
@@ -171,7 +165,7 @@ export const vetoed = Effect.gen(function*() {
     .fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Rent"), "pressed-change", { value: true })
     .fireElement(Toggle, pin("Trip"), "pressed-change", { value: true })
-    // Cancelled though `update` declined it, so the widget stays off.
+    // Declined but still cancelled, so Trip stays off.
     .expectDefaultPrevented()
     .expect(Locator.tag("output"))
     .toHaveText("Unpin a note to pin another")
