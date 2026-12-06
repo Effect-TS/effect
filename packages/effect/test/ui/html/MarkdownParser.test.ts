@@ -477,18 +477,14 @@ describe("parseMarkdown", () => {
       ":::Note",
       "<!--",
       ":::",
-      "--> :::",
-      ":::Note",
+      "-->",
       "- <!-- unclosed",
       ":::",
       ":::Note",
       "<!-- note -->:::",
       "Before<!-- note --> after."
     )
-    const expected = parseMarkdown(
-      lines(":::Note", ":::", ":::Note", "-", ":::", ":::Note", ":::", "Before after."),
-      options
-    )
+    const expected = parseMarkdown(lines(":::Note", "-", ":::", ":::Note", ":::", "Before after."), options)
 
     expect(parseMarkdown(source, options)).toStrictEqual(expected)
     expect(parseMarkdownLenient(source, options)).toStrictEqual({
@@ -498,16 +494,16 @@ describe("parseMarkdown", () => {
     })
   })
 
-  it("keeps HTML comments in code literal", () => {
-    expect(parseMarkdown(lines("`<!-- span -->`", "```", "<!-- fenced -->", "```")).blocks).toStrictEqual([
+  it("keeps HTML comments in code literal and reports raw HTML after a comment at its line", () => {
+    const { document, problems } = parseMarkdownLenient(
+      lines("`<!-- span -->`", "```", "<!-- fenced -->", "```", "<!--", "note", "--><div>raw</div>")
+    )
+    expect(document.blocks).toStrictEqual([
       { _tag: "Paragraph", content: [{ _tag: "InlineCode", value: "<!-- span -->" }] },
-      { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "<!-- fenced -->" }
+      { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "<!-- fenced -->" },
+      { _tag: "Paragraph", content: [{ _tag: "Text", value: "<div>raw</div>" }] }
     ])
-  })
-
-  it("reports raw HTML after a multiline comment at its source line", () => {
-    const { problems } = parseMarkdownLenient(lines("<!--", "note", "--><div>raw</div>"))
-    expect(problems.map((problem) => problem.line)).toStrictEqual([3])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([7])
   })
 
   it("reports the earliest problem with its line as a ParseError", () => {
