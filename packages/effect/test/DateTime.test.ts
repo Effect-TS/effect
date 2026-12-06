@@ -284,6 +284,34 @@ describe("DateTime", () => {
           "Thursday, January 1, 1970 at 12:00:00 AM Coordinated Universal Time"
         )
       }))
+
+    it("uses the DateTime zone when timeZone is undefined", { concurrent: false }, () => {
+      const utc = DateTime.makeUnsafe("2024-06-15T12:34:00Z")
+      const values = [
+        utc,
+        DateTime.setZoneNamedUnsafe(utc, "Asia/Tokyo"),
+        DateTime.setZoneOffset(utc, (5 * 60 + 45) * 60 * 1000)
+      ]
+      const options = { locale: "en-GB", timeStyle: "short", timeZone: undefined } as const
+      const expected = ["12:34", "21:34", "18:19"]
+      vi.stubEnv("TZ", "America/Los_Angeles")
+      try {
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
+        throws(() => DateTime.format(utc, { timeZone: null as any }), (err) => {
+          assertTrue(err instanceof RangeError)
+        })
+        // runtimes that reject fixed-offset time zones
+        const DateTimeFormat = Intl.DateTimeFormat
+        vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function(locales, opts) {
+          if (opts?.timeZone?.startsWith("+")) throw new RangeError("Invalid time zone")
+          return new DateTimeFormat(locales, opts)
+        })
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
+      }
+    })
   })
 
   describe.skipIf(isDeno)("formatUtc", () => {

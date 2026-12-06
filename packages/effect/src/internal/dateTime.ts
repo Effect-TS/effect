@@ -1285,13 +1285,6 @@ export const nearest: {
 // formatting
 // =============================================================================
 
-const intlTimeZone = (self: DateTime.TimeZone): string => {
-  if (self._tag === "Named") {
-    return self.id
-  }
-  return offsetToString(self.offset)
-}
-
 /** @internal */
 export const format: {
   (
@@ -1317,15 +1310,17 @@ export const format: {
     }
     | undefined
 ): string => {
+  const timeZone = options?.timeZone
   try {
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone),
-      ...options
+      ...options,
+      timeZone: timeZone !== undefined ? timeZone : self._tag === "Utc" ? "UTC" : zoneToString(self.zone)
     }).format(self.epochMilliseconds)
   } catch {
+    // runtimes without fixed-offset support format the adjusted date in UTC
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: "UTC",
-      ...options
+      ...options,
+      timeZone: timeZone === undefined ? "UTC" : timeZone
     }).format(toDate(self))
   }
 })
