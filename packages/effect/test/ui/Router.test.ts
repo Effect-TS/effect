@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -394,6 +394,9 @@ describe("Router", { concurrent: false }, () => {
         memoMap,
         scope
       )
+      const rebuilt = yield* Layer.buildWithMemoMap(second.layer, memoMap, scope)
+      assert.strictEqual(Context.get(rebuilt, Router.Router), Context.get(memory, Router.Router))
+      assert.strictEqual(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
 
       const memoryRoot = yield* mount.pipe(Effect.provide(memory))
       const staticRoot = yield* mount.pipe(Effect.provide(staticRouter))
