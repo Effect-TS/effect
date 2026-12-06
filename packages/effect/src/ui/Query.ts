@@ -2617,7 +2617,7 @@ interface QueryDef {
   readonly persist: boolean | undefined
   readonly reactivityKeys: ((args: any) => Reactivity.KeysInput) | undefined
   /** `false` keeps the query off a server render. */
-  readonly server: boolean | undefined
+  readonly server: boolean
   /** Throws when the args don't encode, or encode to something JSON can't carry. */
   readonly argsKey: (args: unknown) => string
   /** The args with the optional `undefined` properties of an args struct dropped, as the key sees them. */
@@ -2806,7 +2806,7 @@ const makeDef = (
     argsKey,
     logKey,
     persist: options.persist,
-    server: options.server,
+    server: options.server !== false,
     list,
     live
   }
@@ -3346,8 +3346,8 @@ interface CacheInternals {
   readonly pending: () => ReadonlyArray<PendingFetch>
   /**
    * The entries with no settled result whose fetch is in flight, or, with
-   * fetches off, that a watcher or `get` waits on. An entry whose fetcher
-   * died isn't one: its fetch ended, nor is one of a `server: false` query.
+   * fetches off, that a watcher or `get` waits on. Neither an entry whose
+   * fetcher died (its fetch ended) nor one of a `server: false` query is one.
    */
   readonly misses: () => ReadonlyArray<
     { readonly query: string; readonly logKey: string }
@@ -4567,8 +4567,9 @@ const cacheIdleMs = (input: Duration.Input | undefined): number => {
 
 interface CacheEnv {
   readonly settleOnce: boolean
-  /** Whether a fetch of the query may start: never with fetches off, nor on the server for a `server: false` query. */
-  readonly fetches: (def: QueryDef) => boolean
+  readonly fetches: boolean
+  /** A `server: false` query in a server render: never fetched, waited on or missed. */
+  readonly offServer: (def: QueryDef) => boolean
   readonly isDisposed: () => boolean
   readonly now: () => number
   readonly report: (problem: Problem) => void
@@ -5013,7 +5014,7 @@ const listOps: ListOps = {
           : Effect.failCause(out.cause!)
     ),
   loadMore: (env, def, args, fetcher, resume, watcher) => {
-    if (env.isDisposed()) {
+    if (env.isDisposed() || env.offServer(def)) {
       resume(Exit.interrupt())
       return constVoid
     }
@@ -5050,7 +5051,7 @@ const listOps: ListOps = {
       if (env.hasLive(entry)) holdBack(entry, "loadMore", watcher)
       else if (env.inWindow(entry)) {
         if (first) entry.deferredWatcher = watcher
-      } else if (env.fetches(entry.def)) {
+      } else if (env.fetches) {
         listStart(env, entry, "loadMore", build, undefined, watcher)
       }
     }
@@ -5240,8 +5241,8 @@ const buildCache = (
   const clock = Context.get(context, Clock.Clock)
   const defaultIdleMs = options.idleMs ?? cacheIdleMs(options.idleTimeToLive)
   const settleOnce = options.settleOnce === true
-  const fetchesOff = options.fetches === false
-  const fetches = (def: QueryDef): boolean => !fetchesOff && !(settleOnce && def.server === false)
+  const fetches = options.fetches !== false
+  const offServer = (def: QueryDef): boolean => settleOnce && !def.server
   const persistence = settleOnce
     ? undefined
     : Context.get(context, queryCore.Persistence)
@@ -5830,6 +5831,7 @@ const buildCache = (
     envCache ??= {
       settleOnce,
       fetches,
+      offServer,
       isDisposed: () => disposed,
       now,
       report,
@@ -5951,7 +5953,7 @@ const buildCache = (
     parent?: queryCore.SpanContext | undefined,
     watcher?: string | undefined
   ): void => {
-    if (entry.fetch !== undefined || disposed || !fetches(entry.def)) return
+    if (entry.fetch !== undefined || disposed || !fetches || offServer(entry.def)) return
     if (settleOnce && entry.result !== undefined) return
     if (hasLive(entry)) {
       holdBack(entry, trigger, watcher)
@@ -6467,6 +6469,8 @@ const buildCache = (
     Effect.suspend((): Effect.Effect<any, any> => {
       if (disposed) return Effect.interrupt
       const registered = register(def)
+      // Waiting would hold the render for a fetch that never starts.
+      if (offServer(registered)) return Effect.interrupt
       const argsKey = registered.argsKey(args)
       // A started run reading back an entry it invalidates calls the fetcher itself: never from the store, never
       // joined and never stored.
@@ -6518,8 +6522,6 @@ const buildCache = (
         resetIdle(entry)
         return settledEffect(result)
       }
-      // Waiting would hold the render for a fetch that never starts.
-      if (settleOnce && registered.server === false) return Effect.interrupt
       const build = buildOf(fetcher)
       if (entry.live?.reconnecting) return getStored(entry, build)
       if (hasLive(entry)) {
@@ -7397,7 +7399,7 @@ const buildCache = (
       for (const entry of allEntries()) {
         if (entry.result !== undefined) continue
         const missed = entry.fetch !== undefined ||
-          (fetchesOff && entry.def.server !== false && (entry.watchers.size > 0 || entry.waiters.size > 0))
+          (!fetches && !offServer(entry.def) && (entry.watchers.size > 0 || entry.waiters.size > 0))
         if (missed) out.push({ query: entry.def.name, logKey: logKeyOf(entry) })
       }
       return out
