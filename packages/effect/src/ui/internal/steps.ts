@@ -103,9 +103,13 @@ export abstract class Cursor {
     } = () => ({})
   ): this {
     engine.checkBefore(this.state, this.name(step), kind)
-    const next = f(this.state)
+    // The step's own `update` calls are the only ones its view transition comes from.
+    const start = this.state.viewTransition === undefined
+      ? this.state
+      : engine.update(this.state, { viewTransition: undefined })
+    const next = f(start)
     const { defaultPrevented = false, interaction } = after()
-    const pruned = next === this.state
+    const pruned = next === start
       ? next
       : engine.pruneKeyed(next, this.module)
     const ack = pruned.ack
@@ -145,6 +149,7 @@ export abstract class Cursor {
       sent: [],
       interrupted: [],
       loadingMore: [],
+      viewTransition: undefined,
       ack: { ...engine.noAck, acted: true },
       shared: engine.withShared(this.state, shared, step)
     })
@@ -162,7 +167,8 @@ export abstract class Cursor {
     const step = this.name("shared")
     const given = (state: engine.State<any, any, any, any>) =>
       engine.update(state, {
-        shared: engine.withShared(state, [[provider, value]], step)
+        shared: engine.withShared(state, [[provider, value]], step),
+        viewTransition: undefined
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
@@ -442,11 +448,38 @@ export abstract class Cursor {
     }
     return this
   }
+  expectViewTransition(types: ReadonlyArray<string> = []): this {
+    const asked = this.state.viewTransition
+    const expected = new Set(types)
+    if (
+      asked === undefined || asked.length !== expected.size ||
+      !asked.every((type) => expected.has(type))
+    ) {
+      throw new Error(
+        `${this.name("expectViewTransition")}: expected a view transition with types ${
+          JSON.stringify([...expected])
+        }; ${describeTransition(asked)}`
+      )
+    }
+    return this
+  }
+  expectNoViewTransition(): this {
+    const asked = this.state.viewTransition
+    if (asked !== undefined) {
+      throw new Error(`${this.name("expectNoViewTransition")}: ${describeTransition(asked)}`)
+    }
+    return this
+  }
   expectBound(expected: { readonly [name: string]: Steps.BoundExpected | undefined }): this {
     engine.expectBound(this.state, expected, this.name("expectBound"))
     return this
   }
 }
+
+const describeTransition = (asked: ReadonlyArray<string> | undefined): string =>
+  asked === undefined
+    ? "the last step asked for none"
+    : `the last step asked for one with types ${JSON.stringify(asked)}`
 
 /**
  * A cursor as a scoped Effect: `begin` makes it, and the scope's finalizer runs the end check once
@@ -503,6 +536,7 @@ export const baseRecord = (state: engine.State<any, any, any, any>) => ({
   sent: state.sent,
   interrupted: state.interrupted,
   loadingMore: state.loadingMore,
+  viewTransition: state.viewTransition,
   subscriptions: state.subscriptions,
   queryInfo: state.queryInfo,
   bound: () => engine.boundInfo(state),

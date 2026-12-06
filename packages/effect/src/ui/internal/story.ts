@@ -90,6 +90,11 @@ export interface State<Props, Model, Msg, Events> {
   /** The children `children` binds for the current Model, props and results. Throws on a path bound twice. */
   readonly bound: () => ReadonlyArray<BoundChild>
   readonly defaultPrevented: boolean
+  /**
+   * The types of the view transition the last step's `update` calls asked
+   * for, merged as the runtime merges them, or `undefined` when none did.
+   */
+  readonly viewTransition: ReadonlyArray<string> | undefined
   readonly view: () => View.Node<Msg, any>
   readonly root: Locator.Node
   readonly get: (locator: Locator.Locator) => Locator.Node
@@ -189,6 +194,7 @@ export type Fields<Props, Model, Msg, Events> =
     readonly collected?: ReadonlyArray<unknown> | undefined
     /** Listener state keyed by Subscription key, preserved across scene updates. */
     readonly held?: ReadonlyMap<string, unknown> | undefined
+    readonly viewTransition?: ReadonlyArray<string> | undefined
   }
 
 // What a failed slot without a `fallback` shows.
@@ -787,6 +793,7 @@ export const record = <Props, Model, Msg, Events>(
     interrupted: fields.interrupted,
     loadingMore: fields.loadingMore,
     defaultPrevented: fields.defaultPrevented,
+    viewTransition: fields.viewTransition,
     ack: fields.ack,
     view,
     declared,
@@ -840,6 +847,7 @@ export const update = <Props, Model, Msg, Events>(
     loadingMore: story.loadingMore,
     // A step sets it last, once it has settled: an interaction to what it did, any other step to `false`.
     defaultPrevented: story.defaultPrevented,
+    viewTransition: story.viewTransition,
     ack: story.ack,
     childModels: childModels.get(story),
     childStatus: childStatuses.get(story),
@@ -1524,6 +1532,12 @@ export const apply = <Props, Model, Msg, Events>(
   const sends = next.sends?.filter((send) => delivered(out, send)) ?? []
   if (sends.length > 0) out = update(out, { sent: [...out.sent, ...sends] })
   for (const list of next.lists ?? []) out = applyList(out, list)
+  if (next.viewTransition !== undefined) {
+    const before = out.viewTransition
+    out = update(out, {
+      viewTransition: before === undefined ? next.viewTransition : [...new Set([...before, ...next.viewTransition])]
+    })
+  }
   return out
 }
 

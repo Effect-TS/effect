@@ -129,6 +129,13 @@ export interface Record<
   /** The infinite queries with a load more `update` issued and no step has settled yet. */
   readonly loadingMore: ReadonlyArray<string>
   /**
+   * The types of the view transition the last step's `update` calls asked
+   * for with `$.viewTransition`, merged as the runtime merges them: `[]`
+   * for one without types, `undefined` when none asked. Nothing runs, and
+   * nothing requires a test to read it.
+   */
+  readonly viewTransition: ReadonlyArray<string> | undefined
+  /**
    * The Subscription keys the current Model and props ask for, without the
    * query watches. Nothing runs. Throws when two share a key, which fails
    * the instance in the runtime.
@@ -617,6 +624,14 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   expectHas(target: Target): this
   /** Asserts that nothing is pending. */
   expectNone(): this
+  /**
+   * Asserts that the last step's `update` calls asked for a view transition
+   * with exactly `types`, in any order. Without `types`, asserts one
+   * without types, as `$.viewTransition()` asks.
+   */
+  expectViewTransition(types?: ReadonlyArray<string>): this
+  /** Asserts that no `update` call of the last step asked for a view transition. */
+  expectNoViewTransition(): this
   /**
    * Asserts that the component binds exactly the children `expected`
    * lists, by the name of their `children` entry. An entry left out, or
