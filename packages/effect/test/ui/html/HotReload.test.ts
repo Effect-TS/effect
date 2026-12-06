@@ -754,8 +754,11 @@ describe("hot reload", { concurrent: false }, () => {
         yield* inContainer("feature", (el) =>
           Effect.gen(function*() {
             yield* BrowserHost.mountEffect(Section, {}, el)
-            yield* tick
-            assert.strictEqual(el.textContent, "panelpanel")
+            // The re-render after the Layer builds can take several scheduler
+            // turns, so wait for it rather than for a fixed tick.
+            yield* Effect.promise(() =>
+              vi.waitFor(() => assert.strictEqual(el.textContent, "panelpanel"), { timeout: 2000, interval: 5 })
+            )
             triggerHotSave()
           }))
       }
