@@ -630,11 +630,10 @@ export const makeRadioGroup = <V extends string>(
         form: props.form
       })
 
-      // A nameless native checkbox the browser validates, as it doesn't
-      // validate a nameless radio: with nothing picked it blocks the form's
-      // submission, and the focus the browser moves to it goes on to the
-      // group's tab stop. A group without one, all disabled,
-      // validates nothing.
+      // A nameless native checkbox the browser validates (it skips a nameless
+      // radio): with nothing picked it blocks the form's submission, and the
+      // focus the browser moves to it goes on to the group's tab stop. A group
+      // with no tab stop, every radio disabled, validates nothing.
       const validation = p.part("input", (b, tabStop: string) =>
         b
           .attrs({ type: "checkbox", form: props.form, ...validator })

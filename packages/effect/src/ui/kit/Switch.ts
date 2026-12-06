@@ -52,9 +52,9 @@
  * The form value is a hidden input inside the root. A required switch that
  * is off blocks the form's submission and matches `:invalid`, as a native
  * checkbox does, and the focus the browser gives it on submit goes to the
- * button. A disabled one blocks nothing. That checkbox passes focus on with
- * the `FocusControl` mount, which a `Scene` test acknowledges with
- * `expectMount`.
+ * button. A disabled one blocks nothing. The native checkbox passes focus on
+ * with the `FocusControl` mount, so a `Scene` test of a required switch
+ * acknowledges it with `expectMount`.
  *
  * **Example** (A labelled switch whose value lives in the consumer's Model)
  *
@@ -233,10 +233,9 @@ const state = <B extends Attributed<B>>(
  * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
  * the thumb's `aria-hidden="true"`, which keeps its content out of the
  * switch's name, and the data attributes. That includes the ones a state
- * leaves absent. A `disabled` set on the button before the part is removed
- * unless the `disabled` prop is set. One added after it stays, and the switch
- * reports it and submits nothing, so `field.control(parts.root(h.button))`
- * in a disabled field disables the switch too.
+ * leaves absent. The `disabled` prop replaces a `disabled` set before the
+ * part. One added after it, such as a disabled `Field`'s, also disables the
+ * switch, which then submits nothing.
  *
  * @stability experimental
  * @category components
@@ -289,8 +288,8 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
         const clickable = interactive && onToggle !== undefined
           ? root.on("click", () => onToggle({ checked: !props.checked }))
           : root
-        // A `disabled` chained after the part came after the hidden input
-        // too, so a disabled root leaves it out.
+        // The hidden input was added before a `disabled` chained after the
+        // part, so a disabled root drops it here.
         return props.required === true
           ? validated(clickable, props.checked)
           : disabled

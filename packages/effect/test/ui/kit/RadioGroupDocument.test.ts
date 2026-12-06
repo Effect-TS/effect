@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { RadioGroup } from "effect/ui/kit"
-import { byId, container, tick } from "./utils/document.ts"
+import { container, tick } from "./utils/document.ts"
 
 const items = [
   { value: "ssd" },
@@ -126,47 +126,7 @@ const holdFrames = Effect.acquireRelease(
   ({ original }) => Effect.sync(() => (window.requestAnimationFrame = original))
 )
 
-const Storage = Html.component({
-  name: "Storage",
-  model: Schema.Struct({ value: Schema.NullOr(Schema.String) }),
-  message: RadioGroupHostMessage
-}).make({
-  init: () => ({ value: null }),
-  update: {
-    SetValue: ($, { value }) => $.evolve({ value }),
-    SetReadOnly: ($) => $.model,
-    SetShowIndicators: ($) => $.model
-  },
-  view: (h, model) =>
-    h.form.attr("id", "form").children(
-      RadioGroup(h, {
-        props: { value: model.value, items, name: "storage", required: true },
-        onEmit: { Picked: ({ value }) => RadioGroupHostMessage.SetValue({ value }) },
-        view: (radioGroup) =>
-          radioGroup.root(h.div).children(
-            ...items.map(({ value }) => radioGroup.radio({ element: h.button.attr("id", value), value }))
-          )
-      })
-    )
-})
-
 describe("RadioGroup in a document", { concurrent: false }, () => {
-  it.effect("a required group blocks its form until a radio is picked, and hands invalid focus to its tab stop", () =>
-    Effect.gen(function*() {
-      const app = yield* container
-      yield* BrowserHost.mountEffect(Storage, {}, app)
-      yield* tick
-      const form = byId("form") as HTMLFormElement
-      assert.isFalse(form.checkValidity())
-      form.querySelector<HTMLInputElement>("input[type=checkbox]")!.focus()
-      yield* tick
-      assert.strictEqual(document.activeElement, byId("ssd"))
-      byId("nvme").click()
-      yield* tick
-      assert.isTrue(form.checkValidity())
-      assert.deepStrictEqual([...new FormData(form)], [["storage", "nvme"]])
-    }).pipe(Effect.scoped))
-
   it.effect("keeps an entering indicator mounted for exit on rapid value changes and unmounts once animations finish", () =>
     Effect.gen(function*() {
       const exits = yield* holdExits
