@@ -2482,6 +2482,10 @@ export interface CustomElementBinding<Tag extends string, P, E> {
  * `Schema.Struct({})` declares an event without a payload. An event that
  * doesn't bubble reaches the element's own handler only.
  *
+ * For a widget that sends a cancelable event before it changes its own
+ * state, `{ preventDefault: "always" }` keeps the Model the only writer:
+ * the widget never commits on its own.
+ *
  * `prop` accepts declared properties, including names without a method
  * (see `CustomElementReserved`). For a single tag registered in
  * `HTMLElementTagNameMap`, it also infers writable fields beyond

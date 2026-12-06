@@ -15,5 +15,5 @@ runtime, so `view` stays pure and tests need no DOM.
 - **[Icons and charts with SVG](./40_svg.ts)**: SVG builders on `h` for an icon and a labelled progress ring.
 - **[Using web components from other libraries](./50_custom-elements.ts)**:
   Use a third-party web component with typed properties and events via
-  `Html.customElement`.
+  `Html.customElement`, and let the Model decide its cancelable changes.
 - **[Publishing a component as a web component](./60_publishing-web-components.ts)**: Publish a component as a web component with `BrowserHost.defineElement`.
