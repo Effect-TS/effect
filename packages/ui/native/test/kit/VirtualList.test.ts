@@ -169,7 +169,7 @@ describe("VirtualList", () => {
     await list.close()
   })
 
-  it("aims a request past the start of its item by its offset, and keeps the item rendered", async () => {
+  it("aims a request by its offset into the item, and keeps the item rendered", async () => {
     const list = await setup({
       count: 1000,
       itemSize: 40,

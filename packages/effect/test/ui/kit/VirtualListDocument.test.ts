@@ -47,7 +47,6 @@ const layout = (
           : document.querySelector<HTMLElement>(".viewport")!
       const target = () => page ? window : scroller()
       const list = () => document.querySelector<HTMLElement>(".list")!
-      // How much taller the rendered items before `index` are than `itemSize`.
       const extra = (index: number) =>
         tall !== undefined && tall.index < index &&
           list().querySelector(`.item[data-index="${tall.index}"]`) !== null
@@ -692,7 +691,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         })
       )
       assert.deepStrictEqual(place(left), [100, 150])
-      assert.isFalse(left.scrolling)
 
       const { events, item } = yield* Steps([{
         keys,

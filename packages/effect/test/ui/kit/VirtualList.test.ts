@@ -202,8 +202,7 @@ describe("VirtualList", () => {
       scene.mounted(tracked(scene), moved(1010, 90))
       assert.deepStrictEqual(scene.current.emitted, [])
 
-      // The item the host found at the viewport's start says how far into it,
-      // also when a scroll ends without moving.
+      // The host's anchor holds through a scroll event that doesn't move.
       const anchor = { index: 51, key: null, offset: 7 }
       scene.mounted(tracked(scene), moved(1030, 90, { anchor }))
         .emitted(scrolled(51, 55, { offset: 1030, height: 90, firstOffset: 7 }))

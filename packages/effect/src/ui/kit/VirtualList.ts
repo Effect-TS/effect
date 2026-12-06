@@ -101,12 +101,10 @@
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
  *
- * An index or key target takes an `offset` in pixels, which shifts the span
- * `align` places: with `"start"`, the viewport's top is that far into the
- * item. `Scrolled` reports the place inside an item that way, as `first`
- * and `firstOffset`, so a list mounted again later, such as a chat opened
- * again, comes back to it. An `Offset` target wouldn't, since it counts
- * from the top of the list and the items above are only estimated by then.
+ * To come back to a place after a remount, save `first` and `firstOffset`
+ * from `Scrolled` and request `Key` or `Index` with that `offset`. An
+ * `Offset` target would land elsewhere, since the items above are only
+ * estimated by then.
  *
  * `End()`, `atEnd` and `followEnd` use the `viewport` part's scroll limit,
  * including padding and content after the list. With `scrollContainer` or
@@ -234,9 +232,8 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
 
 /**
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
- * from the top of the list, or the end of the list. An item takes an
- * `offset` in pixels, which shifts the span `align` places, so with
- * `"start"` the viewport's top is `offset` into the item.
+ * from the top of the list, or the end of the list. An item's `offset` in
+ * pixels shifts the span `align` places.
  *
  * @stability experimental
  * @category models
@@ -378,10 +375,8 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * in the units of an `Offset` scroll target. `height` is the viewport's
  * height, and `length` is the list's height from its first item's top.
  *
- * `firstOffset` measures how far the viewport's top is past the top of
- * `first`, in the units of the `offset` of an `Index` or `Key` scroll
- * target, so a request for `first` with that `offset` comes back to the
- * same place.
+ * `firstOffset` is how far the viewport's top is into `first`, the
+ * `offset` of an `Index` or `Key` target that comes back to it.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -645,7 +640,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const above = () => viewport === null && placement(box().top) > 0.5
-        // The item at `start`, or the list's start while it's below the top of the page.
+        // The list's start stands in while the list is below the top of the page.
         const anchorOf = (start: number) => above() ? { index: 0, key: null, offset: start } : anchorAt(start)
 
         const sendMetrics = (next: Tracked) => {

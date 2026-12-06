@@ -41,8 +41,7 @@ export const edgeThreshold = 1
  * **Details**
  *
  * An item's `offset` shifts the span that `align` places, so with
- * `"start"` the viewport starts `offset` into the item. `Scrolled` reports
- * one for its `first` item as `firstOffset`.
+ * `"start"` the viewport starts `offset` into the item.
  *
  * @stability experimental
  * @category models
@@ -248,10 +247,9 @@ type Scrolled = typeof Scrolled.Type
  * item, in the units of an `Offset` scroll target, `height`, the viewport's
  * size, and `length`, the list's size from the start of its first item.
  *
- * `firstOffset` is how far the viewport's start is past the start of
- * `first`, in the units of the `offset` of an `Index` or `Key` scroll
- * target. A request for `first` with that `offset` comes back to the same
- * place, whatever the sizes of the items before it.
+ * `firstOffset` is how far the viewport's start is into `first`, so an
+ * `Index` or `Key` request for `first` with that `offset` comes back to
+ * the same place, whatever the sizes of the items before it.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -676,7 +674,6 @@ interface Band {
   readonly end: number
 }
 
-// The position of a viewport that starts at `start`, by the layout.
 const positionAt = (props: Props, layout: Layout, start: number): Position => {
   const row = rowAt(layout, start)
   return {
@@ -878,8 +875,7 @@ const windowOf = (
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
   }
-  // Keep a requested item rendered, since the host scrolls from where it
-  // really is and an offset can start the viewport past its estimated size.
+  // Keep a requested item rendered, since its offset can reach past its estimated size.
   if (request !== null && request.index !== null) {
     const row = rowOf(layout, request.index)
     keep(rows, [row, row + 1])
@@ -1039,10 +1035,7 @@ const announce = <M extends Model>(
   if (position === null || layout.rows === 0) {
     return { model: next, events: none }
   }
-  // The items the host saw, from its position rather than the band, which
-  // `followEnd` pins to the list's end, before any content after the list.
-  // The position's item is first even when its offset is past its estimated
-  // size.
+  // From the host's position, not the band `followEnd` pins to the list's end.
   const row = rowOf(layout, resolve(props, position, true)!)
   const end = rowAt(layout, layout.offsets[row]! + position.offset + next.height - 1)
   const announced = {
@@ -1199,8 +1192,6 @@ export const update = <M extends Model>(
       const { anchor, height, length, offset, scrolling } = message
       const model = current(stored, props)
       const layout = layoutOf(model, props)
-      // A scroll within the visible items moves the position too, so the
-      // reported place inside an item stays current.
       const position = model.position === null
         ? null
         : anchor ?? positionAt(props, layout, offset)
