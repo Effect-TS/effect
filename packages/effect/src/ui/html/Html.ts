@@ -2481,6 +2481,10 @@ export interface CustomElementBinding<Tag extends string, P, E> {
  * `null` `detail` that the Schema rejects is decoded again as `{}`, so
  * `Schema.Struct({})` declares an event without a payload. An event that
  * doesn't bubble reaches the element's own handler only.
+ * For a widget that sends a cancelable event before it changes its own
+ * state, `{ preventDefault: "always" }` cancels every such event, so the
+ * widget never commits on its own and the Model stays the only writer: the
+ * host writes the property when `update` changes it.
  *
  * `prop` accepts declared properties, including names without a method
  * (see `CustomElementReserved`). For a single tag registered in

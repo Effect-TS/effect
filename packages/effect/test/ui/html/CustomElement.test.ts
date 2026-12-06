@@ -225,6 +225,73 @@ describe("Html.customElement", () => {
       expect(app.querySelector("output")!.textContent).toBe("3")
     }).pipe(Effect.scoped))
 
+  it.effect("preventDefault \"always\" cancels a cancelable event so the Model stays the only writer", () =>
+    Effect.gen(function*() {
+      // Asks before it flips, and flips itself unless the event is cancelled.
+      class TestToggle extends HTMLElement {
+        pressed = false
+        request(value: boolean) {
+          const event = new CustomEvent("pressed-change", { detail: { value }, cancelable: true })
+          if (this.dispatchEvent(event)) this.pressed = value
+          return event
+        }
+      }
+      customElements.define("test-toggle", TestToggle)
+      const Toggle = Html.customElement({
+        tag: "test-toggle",
+        properties: { pressed: Schema.Boolean },
+        events: { "pressed-change": Schema.Struct({ value: Schema.Boolean }) }
+      })
+      const ToggleMessage = UiSchema.TaggedEnum({
+        Asked: { value: Schema.Boolean },
+        Locked: {},
+        Reset: {}
+      })
+      const Pin = Html.component({
+        name: "Pin",
+        model: Schema.Struct({ pressed: Schema.Boolean, locked: Schema.Boolean }),
+        message: ToggleMessage
+      }).make({
+        init: () => ({ pressed: false, locked: false }),
+        update: {
+          Asked: ($, { value }) => $.model.locked ? $.model : { ...$.model, pressed: value },
+          Locked: ($) => ({ ...$.model, locked: true }),
+          Reset: () => ({ pressed: false, locked: false })
+        },
+        view: (h, { pressed }) =>
+          h.div(
+            Toggle(h)
+              .pressed(pressed)
+              .on("pressed-change", ({ value }) => ToggleMessage.Asked({ value }), { preventDefault: "always" }),
+            h.button.attr("id", "lock").on("click", ToggleMessage.Locked()),
+            h.button.attr("id", "reset").on("click", ToggleMessage.Reset())
+          )
+      })
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Pin, {}, app)
+      yield* tick
+      const toggle = app.querySelector("test-toggle") as TestToggle
+      const click = (id: string) => (app.querySelector(id) as HTMLElement).click()
+
+      // Accepted: cancelled, then written back by the host.
+      expect(toggle.request(true).defaultPrevented).toBe(true)
+      expect(toggle.pressed).toBe(false)
+      yield* tick
+      expect(toggle.pressed).toBe(true)
+
+      // Vetoed: `update` declines, so the toggle keeps the Model's value.
+      click("#lock")
+      yield* tick
+      expect(toggle.request(false).defaultPrevented).toBe(true)
+      yield* tick
+      expect(toggle.pressed).toBe(true)
+
+      // Reset from outside the widget.
+      click("#reset")
+      yield* tick
+      expect(toggle.pressed).toBe(false)
+    }).pipe(Effect.scoped))
+
   it("throws for a tag that isn't a custom element name", () => {
     expect(() => Html.customElement({ tag: "picker" })).toThrow()
   })

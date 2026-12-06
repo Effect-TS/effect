@@ -2,8 +2,9 @@
  * @title Using web components from other libraries
  *
  * Use a third-party web component with typed properties and events via
- * `Html.customElement`.
+ * `Html.customElement`, and let the Model decide its cancelable changes.
  */
+import { assert } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -88,4 +89,91 @@ export const picked = Effect.gen(function*() {
   )
     .expect(Locator.tag("output"))
     .toHaveText("#bfdbfe")
+})
+
+// Some widgets send a cancelable event before they change their own state,
+// such as a toggle's `pressed-change`. `{ preventDefault: "always" }`
+// cancels it before the handler runs, so the widget never commits on its
+// own: `update` accepts or declines, and the host writes `pressed` when the
+// Model changes it. The Model is the only writer.
+export const Toggle = Html.customElement({
+  tag: "x-toggle",
+  properties: { pressed: Schema.Boolean },
+  events: { "pressed-change": Schema.Struct({ value: Schema.Boolean }) }
+})
+
+const PinnedNotesMessage = UiSchema.TaggedEnum({
+  AskedToPin: { title: Schema.String, pinned: Schema.Boolean },
+  UnpinnedAll: {}
+})
+
+const titles = ["Groceries", "Rent", "Trip"]
+
+export const PinnedNotes = Html.component({
+  name: "PinnedNotes",
+  model: Schema.Struct({
+    pinned: Schema.Array(Schema.String),
+    notice: Schema.String
+  }),
+  message: PinnedNotesMessage
+}).make({
+  init: () => ({ pinned: [], notice: "" }),
+  update: {
+    AskedToPin: ($, { pinned, title }) =>
+      !pinned
+        ? { pinned: $.model.pinned.filter((t) => t !== title), notice: "" }
+        // Declining leaves `pinned` as it was, so the toggle stays off,
+        // and the notice says why instead of a control that just won't move.
+        : $.model.pinned.length >= 2
+        ? $.evolve({ notice: () => "Unpin a note to pin another" })
+        : { pinned: [...$.model.pinned, title], notice: "" },
+    // A reset from outside the widget is an ordinary Model change: the host
+    // writes `pressed` on every toggle whose value changed.
+    UnpinnedAll: () => ({ pinned: [], notice: "" })
+  },
+  view: (h, model) =>
+    h.section(
+      h.ul(titles.map((title) =>
+        h.li.key(title).children(
+          Toggle(h)
+            .pressed(model.pinned.includes(title))
+            .on(
+              "pressed-change",
+              ({ value }) => PinnedNotesMessage.AskedToPin({ title, pinned: value }),
+              { preventDefault: "always" }
+            )
+            .children(title)
+        )
+      )),
+      h.button.on("click", PinnedNotesMessage.UnpinnedAll()).children("Unpin all"),
+      h.output(model.notice)
+    )
+})
+
+// Why not cancel only when `update` will decline? The view can only decide
+// from the Model it last rendered, and if the widget commits while `update`
+// declines, the view renders the same `pressed` as before, so the host
+// writes nothing and the widget and the Model disagree. Cancelling every
+// event keeps them together, at the cost of the widget showing a change one
+// render later.
+//
+// This suits value state, such as `pressed` or `checked`. Don't use it for
+// `open` on a menu or a dialog: opened later by a property write, it misses
+// the focus handling the widget does when the user opens it.
+
+const pin = (title: string) => Locator.text(title, { exact: true })
+
+export const vetoed = Effect.gen(function*() {
+  const s = yield* HtmlScene.make(PinnedNotes, {})
+  s.fireElement(Toggle, pin("Groceries"), "pressed-change", { value: true })
+    .fireElement(Toggle, pin("Rent"), "pressed-change", { value: true })
+    .fireElement(Toggle, pin("Trip"), "pressed-change", { value: true })
+    .expect(Locator.tag("output"))
+    .toHaveText("Unpin a note to pin another")
+  // Cancelled though `update` declined it, so the widget stays off.
+  assert.isTrue(s.defaultPrevented)
+  assert.isFalse(s.get(pin("Trip")).props?.pressed)
+  assert.isTrue(s.get(pin("Rent")).props?.pressed)
+  s.click("Unpin all")
+  assert.isFalse(s.get(pin("Rent")).props?.pressed)
 })
