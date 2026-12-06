@@ -1139,6 +1139,54 @@ describe("HtmlHydrate", () => {
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
       ))
+
+    it.effect("doesn't replay a select edit its live handler got while another options Layer still waits", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const gates = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const
+        let gated = false
+        const group = (value: string, gate: Deferred.Deferred<void>) =>
+          Component.provide(
+            Html.component({ name: `Group${value}`, model: Schema.Null, message: Schema.Never }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) =>
+                h.el("optgroup").attr("label", value).children(h.option.attr("value", value).prop("selected", false))
+            }),
+            Layer.effectDiscard(Effect.suspend(() => gated ? Deferred.await(gate) : Effect.void))
+          )
+        const [First, Second] = [group("a", gates[0]), group("b", gates[1])]
+        const Picker = Html.component({ name: "MultiPicker", model: Schema.Null, message: Schema.String }).make({
+          init: () => null,
+          update: ($, message) => {
+            seen.push(message)
+            return $.model
+          },
+          view: (h) =>
+            h.select.attrs({ name: "pick", multiple: "" }).on("change", ({ value }) => value).children(
+              First(h, { key: "a" }),
+              Second(h, { key: "b" })
+            )
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Picker, {})
+        gated = true
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Picker, {}, app, rendered.state)
+        yield* tick
+        yield* Deferred.succeed(gates[0], undefined)
+        yield* tick
+
+        const select = named<HTMLSelectElement>(app, "pick")
+        select.options[1]!.selected = true
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+
+        yield* Deferred.succeed(gates[1], undefined)
+        yield* root.adopted
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+      }).pipe(Effect.scoped))
   })
 
   describe("setProps", () => {

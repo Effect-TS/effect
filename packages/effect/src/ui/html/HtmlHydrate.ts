@@ -141,6 +141,8 @@ class Edits {
   readonly changedBefore = new Map<Node, boolean>()
   readonly waiting = new WeakMap<Kernel.Env, Map<Element, Kernel.Instance>>()
   readonly held = new WeakMap<Node, HeldProp>()
+  /** How many waiting envs track each control's deliveries; the last to flush stops tracking. */
+  readonly tracked = new Map<Element, number>()
   readonly watch: (env: Kernel.Env) => void
   readonly base: Kernel.Host<Node>
   readonly setProp: Kernel.Host<Node>["setProp"]
@@ -259,8 +261,17 @@ class Edits {
       this.waiting.set(env, pending = new Map())
       this.watch(env)
     }
+    if (pending.has(node)) return
     pending.set(node, inst)
-    this.base.track?.(control, true)
+    const owners = this.tracked.get(control) ?? 0
+    this.tracked.set(control, owners + 1)
+    if (owners === 0) this.base.track?.(control, true)
+  }
+  untrack(control: Element): void {
+    const owners = this.tracked.get(control)! - 1
+    if (owners > 0) return void this.tracked.set(control, owners)
+    this.tracked.delete(control)
+    this.base.track?.(control, false)
   }
   flush(env: Kernel.Env): void {
     const pending = this.waiting.get(env)
@@ -275,7 +286,7 @@ class Edits {
       }
       this.report()
     } finally {
-      for (const node of pending.keys()) this.base.track?.(controlOf(node), false)
+      for (const node of pending.keys()) this.untrack(controlOf(node))
     }
   }
   report(): void {
