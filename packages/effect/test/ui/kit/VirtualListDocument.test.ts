@@ -798,6 +798,18 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), end - 9.25)
     }))
 
+  it.effect("keeps the page offset when a list that follows its end is revealed after a scroll while hidden", () =>
+    Effect.gen(function*() {
+      const { hide, relayout, scrollTop } = yield* Steps([{ followEnd: true }], { page: true })
+      hide(true)
+      relayout()
+      yield* tick
+      hide(false)
+      window.dispatchEvent(new Event("resize"))
+      yield* tick
+      assert.strictEqual(scrollTop(), 0)
+    }))
+
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers

@@ -441,7 +441,8 @@ const TrackVirtualList = Mount.makeStream(
           readonly placed: number
         } | null = null
         // How far from the end the last scroll or follow left the list, or
-        // less if the end has since come closer.
+        // less if the end has since come closer. Infinity until a visible
+        // report measures it.
         let gap = Infinity
         let reported: {
           readonly start: number
@@ -921,8 +922,8 @@ const TrackVirtualList = Mount.makeStream(
           }
           startScroll()
           capture()
+          gap = Infinity
           report(null)
-          gap = toEnd()
         }
 
         const bind = () => {
@@ -1012,7 +1013,7 @@ const TrackVirtualList = Mount.makeStream(
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
-              gap = toEnd()
+              gap = Infinity
             } else {
               halt()
               keepAnchor()
