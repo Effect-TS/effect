@@ -442,7 +442,7 @@ const TrackVirtualList = Mount.makeStream(
         } | null = null
         // How far from the end the last scroll or follow left the list, or
         // less if the end has since come closer.
-        let gap: number | undefined
+        let gap = Infinity
         let reported: {
           readonly start: number
           readonly height: number
@@ -645,7 +645,7 @@ const TrackVirtualList = Mount.makeStream(
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
           const distance = ownViewport === null ? length - offset - height : toEnd()
-          gap = gap === undefined ? distance : Math.min(gap, distance)
+          gap = Math.min(gap, distance)
           const atEnd = glide !== 0 ||
             distance <= (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
@@ -1007,7 +1007,7 @@ const TrackVirtualList = Mount.makeStream(
             // threshold, and short of the end only once the end moves further
             // away, so other syncs keep the user's place.
             else if (
-              args.threshold !== null && gap !== undefined &&
+              args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
