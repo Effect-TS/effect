@@ -124,7 +124,7 @@ describe("UiRpc", () => {
     )
   })
 
-  it.effect("a flat client receives the payload and the request's headers", () => {
+  it.effect("a flat client receives the payload and the request's headers, ignoring a reused stream option", () => {
     class Flat extends Context.Service<Flat, RpcClient.RpcClient.Flat<TodoRpcs>>()("Flat") {}
     class Echo extends UiRpc.QueryService<Echo>()("Echo", {
       group: TodoRpcs,

@@ -75,6 +75,7 @@ import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as Headers from "../http/Headers.ts"
 import type * as Layer from "../Layer.ts"
+import * as Predicate from "../Predicate.ts"
 import type * as Reactivity from "../reactivity/Reactivity.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import type * as RpcClientError from "../rpc/RpcClientError.ts"
@@ -90,6 +91,26 @@ import * as Query from "./Query.ts"
 type Kind =
   | Exclude<RpcClientError.RpcClientError["reason"]["_tag"], "HttpError">
   | Extract<RpcClientError.RpcClientError["reason"], { readonly _tag: "HttpError" }>["kind"]
+
+// Keyed by kind, so a reason added to `effect/rpc` fails to compile until it is listed.
+const kinds: { readonly [K in Kind]: null } = {
+  TransportError: null,
+  EncodeError: null,
+  InvalidUrlError: null,
+  StatusCodeError: null,
+  DecodeError: null,
+  EmptyBodyError: null,
+  SocketReadError: null,
+  SocketWriteError: null,
+  SocketOpenError: null,
+  SocketUpgradeError: null,
+  SocketCloseError: null,
+  WorkerSpawnError: null,
+  WorkerSendError: null,
+  WorkerReceiveError: null,
+  WorkerUnknownError: null,
+  RpcClientDefect: null
+}
 
 /**
  * An RPC client failure containing only its kind, an optional HTTP status and
@@ -108,26 +129,7 @@ type Kind =
  * @since 4.2.1
  */
 export class UiRpcError extends Schema.TaggedError<UiRpcError>()("UiRpcError", {
-  kind: Schema.Literals(
-    [
-      "TransportError",
-      "EncodeError",
-      "InvalidUrlError",
-      "StatusCodeError",
-      "DecodeError",
-      "EmptyBodyError",
-      "SocketReadError",
-      "SocketWriteError",
-      "SocketOpenError",
-      "SocketUpgradeError",
-      "SocketCloseError",
-      "WorkerSpawnError",
-      "WorkerSendError",
-      "WorkerReceiveError",
-      "WorkerUnknownError",
-      "RpcClientDefect"
-    ] satisfies ReadonlyArray<Kind>
-  ),
+  kind: Schema.Literals(Object.keys(kinds) as Array<Kind>),
   status: Schema.optional(Schema.Int),
   code: Schema.optional(Schema.Int)
 }) {
@@ -139,7 +141,7 @@ export class UiRpcError extends Schema.TaggedError<UiRpcError>()("UiRpcError", {
 
 const toUiRpcError = (error: unknown) => {
   // Detected by its type id, so the RPC transports stay out of the bundle.
-  if (typeof error !== "object" || error === null || !("~effect/rpc/RpcClientError" in error)) return error
+  if (!Predicate.hasProperty(error, "~effect/rpc/RpcClientError")) return error
   const { reason } = error as RpcClientError.RpcClientError
   if (reason._tag === "HttpError") {
     const status = (reason.cause as { readonly response?: { readonly status?: unknown } } | undefined)?.response
@@ -194,7 +196,9 @@ type Call<R> = (
   ? Stream.Stream<A["Type"], E["Type"] | Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>, any>
   : Effect.Effect<Rpc.Success<R>, Rpc.Error<R> | RpcClientError.RpcClientError | ClientError<R>, any>
 
-type IsStream<R> = R extends { readonly successSchema: RpcSchema.Stream<any, any> } ? true : false
+interface Streaming {
+  readonly successSchema: RpcSchema.Stream<Schema.Top, Schema.Top>
+}
 
 /**
  * Names the RPCs whose success isn't a stream.
@@ -203,9 +207,7 @@ type IsStream<R> = R extends { readonly successSchema: RpcSchema.Stream<any, any
  * @category utility types
  * @since 4.2.1
  */
-export type NonStreamingTag<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
-  ? IsStream<Rpcs> extends true ? never : Rpcs["_tag"]
-  : never
+export type NonStreamingTag<Rpcs extends Rpc.Any> = Exclude<Rpcs, Streaming>["_tag"]
 
 /**
  * Names the RPCs whose success is a stream.
@@ -214,9 +216,7 @@ export type NonStreamingTag<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
  * @category utility types
  * @since 4.2.1
  */
-export type StreamingTag<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
-  ? IsStream<Rpcs> extends true ? Rpcs["_tag"] : never
-  : never
+export type StreamingTag<Rpcs extends Rpc.Any> = Extract<Rpcs, Streaming>["_tag"]
 
 type PayloadSchema<R> = R extends { readonly payloadSchema: infer P extends Schema.Top } ? P : never
 
@@ -305,39 +305,56 @@ type QueryArgs<R, Args extends Query.Service.NoServices | Schema.Struct.Fields> 
 
 type CommandIn<R, In> = [In] extends [never] ? Schema.Struct<ArgsFields<R>> : In
 
+interface StreamOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE> {
+  readonly args?: Args | undefined
+  readonly request?: ((args: QueryArgs<R, Args>["Type"]) => Request<R>) | undefined
+  readonly clientError?: CE | undefined
+  readonly idleTimeToLive?: Duration.Input | undefined
+  readonly tags?: ReadonlyArray<Query.Tag> | undefined
+  readonly persist?: boolean | undefined
+  readonly reactivityKeys?: ((args: QueryArgs<R, Args>["Type"]) => Reactivity.KeysInput) | undefined
+}
+
+interface QueryOptions<R, Args extends Query.Service.NoServices | Schema.Struct.Fields, CE extends Schema.Top>
+  extends StreamOptions<R, Args, CE>
+{
+  readonly staleTime: Duration.Input
+  readonly refetchInterval?:
+    | Query.RefetchInterval<QueryArgs<R, Args>["Type"], Success<R>, Error<R> | CE["Type"]>
+    | undefined
+}
+
+interface CommandOptions<R, In, CE, GroupBy> {
+  readonly args?: In | undefined
+  readonly request?: ((args: Command.ArgsOf<CommandIn<R, In>>) => Request<R>) | undefined
+  readonly clientError?: CE | undefined
+  readonly mode?: Command.Mode | undefined
+  readonly runGroup?: ReadonlyArray<GroupBy> | undefined
+  readonly invalidates?: ((args: Command.ArgsOf<CommandIn<R, In>>) => ReadonlyArray<Query.Target>) | undefined
+  readonly optimistic?: ((args: Command.ArgsOf<CommandIn<R, In>>) => ReadonlyArray<Query.Patch>) | undefined
+  readonly writes?:
+    | ((success: Success<R>, args: Command.ArgsOf<CommandIn<R, In>>) => ReadonlyArray<Query.Write>)
+    | undefined
+}
+
+interface WithLayer<Self, ClientId, R> {
+  readonly layer: Layer.Layer<Self, never, ClientId | Rpc.ServicesClient<R>>
+}
+
 const fail = (message: string): never => {
   throw new globalThis.Error(`UiRpc: ${message}`)
 }
 
-interface Resolved {
-  readonly args: Schema.Struct<Schema.Struct.Fields>
-  /** Builds the client payload from derived args. */
-  readonly payload: (args: any) => unknown
-  readonly success: Schema.Top
-  readonly error: Schema.Top
-}
+type AnyPayload = Schema.Top & Partial<Pick<Schema.Struct<Schema.Struct.Fields>, "mapFields">>
 
-const resolve = (
-  group: RpcGroup.Any,
-  tag: string,
-  clientError: Schema.Top | undefined,
-  stream?: boolean
-): Resolved => {
+const resolve = (group: RpcGroup.Any, tag: string, clientError: Schema.Top | undefined, stream?: boolean) => {
   const rpc = (group as RpcGroup.RpcGroup<Rpc.AnyWithProps>).requests.get(tag) ?? fail(`the group has no RPC "${tag}"`)
   const streamSchema = RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema : undefined
   if (stream !== undefined && stream !== (streamSchema !== undefined)) {
     fail(stream ? `${tag} isn't a streaming RPC` : `${tag} is a streaming RPC, which only a StreamService can hold`)
   }
-  const payload = rpc.payloadSchema as Schema.Top & Partial<Pick<Schema.Struct<Schema.Struct.Fields>, "mapFields">>
-  const isVoid = payload.ast._tag === "Void"
   return {
-    args: isVoid
-      ? Schema.Struct({})
-      : payload.mapFields
-      // Keeps whole-payload checks, so failing args fail validation instead of the client call.
-      ? payload.mapFields((fields) => Struct.map(fields, Schema.toType), { unsafePreserveChecks: true })
-      : Schema.Struct({ payload: Schema.toType(payload) }),
-    payload: (args) => isVoid ? undefined : payload.mapFields ? args : args.payload,
+    payload: rpc.payloadSchema as AnyPayload,
     success: Schema.toType(streamSchema ? streamSchema.success : rpc.successSchema),
     // Give the tagged class precedence over broad schemas that would decode it as a plain object.
     error: Schema.Union(
@@ -352,10 +369,24 @@ const resolve = (
   }
 }
 
-/** A dropped connection or an unavailable server, rather than a request the server will keep rejecting. */
+const isVoid = (payload: AnyPayload) => payload.ast._tag === "Void"
+
+const argsOf = (payload: AnyPayload): Schema.Struct<Schema.Struct.Fields> =>
+  isVoid(payload)
+    ? Schema.Struct({})
+    : payload.mapFields
+    // Keeps whole-payload checks, so failing args fail validation instead of the client call.
+    ? payload.mapFields((fields) => Struct.map(fields, Schema.toType), { unsafePreserveChecks: true })
+    : Schema.Struct({ payload: Schema.toType(payload) })
+
+/** Builds the client payload from derived args. */
+const payloadOf = (payload: AnyPayload): (args: any) => unknown =>
+  isVoid(payload) ? () => undefined : payload.mapFields ? (args) => args : (args) => args.payload
+
+/** A dropped connection or an unavailable server, as `HttpClient.isTransientError` classifies them. */
 const isTransient = ({ kind, status }: UiRpcError) =>
   kind === "StatusCodeError"
-    ? status === undefined || status >= 500 || status === 408 || status === 429
+    ? status === undefined || status === 408 || status === 429 || status === 500 || (status >= 502 && status <= 504)
     : /^(Socket|Worker|Transport)/.test(kind)
 
 /**
@@ -369,12 +400,12 @@ const reconnect = <A, E, R>(open: () => Stream.Stream<A, E, R>): Stream.Stream<A
     let started = false
     let attempt = 0
     let failedAt = -Infinity
+    const start = Effect.sync(() => {
+      started = true
+    })
     const loop = (): Stream.Stream<A, E, R> =>
       Stream.catch(
-        Stream.mapArray(open(), (chunk) => {
-          started = true
-          return chunk
-        }),
+        Stream.onFirst(open(), () => start),
         (error) =>
           started && error instanceof UiRpcError && isTransient(error)
             ? Stream.unwrap(Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -397,7 +428,7 @@ const make = (
   kind: "query" | "stream" | "command"
 ) => {
   const { client, clientError, group, request, runGroup, tag, ...rest } = options
-  const resolved = resolve(group, tag, clientError, kind === "stream")
+  const { error, payload, success } = resolve(group, tag, clientError, kind === "stream")
   if (rest.args !== undefined && typeof request !== "function") {
     fail(`${tag} has args without a request function`)
   }
@@ -406,29 +437,29 @@ const make = (
     group: runGroup,
     // The layer returns an Effect, even if a reused options object sets `stream`.
     stream: false,
-    args: rest.args ?? resolved.args,
-    success: resolved.success,
-    error: resolved.error
+    args: rest.args ?? argsOf(payload),
+    success,
+    error
   })
+  const toPayload = payloadOf(payload)
+  const toRequest: (args: object) => Request<any> = request ?? ((args) => ({ payload: toPayload(args) }))
   return Object.assign(Base, {
     layer: Base.toLayer(Effect.map(Effect.context<any>(), (context) => {
       const rpcClient: any = Context.get(context, client)
+      const call: (payload: unknown, options: object) => any = typeof rpcClient === "function"
+        ? (payload, options) => rpcClient(tag, payload, options)
+        : (payload, options) => rpcClient[tag](payload, options)
+      const run = (args: object) => {
+        const { context, headers, payload } = toRequest(args)
+        // Only headers and context reach the client: `discard` or `asQueue` would change the result.
+        return call(payload, { headers, context })
+      }
+      if (kind === "stream") return (args: object) => reconnect(() => wrapStream(run(args)))
+      if (kind === "query") return (args: object) => wrap(run(args))
       // Commands need the layer's services at execution time; issuing-fiber services take precedence.
       // Query.toLayer already supplies its fetch context.
       const provide = (current: Context.Context<never>) => Context.merge(context, current)
-      return (args: object) => {
-        const call = request === undefined ? { payload: resolved.payload(args) } : request(args)
-        // Only headers and context reach the client: `discard` or `asQueue` would change the result.
-        const run = () => {
-          const opts = { headers: call.headers, context: call.context }
-          return typeof rpcClient === "function"
-            ? rpcClient(tag, call.payload, opts)
-            : rpcClient[tag](call.payload, opts)
-        }
-        return kind === "stream"
-          ? reconnect(() => wrapStream(run()))
-          : wrap(kind === "command" ? Effect.updateContext(run(), provide) : run())
-      }
+      return (args: object) => wrap(Effect.updateContext(run(args), provide))
     }))
   })
 }
@@ -475,8 +506,8 @@ export const schemas = <
   readonly success: Schema.Codec<Success<Rpc.ExtractTag<Rpcs, Tag>>>
   readonly error: Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>
 } => {
-  const { args, error, success } = resolve(options.group, options.tag, options.clientError)
-  return { args, success, error } as any
+  const { error, payload, success } = resolve(options.group, options.tag, options.clientError)
+  return { args: argsOf(payload), success, error } as any
 }
 
 /**
@@ -548,27 +579,7 @@ export const QueryService = <Self>() =>
   name: Name,
   options:
     & Target<Rpcs, Tag, ClientId>
-    & {
-      readonly args?: Args | undefined
-      readonly request?:
-        | ((args: QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]) => Request<Rpc.ExtractTag<Rpcs, Tag>>)
-        | undefined
-      readonly clientError?: CE | undefined
-      readonly staleTime: Duration.Input
-      readonly idleTimeToLive?: Duration.Input | undefined
-      readonly refetchInterval?:
-        | Query.RefetchInterval<
-          QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"],
-          Success<Rpc.ExtractTag<Rpcs, Tag>>,
-          Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]
-        >
-        | undefined
-      readonly tags?: ReadonlyArray<Query.Tag> | undefined
-      readonly persist?: boolean | undefined
-      readonly reactivityKeys?:
-        | ((args: QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]) => Reactivity.KeysInput)
-        | undefined
-    }
+    & QueryOptions<Rpc.ExtractTag<Rpcs, Tag>, Args, CE>
     & NoInfer<ArgsGiven<Args> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
 ):
   & Query.Service<
@@ -578,8 +589,7 @@ export const QueryService = <Self>() =>
     Schema.Codec<Success<Rpc.ExtractTag<Rpcs, Tag>>>,
     Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>
   >
-  & { readonly layer: Layer.Layer<Self, never, ClientId | Rpc.ServicesClient<Rpc.ExtractTag<Rpcs, Tag>>> } =>
-  make(Query.Service<any>(), name, options, "query")
+  & WithLayer<Self, ClientId, Rpc.ExtractTag<Rpcs, Tag>> => make(Query.Service<any>(), name, options, "query")
 
 /**
  * Defines a stream query service class from a streaming RPC, with a `layer`
@@ -592,9 +602,10 @@ export const QueryService = <Self>() =>
  * requirements follow `QueryService`; `success` is the stream element.
  *
  * Once the stream has delivered an element, a connection failure doesn't
- * close it: a socket, worker or transport `UiRpcError`, or an HTTP status of
- * 5xx, 408 or 429. The entry is marked `Query.reconnecting` and the RPC is
- * called again after a backoff of 500 milliseconds growing to 5 seconds,
+ * close it: a socket, worker or transport `UiRpcError`, or an HTTP status
+ * of 408, 429, 500, 502, 503 or 504, as `HttpClient.isTransientResponse`
+ * accepts. The entry is marked `Query.reconnecting` and the RPC is called
+ * again after a backoff of 500 milliseconds growing to 5 seconds,
  * which resets once a connection has lasted 30 seconds. Any other failure,
  * one before the first element, and every declared error are stored as
  * usual. Use `Query.StreamService` with `schemas` and `wrapStream` for
@@ -621,19 +632,7 @@ export const StreamService = <Self>() =>
   name: Name,
   options:
     & Target<Rpcs, Tag, ClientId>
-    & {
-      readonly args?: Args | undefined
-      readonly request?:
-        | ((args: QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]) => Request<Rpc.ExtractTag<Rpcs, Tag>>)
-        | undefined
-      readonly clientError?: CE | undefined
-      readonly idleTimeToLive?: Duration.Input | undefined
-      readonly tags?: ReadonlyArray<Query.Tag> | undefined
-      readonly persist?: boolean | undefined
-      readonly reactivityKeys?:
-        | ((args: QueryArgs<Rpc.ExtractTag<Rpcs, Tag>, Args>["Type"]) => Reactivity.KeysInput)
-        | undefined
-    }
+    & StreamOptions<Rpc.ExtractTag<Rpcs, Tag>, Args, CE>
     & NoInfer<ArgsGiven<Args> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
 ):
   & Query.StreamService<
@@ -643,8 +642,7 @@ export const StreamService = <Self>() =>
     Schema.Codec<Success<Rpc.ExtractTag<Rpcs, Tag>>>,
     Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>
   >
-  & { readonly layer: Layer.Layer<Self, never, ClientId | Rpc.ServicesClient<Rpc.ExtractTag<Rpcs, Tag>>> } =>
-  make(Query.StreamService<any>(), name, options, "stream")
+  & WithLayer<Self, ClientId, Rpc.ExtractTag<Rpcs, Tag>> => make(Query.StreamService<any>(), name, options, "stream")
 
 /**
  * Defines a Command service class from an RPC, with a `layer` that calls it
@@ -681,29 +679,7 @@ export const CommandService = <Self>() =>
   key: Key,
   options:
     & Target<Rpcs, Tag, ClientId>
-    & {
-      readonly args?: In | undefined
-      readonly request?:
-        | ((
-          args: Command.ArgsOf<CommandIn<Rpc.ExtractTag<Rpcs, Tag>, In>>
-        ) => Request<Rpc.ExtractTag<Rpcs, Tag>>)
-        | undefined
-      readonly clientError?: CE | undefined
-      readonly mode?: Command.Mode | undefined
-      readonly runGroup?: ReadonlyArray<GroupBy> | undefined
-      readonly invalidates?:
-        | ((args: Command.ArgsOf<CommandIn<Rpc.ExtractTag<Rpcs, Tag>, In>>) => ReadonlyArray<Query.Target>)
-        | undefined
-      readonly optimistic?:
-        | ((args: Command.ArgsOf<CommandIn<Rpc.ExtractTag<Rpcs, Tag>, In>>) => ReadonlyArray<Query.Patch>)
-        | undefined
-      readonly writes?:
-        | ((
-          success: Success<Rpc.ExtractTag<Rpcs, Tag>>,
-          args: Command.ArgsOf<CommandIn<Rpc.ExtractTag<Rpcs, Tag>, In>>
-        ) => ReadonlyArray<Query.Write>)
-        | undefined
-    }
+    & CommandOptions<Rpc.ExtractTag<Rpcs, Tag>, In, CE, GroupBy>
     & NoInfer<ArgsGiven<In> & ClientErrorGiven<Rpc.ExtractTag<Rpcs, Tag>, CE>>
 ):
   & Command.Service<
@@ -715,5 +691,4 @@ export const CommandService = <Self>() =>
     Schema.Codec<Error<Rpc.ExtractTag<Rpcs, Tag>> | CE["Type"]>,
     GroupBy
   >
-  & { readonly layer: Layer.Layer<Self, never, ClientId | Rpc.ServicesClient<Rpc.ExtractTag<Rpcs, Tag>>> } =>
-  make(Command.Service<any>(), key, options, "command")
+  & WithLayer<Self, ClientId, Rpc.ExtractTag<Rpcs, Tag>> => make(Command.Service<any>(), key, options, "command")
