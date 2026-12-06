@@ -107,20 +107,28 @@ describe("HtmlLocator", () => {
         .toHaveLength(5)
     })
 
-    it("excludes collapsed details content unless hidden is true", () => {
+    it("excludes collapsed details content unless hidden is true, looking through slots", () => {
+      const help = el("button", {}, text("Help"))
+      const summary = el("summary", {}, text("More"), help)
+      const slotBody = el("button", {}, text("Slot body"))
+      const slot: Locator.Node = { children: [summary, slotBody] }
       const closed = el(
         "details",
         {},
-        el("summary", {}, text("More"), el("button", {}, text("Help"))),
+        slot,
         el("summary", {}, el("button", {}, text("Extra"))),
         el("button", {}, text("Delete"))
       )
+      const all = ["Help", "Slot body", "Extra", "Delete"]
       const names = (tree: Locator.Node, options?: HtmlLocator.RoleOptions) =>
         HtmlLocator.queryAllByRole(tree, "button", options).map((node) => HtmlLocator.nameOf(tree, node))
       expect(names(closed)).toEqual(["Help"])
-      expect(names(closed, { hidden: true })).toEqual(["Help", "Extra", "Delete"])
-      expect(names({ ...closed, props: { open: true } })).toEqual(["Help", "Extra", "Delete"])
+      expect(names(closed, { hidden: true })).toEqual(all)
+      expect(names({ ...closed, props: { open: true } })).toEqual(all)
+      expect(names({ ...closed, attrs: { open: "" }, props: { open: false } })).toEqual(["Help"])
       expect(names({ ...closed, attrs: { hidden: "" } })).toEqual([])
+      expect(HtmlLocator.isRendered([help, summary, slot, closed])).toBe(true)
+      expect(HtmlLocator.isRendered([slotBody, slot, closed])).toBe(false)
     })
 
     it("expanded filters by explicit aria-expanded state and reports it in diagnostics", () => {

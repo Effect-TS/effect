@@ -270,8 +270,18 @@ const notShown = <N>(reader: Reader<N>, node: N): boolean => {
 const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
   reader.tag(node) === "details" && !reader.flag(node, "open")
 
-const firstSummary = <N>(reader: Reader<N>, children: ReadonlyArray<N>): N | undefined =>
-  children.find((child) => reader.isElement(child) && reader.tag(child) === "summary")
+/** Finds the first `summary` child, looking through structural wrappers such as scene slots. */
+const firstSummary = <N>(reader: Reader<N>, node: N): N | undefined => {
+  for (const child of reader.children(node)) {
+    if (reader.isElement(child)) {
+      if (reader.tag(child) === "summary") return child
+    } else if (reader.text(child) === undefined) {
+      const found = firstSummary(reader, child)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
 
 /** Approximates top-layer order with document order, including open shadow roots. */
 const topModal = <N>(reader: Reader<N>, root: N): N | undefined => {
@@ -359,13 +369,14 @@ const buildIndex = <N>(root: N): Index<N> => {
     hidden: boolean,
     inert: boolean,
     open: ReadonlyArray<N>,
-    inSection: boolean
+    inSection: boolean,
+    shownSummary?: N
   ) => {
     if (!reader.isElement(node)) {
       // A document, a fragment or a structural wrapper isn't indexed, but what it holds is.
       if (reader.text(node) === undefined) {
         for (const child of reader.children(node)) {
-          walk(child, hidden, inert, open, inSection)
+          walk(child, hidden, inert, open, inSection, shownSummary)
         }
       }
       return
@@ -374,7 +385,8 @@ const buildIndex = <N>(root: N): Index<N> => {
     // The topmost modal escapes the inertness around it, not its own.
     const inertHere = reader.flag(node, "inert") ||
       (inert && node !== modal)
-    const isHiddenHere = hidden || isHidden(reader, node)
+    const isHiddenHere = (hidden && node !== shownSummary) ||
+      isHidden(reader, node)
     const explicit = reader.attr(node, "role")?.trim().split(/\s+/)[0]
     const entry: Entry<N> = {
       node,
@@ -399,13 +411,12 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
-    const children = reader.children(node)
     const collapsed = !isHiddenHere && isClosedDetails(reader, node)
-    const summary = collapsed ? firstSummary(reader, children) : undefined
-    for (const child of children) {
+    const summary = collapsed ? firstSummary(reader, node) : undefined
+    for (const child of reader.children(node)) {
       walk(
         child,
-        isHiddenHere || (collapsed && child !== summary),
+        isHiddenHere || collapsed,
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -415,7 +426,8 @@ const buildIndex = <N>(root: N): Index<N> => {
           )
           : inertHere,
         childOpen,
-        childSection
+        childSection,
+        summary
       )
     }
   }
@@ -998,7 +1010,7 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
   return path.every((at, i) =>
     !reader.flag(at, "hidden") && reader.tag(at) !== "template" &&
     !notShown(reader, at) &&
-    (i === 0 || !isClosedDetails(reader, at) || firstSummary(reader, reader.children(at)) === path[i - 1])
+    (i === 0 || !isClosedDetails(reader, at) || path.includes(firstSummary(reader, at)!))
   )
 }
 
