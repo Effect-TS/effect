@@ -38,6 +38,97 @@ describe("RouterStack.follow", () => {
     })
     assert.deepStrictEqual(ids(stack), [0, 2, 3])
   })
+
+  it("tracks sparse history indices and keeps dense stacks unchanged", () => {
+    const person = (id: number) => AppRoute.Person({ params: { id } })
+    const schema = RouterStack.Stack(AppRoute)
+    const dense = RouterStack.follow(AppRoute, [{ id: 0, route: AppRoute.Home() }], {
+      index: 1,
+      id: 1,
+      route: person(1)
+    })
+    assert.deepStrictEqual(Schema.encodeSync(schema)(dense), [
+      { id: 0, route: AppRoute.Home() },
+      { id: 1, route: person(1) }
+    ])
+
+    // Gap jump preserves preceding entry and round-trips through the schema.
+    const jumped = RouterStack.follow(AppRoute, [{ id: 0, route: AppRoute.Home() }], {
+      index: 3,
+      id: 1,
+      route: person(3)
+    })
+    const decoded = Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(jumped))
+    assert.deepStrictEqual(decoded, [
+      { id: 0, route: AppRoute.Home() },
+      { id: 1, route: person(3), index: 3 }
+    ])
+
+    // Back into the gap drops index 3 while keeping index 0's id.
+    const back = RouterStack.follow(AppRoute, decoded, { index: 2, id: 2, route: person(2) })
+    assert.deepStrictEqual(back, [
+      { id: 0, route: AppRoute.Home() },
+      { id: 2, route: person(2), index: 2 }
+    ])
+
+    // Back to index 0 restores the dense shape and original id.
+    const root = RouterStack.follow(AppRoute, back, { index: 0, id: 3, route: AppRoute.Home() })
+    assert.deepStrictEqual(root, [{ id: 0, route: AppRoute.Home() }])
+  })
+
+  effectIt.effect("pops, replaces, and restores screens after mounting mid-history", () =>
+    Effect.gen(function*() {
+      const state = (index: number) => ({ "effect/ui": { index } })
+      const history = Router.memoryHistory("/")
+      history.replace("/", state(0))
+      for (const id of [1, 2, 3]) {
+        history.push(`/people/${id}`, state(id))
+      }
+      const App = Component.define({
+        name: "MidHistoryStackApp",
+        props: Schema.Struct({ stack: RouterStack.Stack(AppRoute) }),
+        model: RouterStack.Stack(AppRoute),
+        message: RouterStack.Navigation(AppRoute)
+      }).make({
+        init: ({ props }) => props.stack,
+        update: ({ model }, navigation) => RouterStack.follow(AppRoute, model, navigation),
+        subscriptions: ({ model }) => [RouterStack.subscription(AppRoute, model, (navigation) => navigation)],
+        view: (h, stack) =>
+          h.el(
+            "main",
+            RouterStack.Screens(h, {
+              entries: stack,
+              screen: (s, { route }, covered) =>
+                s.el("section").children(`[${titleOf(route)}${covered ? " covered" : ""}]`)
+            })
+          )
+      })
+
+      yield* Effect.gen(function*() {
+        const router = yield* Router.Router
+        const root = yield* TestHost.mount(App, RouterStack.props(AppRoute))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "[Person 3]")
+
+        yield* router.back
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "[Person 2]")
+
+        yield* router.replace(AppRoute.Home())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "[Home]")
+        const homeId = root.model()![0]!.id
+
+        yield* router.push(AppRoute.Person({ params: { id: 4 } }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "[Home covered][Person 4]")
+
+        yield* router.back
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "[Home]")
+        assert.strictEqual(root.model()![0]!.id, homeId)
+      }).pipe(Effect.provide(Router.memory({ routes: AppRoute, history })), Effect.scoped)
+    }).pipe(Effect.provide(TestHost.layer())))
 })
 
 describe("RouterStack.layer", () => {
