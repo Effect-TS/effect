@@ -2117,7 +2117,7 @@ export const orElse: {
   transform(
     self,
     (parse: Parse<A>, alternatives): Parse<A | B> => (args: ParsedArgs) =>
-      Effect.catch(parse(args), () => (alternatives[0]!() as Parse<B>)(args)),
+      Effect.catch(parse(args), (error) => parseAlternative(alternatives[0]!() as Parse<B>, args, error)),
     [orElse]
   ))
 
@@ -2163,9 +2163,9 @@ export const orElseResult: {
     (parse: Parse<A>, alternatives): Parse<Result.Result<A, B>> => (args: ParsedArgs) =>
       Effect.catch(
         Effect.map(parse(args), ([leftover, value]) => [leftover, Result.succeed(value)] as const),
-        () =>
+        (error) =>
           Effect.map(
-            (alternatives[0]!() as Parse<B>)(args),
+            parseAlternative(alternatives[0]!() as Parse<B>, args, error),
             ([leftover, value]) => [leftover, Result.fail(value)] as const
           )
       ),
@@ -2176,6 +2176,12 @@ export const orElseResult: {
 // =============================================================================
 // Parsing Utilities
 // =============================================================================
+
+// Preserve the primary validation error so an absent alternate cannot trigger a default.
+const parseAlternative = <A>(parse: Parse<A>, args: ParsedArgs, error: CliError.CliError): ReturnType<Parse<A>> =>
+  error._tag === "MissingOption" || error._tag === "MissingArgument"
+    ? parse(args)
+    : Effect.catchTag(parse(args), ["MissingOption", "MissingArgument"], () => Effect.fail(error))
 
 const parsePositional: <A>(
   name: string,
