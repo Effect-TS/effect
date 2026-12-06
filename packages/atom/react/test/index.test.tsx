@@ -32,6 +32,94 @@ describe("atom-react", { concurrent: false }, () => {
     registry = AtomRegistry.make()
   })
 
+  describe("RegistryProvider", () => {
+    test.each(["visible", "hidden"] as const)(
+      "preserves its registry across Activity toggles when initially %s",
+      async (mode) => {
+        const persistent = Atom.make(0).pipe(Atom.keepAlive)
+        const idle = Atom.make(0)
+        const registries = new Set<AtomRegistry.AtomRegistry>()
+        function Reader() {
+          registries.add(React.useContext(RegistryContext))
+          return <span data-testid="registry-value">{useAtomValue(persistent)}:{useAtomValue(idle)}</span>
+        }
+
+        const provider = (
+          <RegistryProvider defaultIdleTTL={20} timeoutResolution={10}>
+            <Reader />
+          </RegistryProvider>
+        )
+        const tree = (visibility: typeof mode) => (
+          <React.StrictMode>
+            <React.Activity mode={visibility}>{provider}</React.Activity>
+          </React.StrictMode>
+        )
+        vi.useFakeTimers()
+        try {
+          const view = render(tree(mode))
+          if (mode === "hidden") {
+            await act(() => vi.advanceTimersByTimeAsync(600))
+            view.rerender(tree("visible"))
+          }
+          const current = registries.values().next().value!
+          act(() => {
+            current.set(persistent, 42)
+            current.set(idle, 7)
+          })
+          expect(screen.getByTestId("registry-value").textContent).toBe("42:7")
+
+          view.rerender(tree("hidden"))
+          await act(() => vi.advanceTimersByTimeAsync(600))
+          view.rerender(tree("visible"))
+          expect(screen.getByTestId("registry-value").textContent).toBe("42:0")
+          expect(registries).toEqual(new Set([current]))
+
+          view.unmount()
+          await act(() => vi.advanceTimersByTimeAsync(600))
+          expect(() => current.get(persistent)).toThrow("registry is disposed")
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
+    test("disposes an initially hidden provider on unmount without disposing its replacement", async () => {
+      const atom = Atom.make(0).pipe(Atom.keepAlive)
+      const registries = new Set<AtomRegistry.AtomRegistry>()
+      function Reader() {
+        registries.add(React.useContext(RegistryContext))
+        useAtomValue(atom)
+        return null
+      }
+
+      const provider = (
+        <RegistryProvider>
+          <Reader />
+        </RegistryProvider>
+      )
+      vi.useFakeTimers()
+      try {
+        const hidden = render(<React.Activity mode="hidden">{provider}</React.Activity>)
+        const first = registries.values().next().value!
+        expect(first.get(atom)).toBe(0)
+        hidden.unmount()
+
+        const replacement = render(provider)
+        const second = Array.from(registries)[1]!
+        expect(second).not.toBe(first)
+        await act(() => vi.advanceTimersByTimeAsync(499))
+        expect(first.get(atom)).toBe(0)
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(() => first.get(atom)).toThrow("registry is disposed")
+        expect(second.get(atom)).toBe(0)
+        replacement.unmount()
+        await act(() => vi.advanceTimersByTimeAsync(600))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe("runtime", () => {
     test("can inject test layers", () => {
       class TheNumber extends Context.Service<TheNumber>()("TheNumber", {
