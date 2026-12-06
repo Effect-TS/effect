@@ -423,6 +423,7 @@ const TrackVirtualGrid = Mount.makeStream(
                   offset: now[i].start,
                   height: now[i].height,
                   length: now[i].length,
+                  anchor: null,
                   scrolling
                 })
               ]
@@ -688,7 +689,9 @@ export const VirtualGrid = Html.component({
       const { first, fresh, last, offsetOf, request, total, waiting } = plan
       if (request === null) return { first, last, fresh, request, waiting }
       const { index, offset, scrollTo } = request
-      const start = index === null ? offset ?? total : offsetOf(index)
+      const start = index === null
+        ? offset ?? total
+        : offsetOf(index) + (offset ?? 0)
       return {
         first,
         last,

@@ -101,6 +101,11 @@
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
  *
+ * To come back to a place after a remount, save `first` and `firstOffset`
+ * from `Scrolled` and request `Key` or `Index` with that `offset`. An
+ * `Offset` target would land elsewhere, since the items above are only
+ * estimated by then.
+ *
  * `End()`, `atEnd` and `followEnd` use the `viewport` part's scroll limit,
  * including padding and content after the list. With `scrollContainer` or
  * page scrolling, they use the list's end instead.
@@ -227,7 +232,8 @@ const layoutAttributes = ["class", "style", "hidden", "open"]
 
 /**
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
- * from the top of the list, or the end of the list.
+ * from the top of the list, or the end of the list. An item's `offset` in
+ * pixels shifts the span `align` places.
  *
  * @stability experimental
  * @category models
@@ -368,6 +374,9 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * `offset` measures how far the viewport's top is past the first item's top,
  * in the units of an `Offset` scroll target. `height` is the viewport's
  * height, and `length` is the list's height from its first item's top.
+ *
+ * `firstOffset` is how far the viewport's top is into `first`, the
+ * `offset` of an `Index` or `Key` target that comes back to it.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -632,9 +641,19 @@ const TrackVirtualList = Mount.makeStream(
           }
         }
 
+        const above = () => viewport === null && placement(box().top) > 0.5
+        // The list's start stands in while the list is below the top of the page.
+        const anchorOf = (start: number) => above() ? { index: 0, key: null, offset: start } : anchorAt(start)
+
         const sendMetrics = (next: Tracked) => {
           tracked = next
-          send(Virtualizer.Message.ScrolledViewport({ ...next, scrolling }))
+          send(
+            Virtualizer.Message.ScrolledViewport({
+              ...next,
+              anchor: hidden() ? null : anchorOf(next.offset),
+              scrolling
+            })
+          )
         }
 
         const report = (scrolled: VirtualListScrollTo | null) => {
@@ -651,12 +670,11 @@ const TrackVirtualList = Mount.makeStream(
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
-          const above = viewport === null && placement(box().top) > 0.5
           const unchanged = reported !== null &&
             Virtualizer.same(height, reported.height) &&
             atStart === reported.atStart &&
             atEnd === reported.atEnd && overflowing === reported.overflowing &&
-            above === reported.above
+            above() === reported.above
           if (
             scrolled === null && unchanged &&
             (Virtualizer.same(start, reported!.start) ||
@@ -668,7 +686,7 @@ const TrackVirtualList = Mount.makeStream(
             ) sendMetrics(next)
             return
           }
-          reported = { start, height, atStart, atEnd, overflowing, above }
+          reported = { start, height, atStart, atEnd, overflowing, above: above() }
           tracked = next
           send(
             Virtualizer.Message.MovedViewport({
@@ -678,9 +696,7 @@ const TrackVirtualList = Mount.makeStream(
               atEnd,
               overflowing,
               length,
-              anchor: above
-                ? { index: 0, key: null, offset: start }
-                : anchorAt(start),
+              anchor: anchorOf(start),
               scrolled
             })
           )
@@ -1036,10 +1052,11 @@ const TrackVirtualList = Mount.makeStream(
             )
             if (item === undefined) return
             const { bottom, top } = placedAt(item)
+            const into = offset ?? 0
             scrollBy(
               Virtualizer.alignedStart(
-                top,
-                bottom,
+                top + into,
+                bottom + into,
                 view.top,
                 view.height,
                 scrollTo.align ?? "start"
