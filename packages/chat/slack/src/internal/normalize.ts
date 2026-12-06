@@ -39,6 +39,21 @@ export interface Identity {
   readonly botId?: string | undefined
 }
 
+/**
+ * The `metadata` Slack stores on a message, when a read asked for
+ * `include_all_metadata`.
+ *
+ * @internal
+ */
+export const metadataOf = (raw: unknown): {
+  readonly eventType: string
+  readonly payload: JsonObject
+} | undefined => {
+  const found = object(raw, "metadata")
+  const eventType = string(found, "event_type")
+  return eventType === undefined ? undefined : { eventType, payload: object(found, "event_payload") ?? {} }
+}
+
 /** @internal */
 export interface MessageContext extends Identity {
   readonly team: string

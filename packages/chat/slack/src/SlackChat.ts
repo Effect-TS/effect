@@ -105,6 +105,10 @@ export interface SlackUser {
  *   reads are retried on the next access. `botId` is `undefined` when
  *   the response omits `bot_id`.
  * - `user` calls `users.info` each time. Nothing is cached.
+ * - `findPosts` returns the app's own messages in `thread` whose metadata
+ *   equals `metadata`, oldest first. It makes one history request, so a
+ *   miss costs one request even under the rate limit for apps outside the
+ *   Marketplace. See `SlackChat.metadata` for recovering an uncertain post.
  * - `interaction` is the entry for a decoded Interactivity `payload`
  *   (`block_actions` or `view_submission`), as `DiscordChat.interaction`
  *   is for Discord, and for a slash command: the form fields of its
@@ -167,6 +171,11 @@ export class SlackChat extends Context.Service<SlackChat, {
   readonly botUserId: Effect.Effect<string, ChatError>
   readonly botId: Effect.Effect<string | undefined, ChatError>
   readonly user: (id: string) => Effect.Effect<SlackUser, ChatError>
+  readonly findPosts: (
+    thread: ChatThread,
+    metadata: SlackMetadata,
+    options?: { readonly after?: string | undefined }
+  ) => Effect.Effect<ReadonlyArray<ChatMessage>, ChatError>
   readonly interaction: (payload: unknown, options?: {
     /** The handler's share of Slack's 3 seconds. Default 2.5 seconds. */
     readonly deadline?: Duration.Duration | undefined
@@ -309,7 +318,7 @@ export const layer = (options: {
       })
       const botUserId = Effect.map(identity, (found) => found.botUserId)
       const botId = Effect.map(identity, (found) => found.botId)
-      const { adapter, answer, user } = Adapter.make({
+      const { adapter, answer, user, findPosts } = Adapter.make({
         api,
         http,
         botToken: options.botToken,
@@ -319,7 +328,7 @@ export const layer = (options: {
       })
       yield* registry.register(adapter)
       const interaction = Interactions.make({ api, teamId: options.teamId, answer })
-      return SlackChat.of({ teamId: options.teamId, botUserId, botId, user, interaction })
+      return SlackChat.of({ teamId: options.teamId, botUserId, botId, user, findPosts, interaction })
     })
   ).pipe(Layer.provideMerge(WebApi.layer({ botToken: options.botToken })))
 
@@ -683,57 +692,55 @@ export const withPostOptions: {
  *
  * **When to use**
  *
- * Use to recover a post that failed with `retry: "uncertain"`. Stamp each
- * post with an id you choose through `withPostOptions({ metadata })`, then
- * look for that id in recent history before deciding what to do.
+ * Use to recover a post that failed with `retry: "uncertain"`. Stamp the
+ * post with metadata that identifies it through `withPostOptions`, then look
+ * for the stamp with `SlackChat.findPosts` before deciding what to do.
  *
  * **Details**
  *
  * - `fetchMessage` and `history` ask Slack for `include_all_metadata`,
  *   which needs no scope beyond the `*:history` ones. An inbound event's
  *   message has metadata only when Slack sent it with the event.
- * - Look in one page of `history`: `forward` from an earlier message in a
- *   thread, `backward` capped with `Stream.take` in a channel.
+ * - `findPosts` reads one page: in a thread, the replies after `after`,
+ *   oldest first; in a channel, the newest messages. In a thread, pass a
+ *   message known to precede the post, such as the one being answered.
  *
  * **Gotchas**
  *
- * - Any app can write metadata, and every app and member of the workspace can
- *   read it. Check `author.isSelf`, and never put a secret in it.
+ * - Every app and member of the workspace can read metadata, so never put a
+ *   secret in it. `findPosts` only returns the app's own messages.
+ * - Give each logical post its own stamp: every part of a `ChatMarkdown`
+ *   reply carries the same one, so `findPosts` returns all of them.
  * - A miss does not make a resend safe. The write may still be in flight, the
- *   read may stop short, and Slack still posts a message whose metadata it
- *   drops, for example one that fails the schema declared in the app manifest.
+ *   post may be past the page, and Slack still posts a message whose metadata
+ *   it drops, for example one that fails the schema declared in the app
+ *   manifest.
  * - For a post with files, a hit confirms the message, not its attachments.
  *
- * **Example** (Finding a reply after an uncertain post)
+ * **Example** (Finding a post after an uncertain failure)
  *
  * ```ts
  * import { SlackChat } from "@effect/chat-slack"
- * import { Effect, Option, Stream } from "effect"
- * import { Chat, type ChatMessage, type ChatThread } from "effect/chat"
+ * import { Effect } from "effect"
+ * import { Chat, type ChatThread } from "effect/chat"
  *
  * // `before` is a message in the thread known to precede the post,
  * // such as the message being answered.
  * const reply = Effect.fnUntraced(
  *   function*(thread: ChatThread.ChatThread, before: string, outboxId: string) {
  *     const chat = yield* Chat.Chat
- *     const isOurs = (message: ChatMessage.ChatMessage) =>
- *       message.author.isSelf &&
- *       Option.exists(SlackChat.metadata(message), (metadata) => metadata.payload.outboxId === outboxId)
+ *     const slack = yield* SlackChat.SlackChat
+ *     const stamp = { eventType: "outbox_post", payload: { outboxId } }
  *     return yield* chat.post(thread, { markdown: "Done" }).pipe(
- *       SlackChat.withPostOptions({ metadata: { eventType: "outbox_post", payload: { outboxId } } }),
+ *       SlackChat.withPostOptions({ metadata: stamp }),
  *       Effect.map((posted) => posted.id),
  *       Effect.catchIf(
  *         (error) => error.retry === "uncertain",
  *         (error) =>
- *           chat.history(thread, { direction: "forward", from: before }).pipe(
- *             Stream.take(15),
- *             Stream.filter(isOurs),
- *             Stream.runHead,
- *             // On a miss, the post stays uncertain.
- *             Effect.flatMap(Option.match({
- *               onNone: () => Effect.fail(error),
- *               onSome: (message) => Effect.succeed(message.id)
- *             }))
+ *           slack.findPosts(thread, stamp, { after: before }).pipe(
+ *             // A miss or a failed lookup leaves the post uncertain.
+ *             Effect.catch(() => Effect.succeed([])),
+ *             Effect.flatMap((found) => found.length > 0 ? Effect.succeed(found[0].id) : Effect.fail(error))
  *           )
  *       )
  *     )
@@ -745,13 +752,8 @@ export const withPostOptions: {
  * @category accessors
  * @since 4.2.1
  */
-export const metadata = (message: ChatMessage): Option.Option<SlackMetadata> => {
-  const found = Json.object(message.raw, "metadata")
-  const eventType = Json.string(found, "event_type")
-  return eventType === undefined
-    ? Option.none()
-    : Option.some({ eventType, payload: Json.object(found, "event_payload") ?? {} })
-}
+export const metadata = (message: ChatMessage): Option.Option<SlackMetadata> =>
+  Option.fromUndefinedOr(Normalize.metadataOf(message.raw))
 
 /**
  * A Slack emoji name, with or without colons and with at most one skin tone

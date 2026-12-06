@@ -24,6 +24,7 @@ import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import type * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Option from "effect/Option"
@@ -32,7 +33,7 @@ import * as Result from "effect/Result"
 import type * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as Str from "effect/String"
-import type { SlackUser } from "../SlackChat.ts"
+import type { SlackMetadata, SlackUser } from "../SlackChat.ts"
 import type { SlackWebApi } from "../SlackWebApi.ts"
 import * as Address from "./address.ts"
 import * as Errors from "./errors.ts"
@@ -550,6 +551,45 @@ export const make = (options: {
       return direction === "backward" ? stream : reversed(stream)
     }))
 
+  /** The app's own messages stamped with `stamp`, from one page of history, oldest first. */
+  const findPosts = Effect.fnUntraced(function*(
+    thread: ChatThread,
+    stamp: SlackMetadata,
+    findOptions?: { readonly after?: string | undefined }
+  ) {
+    const op = "findPosts"
+    const parts = yield* resolve(op, thread)
+    const identity = yield* options.identity
+    const after = findOptions?.after
+    const bound = after === undefined ? {} : { oldest: after }
+    const answer = yield* parts.threadTs === undefined
+      ? call(op, "conversations.history", {
+        channel: parts.channel,
+        limit: pageSize,
+        include_all_metadata: true,
+        ...bound
+      })
+      : call(op, "conversations.replies", {
+        channel: parts.channel,
+        ts: parts.threadTs,
+        limit: pageSize,
+        include_all_metadata: true,
+        ...bound
+      })
+    const context = { ...identity, team: teamId, channel: parts.channel }
+    const found: Array<ChatMessage> = []
+    for (const raw of messages(answer)) {
+      const message = Normalize.message(raw, context)
+      if (
+        message === undefined || !message.author.isSelf || message.thread.id !== thread.id ||
+        (after !== undefined && Address.compareTs(message.id, after) <= 0)
+      ) continue
+      const metadata = Normalize.metadataOf(raw)
+      if (metadata?.eventType === stamp.eventType && Equal.equals(metadata.payload, stamp.payload)) found.push(message)
+    }
+    return found.sort((x, y) => Address.compareTs(x.id, y.id))
+  })
+
   // Native stream
 
   /**
@@ -995,5 +1035,5 @@ export const make = (options: {
     getUser
   }
 
-  return { adapter, user, answer }
+  return { adapter, user, answer, findPosts }
 }
