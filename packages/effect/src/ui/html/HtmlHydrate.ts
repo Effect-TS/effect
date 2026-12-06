@@ -135,7 +135,6 @@ type HeldProp = readonly [inst: Kernel.Instance, env: Kernel.Env, name: string, 
 
 class Edits {
   readonly adopted = new WeakSet<Node>()
-  readonly controlled = new WeakSet<Element>()
   /** Server defaults captured before adoption rewrites attributes. */
   readonly defaults = new WeakMap<Node, unknown>()
   readonly edited = new Set<Element>()
@@ -173,30 +172,34 @@ class Edits {
     const entry = this.held.get(node)
     if (entry === undefined || entry[2] !== name) return false
     const [inst, env, , held] = entry
-    if (
-      value === undefined || inst.closed || inst.env !== env ||
-      env.ctx !== undefined || env.cause !== undefined
-    ) {
+    if (inst.closed || inst.env !== env || env.ctx !== undefined || env.cause !== undefined) {
       this.held.delete(node)
       return false
     }
-    if (!Object.is(held, value)) {
+    if (value === undefined) {
+      // Released: the field is now uncontrolled, measured from what the view left.
+      this.held.delete(node)
+      this.setProp(node, name, value)
+      this.release(node, name, true)
+    } else if (!Object.is(held, value)) {
       this.setProp(node, name, value)
       this.release(node, name, true)
       this.held.set(node, [inst, env, name, value])
     }
     return true
   }
-  /** Writes the bound value back to each of `control`'s held nodes, keeping an edit. */
-  reclaim(env: Kernel.Env, control: Element): void {
+  /** Writes `node`'s held binding back, keeping an edit. */
+  reclaim(env: Kernel.Env, node: Node): void {
+    const entry = this.held.get(node)
+    if (entry === undefined || entry[1] !== env) return
+    this.held.delete(node)
+    const [inst, , name, value] = entry
+    if (!inst.closed && inst.env === env) this.write(node, name, value)
+  }
+  /** Whether the view binds what the user changes on `control` or, for a select, on its options. */
+  bound(control: Element): boolean {
     const nodes = control.localName === "select" ? [control, ...(control as HTMLSelectElement).options] : [control]
-    for (const node of nodes) {
-      const entry = this.held.get(node)
-      if (entry === undefined || entry[1] !== env) continue
-      this.held.delete(node)
-      const [inst, , name, value] = entry
-      if (!inst.closed && inst.env === env) this.write(node, name, value)
-    }
+    return nodes.some((node) => this.held.has(node) || written.get(node)?.has(userProp(node)!) === true)
   }
   write(node: Node, name: string, value: unknown, report = true): void {
     if (this.patched(node, name, value)) return
@@ -235,9 +238,7 @@ class Edits {
   keeps(node: Node, name: string, value: unknown, report = true): boolean {
     if (name !== userProp(node)) return false
     const control = controlOf(node)
-    if (!this.adopted.has(control)) return false
-    this.controlled.add(control)
-    if (!this.wasChanged(control)) return false
+    if (!this.adopted.has(control) || !this.wasChanged(control)) return false
     if (
       !this.edited.has(control) &&
       (node as any)[name] === (value === undefined ? emptyValue(name) : value)
@@ -245,10 +246,12 @@ class Edits {
     if (report) this.edited.add(control)
     return true
   }
-  check(control: Element, controlled = this.controlled.has(control)): void {
-    if (!controlled && !this.edited.has(control) && this.wasChanged(control)) this.edited.add(control)
+  check(control: Element): void {
+    if (!this.edited.has(control) && !this.bound(control) && this.wasChanged(control)) this.edited.add(control)
   }
-  defer(env: Kernel.Env, control: Element, inst: Kernel.Instance): void {
+  /** Reports `node`'s edits once `env`'s handlers attach; `node` is a control or a held option. */
+  defer(env: Kernel.Env, node: Element, inst: Kernel.Instance): void {
+    const control = controlOf(node)
     // Measure later edits from the client view if there was no earlier edit.
     if (!this.wasChanged(control)) this.defaults.set(control, stateOf(control))
     let pending = this.waiting.get(env)
@@ -256,7 +259,7 @@ class Edits {
       this.waiting.set(env, pending = new Map())
       this.watch(env)
     }
-    pending.set(control, inst)
+    pending.set(node, inst)
     this.base.track?.(control, true)
   }
   flush(env: Kernel.Env): void {
@@ -265,14 +268,14 @@ class Edits {
     this.waiting.delete(env)
     try {
       if (env.cause !== undefined) return
-      for (const [control, inst] of pending) {
-        if (inst.closed || !control.isConnected) continue
-        this.reclaim(env, control)
-        this.check(control)
+      for (const [node, inst] of pending) {
+        if (inst.closed || !node.isConnected) continue
+        this.reclaim(env, node)
+        if (node.localName !== "option") this.check(node)
       }
       this.report()
     } finally {
-      for (const control of pending.keys()) this.base.track?.(control, false)
+      for (const node of pending.keys()) this.base.track?.(controlOf(node), false)
     }
   }
   report(): void {
@@ -657,9 +660,10 @@ const between = (
             if (name === user && value !== undefined) edits.hold(inst, node, name, value)
           }
         }
-        if (edits.adopted.has(element) && element.localName !== "option") {
-          if (waiting) edits.defer(inst.env, element, inst)
-          else edits.check(element)
+        if (edits.adopted.has(element)) {
+          // An option is deferred only when held, as its select may belong to a live instance.
+          if (element.localName === "option" ? edits.held.has(element) : waiting) edits.defer(inst.env, element, inst)
+          else if (element.localName !== "option") edits.check(element)
         }
       }
       if (

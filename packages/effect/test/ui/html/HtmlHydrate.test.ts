@@ -1043,6 +1043,102 @@ describe("HtmlHydrate", () => {
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
       ))
+
+    it.effect("reports an edit to a field the view leaves unbound while its Layer waits", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Fields = Component.provide(
+          Html.component({
+            name: "UnboundFields",
+            props: Schema.Struct({ bound: Schema.Boolean }),
+            model: Schema.Null,
+            message: Schema.String
+          }).make({
+            init: () => null,
+            update: ($, message) => {
+              seen.push(message)
+              return $.model
+            },
+            view: (h) => {
+              const field = (name: string) => h.input.attr("name", name).on("input", ({ value }) => `${name}=${value}`)
+              const released = (name: string) => h.props.bound ? field(name).value("server") : field(name)
+              return h.form(released("released"), released("untouched"), field("unset").prop("value", undefined))
+            }
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const rendered = yield* HtmlServer.renderToHtml(Fields, { bound: true })
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        const root = yield* HtmlHydrate.hydrateEffect(Fields, { bound: true }, app, rendered.state)
+        root.setProps({ bound: false })
+        yield* tick
+        named<HTMLInputElement>(app, "released").value = "typed"
+        named<HTMLInputElement>(app, "unset").value = "typed"
+
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+
+        assert.deepStrictEqual(seen, ["released=typed", "unset=typed"])
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
+
+    it.effect("reports a live select's pre-hydration selection once when its bound options wait for a Layer", () =>
+      Effect.gen(function*() {
+        const seen: Array<string> = []
+        const Options = Component.provide(
+          Html.component({
+            name: "GatedOptions",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) =>
+              h.el("optgroup").attr("label", "Letters").children(
+                h.option.attr("value", "a").prop("selected", true).children("A"),
+                h.option.attr("value", "b").prop("selected", false).children("B")
+              )
+          }),
+          Layer.effectDiscard(Effect.suspend(() => layerGate))
+        )
+        const Picker = Html.component({
+          name: "Picker",
+          model: Schema.Null,
+          message: Schema.String
+        }).make({
+          init: () => null,
+          update: ($, message) => {
+            seen.push(message)
+            return $.model
+          },
+          view: (h) =>
+            h.select.attr("name", "pick").on("change", ({ value }) => value).children(Options(h, { key: "options" }))
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Picker, {})
+        const latch = yield* Deferred.make<void>()
+        layerGate = Deferred.await(latch)
+        const app = yield* container(rendered.html)
+        const select = named<HTMLSelectElement>(app, "pick")
+        select.value = "b"
+
+        const root = yield* HtmlHydrate.hydrateEffect(Picker, {}, app, rendered.state)
+        yield* tick
+        assert.deepStrictEqual(seen, [])
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        yield* tick
+        assert.deepStrictEqual(seen, ["b"])
+        // The options are bound again, so the selection the model didn't follow is restored.
+        assert.strictEqual(select.value, "a")
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
+        Effect.scoped
+      ))
   })
 
   describe("setProps", () => {
