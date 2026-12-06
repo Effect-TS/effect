@@ -367,6 +367,27 @@ describe("BigDecimal", () => {
     deepStrictEqual(Object.keys(BigDecimal.normalize($("0.00"))), ["value", "scale"])
   })
 
+  it("normalize returns the same cached result through a proxy", () => {
+    const wrappers = new WeakMap<object, object>()
+    const wrap = <A extends object>(target: A): A => {
+      let wrapper = wrappers.get(target)
+      if (wrapper === undefined) {
+        wrapper = new Proxy(target, {
+          get: (target, key, receiver) => {
+            const value = Reflect.get(target, key, receiver)
+            return typeof value === "object" && value !== null ? wrap(value) : value
+          }
+        })
+        wrappers.set(target, wrapper)
+      }
+      return wrapper as A
+    }
+    for (const input of ["12.50", "0.00"]) {
+      const decimal = wrap($(input))
+      strictEqual(BigDecimal.normalize(decimal), BigDecimal.normalize(decimal))
+    }
+  })
+
   it("normalize rejects an unsafe resulting scale", () => {
     const decimal = BigDecimal.make(10n, Number.MIN_SAFE_INTEGER)
     const error = new RangeError(`Scale must be a safe integer, got ${Number.MIN_SAFE_INTEGER - 1}`)
