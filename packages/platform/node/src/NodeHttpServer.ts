@@ -1030,12 +1030,13 @@ const writeResponse = (
       return end(nodeResponse, response)
     }
     case "Raw": {
-      const piped = typeof body.body === "object" && body.body !== null && "pipe" in body.body &&
-        typeof body.body.pipe === "function"
+      const raw = body.body
+      const piped = raw instanceof ReadableStream ||
+        (typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function")
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          try: (signal) => pipeTo(body.body as Readable, nodeResponse, headers, signal),
+          try: (signal) => pipeTo(raw as Readable | ReadableStream, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
@@ -1050,7 +1051,7 @@ const writeResponse = (
           Effect.tapCause(handleCause(nodeResponse, response))
         )
       }
-      return endAndAwait(nodeResponse, body.body).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
+      return endAndAwait(nodeResponse, raw).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
     }
     case "Uint8Array": {
       writeHead(nodeResponse, response, headers)
@@ -1068,7 +1069,7 @@ const writeResponse = (
       const formHeaders = { ...headers, ...Object.fromEntries(r.headers) }
       writeHead(nodeResponse, response, formHeaders)
       return Effect.tryPromise({
-        try: (signal) => pipeTo(Readable.fromWeb(r.body as any), nodeResponse, formHeaders, signal),
+        try: (signal) => pipeTo(r.body!, nodeResponse, formHeaders, signal),
         catch: (cause) =>
           new HttpServerError({
             reason: new ResponseError({
@@ -1225,6 +1226,11 @@ const cancelResponseBody = (body: HttpServerResponse["body"]): Effect.Effect<voi
   if (stream instanceof Readable) {
     return Effect.sync(() => stream.destroy())
   }
+  if (stream instanceof ReadableStream) {
+    return Effect.sync(() => {
+      stream.cancel().catch(constVoid)
+    })
+  }
   return Effect.void
 }
 
@@ -1262,12 +1268,14 @@ const end = (
 }
 
 // Check lengths before writing: Node's strictContentLength throws uncaught inside pipeline.
+// Call after `writeHead`, so a rejected head can still cancel an unlocked Web stream.
 const pipeTo = (
-  readable: Readable,
+  source: Readable | ReadableStream,
   nodeResponse: Http.ServerResponse,
   headers: Record<string, string | Array<string>>,
   signal: AbortSignal
 ): Promise<void> => {
+  const readable = source instanceof ReadableStream ? Readable.fromWeb(source as any) : source
   const contentLength = headers["content-length"]
   if (typeof contentLength !== "string") {
     return pipeline(readable, nodeResponse, { signal })
