@@ -765,6 +765,42 @@ export const nameOf: {
 }
 
 /**
+ * An element with a role, as `accessibleElements` lists it.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.2
+ */
+export interface AccessibleElement<N> {
+  readonly node: N
+  readonly role: string
+  readonly name: string
+}
+
+/**
+ * Every element under `root`, `root` included, that has a role and isn't
+ * hidden, in document order, with its role and accessible name, as
+ * `queryAllByRole` and `nameOf` give them. It builds the accessibility index
+ * once per call, where `nameOf` builds it for each element.
+ *
+ * @stability experimental
+ * @category queries
+ * @since 4.2.2
+ */
+export const accessibleElements: {
+  (root: globalThis.Node): ReadonlyArray<AccessibleElement<globalThis.Element>>
+  (root: Locator.Node): ReadonlyArray<AccessibleElement<Locator.Node>>
+} = (root: any): ReadonlyArray<AccessibleElement<any>> => {
+  const index = buildIndex(root)
+  const out: Array<AccessibleElement<any>> = []
+  for (const entry of index.entries) {
+    if (entry.role === undefined || entry.hidden) continue
+    out.push({ node: entry.node, role: entry.role, name: computeName(index, entry) })
+  }
+  return out
+}
+
+/**
  * A `Locator` for elements with role `role` and matching `options`, to
  * combine with `Locator.inside` and the other locators.
  *
