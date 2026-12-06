@@ -479,7 +479,7 @@ export const parse = (
   let oldTip: BlockNode = document
   let lastMatched: BlockNode = document
   let allClosed = true
-  /** The outermost island whose closing fence an open comment may consume on this line. */
+  // Outermost island to close if the comment cannot consume this line's fence.
   let deferredIsland: BlockNode | undefined
   let line = ""
   let lineNumber = 0
@@ -661,7 +661,6 @@ export const parse = (
     finalize(block)
   }
   const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
-  // Ends the comment if `-->` is on this line, and reports whether Markdown follows it.
   const endComment = (comment: BlockNode): boolean => {
     const end = line.indexOf("-->", offset)
     if (end === -1) {
@@ -734,7 +733,6 @@ export const parse = (
         if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
-        // Defer to a nested comment; the fence start closes the island if the comment's containers don't continue.
         if (current().type === "comment") {
           deferredIsland ??= block
           return MATCHED
@@ -910,7 +908,8 @@ export const parse = (
       return CONTAINER
     },
     (container) => {
-      // A fence deferred to a comment, or one after `-->`, closes the islands that directly enclose it.
+      // Close a deferred island even if a list or quote ended the comment.
+      // Otherwise, a fence after `-->` closes only directly enclosing islands.
       const fence = closingFence()
       if (fence === undefined) {
         return NONE
