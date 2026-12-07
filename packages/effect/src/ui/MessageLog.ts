@@ -1441,9 +1441,10 @@ export interface Encoder {
  *
  * **Details**
  *
- * A value with a struct Schema is encoded field by field, and a field holding
- * an object is encoded once per object. Frames share those encoded fields, so
- * don't mutate logged values or frames.
+ * A struct Model's fields are encoded one by one, and a field that holds an
+ * object is encoded once per object, as Models are immutable. A frame shares
+ * the encoded fields an update kept with earlier frames, so treat frames as
+ * read-only.
  *
  * @stability experimental
  * @category Wire
@@ -1463,9 +1464,10 @@ export const makeEncoder = (options?: {
     encodeWith(
       component[field] as Schema.Top,
       `${component.definition.name}.${field}`,
-      value
+      value,
+      field === "model"
     )
-  const encodeWith = (schema: Schema.Top, id: string, value: unknown) => {
+  const encodeWith = (schema: Schema.Top, id: string, value: unknown, isModel = false) => {
     if (holdsRedactedOverlap(schema.ast)) {
       let rejected = false
       const out = guarded(() =>
@@ -1482,7 +1484,7 @@ export const makeEncoder = (options?: {
       return out
     }
     try {
-      return encodeJson(schema.ast, value)
+      return isModel ? encodeModel(schema.ast, value) : codecOf(schema.ast)(value)
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1928,8 +1930,8 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
     }
   }
 })
-/** `codecOf(ast)(value)`, reusing the encoded object fields of a struct. */
-const encodeJson = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
+/** `codecOf(ast)(value)` for a Model, reusing the encoded object fields of a struct. */
+const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
   const fields = fieldsOf(ast)
   const proto = typeof value === "object" && value !== null ? Object.getPrototypeOf(value) : undefined
   if (fields === null || (proto !== Object.prototype && proto !== null)) return codecOf(ast)(value)
@@ -2457,7 +2459,8 @@ const slotOf = (entry: WireEntry): string => {
  * buffered, and at about 8 MiB a second at most, as each write takes the
  * app's thread. A frame that leaves the buffer before it is sent is skipped,
  * and never stringified, so a slow reader gets the latest state with gaps in
- * its history.
+ * its history. A connection still gets the `Unmounted` of each instance it
+ * was sent.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2485,6 +2488,10 @@ export const socket = (url: string, options?: {
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
       const live = new Map<string, Map<string, Sent>>()
+      // Instances the current connection was sent and not yet sent unmounted.
+      const seen = new Set<string>()
+      // Their Unmounted frames that left `replay` unsent.
+      const closing = new Map<string, Sent>()
       // A queued command has no CommandStarted yet; its issuing frame is
       // the only record replay can use to restore it.
       const pending = new Map<string, Set<string>>()
@@ -2524,7 +2531,11 @@ export const socket = (url: string, options?: {
         const { owner, slot } = sent
         const tag = sent.frame._tag
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
-        if (tag === "Unmounted") return void live.delete(owner)
+        if (tag === "Unmounted") {
+          live.delete(owner)
+          if (sent.id > cursor && seen.has(owner)) closing.set(owner, sent)
+          return
+        }
         let kept = live.get(owner)
         if (isState(tag)) {
           if (kept === undefined) live.set(owner, kept = new Map())
@@ -2559,7 +2570,7 @@ export const socket = (url: string, options?: {
 
       const next = (): Sent | undefined => {
         if (backlog === undefined) {
-          backlog = []
+          backlog = Array.from(closing.values())
           for (const sent of sessions.values()) {
             if (sent.id > cursor) backlog.push(sent)
           }
@@ -2631,6 +2642,9 @@ export const socket = (url: string, options?: {
         const reader = yield* ws.reader
         cursor = 0
         backlog = undefined
+        // A new connection never sees the instances these close.
+        seen.clear()
+        closing.clear()
         yield* writer.write(hello)
         // Writes wait while the socket is congested, so frames that pile up
         // meanwhile are coalesced by `keep` rather than queued.
@@ -2644,6 +2658,10 @@ export const socket = (url: string, options?: {
             return wake.await
           }
           cursor = sent.id
+          if (sent.frame._tag === "Unmounted") {
+            seen.delete(sent.owner)
+            closing.delete(sent.owner)
+          } else if ("instance" in sent.frame) seen.add(sent.owner)
           const frame = JSON.stringify(sent.frame)
           return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
         })

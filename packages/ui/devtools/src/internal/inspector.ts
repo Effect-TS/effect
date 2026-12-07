@@ -49,6 +49,19 @@ type Emit = (
 const isObject = (value: Schema.Json): value is Schema.JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
+const placeholders = new WeakMap<object, boolean>()
+// Frames share unchanged branches, which are still compared as if decoded from JSON.
+const holdsPlaceholder = (value: Schema.Json): boolean => {
+  if (typeof value !== "object" || value === null) return false
+  let holds = placeholders.get(value)
+  if (holds === undefined) {
+    holds = MessageLog.isPlaceholder(value) ||
+      (Array.isArray(value) ? value : Object.values(value)).some(holdsPlaceholder)
+    placeholders.set(value, holds)
+  }
+  return holds
+}
+
 const walk = (
   before: Schema.Json,
   after: Schema.Json,
@@ -58,7 +71,7 @@ const walk = (
   if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
     return emit("unknown", before, after)
   }
-  if (before === after) return false
+  if (before === after && !holdsPlaceholder(before)) return false
   if (Array.isArray(before) && Array.isArray(after)) {
     const length = Math.max(before.length, after.length)
     for (let index = 0; index < length; index++) {

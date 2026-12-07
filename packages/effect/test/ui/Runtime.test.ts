@@ -4102,6 +4102,7 @@ describe("Runtime", () => {
       Effect.scoped(Effect.gen(function*() {
         const MiB = 1024 * 1024
         const sent: Array<number> = []
+        const unmounted: Array<string> = []
         let stalled = true
         let buffered = 0
         let peak = 0
@@ -4118,6 +4119,7 @@ describe("Runtime", () => {
             peak = Math.max(peak, buffered)
             const frame = JSON.parse(String(data))
             if (frame._tag !== "Hello") sent.push(frame.seq)
+            if (frame._tag === "Unmounted") unmounted.push(frame.session)
           }
         }))
         const Editor = Component.define({
@@ -4144,6 +4146,8 @@ describe("Runtime", () => {
           events: []
         }
         log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
+        // Another session's instance, which unmounts while the peer reads nothing.
+        log.record({ ...base, session: "t", _tag: "Mounted", seq: 0, model: "", adopted: false })
         yield* TestClock.adjust(16)
 
         // getGc uses Node's V8 flags, unavailable on Bun and Deno.
@@ -4167,6 +4171,7 @@ describe("Runtime", () => {
             lists: [],
             sends: []
           })
+          if (seq === 2) log.record({ ...base, session: "t", _tag: "Unmounted", seq: 1 })
           yield* TestClock.adjust(16)
         }
         assert.isBelow(peak, 4 * MiB)
@@ -4181,6 +4186,8 @@ describe("Runtime", () => {
         yield* TestClock.adjust(2_000)
         assert.strictEqual(sent.at(-1), 64)
         assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
+        // The peer knew the instance, so it learns it unmounted, though the frame left the buffer unsent.
+        assert.deepStrictEqual(unmounted, ["t"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket writes about 8 MiB a second to a reader that keeps up", () =>
@@ -4325,10 +4332,51 @@ describe("Runtime", () => {
           throw new Error("toJSON ran twice")
         }
       }
-      const any = Schema.Struct({ hook: Schema.Any, accessor: Schema.Any, rows: Schema.Any })
-      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4) })
-      assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), { hook: { a: 1 }, accessor: { a: 2 }, rows: [4] })
+      // Elements are read by index, not through an array's own iterator.
+      const silent = [5, 6]
+      Object.defineProperty(silent, Symbol.iterator, { value: function*() {} })
+      const any = Schema.Struct({ hook: Schema.Any, accessor: Schema.Any, rows: Schema.Any, silent: Schema.Any })
+      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4), silent })
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), {
+        hook: { a: 1 },
+        accessor: { a: 2 },
+        rows: [4],
+        silent: [5, 6]
+      })
       assert.strictEqual(getterReads, 1)
+
+      // Only Models are kept: other values are encoded afresh each time.
+      const Box = Component.define({
+        name: "Box",
+        model: Schema.Number,
+        message: Schema.Struct({ doc: Schema.Any })
+      }).make({
+        init: () => 0,
+        update: ($) => $.model,
+        view: (h) => h.text("box")
+      })
+      const doc = { text: "a" }
+      const sendDoc = (seq: number) =>
+        (encoder.encode({
+          _tag: "Update",
+          seq,
+          at: 0,
+          session: "s",
+          path: "/Box",
+          instance: 1,
+          component: Box,
+          source: { _tag: "Dispatch" },
+          message: { doc },
+          props: {},
+          model: 0,
+          commands: [],
+          events: [],
+          lists: [],
+          sends: []
+        }) as Extract<MessageLog.Wire, { _tag: "Update" }>).message
+      sendDoc(1)
+      doc.text = "b"
+      assert.deepStrictEqual(sendDoc(2), { doc: { text: "b" } })
     })
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
