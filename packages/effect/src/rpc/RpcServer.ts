@@ -896,29 +896,29 @@ export const make: <Rpcs extends Rpc.Any>(
             collector ? Effect.provideService(effect, Transferable.Collector, collector) : effect,
             schemas.context
           ),
-          (error) =>
-            Effect.withFiber((fiber) => {
-              const defect = Cause.die(
-                `Failed to encode response for RPC "${schemas.tag}": ${SchemaIssue.defaultFormatter(error.issue)}`
-              )
-              reportCauseUnsafe(fiber, defect)
-              encodeFailed = true
-              return Effect.failCause(defect)
-            })
+          (error) => {
+            encodeFailed = true
+            return Effect.die(
+              `Failed to encode response for RPC "${schemas.tag}": ${SchemaIssue.defaultFormatter(error.issue)}`
+            )
+          }
         ),
         (value) => send(client.id, responseEnvelope(requestId, tag, value), collector && collector.clearUnsafe())
       )
-    return Effect.catchCause(write, (cause) => {
-      client.schemas.delete(requestId)
-      // An encode failure ends the request with the defect, so the request
-      // span records it. Other failures stop the request as a cancellation.
-      return Effect.andThen(
-        sendRequestDefect(client, requestId, schemas.encodeExit, Cause.squash(cause)),
-        encodeFailed
-          ? Effect.failCause(cause)
-          : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
-      )
-    })
+    return Effect.catchCause(write, (cause) =>
+      Effect.withFiber((fiber) => {
+        client.schemas.delete(requestId)
+        const defect = Cause.squash(cause)
+        // The protocol dies with `MaxBufferSizeExceeded` for a frame over the limit.
+        const failed = encodeFailed || Predicate.isTagged(defect, "MaxBufferSizeExceeded")
+        if (failed) reportCauseUnsafe(fiber, cause)
+        // A response that cannot be sent ends the request with the defect, so the
+        // request span records it. Other failures stop the request as a cancellation.
+        return Effect.andThen(
+          sendRequestDefect(client, requestId, schemas.encodeExit, defect),
+          failed ? Effect.failCause(cause) : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
+        )
+      }))
   }
 
   const sendRequestDefect = (
@@ -1905,9 +1905,8 @@ const makeSocketProtocol: Effect.Effect<
         }
         return Effect.orDie(writer.write(encoded))
       } catch (cause) {
-        return Effect.orDie(
-          writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
-        )
+        // Only the request the response belongs to fails.
+        return Effect.die(cause)
       }
     }
     clients.set(id, { write })
@@ -1930,10 +1929,22 @@ const makeSocketProtocol: Effect.Effect<
           step: constVoid
         })
       } catch (cause) {
-        if (Predicate.isTagged(cause, "MaxBufferSizeExceeded")) {
-          return writer.write(new Socket.CloseEvent(1009, String(cause)))
-        }
-        return writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
+        // Best effort, so the connection still closes if the defect cannot be sent.
+        const sendDefect = Effect.ignoreCause(
+          Effect.suspend(() => write(ResponseDefectEncoded(encodeDefectUnsafe(cause))))
+        )
+        return Effect.logError("Error decoding RPC message", cause).pipe(
+          Effect.andThen(sendDefect),
+          Effect.andThen(
+            // The rest of the stream cannot be framed after a rejected frame.
+            Predicate.isTagged(cause, "MaxBufferSizeExceeded")
+              ? Effect.andThen(
+                Effect.ignore(writer.write(new Socket.CloseEvent(1009, String(cause)))),
+                Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1009 }) }))
+              )
+              : Effect.void
+          )
+        )
       }
     }
 
@@ -1947,7 +1958,8 @@ const makeSocketProtocol: Effect.Effect<
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
-      Effect.orDie
+      Effect.orDie,
+      Effect.annotateLogs({ module: "RpcServer", method: "makeSocketProtocol" })
     )
   })
 

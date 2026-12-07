@@ -52,6 +52,7 @@ declare const NeedsBoth: Component.Component<
 // Two Layers a factory chooses between: only `A` is in both, and each needs a service of its own.
 declare const adminLayer: Layer.Layer<A | B, never, CA>
 declare const guestLayer: Layer.Layer<A, never, CB>
+declare const needsCache: Layer.Layer<A, never, Query.Cache>
 declare const NeedsFailed: Component.Component<
   "NeedsFailed",
   { readonly admin: boolean },
@@ -394,6 +395,13 @@ describe("Component", () => {
       expect<Component.Requirements<typeof Provided>>().type.toBe<
         Query.Cache | Scope.Scope
       >()
+    })
+
+    it("never requires Query.Cache for a provided Layer", () => {
+      const Single = Component.provide(NeedsBoth, needsCache)
+      const Listed = Component.provide(NeedsBoth, [needsCache])
+      expect<Component.Requirements<typeof Single>>().type.toBe<B>()
+      expect<Component.Requirements<typeof Listed>>().type.toBe<B>()
     })
   })
 

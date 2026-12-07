@@ -52,6 +52,7 @@ import { EntityReaper } from "effect/cluster/internal/entityReaper"
 import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
+import { SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
   BoomError,
@@ -2433,6 +2434,143 @@ describe.concurrent("Sharding", () => {
       )))
   )
 })
+
+describe("Sharding transaction retries", { concurrent: false }, () => {
+  it.effect("runs only the request again after a transient defect", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => recordAttempt(calls, payload.id, 2)
+          })
+        ),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "flaky" })), "flaky")
+        assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves other failures as the reply without running the request again", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) =>
+            Effect.suspend(() => {
+              calls.push(payload.id)
+              // Only a retryable `SqlError` defect runs the request again,
+              // not a typed failure or another error marked retryable.
+              return payload.id === "typed" ? Effect.fail(new RetryableError()) : Effect.die(new RetryableError())
+            })
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
+        const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
+        assert.strictEqual(typed._tag, "RetryableError")
+        assert.deepStrictEqual(calls, ["defect", "typed"])
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves a client interrupt that arrives during the backoff", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      const saving = Latch.makeUnsafe()
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* TransactionEntity.client)("1")
+        const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(calls.length, 1)
+        yield* Fiber.interrupt(fiber).pipe(Effect.forkChild)
+        // The backoff ends while the interrupt is still being saved.
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 0)
+        yield* saving.open
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 1)
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        saveReply: (reply) => Effect.andThen(saving.await, storage.saveReply(reply))
+      }))))
+    }))
+
+  it.effect("saves the defect when the transaction adds an interrupt", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "flaky" })))))
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        withTransaction: (effect) =>
+          Effect.catchCause(
+            storage.withTransaction(effect),
+            (cause) => Effect.failCause(Cause.combine(cause, Cause.interrupt()))
+          )
+      }))))
+    }))
+})
+
+// Marked retryable, but not a `SqlError`.
+class RetryableError extends Schema.TaggedError<RetryableError>()("RetryableError", {}) {
+  get isRetryable() {
+    return true
+  }
+}
+
+const TransactionEntity = Entity.make("TransactionRetry", [
+  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: RetryableError })
+    .annotate(ClusterSchema.Persisted, true)
+    .annotate(ClusterSchema.WithTransaction, true)
+])
+
+// Records an attempt, dying with a deadlock for the first `failures` attempts.
+const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
+  Effect.suspend(() =>
+    calls.push(id) <= failures
+      ? Effect.die(new SqlError.SqlError({ reason: new SqlError.DeadlockError({ cause: "deadlock" }) }))
+      : Effect.succeed(id)
+  )
+
+const TransactionSharding = <R>(
+  entityLayer: Layer.Layer<never, never, R>,
+  override?: (storage: MessageStorage.MessageStorage["Service"]) => Partial<MessageStorage.MessageStorage["Service"]>
+) =>
+  entityLayer.pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({ ...storage, ...override?.(storage) })),
+    Layer.provideMerge(MessageStorage.layerMemory),
+    Layer.provide(TestShardingConfig)
+  )
 
 // Memory storage that discards replies saved inside a failed transaction, like
 // a SQL rollback. `wrap` runs around each transaction with its 1-based attempt.

@@ -36,17 +36,14 @@ export const raiseAbove = (shown: Element): void => {
   }
 }
 
-// A view transition can delay showing the portal until after its mount starts.
-// Raise kept elements only after the portal enters the top layer.
+// A view transition can delay showing the portal, and a new source shows it
+// again. Raise kept elements each time it enters the top layer.
 export const raiseAboveShown = (shown: Element, signal: AbortSignal): void => {
   if (!shown.hasAttribute("popover")) return
-  if (showing(shown as HTMLElement)) return raiseAbove(shown)
-  const opens = (event: Event) => {
-    if ((event as ToggleEvent).newState !== "open") return
-    shown.removeEventListener("beforetoggle", opens)
-    queueMicrotask(() => raiseAbove(shown))
-  }
-  shown.addEventListener("beforetoggle", opens, { signal })
+  if (showing(shown as HTMLElement)) raiseAbove(shown)
+  shown.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState === "open") queueMicrotask(() => raiseAbove(shown))
+  }, { signal })
 }
 
 const boxReset =
@@ -64,16 +61,21 @@ export const dialogPortal = "[data-dialog-portal]"
 
 export const atDocumentOrigin = "position:absolute;inset:0 auto auto 0"
 
-// A popup in the top layer is a manual popover. One drawn in place, with
-// `topLayer: false`, is an ordinary element, `hidden` while it doesn't show.
+// A popup in the top layer is a manual popover, shown from `source`, an id.
+// One drawn in place, with `topLayer: false`, is an ordinary element,
+// `hidden` while it doesn't show.
 export const layered = <
   B extends {
     readonly attr: (name: string, value: string | undefined) => B
-    readonly popover: (mode: "manual", open: boolean) => B
+    readonly popover: (
+      mode: "manual",
+      open: boolean,
+      options?: { readonly source?: string | undefined }
+    ) => B
   }
->(builder: B, topLayer: boolean, shown: boolean): B =>
+>(builder: B, topLayer: boolean, shown: boolean, source?: string): B =>
   topLayer
-    ? builder.popover("manual", shown)
+    ? builder.popover("manual", shown, { source })
     : builder.attr("hidden", flag(!shown))
 
 // The box of a portal drawn in place: no box of its own, and no containing

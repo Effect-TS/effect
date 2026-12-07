@@ -126,9 +126,10 @@ const kinds: { readonly [K in Kind]: null } = {
  * **Details**
  *
  * `kind` is the `HttpClientError` reason for HTTP failures, and the reason's
- * tag for socket, worker and protocol failures. `status` is present when an
- * HTTP failure has a response, and `code` when a socket closed with one. The
- * `message` getter derives the same text before and after serialization.
+ * tag for socket, worker and protocol failures. `status` is the HTTP status
+ * of a failed request or rejected WebSocket upgrade, when known, and `code`
+ * the close code of a closed socket. The `message` getter derives the same
+ * text before and after serialization.
  *
  * @stability experimental
  * @category errors
@@ -154,7 +155,11 @@ const toUiRpcError = (error: unknown) => {
       ?.status
     return new UiRpcError({ kind: reason.kind, status: Number.isInteger(status) ? status as number : undefined })
   }
-  return new UiRpcError({ kind: reason._tag, code: reason._tag === "SocketCloseError" ? reason.code : undefined })
+  return new UiRpcError({
+    kind: reason._tag,
+    status: reason._tag === "SocketOpenError" ? reason.status : undefined,
+    code: reason._tag === "SocketCloseError" ? reason.code : undefined
+  })
 }
 
 /**

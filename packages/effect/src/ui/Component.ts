@@ -4942,14 +4942,15 @@ export interface LocalOption {
 
 /**
  * `C` with `ROut` provided and `RIn` required instead. Name, Model and message
- * are kept, so paths and story tests don't change.
+ * are kept, so paths and story tests don't change. `Query.Cache` is left out
+ * of `RIn`: the runtime supplies it wherever a provided Layer is built.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type Provided<C, ROut, RIn> = C extends unknown
-  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | Exclude<RIn, Query.Cache>>
   : never
 
 // `C` requiring `R` instead, with everything else kept. Callers distribute over `C` first, so each member of a
@@ -4970,8 +4971,8 @@ type Requiring<C, R> = C extends Component<
 /**
  * Services that a Layer given to `provide` cannot remove from a component's
  * requirements because the runtime owns them or reads them once at mount.
- * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
- * component subtree.
+ * `Query.Cache` is one of them through `Command.FrameworkService`, though
+ * `Query.layer()` still supplies a cache to a component subtree at runtime.
  *
  * @stability experimental
  * @category utility types
@@ -5674,8 +5675,9 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
 /**
  * The result of `provide(C, list)`. Removes shared-state requirements satisfied by
  * listed providers and service requirements guaranteed by listed Layers, except
- * `RuntimeService`. Retains unmet requirements of the host, providers and Layers;
- * providers can read earlier entries in the list.
+ * `RuntimeService`. Retains unmet requirements of the host, providers and Layers,
+ * except `Query.Cache`, which the runtime supplies; providers can read earlier
+ * entries in the list.
  *
  * @stability experimental
  * @category utility types
@@ -5689,7 +5691,7 @@ type ListRequirements<R, L> = L extends unknown ?
       Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
       Exclude<LayersProvide<L>, RuntimeService>
     >
-    | ProvideInput.Services<L>
+    | Exclude<ProvideInput.Services<L>, Query.Cache>
   : never
 
 // Count only guaranteed services: spreads may be empty, and union entries supply only common outputs.
