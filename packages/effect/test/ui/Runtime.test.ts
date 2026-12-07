@@ -7362,6 +7362,40 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "1|3")
       })))
 
+    it.effect("a captured root cache invalidated after unmount builds no cache", () =>
+      Effect.gen(function*() {
+        let listeners = 0
+        const signal: Query.Signal = {
+          get: () => true,
+          subscribe: () => {
+            listeners++
+            return () => {
+              listeners--
+            }
+          }
+        }
+        let cache: Query.Cache["Service"] | undefined
+        const App = Component.provide(
+          Component.define({ name: "App", model: Schema.Struct({}), message: Schema.Never }).make({
+            init: () => ({}),
+            update: {},
+            view: (h) => h.text("app")
+          }),
+          Layer.effectDiscard(Query.Cache.useSync((captured) => (cache = captured)))
+        )
+        const host = TestHost.makeHost()
+        const scope = yield* Scope.make()
+        yield* Renderer.mount(App, {}, host.createElement("#app", {})).pipe(
+          Scope.provide(scope),
+          Effect.provide(Renderer.layer(host)),
+          Effect.provideService(Query.Visibility, signal),
+          Effect.provideService(Query.Connectivity, signal)
+        )
+        yield* Scope.close(scope, Exit.void)
+        yield* cache!.invalidate(Query.Tag("users"))
+        assert.strictEqual(listeners, 0)
+      }))
+
     it.effect("a keyed provide with Query.layer() interrupts in-flight fetches on a key change", () =>
       provideHost(Effect.gen(function*() {
         let signedIn = "a"

@@ -602,7 +602,7 @@ const queryClass = (def: QueryDef) => {
       )
     }
     static invalidate(args?: unknown) {
-      return withCache((cache) => cache.invalidate(args === undefined ? QueryService : entryTarget(QueryService, args)))
+      return Cache.use((cache) => cache.invalidate(args === undefined ? QueryService : entryTarget(QueryService, args)))
     }
     static changes(args: unknown) {
       return Stream.fromChannel(
@@ -1607,7 +1607,7 @@ export type Target = Query.Any | EntryTarget | Tag
  * @since 4.2.2
  */
 export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<void, never, Cache> =>
-  withCache((cache) => cache.invalidate(...targets))
+  Cache.use((cache) => cache.invalidate(...targets))
 
 /**
  * An optimistic patch, built by a query's `patch` or `patchAll`. It is a
