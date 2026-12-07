@@ -30,6 +30,11 @@ const rollupBundle = async (file: URL, format: "esm" | "iife", minify: boolean):
   return output[0]
 }
 
+const renderedEffectModules = (chunk: OutputChunk) =>
+  Object.entries(chunk.modules)
+    .filter(([id, module]) => id.startsWith(effectSrcDir) && module.renderedLength > 0)
+    .map(([id, module]) => [path.relative(effectSrcDir, id).split(path.sep).join("/"), module] as const)
+
 const resolving = Symbol()
 
 // Exercise protocol methods even when unused module side effects are discarded.
@@ -87,9 +92,7 @@ const protocolKeys = new URL("./fixtures/protocol-keys.ts", import.meta.url)
 describe("bundled", () => {
   it("the basic fixture contains only the modules running an effect needs", { timeout: 30_000 }, async () => {
     const chunk = await rollupBundle(new URL("../fixtures/basic.ts", import.meta.url), "esm", true)
-    const rendered = Object.entries(chunk.modules)
-      .filter(([id, module]) => id.startsWith(effectSrcDir) && module.renderedLength > 0)
-      .map(([id, module]) => [path.relative(effectSrcDir, id).split(path.sep).join("/"), module] as const)
+    const rendered = renderedEffectModules(chunk)
     // A module joining this list needs a reason to be in every program
     assert.deepStrictEqual(rendered.map(([file]) => file).sort(), [
       "Context.ts",
@@ -114,6 +117,33 @@ describe("bundled", () => {
     const [, contextModule] = rendered.find(([file]) => file === "Context.ts")!
     assert.notInclude(contextModule.renderedExports, "addUnsafe")
   })
+
+  it(
+    "a browser app with a mount that takes no args keeps none of the args machinery",
+    { timeout: 60_000 },
+    async () => {
+      const [plain, mounted] = await Promise.all(
+        ["ui-plain.ts", "ui-node-mount.ts"].map(async (fixture) =>
+          renderedEffectModules(await rollupBundle(new URL(`./fixtures/${fixture}`, import.meta.url), "esm", false))
+            .map(([file]) => file)
+        )
+      )
+      const added = mounted.filter((file) => !plain.includes(file))
+      // The mount itself is in the bundle
+      assert.include(added, "ui/internal/mountRun.ts")
+      assert.deepStrictEqual(
+        added.filter((file) =>
+          [
+            "ui/internal/mountArgs.ts",
+            "internal/schema/toEquivalence.ts",
+            "Stream.ts",
+            "Channel.ts"
+          ].includes(file)
+        ),
+        []
+      )
+    }
+  )
 
   for (
     const [bundler, bundle] of [

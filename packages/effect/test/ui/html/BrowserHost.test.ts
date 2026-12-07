@@ -5253,6 +5253,46 @@ describe("BrowserHost", { concurrent: false }, () => {
       expect(log).toEqual(["args 1, sibling 1", "args 2, sibling 2", "release"])
     }).pipe(Effect.scoped, Effect.provide(HtmlScheduler.layer({ budget: 0 }))))
 
+  it.effect("a mount that takes no args starts once per element, stays through a patch and is released when its element goes", () =>
+    Effect.gen(function*() {
+      const log: Array<string> = []
+      const Mark = Mount.node(
+        "Mark",
+        (node: HTMLParagraphElement) =>
+          Effect.addFinalizer(() => Effect.sync(() => log.push(`release ${node.id}`))).pipe(
+            Effect.andThen(Effect.sync(() => log.push(`start ${node.id}`))),
+            Effect.andThen(Effect.never)
+          )
+      )
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.NullOr(Schema.Number),
+        message: Schema.NullOr(Schema.Number)
+      }).make({
+        init: () => 1,
+        update: (_, message) => message,
+        view: (h, n) =>
+          n === null
+            ? h.span("none")
+            : h.div(
+              h.p.attr("id", "a").onMount(Mark()).children(String(n)),
+              h.p.attr("id", "b").onMount(Mark()).children(String(n))
+            )
+      })
+      const app = yield* container
+      const root = yield* BrowserHost.mountEffect(Page, {}, app)
+      yield* tick
+      expect(log).toEqual(["start a", "start b"])
+      root.send(2)
+      yield* tick
+      expect(app.textContent).toBe("22")
+      expect(log).toEqual(["start a", "start b"])
+      root.send(null)
+      yield* tick
+      expect(log.slice(0, 2)).toEqual(["start a", "start b"])
+      expect(log.slice(2).sort()).toEqual(["release a", "release b"])
+    }).pipe(Effect.scoped))
+
   it.effect(
     "a click's Commands start before its listener returns, each running until its first wait",
     () =>
