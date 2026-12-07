@@ -208,8 +208,8 @@ const savedWith = Effect.fnUntraced(
   }
 )
 
-// These tests share one isolated worker and toggle `queryCore.loaded`, so they run one at a time.
-describe("Query loaded after the mount", { concurrent: false }, () => {
+// These tests share one isolated worker and rely on `Query` staying unloaded until the first lazy-import test.
+describe("Query loaded after the mount", { concurrent: false, shuffle: false }, () => {
   it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
     Effect.gen(function*() {
       yield* withoutQuery
@@ -249,9 +249,6 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
 
   it.effect("a root mounted before the app imports Query runs the queries of a child that loads later", () =>
     Effect.gen(function*() {
-      yield* withoutQuery
-      assert.isUndefined(initiallyLoaded)
-      assert.isUndefined(queryCore.loaded)
       let child: ((h: any) => any) | undefined
       const Message = UiSchema.TaggedEnum({ Opened: {} })
       const App = Html.component({
@@ -270,9 +267,15 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       const app = yield* container
       yield* BrowserHost.mountEffect(App, {}, app)
       assert.strictEqual(app.querySelector("p")?.textContent, "closed")
+      assert.isUndefined(initiallyLoaded)
+      assert.isUndefined(queryModule)
+      assert.isUndefined(queryCore.loaded)
 
       // The lazy chunk: it imports Query, and defines a query and the component that reads it.
-      const Query = yield* Effect.promise(loadQuery)
+      const Query = yield* Effect.promise(() => import("effect/ui/Query"))
+      queryModule = Query
+      loadedQuery = queryCore.loaded
+      assert.isDefined(loadedQuery)
       class GetNote extends Query.Service<GetNote>()(
         "lazy/GetNote",
         {
