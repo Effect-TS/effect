@@ -13,34 +13,17 @@ import type * as Query from "effect/ui/Query"
 import * as UiSchema from "effect/ui/UiSchema"
 import { describe, vi } from "vitest"
 
-const initiallyLoaded = queryCore.loaded
-let queryModule: typeof Query | undefined
+// What importing Query registered. The module stays cached, so later tests re-register it after `withoutQuery`.
 let loadedQuery: queryCore.Loaded | undefined
 
 const loadQuery = async (): Promise<typeof Query> => {
-  if (queryModule === undefined) {
-    queryModule = await import("effect/ui/Query")
-    loadedQuery = queryCore.loaded
-  } else if (queryCore.loaded === undefined) {
-    queryCore.load(loadedQuery)
-  }
-  return queryModule
+  const Query = await import("effect/ui/Query")
+  loadedQuery ??= queryCore.loaded
+  queryCore.load(loadedQuery)
+  return Query
 }
 
-const withoutQuery = Effect.acquireRelease(
-  Effect.sync(() => {
-    assert.isUndefined(initiallyLoaded)
-    const previous = queryCore.loaded
-    queryCore.load(undefined)
-    return previous
-  }),
-  (previous) =>
-    Effect.sync(() => {
-      if (queryCore.loaded === undefined) {
-        queryCore.load(previous)
-      }
-    })
-)
+const withoutQuery = Effect.sync(() => queryCore.load(undefined))
 
 const eventually = (assertion: () => void) =>
   Effect.promise(() => vi.waitFor(assertion, { timeout: 2000, interval: 5 }))
@@ -208,7 +191,8 @@ const savedWith = Effect.fnUntraced(
   }
 )
 
-// These tests share one isolated worker and rely on `Query` staying unloaded until the first lazy-import test.
+// The file has a module graph of its own, and the tests run in order: nothing before the late-child test imports
+// Query, so its import is the first.
 describe("Query loaded after the mount", { concurrent: false, shuffle: false }, () => {
   it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
     Effect.gen(function*() {
@@ -267,15 +251,12 @@ describe("Query loaded after the mount", { concurrent: false, shuffle: false }, 
       const app = yield* container
       yield* BrowserHost.mountEffect(App, {}, app)
       assert.strictEqual(app.querySelector("p")?.textContent, "closed")
-      assert.isUndefined(initiallyLoaded)
-      assert.isUndefined(queryModule)
+      assert.isUndefined(loadedQuery)
       assert.isUndefined(queryCore.loaded)
 
       // The lazy chunk: it imports Query, and defines a query and the component that reads it.
-      const Query = yield* Effect.promise(() => import("effect/ui/Query"))
-      queryModule = Query
-      loadedQuery = queryCore.loaded
-      assert.isDefined(loadedQuery)
+      const Query = yield* Effect.promise(loadQuery)
+      assert.isDefined(queryCore.loaded)
       class GetNote extends Query.Service<GetNote>()(
         "lazy/GetNote",
         {
