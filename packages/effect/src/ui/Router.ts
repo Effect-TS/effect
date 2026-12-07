@@ -909,10 +909,22 @@ export const blocked = <Msg = never>(
       }
       emit(message, constVoid)
     })
+    let release: () => void
     try {
-      return { initial: Effect.void, close: engine.block(key, onAttempt) }
+      release = engine.block(key, onAttempt)
     } catch (error) {
       return { initial: Effect.die(error), close: constVoid }
+    }
+    return {
+      initial: Effect.void,
+      close: () => {
+        try {
+          release()
+        } catch {
+          // A throwing `onBlocked` mustn't stop the instance's other Subscriptions. The hold is already
+          // removed, and the stopped Stream's finalizer defect went unobserved too.
+        }
+      }
     }
   }
   return Object.assign(
@@ -2089,7 +2101,7 @@ const build = (
         try {
           options.onBlocked?.(true)
         } catch (error) {
-          holds.pop()
+          holds.splice(holds.indexOf(hold), 1)
           throw error
         }
       }
