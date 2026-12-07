@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import { Option, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
@@ -799,23 +800,14 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     const n = 200_000
     const text = (value: string) => ({ _tag: "Text", value })
     const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
     const spaces = " ".repeat(n)
+    // Node's deepStrictEqual compares these large documents several times faster
+    // than expect(...).toStrictEqual, which costs more than parsing them.
     const expectBlocks = (source: string, blocks: ReadonlyArray<object>) =>
-      expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)
+      deepStrictEqual<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
     const expectProse = (source: string) => expectBlocks(source, paragraph([text(source)]))
-    // Deep-comparing tens of thousands of repeated nodes costs more than parsing
-    // them, so compare one period deeply and the rest by their JSON form.
-    const expectRepeated = (source: string, head: object, count: number, ...period: ReadonlyArray<object>) => {
-      const blocks = parseMarkdownLenient(source).document.blocks
-      expect(blocks.map((block) => block._tag)).toStrictEqual(["Paragraph"])
-      const [first, ...rest] = (blocks[0] as Markdown.Paragraph).content
-      expect(first).toStrictEqual(head)
-      expect(rest.length).toBe(count * period.length)
-      expect(rest.slice(0, period.length)).toStrictEqual(period)
-      const expected = period.map((node) => JSON.stringify(node))
-      expect(rest.findIndex((node, i) => JSON.stringify(node) !== expected[i % period.length])).toBe(-1)
-    }
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
@@ -846,17 +838,18 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
       expectProse("www._".repeat(n / 5) + "x")
       expectProse("awww.".repeat(n / 5))
       expectBlocks("www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))]))
-      expectRepeated(open + "http://a<".repeat(n / 20), text(open), n / 20, link("http://a", "http://a"), text("<"))
+      expectBlocks(
+        open + "http://a<".repeat(n / 20),
+        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
+      )
     })
 
     it("brackets and emphasis", () => {
-      expectRepeated(open + "[a](u)".repeat(n / 20), text(open), n / 20, link("u", "a"))
-      expectRepeated(stars + "[](u)".repeat(n / 4), text(stars), n / 4, {
-        _tag: "Link",
-        url: "u",
-        title: Option.none(),
-        content: []
-      })
+      expectBlocks(open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))]))
+      expectBlocks(
+        stars + "[](u)".repeat(n / 4),
+        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
+      )
       expectProse("[a](b".repeat(n / 5))
     })
 
