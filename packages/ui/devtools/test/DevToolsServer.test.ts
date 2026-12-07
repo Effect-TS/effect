@@ -561,6 +561,143 @@ describe("DevToolsServer", { concurrent: false }, () => {
   )
 
   it.live(
+    "sends a server that falls behind the latest state, ending what the gap closed",
+    () =>
+      Effect.gen(function*() {
+        const { agent, url } = yield* serve()
+        // A socket whose peer stops reading: the first send fills its buffer.
+        let stalled = false
+        const held: Array<string> = []
+        let socket: WebSocket | undefined
+        class Slow extends WebSocket {
+          override get bufferedAmount() {
+            return held.length > 0 ? 2 * 1024 * 1024 : 0
+          }
+          override send(data: string) {
+            if (stalled) held.push(data)
+            else super.send(data)
+          }
+        }
+        const page = yield* Layer.build(
+          MessageLog.socket(url.replace("http", "ws") + "/log", { buffer: 2 })
+            .pipe(Layer.provide(
+              Layer.succeed(
+                Socket.WebSocketConstructor,
+                (url) => socket = new Slow(url)
+              )
+            ))
+        )
+        const log = Context.get(page, MessageLog.MessageLog)
+        const base = (seq: number, instance: number) => ({
+          seq,
+          at: 0,
+          session: "s",
+          path: "/Note" + instance,
+          instance,
+          component: Note
+        })
+        const run = (seq: number) => ({
+          ...base(seq, 1),
+          name: "notes/Touch",
+          issued: { seq: 1, index: 0 },
+          spanId: "span",
+          traceId: "trace"
+        })
+        const props = (seq: number, instance: number) => ({
+          _tag: "PropsChanged",
+          ...base(seq, instance),
+          props: { id: String(seq) }
+        })
+        const last = (seq: number) =>
+          agent.call<ReadonlyArray<any>>("list_sessions").pipe(
+            Effect.filterOrFail(([session]) => session?.last === seq),
+            Effect.retry(Schedule.spaced("10 millis")),
+            Effect.timeout("5 seconds")
+          )
+        const mounted = (seq: number, instance: number) => ({
+          _tag: "Mounted",
+          ...base(seq, instance),
+          props: { id: "a" },
+          model: {},
+          commands: instance === 1 ? [Touch.make({ id: "a" })] : [],
+          events: [],
+          adopted: false
+        })
+        for (
+          const entry of [
+            { _tag: "SessionStarted", seq: 0, at: 0, session: "s", app: "Note" },
+            mounted(1, 1),
+            { _tag: "CommandStarted", ...run(2) }
+          ] as ReadonlyArray<MessageLog.Entry>
+        ) log.record(entry)
+        yield* last(2)
+
+        stalled = true
+        log.record(props(3, 1) as MessageLog.Entry)
+        yield* until(() => held.length > 0)
+        const gap = [
+          mounted(4, 2),
+          { _tag: "CommandEnded", ...run(5), silent: true },
+          { _tag: "Unmounted", ...base(6, 1) }
+        ]
+        for (let seq = 7; seq < 200; seq++) gap.push(props(seq, 2))
+        for (const entry of gap as ReadonlyArray<MessageLog.Entry>) log.record(entry)
+        yield* wait(150)
+        // The sender waits on the first frame it wrote, and never queues the rest.
+        assert.deepStrictEqual(held.map((frame) => JSON.parse(frame).seq), [3])
+
+        stalled = false
+        for (const frame of held.splice(0)) socket!.send(frame)
+        yield* last(199)
+        // The gap skips frames, but not the ends of what the server held open.
+        const entries = yield* agent.call("list_entries", {})
+        assert.deepStrictEqual(
+          entries.rows.map((row: any) => row.seq),
+          [0, 1, 2, 3, 4, 5, 6, 197, 198, 199]
+        )
+        const [noteA, noteB] = yield* agent.call<ReadonlyArray<any>>(
+          "list_instances"
+        )
+        assert.strictEqual(noteA.status, "1 ended, unmounted")
+        assert.strictEqual(noteB.mounted, 4)
+        assert.isUndefined(noteB.unmounted)
+        const state = yield* agent.call("get_state", { instance: 2 })
+        assert.deepStrictEqual(state.props, { id: "199" })
+      }).pipe(Effect.scoped),
+    30_000
+  )
+
+  it.live(
+    "truncates a page's Models over the maxEntryBytes its meta tag carries",
+    () =>
+      Effect.gen(function*() {
+        localStorage.clear()
+        const { agent, url } = yield* serve()
+        const meta = new DOMParser().parseFromString(
+          Control.metaTag({ url, maxEntryBytes: 1 }),
+          "text/html"
+        ).querySelector("meta")!
+        document.head.appendChild(meta)
+        yield* Effect.addFinalizer(() => Effect.sync(() => meta.remove()))
+        const services = yield* Layer.build(DevTools.layer())
+        yield* play("open").pipe(Effect.provide(services))
+        const instances = yield* agent.call<ReadonlyArray<any>>(
+          "list_instances"
+        ).pipe(
+          Effect.filterOrFail((instances) => instances.length > 0),
+          Effect.retry(Schedule.spaced("10 millis")),
+          Effect.timeout("5 seconds")
+        )
+        const workspace = instances.find((instance) => instance.path === "/Workspace")
+        const state = yield* agent.call("get_state", {
+          instance: workspace.instance
+        })
+        assert.deepStrictEqual(Object.keys(state.model), ["~truncated"])
+      }).pipe(Effect.scoped),
+    30_000
+  )
+
+  it.live(
     "keeps the host a native app's socket reports",
     () =>
       Effect.gen(function*() {
@@ -1280,13 +1417,12 @@ describe("DevToolsServer", { concurrent: false }, () => {
         assert.isUndefined(off.plugin.resolveId("/@effect-ui/hot"))
         assert.isUndefined(off.plugin.resolveId("/@effect-ui/devtools"))
         const freed = yield* freePort
-        const free = yield* start({ port: freed })
+        const free = yield* start({ port: freed, maxEntryBytes: 1_000 })
         const tags = yield* Effect.promise(() => free.plugin.transformIndexHtml())
         assert.deepStrictEqual(free.warnings, [])
-        assert.strictEqual(
-          JSON.parse(tags[0]!.attrs.content!).url,
-          "http://127.0.0.1:" + freed
-        )
+        const meta = JSON.parse(tags[0]!.attrs.content!)
+        assert.strictEqual(meta.url, "http://127.0.0.1:" + freed)
+        assert.strictEqual(meta.maxEntryBytes, 1_000)
         assert.strictEqual(tags[1]!.attrs.src, "/@effect-ui/devtools")
         assert.strictEqual(tags[2]!.attrs.src, "/@effect-ui/hot")
       }).pipe(Effect.scoped),

@@ -87,8 +87,10 @@ export type WebMcpOptions = internal.WebMcpOptions
  *
  * Entries are queued by `record` and encoded off the app's update path by
  * `MessageLog.makeEncoded`. The inspector keeps the last `size` shown entries
- * of each session (1,000 by default). To send entries to another sink as
- * well, combine both with `MessageLog.fanout`.
+ * of each session (1,000 by default). A Model or message over
+ * `maxEntryBytes` is shown and sent as `{ "~truncated": bytes }`, which
+ * keeps an app with a large Model responsive. To send entries to another
+ * sink as well, combine both with `MessageLog.fanout`.
  *
  * `exclude` stops recording noisy entries: a string matches a message `_tag`
  * across components, and an `Inspector.Exclusion` matches by `tag`,
@@ -127,7 +129,8 @@ export type WebMcpOptions = internal.WebMcpOptions
  * allows it, dispatch a message to an instance. An agent's paint is the
  * same pause as Time travel, so the overlay shows it as paused and either
  * one can resume it. With `DevToolsVite.plugin`, the page carries the URL
- * and the plugin's `size` and `fields`, so none of these options is needed.
+ * and the plugin's `size`, `fields` and `maxEntryBytes`, so none of these
+ * options is needed.
  *
  * `fields` selects top-level message and Command argument values to show
  * on timeline rows, for example `{ fields: ["commandId"] }`. Only strings,
@@ -156,6 +159,7 @@ export const layer = (options?: {
   readonly server?: string | undefined
   readonly webMcp?: boolean | WebMcpOptions | undefined
   readonly fields?: ReadonlyArray<string> | undefined
+  readonly maxEntryBytes?: number | undefined
 }): Layer.Layer<never> => internal.make(options ?? {})
 
 /** @internal */
