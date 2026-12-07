@@ -1382,20 +1382,20 @@ const Chain = (h: H, steps: ReadonlyArray<Read.Step>) =>
           )
         case "End": {
           const end = step.ref.entry
-          const bad = end._tag === "CommandInterrupted" ||
+          const bad = step.lost || end._tag === "CommandInterrupted" ||
             end._tag === "CommandDropped" || end._tag === "Failed"
           const next = steps[index + 1]
           return Step(
             h,
             step,
             [
-              endText(end),
+              step.lost ? "Ended in a gap of the log, by" : endText(end),
               step.after === undefined
                 ? ""
                 : " after " + Read.duration(step.after),
               " ",
               SeqLink(h, step.ref),
-              end._tag === "Failed"
+              !step.lost && end._tag === "Failed"
                 ? h.span.class("muted").children(", which failed its instance")
                 : null,
               ...(next?._tag === "CausedBy"
@@ -1543,8 +1543,8 @@ const recordRow = (h: H, session: Session, record: Inspector.Record) => {
     : Read.refOf(session, record.end)
   const startEntry = startRef?.entry
   const endEntry = endRef?.entry
-  const took = startEntry !== undefined && startEntry._tag !== "Outside" &&
-      endEntry !== undefined &&
+  const took = record.reason !== "lost" && startEntry !== undefined &&
+      startEntry._tag !== "Outside" && endEntry !== undefined &&
       endEntry._tag !== "Outside"
     ? endEntry.at - startEntry.at
     : 0
@@ -1588,7 +1588,7 @@ const recordRow = (h: H, session: Session, record: Inspector.Record) => {
         : derived
         ? h.span.children("closed by unmount ", SeqLink(h, endRef!))
         : h.span.children(
-          Read.reasonText[record.reason ?? "ended"],
+          Read.reasonText[record.reason ?? "ended"] + (record.reason === "lost" ? ", by" : ""),
           took >= 1 ? " after " + Read.duration(took) : "",
           " ",
           SeqLink(h, endRef!)
@@ -1621,8 +1621,10 @@ const Lifecycle = (h: H, session: Session, info: Inspector.Instance) => {
               SeqLink(h, Read.refOf(session, info.mounted))
             )
         ),
-        h.td.class(info.unmounted === undefined ? null : "tone-bad").children(
-          info.unmounted === undefined
+        h.td.class(info.unmounted === undefined && info.lost === undefined ? null : "tone-bad").children(
+          info.lost !== undefined
+            ? h.span.children("unmounted in a gap, by ", SeqLink(h, Read.refOf(session, info.lost)))
+            : info.unmounted === undefined
             ? "mounted"
             : h.span.children(
               "unmounted ",

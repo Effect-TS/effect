@@ -16,7 +16,8 @@
  * It reads Wire frames only, so a `Schema.Redacted` value reaches it as the
  * encoder's placeholder and never in clear. It states what the entries say
  * and nothing else: a Command run has a start when the log has its
- * `CommandStarted`, and an end when the log has its end entry.
+ * `CommandStarted`, and an end when the log has its end entry, or an
+ * `Open` frame shows the end was in a gap of the log.
  *
  * **Example** (Feeding an inspector from a running app)
  *
@@ -71,6 +72,9 @@ export interface Outside {
  *   `Unmounted`.
  * - A Subscription: `"stopped"` for `SubscriptionStopped`, and
  *   `"unmount"` for one still going at its instance's `Unmounted`.
+ * - Any record: `"lost"` when an `Open` frame doesn't list it, so it
+ *   ended in a gap of the log and how isn't known. Its `end` is the
+ *   `Open`'s `seq`: it ended then or before.
  *
  * @stability experimental
  * @category models
@@ -85,6 +89,7 @@ export type Reason =
   | "failed"
   | "ready"
   | "stopped"
+  | "lost"
 
 /**
  * One thing an instance started that goes on for a while: a Layer build, a
@@ -123,7 +128,8 @@ export type Reason =
  *
  * An open record outlives its entries: its `start` can be a `seq` that
  * `Session.resolve` no longer holds. A record that ended is kept while the
- * entry that ended it is in the buffer.
+ * entry that ended it is in the buffer, and a lost one while the first entry
+ * after its `Open` is.
  *
  * @stability experimental
  * @category models
@@ -151,10 +157,12 @@ export interface Record {
  * **Details**
  *
  * `mounted` and `unmounted` are the `seq` of its `Mounted` and
- * `Unmounted` entries, absent when the session wasn't given one. An
- * instance is kept while it's mounted. One that unmounted, or that the
- * session never saw mount, is dropped once the buffer holds none of its
- * entries and none of its records are left.
+ * `Unmounted` entries, absent when the session wasn't given one. `lost`
+ * is the `seq` of an `Open` frame that doesn't list the mounted instance:
+ * its `Unmounted` was in a gap of the log. An instance is kept while it's
+ * mounted. One that unmounted or was lost, or that the session never saw
+ * mount, is dropped once the buffer holds none of its entries and none of its
+ * records are left.
  *
  * @stability experimental
  * @category models
@@ -166,6 +174,7 @@ export interface Instance {
   readonly component: string
   readonly mounted?: number
   readonly unmounted?: number
+  readonly lost?: number
 }
 
 /**
@@ -355,9 +364,12 @@ export interface Inspector {
   /**
    * Takes entries in the order they were logged. An entry whose `seq` isn't
    * above the last one its session was given is ignored, so a batch given
-   * twice is read once.
+   * twice is read once. An `Open` frame ends what its session holds open
+   * from its `seq` or before and doesn't list, as `"lost"`, and marks the
+   * mounted instances it doesn't list as `lost`. Reading it again does
+   * nothing.
    */
-  readonly ingest: (batch: ReadonlyArray<MessageLog.WireEntry>) => void
+  readonly ingest: (batch: ReadonlyArray<MessageLog.WireEntry | MessageLog.WireOpen>) => void
   /** The sessions, in the order they were first seen. */
   readonly sessions: () => ReadonlyArray<Session>
   /** Forgets a session and every entry of it. Later entries of that id start a new `Session`. */

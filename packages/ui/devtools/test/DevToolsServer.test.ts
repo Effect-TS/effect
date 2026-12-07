@@ -561,7 +561,101 @@ describe("DevToolsServer", { concurrent: false }, () => {
   )
 
   it.live(
-    "sends a server that falls behind the latest state, ending what the gap closed",
+    "ends an instance whose Unmounted was lost with the connection, on the server and its viewers",
+    () =>
+      Effect.gen(function*() {
+        const { agent, url } = yield* serve()
+        const watch = Effect.gen(function*() {
+          const socket = yield* connectSocket(url.replace("http", "ws") + "/watch")
+          yield* Effect.addFinalizer(() => Effect.sync(() => socket.close()))
+          const frames: Array<any> = []
+          socket.addEventListener("message", (event) => {
+            const frame = JSON.parse(String(event.data))
+            if (frame._tag !== "Held") frames.push(frame)
+          })
+          return frames
+        })
+        const viewer = (frames: Array<any>) => {
+          const inspector = Inspector.make()
+          inspector.ingest(frames)
+          return inspector.sessions()[0]!
+        }
+        // Sends written while `lose` is set never arrive, as on a dropped connection.
+        let lose = false
+        let socket: WebSocket | undefined
+        class Lossy extends WebSocket {
+          override send(data: string) {
+            if (!lose) super.send(data)
+          }
+        }
+        const live = yield* watch
+        const page = yield* Layer.build(
+          MessageLog.socket(url.replace("http", "ws") + "/log", { buffer: 1 })
+            .pipe(Layer.provide(
+              Layer.succeed(Socket.WebSocketConstructor, (url) => socket = new Lossy(url))
+            ))
+        )
+        const log = Context.get(page, MessageLog.MessageLog)
+        const base = (seq: number, instance: number) => ({
+          seq,
+          at: 0,
+          session: "s",
+          path: "/Note" + instance,
+          instance,
+          component: Note
+        })
+        const mounted = (seq: number, instance: number) => ({
+          _tag: "Mounted",
+          ...base(seq, instance),
+          props: { id: "a" },
+          model: {},
+          commands: [],
+          events: [],
+          adopted: false
+        })
+        const props = (seq: number) => ({ _tag: "PropsChanged", ...base(seq, 2), props: { id: String(seq) } })
+        const last = (seq: number) =>
+          agent.call<ReadonlyArray<any>>("list_sessions").pipe(
+            Effect.filterOrFail(([session]) => session?.last === seq),
+            Effect.retry(Schedule.spaced("10 millis")),
+            Effect.timeout("5 seconds")
+          )
+        for (
+          const entry of [
+            { _tag: "SessionStarted", seq: 0, at: 0, session: "s", app: "Note" },
+            mounted(1, 1),
+            mounted(2, 2)
+          ] as ReadonlyArray<MessageLog.Entry>
+        ) log.record(entry)
+        yield* last(2)
+
+        lose = true
+        log.record({ _tag: "Unmounted", ...base(3, 1) } as MessageLog.Entry)
+        yield* wait(50)
+        lose = false
+        socket!.close()
+        log.record(props(4) as MessageLog.Entry)
+        log.record(props(5) as MessageLog.Entry)
+        yield* last(5)
+
+        const [noteA, noteB] = yield* agent.call<ReadonlyArray<any>>("list_instances")
+        assert.strictEqual(noteA.status, "unmounted in a gap")
+        assert.strictEqual(noteA.lost, 4)
+        assert.isUndefined(noteB.lost)
+        yield* until(() => live.some((frame) => frame.seq === 5))
+        const late = yield* watch
+        yield* until(() => late.some((frame) => frame._tag === "Open"))
+        for (const frames of [live, late]) {
+          const session = viewer(frames)
+          assert.strictEqual(session.summary(1)?.lost, 4)
+          assert.isUndefined(session.summary(2)?.lost)
+        }
+      }).pipe(Effect.scoped),
+    30_000
+  )
+
+  it.live(
+    "sends a server that falls behind the latest state, ending what the gap closed as lost",
     () =>
       Effect.gen(function*() {
         const { agent, url } = yield* serve()
@@ -649,16 +743,16 @@ describe("DevToolsServer", { concurrent: false }, () => {
         stalled = false
         for (const frame of held.splice(0)) socket!.send(frame)
         yield* last(199)
-        // The gap skips frames, but not the ends of what the server held open.
+        // The gap skips frames, and the Open after it ends what they closed.
         const entries = yield* agent.call("list_entries", {})
         assert.deepStrictEqual(
           entries.rows.map((row: any) => row.seq),
-          [0, 1, 2, 3, 4, 5, 6, 197, 198, 199]
+          [0, 1, 2, 3, 4, 197, 198, 199]
         )
         const [noteA, noteB] = yield* agent.call<ReadonlyArray<any>>(
           "list_instances"
         )
-        assert.strictEqual(noteA.status, "1 ended, unmounted")
+        assert.strictEqual(noteA.status, "1 ended in a gap, unmounted in a gap")
         assert.strictEqual(noteB.mounted, 4)
         assert.isUndefined(noteB.unmounted)
         const state = yield* agent.call("get_state", { instance: 2 })

@@ -74,7 +74,9 @@ export const mount = (
             }
             continue
           }
-          if (!origins.has(frame.session)) origins.set(frame.session, frame.at)
+          if (frame._tag !== "Open" && !origins.has(frame.session)) {
+            origins.set(frame.session, frame.at)
+          }
           inspector.ingest([frame])
         }
         return changed ? PubSub.publish(changes, undefined) : Effect.void

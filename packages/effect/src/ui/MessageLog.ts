@@ -1194,6 +1194,9 @@ const RunWire = {
  * value is unknown: two placeholders aren't known to be equal, and a value
  * that is one isn't known to have changed.
  *
+ * An `Open` frame isn't an entry. It follows a gap in a session's entries
+ * (see `WireOpen`).
+ *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
@@ -1365,6 +1368,15 @@ export const Wire = Schema.Union([
   Schema.TaggedStruct("SubscriptionStopped", {
     ...InstanceWire,
     ...SubscriptionWire
+  }),
+  Schema.TaggedStruct("Open", {
+    session: Schema.String,
+    seq: Schema.Number,
+    instances: Schema.Array(Schema.Number),
+    layers: Schema.Array(Schema.Number),
+    subscriptions: Schema.Array(Schema.Struct({ instance: Schema.Number, key: Schema.String })),
+    mounts: Schema.Array(Schema.Number),
+    runs: Schema.Array(IssuedWire)
   })
 ])
 
@@ -1378,13 +1390,34 @@ export const Wire = Schema.Union([
 export type Wire = typeof Wire.Type
 
 /**
- * The Wire's form of an entry, without the `Hello` frame.
+ * The Wire's form of an entry, without the `Hello` and `Open` frames.
  *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
-export type WireEntry = Exclude<Wire, { readonly _tag: "Hello" }>
+export type WireEntry = Exclude<Wire, { readonly _tag: "Hello" | "Open" }>
+
+/**
+ * What a session has open as of its entry `seq`, sent after a gap in its
+ * entries, such as a lost connection or entries skipped for a slow reader.
+ *
+ * **Details**
+ *
+ * It lists the mounted `instances`, the `instance` of each pending Layer,
+ * the active Subscriptions, the running mounts by the `seq` of their
+ * `MountStarted`, and the Command runs not yet ended by their `issued`.
+ * The entries that began them were sent before it.
+ *
+ * A reader ends what it holds open that began at `seq` or before and isn't
+ * listed: its end was in the gap. Ending something twice does nothing, so the
+ * same frame can be read again.
+ *
+ * @stability experimental
+ * @category Wire
+ * @since 4.2.0
+ */
+export type WireOpen = Extract<Wire, { readonly _tag: "Open" }>
 
 /**
  * A value the encoder sent in place of one it couldn't or mustn't send.
@@ -2326,7 +2359,10 @@ export const makeEncoded = (
 interface Sent {
   /** Arrival order across sessions. A connection has sent every id up to its cursor. */
   readonly id: number
+  readonly seq: number
   readonly tag: WireEntry["_tag"]
+  readonly session: string
+  readonly instance: number | undefined
   readonly owner: string
   /**
    * Identifies frames that replace one another during replay. State frames
@@ -2335,7 +2371,7 @@ interface Sent {
   readonly slot: string
   readonly frame: string
   /**
-   * What the frame opens on a reader: `""` for the instance, a run's slot,
+   * What the frame opens: `""` for the instance, a run's slot,
    * `"mount/" + seq`, `"sub/" + key` or `"layer"`.
    */
   readonly opens: ReadonlyArray<string> | undefined
@@ -2381,6 +2417,38 @@ const closesOf = (entry: WireEntry, slot: string): string | undefined => {
     default:
       return undefined
   }
+}
+
+// What a session has open as of `seq`, per instance, named as in `Sent.opens`.
+interface Boundary {
+  seq: number
+  readonly open: Map<number, Set<string>>
+}
+
+const openFrame = (session: string, { open, seq }: Boundary): string => {
+  const frame = {
+    _tag: "Open",
+    session,
+    seq,
+    instances: [] as Array<number>,
+    layers: [] as Array<number>,
+    subscriptions: [] as Array<{ instance: number; key: string }>,
+    mounts: [] as Array<number>,
+    runs: [] as Array<Issued>
+  } satisfies WireOpen
+  for (const [instance, keys] of open) {
+    for (const key of keys) {
+      if (key === "") frame.instances.push(instance)
+      else if (key === "layer") frame.layers.push(instance)
+      else if (key.startsWith("sub/")) frame.subscriptions.push({ instance, key: key.slice(4) })
+      else if (key.startsWith("mount/")) frame.mounts.push(Number(key.slice(6)))
+      else {
+        const slash = key.indexOf("/")
+        frame.runs.push({ seq: Number(key.slice(0, slash)), index: Number(key.slice(slash + 1)) })
+      }
+    }
+  }
+  return JSON.stringify(frame)
 }
 
 // Frames are counted in UTF-16 code units, which is close enough for a memory cap.
@@ -2436,9 +2504,10 @@ const slotOf = (entry: WireEntry): string => {
  *
  * Frames are sent as the WebSocket drains, waiting while 1 MiB or more is
  * buffered. A frame that leaves the buffer before it is sent is skipped, so a
- * slow reader gets the latest state with gaps in its history. Ends of what the
- * reader already holds open, such as an `Unmounted` or a command's outcome,
- * are still sent, on the next connection if this one is lost.
+ * slow reader gets the latest state with gaps in its history. After a gap that
+ * may have ended something, and on every new connection, each session that
+ * lost frames sends an `Open` frame, so the reader ends what it holds open
+ * that the gap ended.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2480,12 +2549,12 @@ export const socket = (url: string, options?: {
       // Retained frames past `cursor`, newest first, sent before `replay`.
       // `undefined` when a frame left `replay` unsent, so it must be rebuilt.
       let backlog: Array<Sent> | undefined
-      // Frames that left `replay` unsent and close what the reader holds open.
-      // They and `held` outlive a connection, as the server keeps its state.
-      const closures = new Set<Sent>()
-      // What the reader holds open per instance, as named by `Sent.opens`,
-      // less what `closures` will close.
-      const held = new Map<string, Set<string>>()
+      // What each session had open when its last frame left `replay`.
+      const boundaries = new Map<string, Boundary>()
+      // Sessions owing an `Open`, sent after the retained frames.
+      const gaps = new Set<string>()
+      // Whether any connection has sent a frame, so a reader may hold something.
+      let delivered = false
       const wake = Latch.makeUnsafe(false)
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
@@ -2538,59 +2607,56 @@ export const socket = (url: string, options?: {
         else kept.delete(slot)
       }
 
-      // Takes what `sent` closes out of what the reader holds, and returns it.
-      const release = ({ owner, closes }: Sent): Array<string> | undefined => {
-        const open = held.get(owner)
-        if (open === undefined || closes === undefined || !open.has(closes)) {
-          return undefined
+      const fold = ({ closes, instance, opens, seq, session }: Sent) => {
+        let at = boundaries.get(session)
+        if (at === undefined) boundaries.set(session, at = { seq, open: new Map() })
+        at.seq = seq
+        if (instance === undefined) return
+        let keys = at.open.get(instance)
+        if (opens !== undefined) {
+          if (keys === undefined) at.open.set(instance, keys = new Set())
+          for (const key of opens) keys.add(key)
+        } else if (keys !== undefined && closes !== undefined) {
+          // An unmount ends the instance, its Layer and its Subscriptions,
+          // and leaves its runs and mounts to end on their own.
+          if (closes === "") {
+            for (const key of keys) {
+              if (key === "" || key === "layer" || key.startsWith("sub/")) keys.delete(key)
+            }
+          } else keys.delete(closes)
+          if (keys.size === 0) at.open.delete(instance)
         }
-        // An unmount closes the instance, its Layer and its Subscriptions,
-        // and leaves its runs and mounts to end on their own.
-        const released = closes === ""
-          ? Array.from(open).filter((key) => key === "" || key === "layer" || key.startsWith("sub/"))
-          : [closes]
-        for (const key of released) open.delete(key)
-        if (open.size === 0) held.delete(owner)
-        return released
       }
 
       const evict = (sent: Sent) => {
+        fold(sent)
         if (sent.id > cursor) {
           backlog = undefined
-          if (release(sent) !== undefined) closures.add(sent)
+          if (delivered && sent.closes !== undefined) gaps.add(sent.session)
         }
         keep(sent)
       }
 
-      // Drops the closures the current connection has sent.
-      const sentClosures = () => {
-        for (const sent of closures) {
-          if (sent.id <= cursor) closures.delete(sent)
-        }
-      }
-
-      const hold = (owner: string, keys: ReadonlyArray<string>) => {
-        let open = held.get(owner)
-        if (open === undefined) held.set(owner, open = new Set())
-        for (const key of keys) open.add(key)
-      }
-
-      const next = (): Sent | undefined => {
+      const next = (): { readonly id: number; readonly frame: string } | undefined => {
         if (backlog === undefined) {
-          sentClosures()
-          const kept = new Set(closures)
+          backlog = []
           for (const sent of sessions.values()) {
-            if (sent.id > cursor) kept.add(sent)
+            if (sent.id > cursor) backlog.push(sent)
           }
           for (const instance of live.values()) {
             for (const sent of instance.values()) {
-              if (sent.id > cursor) kept.add(sent)
+              if (sent.id > cursor) backlog.push(sent)
             }
           }
-          backlog = Array.from(kept).sort((a, b) => b.id - a.id)
+          backlog.sort((a, b) => b.id - a.id)
         }
         const sent = backlog.pop()
         if (sent !== undefined) return sent
+        // Every frame up to the session's `Open` has been sent or skipped.
+        for (const session of gaps) {
+          gaps.delete(session)
+          return { id: cursor, frame: openFrame(session, boundaries.get(session)!) }
+        }
         // Ids in `replay` are consecutive, and every retained frame precedes it.
         const first = replay[0]
         return first === undefined
@@ -2618,7 +2684,10 @@ export const socket = (url: string, options?: {
               } else if (slot !== "") pending.get(owner)?.delete(slot)
               replay.push({
                 id: ++nextId,
+                seq: encoded.seq,
                 tag: encoded._tag,
+                session: encoded.session,
+                instance: "instance" in encoded ? encoded.instance : undefined,
                 owner,
                 slot,
                 frame,
@@ -2647,9 +2716,10 @@ export const socket = (url: string, options?: {
         })
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        sentClosures()
         cursor = 0
         backlog = undefined
+        // The reader may hold what earlier connections sent.
+        if (delivered) { for (const session of boundaries.keys()) gaps.add(session) }
         yield* writer.write(hello)
         // Writes wait while the socket is congested, so frames that pile up
         // meanwhile are coalesced by `keep` rather than queued.
@@ -2659,25 +2729,11 @@ export const socket = (url: string, options?: {
             wake.closeUnsafe()
             return wake.await
           }
-          const previous = cursor
+          // A write can succeed and still be lost with the connection, so the
+          // next connection's `Open` frames make up for it.
           cursor = sent.id
-          let released: Array<string> | undefined
-          if (sent.opens !== undefined) hold(sent.owner, sent.opens)
-          else released = release(sent)
-          // A frame whose write fails or is cut short may not have reached the
-          // reader, so the next connection sends it again, and an end it owed
-          // stays owed: held until the frame is evicted, or kept as a closure
-          // if it already was.
-          return Effect.onError(
-            writer.write(sent.frame),
-            () =>
-              Effect.sync(() => {
-                cursor = previous
-                if (released === undefined) return
-                if (sent.id < replay[0].id) closures.add(sent)
-                else hold(sent.owner, released)
-              })
-          )
+          delivered = true
+          return writer.write(sent.frame)
         })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.

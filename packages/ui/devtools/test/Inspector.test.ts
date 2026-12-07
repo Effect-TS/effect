@@ -253,6 +253,82 @@ describe("Inspector", () => {
     assert.strictEqual(session.run({ seq: 0, index: 0 }), undefined)
   })
 
+  it("ends what an Open frame doesn't list as lost, once, and replay doesn't reopen it", () => {
+    const base = (seq: number, instance: number) => ({
+      session: "s",
+      seq,
+      at: seq,
+      path: "/Note" + instance,
+      instance,
+      component: "Note"
+    })
+    const command = (name: string) => ({ _tag: "Effect" as const, name, group: null, args: null })
+    const mounted: Entry = {
+      ...base(1, 1),
+      _tag: "Mounted",
+      props: {},
+      model: null,
+      commands: [command("Save"), command("Load")],
+      events: [],
+      adopted: false
+    }
+    const subscription = (seq: number, instance: number, key: string): Entry => ({
+      ...base(seq, instance),
+      _tag: "SubscriptionStarted",
+      key,
+      name: key,
+      deps: null
+    })
+    const open: MessageLog.WireOpen = {
+      _tag: "Open",
+      session: "s",
+      seq: 7,
+      instances: [2],
+      layers: [],
+      subscriptions: [],
+      mounts: [5],
+      runs: []
+    }
+    const inspector = Inspector.make()
+    inspector.ingest([
+      mounted,
+      { ...mounted, ...base(2, 2), commands: [] },
+      { ...base(3, 2), _tag: "LayerPending" },
+      subscription(4, 1, "k"),
+      { ...base(5, 2), _tag: "MountStarted", name: "watch", args: null },
+      { ...base(6, 1), _tag: "CommandStarted", name: "Save", issued: { seq: 1, index: 0 }, spanId: "", traceId: "" },
+      {
+        ...base(7, 1),
+        _tag: "CommandEnded",
+        name: "Load",
+        issued: { seq: 1, index: 1 },
+        spanId: null,
+        traceId: null,
+        silent: false
+      },
+      subscription(8, 2, "late"),
+      open
+    ])
+    const session = inspector.sessions()[0]
+    const records = (instance: number) =>
+      session.records(instance).map((record) => [record.kind, record.end, record.reason])
+    const read = (): Array<unknown> => [session.summary(1)!.lost, session.summary(2)!.lost, records(1), records(2)]
+    const expected: Array<unknown> = [7, undefined, [
+      ["command", 7, "lost"],
+      ["command", 7, "ended"],
+      ["subscription", 7, "lost"]
+    ], [
+      ["layer", 7, "lost"],
+      ["mount", undefined, undefined],
+      ["subscription", undefined, undefined]
+    ]]
+    assert.deepStrictEqual(read(), expected)
+    assert.strictEqual(session.summary(1)!.unmounted, undefined)
+
+    inspector.ingest([open, mounted, subscription(4, 1, "k"), open])
+    assert.deepStrictEqual(read(), expected)
+  })
+
   it.effect("ends only the run a Failed names, of two running the same Command", () =>
     Effect.gen(function*() {
       const Message = UiSchema.TaggedEnum({ Saved: {} })

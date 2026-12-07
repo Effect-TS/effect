@@ -157,6 +157,8 @@ const makeSession = (
   const active = new Set<InstanceState>()
   let app: string | undefined
   let last = -Infinity
+  // Records an `Open` ended, kept while the entry after it is.
+  let lost: Array<Mutable<Inspector.Record>> = []
   // Instance numbers grow, so one above `settled` mounted since the last shown entry.
   let newest = -1
   let settled = -1
@@ -242,7 +244,8 @@ const makeSession = (
   const droppable = (inst: InstanceState) =>
     inst.buffered === 0 && inst.records.length === 0 &&
     inst.children.size === 0 &&
-    (inst.info.unmounted !== undefined || inst.info.mounted === undefined)
+    (inst.info.unmounted !== undefined || inst.info.lost !== undefined ||
+      inst.info.mounted === undefined)
 
   const drop = (inst: InstanceState) => {
     const path = inst.info.path
@@ -518,6 +521,8 @@ const makeSession = (
       if (record.issued !== undefined) runs.delete(runKey(record.issued))
       tally(record, -1)
       refresh(owner)
+      // A lost record can be another instance's last trace.
+      if (prune && droppable(owner)) drop(owner)
     }
     ended.delete(seq)
     if (entry._tag === "SessionStarted" || entry._tag === "FetchStarted") return
@@ -598,12 +603,59 @@ const makeSession = (
     }
   }
 
+  const reconcile = (open: MessageLog.WireOpen) => {
+    const { seq } = open
+    const listed = new Set<string>(open.runs.map(runKey))
+    for (const instance of open.instances) listed.add("instance/" + instance)
+    for (const instance of open.layers) listed.add("layer/" + instance)
+    for (const { instance, key } of open.subscriptions) listed.add("sub/" + instance + "/" + key)
+    for (const start of open.mounts) listed.add("mount/" + start)
+    const lose = (record: Mutable<Inspector.Record>) => {
+      amend(record, { end: seq, reason: "lost" })
+      lost.push(record)
+    }
+    for (const inst of Array.from(instances.values())) {
+      const { info } = inst
+      if (
+        inst.layer !== undefined && inst.layer.start! <= seq &&
+        !listed.has("layer/" + info.instance)
+      ) {
+        lose(inst.layer)
+        inst.layer = undefined
+      }
+      for (const [key, record] of inst.subscriptions) {
+        if (record.start! > seq || listed.has("sub/" + info.instance + "/" + key)) continue
+        lose(record)
+        inst.subscriptions.delete(key)
+      }
+      if (
+        info.mounted !== undefined && info.mounted <= seq &&
+        info.unmounted === undefined && info.lost === undefined &&
+        !listed.has("instance/" + info.instance)
+      ) {
+        info.lost = seq
+        if (droppable(inst)) drop(inst)
+      }
+    }
+    for (const [start, record] of mounts) {
+      if (start > seq || listed.has("mount/" + start)) continue
+      lose(record)
+      mounts.delete(start)
+    }
+    for (const [key, record] of runs) {
+      if (record.end === undefined && record.issued!.seq <= seq && !listed.has(key)) lose(record)
+    }
+  }
+
   return {
     session,
     frames: () => entries.values(),
+    reconcile,
     ingest: (entry: Entry) => {
       if (entry.seq <= last) return
       last = entry.seq
+      for (const record of lost) push(ended, entry.seq, record)
+      lost = []
       let transient = false
       if ("instance" in entry) newest = Math.max(newest, entry.instance)
       if (
@@ -663,6 +715,10 @@ export const make = (options: {
   return {
     ingest: (batch) => {
       for (const entry of batch) {
+        if (entry._tag === "Open") {
+          sessions.get(entry.session)?.reconcile(entry)
+          continue
+        }
         let state = sessions.get(entry.session)
         if (state === undefined) {
           state = makeSession(entry.session, size, options.isExcluded)

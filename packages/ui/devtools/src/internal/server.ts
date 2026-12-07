@@ -33,6 +33,8 @@ interface Meta {
   connected: boolean
   closed: number
   started?: MessageLog.WireEntry | undefined
+  // The latest, which a late viewer reads after the entries.
+  open?: string | undefined
 }
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
@@ -110,7 +112,7 @@ export const make = (options: Options) => {
       return Effect.gen(function*() {
         const pull = yield* Socket.readerString(socket)
         return yield* Effect.forever(Effect.map(pull, (chunks) => {
-          const batch: Array<MessageLog.WireEntry> = []
+          const batch: Array<MessageLog.WireEntry | MessageLog.WireOpen> = []
           for (const chunk of chunks) {
             const decoded = decodeWire(chunk)
             if (decoded._tag === "None") continue
@@ -128,13 +130,17 @@ export const make = (options: Options) => {
             }
             if (frame._tag === "SessionStarted") {
               meta.get(frame.session)!.started = frame
+            } else if (frame._tag === "Open") {
+              meta.get(frame.session)!.open = chunk
             }
             batch.push(frame)
             broadcast(chunk)
           }
           if (batch.length === 0) return
           inspector.ingest(batch)
-          for (const frame of batch) history.record(frame)
+          for (const frame of batch) {
+            if (frame._tag !== "Open") history.record(frame)
+          }
           notify()
         }))
       }).pipe(Effect.ensuring(Effect.sync(() => {
@@ -252,6 +258,8 @@ export const make = (options: Options) => {
         for (const frame of inspector.frames(session.id)) {
           Queue.offerUnsafe(outbox, JSON.stringify(frame))
         }
+        const open = meta.get(session.id)?.open
+        if (open !== undefined) Queue.offerUnsafe(outbox, open)
       }
       watchers.add(outbox)
       yield* Effect.addFinalizer(() => Effect.sync(() => watchers.delete(outbox)))

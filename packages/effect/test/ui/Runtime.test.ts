@@ -4183,12 +4183,11 @@ describe("Runtime", () => {
         assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
       })).pipe(Effect.provide(Logger.layer([]))))
 
-    it.effect("socket sends a reconnected reader one end of what it held and the starts still active after a gap", () =>
+    it.effect("socket sends what each session holds open after a gap, between its retained and buffered frames", () =>
       Effect.scoped(Effect.gen(function*() {
-        const sent: Array<string | number> = []
+        const sent: Array<unknown> = []
         let open = true
         let closePeer: (() => void) | undefined
-        let failOn: number | undefined
         let buffered = 0
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: open ? 1 : 3,
@@ -4202,11 +4201,7 @@ describe("Runtime", () => {
           close() {},
           send(data) {
             const frame = JSON.parse(String(data))
-            if (frame.seq !== undefined && frame.seq === failOn) {
-              failOn = undefined
-              throw new Error("send failed")
-            }
-            sent.push(frame._tag === "Hello" ? frame._tag : frame.seq)
+            sent.push(frame._tag === "Hello" ? frame._tag : frame._tag === "Open" ? frame : frame.seq)
           }
         }))
         const context = yield* Layer.build(
@@ -4224,6 +4219,16 @@ describe("Runtime", () => {
           adopted: false
         } as const
         const sub = { ...base, instance: 1, key: "k", name: "k", deps: undefined }
+        const opened = (seq: number, instances: Array<number>, subscriptions: Array<number>) => ({
+          _tag: "Open",
+          session: "s",
+          seq,
+          instances,
+          layers: [3],
+          subscriptions: subscriptions.map((instance) => ({ instance, key: "k" })),
+          mounts: [],
+          runs: []
+        })
         log.record({ ...mounted, seq: 0, instance: 1 })
         log.record({ ...sub, _tag: "SubscriptionStarted", seq: 1 })
         log.record({ ...mounted, seq: 2, instance: 2 })
@@ -4245,34 +4250,23 @@ describe("Runtime", () => {
         yield* TestClock.adjust(10)
 
         open = true
-        failOn = 7
         yield* TestClock.adjust(1_000)
-        // 0 is replayed state. 3 and 7 end what the reader held, and 6 and 8
-        // are still active. 7 fails to send, so the next connection sends it.
-        assert.deepStrictEqual(sent, ["Hello", 0, 3, 6, "Hello", 0, 6, 7, 8, 9])
+        // 0, 6 and 8 are retained state. The Open leaves out instance 2.
+        assert.deepStrictEqual(sent, ["Hello", 0, 6, 8, opened(8, [1, 3], [1]), 9])
 
-        // A live end whose write fails stays owed after it leaves the buffer.
-        sent.length = 0
-        failOn = 10
-        log.record({ ...base, _tag: "Unmounted", seq: 10, instance: 1 })
-        yield* TestClock.adjust(10)
-        log.record({ ...base, _tag: "PropsChanged", seq: 11, instance: 3, props: {} })
-        yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, [])
-        yield* TestClock.adjust(1_000)
-        assert.deepStrictEqual(sent, ["Hello", 8, 10, 11])
-
-        // Likewise when it leaves the buffer while its write waits to drain.
+        // An unsent end leaving the buffer while a write waits to drain.
         sent.length = 0
         buffered = 2 * 1024 * 1024
-        log.record({ ...base, _tag: "Unmounted", seq: 12, instance: 3 })
+        log.record({ ...base, _tag: "PropsChanged", seq: 10, instance: 3, props: {} })
         yield* TestClock.adjust(10)
-        log.record({ ...base, _tag: "PropsChanged", seq: 13, instance: 4, props: {} })
+        log.record({ ...base, _tag: "Unmounted", seq: 11, instance: 1 })
         yield* TestClock.adjust(10)
-        failOn = 12
+        log.record({ ...base, _tag: "PropsChanged", seq: 12, instance: 3, props: {} })
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, [])
         buffered = 0
-        yield* TestClock.adjust(2_000)
-        assert.deepStrictEqual(sent, ["Hello", 12, 13])
+        yield* TestClock.adjust(100)
+        assert.deepStrictEqual(sent, [10, opened(11, [3], []), 12])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
