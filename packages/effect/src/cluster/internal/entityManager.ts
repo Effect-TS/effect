@@ -13,7 +13,6 @@ import { scopeAddFinalizerUnsafe, scopeRemoveFinalizerUnsafe } from "../../inter
 import * as Latch from "../../Latch.ts"
 import * as Metric from "../../Metric.ts"
 import * as Option from "../../Option.ts"
-import { hasProperty } from "../../Predicate.ts"
 import { CurrentLogAnnotations } from "../../References.ts"
 import type * as Rpc from "../../rpc/Rpc.ts"
 import * as RpcServer from "../../rpc/RpcServer.ts"
@@ -21,6 +20,7 @@ import * as Schedule from "../../Schedule.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
+import { isSqlError } from "../../sql/SqlError.ts"
 import type { PersistenceError } from "../ClusterError.ts"
 import { AlreadyProcessingMessage, EntityNotAssignedToRunner, MailboxFull, MalformedMessage } from "../ClusterError.ts"
 import * as ClusterMetrics from "../ClusterMetrics.ts"
@@ -1137,15 +1137,10 @@ const interruptEnvelope = (entry: {
 })
 
 // Whether a cause holds only retryable `SqlError` defects, such as a deadlock
-// or a lost connection. `SqlError` is matched by its type id, so cluster core
-// does not load the sql modules.
+// or a lost connection.
 const isTransient = (cause: Cause.Cause<unknown>): boolean =>
   cause.reasons.length > 0 &&
-  cause.reasons.every((reason) =>
-    Cause.isDieReason(reason) &&
-    hasProperty(reason.defect, "~effect/sql/SqlError") &&
-    (reason.defect as { readonly isRetryable?: unknown }).isRetryable === true
-  )
+  cause.reasons.every((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect) && reason.defect.isRetryable)
 
 const retryRespond = <A, E, R>(times: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   times === 0 ?
