@@ -771,7 +771,9 @@ export const withHandler: {
  * `CliError.userMessage` is rendered unless `renderErrors` is `false`, and
  * the error type is added to the command's error type. Use your own tagged
  * errors when callers need to tell the failures apart, for example to map
- * them to exit codes or JSON output.
+ * them to exit codes or JSON output. Such failures exit with `1` by default;
+ * an error class that represents a usage mistake can set
+ * `[Runtime.errorExitCode] = 2` to match parse errors.
  *
  * A validation sees only the input that exists where it is applied. Add it
  * after `withSharedFlags` to see the shared flags. Added after

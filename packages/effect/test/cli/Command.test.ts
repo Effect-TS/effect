@@ -1146,6 +1146,35 @@ describe("Command", () => {
         assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
         assert.isEmpty(yield* TestConsole.errorLines)
       }).pipe(Effect.provide(TestLayer)))
+
+    it.effect("should exit with 2 on parse errors, 0 for a bare group and 1 for handler failures", () =>
+      Effect.gen(function*() {
+        const deploy = Command.make(
+          "deploy",
+          { count: Flag.Int("count") },
+          () => Effect.fail(new CliError.UserError({ cause: "Deployment failed" }))
+        )
+        const app = Command.make("app").pipe(Command.withSubcommands([deploy]))
+        const run = Command.runWith(app, { version: "1.0.0", renderErrors: false })
+
+        for (
+          const [args, tags, code] of [
+            [["deploy", "--count", "1", "--unknown"], ["ShowHelp", "UnrecognizedOption"], 2],
+            [["deploy", "--count", "abc"], ["ShowHelp", "InvalidValue"], 2],
+            [["deploy"], ["ShowHelp", "MissingOption"], 2],
+            [["unknown"], ["ShowHelp", "UnknownSubcommand"], 2],
+            [[], ["ShowHelp"], 0],
+            [["deploy", "--count", "1"], ["UserError"], 1]
+          ] as const
+        ) {
+          const error = yield* Effect.flip(run(args))
+          const actualTags: ReadonlyArray<string> = error._tag === "ShowHelp"
+            ? [error._tag, ...error.errors.map((e) => e._tag)]
+            : [error._tag]
+          assert.deepStrictEqual(actualTags, tags, args.join(" "))
+          assert.strictEqual(Runtime.getErrorExitCode(error), code, args.join(" "))
+        }
+      }).pipe(Effect.provide(TestLayer)))
   })
 
   describe("validate", () => {
