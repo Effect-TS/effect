@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
+import { Context, Effect, Exit, Layer, Option, Scheduler, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Command, Component, MessageLog, Query, Route, Router, Subscription, UiSchema } from "effect/ui"
+import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlScheduler, HtmlServer } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { describe, vi } from "vitest"
@@ -1177,74 +1177,47 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(listening.size).toBe(0)
     }).pipe(Effect.scoped))
 
-  it.effect("retries immediately in BrowserHost when releasing Router.blocked with pending HtmlScheduler work", () =>
+  it.effect("navigates when an update releases the block and retries while the Scheduler has work queued", () =>
     Effect.gen(function*() {
-      const GuardMessage = UiSchema.TaggedEnum({
+      const EditorMessage = UiSchema.TaggedEnum({
         Leaving: { attempt: Router.Attempt },
-        Confirmed: {},
-        Pressed: {}
+        Confirmed: {}
       })
-      const presses = Subscription.make(
-        "presses",
-        Stream.callback<typeof GuardMessage.Type>((queue) =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              const listener = () => Queue.offerUnsafe(queue, GuardMessage.Pressed())
-              document.addEventListener("pointerdown", listener, true)
-              return listener
-            }),
-            (listener) => Effect.sync(() => document.removeEventListener("pointerdown", listener, true))
-          )
-        )
-      )
       const Editor = Html.component({
         name: "Editor",
-        model: Schema.Struct({
-          dirty: Schema.Boolean,
-          leaving: Schema.optional(Router.Attempt)
-        }),
-        message: GuardMessage
+        model: Schema.Struct({ dirty: Schema.Boolean, leaving: Schema.optional(Router.Attempt) }),
+        message: EditorMessage
       }).make({
         init: () => ({ dirty: true }),
         update: ($, message) =>
-          GuardMessage.match(message, {
+          EditorMessage.match(message, {
             Leaving: ({ attempt }) => ({ ...$.model, leaving: attempt }),
-            Pressed: () => $.model,
             Confirmed: () =>
-              $.model.leaving === undefined
-                ? $.model
-                : $.set({ dirty: false }).run(
-                  Router.Retry.make({ attempt: $.model.leaving }).pipe(Command.asNoop)
-                )
+              $.set({ dirty: false }).run(Router.Retry.make({ attempt: $.model.leaving! }).pipe(Command.asNoop))
           }),
         subscriptions: ({ model }) => [
-          presses,
-          model.dirty && Router.blocked("editor", (attempt) => GuardMessage.Leaving({ attempt }))
+          model.dirty && Router.blocked("editor", (attempt) => EditorMessage.Leaving({ attempt }))
         ],
-        view: (h) => h.button().on("click", GuardMessage.Confirmed()).children("Leave")
+        view: (h) => h.button.on("click", EditorMessage.Confirmed()).children("Leave")
       })
-
+      window.history.replaceState(null, "", "/people/1")
+      // Spent budget: a fiber yields whenever other work is queued.
+      const scheduler = HtmlScheduler.make({ budget: 0 })
       const app = yield* container
-      const layer = Layer.mergeAll(
-        Router.memory({ routes: AppRoute, url: "/people/1" }),
-        HtmlScheduler.layer({ budget: 0 })
-      )
-      const context = yield* Layer.build(layer)
+      const context = yield* Layer.build(BrowserRouter.layer({ routes: AppRoute }))
       const router = Context.get(context, Router.Router)
       yield* BrowserHost.mountEffect(Editor, {}, app).pipe(
-        Effect.provideContext(context)
+        Effect.provideContext(context),
+        Effect.provideService(Scheduler.Scheduler, scheduler)
       )
       yield* tick
-
-      assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
+      expect(yield* router.push(AppRoute.Home())).toBe("blocked")
       yield* tick
 
-      const button = app.querySelector("button")!
-      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
-      button.click()
-      assert.isFalse(router.blocked())
+      scheduler.makeDispatcher().scheduleTask(() => {}, 0)
+      HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Leave" }))
       yield* tick
-      assert.strictEqual(router.location().url, "/")
+      expect(window.location.pathname).toBe("/")
     }).pipe(Effect.scoped))
 
   it.effect("puts the shell's title back and removes the region when it closes", () =>

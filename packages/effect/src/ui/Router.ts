@@ -90,6 +90,7 @@ import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as Fiber from "../Fiber.ts"
+import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -802,8 +803,6 @@ export const awaitPrefetch = <U extends Routes>(
   return AwaitPrefetch.make(millis === Infinity ? { route } : { route, timeout: Math.max(0, millis) })
 }
 
-const blockedMapper = Symbol.for("effect/ui/Router/blockedMapper")
-
 /**
  * Blocks navigation under a key while the Subscription runs, such as while a
  * form has unsaved changes.
@@ -894,30 +893,27 @@ export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
 ): Subscription.Subscription<Msg, Router> => {
-  const direct: NonNullable<services.Direct[typeof services.direct]> = (
-    context,
-    emit,
-    fail,
-    enter
-  ) => {
+  // The runtime attaches to the Router's engine instead of running the Stream, so the block is released
+  // as the Subscription stops and a `Router.Retry` from the same update isn't blocked by it. The Stream
+  // runs for a Router without an engine, such as `Router.static`.
+  const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
     const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
     if (engine === undefined) return undefined
-    const close = engine.block(
-      key,
-      f && ((attempt) =>
-        enter((latest) => {
-          const mapper = (latest as { readonly [blockedMapper]?: (attempt: Attempt) => Msg })[blockedMapper]
-          if (mapper === undefined) return
-          let message: Msg
-          try {
-            message = mapper(attempt)
-          } catch (error) {
-            return fail(Cause.die(error))
-          }
-          emit(message, () => {})
-        }))
-    )
-    return { initial: Effect.void, close }
+    const onAttempt = f && ((attempt: Attempt) => {
+      let message: Msg
+      try {
+        message = f(attempt)
+      } catch (error) {
+        // A throwing `f` fails the Subscription, not the navigation.
+        return fail(Cause.die(error))
+      }
+      emit(message, constVoid)
+    })
+    try {
+      return { initial: Effect.void, close: engine.block(key, onAttempt) }
+    } catch (error) {
+      return { initial: Effect.die(error), close: constVoid }
+    }
   }
   return Object.assign(
     Subscription.make(
@@ -939,7 +935,7 @@ export const blocked = <Msg = never>(
           (attempt) => f!(attempt)
         )
     ),
-    { [blockedMapper]: f, [services.direct]: direct }
+    { [services.direct]: direct }
   )
 }
 
@@ -1842,11 +1838,8 @@ interface Engine {
   readonly delivered: (seq: number) => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
-  /** Holds a navigation block under `key` until the returned release runs. */
-  readonly block: (
-    key: string,
-    onAttempt?: ((attempt: Attempt) => void) | undefined
-  ) => () => void
+  /** Holds a navigation block until the returned release runs. */
+  readonly block: (key: string, onAttempt: ((attempt: Attempt) => void) | undefined) => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
 }
@@ -2088,14 +2081,7 @@ const build = (
       }
       return "blocked"
     }
-    const releaseHold = (hold: (typeof holds)[number]) => {
-      const index = holds.indexOf(hold)
-      if (index !== -1) holds.splice(index, 1)
-    }
-    const holdBlock = (
-      key: string,
-      onAttempt?: ((attempt: Attempt) => void) | undefined
-    ): () => void => {
+    const block = (key: string, onAttempt: ((attempt: Attempt) => void) | undefined) => {
       // One per acquisition, so each release removes its own.
       const hold = { key, onAttempt }
       holds.push(hold)
@@ -2103,15 +2089,12 @@ const build = (
         try {
           options.onBlocked?.(true)
         } catch (error) {
-          releaseHold(hold)
+          holds.pop()
           throw error
         }
       }
-      let released = false
       return () => {
-        if (released) return
-        released = true
-        releaseHold(hold)
+        holds.splice(holds.indexOf(hold), 1)
         if (holds.length === 0) options.onBlocked?.(false)
       }
     }
@@ -2835,7 +2818,7 @@ const build = (
         ),
       block: (key, onAttempt) =>
         Effect.acquireRelease(
-          Effect.sync(() => holdBlock(key, onAttempt)),
+          Effect.sync(() => block(key, onAttempt)),
           (release) => Effect.sync(release)
         ).pipe(Effect.asVoid),
       blocked: () => holds.length > 0,
@@ -2880,7 +2863,7 @@ const build = (
           if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
-      block: holdBlock,
+      block,
       listen: (f) => {
         listeners.add(f)
         return () => {

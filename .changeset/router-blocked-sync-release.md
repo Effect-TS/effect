@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Release `Router.blocked` synchronously when dropped so `Router.Retry` in the same update navigates immediately.
+Fix `Router.Retry` returning `"blocked"` when the same update drops the last `Router.blocked` while the Scheduler has other work queued.
