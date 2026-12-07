@@ -326,6 +326,7 @@ export const make = (
             ? (state["~status"] as Record<string, string> | undefined)
               ?.[inst.path] ?? "Ready"
             : undefined
+        tree.fromServer = (inst) => adopting.has(inst) || deferred.has(inst.path)
         // A bound child whose served state decodes later starts once it has.
         const defer = tree.defer
         tree.defer = (owner, rec, path, component, go) => {

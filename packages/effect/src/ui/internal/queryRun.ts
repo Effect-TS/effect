@@ -175,6 +175,15 @@ const stateOf = (inst: Kernel.Instance): State => {
   return state
 }
 
+/** Whether `inst` holds a settled result of `marker`'s query at its args. */
+const settled = (inst: Kernel.Instance, marker: componentQueries.Marker): boolean => {
+  const held = (inst.results as componentQueries.Results | undefined)?.[marker.entry.name]
+  const data = loaded().snapshotData(
+    marker.keyed ? loaded().snapshotMapData(held)?.entries.get(marker.argsKey!) : held
+  )
+  return data !== undefined && data.argsKey === marker.argsKey && data.result !== undefined
+}
+
 const boundOf = (inst: Kernel.Instance): componentQueries.Bound =>
   queryCore.boundOf(inst.component as unknown as Component.Any)!
 
@@ -481,9 +490,10 @@ const watch = (
       if (folds !== undefined) folds.push(fold)
       else fold()
     }
-    // While an ancestor's Layer builds, a mounting reader starts from what the page shipped instead of Initial.
-    const shipped = state.mounting && inst.env.ctx === undefined && inst.env.cause === undefined
-      ? inst.tree.shipped?.(def, marker.args)
+    // While an ancestor's Layer builds, a mounting reader without a settled result starts from what the page shipped.
+    const shipped = state.mounting && inst.env.ctx === undefined && inst.env.cause === undefined &&
+        inst.tree.shipped !== undefined && !settled(inst, marker)
+      ? inst.tree.shipped(def, marker.args)
       : undefined
     if (shipped !== undefined) {
       folds.push(() => send(shipped.view as Settled, shipped.patched, shipped.more as never))

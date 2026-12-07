@@ -65,6 +65,13 @@ const settle = (
   waiting.length = 0
 }
 
+// Only the first build of a component the server rendered fills its `Query.layer()` cache from the page's
+// `~query`. A rebuild for new keys, or a component mounted since, may fetch for other data.
+const buildContext = (ctx: Context.Context<any>, shipped: boolean): Context.Context<any> =>
+  shipped || Context.get(ctx, queryCore.HydrateCache) === undefined
+    ? ctx
+    : Context.add(ctx, queryCore.HydrateCache, undefined)
+
 const track = (
   fibers: Set<Fiber.Fiber<any, any>>,
   fiber: Fiber.Fiber<any, any>
@@ -275,11 +282,8 @@ class Provide {
         } catch (defect) {
           return failed(Cause.die(defect))
         }
-        // A rebuild for new keys starts its `Query.layer()` cache empty, not from the page's `~query`.
-        const buildCtx = status === "Rebuilding"
-          ? Context.add(parentCtx, queryCore.HydrateCache, undefined)
-          : parentCtx
-        build(tree, layer, buildCtx, undefined, scope, (exit) => {
+        const shipped = status !== "Rebuilding" && tree.fromServer?.(inst) === true
+        build(tree, layer, buildContext(parentCtx, shipped), undefined, scope, (exit) => {
           if (!current()) return
           if (Exit.isFailure(exit)) return failed(exit.cause)
           if (pending || unsettled) this.log({ _tag: "LayerReady" })
@@ -411,10 +415,11 @@ const releaseOf = ({ scope, waits }: Retired): Effect.Effect<void> =>
   Effect.andThen(Fiber.awaitAll(waits), Scope.close(scope, Exit.void))
 
 const acquireShared = (
-  tree: Kernel.Tree,
+  inst: Kernel.Instance,
   parent: Kernel.Env,
   layer: Layer.Layer<any, any, any>
 ): Shared => {
+  const tree = inst.tree
   let byLayer = sharedBuilds.get(parent)
   if (byLayer === undefined) sharedBuilds.set(parent, byLayer = new Map())
   const found = byLayer.get(layer)
@@ -432,7 +437,7 @@ const acquireShared = (
     build(
       tree,
       layer,
-      parentCtx,
+      buildContext(parentCtx, tree.fromServer?.(inst) === true),
       memoMapOf(parent, parentCtx),
       entry.scope,
       (exit) => {
@@ -495,7 +500,7 @@ export const boot = (inst: Kernel.Instance): void => {
     provide.log({ _tag: "LayerFailed", cause, redacted: true })
     settle(inst.env = envOf(provide.parent), undefined, cause)
   } else if (sharedLayer !== undefined) {
-    provide.shared = acquireShared(tree, provide.parent, sharedLayer)
+    provide.shared = acquireShared(inst, provide.parent, sharedLayer)
     inst.env = provide.shared.env
   } else inst.env = envOf(provide.parent)
   if (served !== "Failed") {

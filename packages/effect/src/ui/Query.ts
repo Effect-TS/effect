@@ -2141,10 +2141,11 @@ export class Cache extends Context.Service<Cache, {
  *
  * Through `Component.provide`, the cache serves the component and its descendants
  * unless a nested provider supplies another cache. Its lifetime and sharing
- * follow the Layer build, as described in `Component.provide`. A cache built
- * while the page hydrates starts with the entries the server shipped, so its
- * readers show what the server rendered. A keyed provide creates a new, empty
- * cache when its key changes. During server rendering, queries use the
+ * follow the Layer build, as described in `Component.provide`. While the page
+ * hydrates, a cache provided to a component the server rendered starts with
+ * the entries the server shipped, so its readers show what the server
+ * rendered. A component mounted on the client, or a keyed provide whose key
+ * changes, gets a new, empty cache. During server rendering, queries use the
  * request's cache.
  *
  * **Gotchas**
