@@ -483,7 +483,11 @@ function decodeJsonRpcMessage(
   }
   const response = decoded as JsonRpcResponse
   const error = Object.hasOwn(response, "error") ? response.error : undefined
-  if (!strict) {
+  if (strict) {
+    // JSON-RPC sends a null id for an error it cannot attribute to a request,
+    // so it ends every pending request.
+    if (error != null && response.id == null) return { _tag: "Defect", defect: error }
+  } else {
     if (error?._tag === "Defect") {
       return { _tag: "Defect", defect: error.data }
     } else if (Object.hasOwn(response, "chunk") && response.chunk === true) {

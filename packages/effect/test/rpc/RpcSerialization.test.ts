@@ -819,6 +819,16 @@ describe("RpcSerialization", () => {
           }]
         )
       })
+
+      // An error the server cannot attribute to a request, such as a reply
+      // that could not be sent, ends every pending request.
+      it(`${name} decodes an error without an id as a defect`, () => {
+        const encoded = serialization.makeUnsafe().encode({ _tag: "Defect", defect: "too large" })!
+        assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded), [{
+          _tag: "Defect",
+          defect: { code: -32603, message: "Internal error" }
+        }])
+      })
     }
   })
 
