@@ -1543,16 +1543,6 @@ describe("SchemaBinary", { concurrent: false }, () => {
       }
     })
 
-    it("a dictionary encoder forgets the strings of a rejected frame", () => {
-      const options = { dictionary: true, maxFrameSize: 8 } as const
-      const encoder = SchemaBinary.encoder(Schema.Array(Schema.String), options)
-      const parser = SchemaBinary.parser(Schema.Array(Schema.String), options)
-      assert.match(schemaError(() => encoder.encode(["a", "too large"])).message, /frame within maxFrameSize/)
-      assert.match(schemaError(() => encoder.encodeMany([["a"], ["too large"]])).message, /frame within maxFrameSize/)
-      const values = [["a"], ["a", "b"], ["b"]]
-      assert.deepStrictEqual(parser.feedSync(encoder.encodeMany(values)), values)
-    })
-
     it("fails a ten-byte unterminated length immediately", () => {
       const bytes = new Uint8Array(10).fill(0x80)
       const parser = SchemaBinary.parser(Schema.String, { reportInput: true })

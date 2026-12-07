@@ -719,8 +719,7 @@ const makeSchemaBinary = (options?: {
         decode: (data) => {
           try {
             const decoded = parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data)
-            // The parser holds an error found after complete frames until the next
-            // feed, which a silent peer never sends. Throw it now, as NDJSON does.
+            // Throw an error held behind complete frames, as the peer may send nothing more.
             if (decoded.length > 0) parser.feedSync(emptyBytes)
             return decoded
           } catch (e) {

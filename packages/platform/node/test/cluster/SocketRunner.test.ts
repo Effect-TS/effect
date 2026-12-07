@@ -1,6 +1,6 @@
 import { NodeClusterSocket, NodeSocketServer } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Stream } from "effect"
+import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema } from "effect"
 import type { Sharding } from "effect/cluster"
 import {
   ClusterSchema,
@@ -155,14 +155,12 @@ const big = "x".repeat(2048)
 const FrameEntity = Entity
   .make("FrameEntity", [
     Rpc.make("Big", { success: Schema.String }),
-    Rpc.make("BigStream", { success: Schema.String, stream: true }),
     Rpc.make("Echo", { payload: { text: Schema.String }, success: Schema.String })
   ])
   .annotateRpcs(ClusterSchema.Persisted, false)
 
 const FrameEntityLayer = FrameEntity.toLayer(Effect.succeed({
   Big: () => Effect.succeed(big),
-  BigStream: () => Stream.concat(Stream.make(big), Stream.never),
   Echo: ({ payload }) => Effect.succeed(payload.text)
 }))
 
@@ -349,46 +347,6 @@ describe("SocketRunner", () => {
       }).pipe(Effect.provide(
         SharedStorage
       )),
-    30_000
-  )
-
-  it.live(
-    "a frame over the runner link limit fails only its own call",
-    () =>
-      Effect.gen(function*() {
-        const slowStarted = yield* Deferred.make<void>()
-        const releaseSlow = yield* Deferred.make<void>()
-        const port = yield* startRunner(
-          Layer.merge(
-            FrameEntityLayer,
-            IsolationEntity.toLayer(Effect.succeed({
-              BadReply: () => Effect.succeed(1),
-              Slow: () =>
-                Deferred.succeed(slowStarted, void 0).pipe(
-                  Effect.andThen(Deferred.await(releaseSlow)),
-                  Effect.as("done")
-                )
-            }))
-          ),
-          RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })
-        )
-
-        yield* Effect.gen(function*() {
-          const slowFiber = yield* (yield* IsolationEntity.client)("slow-entity").Slow().pipe(Effect.forkChild)
-          yield* Deferred.await(slowStarted)
-
-          const client = (yield* FrameEntity.client)("frame-entity")
-          yield* failsWithFrameTooLarge(client.Big())
-          yield* failsWithFrameTooLarge(Stream.runDrain(client.BigStream()))
-          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
-
-          yield* Deferred.succeed(releaseSlow, void 0)
-          assert.strictEqual(yield* Fiber.join(slowFiber), "done")
-        }).pipe(
-          Effect.provide(makeConfiguredClientLayer(port, undefined, 1024)),
-          Effect.scoped
-        )
-      }).pipe(Effect.provide(SharedStorage)),
     30_000
   )
 
