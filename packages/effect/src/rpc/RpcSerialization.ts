@@ -691,6 +691,7 @@ type JsonRpcMessage = JsonRpcRequest | JsonRpcResponse
 const defaultSchemaBinaryMaxFrameSize = 16 * 1024 * 1024
 
 const schemaBinaryTextEncoder = new TextEncoder()
+const emptyBytes = new Uint8Array(0)
 
 const makeSchemaBinary = (options?: {
   readonly maxFrameSize?: number | "unbounded" | undefined
@@ -717,7 +718,11 @@ const makeSchemaBinary = (options?: {
       return {
         decode: (data) => {
           try {
-            return parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data)
+            const decoded = parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data)
+            // The parser holds an error found after complete frames until the next
+            // feed, which a silent peer never sends. Throw it now, as NDJSON does.
+            if (decoded.length > 0) parser.feedSync(emptyBytes)
+            return decoded
           } catch (e) {
             return rethrow(e)
           }
