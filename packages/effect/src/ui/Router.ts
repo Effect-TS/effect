@@ -802,6 +802,8 @@ export const awaitPrefetch = <U extends Routes>(
   return AwaitPrefetch.make(millis === Infinity ? { route } : { route, timeout: Math.max(0, millis) })
 }
 
+const blockedMapper = Symbol.for("effect/ui/Router/blockedMapper")
+
 /**
  * Blocks navigation under a key while the Subscription runs, such as while a
  * form has unsaved changes.
@@ -891,26 +893,55 @@ export const awaitPrefetch = <U extends Routes>(
 export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
-): Subscription.Subscription<Msg, Router> =>
-  Subscription.make(
-    "effect/ui/Router/blocked",
-    key,
-    (key) =>
-      // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
-      Stream.map(
-        Stream.callback<Attempt, never, Router>((queue) =>
-          Router.use((router) =>
-            router.block(
-              key,
-              f && ((attempt) => {
-                Queue.offerUnsafe(queue, attempt)
-              })
+): Subscription.Subscription<Msg, Router> => {
+  const direct: NonNullable<services.Direct[typeof services.direct]> = (
+    context,
+    emit,
+    fail,
+    enter
+  ) => {
+    const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
+    if (engine === undefined) return undefined
+    const close = engine.block(
+      key,
+      f && ((attempt) =>
+        enter((latest) => {
+          const mapper = (latest as { readonly [blockedMapper]?: (attempt: Attempt) => Msg })[blockedMapper]
+          if (mapper === undefined) return
+          let message: Msg
+          try {
+            message = mapper(attempt)
+          } catch (error) {
+            return fail(Cause.die(error))
+          }
+          emit(message, () => {})
+        }))
+    )
+    return { initial: Effect.void, close }
+  }
+  return Object.assign(
+    Subscription.make(
+      "effect/ui/Router/blocked",
+      key,
+      (key) =>
+        // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
+        Stream.map(
+          Stream.callback<Attempt, never, Router>((queue) =>
+            Router.use((router) =>
+              router.block(
+                key,
+                f && ((attempt) => {
+                  Queue.offerUnsafe(queue, attempt)
+                })
+              )
             )
-          )
-        ),
-        (attempt) => f!(attempt)
-      )
+          ),
+          (attempt) => f!(attempt)
+        )
+    ),
+    { [blockedMapper]: f, [services.direct]: direct }
   )
+}
 
 /**
  * Everything a Router Layer provides.
@@ -1811,6 +1842,11 @@ interface Engine {
   readonly delivered: (seq: number) => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
+  /** Holds a navigation block under `key` until the returned release runs. */
+  readonly block: (
+    key: string,
+    onAttempt?: ((attempt: Attempt) => void) | undefined
+  ) => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
 }
@@ -2051,6 +2087,33 @@ const build = (
         }
       }
       return "blocked"
+    }
+    const releaseHold = (hold: (typeof holds)[number]) => {
+      const index = holds.indexOf(hold)
+      if (index !== -1) holds.splice(index, 1)
+    }
+    const holdBlock = (
+      key: string,
+      onAttempt?: ((attempt: Attempt) => void) | undefined
+    ): () => void => {
+      // One per acquisition, so each release removes its own.
+      const hold = { key, onAttempt }
+      holds.push(hold)
+      if (holds.length === 1) {
+        try {
+          options.onBlocked?.(true)
+        } catch (error) {
+          releaseHold(hold)
+          throw error
+        }
+      }
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        releaseHold(hold)
+        if (holds.length === 0) options.onBlocked?.(false)
+      }
     }
     const snapshots = new Map<number, Record<string, unknown>>()
     const roots = new Set<services.RootHandle>()
@@ -2770,32 +2833,11 @@ const build = (
             ? move(attempt.index)
             : "navigated"
         ),
-      block: (key, onAttempt) => {
-        const release = (hold: (typeof holds)[number]) => {
-          holds.splice(holds.indexOf(hold), 1)
-        }
-        return Effect.acquireRelease(
-          Effect.sync(() => {
-            // One per acquisition, so each release removes its own.
-            const hold = { key, onAttempt }
-            holds.push(hold)
-            if (holds.length === 1) {
-              try {
-                options.onBlocked?.(true)
-              } catch (error) {
-                release(hold)
-                throw error
-              }
-            }
-            return hold
-          }),
-          (hold) =>
-            Effect.sync(() => {
-              release(hold)
-              if (holds.length === 0) options.onBlocked?.(false)
-            })
-        ).pipe(Effect.asVoid)
-      },
+      block: (key, onAttempt) =>
+        Effect.acquireRelease(
+          Effect.sync(() => holdBlock(key, onAttempt)),
+          (release) => Effect.sync(release)
+        ).pipe(Effect.asVoid),
       blocked: () => holds.length > 0,
       reporting: () => holds.some((hold) => hold.onAttempt !== undefined),
       intent: (href) =>
@@ -2838,6 +2880,7 @@ const build = (
           if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
+      block: holdBlock,
       listen: (f) => {
         listeners.add(f)
         return () => {
