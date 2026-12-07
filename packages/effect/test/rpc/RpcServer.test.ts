@@ -1408,7 +1408,13 @@ describe("RpcServer", () => {
         let messages = 0
         const { closes, frames } = yield* connect({
           idleTimeout: "10 seconds",
-          onMessage: () => messages++ === 0 ? Deferred.await(processed) : Effect.void
+          // A handler response the peer does not read yet must not count as
+          // the reader waiting on the peer.
+          onMessage: (sendPong) =>
+            messages++ === 0
+              ? Effect.andThen(Effect.forkDetach(sendPong), Deferred.await(processed))
+              : Effect.void,
+          blockWrites: true
         })
         yield* Queue.offer(frames, ping)
         yield* Queue.offer(frames, ping) // Waits in the socket while the first is processed.
