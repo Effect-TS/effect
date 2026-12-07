@@ -1352,7 +1352,11 @@ describe("RpcServer", () => {
 
   describe("idleTimeout", () => {
     const ping = "{\"_tag\":\"Ping\"}\n"
-    const connect = Effect.fnUntraced(function*(idleTimeout?: Duration.Input, onMessage?: () => Effect.Effect<void>) {
+    const connect = Effect.fnUntraced(function*(options?: {
+      readonly idleTimeout?: Duration.Input
+      readonly onMessage?: (send: Effect.Effect<void>) => Effect.Effect<void>
+      readonly blockWrites?: boolean
+    }) {
       const frames = yield* Queue.unbounded<string>()
       const closes: Array<Socket.CloseEvent> = []
       const socket = Socket.make({
@@ -1361,25 +1365,31 @@ describe("RpcServer", () => {
           upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
         }),
         writer: Effect.succeed({
-          write: (chunk) => Effect.sync(() => Socket.isCloseEvent(chunk) && closes.push(chunk)),
+          write: (chunk) =>
+            Socket.isCloseEvent(chunk)
+              ? Effect.sync(() => closes.push(chunk))
+              : options?.blockWrites
+              ? Effect.never
+              : Effect.void,
           writeAll: () => Effect.void
         })
       })
-      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout }).pipe(
+      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout: options?.idleTimeout }).pipe(
         Effect.provideService(SocketServer.SocketServer, {
           address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
           run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
         }),
         Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
       )
-      yield* Effect.forkScoped(protocol.run(onMessage ?? (() => Effect.void)))
+      const onMessage = options?.onMessage ?? (() => Effect.void)
+      yield* Effect.forkScoped(protocol.run((clientId) => onMessage(protocol.send(clientId, { _tag: "Pong" }))))
       yield* Effect.yieldNow
       return { frames, closes, protocol }
     })
 
     it.effect("closes a connection that sends no frame for the timeout", () =>
       Effect.gen(function*() {
-        const { closes, frames, protocol } = yield* connect("10 seconds")
+        const { closes, frames, protocol } = yield* connect({ idleTimeout: "10 seconds" })
         yield* TestClock.adjust("6 seconds")
         yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("9 seconds")
@@ -1396,8 +1406,10 @@ describe("RpcServer", () => {
       Effect.gen(function*() {
         const processed = yield* Deferred.make<void>()
         let messages = 0
-        const { closes, frames } = yield* connect("10 seconds", () =>
-          messages++ === 0 ? Deferred.await(processed) : Effect.void)
+        const { closes, frames } = yield* connect({
+          idleTimeout: "10 seconds",
+          onMessage: () => messages++ === 0 ? Deferred.await(processed) : Effect.void
+        })
         yield* Queue.offer(frames, ping)
         yield* Queue.offer(frames, ping) // Waits in the socket while the first is processed.
         yield* TestClock.adjust("15 seconds")
@@ -1407,6 +1419,19 @@ describe("RpcServer", () => {
         yield* TestClock.adjust("9 seconds")
         assert.deepStrictEqual(closes, [])
         assert.strictEqual(messages, 2)
+      }))
+
+    it.effect("counts a write the peer does not read as idle", () =>
+      Effect.gen(function*() {
+        const { closes, frames, protocol } = yield* connect({
+          idleTimeout: "10 seconds",
+          onMessage: (sendPong) => sendPong,
+          blockWrites: true
+        })
+        yield* Queue.offer(frames, ping)
+        yield* TestClock.adjust("10 seconds")
+        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
       }))
 
     it.effect("keeps a silent connection open when unset", () =>

@@ -1952,16 +1952,33 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
     })
 
     const writer = yield* socket.writer
+    const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
+    // The connection is busy, not idle, while a batch is processed, as frames
+    // sent meanwhile wait in the socket until the next pull. A pending socket
+    // write waits on the peer instead, so it counts as idle from its start.
+    let processing = false
+    let writing = 0
+    let idleSince = clock?.monotonicTimeNanosUnsafe() ?? BigInt(0)
+    const writeStarted = Effect.sync(() => {
+      if (writing++ === 0 && processing) idleSince = clock!.monotonicTimeNanosUnsafe()
+    })
+    const writeEnded = Effect.sync(() => {
+      writing--
+    })
+    const writeSocket = clock === undefined
+      ? writer.write
+      : (chunk: Uint8Array | string | Socket.CloseEvent) =>
+        Effect.acquireUseRelease(writeStarted, () => writer.write(chunk), () => writeEnded)
     const write = (response: FromServerEncoded) => {
       try {
         const encoded = parser.encode(response)
         if (encoded === undefined) {
           return Effect.void
         }
-        return Effect.orDie(writer.write(encoded))
+        return Effect.orDie(writeSocket(encoded))
       } catch (cause) {
         return Effect.orDie(
-          writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
+          writeSocket(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
         )
       }
     }
@@ -1986,25 +2003,27 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
         })
       } catch (cause) {
         if (Predicate.isTagged(cause, "MaxBufferSizeExceeded")) {
-          return writer.write(new Socket.CloseEvent(1009, String(cause)))
+          return writeSocket(new Socket.CloseEvent(1009, String(cause)))
         }
-        return writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
+        return writeSocket(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
       }
     }
 
-    const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
-    // Undefined while a batch is processed: the connection is busy, not idle,
-    // and frames sent meanwhile wait in the socket until the next pull.
-    let idleSince = clock?.monotonicTimeNanosUnsafe()
     const read = Effect.gen(function*() {
       const { pull } = yield* socket.reader
       while (true) {
         const frames = yield* pull
-        if (clock !== undefined) idleSince = undefined
+        if (clock !== undefined) {
+          idleSince = clock.monotonicTimeNanosUnsafe()
+          processing = true
+        }
         for (let i = 0; i < frames.length; i++) {
           yield* processData(frames[i])
         }
-        if (clock !== undefined) idleSince = clock.monotonicTimeNanosUnsafe()
+        if (clock !== undefined) {
+          idleSince = clock.monotonicTimeNanosUnsafe()
+          processing = false
+        }
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
@@ -2015,7 +2034,7 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
     // Sleeps until the deadline, which frames move forward, instead of
     // rescheduling a timer for each frame.
     const idle: Effect.Effect<void> = Effect.suspend(() => {
-      if (idleSince === undefined) return Effect.flatMap(clock.sleep(Duration.nanos(idleNanos)), () => idle)
+      if (processing && writing === 0) return Effect.flatMap(clock.sleep(Duration.nanos(idleNanos)), () => idle)
       const now = clock.monotonicTimeNanosUnsafe()
       const deadline = idleSince + idleNanos
       return now < deadline ? Effect.flatMap(clock.sleep(Duration.nanos(deadline - now)), () => idle) : Effect.void
