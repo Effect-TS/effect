@@ -234,7 +234,7 @@ const serverHooks = (
 ): Kernel.Server => {
   const report = (problem: unknown) => queryCore.report(ctx, problem)
   return {
-    drop: (inst, name, issued) => {
+    drop: (inst, name, issued, expected) => {
       if (issued !== undefined) {
         record(inst, {
           _tag: "CommandDropped",
@@ -243,6 +243,7 @@ const serverHooks = (
           reason: "server"
         })
       }
+      if (expected) return
       report(
         new Command.ServerCommandIssued({
           path: inst.path,

@@ -565,7 +565,11 @@ export const issue = (
 ): void => {
   if (inst.closed) return
   const server = inst.tree.host.server
-  if (server !== undefined) return server.drop(inst, command.name, issued)
+  if (server !== undefined) {
+    // Nothing runs on the server, so there is nothing to interrupt.
+    if (command._tag === "Interrupt") return
+    return server.drop(inst, command.name, issued, command.skipOnServer)
+  }
   const runs = (inst.runs ??= new Runs(inst, cleanupFailed)) as Runs
   const decision = schedule.schedule(entriesOf(runs), command)
   if (command._tag === "Interrupt") {

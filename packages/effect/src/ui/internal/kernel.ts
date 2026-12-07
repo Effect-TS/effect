@@ -90,7 +90,8 @@ export interface Server {
   readonly drop: (
     inst: Instance,
     name: string,
-    issued: Issued | undefined
+    issued: Issued | undefined,
+    expected?: boolean | undefined
   ) => void
   readonly defer: (inst: Instance) => void
   readonly report: (problem: any) => void
