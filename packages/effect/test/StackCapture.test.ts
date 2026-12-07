@@ -126,6 +126,13 @@ describe("stack capture", { concurrent: false }, () => {
     assert.strictEqual(count, 0)
   })
 
+  it("data-last Effect.withSpan skips Error capture when captureStackTrace is false", () => {
+    const count = countErrors(() => {
+      Effect.runSync(Effect.void.pipe(Effect.withSpan("test", { captureStackTrace: false })))
+    })
+    assert.strictEqual(count, 0)
+  })
+
   it("explicit span capture works at limit zero", () => {
     const frame = withCaptureDisabled(() => {
       const frame = Effect.runSync(Effect.withSpan(References.CurrentStackFrame, "test", { captureStackTrace: true }))

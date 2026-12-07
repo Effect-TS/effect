@@ -267,6 +267,52 @@ describe("Tracer", () => {
         Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
       )
     })
+
+    it.effect("respects captureStackTrace in data-last Effect.withSpan options", () =>
+      Effect.gen(function*() {
+        const disabled = yield* References.CurrentStackFrame.pipe(
+          Effect.withSpan("disabled", { captureStackTrace: false })
+        )
+        strictEqual(disabled?.name, "disabled")
+        strictEqual(disabled?.stack(), undefined)
+
+        const custom = yield* References.CurrentStackFrame.pipe(
+          Effect.withSpan("custom", { captureStackTrace: () => "at custom (file.ts:1:1)" })
+        )
+        strictEqual(custom?.name, "custom")
+        strictEqual(custom?.stack(), "at custom (file.ts:1:1)")
+
+        const threeArg = yield* References.CurrentStackFrame.pipe(
+          Effect.withSpan("threeArg", { attributes: { k: 1 } }, { captureStackTrace: false })
+        )
+        strictEqual(threeArg?.name, "threeArg")
+        strictEqual(threeArg?.stack(), undefined)
+      }))
+
+    it.effect("derives fiber cache across nested spans without dropping cached references", () =>
+      Effect.gen(function*() {
+        const inner = Effect.fn("inner", { captureStackTrace: false })(() =>
+          Effect.withFiber((fiber) =>
+            Effect.succeed({
+              span: fiber.cache.span?._tag === "Span" ? fiber.cache.span.name : undefined,
+              frame: fiber.cache.stackFrame?.name,
+              logLevel: fiber.cache.logLevel,
+              maxOps: fiber.cache.maxOpsBeforeYield
+            })
+          )
+        )
+        const result = yield* inner().pipe(
+          Effect.withSpan("outer", { captureStackTrace: false }),
+          Effect.provideService(References.CurrentLogLevel, "Debug"),
+          Effect.provideService(References.MaxOpsBeforeYield, 128)
+        )
+        deepStrictEqual(result, {
+          span: "inner",
+          frame: "inner (definition)",
+          logLevel: "Debug",
+          maxOps: 128
+        })
+      }))
   })
 
   describe("ended spans", () => {
