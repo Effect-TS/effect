@@ -583,7 +583,7 @@ export const ssr = <
       }
     })
     const emitted: Array<unknown> = []
-    const signals = TestHost.rootSignals(testHost)
+    const signals = yield* TestHost.rootSignals(testHost)
     const hydrating = hydrateRun.hydrating(state, HtmlHydrate.adopt)
     const mounted = yield* runtime.mount(component as any, props, container, {
       hydrate: hydrating,

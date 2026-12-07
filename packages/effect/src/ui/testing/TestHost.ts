@@ -884,7 +884,7 @@ export const mount = <
     const offCommit = testHost.host.onCommit(frame)
     yield* Effect.addFinalizer(() => Effect.sync(offCommit))
     const emitted: Array<unknown> = []
-    const signals = rootSignals(testHost)
+    const signals = yield* rootSignals(testHost)
     const root = yield* runtime.mount(
       component as any,
       props,
@@ -922,58 +922,42 @@ export const mount = <
 
 /**
  * A root's signal: true while both `host` and the root's own, which `set`
- * sets, are. It follows the values delivered to it, and hands each change to
- * every subscriber in order, so a change made inside a listener reaches all
- * of them after the current one.
+ * sets, are. It follows the host's values in the order they're delivered and
+ * delivers its own changes in order, as any settable signal does.
  */
-const rootSignal = (host: Query.Signal): Query.SettableSignal => {
-  const own = queryCore.makeTestSignal()
-  let hostValue = true
-  let ownValue = true
-  let off: (() => void) | undefined
-  const signal = queryCore.makeSourceSignal(
-    {
-      addEventListener: (_, on) => {
-        hostValue = host.get()
-        ownValue = own.get()
-        const offHost = host.subscribe((value) => {
-          hostValue = value
-          on()
-        })
-        const offOwn = own.subscribe((value) => {
-          ownValue = value
-          on()
-        })
-        off = () => {
-          offHost()
-          offOwn()
-        }
-      },
-      removeEventListener: () => {
-        off?.()
-        off = undefined
+const rootSignal = (host: Query.Signal): Effect.Effect<Query.SettableSignal, never, Scope.Scope> =>
+  Effect.gen(function*() {
+    let own = true
+    let delivered = host.get()
+    const signal = queryCore.makeTestSignal(delivered)
+    const off = host.subscribe((value) => {
+      delivered = value
+      signal.set(value && own)
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(off))
+    return {
+      // Reads both now, not the value queued for delivery.
+      get: () => host.get() && own,
+      subscribe: signal.subscribe,
+      set: (value) => {
+        own = value
+        signal.set(delivered && value)
       }
-    },
-    ["change"],
-    () => off === undefined ? host.get() && own.get() : hostValue && ownValue,
-    (error) => {
-      throw error
     }
-  )
-  // `get` reads both now, not the value queued for delivery.
-  return { get: () => host.get() && own.get(), subscribe: signal.subscribe, set: own.set }
-}
+  })
 
 /**
- * A root's `Query.Visibility` and `Query.Connectivity`, beneath the host's.
- * Provide them to the mount and pass them to `register`.
+ * A root's `Query.Visibility` and `Query.Connectivity`, beneath the host's,
+ * until the Scope closes. Provide them to the mount and pass them to
+ * `register`.
  *
  * @internal
  */
-export const rootSignals = (testHost: TestHost): RootSignals => ({
-  visibility: rootSignal(testHost.visibility),
-  connectivity: rootSignal(testHost.connectivity)
-})
+export const rootSignals = (testHost: TestHost): Effect.Effect<RootSignals, never, Scope.Scope> =>
+  Effect.all({
+    visibility: rootSignal(testHost.visibility),
+    connectivity: rootSignal(testHost.connectivity)
+  })
 
 /** @internal */
 export interface RootSignals {

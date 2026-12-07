@@ -155,11 +155,11 @@ describe("Query", () => {
   it.effect("a root's subscribers see the same connectivity changes, and its get is current mid-delivery", () =>
     Effect.gen(function*() {
       const testHost = yield* TestHost.TestHost
-      const { connectivity } = TestHost.rootSignals(testHost)
       testHost.connectivity.set(false)
       // Registered before the root subscribes to the host, so it runs while the root's change is still queued.
       const read: Array<boolean> = []
       testHost.connectivity.subscribe(() => read.push(connectivity.get()))
+      const { connectivity } = yield* TestHost.rootSignals(testHost)
       const first: Array<boolean> = []
       const second: Array<boolean> = []
       connectivity.subscribe((online) => {
