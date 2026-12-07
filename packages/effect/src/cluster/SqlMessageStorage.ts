@@ -1045,9 +1045,7 @@ export const makeEncodedStorage: (options?: {
     withTransaction: (effect) =>
       sql.withTransaction(effect).pipe(
         Effect.catchIf(isSqlError, Effect.die)
-      ),
-
-    isRetryableError: (defect) => isSqlError(defect) && defect.isRetryable
+      )
   }
   return encoded
 }, withTracerDisabled)

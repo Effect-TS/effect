@@ -13,6 +13,7 @@ import { scopeAddFinalizerUnsafe, scopeRemoveFinalizerUnsafe } from "../../inter
 import * as Latch from "../../Latch.ts"
 import * as Metric from "../../Metric.ts"
 import * as Option from "../../Option.ts"
+import { hasProperty } from "../../Predicate.ts"
 import { CurrentLogAnnotations } from "../../References.ts"
 import type * as Rpc from "../../rpc/Rpc.ts"
 import * as RpcServer from "../../rpc/RpcServer.ts"
@@ -511,11 +512,6 @@ export const make = Effect.fnUntraced(function*<
                   // Run the request again only when the transaction failed
                   // with nothing else, so its writes were rolled back and no
                   // interrupt is dropped.
-                  const isTransient = (cause: Cause.Cause<unknown>) =>
-                    cause.reasons.length > 0 &&
-                    cause.reasons.every((reason) =>
-                      Cause.isDieReason(reason) && options.storage.isRetryableError(reason.defect)
-                    )
                   return Exit.isFailure(outcome) && isTransient(exit.cause) && isTransient(outcome.cause)
                     ? rerun(request)
                     : respond
@@ -1139,6 +1135,17 @@ const interruptEnvelope = (entry: {
   requestId: entry.message.envelope.requestId as any,
   interruptors: []
 })
+
+// Whether a cause holds only retryable `SqlError` defects, such as a deadlock
+// or a lost connection. `SqlError` is matched by its type id, so cluster core
+// does not load the sql modules.
+const isTransient = (cause: Cause.Cause<unknown>): boolean =>
+  cause.reasons.length > 0 &&
+  cause.reasons.every((reason) =>
+    Cause.isDieReason(reason) &&
+    hasProperty(reason.defect, "~effect/sql/SqlError") &&
+    (reason.defect as { readonly isRetryable?: unknown }).isRetryable === true
+  )
 
 const retryRespond = <A, E, R>(times: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   times === 0 ?

@@ -52,6 +52,7 @@ import { EntityReaper } from "effect/cluster/internal/entityReaper"
 import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
+import { SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
   BoomError,
@@ -2465,9 +2466,9 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
           run: ({ payload }) =>
             Effect.suspend(() => {
               calls.push(payload.id)
-              // A typed failure is the handler's own result, even when the
-              // storage would retry it as a defect.
-              return payload.id === "typed" ? Effect.fail(new TransientError()) : Effect.die("bug")
+              // Only a retryable `SqlError` defect runs the request again,
+              // not a typed failure or another error marked retryable.
+              return payload.id === "typed" ? Effect.fail(new RetryableError()) : Effect.die(new RetryableError())
             })
         }),
         { disableFatalDefects: true }
@@ -2477,7 +2478,7 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         const client = (yield* TransactionEntity.client)("1")
         assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
         const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
-        assert.strictEqual(typed._tag, "TransientError")
+        assert.strictEqual(typed._tag, "RetryableError")
         assert.deepStrictEqual(calls, ["defect", "typed"])
       }).pipe(Effect.provide(TransactionSharding(entityLayer)))
     }))
@@ -2536,19 +2537,26 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
     }))
 })
 
-// A defect that the test storage reports as retryable, like a deadlock.
-class TransientError extends Schema.TaggedError<TransientError>()("TransientError", {}) {}
+// Marked retryable, but not a `SqlError`.
+class RetryableError extends Schema.TaggedError<RetryableError>()("RetryableError", {}) {
+  get isRetryable() {
+    return true
+  }
+}
 
 const TransactionEntity = Entity.make("TransactionRetry", [
-  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: TransientError })
+  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: RetryableError })
     .annotate(ClusterSchema.Persisted, true)
     .annotate(ClusterSchema.WithTransaction, true)
 ])
 
-// Records an attempt, dying with a transient defect for the first `failures`
-// attempts.
+// Records an attempt, dying with a deadlock for the first `failures` attempts.
 const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
-  Effect.suspend(() => calls.push(id) <= failures ? Effect.die(new TransientError()) : Effect.succeed(id))
+  Effect.suspend(() =>
+    calls.push(id) <= failures
+      ? Effect.die(new SqlError.SqlError({ reason: new SqlError.DeadlockError({ cause: "deadlock" }) }))
+      : Effect.succeed(id)
+  )
 
 const TransactionSharding = <R>(
   entityLayer: Layer.Layer<never, never, R>,
@@ -2559,11 +2567,7 @@ const TransactionSharding = <R>(
     Layer.provide(RunnerStorage.layerMemory),
     Layer.provide(RunnerHealth.layerNoop),
     Layer.provide(Runners.layerNoop),
-    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
-      ...storage,
-      ...override?.(storage),
-      isRetryableError: (defect) => defect instanceof TransientError
-    })),
+    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({ ...storage, ...override?.(storage) })),
     Layer.provideMerge(MessageStorage.layerMemory),
     Layer.provide(TestShardingConfig)
   )

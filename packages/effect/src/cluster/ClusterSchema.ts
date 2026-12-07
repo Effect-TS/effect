@@ -68,9 +68,9 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  * reply is recovered. Otherwise, commit or rollback failures retry the request
  * without delivering a reply. Handlers must tolerate retries.
  *
- * A handler defect that the storage reports as transient, such as a deadlock
- * or a lost connection, is not saved as the reply when `disableFatalDefects`
- * is set. The request runs again after the entity's `defectRetryPolicy`
+ * A handler defect that is a retryable `SqlError`, such as a deadlock or a
+ * lost connection, is not saved as the reply when `disableFatalDefects` is
+ * set. The request runs again after the entity's `defectRetryPolicy`
  * delay, and requests queued behind it may run first.
  *
  * **Gotchas**

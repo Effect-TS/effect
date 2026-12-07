@@ -14,6 +14,7 @@
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 
+// Also matched by the cluster entity manager, which does not import this module.
 const TypeId = "~effect/sql/SqlError" as const
 const ReasonTypeId = "~effect/sql/SqlError/Reason" as const
 
