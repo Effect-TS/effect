@@ -1596,11 +1596,7 @@ export type Target = Query.Any | EntryTarget | Tag
  * entry hit by several targets is invalidated once. On a per-request server
  * cache it does nothing and reports `InvalidateIgnored`.
  *
- * Inside a Command or a component subtree this is the cache in scope there.
- * A service that shouldn't require `Query.Cache` in its methods captures the
- * cache in its Layer and calls `cache.invalidate` instead.
- *
- * @see {@link Cache} for invalidating through a captured cache
+ * @see {@link Cache} for invalidating from a service without requiring `Query.Cache`
  *
  * @stability experimental
  * @category utils
@@ -2143,17 +2139,14 @@ export const Problems: Context.Reference<(problem: Problem.Any) => void> = query
  *
  * **Details**
  *
- * `invalidate` works as `Query.invalidate` on this cache. A service that
- * captures the cache in its Layer can invalidate from methods that don't
- * require `Query.Cache`.
+ * `invalidate` works as `Query.invalidate` on this cache, so a service that
+ * captures the cache in its Layer can invalidate without requiring it.
  *
  * **Gotchas**
  *
- * A captured cache is the one in context where the Layer is built. Layers
- * listed together in `Component.provide` are built side by side, so a
- * service listed next to `Query.layer()` captures the cache above it.
- * Build the service on top of the new cache with
- * `Layer.provideMerge(Query.layer())`.
+ * A Layer captures the cache in context where it's built. A service listed
+ * beside `Query.layer()` in `Component.provide` gets the cache above it;
+ * build it with `Layer.provideMerge(Query.layer())` to get the new one.
  *
  * **Example** (Invalidating a tag from a service)
  *
@@ -2211,10 +2204,6 @@ export class Cache extends Context.Service<Cache, {
  * **Gotchas**
  *
  * Throws on a negative `idleTimeToLive`.
- *
- * Layers listed beside it in one `Component.provide` list are built under
- * the cache above, so a service there that captures `Query.Cache` gets that
- * cache. Build the service with `Layer.provideMerge(Query.layer())` instead.
  *
  * @stability experimental
  * @category layers

@@ -270,7 +270,7 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
           import("effect/ui/internal/queryCore")
         ])
       )
-      // The same key as `Query.Cache`, and a structural tag: neither imports Query.
+      // `Query.Cache`'s key, without importing Query.
       const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
       let cache: Query.Cache["Service"] | undefined
       const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({

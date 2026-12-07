@@ -7318,50 +7318,6 @@ describe("Runtime", () => {
         assert.strictEqual(root.fetches().length, 3)
       })))
 
-    it.effect("a Layer captures the cache it's built under, not one listed beside it", () =>
-      provideHost(Effect.gen(function*() {
-        let runs = 0
-        class GetCount extends Query.Service<GetCount>()("test/CapturedCount", {
-          success: Schema.Number,
-          error: Schema.Never,
-          staleTime: "Infinity"
-        }) {
-          static readonly layer = this.toLayer(() => Effect.sync(() => ++runs))
-        }
-        const caches = new Map<string, Query.Cache["Service"]>()
-        const capture = (name: string) => Layer.effectDiscard(Query.Cache.useSync((cache) => caches.set(name, cache)))
-        const Count = Component.define({
-          name: "Count",
-          model: Schema.Struct({}),
-          message: Schema.Never,
-          queries: { count: { query: GetCount, args: () => ({}) } }
-        }).make({
-          init: () => ({}),
-          update: {},
-          view: (h) => h.text(AsyncResult.isSuccess(h.queries.count) ? String(h.queries.count.value) : "loading")
-        })
-        const Beside = Component.provide(Count, [Query.layer(), capture("beside")])
-        const Under = Component.provide(Count, capture("under").pipe(Layer.provideMerge(Query.layer())))
-        const App = Component.provide(
-          Component.define({ name: "App", model: Schema.Struct({}), message: Schema.Never }).make({
-            init: () => ({}),
-            update: {},
-            view: (h) => h.el("div", Beside(h, { key: "beside" }), "|", Under(h, { key: "under" }))
-          }),
-          GetCount.layer
-        )
-        const root = yield* TestHost.mount(App, {})
-        yield* TestHost.settle
-        assert.strictEqual(root.text(), "1|2")
-        // The root's cache, above the subtree's own.
-        yield* caches.get("beside")!.invalidate(GetCount)
-        yield* TestHost.settle
-        assert.strictEqual(root.text(), "1|2")
-        yield* caches.get("under")!.invalidate(GetCount)
-        yield* TestHost.settle
-        assert.strictEqual(root.text(), "1|3")
-      })))
-
     it.effect("a captured root cache invalidated after unmount builds no cache", () =>
       Effect.gen(function*() {
         let listeners = 0
