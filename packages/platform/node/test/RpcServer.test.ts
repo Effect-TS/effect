@@ -539,6 +539,57 @@ describe("RpcServer", () => {
         }),
       { timeout: 30_000 }
     )
+
+    for (
+      const [name, serialization] of [
+        ["SchemaBinary", RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })],
+        ["NDJSON", RpcSerialization.layerNdjsonWith({ maxBufferSize: 1024 })]
+      ] as const
+    ) {
+      it.live(`${name}: a request over the limit fails only its own call in an HTTP batch`, () =>
+        Effect.gen(function*() {
+          const client = yield* RpcClient.make(group)
+          const [, ok] = yield* Effect.all([
+            failsWithFrameTooLarge(client.Echo({ text: big })),
+            client.Echo({ text: "ok" })
+          ], { concurrency: "unbounded" })
+          assert.strictEqual(ok, "ok")
+        }).pipe(Effect.provide(
+          RpcClient.layerProtocolHttp({
+            url: "",
+            batch: { window: "10 millis" },
+            transformClient: HttpClient.mapRequest(HttpClientRequest.appendUrl("/rpc"))
+          }).pipe(
+            Layer.provideMerge(HttpRouter.serve(
+              RpcServer.layer(group).pipe(
+                Layer.provide(group.toLayer({
+                  Ticker: () => Stream.never,
+                  Big: () => Effect.succeed(big),
+                  BigStream: () => Stream.never,
+                  Echo: ({ text }) => Effect.succeed(text)
+                })),
+                Layer.provideMerge(RpcServer.layerProtocolHttp({ path: "/rpc" }))
+              ),
+              { disableListenLog: true, disableLogger: true }
+            )),
+            Layer.provide([NodeHttpServer.layerTest, serialization])
+          )
+        )))
+    }
+
+    // 96 bytes fit a request and a pong, but not the defect for the reply.
+    it.live("a reply whose error is also over the limit closes the connection", () =>
+      Effect.gen(function*() {
+        const client = yield* RpcClient.make(group)
+        const exit = yield* client.Big().pipe(
+          Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
+          Effect.exit
+        )
+        assert(Exit.isFailure(exit))
+        const error = Cause.squash(exit.cause)
+        // TCP has no close codes, so the client sees a plain close.
+        assert(error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketCloseError")
+      }).pipe(Effect.provide(makeLayer({ server: 96, client: 96 })), Effect.scoped), { timeout: 30_000 })
   })
 })
 

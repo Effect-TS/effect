@@ -1143,21 +1143,43 @@ const makeHttpExchange = (
     new RpcClientError({
       reason: new RpcClientDefect({ message, cause })
     })
+  // Requests that cannot be encoded, such as one over the frame size limit,
+  // fail on their own and are left out of the HTTP request.
+  const rejected = new WeakMap<RequestEncoded, RpcClientError>()
+  const encodeRequests = (parser: RpcSerialization.Parser, requests: ReadonlyArray<RequestEncoded>) =>
+    parser.encode(requests.length === 1 ? requests[0] : requests)!
+  const isEncodable = (request: RequestEncoded) => {
+    try {
+      encodeRequests(serialization.makeUnsafe(), [request])
+      return true
+    } catch (cause) {
+      rejected.set(request, protocolDefect("Error encoding HTTP request", cause))
+      return false
+    }
+  }
 
   // Writes each response as it is decoded. Returns the ids of the requests left
   // without a terminal response, or `undefined` when the server sent no
   // responses.
   const send = Effect.fnUntraced(function*(
     clientId: number,
-    requests: ReadonlyArray<RequestEncoded>,
+    batch: ReadonlyArray<RequestEncoded>,
     accepted?: Deferred.Deferred<void, RpcClientError>
   ) {
     const parser = serialization.makeUnsafe()
 
-    const encoded = yield* Effect.try({
-      try: () => parser.encode(requests.length === 1 ? requests[0] : requests)!,
-      catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
-    })
+    let requests = batch
+    let encoded: Uint8Array | string
+    try {
+      encoded = encodeRequests(parser, requests)
+    } catch {
+      requests = requests.filter(isEncodable)
+      if (requests.length === 0) return new Set<string>()
+      encoded = yield* Effect.try({
+        try: () => encodeRequests(parser, requests),
+        catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
+      })
+    }
     const body = typeof encoded === "string" ?
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
@@ -1237,7 +1259,10 @@ const makeHttpExchange = (
     request: RequestEncoded,
     pending: ReadonlySet<string> | undefined
   ): Exit.Exit<void, RpcClientError> => {
-    if (pending === undefined) {
+    const error = rejected.get(request)
+    if (error !== undefined) {
+      return Exit.fail(error)
+    } else if (pending === undefined) {
       return Exit.fail(protocolDefect("Received empty HTTP response from RPC server", request))
     } else if (pending.has(String(request.id))) {
       return Exit.fail(protocolDefect("HTTP response ended before RPC request completed", request))
@@ -1245,7 +1270,10 @@ const makeHttpExchange = (
     return Exit.void
   }
 
-  const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
+  const acknowledge = (clientId: number, request: RequestEncoded) => {
+    const error = rejected.get(request)
+    return error === undefined ? writeResponse(clientId, discardAck(request.id)) : Effect.fail(error)
+  }
 
   return { send, requestExit, isNotification, acknowledge } as const
 }

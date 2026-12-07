@@ -299,10 +299,7 @@ export const jsonRpc = (options?: {
     makeUnsafe: (parserOptions) => {
       const strict = options?.strict === true
       const controlMessages = !strict && (options?.controlMessages ?? true)
-      const batches = new Map<string | number, {
-        readonly size: number
-        readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-      }>()
+      const batches = new Map<string | number, JsonRpcBatch>()
       return {
         decode: (bytes) => {
           const decoded: unknown = JSON.parse(
@@ -363,10 +360,9 @@ export const ndJsonRpc = (options?: {
       const onDecodeError = parserOptions?.onDecodeError
       const strict = options?.strict === true
       const controlMessages = !strict && (options?.controlMessages ?? true)
-      const batches = new Map<string, {
-        readonly size: number
-        readonly responses: Map<string, RpcMessage.FromServerEncoded>
-      }>()
+      const batches = new Map<string | number, JsonRpcBatch>()
+      // The batched replies of the last encode, restored if it fails.
+      const batched: Array<readonly [string | number, JsonRpcBatch]> = []
       return ({
         decode: (bytes) => {
           const frames = parser.decode(bytes)
@@ -378,20 +374,34 @@ export const ndJsonRpc = (options?: {
           return messages
         },
         encode: (response) => {
-          const frames = encodeJsonRpcFrames(response as any, batches, strict)
-          // Keep each batch response on one line.
-          return frames.length === 0 ? undefined : parser.encode(frames)
+          batched.length = 0
+          const frames = encodeJsonRpcFrames(response as any, batches, strict, batched)
+          if (frames.length === 0) return undefined
+          try {
+            // Keep each batch response on one line.
+            return parser.encode(frames)
+          } catch (error) {
+            // Put the replies back, so the server can still answer the batch,
+            // for example with the error of the reply that did not fit.
+            for (const [id, batch] of batched) {
+              batch.responses.delete(id)
+              batches.set(id, batch)
+            }
+            throw error
+          }
         }
       })
     }
   })
 
+interface JsonRpcBatch {
+  readonly size: number
+  readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+}
+
 function decodeJsonRpcRaw(
   decoded: unknown,
-  batches: Map<string | number, {
-    readonly size: number
-    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-  }>,
+  batches: Map<string | number, JsonRpcBatch>,
   controlMessages: boolean,
   strict: boolean,
   onDecodeError: ((error: unknown) => void) | undefined
@@ -506,17 +516,16 @@ function decodeJsonRpcMessage(
 
 function encodeJsonRpcRaw(
   response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded,
-  batches: Map<string | number, {
-    readonly size: number
-    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-  }>,
-  strict: boolean
+  batches: Map<string | number, JsonRpcBatch>,
+  strict: boolean,
+  batched?: Array<readonly [string | number, JsonRpcBatch]>
 ): JsonRpcMessage | Array<JsonRpcMessage> | undefined {
   if (response._tag !== "Exit") {
     return encodeJsonRpcMessage(response, strict)
   }
   const batch = batches.get(response.requestId)
   if (batch) {
+    batched?.push([response.requestId, batch])
     batches.delete(response.requestId)
     batch.responses.set(response.requestId, response)
     if (batch.size === batch.responses.size) {
@@ -533,16 +542,14 @@ function encodeJsonRpcFrames(
     | RpcMessage.FromServerEncoded
     | RpcMessage.FromClientEncoded
     | Array<RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded>,
-  batches: Map<string | number, {
-    readonly size: number
-    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-  }>,
-  strict: boolean
+  batches: Map<string | number, JsonRpcBatch>,
+  strict: boolean,
+  batched?: Array<readonly [string | number, JsonRpcBatch]>
 ): Array<JsonRpcMessage | Array<JsonRpcMessage>> {
   const responses = Array.isArray(response) ? response : [response]
   const frames: Array<JsonRpcMessage | Array<JsonRpcMessage>> = []
   for (let i = 0; i < responses.length; i++) {
-    const frame = encodeJsonRpcRaw(responses[i], batches, strict)
+    const frame = encodeJsonRpcRaw(responses[i], batches, strict, batched)
     if (frame !== undefined) frames.push(frame)
   }
   return frames

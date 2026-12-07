@@ -392,6 +392,21 @@ describe("RpcSerialization", () => {
     assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
   })
 
+  it("ndJsonRpc keeps a batch whose response line is over maxBufferSize", () => {
+    const parser = RpcSerialization.ndJsonRpc({ maxBufferSize: 100 }).makeUnsafe()
+    parser.decode("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]\n")
+    const result = "x".repeat(20)
+
+    assert.strictEqual(parser.encode(responseExitSuccess(1, result)), undefined)
+    // Each reply fits alone, but not the batch.
+    assertMaxBufferSizeExceeded(() => parser.encode(responseExitSuccess(2, result)), 100)
+    const line = parser.encode(responseExitSuccess(2, null)) as string
+    assert.deepStrictEqual(JSON.parse(line).map((response: any) => [response.id, response.result]), [
+      [1, result],
+      [2, null]
+    ])
+  })
+
   it("jsonRpc encodes a non-batched single response array as an object", () => {
     const parser = RpcSerialization.jsonRpc().makeUnsafe()
     const decoded = parser.decode("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"users.get\"}")

@@ -938,14 +938,20 @@ export const make: <Rpcs extends Rpc.Any>(
     client: Client,
     requestId: RequestId,
     encodeExit: Schemas["encodeExit"],
-    defect: unknown
-  ) =>
+    defect: unknown,
+    retry = true
+  ): Effect.Effect<void> =>
     Effect.catchCause(
       Effect.flatMap(
         encodeExit(Exit.die(defect)),
         (exit) => send(client.id, responseEnvelope(requestId, "Exit", exit))
       ),
-      (cause) => sendDefect(client, Cause.squash(cause))
+      (cause) =>
+        // A defect that cannot be sent, such as one over the frame size limit,
+        // is replaced once by the smaller error it raised.
+        retry
+          ? sendRequestDefect(client, requestId, encodeExit, Cause.squash(cause), false)
+          : sendDefect(client, Cause.squash(cause))
     )
 
   const sendDefect = (client: Client, defect: unknown) =>
@@ -1920,7 +1926,23 @@ const makeSocketProtocol: Effect.Effect<
     // An encode failure dies, so the server fails only the request it belongs to.
     const write = (response: FromServerEncoded) =>
       Effect.suspend(() => {
-        const encoded = parser.encode(response)
+        let encoded: Uint8Array | string | undefined
+        try {
+          encoded = parser.encode(response)
+        } catch (cause) {
+          if (response._tag !== "Defect") throw cause
+          // The defect was the last way to end the client's requests, so the
+          // connection is closed instead.
+          return Effect.andThen(
+            Effect.annotateLogs(Effect.logError("Failed to send RPC defect, closing the connection", cause), {
+              module: "RpcServer",
+              method: "makeSocketProtocol"
+            }),
+            Effect.ignore(
+              writer.write(new Socket.CloseEvent(Predicate.isTagged(cause, "MaxBufferSizeExceeded") ? 1009 : 1011))
+            )
+          )
+        }
         return encoded === undefined ? Effect.void : Effect.orDie(writer.write(encoded))
       })
     clients.set(id, { write })
