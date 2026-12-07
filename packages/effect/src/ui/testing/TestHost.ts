@@ -922,35 +922,45 @@ export const mount = <
 
 /**
  * A root's signal: true while both `host` and the root's own, which `set`
- * sets, are. Each listener follows the values delivered to it, so it sees a
- * change made inside another listener in order.
+ * sets, are. It follows the values delivered to it, and hands each change to
+ * every subscriber in order, so a change made inside a listener reaches all
+ * of them after the current one.
  */
 const rootSignal = (host: Query.Signal): Query.SettableSignal => {
   const own = queryCore.makeTestSignal()
-  return {
-    get: () => host.get() && own.get(),
-    subscribe: (listener) => {
-      let hostValue = host.get()
-      let ownValue = own.get()
-      let last = hostValue && ownValue
-      const changed = () => {
-        if ((hostValue && ownValue) !== last) listener(last = !last)
-      }
-      const offHost = host.subscribe((value) => {
-        hostValue = value
-        changed()
-      })
-      const offOwn = own.subscribe((value) => {
-        ownValue = value
-        changed()
-      })
-      return () => {
-        offHost()
-        offOwn()
+  let hostValue = true
+  let ownValue = true
+  let off: (() => void) | undefined
+  const signal = queryCore.makeSourceSignal(
+    {
+      addEventListener: (_, on) => {
+        hostValue = host.get()
+        ownValue = own.get()
+        const offHost = host.subscribe((value) => {
+          hostValue = value
+          on()
+        })
+        const offOwn = own.subscribe((value) => {
+          ownValue = value
+          on()
+        })
+        off = () => {
+          offHost()
+          offOwn()
+        }
+      },
+      removeEventListener: () => {
+        off?.()
+        off = undefined
       }
     },
-    set: own.set
-  }
+    ["change"],
+    () => off === undefined ? host.get() && own.get() : hostValue && ownValue,
+    (error) => {
+      throw error
+    }
+  )
+  return { ...signal, set: own.set }
 }
 
 /**
