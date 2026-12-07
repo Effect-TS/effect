@@ -501,6 +501,11 @@ const TrackVirtualList = Mount.makeStream(
         // When the user last scrolled up with a gesture, unless they scrolled
         // down since.
         let leftAt = -Infinity
+        // When a pointer was last pressed on the scroller or in it, and
+        // whether the focus is on an element in the list that no press moved
+        // it to (Tab, a screen reader), which the browser scrolls into view.
+        let pointed = -Infinity
+        let keyFocused = false
         const gesturing = () => pressing || performance.now() - gestured < gestureTime
         // A press on a control in the list or a key it takes doesn't scroll.
         const scrolls = (event: Event) => {
@@ -721,7 +726,7 @@ const TrackVirtualList = Mount.makeStream(
           // followed, so the end still counts as reached.
           const atEnd = glide !== 0 ||
             distance <= (args.threshold ?? Virtualizer.edgeThreshold) ||
-            (args.threshold !== null && gap <= args.threshold)
+            (args.threshold !== null && !keyFocused && gap <= args.threshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -932,6 +937,7 @@ const TrackVirtualList = Mount.makeStream(
 
         const unpin = (event: Event) => {
           pinned = null
+          if (event.type === "pointerdown") pointed = performance.now()
           if (scrolls(event)) {
             gestured = performance.now()
             if (event.type === "pointerdown") pressing = true
@@ -1093,9 +1099,11 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve a small scroll away from the end until the end moves away,
             // and leave a gesture's scroll up to the user for a moment:
             // following would cancel a key's or a wheel's smooth scroll after
-            // its first small step.
+            // its first small step. A focus moved to an element in the list
+            // by Tab or a screen reader keeps it in view.
             else if (
-              args.threshold !== null && performance.now() - leftAt >= gestureTime &&
+              args.threshold !== null && !keyFocused &&
+              performance.now() - leftAt >= gestureTime &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
@@ -1198,6 +1206,15 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const own = new AbortController()
+        list.addEventListener("focusin", () => {
+          keyFocused = performance.now() - pointed >= gestureTime
+          if (keyFocused) gestured = performance.now()
+        }, { signal: own.signal })
+        list.addEventListener("focusout", (event) => {
+          if (!(event.relatedTarget instanceof window.Node && list.contains(event.relatedTarget))) {
+            keyFocused = false
+          }
+        }, { signal: own.signal })
         list.addEventListener("focusin", onFocus, { signal: own.signal })
         // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
         list.addEventListener("focusout", () => {

@@ -1029,6 +1029,48 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(88))
     }))
 
+  it.effect("keeps an element that Tab focused in the list in view, and follows again once the focus leaves", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], {
+        trailing: 48,
+        footer: true
+      })
+      const footer = document.querySelector(".footer")!
+      const grow = (trailing: number) => {
+        setTrailing(trailing)
+        notify(footer)
+      }
+      scrollTo(limit(48))
+      yield* tick
+
+      // Tab to an item's button the browser scrolls 5px into view.
+      const button = document.querySelector<HTMLElement>(".item:last-child button")!
+      button.focus()
+      scrollTo(limit(48) - 5)
+      yield* tick
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 520)))
+      grow(68)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(48) - 5)
+      assert.strictEqual(events.at(-1)?.atEnd, false)
+
+      button.blur()
+      grow(88)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(88))
+
+      // A focus a press moved is no reason to stay.
+      const pressed = document.querySelector<HTMLElement>(".item:last-child button")!
+      pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+      pressed.focus()
+      grow(108)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(108))
+    }))
+
   it.effect("counts a press on an item or a key a control takes as no gesture", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
