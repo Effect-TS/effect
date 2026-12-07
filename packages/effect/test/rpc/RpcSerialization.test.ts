@@ -310,14 +310,6 @@ describe("RpcSerialization", () => {
     assertMaxBufferSizeExceeded(() => parser.decode("5"), 4)
   })
 
-  it("ndjson refuses to encode a line its parser would reject", () => {
-    const parser = RpcSerialization.makeNdjson({ maxBufferSize: 8 }).makeUnsafe()
-
-    assert.strictEqual(parser.encode("12345"), "\"12345\"\n")
-    assertMaxBufferSizeExceeded(() => parser.encode("123456789"), 8)
-    assertMaxBufferSizeExceeded(() => parser.encode(["1", "23456789"]), 8)
-  })
-
   it("ndjson allows an unbounded incomplete frame", () => {
     const parser = RpcSerialization.makeNdjson({ maxBufferSize: "unbounded" }).makeUnsafe()
 
@@ -390,51 +382,6 @@ describe("RpcSerialization", () => {
     assert.deepStrictEqual(parser.decode("12"), [])
     assert.deepStrictEqual(parser.decode("34"), [])
     assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
-  })
-
-  it.effect("writes a connection-wide Defect over the size limit", () =>
-    Effect.forEach([
-      RpcSerialization.layerNdjsonWith({ maxBufferSize: 16 }),
-      RpcSerialization.layerNdJsonRpc({ maxBufferSize: 16 }),
-      RpcSerialization.layerSchemaBinary({ maxFrameSize: 16 })
-    ], (layer) =>
-      Effect.gen(function*() {
-        const serialization = yield* RpcSerialization.RpcSerialization
-        const defect = Schema.encodeSync(serialization.codecFor(Schema.Defect()))("x".repeat(64))
-        const encoded = serialization.makeUnsafe().encode({ _tag: "Defect", defect })!
-        assert.isAbove(encoded.length, 64)
-      }).pipe(Effect.provide(layer)), { discard: true }))
-
-  it("ndJsonRpc drops a batch that a connection-wide error ended", () => {
-    const parser = RpcSerialization.ndJsonRpc({ maxBufferSize: 100, strict: true }).makeUnsafe()
-    parser.decode("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]\n")
-    const result = "x".repeat(20)
-    assert.strictEqual(parser.encode(responseExitSuccess(1, result)), undefined)
-    assertMaxBufferSizeExceeded(() => parser.encode(responseExitSuccess(2, result)), 100)
-    parser.encode({ _tag: "Defect", defect: "too large" })
-
-    // A request that reuses an id gets only its own reply.
-    parser.decode("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}\n")
-    assert.deepStrictEqual(JSON.parse(parser.encode(responseExitSuccess(2, "ok")) as string), {
-      jsonrpc: "2.0",
-      id: 2,
-      result: "ok"
-    })
-  })
-
-  it("ndJsonRpc keeps a batch whose response line is over maxBufferSize", () => {
-    const parser = RpcSerialization.ndJsonRpc({ maxBufferSize: 100 }).makeUnsafe()
-    parser.decode("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]\n")
-    const result = "x".repeat(20)
-
-    assert.strictEqual(parser.encode(responseExitSuccess(1, result)), undefined)
-    // Each reply fits alone, but not the batch.
-    assertMaxBufferSizeExceeded(() => parser.encode(responseExitSuccess(2, result)), 100)
-    const line = parser.encode(responseExitSuccess(2, null)) as string
-    assert.deepStrictEqual(JSON.parse(line).map((response: any) => [response.id, response.result]), [
-      [1, result],
-      [2, null]
-    ])
   })
 
   it("jsonRpc encodes a non-batched single response array as an object", () => {
@@ -849,14 +796,6 @@ describe("RpcSerialization", () => {
           }]
         )
       })
-
-      it(`${name} decodes an error without an id as a defect`, () => {
-        const encoded = serialization.makeUnsafe().encode({ _tag: "Defect", defect: "too large" })!
-        assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded), [{
-          _tag: "Defect",
-          defect: { code: -32603, message: "Internal error" }
-        }])
-      })
     }
   })
 
@@ -1015,29 +954,21 @@ describe("RpcSerialization", () => {
         assertMaxBufferSizeExceeded(() => serialization.makeUnsafe().decode(uvarint(5)), 4)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 4 }))))
 
-    it.effect("writes a Defect over maxFrameSize in a batch, unless an ordinary frame is over it", () =>
+    it.effect("refuses to encode a frame over maxFrameSize", () =>
       Effect.gen(function*() {
-        const serialization = yield* RpcSerialization.RpcSerialization
-        const encodeDefect = Schema.encodeSync(serialization.codecFor(Schema.Defect()))
-        const exit = (requestId: string, value: string): RpcMessage.FromServerEncoded => ({
-          _tag: "Exit",
-          requestId,
-          exit: encodeDefect(value) as any
+        const parser = (yield* RpcSerialization.RpcSerialization).makeUnsafe()
+        const request = (payload: Uint8Array): RpcMessage.RequestEncoded => ({
+          _tag: "Request",
+          id: 1,
+          tag: "Echo",
+          payload,
+          headers: []
         })
-        const defect: RpcMessage.FromServerEncoded = { _tag: "Defect", defect: encodeDefect("x".repeat(64)) }
-        const parser = serialization.makeUnsafe()
-        const peer = (yield* Effect.provide(
-          Effect.gen(function*() {
-            return yield* RpcSerialization.RpcSerialization
-          }),
-          RpcSerialization.layerSchemaBinary({ maxFrameSize: "unbounded" })
-        )).makeUnsafe()
-
-        // An ordinary frame over the limit still rejects the batch.
-        assertMaxBufferSizeExceeded(() => parser.encode([exit("fresh", "a"), defect, exit("1", "x".repeat(64))]), 48)
-        const batch = [exit("fresh", "a"), defect, exit("fresh", "b")]
-        assert.deepStrictEqual(peer.decode(parser.encode(batch) as Uint8Array), batch)
-      }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 48 }))))
+        const small = request(Uint8Array.of(1))
+        assert.deepStrictEqual(parser.decode(parser.encode(small) as Uint8Array), [small])
+        assertMaxBufferSizeExceeded(() => parser.encode(request(new Uint8Array(64))), 32)
+        assertMaxBufferSizeExceeded(() => parser.encode([small, request(new Uint8Array(64))]), 32)
+      }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 32 }))))
 
     it.effect("layerSchemaBinary allows an unbounded maxFrameSize", () =>
       Effect.gen(function*() {

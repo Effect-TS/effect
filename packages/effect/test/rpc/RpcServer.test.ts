@@ -491,25 +491,6 @@ describe("RpcServer", () => {
       })
     }))
 
-  it.effect("stops reading stdin after a frame over the limit, even if its defect cannot be sent", () =>
-    Effect.gen(function*() {
-      let subscriptions = 0
-      const server = yield* Layer.launch(
-        RpcServer.layer(RpcGroup.make()).pipe(
-          Layer.provide(RpcServer.layerProtocolStdio()),
-          Layer.provide(Layer.succeed(RpcSerialization.RpcSerialization, rejectsDefects(true))),
-          Layer.provide(Stdio.layerTest({
-            stdin: Stream.suspend(() => {
-              subscriptions++
-              return Stream.make(new TextEncoder().encode("12345"))
-            })
-          }))
-        )
-      ).pipe(Effect.forkScoped)
-      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
-      assert.strictEqual(subscriptions, 1)
-    }))
-
   it.effect("should exit successfully when stdin is empty", () =>
     Effect.gen(function*() {
       const server = yield* Layer.launch(

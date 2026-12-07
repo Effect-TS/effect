@@ -167,7 +167,7 @@ const FrameEntityLayer = FrameEntity.toLayer(Effect.succeed({
 }))
 
 // Retrying would send the same frame again, so the call fails instead of stalling.
-const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>, limit = 1024) {
+const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
   const exit = yield* effect.pipe(
     Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("the call stalled") }),
     Effect.exit
@@ -178,7 +178,7 @@ const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effe
   const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "RpcClientDefect"
     ? error.reason.cause
     : error
-  assert.include(String(reason), `maximum size of ${limit}`)
+  assert.include(String(reason), "maximum size of 1024")
 })
 
 // BigDecimal.normalize creates a circular `normalized` self-reference.
@@ -413,24 +413,6 @@ describe("SocketRunner", () => {
           }).pipe(Effect.provide(SharedStorage), Effect.scoped),
         { discard: true }
       ),
-    30_000
-  )
-
-  // TCP has no close codes, so the runner's size error has to reach the caller
-  // even when the limit is too small to carry it.
-  it.live(
-    "a request the runner rejects with a tiny limit fails the call",
-    () =>
-      Effect.gen(function*() {
-        const port = yield* startRunner(FrameEntityLayer, RpcSerialization.layerSchemaBinary({ maxFrameSize: 64 }))
-        yield* Effect.gen(function*() {
-          const client = (yield* FrameEntity.client)("frame-entity")
-          yield* failsWithFrameTooLarge(client.Echo({ text: "" }), 64)
-        }).pipe(
-          Effect.provide(makeConfiguredClientLayer(port, undefined, "unbounded")),
-          Effect.scoped
-        )
-      }).pipe(Effect.provide(SharedStorage)),
     30_000
   )
 })

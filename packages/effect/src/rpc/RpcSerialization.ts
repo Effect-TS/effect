@@ -10,7 +10,6 @@
  * @stability unstable
  * @since 4.0.0
  */
-import * as Bytes from "../Bytes.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as SchemaBinary from "../encoding/SchemaBinary.ts"
@@ -98,7 +97,8 @@ export interface Parser {
 }
 
 /**
- * Error raised when a frame being decoded or encoded is over the size limit.
+ * Error raised when a streaming parser retains more data than its configured
+ * buffer limit, or when SchemaBinary encodes a frame over its limit.
  *
  * @stability unstable
  * @category errors
@@ -143,23 +143,13 @@ export class JsonRpcDecodeError extends Data.TaggedError("JsonRpcDecodeError")<{
  */
 export interface StreamOptions {
   /**
-   * Maximum number of bytes or string code units in one frame, checked when
-   * decoding and encoding. A connection-wide `Defect` is written regardless.
+   * Maximum number of bytes or string code units retained for an incomplete frame.
    * The default is 16 MiB. Use `"unbounded"` to disable the limit.
    */
   readonly maxBufferSize?: number | "unbounded" | undefined
 }
 
 const defaultMaxBufferSize = 16 * 1024 * 1024
-
-// Exempt from the size limit, so the peer still learns why its requests ended:
-// an RPC `Defect`, or a JSON-RPC error with a null id.
-const isConnectionError = (value: unknown): boolean =>
-  isDefect(value) || (hasProperty(value, "error") && (value as { id?: unknown }).id === null)
-
-const isDefect = (message: unknown): boolean => Predicate.isTagged(message, "Defect")
-
-const hasDefect = (response: unknown): boolean => Array.isArray(response) ? response.some(isDefect) : isDefect(response)
 
 const isBufferSizeExceeded = (
   bufferSize: number,
@@ -212,13 +202,6 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
         decoder = undefined
         throw new MaxBufferSizeExceeded({ maxBufferSize })
       }
-      const encodeLine = (value: unknown): string => {
-        const line = JSON.stringify(value)
-        if (isBufferSizeExceeded(line.length, maxBufferSize) && !isConnectionError(value)) {
-          throw new MaxBufferSizeExceeded({ maxBufferSize })
-        }
-        return line + "\n"
-      }
       return ({
         decode: (bytes) => {
           buffer += typeof bytes === "string" ? bytes : (decoder ??= new TextDecoder()).decode(bytes, { stream: true })
@@ -258,11 +241,11 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
             if (response.length === 0) return undefined
             let data = ""
             for (let i = 0; i < response.length; i++) {
-              data += encodeLine(response[i])
+              data += JSON.stringify(response[i]) + "\n"
             }
             return data
           }
-          return encodeLine(response)
+          return JSON.stringify(response) + "\n"
         }
       })
     }
@@ -307,7 +290,10 @@ export const jsonRpc = (options?: {
     makeUnsafe: (parserOptions) => {
       const strict = options?.strict === true
       const controlMessages = !strict && (options?.controlMessages ?? true)
-      const batches = new Map<string | number, JsonRpcBatch>()
+      const batches = new Map<string | number, {
+        readonly size: number
+        readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+      }>()
       return {
         decode: (bytes) => {
           const decoded: unknown = JSON.parse(
@@ -368,12 +354,10 @@ export const ndJsonRpc = (options?: {
       const onDecodeError = parserOptions?.onDecodeError
       const strict = options?.strict === true
       const controlMessages = !strict && (options?.controlMessages ?? true)
-      const batches = new Map<string | number, JsonRpcBatch>()
-      // The batched replies of the last encode, restored if it fails.
-      const batched: Array<readonly [string | number, JsonRpcBatch]> = []
-      // Batches restored after a failed encode, dropped once a connection-wide
-      // error ends their requests.
-      const abandoned = new WeakSet<JsonRpcBatch>()
+      const batches = new Map<string, {
+        readonly size: number
+        readonly responses: Map<string, RpcMessage.FromServerEncoded>
+      }>()
       return ({
         decode: (bytes) => {
           const frames = parser.decode(bytes)
@@ -385,42 +369,20 @@ export const ndJsonRpc = (options?: {
           return messages
         },
         encode: (response) => {
-          batched.length = 0
-          const frames = encodeJsonRpcFrames(response as any, batches, strict, batched)
-          if (frames.length === 0) return undefined
-          let encoded: string | Uint8Array | undefined
-          try {
-            // Keep each batch response on one line.
-            encoded = parser.encode(frames)
-          } catch (error) {
-            // Restore the replies so the server can still answer the batch.
-            for (const [id, batch] of batched) {
-              batch.responses.delete(id)
-              batches.set(id, batch)
-              abandoned.add(batch)
-            }
-            throw error
-          }
-          if (batches.size > 0 && hasDefect(response)) {
-            // The error ended the abandoned batches, so their ids can be reused.
-            for (const [id, batch] of batches) {
-              if (abandoned.has(batch)) batches.delete(id)
-            }
-          }
-          return encoded
+          const frames = encodeJsonRpcFrames(response as any, batches, strict)
+          // Keep each batch response on one line.
+          return frames.length === 0 ? undefined : parser.encode(frames)
         }
       })
     }
   })
 
-interface JsonRpcBatch {
-  readonly size: number
-  readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
-}
-
 function decodeJsonRpcRaw(
   decoded: unknown,
-  batches: Map<string | number, JsonRpcBatch>,
+  batches: Map<string | number, {
+    readonly size: number
+    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+  }>,
   controlMessages: boolean,
   strict: boolean,
   onDecodeError: ((error: unknown) => void) | undefined
@@ -502,10 +464,7 @@ function decodeJsonRpcMessage(
   }
   const response = decoded as JsonRpcResponse
   const error = Object.hasOwn(response, "error") ? response.error : undefined
-  if (strict) {
-    // An error with a null id belongs to no request, so it ends them all.
-    if (error != null && response.id == null) return { _tag: "Defect", defect: error }
-  } else {
+  if (!strict) {
     if (error?._tag === "Defect") {
       return { _tag: "Defect", defect: error.data }
     } else if (Object.hasOwn(response, "chunk") && response.chunk === true) {
@@ -538,16 +497,17 @@ function decodeJsonRpcMessage(
 
 function encodeJsonRpcRaw(
   response: RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded,
-  batches: Map<string | number, JsonRpcBatch>,
-  strict: boolean,
-  batched?: Array<readonly [string | number, JsonRpcBatch]>
+  batches: Map<string | number, {
+    readonly size: number
+    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+  }>,
+  strict: boolean
 ): JsonRpcMessage | Array<JsonRpcMessage> | undefined {
   if (response._tag !== "Exit") {
     return encodeJsonRpcMessage(response, strict)
   }
   const batch = batches.get(response.requestId)
   if (batch) {
-    batched?.push([response.requestId, batch])
     batches.delete(response.requestId)
     batch.responses.set(response.requestId, response)
     if (batch.size === batch.responses.size) {
@@ -564,14 +524,16 @@ function encodeJsonRpcFrames(
     | RpcMessage.FromServerEncoded
     | RpcMessage.FromClientEncoded
     | Array<RpcMessage.FromServerEncoded | RpcMessage.FromClientEncoded>,
-  batches: Map<string | number, JsonRpcBatch>,
-  strict: boolean,
-  batched?: Array<readonly [string | number, JsonRpcBatch]>
+  batches: Map<string | number, {
+    readonly size: number
+    readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
+  }>,
+  strict: boolean
 ): Array<JsonRpcMessage | Array<JsonRpcMessage>> {
   const responses = Array.isArray(response) ? response : [response]
   const frames: Array<JsonRpcMessage | Array<JsonRpcMessage>> = []
   for (let i = 0; i < responses.length; i++) {
-    const frame = encodeJsonRpcRaw(responses[i], batches, strict, batched)
+    const frame = encodeJsonRpcRaw(responses[i], batches, strict)
     if (frame !== undefined) frames.push(frame)
   }
   return frames
@@ -748,21 +710,9 @@ const makeSchemaBinary = (options?: {
     makeUnsafe: () => {
       const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
       const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
-      // Encoders keep no state between frames, so this one can write a `Defect`.
-      let unbounded: SchemaBinary.Encoder | undefined
-      const encodeOverLimit = (message: unknown) =>
-        isDefect(message)
-          ? (unbounded ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(message)
-          : encoder.encode(message)
       // Match NDJSON's size error, so transports handle both alike.
       const rethrow = (e: unknown): never => {
-        if (
-          Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" &&
-          e.issue.annotations?.expected === "frame within maxFrameSize"
-        ) {
-          throw new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! })
-        }
-        throw e
+        throw SchemaBinary.isFrameSizeError(e) ? new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! }) : e
       }
       return {
         decode: (data) => {
@@ -774,13 +724,11 @@ const makeSchemaBinary = (options?: {
         },
         encode: (response) => {
           try {
-            if (!Array.isArray(response)) return encoder.encode(response)
-            return response.length === 0 ? undefined : encoder.encodeMany(response)
-          } catch (e) {
-            if (!hasDefect(response)) return rethrow(e)
-          }
-          try {
-            return Array.isArray(response) ? Bytes.concat(response.map(encodeOverLimit)) : encodeOverLimit(response)
+            if (!Array.isArray(response)) {
+              return encoder.encode(response)
+            }
+            if (response.length === 0) return undefined
+            return encoder.encodeMany(response)
           } catch (e) {
             return rethrow(e)
           }

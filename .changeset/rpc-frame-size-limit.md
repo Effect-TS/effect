@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-RPC senders now fail oversized requests or replies with `MaxBufferSizeExceeded`, and socket receivers log oversized frames and close the connection, failing pending calls. Strict JSON-RPC clients now fail every pending request on an error response with a null `id`.
+RPC senders using `RpcSerialization.layerSchemaBinary` now fail an oversized request or reply with `MaxBufferSizeExceeded` instead of sending a frame the peer rejects, and socket receivers log an oversized frame and close the connection, failing its pending calls. Cluster no longer retries these calls forever.

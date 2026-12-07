@@ -246,10 +246,11 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
       toCodec(schema, options) as unknown as Schema.ConstraintEncoder<unknown, never>,
       options
     ) as (value: unknown) => Uint8Array<ArrayBuffer>
-    const fallback = maxFrameSize === undefined ? encode : (value: unknown) => {
+    // A frame's length grows with its body, so this matches the body limit.
+    const maxLength = maxFrameSize === undefined ? undefined : maxFrameSize + uvarintSize(maxFrameSize)
+    const fallback = maxLength === undefined ? encode : (value: unknown) => {
       const frame = encode(value)
-      const size = frameBodySize(frame)
-      if (size > maxFrameSize) throw new Schema.SchemaError(frameSizeIssue(size, parseOptions))
+      if (frame.length > maxLength) throw new Schema.SchemaError(frameSizeIssue(frame.length, parseOptions))
       return frame
     }
     // The binary layer drops excess keys instead of reporting them.
@@ -259,20 +260,18 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
   return direct
 }
 
-// The body length from a frame's header.
-function frameBodySize(frame: Uint8Array): number {
-  let size = 0
-  let scale = 1
-  for (let i = 0; i < frame.length; i++) {
-    size += (frame[i] & 0x7F) * scale
-    if ((frame[i] & 0x80) === 0) break
-    scale *= 128
-  }
-  return size
-}
+const frameSizeExpected = "frame within maxFrameSize"
+
+/**
+ * Whether an error is a frame over `maxFrameSize`, from a parser or encoder.
+ *
+ * @internal
+ */
+export const isFrameSizeError = (e: unknown): boolean =>
+  Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" && e.issue.annotations?.expected === frameSizeExpected
 
 function frameSizeIssue(size: number, options: SchemaAST.ParseOptions | undefined): SchemaIssue.InvalidValue {
-  return new SchemaIssue.InvalidValue({ expected: "frame within maxFrameSize" }, size, options)
+  return new SchemaIssue.InvalidValue({ expected: frameSizeExpected }, size, options)
 }
 
 /**
@@ -625,7 +624,7 @@ function makeParser<T>(
         }
         if (frameLen === 0) return fail("nonzero frame length", frameLen)
         if (maxFrameSize !== undefined && frameLen > maxFrameSize) {
-          return fail("frame within maxFrameSize", frameLen)
+          return fail(frameSizeExpected, frameLen)
         }
         if (headerLen + frameLen > buffered) return done()
         const savedPathLen = issuePathLen

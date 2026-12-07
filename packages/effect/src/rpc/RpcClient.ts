@@ -1056,7 +1056,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       readonly requests: Array<RequestEncoded>
       readonly full: Latch.Latch
       readonly accepted: Deferred.Deferred<void, RpcClientError>
-      readonly encoded: Deferred.Deferred<void>
       readonly done: Deferred.Deferred<ReadonlySet<string> | undefined, RpcClientError>
     }
     const batches = new Map<number, Batch>()
@@ -1071,14 +1070,10 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
       Effect.raceFirst(Effect.sleep(window), batch.full.await).pipe(
         Effect.andThen(Effect.suspend(() => {
           closeBatch(clientId, batch)
-          return withBatchSpan(
-            exchange.send(clientId, batch.requests, batch.accepted, batch.encoded),
-            batch.requests
-          )
+          return withBatchSpan(exchange.send(clientId, batch.requests, batch.accepted), batch.requests)
         })),
         Effect.onExit((exit) => {
           closeBatch(clientId, batch)
-          Deferred.doneUnsafe(batch.encoded, Exit.void)
           Deferred.doneUnsafe(batch.accepted, Exit.asVoid(exit))
           return Deferred.done(batch.done, exit)
         })
@@ -1090,7 +1085,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
           requests: [request],
           full: Latch.makeUnsafe(),
           accepted: Deferred.makeUnsafe(),
-          encoded: Deferred.makeUnsafe(),
           done: Deferred.makeUnsafe()
         }
         batches.set(clientId, batch)
@@ -1107,10 +1101,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
         closeBatch(clientId, batch)
         batch.full.openUnsafe()
       }
-      // An unencodable request fails without waiting for the batch.
-      yield* Deferred.await(batch.encoded)
-      const rejected = exchange.rejected.get(request)
-      if (rejected !== undefined) return yield* rejected
       // Notifications complete on HTTP acceptance, independently of other replies.
       if (exchange.isNotification(request)) {
         yield* Deferred.await(batch.accepted)
@@ -1138,7 +1128,6 @@ const protocolDefect = (message: string, cause: unknown) =>
 
 // Sends RPC requests in one HTTP request, shared by the batched and unbatched
 // HTTP protocols.
-
 const makeHttpExchange = (
   client: HttpClient.HttpClient,
   serialization: RpcSerialization.RpcSerialization["Service"],
@@ -1153,45 +1142,22 @@ const makeHttpExchange = (
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
     })
-  // Unencodable requests fail on their own and are left out of the batch.
-  const rejected = new WeakMap<RequestEncoded, RpcClientError>()
-  const encodeRequests = (parser: RpcSerialization.Parser, requests: ReadonlyArray<RequestEncoded>) =>
-    parser.encode(requests.length === 1 ? requests[0] : requests)!
-  const isEncodable = (request: RequestEncoded) => {
-    try {
-      encodeRequests(serialization.makeUnsafe(), [request])
-      return true
-    } catch (cause) {
-      rejected.set(request, protocolDefect("Error encoding HTTP request", cause))
-      return false
-    }
-  }
 
   // Writes each response as it is decoded. Returns the ids of the requests left
   // without a terminal response, or `undefined` when the server sent no
   // responses.
   const send = Effect.fnUntraced(function*(
     clientId: number,
-    batch: ReadonlyArray<RequestEncoded>,
-    accepted?: Deferred.Deferred<void, RpcClientError>,
-    onEncoded?: Deferred.Deferred<void>
+    requests: ReadonlyArray<RequestEncoded>,
+    accepted?: Deferred.Deferred<void, RpcClientError>
   ) {
     const parser = serialization.makeUnsafe()
 
-    let requests = batch
-    let encoded: Uint8Array | string
-    try {
-      encoded = encodeRequests(parser, requests)
-    } catch (cause) {
-      if (requests.length === 1) return yield* protocolDefect("Error encoding HTTP request", cause)
-      requests = requests.filter(isEncodable)
-      if (requests.length === 0) return new Set<string>()
-      encoded = yield* Effect.try({
-        try: () => encodeRequests(parser, requests),
-        catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
-      })
-    }
-    if (onEncoded !== undefined) Deferred.doneUnsafe(onEncoded, Exit.void)
+    // A batch with a request over the frame size limit fails as a whole.
+    const encoded = yield* Effect.try({
+      try: () => parser.encode(requests.length === 1 ? requests[0] : requests)!,
+      catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
+    })
     const body = typeof encoded === "string" ?
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
@@ -1281,7 +1247,7 @@ const makeHttpExchange = (
 
   const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
 
-  return { send, requestExit, isNotification, acknowledge, rejected } as const
+  return { send, requestExit, isNotification, acknowledge } as const
 }
 
 /**

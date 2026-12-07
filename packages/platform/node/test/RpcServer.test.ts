@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeSocket, NodeSocketServer, NodeWorker } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
+import { Cause, Deferred, Effect, ErrorReporter, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
 import { Entity, EntityProxy, EntityProxyServer, Sharding } from "effect/cluster"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
 import type * as NetAddress from "effect/net/NetAddress"
@@ -484,7 +484,7 @@ describe("RpcServer", () => {
       )
 
     // The failure arrives before the client's 5 second ping timeout.
-    const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>, limit = 1024) {
+    const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
       const exit = yield* effect.pipe(
         Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
         Effect.exit
@@ -495,11 +495,12 @@ describe("RpcServer", () => {
       const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "RpcClientDefect"
         ? error.reason.cause
         : error
-      assert.include(String(reason), `maximum size of ${limit}`)
+      assert.include(String(reason), "maximum size of 1024")
     })
 
     it.live("a frame over the limit fails only its own call", () =>
       Effect.gen(function*() {
+        const reports: Array<string> = []
         const streamEnded = yield* Deferred.make<void>()
         yield* assertTickerSurvives(
           Effect.map(RpcClient.make(group), (client) => ({
@@ -512,11 +513,16 @@ describe("RpcServer", () => {
             })
           })),
           "the oversized frames"
-        ).pipe(Effect.provide(makeLayer({
-          server: 1024,
-          client: 1024,
-          onStreamEnd: Deferred.succeed(streamEnded, void 0)
-        })))
+        ).pipe(
+          Effect.provide(makeLayer({
+            server: 1024,
+            client: 1024,
+            onStreamEnd: Deferred.succeed(streamEnded, void 0)
+          })),
+          Effect.provide(ErrorReporter.layer([ErrorReporter.make(({ error }) => reports.push(String(error)))]))
+        )
+        // The server reports the replies it could not send.
+        assert.isTrue(reports.some((report) => report.includes("maximum size of 1024")))
       }), { timeout: 30_000 })
 
     it.live(
@@ -537,52 +543,6 @@ describe("RpcServer", () => {
             }).pipe(Effect.provide(makeLayer(limits)), Effect.scoped)
           }
         }),
-      { timeout: 30_000 }
-    )
-
-    it.live("a request over the limit fails only its own call in an HTTP batch", () =>
-      Effect.gen(function*() {
-        const release = yield* Deferred.make<void>()
-        yield* Effect.gen(function*() {
-          const client = yield* RpcClient.make(group)
-          const ok = yield* Effect.forkChild(client.Echo({ text: "ok" }))
-          // The oversized call fails while the rest of its batch is still running.
-          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
-          yield* Deferred.succeed(release, void 0)
-          assert.strictEqual(yield* Fiber.join(ok), "ok")
-          // A batch of one fails the same way.
-          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
-        }).pipe(Effect.provide(
-          RpcClient.layerProtocolHttp({
-            url: "",
-            batch: { window: "10 millis" },
-            transformClient: HttpClient.mapRequest(HttpClientRequest.appendUrl("/rpc"))
-          }).pipe(
-            Layer.provideMerge(HttpRouter.serve(
-              RpcServer.layer(group).pipe(
-                Layer.provide(group.toLayer({
-                  Ticker: () => Stream.never,
-                  Big: () => Effect.succeed(big),
-                  BigStream: () => Stream.never,
-                  Echo: ({ text }) => Effect.as(Deferred.await(release), text)
-                })),
-                Layer.provideMerge(RpcServer.layerProtocolHttp({ path: "/rpc" }))
-              ),
-              { disableListenLog: true, disableLogger: true }
-            )),
-            Layer.provide([NodeHttpServer.layerTest, RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })])
-          )
-        ))
-      }))
-
-    // 96 bytes fit a request and a pong, but not the defect for the reply.
-    it.live(
-      "a reply whose error is also over the limit fails the call with a size error",
-      () =>
-        Effect.gen(function*() {
-          const client = yield* RpcClient.make(group)
-          yield* failsWithFrameTooLarge(client.Big(), 96)
-        }).pipe(Effect.provide(makeLayer({ server: 96, client: 96 })), Effect.scoped),
       { timeout: 30_000 }
     )
   })
