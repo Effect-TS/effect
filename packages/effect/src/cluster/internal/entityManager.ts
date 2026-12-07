@@ -92,15 +92,33 @@ export interface Residency {
 }
 
 interface RequestTransaction {
-  /**
-   * Settles the request once its transaction has ended, returning `true` to
-   * run it again. `committing` is set when the body succeeded, so a failed
-   * transaction may still have committed.
-   */
-  settle?: ((outcome: Exit.Exit<unknown, unknown>, committing: boolean) => Effect.Effect<boolean>) | undefined
+  /** Settles the request once its transaction has ended. */
+  settle?: ((outcome: Exit.Exit<unknown, unknown>) => Effect.Effect<void>) | undefined
+  /** Set when the body succeeded, so a failed transaction may still have committed. */
+  committing?: boolean | undefined
+  /** Set by `settle` to run the request again. */
+  retry?: boolean | undefined
 }
 
-type ActiveRequest = EntityState["activeRequests"] extends Map<any, infer A> ? A : never
+interface ActiveRequest {
+  readonly rpc: Rpc.AnyWithProps
+  readonly message: Message.IncomingRequestLocal<any>
+  sentReply: boolean
+  /** Excludes requests awaiting their first dispatch from replay. */
+  delivered: boolean
+  sentExit: boolean
+  /** Treat early termination interrupts like shutdown interrupts. */
+  terminating?: boolean | undefined
+  lastSentChunk: Option.Option<Reply.Chunk<Rpc.Any>>
+  sequence: number
+  /** Set when the request should not outlive its caller. */
+  callerScope?: Scope.Scope | undefined
+  transaction?: RequestTransaction | undefined
+  /** Set when an interrupt arrives while no handlers are ready. */
+  interrupted?: boolean | undefined
+  /** The handler generation the remembered interrupt was last sent to. */
+  interruptSentTo?: EntityState["write"] | undefined
+}
 
 // Represents the entities managed by this entity manager
 /**
@@ -109,25 +127,7 @@ type ActiveRequest = EntityState["activeRequests"] extends Map<any, infer A> ? A
 export type EntityState = {
   readonly address: EntityAddress
   readonly scope: Scope.Scope
-  readonly activeRequests: Map<Snowflake.Snowflake, {
-    readonly rpc: Rpc.AnyWithProps
-    readonly message: Message.IncomingRequestLocal<any>
-    sentReply: boolean
-    /** Excludes requests awaiting their first dispatch from replay. */
-    delivered: boolean
-    sentExit: boolean
-    /** Treat early termination interrupts like shutdown interrupts. */
-    terminating?: boolean | undefined
-    lastSentChunk: Option.Option<Reply.Chunk<Rpc.Any>>
-    sequence: number
-    /** Set when the request should not outlive its caller. */
-    callerScope?: Scope.Scope | undefined
-    transaction?: RequestTransaction | undefined
-    /** Set when an interrupt arrives while no handlers are ready. */
-    interrupted?: boolean | undefined
-    /** The handler generation the remembered interrupt was last sent to. */
-    interruptSentTo?: EntityState["write"] | undefined
-  }>
+  readonly activeRequests: Map<Snowflake.Snowflake, ActiveRequest>
   lastActiveCheck: number
   write: RpcServer.RpcServer<any>["write"]
   readonly keepAliveLatch: Latch.Latch
@@ -186,16 +186,6 @@ export const make = Effect.fnUntraced(function*<
   const newRestartStep = Schedule.toStepWithSleep(defectRetryPolicy)
   const disableFatalDefects = options.disableFatalDefects === true
   const newStorageStep = Schedule.toStepWithSleep(storageRetryPolicy)
-  // A fresh backoff from transient storage failures.
-  const storageBackoff = (): Effect.Effect<void> => {
-    let step: Effect.Success<typeof newStorageStep> | undefined
-    return Effect.suspend(() =>
-      step ? Effect.ignore(step(void 0)) : Effect.flatMap(newStorageStep, (next) => {
-        step = next
-        return Effect.ignore(next(void 0))
-      })
-    )
-  }
   // Whether a failure came only from transient storage errors. Typed failures
   // count only when the transaction itself raised them.
   const isRetryableCause = (cause: Cause.Cause<unknown>, failures: boolean): boolean =>
@@ -332,6 +322,11 @@ export const make = Effect.fnUntraced(function*<
 
     const retired = Latch.makeUnsafe()
     const isActive = () => !retired.isOpen()
+    const annotateLogs = Effect.annotateLogs({
+      module: "EntityManager",
+      address,
+      runner: options.runnerAddress
+    })
 
     // Per-activation restart backoff, reset when a request completes.
     let restartStep: Effect.Success<typeof newRestartStep> | undefined
@@ -523,21 +518,22 @@ export const make = Effect.fnUntraced(function*<
             committed: boolean | undefined,
             otherwise: () => Effect.Effect<void, E>
           ): Effect.Effect<void, E> => committed === undefined ? abandon : committed ? completeFromStorage : otherwise()
-          const respond = (exit: Exit.Exit<unknown, unknown>, delay?: Effect.Effect<void>): Effect.Effect<void> =>
+          const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
             Effect.andThen(save(exit, 4), complete).pipe(
               Effect.catchTag("EntityNotAssignedToRunner", () => abandon),
               // A save can commit and still fail, e.g. when the COMMIT
               // acknowledgement is lost. Volatile requests skip the lookup:
               // their replies are never stored, and a storage read could
               // stall a custom responder's failure.
-              Effect.catchTag("PersistenceError", (error) => {
-                if (!persisted) return Effect.fail(error)
-                return Effect.flatMap(isCommitted(requestId), (committed) =>
-                  settleCommit(committed, () => {
-                    if (!options.storage.isRetryableError(error)) return Effect.fail(error)
-                    delay ??= storageBackoff()
-                    return Effect.andThen(delay, respond(exit, delay))
-                  }))
+              Effect.catchTag("PersistenceError", (error) =>
+                persisted
+                  ? Effect.flatMap(isCommitted(requestId), (committed) =>
+                    settleCommit(committed, () => Effect.fail(error)))
+                  : Effect.fail(error)),
+              Effect.retry({
+                schedule: storageRetryPolicy,
+                while: (error) =>
+                  persisted && error._tag === "PersistenceError" && options.storage.isRetryableError(error)
               }),
               Effect.orDie
             )
@@ -546,7 +542,7 @@ export const make = Effect.fnUntraced(function*<
 
           if (!persisted) {
             if (Exit.isSuccess(exit)) return respond(exit)
-            transaction.settle = () => Effect.as(respond(exit), false)
+            transaction.settle = () => respond(exit)
             return Effect.void
           }
 
@@ -554,29 +550,27 @@ export const make = Effect.fnUntraced(function*<
           const retry = Effect.sync(() => {
             request.sentExit = false
             request.sentReply = Option.isSome(request.lastSentChunk)
-            return true
+            transaction.retry = true
           })
           if (Exit.isSuccess(exit)) {
-            transaction.settle = (outcome, committing) => {
-              if (Exit.isSuccess(outcome)) return Effect.as(complete, false)
+            transaction.settle = (outcome) => {
+              if (Exit.isSuccess(outcome)) return complete
               // A rejected save failed the transaction, rolling back the
               // handler's writes; the request is left for the owner.
-              if (fenced) return Effect.as(abandon, false)
+              if (fenced) return abandon
               // A failed COMMIT may still have landed.
+              const committing = transaction.committing === true
               return Effect.flatMap(
                 committing ? isCommitted(requestId) : Effect.succeed(false),
                 (committed) => {
                   if (committed === false && disableFatalDefects && isRetryableCause(outcome.cause, committing)) {
                     return retry
                   }
-                  return Effect.as(
-                    settleCommit(committed, () =>
-                      disableFatalDefects
-                        // A failed COMMIT is not the handler's own failure.
-                        ? respond(committing ? Exit.die(Cause.squash(outcome.cause)) : outcome)
-                        : restartFrom(outcome.cause)),
-                    false
-                  )
+                  return settleCommit(committed, () =>
+                    disableFatalDefects
+                      // A failed COMMIT is not the handler's own failure.
+                      ? respond(committing ? Exit.die(Cause.squash(outcome.cause)) : outcome)
+                      : restartFrom(outcome.cause))
                 }
               )
             }
@@ -587,18 +581,15 @@ export const make = Effect.fnUntraced(function*<
             if (disableFatalDefects) {
               // Nothing committed, so a defect from a transient storage
               // failure runs the request again.
-              return isRetryableCause(exit.cause, false) ? retry : Effect.as(respond(exit), false)
+              return isRetryableCause(exit.cause, false) ? retry : respond(exit)
             }
             // Transaction wrappers can add defects, but not typed errors; interrupts may be repeated.
-            return Effect.as(
-              Exit.isSuccess(outcome) || !outcome.cause.reasons.some((reason) =>
-                  Cause.isDieReason(reason) &&
-                  !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
-                )
-                ? respond(exit)
-                : restartFrom(outcome.cause),
-              false
-            )
+            return Exit.isSuccess(outcome) || !outcome.cause.reasons.some((reason) =>
+                Cause.isDieReason(reason) &&
+                !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
+              )
+              ? respond(exit)
+              : restartFrom(outcome.cause)
           }
           return Effect.void
         }
@@ -606,18 +597,12 @@ export const make = Effect.fnUntraced(function*<
         // Whether a request whose reply failed to save has it stored anyway,
         // or `undefined` once this entity can no longer serve it. A failed
         // read proves nothing, so it is retried.
-        const isCommitted = (requestId: Snowflake.Snowflake): Effect.Effect<boolean | undefined> => {
-          let delay: Effect.Effect<void> | undefined
-          const loop: Effect.Effect<boolean | undefined> = Effect.suspend(() =>
-            !isActive() || !options.sharding.hasShardId(address.shardId)
-              ? Effect.undefined
-              : Effect.catch(
-                options.storage.isProcessed(requestId),
-                () => Effect.andThen(delay ??= storageBackoff(), loop)
-              )
-          )
-          return loop
-        }
+        const isCommitted = (requestId: Snowflake.Snowflake): Effect.Effect<boolean | undefined> =>
+          Effect.suspend(() =>
+            isActive() && options.sharding.hasShardId(address.shardId)
+              ? options.storage.isProcessed(requestId)
+              : Effect.undefined
+          ).pipe(Effect.retry(storageRetryPolicy), Effect.orDie)
 
         // Runs a transactional request, running it again when its transaction
         // could not begin for a transient reason or `settle` asks for a retry.
@@ -627,19 +612,22 @@ export const make = Effect.fnUntraced(function*<
             // seen that answer, so an interrupt before the next attempt starts
             // is answered here.
             let retrying = false
-            let delay: Effect.Effect<void> | undefined
+            let step: Effect.Success<typeof newStorageStep> | undefined
+            const backoff = Effect.gen(function*() {
+              step ??= yield* newStorageStep
+              yield* Effect.ignore(step(void 0))
+            })
             // Interrupts during commit must not hide the outcome from settle.
             const attempt: Effect.Effect<Exit.Exit<A, E> | undefined, never, R> = Effect.uninterruptibleMask(
               (restore) => {
                 const transaction: RequestTransaction = {}
                 request.transaction = transaction
                 let begun = false
-                let committing = false
                 return options.storage.withTransaction(Effect.suspend(() => {
                   begun = true
                   retrying = false
                   return Effect.map(restore(effect), (value) => {
-                    committing = true
+                    transaction.committing = true
                     return value
                   })
                 })).pipe(
@@ -649,9 +637,9 @@ export const make = Effect.fnUntraced(function*<
                     // A COMMIT failure only reaches RpcServer once it has answered.
                     const result = outcome as Exit.Exit<A, E>
                     if (transaction.settle) {
-                      return Effect.flatMap(transaction.settle(outcome, committing), (retry) => {
-                        retrying = retry
-                        return retry ? logRetry(outcome) : Effect.succeed(result)
+                      return Effect.flatMap(transaction.settle(outcome), () => {
+                        retrying = transaction.retry === true
+                        return retrying ? logRetry(outcome) : Effect.succeed(result)
                       })
                     }
                     if (Exit.isSuccess(outcome) || Cause.hasInterrupts(outcome.cause)) return Effect.succeed(result)
@@ -669,7 +657,7 @@ export const make = Effect.fnUntraced(function*<
                       )
                     }
                     // Reached by a handler that returned a Deferred.
-                    return Effect.succeed(committing ? defect : result)
+                    return Effect.succeed(transaction.committing ? defect : result)
                   })
                 )
               }
@@ -682,7 +670,7 @@ export const make = Effect.fnUntraced(function*<
             })
             const loop: Effect.Effect<A, E, R> = Effect.flatMap(attempt, (outcome) =>
               outcome ?? Effect.andThen(
-                Effect.raceFirst(delay ??= storageBackoff(), retired.await),
+                Effect.raceFirst(backoff, retired.await),
                 Effect.suspend(() => isActive() ? loop : abandoned)
               ))
             return Effect.onError(loop, (cause) => retrying ? onExit(request, Exit.failCause(cause)) : Effect.void)
@@ -692,14 +680,7 @@ export const make = Effect.fnUntraced(function*<
           Effect.logWarning(
             "Storage transaction failed, retrying the request",
             Exit.isFailure(outcome) ? outcome.cause : undefined
-          ).pipe(
-            Effect.annotateLogs({
-              module: "EntityManager",
-              address,
-              runner: options.runnerAddress
-            }),
-            Effect.as(undefined)
-          )
+          ).pipe(annotateLogs, Effect.as(undefined))
 
         const requestWriteOptions = (request: ActiveRequest): Parameters<EntityState["write"]>[2] => {
           const onTransaction = Context.get(request.message.annotations, WithTransaction)
@@ -753,11 +734,7 @@ export const make = Effect.fnUntraced(function*<
       return Effect.logError("Defect in entity, restarting", cause).pipe(
         Effect.andThen(Effect.ignore(restartDelay)),
         Effect.flatMap(() => isActive() ? Effect.andThen(rebuild, forwardInterrupts) : endLatch.open),
-        Effect.annotateLogs({
-          module: "EntityManager",
-          address,
-          runner: options.runnerAddress
-        }),
+        annotateLogs,
         Effect.catchCause((cause) => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.void
           const retry = isActive() ? writeRef.rebuildUnsafe({ prepare: replay }) : undefined
