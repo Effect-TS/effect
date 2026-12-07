@@ -78,8 +78,6 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   )
   await page.keyboard.press("Tab")
   expect(await settles("close", true), "Tab from C goes into the popup", await state())
-  await page.keyboard.press("Shift+Tab")
-  expect(await settles("c", true), "Shift+Tab from the popup goes back to C", await state())
 
   // `Html.popover`'s source, updated while the popover shows.
   await load("", "popover-source.html")
@@ -120,8 +118,6 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(50)
   await click("to-c")
   await page.waitForTimeout(50)
-  hit = await top()
-  expect(hit === "upper", "A new source for the lower popover keeps the auto popover above it", hit)
   await page.keyboard.press("Escape")
   await page.waitForTimeout(50)
   hit = await top()

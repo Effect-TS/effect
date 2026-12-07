@@ -36,9 +36,8 @@ export const raiseAbove = (shown: Element): void => {
   }
 }
 
-// A view transition can delay showing the portal until after its mount starts,
-// and a new source shows it again. Raise kept elements each time the portal
-// enters the top layer.
+// A view transition can delay showing the portal, and a new source shows it
+// again. Raise kept elements each time it enters the top layer.
 export const raiseAboveShown = (shown: Element, signal: AbortSignal): void => {
   if (!shown.hasAttribute("popover")) return
   if (showing(shown as HTMLElement)) raiseAbove(shown)

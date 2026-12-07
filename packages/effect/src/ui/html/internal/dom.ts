@@ -331,10 +331,8 @@ export const makeHost = (
     shown.add(dialog)
   }
 
-  // What the host put in the top layer, from the bottom up, so far as it
-  // knows. A popover shown again from a new source waits for those above it.
-  // Each commit drops the layers that have left, so closed and removed
-  // elements aren't kept.
+  // What the host put in the top layer, bottom up. A popover moving to a new
+  // source waits for those above it. Commits drop closed and removed layers.
   const layers = new Set<globalThis.Element>()
   const pruneLayers = () => {
     for (const layer of layers) {
@@ -396,8 +394,7 @@ export const makeHost = (
     element.removeAttribute("popover")
     element.toggleAttribute(name, (want === true) === (name === "open"))
   }
-  // The id of the element each popover shows from, and the popovers to show
-  // again because it changed while they showed.
+  // Each popover's source id, and the open popovers whose source changed.
   const popoverSources = new WeakMap<globalThis.Node, string>()
   const popoversToMove = new Set<HTMLElement>()
   const showPopover = (element: HTMLElement) => {
@@ -417,10 +414,8 @@ export const makeHost = (
       !matches(element, ":popover-open")
     ) showPopover(element)
   }
-  // Showing a popover again from its new source keeps focus where it is.
-  // Showing it again would also raise it, so it waits while the host has
-  // shown another layer above it, such as a popover opened from it, and
-  // tries again when that layer toggles. Returns whether it is done.
+  // Shows a popover again from its new source, keeping focus. Showing raises
+  // it, so it waits for a layer above it to toggle. Returns whether it's done.
   const movePopover = (element: HTMLElement): boolean => {
     if (!element.isConnected || !matches(element, ":popover-open")) return true
     const above = coveringLayer(element)
@@ -1013,7 +1008,7 @@ export const makeHost = (
         if (id === popoverSources.get(node)) return
         if (id === undefined) popoverSources.delete(node)
         else popoverSources.set(node, id)
-        // A popover shows from one source, or none, until it shows again.
+        // The browser reads the source only when the popover shows.
         if (matches(element, ":popover-open")) popoversToMove.add(element)
         return
       }

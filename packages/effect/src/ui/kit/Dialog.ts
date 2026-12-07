@@ -123,9 +123,9 @@
  *   focus leaves it, including out of the page or to another of its
  *   triggers. In Tab order the popup follows the trigger it is open for,
  *   wherever its portal is drawn, in browsers where `showPopover` takes a
- *   `source` (Chrome 133+, Firefox 144+, Safari 26+). A portal drawn in
- *   place, an older browser, or a trigger without an `id` that `triggerId`
- *   or the dialog's own trigger part names keeps document order.
+ *   `source` (Chrome 133+, Firefox 144+, Safari 26+). It keeps document
+ *   order when drawn in place, in older browsers, and when it opens with
+ *   neither a trigger press nor `triggerId`.
  *
  * The popup has `aria-modal="true"` in the first two modes. Live regions, such
  * as the toasts, are never hidden, and what the page adds while the dialog is
