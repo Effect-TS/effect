@@ -14,12 +14,8 @@ import type { Gates } from "./fixtures/vite/src/entry.lifecycle.ts"
 
 const fixtureRoot = path.join(import.meta.dirname, "fixtures", "vite")
 
-// Workspace `packages/effect` exports `.ts` source files, which Vite only
-// externalizes when the exact specifier is listed in `ssr.external`. Listing
-// them matches published `node_modules/effect` and avoids cold-transforming the
-// whole `effect` graph on every dev server start. Keep this in sync with the
-// fixture imports and the plugin's virtual module imports: a missing specifier
-// still works but makes these tests slow again.
+// Vite only externalizes workspace `.ts` exports in dev SSR when each exact
+// specifier is listed; missing an entry falls back to transforming all of `effect`.
 const effectExternals = [
   "effect",
   "effect/Context",
