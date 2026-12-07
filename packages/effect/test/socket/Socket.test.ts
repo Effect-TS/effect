@@ -280,6 +280,25 @@ describe("Socket", () => {
         yield* Fiber.join(blocked)
       }))
 
+    it.effect("fails writes waiting for room when the WebSocket starts closing, without sending", () =>
+      Effect.gen(function*() {
+        const ws = new TestWebSocket(Latch.makeUnsafe(false))
+        ws.readyState = 1
+        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws), { writeHighWaterMark: 4 })
+        yield* socket.reader
+        const { write } = yield* socket.writer
+
+        const sent = yield* write("abcd").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+        const queued = yield* write("e").pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+        ws.readyState = 2
+        yield* TestClock.adjust(16)
+
+        for (const error of [yield* Fiber.join(sent), yield* Fiber.join(queued)]) {
+          assert(error.reason._tag === "SocketWriteError")
+        }
+        assert.strictEqual(ws.bufferedAmount, 4)
+      }))
+
     it.effect("sends to an empty socket with a writeHighWaterMark of 0, then waits until it drains", () =>
       Effect.gen(function*() {
         const ws = new TestWebSocket(Latch.makeUnsafe(false))

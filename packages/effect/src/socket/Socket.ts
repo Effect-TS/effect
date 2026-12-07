@@ -969,7 +969,9 @@ const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
  * `writeHighWaterMark`, a write that leaves `bufferedAmount` at or above it
  * waits until it falls below, checking every 16 milliseconds, or until the
  * WebSocket closes. A limit of 0 or less waits until the buffer is empty.
- * Closing the socket never waits.
+ * Closing the socket never waits. Since a WebSocket that is closing drops
+ * frames without an error, a write fails with a `SocketWriteError` when the
+ * WebSocket is no longer open, including when it closes while the write waits.
  *
  * **Gotchas**
  *
@@ -1231,12 +1233,21 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
       writeHighWaterMark !== undefined && currentWS === ws && ws.readyState === 1 &&
       (ws.bufferedAmount ?? 0) >= writeHighWaterMark
     // WebSockets have no drain event, so poll `bufferedAmount`.
-    const drained = (ws: WebSocketLike): Effect.Effect<void> =>
+    const room = (ws: WebSocketLike): Effect.Effect<void> =>
       Effect.whileLoop({
         while: () => full(ws),
         body: () => Effect.sleep(16),
         step: constVoid
       })
+    // A WebSocket that is no longer open drops what it was sent without an
+    // error, so a write that can wait reports it.
+    const closed = (ws: WebSocketLike) => writeHighWaterMark !== undefined && ws.readyState !== 1
+    const closedError = () =>
+      new SocketError({
+        reason: new SocketWriteError({ cause: new Error("WebSocket closed before the write was sent") })
+      })
+    const drained = (ws: WebSocketLike): Effect.Effect<void, SocketError> =>
+      Effect.andThen(room(ws), Effect.suspend(() => closed(ws) ? Effect.fail(closedError()) : Effect.void))
 
     const write = (chunk: Uint8Array | string | CloseEvent): Effect.Effect<void, SocketError> =>
       Effect.suspend(() => {
@@ -1245,7 +1256,8 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
         if (ws === undefined) return latch.whenOpen(write(chunk))
         const close = isCloseEvent(chunk)
         // Another writer filled the buffer: wait, then write to whichever socket is current.
-        if (!close && full(ws)) return Effect.andThen(drained(ws), write(chunk))
+        if (!close && full(ws)) return Effect.andThen(room(ws), write(chunk))
+        if (!close && closed(ws)) return Effect.fail(closedError())
         try {
           if (close) {
             ws.close(chunk.code, chunk.reason)

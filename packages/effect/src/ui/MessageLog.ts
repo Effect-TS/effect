@@ -2483,7 +2483,7 @@ export const socket = (url: string, options?: {
       let backlog: Array<Sent> | undefined
       // Frames that left `replay` unsent and close what the reader holds open.
       // They and `held` outlive a connection, as the server keeps its state.
-      let closures: Array<Sent> = []
+      const closures = new Set<Sent>()
       // What the reader holds open per instance, as named by `Sent.opens`,
       // less what `closures` will close.
       const held = new Map<string, Set<string>>()
@@ -2558,9 +2558,16 @@ export const socket = (url: string, options?: {
       const evict = (sent: Sent) => {
         if (sent.id > cursor) {
           backlog = undefined
-          if (release(sent) !== undefined) closures.push(sent)
+          if (release(sent) !== undefined) closures.add(sent)
         }
         keep(sent)
+      }
+
+      // Drops the closures the current connection has sent.
+      const sentClosures = () => {
+        for (const sent of closures) {
+          if (sent.id <= cursor) closures.delete(sent)
+        }
       }
 
       const hold = (owner: string, keys: ReadonlyArray<string>) => {
@@ -2571,7 +2578,7 @@ export const socket = (url: string, options?: {
 
       const next = (): Sent | undefined => {
         if (backlog === undefined) {
-          closures = closures.filter((sent) => sent.id > cursor)
+          sentClosures()
           const kept = new Set(closures)
           for (const sent of sessions.values()) {
             if (sent.id > cursor) kept.add(sent)
@@ -2641,7 +2648,7 @@ export const socket = (url: string, options?: {
         })
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        closures = closures.filter((sent) => sent.id > cursor)
+        sentClosures()
         cursor = 0
         backlog = undefined
         yield* writer.write(hello)
@@ -2668,7 +2675,7 @@ export const socket = (url: string, options?: {
               Effect.sync(() => {
                 cursor = previous
                 if (released === undefined) return
-                if (sent.id < replay[0].id) closures.push(sent)
+                if (sent.id < replay[0].id) closures.add(sent)
                 else hold(sent.owner, released)
               })
           )
