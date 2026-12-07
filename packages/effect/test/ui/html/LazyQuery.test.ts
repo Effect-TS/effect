@@ -153,7 +153,7 @@ const lateSave = Effect.gen(function*() {
  */
 const savedWith = Effect.fnUntraced(
   function*(writes: (saved: string) => ReadonlyArray<never>) {
-    yield* withoutQuery
+    assert.isUndefined(queryCore.loaded)
     class Save extends Command.Service<Save>()(
       "lazy/PlainSave",
       { args: {}, success: Schema.String, writes }
@@ -196,7 +196,7 @@ const savedWith = Effect.fnUntraced(
 describe("Query loaded after the mount", { concurrent: false, shuffle: false }, () => {
   it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
     Effect.gen(function*() {
-      yield* withoutQuery
+      assert.isUndefined(queryCore.loaded)
       // `Query.Cache`'s key, without importing Query.
       const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
       let cache: Query.Cache["Service"] | undefined
