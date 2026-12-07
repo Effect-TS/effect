@@ -1953,29 +1953,23 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
 
     const writer = yield* socket.writer
     const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
-    // The connection is busy, not idle, while the reader processes a batch, as
-    // frames sent meanwhile wait in the socket until the next pull. A reader
-    // blocked on its own socket write waits on the peer instead, so that
-    // counts as idle from the start of the write.
+    // `idleSince` is undefined while the reader processes a batch, as frames
+    // sent meanwhile wait in the socket until the next pull. A reader blocked
+    // on its own socket write waits on the peer instead, so that counts as idle
+    // from the start of the write.
     let reader: Fiber.Fiber<unknown, unknown> | undefined
-    let processing = false
-    let readerWriting = false
-    let idleSince = clock?.monotonicTimeNanosUnsafe() ?? BigInt(0)
-    const writeStarted = Effect.sync(() => {
-      readerWriting = true
-      if (processing) idleSince = clock!.monotonicTimeNanosUnsafe()
-    })
-    const writeEnded = Effect.sync(() => {
-      readerWriting = false
+    let idleSince = clock?.monotonicTimeNanosUnsafe()
+    const busy = Effect.sync(() => {
+      idleSince = undefined
     })
     const writeSocket = (chunk: Uint8Array | string | Socket.CloseEvent) =>
       reader === undefined
         ? writer.write(chunk)
-        : Effect.withFiber((fiber) =>
-          fiber === reader
-            ? Effect.acquireUseRelease(writeStarted, () => writer.write(chunk), () => writeEnded)
-            : writer.write(chunk)
-        )
+        : Effect.withFiber((fiber) => {
+          if (fiber !== reader) return writer.write(chunk)
+          idleSince = clock!.monotonicTimeNanosUnsafe()
+          return Effect.ensuring(writer.write(chunk), busy)
+        })
     const write = (response: FromServerEncoded) => {
       try {
         const encoded = parser.encode(response)
@@ -2021,17 +2015,11 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
       const { pull } = yield* socket.reader
       while (true) {
         const frames = yield* pull
-        if (clock !== undefined) {
-          idleSince = clock.monotonicTimeNanosUnsafe()
-          processing = true
-        }
+        idleSince = undefined
         for (let i = 0; i < frames.length; i++) {
           yield* processData(frames[i])
         }
-        if (clock !== undefined) {
-          idleSince = clock.monotonicTimeNanosUnsafe()
-          processing = false
-        }
+        if (clock !== undefined) idleSince = clock.monotonicTimeNanosUnsafe()
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
@@ -2040,12 +2028,11 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
     if (idleNanos === undefined || clock === undefined) return yield* read
 
     // Sleeps until the deadline, which frames move forward, instead of
-    // rescheduling a timer for each frame.
+    // rescheduling a timer for each frame. While busy, it checks again after a
+    // full timeout.
     const idle: Effect.Effect<void> = Effect.suspend(() => {
-      if (processing && !readerWriting) return Effect.flatMap(clock.sleep(Duration.nanos(idleNanos)), () => idle)
-      const now = clock.monotonicTimeNanosUnsafe()
-      const deadline = idleSince + idleNanos
-      return now < deadline ? Effect.flatMap(clock.sleep(Duration.nanos(deadline - now)), () => idle) : Effect.void
+      const remaining = idleSince === undefined ? idleNanos : idleSince + idleNanos - clock.monotonicTimeNanosUnsafe()
+      return remaining > 0 ? Effect.flatMap(clock.sleep(Duration.nanos(remaining)), () => idle) : Effect.void
     })
     yield* Effect.raceFirst(
       read,

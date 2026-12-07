@@ -1412,7 +1412,7 @@ describe("RpcServer", () => {
           // the reader waiting on the peer.
           onMessage: (sendPong) =>
             messages++ === 0
-              ? Effect.andThen(Effect.forkDetach(sendPong), Deferred.await(processed))
+              ? Effect.andThen(Effect.forkChild(sendPong), Deferred.await(processed))
               : Effect.void,
           blockWrites: true
         })
