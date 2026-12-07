@@ -15,14 +15,13 @@ import * as Socket from "effect/socket/Socket"
 export * from "@effect/platform-node-shared/NodeWS"
 
 // Copies the status of a rejected upgrade onto the handshake error, where
-// `Socket.fromWebSocket` reads it. Returning `false` for an unhandled
-// "unexpected-response" keeps `ws` aborting the handshake itself.
+// `Socket.fromWebSocket` reads it. `emit` still returns `false` for an
+// unhandled "unexpected-response", so `ws` aborts the handshake itself.
 class StatusWebSocket extends WebSocket {
   #status: number | undefined
   override emit(event: string | symbol, ...args: Array<any>): boolean {
     if (event === "unexpected-response") {
       this.#status = args[1].statusCode
-      if (this.listenerCount(event) === 0) return false
     } else if (event === "error" && this.#status !== undefined && args[0] instanceof Error) {
       ;(args[0] as Error & { status?: number }).status = this.#status
     }
