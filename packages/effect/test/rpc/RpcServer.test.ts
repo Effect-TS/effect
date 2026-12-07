@@ -1351,7 +1351,8 @@ describe("RpcServer", () => {
     }))
 
   describe("idleTimeout", () => {
-    const connect = Effect.fnUntraced(function*(idleTimeout?: Duration.Input) {
+    const ping = "{\"_tag\":\"Ping\"}\n"
+    const connect = Effect.fnUntraced(function*(idleTimeout?: Duration.Input, onMessage?: () => Effect.Effect<void>) {
       const frames = yield* Queue.unbounded<string>()
       const closes: Array<Socket.CloseEvent> = []
       const socket = Socket.make({
@@ -1371,7 +1372,7 @@ describe("RpcServer", () => {
         }),
         Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
       )
-      yield* Effect.forkScoped(protocol.run(() => Effect.void))
+      yield* Effect.forkScoped(protocol.run(onMessage ?? (() => Effect.void)))
       yield* Effect.yieldNow
       return { frames, closes, protocol }
     })
@@ -1380,7 +1381,7 @@ describe("RpcServer", () => {
       Effect.gen(function*() {
         const { closes, frames, protocol } = yield* connect("10 seconds")
         yield* TestClock.adjust("6 seconds")
-        yield* Queue.offer(frames, "{\"_tag\":\"Ping\"}\n")
+        yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("9 seconds")
         assert.deepStrictEqual(closes, [])
         assert.deepStrictEqual([...yield* protocol.clientIds], [0])
@@ -1389,6 +1390,23 @@ describe("RpcServer", () => {
         assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
         assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
         assert.deepStrictEqual([...yield* protocol.clientIds], [])
+      }))
+
+    it.effect("does not count time spent processing a frame as idle", () =>
+      Effect.gen(function*() {
+        const processed = yield* Deferred.make<void>()
+        let messages = 0
+        const { closes, frames } = yield* connect("10 seconds", () =>
+          messages++ === 0 ? Deferred.await(processed) : Effect.void)
+        yield* Queue.offer(frames, ping)
+        yield* Queue.offer(frames, ping) // Waits in the socket while the first is processed.
+        yield* TestClock.adjust("15 seconds")
+        assert.deepStrictEqual(closes, [])
+
+        yield* Deferred.succeed(processed, undefined)
+        yield* TestClock.adjust("9 seconds")
+        assert.deepStrictEqual(closes, [])
+        assert.strictEqual(messages, 2)
       }))
 
     it.effect("keeps a silent connection open when unset", () =>

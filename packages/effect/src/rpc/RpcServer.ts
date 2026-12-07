@@ -1926,7 +1926,6 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
   readonly idleTimeout?: Duration.Input | undefined
 }) {
   const serialization = yield* RpcSerialization.RpcSerialization
-  const clock = yield* Clock.Clock
   const idleTimeout = options?.idleTimeout === undefined ? undefined : Duration.fromInputUnsafe(options.idleTimeout)
   const idleNanos = idleTimeout !== undefined && Duration.isFinite(idleTimeout) && Duration.isPositive(idleTimeout)
     ? Duration.toNanosUnsafe(idleTimeout)
@@ -1993,28 +1992,33 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
       }
     }
 
-    let lastFrame = clock.monotonicTimeNanosUnsafe()
+    const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
+    // Undefined while a batch is processed: the connection is busy, not idle,
+    // and frames sent meanwhile wait in the socket until the next pull.
+    let idleSince = clock?.monotonicTimeNanosUnsafe()
     const read = Effect.gen(function*() {
       const { pull } = yield* socket.reader
       while (true) {
         const frames = yield* pull
-        if (idleNanos !== undefined) lastFrame = clock.monotonicTimeNanosUnsafe()
+        if (clock !== undefined) idleSince = undefined
         for (let i = 0; i < frames.length; i++) {
           yield* processData(frames[i])
         }
+        if (clock !== undefined) idleSince = clock.monotonicTimeNanosUnsafe()
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
       Effect.orDie
     )
-    if (idleNanos === undefined) return yield* read
+    if (idleNanos === undefined || clock === undefined) return yield* read
 
     // Sleeps until the deadline, which frames move forward, instead of
     // rescheduling a timer for each frame.
     const idle: Effect.Effect<void> = Effect.suspend(() => {
+      if (idleSince === undefined) return Effect.flatMap(clock.sleep(Duration.nanos(idleNanos)), () => idle)
       const now = clock.monotonicTimeNanosUnsafe()
-      const deadline = lastFrame + idleNanos
-      return now < deadline ? Effect.flatMap(Effect.sleep(Duration.nanos(deadline - now)), () => idle) : Effect.void
+      const deadline = idleSince + idleNanos
+      return now < deadline ? Effect.flatMap(clock.sleep(Duration.nanos(deadline - now)), () => idle) : Effect.void
     })
     yield* Effect.raceFirst(
       read,
