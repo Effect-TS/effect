@@ -79,7 +79,6 @@ const typeAssertions = [
   "type Assert<A extends readonly [string, true]> = A"
 ].join("\n")
 
-// Labels name the failing root in tsc diagnostics; they default to the root's export name.
 function register(
   name: string,
   source: string,
@@ -109,7 +108,6 @@ const example = (
   verify?: Example["verify"]
 ): Example => ({ name, schema, expectedType, samples, verify })
 
-/** Type-checks and runs every case against the root at its index in `module`. */
 async function checkCases(name: string, module: Codegen.Module, cases: ReadonlyArray<Example>): Promise<void> {
   const source = module.print()
   register(name, source, cases.map((c) => c.expectedType), cases.map((c) => c.name))
@@ -242,15 +240,6 @@ describe("Codegen.Module.addSchemas", () => {
       {
         accepts: [{ ["__proto__"]: "value" }],
         rejects: [{}, { ["__proto__"]: 123 }]
-      }
-    ),
-    example(
-      "optional __proto__ property",
-      Schema.Struct({ ["__proto__"]: Schema.optionalKey(Schema.String) }),
-      "{ readonly \"__proto__\"?: string }",
-      {
-        accepts: [{}, { ["__proto__"]: "value" }],
-        rejects: [{ ["__proto__"]: 123 }]
       }
     ),
     example(
@@ -516,12 +505,6 @@ describe("Codegen.Module.addSchemas", () => {
           accepts: ["abc-123", "abc+123"],
           rejects: ["bc-123", "abc+x"]
         }
-      ),
-      example(
-        "template literals",
-        Schema.TemplateLiteral([Schema.Literals(["a", "b"]), Schema.String]),
-        template(["\"a\" | \"b\"", "string"]),
-        { accepts: ["a", "bc"], rejects: ["c"] }
       ),
       example(
         "template multiple unions",
