@@ -1150,8 +1150,11 @@ const TrackDialog = Mount.makeStream(
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
           trigger = activeTrigger()
-          relink?.()
         }
+        if (
+          next.open &&
+          (next.triggerId !== previous.triggerId || next.modal !== previous.modal)
+        ) relink?.()
         // Focus left on the page moves in once the page turns inert.
         if (
           next.open && previous.open &&
@@ -1192,7 +1195,13 @@ const TrackDialog = Mount.makeStream(
         if (showed || signal.aborted) return
         showed = true
         raiseAboveShown(node, signal)
-        relink = showFrom(node, activeTrigger, signal)
+        // Only Tab in a non-modal dialog leaves the page. Showing again puts
+        // the popup above any other layer, so it waits until none is.
+        relink = showFrom(
+          node,
+          () => current.modal === false && topmost("focus") ? activeTrigger() : null,
+          signal
+        )
         // Include focus moves made during mounting, before this call.
         opening(active, activeRing, 0)
       }

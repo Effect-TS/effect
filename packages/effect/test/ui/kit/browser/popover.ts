@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Popover, PopoverTrigger } from "effect/ui/kit"
+import { Popover, PopoverTrigger, ToastProvider } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
 // The page's elements in order, such as `?order=a,popup,b`.
@@ -10,6 +10,9 @@ const order = (search.get("order") ?? "a,b,c,popup").split(",")
 const inner = search.get("inner")
 // With `?inplace`, the portal is drawn in place, where script keeps Tab order.
 const topLayer = !search.has("inplace")
+// With `?toast`, a toast viewport kept on top covers the whole window.
+const toast = search.has("toast")
+// With `?modal`, the popover is modal.
 // With `?keep`, the portal stays mounted while closed.
 // With `?hold`, the owner keeps the popover open on a close request. The
 // check counts the requests through this global.
@@ -34,8 +37,8 @@ const Page = Html.component({
     RequestedOpen: ($, { triggerId }) => $.evolve({ active: triggerId }),
     RequestedClose: ($) => $.evolve({ active: null })
   },
-  view: (h, model) =>
-    h.div(...order.map((id) =>
+  view: (h, model) => {
+    const page = h.div(...order.map((id) =>
       id === "shadow"
         // A button in a closed shadow root, which script can't list.
         ? h.el("shadow-button").attr("id", id)
@@ -54,7 +57,8 @@ const Page = Html.component({
             open: model.active !== null,
             triggerId: model.active,
             topLayer,
-            keepMounted: search.has("keep")
+            keepMounted: search.has("keep"),
+            modal: search.has("modal")
           },
           onEmit: {
             RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
@@ -82,6 +86,21 @@ const Page = Html.component({
             )
         })
     ))
+    return toast
+      ? ToastProvider(h, {
+        view: (toastProvider) =>
+          h.div(
+            page,
+            toastProvider.viewport(
+              h.div.attr("id", "toasts").attr(
+                "style",
+                "inset:0;width:100vw;height:100vh;margin:0;border:0;padding:0;background:none"
+              )
+            )
+          )
+      })
+      : page
+  }
 })
 
 customElements.define(

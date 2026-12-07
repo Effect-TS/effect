@@ -61,9 +61,11 @@ export const raiseAbove = (shown: Element): void => {
 export const followsTrigger = (popup: HTMLElement, trigger: HTMLElement | null): trigger is HTMLElement =>
   trigger !== null && showing(popup) && sources.get(popup) === trigger
 
-// Shows a top-layer popup again from its trigger, keeping its focus, each
-// time it shows. Call the result when the trigger changes. Browsers without
-// `source` keep the popup where it is in Tab order.
+// Shows a top-layer popup again from its trigger, keeping its focus and the
+// kept layers above it, each time it shows. Call the result when the trigger
+// changes. `trigger` returns null to leave the popup as it is, such as when
+// another layer is above it. Browsers without `source` keep the popup where
+// it is in Tab order.
 export const showFrom = (
   popup: HTMLElement,
   trigger: () => HTMLElement | null,
@@ -78,6 +80,7 @@ export const showFrom = (
     const focused = activeOf(popup.ownerDocument)
     popup.hidePopover()
     show(popup, source)
+    raiseAbove(popup)
     // Showing again focuses an `autofocus` field.
     if (isHTMLElement(focused) && activeOf(popup.ownerDocument) !== focused) {
       focused.focus({ preventScroll: true })

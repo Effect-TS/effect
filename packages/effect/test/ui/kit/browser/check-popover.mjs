@@ -124,4 +124,37 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   expect(await openFrom("b"), "Enter on B opens the kept popup again", await state())
   await page.keyboard.press("Shift+Tab")
   expect(await settles("b", true), "Shift+Tab from the reopened popup goes back to B", await state())
+
+  // A popup shown from its trigger stays below a toast viewport kept on top,
+  // also after it switches to another trigger.
+  const hit = () =>
+    page.evaluate(() => {
+      const box = document.getElementById("close").getBoundingClientRect()
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.id
+    })
+  await load("a,b,c,popup&toast")
+  expect(await openFrom("b"), "Enter on B moves focus into a popup under a toast viewport", await state())
+  await page.waitForTimeout(100)
+  const first = await hit()
+  expect(first === "toasts", "The toast viewport stays above a popup opened from B", first)
+  expect(await openFrom("c"), "Enter on C moves the popup to C under a toast viewport", await state())
+  await page.waitForTimeout(100)
+  const switched = await hit()
+  expect(switched === "toasts", "The toast viewport stays above a popup switched to C", switched)
+
+  // Only a non-modal popup is shown again from its trigger, which the page
+  // sees as a second `beforetoggle` to open.
+  for (const [query, shows] of [["", 2], ["&modal", 1]]) {
+    await load("a,b,c,popup" + query)
+    await page.evaluate(() => {
+      globalThis.shows = 0
+      document.addEventListener("beforetoggle", (event) => {
+        if (event.newState === "open" && event.target.id !== "toasts") globalThis.shows++
+      }, true)
+    })
+    await openFrom("b")
+    await page.waitForTimeout(100)
+    const count = await page.evaluate(() => globalThis.shows)
+    expect(count === shows, "A popover" + query + " opened from B shows " + shows + " times", count)
+  }
 }, { root: import.meta.dirname })
