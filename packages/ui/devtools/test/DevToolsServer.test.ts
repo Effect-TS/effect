@@ -722,6 +722,23 @@ describe("DevToolsServer", { concurrent: false }, () => {
           mounts: [],
           runs: []
         })
+        yield* agent.call<ReadonlyArray<any>>("list_instances").pipe(
+          Effect.filterOrFail((instances) =>
+            instances.some((instance) => instance.instance === 1 && instance.lost === 4)
+          ),
+          Effect.retry(Schedule.spaced("10 millis")),
+          Effect.timeout("5 seconds")
+        )
+
+        // Immediately after Open #4, the default query reflects the loss while #2 keeps earlier state.
+        const atBoundary = yield* agent.call("get_state", { instance: 1 })
+        assert.strictEqual(atBoundary.at, 4)
+        assert.deepStrictEqual(atBoundary.model, { name: "a" })
+        assert.strictEqual(atBoundary.unmounted, "unmounted in a gap of the log, by #4")
+        const beforeOpen = yield* agent.call("get_state", { instance: 1, at: 2 })
+        assert.deepStrictEqual(beforeOpen.model, { name: "a" })
+        assert.isUndefined(beforeOpen.unmounted)
+
         send(props(5))
         yield* last(5)
 

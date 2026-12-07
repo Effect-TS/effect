@@ -28,7 +28,7 @@ export interface History {
   readonly entry: (session: string, seq: number) => Entry | undefined
   /** Retained cause of a held shown `PropsChanged`, even after eviction. */
   readonly cause: (session: string, seq: number) => Entry | undefined
-  /** The last seq recorded, excluded entries included. */
+  /** The last seq recorded or reconciled, excluded entries included. */
   readonly latest: (session: string) => number | undefined
   /**
    * Why a seq up to `latest` isn't held: older than every entry kept, in a
@@ -175,6 +175,7 @@ const makeSession = (size: number) => {
   const boundaries: Array<{ readonly seq: number; readonly instances: Array<number> }> = []
   let floor = -Infinity
   let last = -Infinity
+  let reconciled = -Infinity
   // Instance numbers grow, so one above `settled` mounted since the last shown entry.
   let newest = -1
   let settled = -1
@@ -283,6 +284,7 @@ const makeSession = (size: number) => {
       }
     },
     reconcile: (open: MessageLog.WireOpen) => {
+      if (open.seq > reconciled) reconciled = open.seq
       const listed = new Set(open.instances)
       if (open.seq <= floor) {
         for (const [instance, held] of base) {
@@ -325,11 +327,11 @@ const makeSession = (size: number) => {
     holds: (seq: number) => shown.has(seq),
     entry: (seq: number) => entries.get(seq),
     cause: (seq: number) => causes.get(seq),
-    latest: () => last,
+    latest: () => Math.max(last, reconciled),
     missing: (seq: number) =>
       seq <= floor
         ? "evicted" as const
-        : gaps.some(([from, to]) => from <= seq && seq <= to)
+        : seq > last || gaps.some(([from, to]) => from <= seq && seq <= to)
         ? "skipped" as const
         : "excluded" as const,
     at: (seq: number): State => {
