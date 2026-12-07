@@ -59,13 +59,15 @@ export const exclude = [
 ]
 
 // Each of these files needs its own module graph: the schema suites install
-// compilers into the global registry, which cannot be undone, and the
+// compilers into the global registry, which cannot be undone, LazyQuery.test.ts
+// needs a fresh module graph without effect/ui/Query loaded, and the
 // effect/ui/kit suites leave DOM state behind that breaks later kit files.
 const effectIsolatedTests = [
   "test/schema/HMR.test.ts",
   "test/schema/SchemaAOTCompiler*.test.ts",
   "test/schema/SchemaCompiler*.test.ts",
   "test/schema/SchemaJITCompiler*.test.ts",
+  "test/ui/html/LazyQuery.test.ts",
   "test/ui/kit/**/*.test.ts"
 ]
 
