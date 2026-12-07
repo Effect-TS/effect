@@ -48,20 +48,26 @@ function referenceNames(module: Codegen.Module): ReadonlyArray<string> {
   return declarationNames(module).filter((name) => !name.startsWith("TestRoot"))
 }
 
-function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samples, label?: string): void {
+function inCase(name: string, fn: () => void): void {
+  try {
+    fn()
+  } catch (error) {
+    throw new Error(`Case "${name}" failed: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error
+    })
+  }
+}
+
+function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samples): void {
   const decode = Schema.decodeUnknownSync(schema)
   const encode = Schema.encodeSync(schema)
-  const prefix = label === undefined ? "" : `${label}: `
   for (const value of accepts) {
     const decoded = decode(value)
-    assert.deepStrictEqual(decoded, value, `${prefix}decode`)
-    assert.deepStrictEqual(encode(decoded), value, `${prefix}encode`)
+    assert.deepStrictEqual(decoded, value)
+    assert.deepStrictEqual(encode(decoded), value)
   }
   for (const value of rejects) {
-    assert.isTrue(
-      Result.isFailure(Schema.decodeUnknownResult(schema)(value)),
-      `${prefix}Expected a schema validation failure`
-    )
+    assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(schema)(value)), "Expected a schema validation failure")
   }
 }
 
@@ -69,7 +75,7 @@ function assertSamples(schema: Schema.Codec<unknown>, { accepts, rejects }: Samp
 const typeAssertions = [
   "type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false",
   "type Normalize<T> = T extends object ? { [K in keyof T]: T[K] } : T",
-  "type Assert<A extends true> = A"
+  "type Assert<A extends readonly [string, true]> = A"
 ].join("\n")
 
 function register(
@@ -80,11 +86,12 @@ function register(
   const key = name.replaceAll(/[^a-zA-Z0-9_-]/g, "_")
   assert.isFalse(compilation.has(key), `Duplicate compilation key: ${key}`)
   const checks = expectedTypes.flatMap((entry, i) => {
-    const [label, expected] = typeof entry === "string" ? [undefined, entry] : entry
+    const [label, expected] = typeof entry === "string" ? [`TestRoot${i}`, entry] : entry
+    const aliasLabel = JSON.stringify(`${label} (alias)`)
+    const inferredLabel = JSON.stringify(`${label} (inferred)`)
     return [
-      ...(label === undefined ? [] : [`// ${label.replaceAll("\n", "\\n")}`]),
-      `type Alias${i} = Assert<Equal<Normalize<TestRoot${i}>, Normalize<${expected}>>>`,
-      `type Inferred${i} = Assert<Equal<Normalize<typeof TestRoot${i}.Type>, Normalize<${expected}>>>`
+      `type Alias${i} = Assert<[${aliasLabel}, Equal<Normalize<TestRoot${i}>, Normalize<${expected}>>]>`,
+      `type Inferred${i} = Assert<[${inferredLabel}, Equal<Normalize<typeof TestRoot${i}.Type>, Normalize<${expected}>>]>`
     ]
   })
   compilation.set(key, `${source}\n${typeAssertions}\n${checks.join("\n")}`)
@@ -114,9 +121,11 @@ function batchExamples(name: string, cases: readonly [Example, ...Array<Example>
     await withGeneratedModule<Generated>(source, (module) => {
       for (let i = 0; i < cases.length; i++) {
         const testCase = cases[i]
-        const schema = module["TestRoot" + i]
-        if (testCase.samples !== undefined) assertSamples(schema, testCase.samples, testCase.name)
-        testCase.verify?.(schema)
+        inCase(testCase.name, () => {
+          const schema = module["TestRoot" + i]
+          if (testCase.samples !== undefined) assertSamples(schema, testCase.samples)
+          testCase.verify?.(schema)
+        })
       }
     })
   })
@@ -1073,26 +1082,60 @@ describe("Codegen.Module.addSchemas", () => {
 
     it("orders eager references across all representation positions", async () => {
       const cases = [
-        ["tuple element", (Child: Schema.Top) => Schema.Tuple([Child]), [["a"]], [[1]]],
-        ["array rest", (Child: Schema.Top) => Schema.Array(Child), [["a"]], [[1]]],
+        ["tuple element", (Child: Schema.Top) => Schema.Tuple([Child]), "readonly [string]", [["a"]], [[1]]],
+        ["array rest", (Child: Schema.Top) => Schema.Array(Child), "ReadonlyArray<string>", [["a"]], [[1]]],
         [
           "tuple rest",
           (Child: Schema.Top) => Schema.TupleWithRest(Schema.Tuple([Schema.Number]), [Child]),
+          "readonly [number, ...Array<string>]",
           [[1, "a"]],
           [[1, 2]]
         ],
         [
           "tuple post-rest",
           (Child: Schema.Top) => Schema.TupleWithRest(Schema.Tuple([Schema.Boolean]), [Schema.Number, Child]),
+          "readonly [boolean, ...Array<number>, string]",
           [[true, 1, "a"]],
           [[true, 1, 2]]
         ],
-        ["property", (Child: Schema.Top) => Schema.Struct({ value: Child }), [{ value: "a" }], [{ value: 1 }]],
-        ["index value", (Child: Schema.Top) => Schema.Record(Schema.String, Child), [{ a: "a" }], [{ a: 1 }]],
-        ["index parameter", (Child: Schema.Top) => Schema.Record(Child, Schema.Number), [{ a: 1 }], [{ a: "a" }]],
-        ["union member", (Child: Schema.Top) => Schema.Union([Schema.Number, Child]), [1, "a"], [true]],
-        ["template part", (Child: Schema.Top) => Schema.TemplateLiteral([Child, Schema.Literal("!")]), ["a!"], ["a"]],
-        ["declaration parameter", (Child: Schema.Top) => Schema.Option(Child), [Option.some("a")], [Option.some(1)]]
+        [
+          "property",
+          (Child: Schema.Top) => Schema.Struct({ value: Child }),
+          "{ readonly value: string }",
+          [{ value: "a" }],
+          [{ value: 1 }]
+        ],
+        [
+          "index value",
+          (Child: Schema.Top) => Schema.Record(Schema.String, Child),
+          "{ readonly [x: string]: string }",
+          [{ a: "a" }],
+          [{ a: 1 }]
+        ],
+        [
+          "index parameter",
+          (Child: Schema.Top) => Schema.Record(Child, Schema.Number),
+          "{ readonly [x: string]: number }",
+          [{ a: 1 }],
+          [{ a: "a" }]
+        ],
+        ["union member", (Child: Schema.Top) => Schema.Union([Schema.Number, Child]), "number | string", [1, "a"], [
+          true
+        ]],
+        [
+          "template part",
+          (Child: Schema.Top) => Schema.TemplateLiteral([Child, Schema.Literal("!")]),
+          "`${string}!`",
+          ["a!"],
+          ["a"]
+        ],
+        [
+          "declaration parameter",
+          (Child: Schema.Top) => Schema.Option(Child),
+          "Option.Option<string>",
+          [Option.some("a")],
+          [Option.some(1)]
+        ]
       ] as const
       const schemas = cases.map(([, make], i) => {
         const Child = Schema.String.annotate({ identifier: `Child${i}` })
@@ -1109,6 +1152,10 @@ describe("Codegen.Module.addSchemas", () => {
       ])
       const document = makeModule({ ...input, references })
       const order = referenceNames(document)
+      assert.sameMembers(
+        [...order],
+        cases.flatMap((_, i) => [`Child${i}`, `Parent${i}`])
+      )
       for (let i = 0; i < cases.length; i++) {
         assert.isBelow(
           order.indexOf(`Child${i}`),
@@ -1117,11 +1164,15 @@ describe("Codegen.Module.addSchemas", () => {
         )
       }
       const source = document.print()
-      register("eager references", source)
+      register(
+        "eager references",
+        source,
+        cases.map(([name, , expectedType]) => [name, expectedType] as const)
+      )
       await withGeneratedModule<Generated>(source, (module) => {
         for (let i = 0; i < cases.length; i++) {
-          const [name, , accepts, rejects] = cases[i]
-          assertSamples(module["TestRoot" + i], { accepts, rejects }, name)
+          const [name, , , accepts, rejects] = cases[i]
+          inCase(name, () => assertSamples(module["TestRoot" + i], { accepts, rejects }))
         }
       })
     })
