@@ -3,7 +3,7 @@ import * as scene from "../../internal/scene.ts"
 import * as Locator from "../../testing/Locator.ts"
 import type * as Html from "../Html.ts"
 import * as HtmlLocator from "../testing/HtmlLocator.ts"
-import { roleOf, usesKey } from "./controlKey.ts"
+import { composite, rolesOf, usesKey } from "./controlKey.ts"
 import { cssProperty } from "./cssProperty.ts"
 import { nonTextInputTypes } from "./editable.ts"
 
@@ -556,11 +556,12 @@ export const controlKey = (
   path: ReadonlyArray<Locator.Node>
 ): boolean =>
   usesKey(key, path, (node) =>
-    roleOf(
+    rolesOf(
       node.tag,
       reflected(node, "role"),
       inputType(node),
-      node.attrs?.href !== undefined
+      node.attrs?.href !== undefined,
+      node.attrs?.[composite] !== undefined
     ))
 
 /** @internal */

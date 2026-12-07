@@ -176,6 +176,7 @@ import * as Stream from "../../Stream.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import { composite } from "../html/internal/controlKey.ts"
 import * as Mount from "../Mount.ts"
 import * as Renderer from "../Renderer.ts"
 import * as UiSchema from "../UiSchema.ts"
@@ -660,7 +661,8 @@ const TrackNavigationPanel = Mount.makeStream(
  * `aria-hidden` on the arrow; the data attributes on every part; and
  * `data-navigation-item` and `data-navigation-menu-trigger`, which the list
  * tells its triggers and links by, and `data-navigation-menu`, which the
- * root is found by. The trigger adds the popup's id to the consumer's
+ * root is found by, and `data-composite` on the list, which makes document
+ * shortcuts leave the arrow keys to it. The trigger adds the popup's id to the consumer's
  * `aria-controls` while its panel is open. The viewport's children are
  * drawn inside its `data-current` container. Consumer inline styles override
  * the portal's box defaults. The portal's document-origin placement and the
@@ -954,7 +956,7 @@ export const NavigationMenu = Html.component({
       align,
       root: p.part("nav", (b) => b.attr(rootAttribute, scope)),
       list: p.part("ul", (b) =>
-        b.onMount(
+        b.attr(composite, "").onMount(
           TrackNavigationList({
             scope,
             vertical: props.orientation === "vertical",

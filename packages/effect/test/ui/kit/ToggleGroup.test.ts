@@ -92,6 +92,7 @@ describe("ToggleGroup", () => {
       assert.deepStrictEqual(scene.get(root).attrs, {
         class: "group",
         role: "group",
+        "data-composite": "",
         "data-orientation": "horizontal"
       })
       assert.deepStrictEqual(scene.get(item("left")).attrs, {
@@ -298,6 +299,7 @@ describe("ToggleGroup", () => {
     assert.deepStrictEqual(View.build(parts().root(group), []).attrs, {
       class: "group",
       role: "group",
+      "data-composite": "",
       "data-orientation": "horizontal"
     })
     assert.throws(

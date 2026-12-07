@@ -99,8 +99,9 @@ const Phases = Html.component({
   ]
 })
 
-// Space and ArrowRight shortcuts beside a toggle group and a toolbar, which
-// use those keys, and an Enter shortcut that takes the key from them.
+// Space and ArrowRight shortcuts, heard before any element, beside a toggle
+// group, a select trigger and a toolbar, which use those keys, and an Enter
+// shortcut that takes the key from them.
 const Controls = Html.component({
   name: "Controls",
   model: Schema.Array(Schema.String),
@@ -119,6 +120,7 @@ const Controls = Html.component({
             group.item({ element: h.button, value: "right" }).children("Right")
           )
       }),
+      h.button.attr("role", "combobox").attr("aria-label", "Pick"),
       h.div.attr("role", "toolbar").children(h.button.children("Bold")),
       h.output(log.join(","))
     ),
@@ -127,7 +129,7 @@ const Controls = Html.component({
       { key: " ", message: "space" },
       { key: "ArrowRight", message: "right" },
       { key: "Enter", message: "enter", whileOnControl: true }
-    ])
+    ], { capture: true })
   ]
 })
 
@@ -301,8 +303,13 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       press(document.body, " ")
       press(document.body, "ArrowRight")
       button("Left").focus()
-      press(button("Left"), " ")
+      assert.isFalse(press(button("Left"), " "))
       press(button("Left"), "ArrowRight")
+      yield* tick
+      assert.strictEqual(document.activeElement, button("Right"))
+      const pick = HtmlLocator.getByRole(document.body, "combobox", { name: "Pick" })
+      pick.focus()
+      assert.isFalse(press(pick, " "))
       button("Bold").focus()
       press(button("Bold"), "ArrowRight")
       press(button("Bold"), "Enter")
@@ -317,6 +324,9 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       yield* play.expectIgnored()
       yield* play.press("ArrowRight")
       yield* play.expect(HtmlLocator.role("button", { name: "Right" })).toBeFocused()
+      yield* play.focus(HtmlLocator.role("combobox", { name: "Pick" }))
+      yield* play.press(" ")
+      yield* play.expectIgnored()
       yield* play.focus(HtmlLocator.role("button", { name: "Bold" }))
       yield* play.press("ArrowRight")
       yield* play.expectIgnored()

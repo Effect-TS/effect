@@ -74,14 +74,16 @@ export interface DocumentEvents {
  * **Details**
  *
  * `controlKey` is true for Space and Enter on a control they activate: a
- * `button`, a link, a `summary`, an `input` such as a checkbox, radio or
- * submit button, or an element whose `role` is `button`, `link`,
- * `checkbox`, `radio`, `switch`, `tab`, `option`, `treeitem` or a
- * `menuitem` role. It is true for the arrow keys, Home, End, PageUp and
- * PageDown inside a composite widget, the focused element or an ancestor
- * through open shadow roots: a `radiogroup`, `tablist`, `toolbar`,
- * `listbox`, `menu`, `menubar`, `grid`, `treegrid`, `tree`, `slider`
- * or `spinbutton` role, a radio, or a range input. `HtmlKeyboard.shortcuts`
+ * `button`, a link, a `summary` or an `input` such as a checkbox, radio or
+ * submit button, whatever its `role`, or an element whose `role` is
+ * `button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `option`,
+ * `combobox`, `treeitem` or a `menuitem` role. It is true for the arrow
+ * keys, Home, End, PageUp and PageDown inside a composite widget, the focused
+ * element or an ancestor through open shadow roots: a `radiogroup`,
+ * `combobox`, `tablist`, `toolbar`, `listbox`, `menu`, `menubar`, `grid`,
+ * `treegrid`, `tree`, `slider` or `spinbutton` role, a radio, a range
+ * input, or a kit widget whose arrow keys move focus under another role, such
+ * as `ToggleGroup`, `NavigationLinks` and `NavigationMenu`. `HtmlKeyboard.shortcuts`
  * skips rows without `whileOnControl` then.
  *
  * @stability experimental
