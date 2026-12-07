@@ -899,9 +899,22 @@ export const blocked = <Msg = never>(
   const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
     const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
     if (engine === undefined) return undefined
+    let release: () => void
+    try {
+      release = engine.block(key, f && blockedAttempt(f, emit, fail))
+    } catch (error) {
+      return { initial: Effect.die(error), close: constVoid }
+    }
     return {
       initial: Effect.void,
-      close: engine.block(key, f && blockedAttempt(f, emit, fail))
+      close: () => {
+        try {
+          release()
+        } catch {
+          // A throwing `onBlocked` mustn't stop the instance's other Subscriptions. The hold is already
+          // removed, and the stopped Stream's finalizer defect went unobserved too.
+        }
+      }
     }
   }
   return Object.assign(
