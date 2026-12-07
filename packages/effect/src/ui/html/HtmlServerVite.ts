@@ -442,7 +442,10 @@ export const plugin = (options: Options): Plugin => {
 
       const load = async () => {
         const { runner } = ssr as {
-          readonly runner: { import(url: string): Promise<unknown> }
+          readonly runner?: { import(url: string): Promise<unknown> }
+        }
+        if (runner === undefined) {
+          throw new Error("HtmlServerVite needs a runnable ssr environment")
         }
         const module = (await runner.import(serverId)) as ServerModule
         // A new module means an edit re-evaluated the entry. A module that
