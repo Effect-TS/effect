@@ -1731,7 +1731,7 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
         return thrown.pipe(
           Effect.andThen(Effect.forEach(
             errors.splice(0),
-            (error) => write(ResponseDefectEncoded(encodeDefectUnsafe(error))),
+            (error) => writeDefect(write, encodeDefectUnsafe, error),
             { discard: true }
           )),
           Effect.andThen(requests),
@@ -1894,6 +1894,14 @@ const encodeThen = <E, R>(
   return encoded === undefined ? Effect.void : f(encoded)
 }
 
+// Best effort, so a defect that cannot be encoded or written does not stop the
+// handling of the decode error it reports.
+const writeDefect = (
+  write: (response: FromServerEncoded) => Effect.Effect<void>,
+  encodeDefect: (defect: unknown) => unknown,
+  cause: unknown
+) => Effect.ignoreCause(Effect.suspend(() => write(ResponseDefectEncoded(encodeDefect(cause)))))
+
 // A decode error that leaves the rest of the stream unframed, as a close code.
 const frameErrorCode = (cause: unknown): 1009 | 1002 | undefined =>
   Predicate.isTagged(cause, "MaxBufferSizeExceeded") ? 1009 : Schema.isSchemaError(cause) ? 1002 : undefined
@@ -1960,7 +1968,7 @@ const makeSocketProtocol: Effect.Effect<
         // such as TCP.
         const code = frameErrorCode(cause)
         return Effect.logError("Error decoding RPC message", cause).pipe(
-          Effect.andThen(Effect.ignore(writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!))),
+          Effect.andThen(writeDefect(write, encodeDefectUnsafe, cause)),
           Effect.andThen(
             code === undefined ? Effect.void : Effect.andThen(
               Effect.ignore(writer.write(new Socket.CloseEvent(code))),

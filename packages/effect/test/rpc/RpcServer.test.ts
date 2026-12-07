@@ -30,6 +30,25 @@ import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
 import * as TestClock from "effect/testing/TestClock"
 
+// NDJSON with a 4 byte limit, failing to encode the `Defect` for a rejected frame.
+const rejectsDefects = (rejects: boolean): RpcSerialization.RpcSerialization["Service"] => {
+  const ndjson = RpcSerialization.makeNdjson({ maxBufferSize: 4 })
+  if (!rejects) return ndjson
+  return {
+    ...ndjson,
+    makeUnsafe: (options) => {
+      const parser = ndjson.makeUnsafe(options)
+      return {
+        ...parser,
+        encode: (response) => {
+          if ((response as RpcMessage.FromServerEncoded)._tag === "Defect") throw new Error("cannot encode")
+          return parser.encode(response)
+        }
+      }
+    }
+  }
+}
+
 const exitCode = (exit: Exit.Exit<unknown, unknown>): number => {
   let code = -1
   Runtime.defaultTeardown(exit, (value) => {
@@ -470,6 +489,25 @@ describe("RpcServer", () => {
         getUserAge: [`Failed to encode response for RPC "getUserAge": Expected number\n  at ["value"]`],
         ages: [`Failed to encode response for RPC "ages": Expected number\n  at [0]`]
       })
+    }))
+
+  it.effect("stops reading stdin after a frame over the limit, even if its defect cannot be sent", () =>
+    Effect.gen(function*() {
+      let subscriptions = 0
+      const server = yield* Layer.launch(
+        RpcServer.layer(RpcGroup.make()).pipe(
+          Layer.provide(RpcServer.layerProtocolStdio()),
+          Layer.provide(Layer.succeed(RpcSerialization.RpcSerialization, rejectsDefects(true))),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.suspend(() => {
+              subscriptions++
+              return Stream.make(new TextEncoder().encode("12345"))
+            })
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      assert.strictEqual(subscriptions, 1)
     }))
 
   it.effect("should exit successfully when stdin is empty", () =>
@@ -1281,78 +1319,82 @@ describe("RpcServer", () => {
       assert.strictEqual(produced, 100)
     }))
 
-  it.effect("closes a socket when the serialization buffer limit is exceeded", () =>
-    Effect.gen(function*() {
-      const handledChunks: Array<string> = []
-      const writes: Array<Uint8Array | string | Socket.CloseEvent> = []
-      const completed = yield* Deferred.make<void>()
-      let closed = false
+  it.effect.each([false, true])(
+    "closes a socket over the buffer limit, defect rejected: %s",
+    (rejects) =>
+      Effect.gen(function*() {
+        const handledChunks: Array<string> = []
+        const writes: Array<Uint8Array | string | Socket.CloseEvent> = []
+        const completed = yield* Deferred.make<void>()
+        let closed = false
 
-      const write = (chunk: Uint8Array | string | Socket.CloseEvent) =>
-        Effect.sync(() => {
-          writes.push(chunk)
-          if (Socket.isCloseEvent(chunk)) {
-            closed = true
-          }
-        })
-      const socket = Socket.make({
-        reader: Effect.sync(() => {
-          const chunks = ["12", "34", "5", "{\"_tag\":\"Ping\"}\n"]
-          let index = 0
-          return {
-            pull: Effect.suspend(() => {
-              if (closed || index >= chunks.length) {
-                return Deferred.succeed(completed, void 0).pipe(
-                  Effect.andThen(Effect.fail(
-                    new Socket.SocketError({
-                      reason: new Socket.SocketCloseError({ code: 1000 })
-                    })
-                  ))
+        const write = (chunk: Uint8Array | string | Socket.CloseEvent) =>
+          Effect.sync(() => {
+            writes.push(chunk)
+            if (Socket.isCloseEvent(chunk)) {
+              closed = true
+            }
+          })
+        const socket = Socket.make({
+          reader: Effect.sync(() => {
+            const chunks = ["12", "34", "5", "{\"_tag\":\"Ping\"}\n"]
+            let index = 0
+            return {
+              pull: Effect.suspend(() => {
+                if (closed || index >= chunks.length) {
+                  return Deferred.succeed(completed, void 0).pipe(
+                    Effect.andThen(Effect.fail(
+                      new Socket.SocketError({
+                        reason: new Socket.SocketCloseError({ code: 1000 })
+                      })
+                    ))
+                  )
+                }
+                const chunk = chunks[index++]
+                handledChunks.push(chunk)
+                return Effect.succeed([chunk] as const)
+              }),
+              upgrade: () =>
+                Effect.fail(
+                  new Socket.SocketError({
+                    reason: new Socket.SocketUpgradeError({})
+                  })
                 )
-              }
-              const chunk = chunks[index++]
-              handledChunks.push(chunk)
-              return Effect.succeed([chunk] as const)
-            }),
-            upgrade: () =>
-              Effect.fail(
-                new Socket.SocketError({
-                  reason: new Socket.SocketUpgradeError({})
-                })
-              )
-          }
-        }),
-        writer: Effect.succeed({
-          write,
-          writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true })
+            }
+          }),
+          writer: Effect.succeed({
+            write,
+            writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true })
+          })
         })
-      })
-      const socketServer = SocketServer.SocketServer.of({
-        address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
-        run: (handler) =>
-          handler(socket).pipe(
-            Effect.orDie,
-            Effect.andThen(Deferred.succeed(completed, void 0)),
-            Effect.andThen(Effect.never)
-          )
-      })
+        const socketServer = SocketServer.SocketServer.of({
+          address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
+          run: (handler) =>
+            handler(socket).pipe(
+              Effect.orDie,
+              Effect.andThen(Deferred.succeed(completed, void 0)),
+              Effect.andThen(Effect.never)
+            )
+        })
 
-      const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
-        Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
-        Effect.provide(Layer.succeed(
-          RpcSerialization.RpcSerialization,
-          RpcSerialization.makeNdjson({ maxBufferSize: 4 })
-        ))
-      )
-      yield* Effect.forkScoped(protocol.run(() => Effect.void))
-      yield* Deferred.await(completed)
+        const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
+          Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
+          Effect.provide(Layer.succeed(
+            RpcSerialization.RpcSerialization,
+            rejectsDefects(rejects)
+          ))
+        )
+        yield* Effect.forkScoped(protocol.run(() => Effect.void))
+        yield* Deferred.await(completed)
 
-      assert.deepStrictEqual(handledChunks, ["12", "34", "5"])
-      // The defect is written over the limit, so the client learns why before the close.
-      assert.strictEqual(writes.length, 2)
-      assert.include(writes[0] as string, "MaxBufferSizeExceeded")
-      const closeEvent = writes[1]
-      assert(Socket.isCloseEvent(closeEvent))
-      assert.strictEqual(closeEvent.code, 1009)
-    }))
+        assert.deepStrictEqual(handledChunks, ["12", "34", "5"])
+        // The defect is written over the limit, so the client learns why before
+        // the close. A defect that cannot be encoded is skipped.
+        assert.strictEqual(writes.length, rejects ? 1 : 2)
+        if (!rejects) assert.include(writes[0] as string, "MaxBufferSizeExceeded")
+        const closeEvent = writes[writes.length - 1]
+        assert(Socket.isCloseEvent(closeEvent))
+        assert.strictEqual(closeEvent.code, 1009)
+      })
+  )
 })
