@@ -1384,6 +1384,28 @@ describe("Query results", () => {
     )
   })
 
+  it.effect("connectivity: a root taken offline alone refetches only its own entries", () => {
+    const app = makeApp()
+    return run(
+      app.layer,
+      Effect.gen(function*() {
+        const ada = yield* TestHost.mount(app.Card, { id: "1", tag: "ada" })
+        const sam = yield* TestHost.mount(app.Card, { id: "1", tag: "sam" })
+        yield* load
+        ada.setOnline(false)
+        yield* TestClock.adjust("31 seconds")
+        app.db.names.set("1", "Ann2")
+        ada.setOnline(true)
+        yield* load
+        assert.deepStrictEqual(triggers(ada), ["watch", "connectivity"])
+        assert.deepStrictEqual(triggers(sam), ["watch"])
+        assert.strictEqual(ada.text() + sam.text(), "ada=Ann2sam=Ann")
+        assert.include(TestHost.formatTimeline(ada.log()), "(connectivity")
+        assert.notInclude(TestHost.formatTimeline(sam.log()), "(connectivity")
+      })
+    )
+  })
+
   it.effect("interval: refetchInterval refetches a watched entry on the clock", () => {
     const app = makeApp({ interval: true })
     return run(
