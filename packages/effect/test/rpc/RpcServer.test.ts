@@ -7,6 +7,7 @@ import {
   ErrorReporter,
   Exit,
   Fiber,
+  Latch,
   Layer,
   Option,
   PubSub,
@@ -798,8 +799,13 @@ describe("RpcServer", () => {
       const group = RpcGroup.make(Rpc.make("later", { success: Schema.String }))
       const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
       const deferred = yield* Deferred.make<string>()
+      const writing = yield* Latch.make()
       const server = yield* RpcServer.makeNoSerialization(group, {
-        onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
+        onFromServer: (message) =>
+          Effect.andThen(
+            message._tag === "Exit" ? writing.await : Effect.void,
+            Queue.offer(messages, message)
+          ).pipe(Effect.asVoid)
       }).pipe(Effect.provide(group.toLayerHandler("later", () => Effect.succeed(deferred))))
       yield* server.write(1, {
         _tag: "Request",
@@ -808,10 +814,15 @@ describe("RpcServer", () => {
         payload: undefined,
         headers: Headers.empty
       }, { onRequest: (effect) => Effect.andThen(effect, Effect.die("commit failed")) })
+      // The client must not end while the failure is still being written.
+      yield* server.write(1, { _tag: "Eof" })
+      yield* Effect.yieldNow
+      yield* writing.open
       const message = yield* Queue.take(messages)
       assert(message._tag === "Exit")
       assert(Exit.isFailure(message.exit))
       assert.strictEqual(Cause.squash(message.exit.cause), "commit failed")
+      assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 1 })
     }))
 
   it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>

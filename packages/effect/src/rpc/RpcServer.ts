@@ -451,18 +451,14 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any>(
       )
     )
     fiber.addObserver(function onExit(exit: Exit.Exit<any, any>): void {
-      if (deferred && exit._tag === "Failure") {
-        // the request failed after its handler returned, e.g. when its
-        // transaction could not commit, so the Deferred is never completed
-        deferred = undefined
-        if (isNotification || acknowledged) {
-          reportCauseUnsafe(fiber, exit.cause)
-        }
-        trackFiber(runFork(respond(exit)))
-      } else if (deferred) {
+      if (deferred) {
+        // A request that failed after its handler returned, e.g. when its
+        // transaction could not commit, never completes the Deferred. The
+        // reply fiber stays registered until it is written, so EOF waits.
+        const result = exit._tag === "Failure" ? exit : Deferred.await(deferred)
         const fiber = trackFiber(
           runFork(
-            Effect.onExit(Deferred.await(deferred), (exit) => {
+            Effect.onExit(result, (exit) => {
               // a failure with no reply to carry it is only reported
               if (exit._tag === "Failure" && (isNotification || acknowledged)) {
                 reportCauseUnsafe(Fiber.getCurrent()!, exit.cause)
