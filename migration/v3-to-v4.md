@@ -11468,7 +11468,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.done` -> `Effect.runFork`: Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required.
 
-- `Fiber.dumpAll` -> `FiberDiagnostics.snapshot`: The runtime no longer keeps a global fiber registry; install a `FiberDiagnostics` (a Supervisor) with `Effect.withSupervisor` or `Supervisor.layer`, then list the fibers it sees, and what each one waits on, with `FiberDiagnostics.snapshot`.
+- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. If you hold fiber handles, iterate them and read `fiber.id` and `fiber.pollUnsafe()` for completion (including finished fibers). For live wait diagnostics across a region, install an experimental `FiberDiagnostics` Supervisor before starting the work with `Effect.withSupervisor` or `Supervisor.layer` and call `FiberDiagnostics.snapshot`, which lists only live observed fibers.
 
 - `Fiber.fail` -> `Effect.runFork(Effect.fail(error))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
