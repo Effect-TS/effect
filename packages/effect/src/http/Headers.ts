@@ -868,17 +868,13 @@ export interface Link {
 }
 
 /**
- * A single link accepted by `formatLink`.
- *
- * **When to use**
- *
- * Use to type a collection of links built before formatting, such as
- * `Array<Headers.LinkInput>`.
+ * A single link accepted by `formatLink`, such as an element of a
+ * collection built before formatting.
  *
  * **Details**
  *
- * It has the same fields as `Link`, but `params` may be omitted. Parsed
- * `Link` values are also valid inputs.
+ * Same as `Link`, except `params` may be omitted, so parsed links are valid
+ * inputs.
  *
  * @see {@link formatLink} for how links are written
  * @see {@link Link} for parsed links
