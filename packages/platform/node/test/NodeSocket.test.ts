@@ -9,6 +9,7 @@ import { Socket } from "effect/socket"
 import * as Stream from "effect/Stream"
 import { TestClock } from "effect/testing"
 import * as Fs from "node:fs"
+import * as Http from "node:http"
 import * as Net from "node:net"
 import { Duplex, PassThrough } from "node:stream"
 import * as Tls from "node:tls"
@@ -858,6 +859,28 @@ describe("Socket", { concurrent: false }, () => {
           protocol: "graphql-transport-ws"
         })
       }).pipe(Effect.provide(layer)))
+
+    it.live.each([
+      { name: "NodeWS.layerWebSocketConstructor", layer: NodeWS.layerWebSocketConstructor, status: 401 },
+      { name: "NodeSocket.layerWebSocketConstructor", layer: NodeSocket.layerWebSocketConstructor, status: undefined }
+    ])(
+      "$name reports the HTTP status of a rejected upgrade when it can",
+      ({ layer, status }) =>
+        Effect.gen(function*() {
+          const server = yield* Effect.acquireRelease(
+            Effect.callback<Http.Server>((resume) => {
+              const server = Http.createServer((_, response) => response.writeHead(401).end("unauthorized"))
+              server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
+            }),
+            (server) => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void)))
+          )
+          const { port } = server.address() as Net.AddressInfo
+          const socket = yield* Socket.makeWebSocket(`ws://127.0.0.1:${port}`)
+          const error = yield* Effect.flip(socket.reader)
+          assert.strictEqual(error.reason._tag, "SocketOpenError")
+          if (error.reason._tag === "SocketOpenError") assert.strictEqual(error.reason.status, status)
+        }).pipe(Effect.provide(layer))
+    )
 
     it.effect("passes headers to the opening handshake", () =>
       Effect.gen(function*() {

@@ -416,6 +416,12 @@ export class SocketWriteError extends Schema.Error<SocketWriteError>("effect/soc
  * Typed error for failures that occur while opening a socket, including
  * unknown open failures and open timeouts.
  *
+ * **Details**
+ *
+ * `status` is the HTTP status of a rejected WebSocket upgrade, when the
+ * WebSocket implementation exposes it. `NodeWS.layerWebSocketConstructor`
+ * does; browsers, Bun, Deno and Node's global `WebSocket` hide it.
+ *
  * @stability unstable
  * @category errors
  * @since 4.0.0
@@ -423,6 +429,7 @@ export class SocketWriteError extends Schema.Error<SocketWriteError>("effect/soc
 export class SocketOpenError extends Schema.Error<SocketOpenError>("effect/socket/Socket/SocketOpenError")({
   _tag: Schema.tag("SocketOpenError"),
   kind: Schema.Literals(["Unknown", "Timeout"]),
+  status: Schema.optional(Schema.Int),
   cause: Schema.Defect()
 }) {
   /**
@@ -434,7 +441,9 @@ export class SocketOpenError extends Schema.Error<SocketOpenError>("effect/socke
   override get message() {
     return this.kind === "Timeout"
       ? `timeout waiting for "open"`
-      : `An error occurred during Open`
+      : this.status === undefined
+      ? `An error occurred during Open`
+      : `An error occurred during Open (status ${this.status})`
   }
 }
 
@@ -762,8 +771,9 @@ export const makeChannel = <IE = never>(): Channel.Channel<
  *
  * **Details**
  *
- * The socket adapter only reads `data`, `code`, and `reason`; implementations
- * may expose additional fields.
+ * The socket adapter only reads `data`, `code`, `reason`, and an integer
+ * `error.status` on an error before open, which becomes the
+ * `SocketOpenError` `status`. Implementations may expose additional fields.
  *
  * @stability unstable
  * @category models
@@ -774,6 +784,7 @@ export interface WebSocketEvent {
   readonly data?: unknown
   readonly code?: number
   readonly reason?: string
+  readonly error?: unknown
 }
 
 /**
@@ -1092,11 +1103,15 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
         push(data instanceof ArrayBuffer ? new Uint8Array(data) : data as Uint8Array | string)
       }
       function onError(event: WebSocketEvent) {
+        if (open) return fail(new SocketError({ reason: new SocketReadError({ cause: event }) }))
+        const status = (event.error as { readonly status?: unknown } | undefined)?.status
         fail(
           new SocketError({
-            reason: open
-              ? new SocketReadError({ cause: event })
-              : new SocketOpenError({ kind: "Unknown", cause: event })
+            reason: new SocketOpenError({
+              kind: "Unknown",
+              status: Number.isInteger(status) ? status as number : undefined,
+              cause: event
+            })
           })
         )
       }
