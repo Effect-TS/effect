@@ -3,6 +3,7 @@ import * as queryCore from "../../internal/queryCore.ts"
 import type * as Query from "../../Query.ts"
 import * as Html from "../Html.ts"
 import type * as HtmlSubscription from "../HtmlSubscription.ts"
+import { roleOf, usesKey } from "./controlKey.ts"
 import * as files from "./files.ts"
 import * as frames from "./frames.ts"
 import * as globalEvents from "./globalEvents.ts"
@@ -45,6 +46,18 @@ const isInput = (event: Event, view: Window & typeof globalThis): boolean =>
   (event instanceof view.MouseEvent || event instanceof view.KeyboardEvent ||
     (typeof view.TouchEvent === "function" && event instanceof view.TouchEvent))
 
+const elementRole = (node: EventTarget): string | undefined => {
+  const element = node as globalThis.Element
+  return typeof element.getAttribute === "function"
+    ? roleOf(
+      element.localName,
+      element.getAttribute("role"),
+      (element as HTMLInputElement).type,
+      element.hasAttribute("href")
+    )
+    : undefined
+}
+
 const globalEventsOf = (
   document: Document,
   held: () => boolean
@@ -69,6 +82,15 @@ const globalEventsOf = (
               document.documentElement,
               undefined
             ) as object),
+          ...(!custom && (name === "keydown" || name === "keyup")
+            ? {
+              controlKey: usesKey(
+                (event as KeyboardEvent).key ?? "",
+                event.composedPath(),
+                elementRole
+              )
+            }
+            : undefined),
           defaultPrevented: event.defaultPrevented,
           timeStamp: event.timeStamp,
           modal: modals.open(document)

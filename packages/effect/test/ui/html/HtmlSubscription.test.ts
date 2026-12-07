@@ -3,7 +3,15 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Query, Renderer, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlServer, HtmlSubscription } from "effect/ui/html"
-import { HtmlScene, TestAnimationFrames, TestGlobalEvents, TestMediaQueries } from "effect/ui/html/testing"
+import {
+  HtmlLocator,
+  HtmlPlay,
+  HtmlScene,
+  TestAnimationFrames,
+  TestGlobalEvents,
+  TestMediaQueries
+} from "effect/ui/html/testing"
+import { ToggleGroup } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
 
 const Message = UiSchema.TaggedEnum({
@@ -88,6 +96,38 @@ const Phases = Html.component({
       "pointercancel",
       ({ button, pointerType }) => PhaseMessage.Heard({ what: `cancel ${button} ${pointerType}` })
     )
+  ]
+})
+
+// Space and ArrowRight shortcuts beside a toggle group and a toolbar, which
+// use those keys, and an Enter shortcut that takes the key from them.
+const Controls = Html.component({
+  name: "Controls",
+  model: Schema.Array(Schema.String),
+  message: Schema.String
+}).make({
+  init: (): ReadonlyArray<string> => [],
+  update: ($, entry) => [...$.model, entry],
+  view: (h, log) =>
+    h.div(
+      ToggleGroup(h, {
+        props: { value: [], items: [{ value: "left" }, { value: "right" }] },
+        onEmit: () => "toggled",
+        view: (group) =>
+          group.root(h.div).children(
+            group.item({ element: h.button, value: "left" }).children("Left"),
+            group.item({ element: h.button, value: "right" }).children("Right")
+          )
+      }),
+      h.div.attr("role", "toolbar").children(h.button.children("Bold")),
+      h.output(log.join(","))
+    ),
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([
+      { key: " ", message: "space" },
+      { key: "ArrowRight", message: "right" },
+      { key: "Enter", message: "enter", whileOnControl: true }
+    ])
   ]
 })
 
@@ -251,6 +291,37 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       assert.isTrue(press(byId("field"), "Enter"))
       yield* tick
       assert.deepStrictEqual(root.model()?.log, ["ax", "fieldEnter!"])
+    }).pipe(Effect.scoped))
+
+  it.effect("shortcuts leave Space and arrow keys to the focused control, unless the row sets whileOnControl, as in HtmlPlay", () =>
+    Effect.gen(function*() {
+      const root = yield* BrowserHost.mountEffect(Controls, {}, yield* container)
+      yield* tick
+      const button = (name: string) => HtmlLocator.getByRole(document.body, "button", { name })
+      press(document.body, " ")
+      press(document.body, "ArrowRight")
+      button("Left").focus()
+      press(button("Left"), " ")
+      press(button("Left"), "ArrowRight")
+      button("Bold").focus()
+      press(button("Bold"), "ArrowRight")
+      press(button("Bold"), "Enter")
+      yield* tick
+      assert.deepStrictEqual(root.model(), ["space", "right", "enter"])
+
+      const play = yield* HtmlPlay.make(Controls, {}).pipe(Effect.provide(TestHost.layer()))
+      yield* play.press(" ")
+      yield* play.press("ArrowRight")
+      yield* play.focus(HtmlLocator.role("button", { name: "Left" }))
+      yield* play.press(" ")
+      yield* play.expectIgnored()
+      yield* play.press("ArrowRight")
+      yield* play.expect(HtmlLocator.role("button", { name: "Right" })).toBeFocused()
+      yield* play.focus(HtmlLocator.role("button", { name: "Bold" }))
+      yield* play.press("ArrowRight")
+      yield* play.expectIgnored()
+      yield* play.press("Enter")
+      assert.deepStrictEqual(play.root.model(), root.model())
     }).pipe(Effect.scoped))
 
   it.effect("a key pressed before the parent renders goes by the declaration that render gives", () =>

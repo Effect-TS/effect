@@ -3,6 +3,7 @@ import * as scene from "../../internal/scene.ts"
 import * as Locator from "../../testing/Locator.ts"
 import type * as Html from "../Html.ts"
 import * as HtmlLocator from "../testing/HtmlLocator.ts"
+import { roleOf, usesKey } from "./controlKey.ts"
 import { cssProperty } from "./cssProperty.ts"
 import { nonTextInputTypes } from "./editable.ts"
 
@@ -544,6 +545,23 @@ export const changePayload = (
     }
     : { value, ...edit }
 }
+
+/**
+ * Whether the focused element, first in `path`, uses `key` itself.
+ *
+ * @internal
+ */
+export const controlKey = (
+  key: string,
+  path: ReadonlyArray<Locator.Node>
+): boolean =>
+  usesKey(key, path, (node) =>
+    roleOf(
+      node.tag,
+      reflected(node, "role"),
+      inputType(node),
+      node.attrs?.href !== undefined
+    ))
 
 /** @internal */
 export const keyPayload = (
