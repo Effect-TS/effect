@@ -490,9 +490,10 @@ const watch = (
       if (folds !== undefined) folds.push(fold)
       else fold()
     }
-    // While an ancestor's Layer builds, a mounting reader without a settled result starts from what the page shipped.
+    // While an ancestor's Layer builds, a reader the server rendered starts from what the page shipped, unless it
+    // holds a settled result.
     const shipped = state.mounting && inst.env.ctx === undefined && inst.env.cause === undefined &&
-        inst.tree.shipped !== undefined && !settled(inst, marker)
+        inst.tree.shipped !== undefined && inst.tree.fromServer?.(inst) === true && !settled(inst, marker)
       ? inst.tree.shipped(def, marker.args)
       : undefined
     if (shipped !== undefined) {

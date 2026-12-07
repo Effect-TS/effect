@@ -155,6 +155,8 @@ export const make = (
 ): Hydration => {
   const deferred = new Set(state["~deferred"])
   const adopting = new WeakSet<Kernel.Instance>()
+  // Instances at a deferred slot of the server render, and those their first render mounts.
+  const unshipped = new WeakSet<Kernel.Instance>()
   const decoded = new Map<string, Decoded | undefined>()
   if (root !== undefined) {
     decoded.set(root[0], Exit.isSuccess(root[1]) ? root[1].value : undefined)
@@ -326,7 +328,7 @@ export const make = (
             ? (state["~status"] as Record<string, string> | undefined)
               ?.[inst.path] ?? "Ready"
             : undefined
-        tree.fromServer = (inst) => adopting.has(inst) || deferred.has(inst.path)
+        tree.fromServer = (inst) => adopting.has(inst) || unshipped.has(inst)
         // A bound child whose served state decodes later starts once it has.
         const defer = tree.defer
         tree.defer = (owner, rec, path, component, go) => {
@@ -409,8 +411,15 @@ export const make = (
           settled()
         }
       }
+      // A later instance at the same path, mounted once its parent has rendered, is the client's own.
+      const parent = inst.parent
+      if (
+        parent === undefined
+          ? pass && deferred.has(path)
+          : parent.rendered === undefined && (adopting.has(parent) ? deferred.has(path) : unshipped.has(parent))
+      ) unshipped.add(inst)
       let got: Decoded | undefined
-      if (!serves(inst.parent, path)) return undefined
+      if (!serves(parent, path)) return undefined
       if (decoded.has(path)) {
         got = decoded.get(path)
         decoded.delete(path)

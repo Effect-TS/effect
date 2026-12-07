@@ -359,7 +359,7 @@ export interface Tree {
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
   served?: ((inst: Instance) => string | undefined) | undefined
-  /** Whether the server rendered `inst`, so its first Layer build can start from the queries the page shipped. */
+  /** Whether the server rendered `inst`, so its first Layer build and its readers can start from what the page shipped. */
   fromServer?: ((inst: Instance) => boolean) | undefined
   drawn?: ((inst: Instance, drawn: boolean) => void) | undefined
   /**
