@@ -338,6 +338,7 @@ const makeCell = (
     readonly cache: queryCore.Cache
     readonly dispose: Effect.Effect<void>
   } | undefined
+  let disposed = false
   const get = () => {
     if (made === undefined) {
       made = queryCore.loaded!.buildCache(ctx, {
@@ -354,13 +355,23 @@ const makeCell = (
   }
   const cell: queryCore.CacheCell = {
     [queryCore.CacheTypeId]: queryCore.CacheTypeId,
-    [queryCore.CacheCellTypeId]: get
+    [queryCore.CacheCellTypeId]: get,
+    // A structural `Tag` can arrive before `Query` loads.
+    invalidate: (...targets) =>
+      Effect.suspend(() =>
+        disposed || targets.length === 0 || queryCore.loaded === undefined
+          ? Effect.void
+          : get().invalidate(...targets)
+      )
   }
   return {
     cell,
     cache: () => queryCore.loaded === undefined ? undefined : get(),
     made: () => made?.cache,
-    dispose: Effect.suspend(() => made?.dispose ?? Effect.void)
+    dispose: Effect.suspend(() => {
+      disposed = true
+      return made?.dispose ?? Effect.void
+    })
   }
 }
 
