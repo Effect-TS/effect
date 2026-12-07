@@ -392,9 +392,8 @@ export const plugin = (options: Options): Plugin => {
       templateFile = path.join(server.config.root, "index.html")
       // Read now: on restart, Vite copies the new server's fields onto this one.
       const { client, ssr } = server.environments
-      // Another plugin runs `ssr` outside Vite, such as
-      // `@cloudflare/vite-plugin` in workerd, and answers page requests.
-      // `in` doesn't call the lazy `runner` getter.
+      // Another plugin runs `ssr`, such as `@cloudflare/vite-plugin`, and
+      // answers page requests. `in` doesn't call the lazy `runner` getter.
       if (!("runner" in ssr)) return () => {}
       const { logger } = server.config
       let current: ServerModule | undefined
@@ -443,10 +442,7 @@ export const plugin = (options: Options): Plugin => {
 
       const load = async () => {
         const { runner } = ssr as {
-          readonly runner?: { import(url: string): Promise<unknown> }
-        }
-        if (runner === undefined) {
-          throw new Error("HtmlServerVite needs a runnable ssr environment")
+          readonly runner: { import(url: string): Promise<unknown> }
         }
         const module = (await runner.import(serverId)) as ServerModule
         // A new module means an edit re-evaluated the entry. A module that
