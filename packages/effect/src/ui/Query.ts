@@ -3328,7 +3328,8 @@ interface CacheInternals {
   ) => void
   /**
    * Closes the fetch-free window: unwatched hydrated Failures go, raw ones
-   * included. With `watched`, only the watched entries leave it.
+   * included. With `watched`, only the watched entries leave it, now and as
+   * they are watched.
    */
   readonly closeWindow: (watched?: boolean) => void
   readonly isWindowOpen: () => boolean
@@ -5284,6 +5285,8 @@ const buildCache = (
   let hydratedAt = 0
   let hydratedStatic = false
   let windowOpen = false
+  // Set by `closeWindow(true)`: watched entries are out of the window.
+  let watchedLeave = false
   // From a hydration until adoption: saved values would change the adopted frame.
   let adopting = false
   // Entries made while adopting and not shipped: they look up their saved value at adoption.
@@ -6300,6 +6303,7 @@ const buildCache = (
     entry.watchers.add(watcher)
     cancelIdle(entry)
     if (first && holds === 0) scheduleInterval(entry)
+    if (watchedLeave && holds === 0 && entry.hydrated) leaveWindow(entry)
     return {
       logKey: () => logKeyOf(entry),
       current: () => withheld() ? provisionalView() : view(entry),
@@ -6428,6 +6432,7 @@ const buildCache = (
           }
           // Otherwise the withheld Failure is delivered, to the watchers that haven't seen it.
           if (withheld && seen) emit(entry)
+          if (watchedLeave && entry.hydrated) leaveWindow(entry)
         }
       }
       holdCause = undefined
@@ -7159,6 +7164,8 @@ const buildCache = (
   }
   const closeWindow = (watched?: boolean): void => {
     if (watched) {
+      // From now on, an entry leaves the window once it is watched.
+      watchedLeave = true
       for (const entry of allEntries()) {
         if (entry.hydrated && entry.watchers.size > 0) leaveWindow(entry)
       }

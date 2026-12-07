@@ -1554,68 +1554,104 @@ describe("HtmlHydrate", () => {
     const shown = (result: AsyncResult.AsyncResult<string, unknown>) =>
       AsyncResult.isSuccess(result) ? result.value : AsyncResult.isFailure(result) ? "failed" : "loading"
 
-    // Everything is deferred, and the Feature resolves only after the root's Layer builds. A child with its own
-    // `Query.layer()` cache stays pending.
-    it.effect("a deferred reader inside a Query.layer() Layer shows the shipped stream value, then its own stream", () =>
-      Effect.gen(function*() {
-        let opens = 0
-        const sibling = new Promise<void>(() => {})
-        const { open, root, server } = yield* hydrateHeld((side) => {
-          class Account extends Query.StreamService<Account>()("hydrate/Account", {
-            success: Schema.String,
-            error: Schema.Never
-          }) {
-            static readonly layer = this.toLayer(() =>
-              side.serving ? Stream.succeed("ada@example.com") : Stream.unwrap(Effect.sync(() => {
-                opens++
-                return Stream.concat(Stream.succeed("bob@example.com"), Stream.never)
-              }))
-            )
+    // The Feature resolves only after the root's Layer builds, and a child with its own `Query.layer()` cache stays
+    // pending, so the Feature's cache stays partly open. A second reader mounts after the first client emission. With
+    // `adoptLater`, an adopted sibling holds the root's window until after the Feature's readers have mounted.
+    it.effect("deferred readers inside a Query.layer() Layer show the shipped stream values, then their own streams", () =>
+      Effect.forEach([false, true], (adoptLater) =>
+        Effect.gen(function*() {
+          let opens = 0
+          const never = new Promise<void>(() => {})
+          let adopt!: () => void
+          const adoptGate = new Promise<void>((resolve) => adopt = resolve)
+          const { open, root, server } = yield* hydrateHeld((side) => {
+            const gated = (gate: Promise<void>) =>
+              Layer.effectDiscard(Effect.suspend(() => side.serving ? Effect.void : Effect.promise(() => gate)))
+            class Account extends Query.StreamService<Account>()("hydrate/Account", {
+              args: Schema.Struct({ id: Schema.String }),
+              success: Schema.String,
+              error: Schema.Never
+            }) {
+              static readonly layer = this.toLayer(({ id }) =>
+                side.serving ? Stream.succeed(id + "-server") : Stream.unwrap(Effect.sync(() => {
+                  opens++
+                  return Stream.concat(Stream.succeed(id + "-client"), Stream.never)
+                }))
+              )
+            }
+            class Page extends Feature.Service<Page>()("hydrate/Page", { props: Schema.Struct({}) }) {}
+            const Pending = Html.component({ name: "Pending", model: Secret, message: Schema.Never }).make({
+              init: () => ({ password: Redacted.make("") }),
+              update: ($) => $.model,
+              view: (h) => h.p("pending")
+            }).pipe(Component.provide(Layer.merge(Query.layer(), gated(never))))
+            const Second = Html.component({
+              name: "Second",
+              model: Schema.Null,
+              message: Schema.Never,
+              queries: { b: { query: Account, args: () => ({ id: "b" }) } }
+            }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => h.p(shown(h.queries.b))
+            })
+            const Settings = Html.component({
+              name: "Settings",
+              props: Page.props,
+              model: Secret,
+              message: Schema.Never,
+              queries: { a: { query: Account, args: () => ({ id: "a" }) } }
+            }).make({
+              init: () => ({ password: Redacted.make("") }),
+              update: ($) => $.model,
+              view: (h) =>
+                h.div(
+                  h.p(shown(h.queries.a)),
+                  side.serving || shown(h.queries.a) === "a-client" ? Second(h, { key: "b" }) : null,
+                  Pending(h, { key: "s" })
+                )
+            })
+            const Slow = Html.component({ name: "Slow", model: Schema.Null, message: Schema.Never }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => h.p("slow")
+            }).pipe(Component.provide(gated(adoptGate)))
+            return Html.component({
+              name: "Workspace",
+              model: adoptLater ? Schema.Null : Secret,
+              message: Schema.Never
+            }).make({
+              init: () => adoptLater ? null : ({ password: Redacted.make("") }) as any,
+              update: ($) => $.model,
+              view: (h) =>
+                h.main(
+                  Page.render(h, { key: "p", props: {}, fallback: () => h.p("loading page") }),
+                  adoptLater ? Slow(h, { key: "w" }) : null
+                )
+            }).pipe(Component.provide(
+              Layer.merge(
+                Page.toLayer(Settings.pipe(Component.provide(Query.layer()))),
+                Layer.effectDiscard(Effect.suspend(() => side.gate))
+              ).pipe(
+                Layer.provideMerge(Account.layer),
+                Layer.provideMerge(Query.layer())
+              )
+            ))
+          }, {})
+          const slow = adoptLater ? "slow" : ""
+          assert.strictEqual(server, "a-serverb-serverpending" + slow)
+          yield* open
+          yield* tick
+          if (adoptLater) {
+            assert.strictEqual(root.textContent, "a-serverpending" + slow)
+            adopt()
+            yield* tick
           }
-          class Page extends Feature.Service<Page>()("hydrate/Page", { props: Schema.Struct({}) }) {}
-          const Pending = Html.component({ name: "Pending", model: Secret, message: Schema.Never }).make({
-            init: () => ({ password: Redacted.make("") }),
-            update: ($) => $.model,
-            view: (h) => h.p("pending")
-          }).pipe(Component.provide(Layer.merge(
-            Query.layer(),
-            Layer.effectDiscard(Effect.suspend(() => side.serving ? Effect.void : Effect.promise(() => sibling)))
-          )))
-          const Settings = Html.component({
-            name: "Settings",
-            props: Page.props,
-            model: Secret,
-            message: Schema.Never,
-            queries: { account: { query: Account, args: () => ({}) } }
-          }).make({
-            init: () => ({ password: Redacted.make("") }),
-            update: ($) => $.model,
-            view: (h) => h.div(h.p(shown(h.queries.account)), Pending(h, { key: "s" }))
-          })
-          return Html.component({
-            name: "Workspace",
-            model: Secret,
-            message: Schema.Never
-          }).make({
-            init: () => ({ password: Redacted.make("") }),
-            update: ($) => $.model,
-            view: (h) => h.main(Page.render(h, { key: "p", props: {}, fallback: () => h.p("loading page") }))
-          }).pipe(Component.provide(
-            Layer.merge(
-              Page.toLayer(Settings.pipe(Component.provide(Query.layer()))),
-              Layer.effectDiscard(Effect.suspend(() => side.gate))
-            ).pipe(
-              Layer.provideMerge(Account.layer),
-              Layer.provideMerge(Query.layer())
-            )
-          ))
-        }, {})
-        assert.strictEqual(server, "ada@example.compending")
-        yield* open
-        yield* tick
-        assert.strictEqual(root.textContent, "bob@example.compending")
-        assert.strictEqual(opens, 1)
-      }).pipe(Effect.scoped))
+          // The second reader mounts on the first emission, and its stream emits on the next tick.
+          yield* tick
+          assert.strictEqual(root.textContent, "a-clientb-clientpending" + slow)
+          assert.strictEqual(opens, 2)
+        }).pipe(Effect.scoped), { discard: true }))
 
     it.effect("a deferred reader shows the shipped value while its Layer builds, and nothing refetches", () =>
       Effect.gen(function*() {

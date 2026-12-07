@@ -500,7 +500,7 @@ describe("Query hydration", () => {
     }).pipe(Effect.provide(Layer.merge(GetUser.layer, TestQuery.layer())))
   })
 
-  it.effect("a stream query dehydrates its first element on the server, closes the stream, and starts on the client once the window closes", () => {
+  it.effect("a stream query dehydrates its first element on the server, closes the stream, and starts on the client once the window closes, or once watched after a partial close", () => {
     const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
     type Note = typeof Note.Type
     interface StreamHandle {
@@ -606,6 +606,25 @@ describe("Query hydration", () => {
         assert.deepStrictEqual(seen, ["Server", "Server waiting", "Live"])
         yield* Fiber.interrupt(watcher)
         note.unregister()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer()))
+      )
+
+      yield* Effect.gen(function*() {
+        const query = yield* cache
+        query.hydrate(shipped)
+        query.closeWindow(true)
+        const seen: Array<string> = []
+        yield* GetNote.changes({ id: "1" }).pipe(
+          runForEach((result) => seen.push(AsyncResult.isSuccess(result) ? result.value.title : result._tag)),
+          Effect.forkScoped
+        )
+        yield* flush
+        assert.strictEqual(streams.length, 3)
+        streams[2].emit("Live")
+        yield* flush
+        assert.deepStrictEqual(seen, ["Server", "Live"])
       }).pipe(
         Effect.scoped,
         Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer()))

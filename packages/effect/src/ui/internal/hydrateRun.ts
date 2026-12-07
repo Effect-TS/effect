@@ -667,22 +667,22 @@ export const hydrating = (
       const adoptedWaiters: Array<() => void> = []
       const raw = state["~query"]
       let windowClosed = false
-      // Filled caches whose window is still open.
-      const open = new Set<queryCore.Cache>()
+      // Filled caches whose window is still open, and whether all of it is to close with the root's.
+      const open = new Map<queryCore.Cache, boolean>()
       const fill: queryCore.HydrateCache = (cache, ready) => {
         cache.hydrate(raw, {
           static: fromStatic,
           at: input.at,
           decodeSuccess: shipped()?.decodeRaw
         })
-        // While the root's window is open, the cache closes with it.
-        const done = (all: boolean) => windowClosed ? cache.closeWindow(!all) : all && open.add(cache)
+        // While the root's window is open, the cache closes with it, as far as `ready` has called back.
+        const done = (all: boolean) => windowClosed ? cache.closeWindow(!all) : open.set(cache, all)
         if (ready === undefined) done(true)
         else ready(done)
       }
       const closeWindow = () => {
         windowClosed = true
-        for (const cache of open) cache.closeWindow()
+        for (const [cache, all] of open) cache.closeWindow(!all)
         open.clear()
       }
       const checkAdopted = () => {
