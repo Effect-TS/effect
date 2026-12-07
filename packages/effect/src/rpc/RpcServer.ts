@@ -1968,14 +1968,22 @@ const makeSocketProtocol: Effect.Effect<
         // A rejected frame leaves the rest of the stream unframed, so the
         // connection is closed. Other decode errors only lose their message.
         // The defect reaches the client on transports without close codes,
-        // unless the defect is itself too large to encode.
+        // such as TCP. If it is over a small frame size limit, only its
+        // message is sent.
         const code = Predicate.isTagged(cause, "MaxBufferSizeExceeded")
           ? 1009
           : Schema.isSchemaError(cause)
           ? 1002
           : undefined
+        const encodeDefect = (defect: unknown) => parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(defect)))!
         const sendDefect = Effect.try({
-          try: () => parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!,
+          try: () => {
+            try {
+              return encodeDefect(cause)
+            } catch {
+              return encodeDefect(Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause))
+            }
+          },
           catch: constVoid
         }).pipe(Effect.flatMap(writer.write), Effect.ignore)
         return Effect.logError("Error decoding RPC message", cause).pipe(
