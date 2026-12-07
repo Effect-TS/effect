@@ -1913,17 +1913,21 @@ const fieldsOf = memoize(
 )
 /** What `encodeJson` encoded through a field's Schema, by the encoded object. */
 const encodedOf = memoize((_: SchemaAST.AST) => new WeakMap<object, Schema.Json>())
+/** The redacting JSON codec of `ast`, which throws when it has none. */
 const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
-  const encode = encoderOf(ast)
-  if (encode === null) {
+  try {
+    const encode = Schema.encodeUnknownSync(
+      Schema.toCodecJson(
+        Schema.make<Schema.Codec<unknown, unknown>>(redactAST(ast))
+      )
+    )
+    // `Schema.Any` can pass through values that JSON cannot serialize.
+    return (value) => structural(encode(value))
+  } catch (error) {
     return () => {
-      // Throws the reason the codec can't be made.
-      Schema.toCodecJson(Schema.make<Schema.Top>(redactAST(ast)))
-      throw new Error("MessageLog: no JSON codec")
+      throw error
     }
   }
-  // `Schema.Any` can pass through values that JSON cannot serialize.
-  return (value) => json(encode(value))
 })
 /**
  * Encodes `value` through the JSON codec of `ast`, and throws when it fails.
@@ -1965,71 +1969,6 @@ const encodeJson = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
   return out
 }
 
-/**
- * `value` itself when it's already JSON, so a codec's output isn't copied, or
- * else its `structural` form.
- */
-const json = (value: unknown): Schema.Json => {
-  try {
-    if (isJson(value, 0)) return value as Schema.Json
-  } catch {
-    // A getter threw, and `structural` turns it into a placeholder.
-  }
-  return structural(value)
-}
-const isJson = (value: unknown, depth: number): boolean => {
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return true
-    case "number":
-      return Number.isFinite(value)
-    case "object":
-      break
-    default:
-      return false
-  }
-  if (value === null) return true
-  // Deeper than this could be a cycle, which `structural` finds.
-  if (depth > 256) return false
-  if ("toJSON" in value) return false
-  if (Array.isArray(value)) {
-    if (Object.getPrototypeOf(value) !== Array.prototype || Object.hasOwn(value, Symbol.iterator)) {
-      return false
-    }
-    for (let index = 0; index < value.length; index++) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, index)
-      if (descriptor === undefined || !("value" in descriptor) || !isJson(descriptor.value, depth + 1)) {
-        return false
-      }
-    }
-    return true
-  }
-  const proto = Object.getPrototypeOf(value)
-  if (proto !== Object.prototype && proto !== null) return false
-  for (const key of Object.keys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor === undefined || !("value" in descriptor) || !isJson(descriptor.value, depth + 1)) {
-      return false
-    }
-  }
-  return true
-}
-
-/** The redacting codec of `ast`, or `null` when it has none. */
-const encoderOf = memoize(
-  (ast: SchemaAST.AST): ((value: unknown) => unknown) | null => {
-    try {
-      return Schema.encodeUnknownSync(
-        Schema.toCodecJson(
-          Schema.make<Schema.Codec<unknown, unknown>>(redactAST(ast))
-        )
-      )
-    } catch {
-      return null
-    }
-  }
-)
 const guardOf = memoize((ast: SchemaAST.AST): (value: unknown) => boolean => {
   const is = Schema.is(Schema.make<Schema.Top>(ast))
   return (value) => {
@@ -2118,11 +2057,9 @@ const encodeAt = (
     return { "~unserialisable": "cycle" }
   }
   const overlap = holdsRedactedOverlap(ast)
-  const encode = overlap ? null : encoderOf(ast)
-  if (encode !== null) {
+  if (!overlap) {
     try {
-      // A Schema such as `Schema.Any` passes a value through, so the result goes through `json` too.
-      return json(encode(value))
+      return codecOf(ast)(value)
     } catch {
       // Encoded part by part below.
     }
@@ -2451,8 +2388,6 @@ export const makeEncoded = (
 interface Sent {
   /** Arrival order across sessions. A connection has sent every id up to its cursor. */
   readonly id: number
-  readonly seq: number
-  readonly tag: WireEntry["_tag"]
   readonly owner: string
   /**
    * Identifies frames that replace one another during replay. State frames
@@ -2481,7 +2416,8 @@ const jsonLengths = new WeakMap<object, number>()
  */
 const jsonLength = (value: Schema.Json): number => {
   if (typeof value !== "object" || value === null) {
-    return typeof value === "string" ? JSON.stringify(value).length : String(value).length
+    // Escapes are left out, as this only estimates memory.
+    return typeof value === "string" ? value.length + 2 : String(value).length
   }
   let length = jsonLengths.get(value)
   if (length !== undefined) return length
@@ -2494,7 +2430,7 @@ const jsonLength = (value: Schema.Json): number => {
     const keys = Object.keys(value)
     length = Math.max(2, keys.length + 1)
     for (const key of keys) {
-      length += JSON.stringify(key).length + 1 + jsonLength((value as Schema.JsonObject)[key])
+      length += key.length + 3 + jsonLength((value as Schema.JsonObject)[key])
     }
   }
   jsonLengths.set(value, length)
@@ -2605,7 +2541,8 @@ export const socket = (url: string, options?: {
       }
 
       const keep = (sent: Sent) => {
-        const { tag, owner, slot } = sent
+        const { owner, slot } = sent
+        const tag = sent.frame._tag
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
         if (tag === "Unmounted") return void live.delete(owner)
         let kept = live.get(owner)
@@ -2618,13 +2555,13 @@ export const socket = (url: string, options?: {
           for (const [at, old] of kept) {
             if (at === "props" || at.startsWith("query/")) kept.delete(at)
             else if (
-              isState(old.tag) && old.tag !== "Mounted" && !issues(owner, at)
+              isState(old.frame._tag) && old.frame._tag !== "Mounted" && !issues(owner, at)
             ) replaced.add(at)
           }
           for (const [at, old] of kept) {
             if (
               replaced.has(at) ||
-              (old.tag !== "CommandStarted" && replaced.has(at.split("/")[0]))
+              (old.frame._tag !== "CommandStarted" && replaced.has(at.split("/")[0]))
             ) kept.delete(at)
           }
           kept.set(slot, sent)
@@ -2682,8 +2619,6 @@ export const socket = (url: string, options?: {
               } else if (slot !== "") pending.get(owner)?.delete(slot)
               replay.push({
                 id: ++nextId,
-                seq: encoded.seq,
-                tag: encoded._tag,
                 owner,
                 slot,
                 frame: encoded,
@@ -2707,45 +2642,31 @@ export const socket = (url: string, options?: {
       )
 
       const connection = Effect.gen(function*() {
-        const makeWs = yield* Socket.WebSocketConstructor
-        let rawWs: Socket.WebSocketLike | undefined
-        const ws = yield* Socket.fromWebSocket(
-          Effect.acquireRelease(
-            Effect.sync(() => (rawWs = makeWs(url))),
-            (socket) =>
-              Effect.sync(() => {
-                if (rawWs === socket) rawWs = undefined
-                socket.close(1000)
-              })
-          )
+        // Kept to read `bufferedAmount`, which `Socket` doesn't expose.
+        let raw: (Socket.WebSocketLike & { readonly bufferedAmount?: number }) | undefined
+        const ws = yield* Socket.makeWebSocket(url).pipe(
+          Effect.updateService(Socket.WebSocketConstructor, (make) => (url, options) => (raw = make(url, options)))
         )
         const writer = yield* ws.writer
         const reader = yield* ws.reader
         cursor = 0
         backlog = undefined
         yield* writer.write(hello)
-        const drain = Effect.whileLoop({
-          while: () =>
-            rawWs !== undefined &&
-            rawWs.readyState === 1 &&
-            ((rawWs as { readonly bufferedAmount?: number }).bufferedAmount ?? 0) >= writeHighWaterMark,
-          body: () => Effect.sleep("16 millis"),
-          step: () => {}
-        })
         // Writes wait while the socket is congested, so frames that pile up
         // meanwhile are coalesced by `keep` rather than queued.
-        const send = drain.pipe(
-          Effect.andThen(Effect.suspend(() => {
-            const sent = next()
-            if (sent === undefined) {
-              wake.closeUnsafe()
-              return wake.await
-            }
-            cursor = sent.id
-            const frame = JSON.stringify(sent.frame)
-            return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
-          }))
-        )
+        const send = Effect.suspend(() => {
+          if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
+            return Effect.sleep("16 millis")
+          }
+          const sent = next()
+          if (sent === undefined) {
+            wake.closeUnsafe()
+            return wake.await
+          }
+          cursor = sent.id
+          const frame = JSON.stringify(sent.frame)
+          return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
+        })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.
           Effect.forever(send, { disableYield: true }),

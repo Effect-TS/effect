@@ -91,7 +91,7 @@ const walk = (
     }
     return false
   }
-  return before !== after && emit("changed", before, after)
+  return emit("changed", before, after)
 }
 
 const compare = (

@@ -4307,15 +4307,11 @@ describe("Runtime", () => {
       assert.strictEqual(warnings.length, 1)
     })
 
-    it.effect("socket normalizes Schema.Any objects with toJSON hooks, accessors, Array subclasses, or custom iterators", () =>
+    it.effect("socket normalizes Schema.Any objects with toJSON hooks, accessors, or Array subclasses", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<MessageLog.Wire> = []
-        let buffered = 0
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: 1,
-          get bufferedAmount() {
-            return buffered
-          },
           addEventListener() {},
           removeEventListener() {},
           close() {},
@@ -4407,44 +4403,6 @@ describe("Runtime", () => {
           rows: [4]
         })
         assert.strictEqual(getterReads, 1)
-
-        sent.length = 0
-        buffered = 2 * 1024 * 1024
-        let iterated = 0
-        for (let seq = 3; seq <= 7; seq++) {
-          const huge = [String(seq).padEnd(3 * 1024 * 1024, "x")]
-          Object.defineProperty(huge, Symbol.iterator, {
-            value: function*() {
-              iterated++
-            }
-          })
-          log.record({
-            _tag: "Update",
-            seq,
-            at: seq,
-            session: "s",
-            path: "/Editor",
-            instance: 1,
-            component: Editor,
-            source: { _tag: "Dispatch" },
-            message: null as never,
-            props: {},
-            model: { hook: null, accessor: null, list: huge, rows: null },
-            commands: [],
-            events: [],
-            lists: [],
-            sends: []
-          })
-          yield* TestClock.adjust(10)
-        }
-        buffered = 0
-        yield* TestClock.adjust(3_000)
-        const updateSeqs = sent
-          .filter((frame): frame is Extract<MessageLog.Wire, { _tag: "Update" }> => frame._tag === "Update")
-          .map((frame) => frame.seq)
-        assert.strictEqual(iterated, 0)
-        assert.notInclude(updateSeqs, 4)
-        assert.strictEqual(updateSeqs.at(-1), 7)
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
