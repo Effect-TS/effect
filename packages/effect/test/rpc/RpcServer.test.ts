@@ -22,6 +22,7 @@ import {
   Stream,
   Tracer
 } from "effect"
+import type * as Duration from "effect/Duration"
 import { Headers, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import * as NetAddress from "effect/net/NetAddress"
 import * as EffectRequest from "effect/Request"
@@ -1332,7 +1333,7 @@ describe("RpcServer", () => {
         run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
       })
 
-      const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
+      const protocol = yield* RpcServer.makeProtocolSocketServer().pipe(
         Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
         Effect.provide(Layer.succeed(
           RpcSerialization.RpcSerialization,
@@ -1348,4 +1349,54 @@ describe("RpcServer", () => {
       assert(Socket.isCloseEvent(closeEvent))
       assert.strictEqual(closeEvent.code, 1009)
     }))
+
+  describe("idleTimeout", () => {
+    const connect = Effect.fnUntraced(function*(idleTimeout?: Duration.Input) {
+      const frames = yield* Queue.unbounded<string>()
+      const closes: Array<Socket.CloseEvent> = []
+      const socket = Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.map(Queue.take(frames), (frame) => [frame] as const),
+          upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
+        }),
+        writer: Effect.succeed({
+          write: (chunk) => Effect.sync(() => Socket.isCloseEvent(chunk) && closes.push(chunk)),
+          writeAll: () => Effect.void
+        })
+      })
+      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout }).pipe(
+        Effect.provideService(SocketServer.SocketServer, {
+          address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
+          run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
+        }),
+        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
+      )
+      yield* Effect.forkScoped(protocol.run(() => Effect.void))
+      yield* Effect.yieldNow
+      return { frames, closes, protocol }
+    })
+
+    it.effect("closes a connection that sends no frame for the timeout", () =>
+      Effect.gen(function*() {
+        const { closes, frames, protocol } = yield* connect("10 seconds")
+        yield* TestClock.adjust("6 seconds")
+        yield* Queue.offer(frames, "{\"_tag\":\"Ping\"}\n")
+        yield* TestClock.adjust("9 seconds")
+        assert.deepStrictEqual(closes, [])
+        assert.deepStrictEqual([...yield* protocol.clientIds], [0])
+
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+        assert.deepStrictEqual([...yield* protocol.clientIds], [])
+      }))
+
+    it.effect("keeps a silent connection open when unset", () =>
+      Effect.gen(function*() {
+        const { closes, protocol } = yield* connect()
+        yield* TestClock.adjust("1 hour")
+        assert.deepStrictEqual(closes, [])
+        assert.deepStrictEqual([...yield* protocol.clientIds], [0])
+      }))
+  })
 })

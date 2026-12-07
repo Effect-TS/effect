@@ -1,4 +1,4 @@
-import { NodeHttpServer, NodeSocket, NodeSocketServer, NodeWorker } from "@effect/platform-node"
+import { NodeHttpServer, NodeSocket, NodeSocketServer, NodeWorker, NodeWS } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
 import { Entity, EntityProxy, EntityProxyServer, Sharding } from "effect/cluster"
@@ -193,7 +193,7 @@ describe("RpcServer", () => {
 
   // tcp
   const TcpServer = RpcLayer.pipe(
-    Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+    Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
     Layer.provideMerge(NodeSocketServer.layer({ port: 0 }))
   )
   const TcpClient = UsersClient.layer.pipe(
@@ -379,7 +379,7 @@ describe("RpcServer", () => {
 
     const IsolationServer = RpcServer.layer(serverGroup).pipe(
       Layer.provide(TickerHandlers),
-      Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+      Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
       Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
       Layer.provide(RpcSerialization.layerNdjson)
     )
@@ -415,7 +415,7 @@ describe("RpcServer", () => {
 
     const DefectServer = RpcServer.layer(group, { disableFatalDefects: true }).pipe(
       Layer.provide(Handlers),
-      Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+      Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
       Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
       Layer.provide(RpcSerialization.layerNdjson)
     )
@@ -443,6 +443,48 @@ describe("RpcServer", () => {
       { timeout: 30_000 }
     )
   })
+
+  it.live("idleTimeout closes a silent WebSocket and interrupts its requests", () =>
+    Effect.gen(function*() {
+      const interrupted = yield* Deferred.make<void>()
+      const disconnected = yield* Deferred.make<number>()
+      const group = RpcGroup.make(Rpc.make("Wait"))
+      yield* HttpRouter.serve(
+        RpcServer.layerHttp({
+          group,
+          path: "/rpc",
+          idleTimeout: "200 millis",
+          onDisconnect: (clientId) => Deferred.succeed(disconnected, clientId).pipe(Effect.asVoid)
+        }).pipe(
+          Layer.provide(group.toLayer({
+            Wait: () => Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)))
+          }))
+        ),
+        { disableListenLog: true, disableLogger: true }
+      ).pipe(Layer.build)
+      const address = (yield* HttpServer.HttpServer).address as NetAddress.InetAddress
+      const ws = yield* Effect.acquireRelease(
+        Effect.callback<NodeWS.WebSocket, Error>((resume) => {
+          const ws = new NodeWS.WebSocket(`ws://127.0.0.1:${address.port}/rpc`)
+          ws.on("open", () => resume(Effect.succeed(ws)))
+          ws.on("error", (error) => resume(Effect.fail(error)))
+        }),
+        (ws) => Effect.sync(() => ws.terminate())
+      )
+      const closed = Effect.callback<readonly [number, string]>((resume) => {
+        ws.on("close", (code, reason) => resume(Effect.succeed([code, reason.toString()] as const)))
+      })
+      ws.send(`{"_tag":"Request","id":"1","tag":"Wait","payload":null,"headers":[]}\n`)
+
+      const [code, reason] = yield* closed.pipe(Effect.timeout("2 seconds"))
+      assert.strictEqual(code, 1001)
+      assert.strictEqual(reason, "Idle timeout")
+      yield* Deferred.await(interrupted).pipe(Effect.timeout("1 second"))
+      assert.strictEqual(yield* Deferred.await(disconnected).pipe(Effect.timeout("1 second")), 0)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([NodeHttpServer.layerTest, RpcSerialization.layerNdjson])
+    ))
 })
 
 describe("shared memory over worker RPC", () => {
