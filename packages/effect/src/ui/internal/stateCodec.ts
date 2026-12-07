@@ -4,6 +4,8 @@ import * as Schema from "../../Schema.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
 import type * as Component from "../Component.ts"
+import type * as Kernel from "./kernel.ts"
+import { hostedPath } from "./paths.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import { holdsRedacted } from "./schemaRedact.ts"
@@ -181,3 +183,29 @@ export const decodeAt = (
   from: Readonly<Record<string, any>>,
   path: string
 ): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path])
+
+/**
+ * Decodes what `from` saved of the providers of the host at `path`, so none of them starts from `init` while its
+ * state decodes, or `undefined` when it saved none. Hydration adopts every provider; `history` skips one with
+ * `restore: false`.
+ *
+ * @internal
+ */
+export const decodeHosted = (
+  host: Kernel.Runnable,
+  path: string,
+  from: Readonly<Record<string, any>>,
+  history?: boolean
+): Effect.Effect<Hosted> | undefined => {
+  if (host.hosts === undefined) return undefined
+  // Read now: a router forgets what it restored while the host's own state decodes.
+  const pages: Array<readonly [string, Effect.Effect<Decoded, unknown>]> = []
+  for (const [provider] of host.hosts) {
+    const at = hostedPath(path, provider.definition.name)
+    if (!(history && (provider as unknown as Component.Any).definition.restore === false) && Object.hasOwn(from, at)) {
+      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at)])
+    }
+  }
+  if (pages.length === 0) return undefined
+  return Effect.forEach(pages, ([at, page]) => Effect.map(Effect.exit(page), (exit) => [at, exit] as const))
+}

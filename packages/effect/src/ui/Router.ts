@@ -104,6 +104,7 @@ import * as prefetchWalk from "./internal/prefetch.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import * as routeRun from "./internal/routeRun.ts"
 import * as services from "./internal/services.ts"
+import { decodeHosted } from "./internal/stateCodec.ts"
 import { canonical, pairsWithout, withPairs } from "./internal/url.ts"
 import type * as Query from "./Query.ts"
 import type * as Route from "./Route.ts"
@@ -2678,6 +2679,7 @@ const build = (
           declared
         ),
       kernel: routeRun.make,
+      restoreHosted: (host, path) => restoring && decodeHosted(host, path, restoring, true),
       afterFlush: (root, info) => {
         if (unsettled > 0) return
         if (info.buildsPendingSince(0) === 0) {

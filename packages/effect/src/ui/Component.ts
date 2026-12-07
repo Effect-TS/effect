@@ -5183,7 +5183,6 @@ const hostProviders = (component: Any & Kernel.Runnable, entries: ReadonlyArray<
     ...component,
     hosts,
     "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
-    "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
     "~first": hostedRun.first
   })
