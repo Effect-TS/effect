@@ -56,6 +56,13 @@ import * as Snowflake from "./Snowflake.ts"
 
 const withTracerDisabled = Effect.withTracerEnabled(false)
 
+class BodyError<E> {
+  readonly error: E
+  constructor(error: E) {
+    this.error = error
+  }
+}
+
 /**
  * Creates a SQL-backed encoded message storage driver, running its migrations
  * and using the optional table prefix.
@@ -1042,9 +1049,29 @@ export const makeEncodedStorage: (options?: {
         withTracerDisabled
       ),
 
-    withTransaction: (effect) =>
-      sql.withTransaction(effect).pipe(
-        Effect.catchIf(isSqlError, Effect.die)
+    // Tags the body's own failures, so a `SqlError` it fails with is kept
+    // apart from the transaction's.
+    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      sql.withTransaction(Effect.mapError(effect, (error) => new BodyError(error))).pipe(
+        Effect.mapError((error) =>
+          error instanceof BodyError ? error.error as E : new PersistenceError({ cause: error })
+        )
+      ),
+
+    isRetryableError: (error) => {
+      const cause = PersistenceError.is(error) ? error.cause : error
+      return isSqlError(cause) && cause.isRetryable
+    },
+
+    // Locks the request row, which a transaction saving its reply holds until
+    // it commits or rolls back, so this waits for one still in flight.
+    isProcessed: (requestId) =>
+      sql<
+        { readonly processed: unknown }
+      >`SELECT processed FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${forUpdate}`.pipe(
+        Effect.map((rows) => rows.length === 0 || Boolean(rows[0].processed)),
+        PersistenceError.refail,
+        withTracerDisabled
       )
   }
   return encoded

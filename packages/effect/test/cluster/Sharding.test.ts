@@ -2434,10 +2434,260 @@ describe.concurrent("Sharding", () => {
   )
 })
 
+describe("Sharding transaction retries", { concurrent: false }, () => {
+  it.effect("retries a transient transaction failure of only that request", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const firstAttempt = yield* Deferred.make<void>()
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => recordAttempt(calls, payload.id, firstAttempt, 2)
+          })
+        ),
+        { disableFatalDefects: true, concurrency: "unbounded" }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        const flaky = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* Deferred.await(firstAttempt)
+        // A sibling is served while the failed request backs off.
+        assert.strictEqual(yield* client.run({ id: "sibling" }), "sibling")
+        assert.isUndefined(flaky.pollUnsafe())
+        assert.strictEqual(yield* advanceUntil(Fiber.join(flaky)), "flaky")
+        assert.deepStrictEqual(calls, ["flaky", "sibling", "flaky", "flaky"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
+    }))
+
+  it.effect("keeps a retrying request ahead of the next one with concurrency 1", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const firstAttempt = yield* Deferred.make<void>()
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, firstAttempt, 2)
+        }),
+        { disableFatalDefects: true, concurrency: 1 }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        const flaky = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* Deferred.await(firstAttempt)
+        const next = yield* client.run({ id: "next" }).pipe(Effect.forkChild)
+        assert.deepStrictEqual(yield* advanceUntil(Fiber.joinAll([flaky, next])), ["flaky", "next"])
+        assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky", "next"])
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
+    }))
+
+  it.effect("saves other failures as the reply without retrying or restarting", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) =>
+              Effect.suspend(() => {
+                calls.push(payload.id)
+                // A typed failure is the handler's own result, even when the
+                // storage would retry it.
+                return payload.id === "typed" ? Effect.fail(new TransientError()) : Effect.die("bug")
+              })
+          })
+        ),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        const defect = yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))
+        assert.isTrue(Exit.hasDies(defect))
+        const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
+        assert.strictEqual(typed._tag, "TransientError")
+        assert.deepStrictEqual(calls, ["defect", "typed"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
+    }))
+
+  it.effect("runs a request again when its transaction cannot begin", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => Effect.sync(() => calls.push(payload.id)).pipe(Effect.as(payload.id))
+          })
+        )
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        // An unanswered BEGIN failure must not be saved as an interrupt.
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "request" })), "request")
+        assert.deepStrictEqual(calls, ["request"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(
+        entityLayer,
+        RollbackMemoryStorage((transaction, attempt) =>
+          attempt === 1 ? Effect.fail(new ClusterError.PersistenceError({ cause: "BEGIN failed" })) : transaction
+        )
+      )))
+    }))
+
+  it.effect("recovers the reply of a commit that landed despite failing", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      let checks = 0
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => Effect.sync(() => calls.push(payload.id)).pipe(Effect.as(payload.id))
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "request" })), "request")
+        assert.deepStrictEqual(calls, ["request"])
+        // A failed read proves nothing, so it is read again.
+        assert.strictEqual(checks, 2)
+      }).pipe(Effect.provide(TransactionSharding(
+        entityLayer,
+        // The reply is published, but the commit reports a transient failure.
+        Layer.effect(
+          MessageStorage.MessageStorage,
+          Effect.gen(function*() {
+            const storage = yield* MessageStorage.MessageStorage
+            let commits = 0
+            return MessageStorage.MessageStorage.of({
+              ...storage,
+              withTransaction: (effect) =>
+                Effect.flatMap(
+                  storage.withTransaction(effect),
+                  (value) => commits++ === 0 ? Effect.fail(transientPersistenceError) : Effect.succeed(value)
+                ),
+              isProcessed: (requestId) =>
+                checks++ === 0 ? Effect.fail(transientPersistenceError) : storage.isProcessed(requestId)
+            })
+          })
+        ).pipe(Layer.provide(MessageStorage.layerMemory))
+      )))
+    }))
+
+  it.effect("runs a request again after a transient commit failure that rolled back", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => Effect.sync(() => calls.push(payload.id)).pipe(Effect.as(payload.id))
+          })
+        ),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "request" })), "request")
+        assert.deepStrictEqual(calls, ["request", "request"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(
+        entityLayer,
+        RollbackMemoryStorage((transaction, attempt) =>
+          attempt === 1 ? Effect.andThen(transaction, Effect.fail(transientPersistenceError)) : transaction
+        )
+      )))
+    }))
+
+  it.effect("saves a client interrupt that arrives during the backoff", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const firstAttempt = yield* Deferred.make<void>()
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, firstAttempt, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* TransactionEntity.client)("1")
+        const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* Deferred.await(firstAttempt)
+        yield* Fiber.interrupt(fiber)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(driver.replyIds.size, 1)
+        const attempts = calls.length
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(calls.length, attempts)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
+    }))
+})
+
+// A failure that the test storage reports as retryable, like a deadlock.
+class TransientError extends Schema.TaggedError<TransientError>()("TransientError", {}) {}
+
+const transientPersistenceError = new ClusterError.PersistenceError({ cause: new TransientError() })
+
+const isTransient = (error: unknown): boolean =>
+  error instanceof TransientError ||
+  (ClusterError.PersistenceError.is(error) && error.cause instanceof TransientError)
+
+const TransactionEntity = Entity.make("TransactionRetry", [
+  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: TransientError })
+    .annotate(ClusterSchema.Persisted, true)
+    .annotate(ClusterSchema.WithTransaction, true)
+])
+
+// Records an attempt, dying with a transient defect for the first `failures`
+// attempts of the "flaky" request.
+const recordAttempt = (
+  calls: Array<string>,
+  id: string,
+  firstAttempt: Deferred.Deferred<void>,
+  failures: number
+): Effect.Effect<string> =>
+  Effect.suspend(() => {
+    calls.push(id)
+    if (id !== "flaky") return Effect.succeed(id)
+    const attempt = calls.filter((call) => call === id).length
+    return Deferred.succeed(firstAttempt, undefined).pipe(
+      Effect.andThen(attempt <= failures ? Effect.die(new TransientError()) : Effect.succeed(id))
+    )
+  })
+
+const TransactionSharding = <R, S>(
+  entityLayer: Layer.Layer<never, never, R>,
+  storage: Layer.Layer<MessageStorage.MessageStorage | S, never, ShardingConfig.ShardingConfig>
+) =>
+  entityLayer.pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({ ...storage, isRetryableError: isTransient })),
+    Layer.provideMerge(storage),
+    Layer.provide(TestShardingConfig)
+  )
+
 // Memory storage that discards replies saved inside a failed transaction, like
 // a SQL rollback. `wrap` runs around each transaction with its 1-based attempt.
 const RollbackMemoryStorage = (
-  wrap: <A, E, R>(transaction: Effect.Effect<A, E, R>, attempt: number) => Effect.Effect<A, E, R>
+  wrap: <A, E, R>(
+    transaction: Effect.Effect<A, E | ClusterError.PersistenceError, R>,
+    attempt: number
+  ) => Effect.Effect<A, E | ClusterError.PersistenceError, R>
 ) =>
   Layer.effect(
     MessageStorage.MessageStorage,

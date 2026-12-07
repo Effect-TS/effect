@@ -766,6 +766,54 @@ describe("RpcServer", () => {
       assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
     }))
 
+  it.effect("calls the handler again in a fresh scope when onRequest runs the request again", () =>
+    Effect.gen(function*() {
+      const group = RpcGroup.make(Rpc.make("count", { success: Schema.Number }))
+      const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
+      const closed: Array<number> = []
+      let calls = 0
+      const server = yield* RpcServer.makeNoSerialization(group, {
+        onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
+      }).pipe(Effect.provide(group.toLayerHandler("count", () => {
+        const call = ++calls
+        return Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push(call))), call)
+      })))
+      yield* server.write(1, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("1"),
+        tag: "count",
+        payload: undefined,
+        headers: Headers.empty
+      }, { onRequest: (effect) => Effect.andThen(effect, effect) })
+      for (const value of [1, 2]) {
+        const message = yield* Queue.take(messages)
+        assert(message._tag === "Exit")
+        assert.deepStrictEqual(message.exit, Exit.succeed(value))
+      }
+      assert.deepStrictEqual(closed, [1, 2])
+    }))
+
+  it.effect("answers with the failure when the request fails after its handler returned a Deferred", () =>
+    Effect.gen(function*() {
+      const group = RpcGroup.make(Rpc.make("later", { success: Schema.String }))
+      const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
+      const deferred = yield* Deferred.make<string>()
+      const server = yield* RpcServer.makeNoSerialization(group, {
+        onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
+      }).pipe(Effect.provide(group.toLayerHandler("later", () => Effect.succeed(deferred))))
+      yield* server.write(1, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("1"),
+        tag: "later",
+        payload: undefined,
+        headers: Headers.empty
+      }, { onRequest: (effect) => Effect.andThen(effect, Effect.die("commit failed")) })
+      const message = yield* Queue.take(messages)
+      assert(message._tag === "Exit")
+      assert(Exit.isFailure(message.exit))
+      assert.strictEqual(Cause.squash(message.exit.cause), "commit failed")
+    }))
+
   it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>
     Effect.gen(function*() {
       class Throws extends RpcMiddleware.Service<Throws>()("Throws") {}

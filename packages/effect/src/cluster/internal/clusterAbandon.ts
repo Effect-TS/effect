@@ -1,5 +1,6 @@
-import type * as Cause from "../../Cause.ts"
+import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
+import * as Exit from "../../Exit.ts"
 import { Abandon } from "../ClusterSchema.ts"
 
 // Annotate before opening the interruptible region. An interrupt already
@@ -12,3 +13,5 @@ export const interrupt: Effect.Effect<never> = Effect.withFiber((fiber) => {
 
 export const isCause = (cause: Cause.Cause<unknown>): boolean =>
   cause.reasons.some((reason) => reason._tag === "Interrupt" && reason.annotations.has(Abandon.key))
+
+export const exit = (): Exit.Exit<never> => Exit.failCause(Cause.annotate(Cause.interrupt(), Abandon.annotation))

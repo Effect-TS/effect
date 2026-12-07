@@ -121,6 +121,16 @@ export class PersistenceError extends Schema.Error<PersistenceError>(`${TypeId}/
   readonly [TypeId] = TypeId
 
   /**
+   * Returns `true` when the value is a `PersistenceError`.
+   *
+   * @stability unstable
+   * @since 4.2.2
+   */
+  static is(u: unknown): u is PersistenceError {
+    return hasProperty(u, TypeId) && isTagged(u, "PersistenceError")
+  }
+
+  /**
    * Maps failures from the supplied effect into `PersistenceError` values.
    *
    * @stability unstable

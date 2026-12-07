@@ -152,7 +152,9 @@ export interface Entity<
       readonly mailboxMetrics?: boolean | undefined
       /**
        * When `true`, a handler defect fails only its request instead of
-       * restarting the entity and replaying its in-flight requests.
+       * restarting the entity and replaying its in-flight requests. A
+       * `WithTransaction` request whose transaction fails with a retryable
+       * storage error runs again after a backoff instead.
        */
       readonly disableFatalDefects?: boolean | undefined
       /**
@@ -210,7 +212,9 @@ export interface Entity<
       readonly mailboxMetrics?: boolean | undefined
       /**
        * When `true`, a handler defect fails only its request instead of
-       * restarting the entity and replaying its in-flight requests.
+       * restarting the entity and replaying its in-flight requests. A
+       * `WithTransaction` request whose transaction fails with a retryable
+       * storage error runs again after a backoff instead.
        */
       readonly disableFatalDefects?: boolean | undefined
       /**
@@ -322,7 +326,9 @@ const Proto = {
       readonly mailboxMetrics?: boolean | undefined
       /**
        * When `true`, a handler defect fails only its request instead of
-       * restarting the entity and replaying its in-flight requests.
+       * restarting the entity and replaying its in-flight requests. A
+       * `WithTransaction` request whose transaction fails with a retryable
+       * storage error runs again after a backoff instead.
        */
       readonly disableFatalDefects?: boolean | undefined
       /**
@@ -384,7 +390,9 @@ const Proto = {
       readonly mailboxMetrics?: boolean | undefined
       /**
        * When `true`, a handler defect fails only its request instead of
-       * restarting the entity and replaying its in-flight requests.
+       * restarting the entity and replaying its in-flight requests. A
+       * `WithTransaction` request whose transaction fails with a retryable
+       * storage error runs again after a backoff instead.
        */
       readonly disableFatalDefects?: boolean | undefined
       /**

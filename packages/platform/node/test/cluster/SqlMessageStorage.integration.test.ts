@@ -3,6 +3,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
 import {
+  ClusterError,
   Entity,
   EntityAddress,
   EntityId,
@@ -21,7 +22,7 @@ import {
 } from "effect/cluster"
 import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
-import { SqlClient, Statement } from "effect/sql"
+import { SqlClient, SqlError, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -668,6 +669,58 @@ describe("SqlMessageStorage", () => {
             ).toEqual(1)
           }))
       }
+
+      for (const outcome of ["commit", "rollback"] as const) {
+        it.effect(`isProcessed waits for a transaction saving the reply to ${outcome}`, () =>
+          Effect.gen(function*() {
+            yield* truncate
+            const sql = yield* SqlClient.SqlClient
+            const storage = yield* MessageStorage.MessageStorage
+            const request = yield* makeRequest()
+            const requestId = request.envelope.requestId
+            yield* storage.saveRequest(request)
+            assert.isFalse(yield* storage.isProcessed(requestId))
+
+            const saved = Latch.makeUnsafe()
+            const finish = Latch.makeUnsafe()
+            const transaction = yield* Effect.gen(function*() {
+              yield* storage.saveReply(yield* makeReply(request))
+              yield* saved.open
+              yield* finish.await
+              if (outcome === "rollback") return yield* Effect.fail("rollback")
+            }).pipe(sql.withTransaction, Effect.exit, Effect.forkChild)
+            yield* saved.await
+            const check = yield* storage.isProcessed(requestId).pipe(Effect.forkChild({ startImmediately: true }))
+            yield* Effect.sleep("200 millis")
+            // The uncommitted reply is neither visible nor proof of a rollback.
+            assert.isUndefined(check.pollUnsafe())
+
+            yield* finish.open
+            yield* Fiber.join(transaction)
+            assert.strictEqual(yield* Fiber.join(check), outcome === "commit")
+          }).pipe(TestClock.withLive))
+      }
+
+      it.effect("isProcessed reports a deleted request as processed", () =>
+        Effect.gen(function*() {
+          yield* truncate
+          const storage = yield* MessageStorage.MessageStorage
+          const request = yield* makeRequest()
+          assert.isTrue(yield* storage.isProcessed(request.envelope.requestId))
+        }))
+
+      it.effect("withTransaction keeps the body's SqlError apart from the transaction's", () =>
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          const storage = yield* MessageStorage.MessageStorage
+          const error = yield* storage.withTransaction(sql`SELECT * FROM cluster_missing_table`).pipe(Effect.flip)
+          assert(SqlError.isSqlError(error), String(error))
+          assert.isFalse(storage.isRetryableError(error))
+          const deadlock = new SqlError.SqlError({ reason: new SqlError.DeadlockError({ cause: error }) })
+          assert.isTrue(storage.isRetryableError(deadlock))
+          assert.isTrue(storage.isRetryableError(new ClusterError.PersistenceError({ cause: deadlock })))
+          assert.isFalse(storage.isRetryableError(new ClusterError.PersistenceError({ cause: error })))
+        }))
 
       it.effect("resetRequests with no IDs leaves existing claims untouched", () =>
         Effect.gen(function*() {

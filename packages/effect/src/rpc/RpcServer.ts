@@ -101,6 +101,10 @@ export interface RpcServer<A extends Rpc.Any> {
  * failures are only reported. A failure before the acknowledgement is sent as
  * a failed `Exit` for that request.
  *
+ * An `onRequest` wrapper passed to `write` may run the effect it wraps more
+ * than once, for example to retry a failed transaction. Each further run calls
+ * the handler again in a fresh request scope and answers the request again.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -301,90 +305,112 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any>(
       headers: request.headers,
       payload: request.payload
     }
-    let handlerResult: ReturnType<typeof entry.handler>
     // a handler that throws while being constructed never starts, so it is
     // neither streamed nor acknowledged
     let constructionFailed = false
-    try {
-      handlerResult = entry.handler(request.payload, metadata)
-    } catch (defect) {
-      handlerResult = Effect.die(defect)
-      constructionFailed = true
+    const construct = (): ReturnType<typeof entry.handler> => {
+      try {
+        constructionFailed = false
+        return entry.handler(request.payload, metadata)
+      } catch (defect) {
+        constructionFailed = true
+        return Effect.die(defect)
+      }
     }
-    // a const, so that the narrowing below can be aliased
-    const result = handlerResult
+    const result = construct()
 
     // if the handler requested forking, then we skip the concurrency control
     const isWrapper = Rpc.isWrapper(result)
     const isFork = isWrapper && result.fork
     const isUninterruptible = isWrapper && result.uninterruptible
-    // unwrap the fork data type
-    const streamOrEffect = isWrapper ? result.value : result
     // set when a chunk could not be written; the writer has already responded
     let writeFailure: Cause.Cause<never> | undefined
-    let handler = isStream && !constructionFailed
-      ? (streamEffect(client, request, streamOrEffect, (cause) => {
-        writeFailure = cause
-      }) as Effect.Effect<{} | Deferred.Deferred<any, any>>)
-      : (streamOrEffect as Effect.Effect<{} | Deferred.Deferred<any, any>>)
-    if (isDiscard && !constructionFailed) {
-      // the acknowledgement runs inside the middleware, so it is only sent
-      // once the permit is held and the middleware has started the handler
-      handler = Effect.andThen(
-        Effect.suspend(() => {
-          const ack = respond(Exit.void)
-          acknowledged = true
-          return ack
-        }),
-        handler
-      )
-    }
-
-    const withMiddleware = rpc.middlewares.size === 0
-      ? handler
-      : isStream
-      // middleware may rewrite or swallow a chunk write failure, so restore it
-      ? Effect.flatMap(
-        Effect.exit(applyMiddleware(services, handler, metadata)),
-        (exit) => writeFailure ? Effect.failCause(writeFailure) : exit
-      )
-      : applyMiddleware(services, handler, metadata)
     let responded = false
-    const scope = Scope.makeUnsafe()
     let deferred: Deferred.Deferred<unknown, unknown> | undefined = undefined
-    let effect = Effect.onExit(withMiddleware, (exit) => {
-      responded = true
-      let write: Effect.Effect<void>
-      if (exit._tag === "Success") {
-        if (Deferred.isDeferred(exit.value)) {
-          deferred = exit.value
-          write = Effect.void
+
+    // Runs the handler once, answering the request when it exits.
+    const run = (result: ReturnType<typeof entry.handler>, scope: Scope.Closeable) => {
+      // unwrap the fork data type
+      const streamOrEffect = Rpc.isWrapper(result) ? result.value : result
+      let handler = isStream && !constructionFailed
+        ? (streamEffect(client, request, streamOrEffect, (cause) => {
+          writeFailure = cause
+        }) as Effect.Effect<{} | Deferred.Deferred<any, any>>)
+        : (streamOrEffect as Effect.Effect<{} | Deferred.Deferred<any, any>>)
+      if (isDiscard && !constructionFailed) {
+        // the acknowledgement runs inside the middleware, so it is only sent
+        // once the permit is held and the middleware has started the handler
+        handler = Effect.andThen(
+          Effect.suspend(() => {
+            const ack = respond(Exit.void)
+            acknowledged = true
+            return ack
+          }),
+          handler
+        )
+      }
+
+      const withMiddleware = rpc.middlewares.size === 0
+        ? handler
+        : isStream
+        // middleware may rewrite or swallow a chunk write failure, so restore it
+        ? Effect.flatMap(
+          Effect.exit(applyMiddleware(services, handler, metadata)),
+          (exit) => writeFailure ? Effect.failCause(writeFailure) : exit
+        )
+        : applyMiddleware(services, handler, metadata)
+      return Effect.onExit(withMiddleware, (exit) => {
+        responded = true
+        let write: Effect.Effect<void>
+        if (exit._tag === "Success") {
+          if (Deferred.isDeferred(exit.value)) {
+            deferred = exit.value
+            write = Effect.void
+          } else {
+            write = respond(exit)
+          }
+        } else if (writeFailure) {
+          // onFromServer has already answered the client and reported the failure
+          return Scope.closeUnsafe(scope, exit) ?? Effect.void
+        } else if (
+          !disableFatalDefects &&
+          // a notification or a discarded call only ever fails itself
+          !isNotification &&
+          !isDiscard &&
+          Cause.hasDies(exit.cause) &&
+          !Cause.hasInterrupts(exit.cause)
+        ) {
+          write = sendDefect(client, Cause.squash(exit.cause))
         } else {
           write = respond(exit)
         }
-      } else if (writeFailure) {
-        // onFromServer has already answered the client and reported the failure
-        return Scope.closeUnsafe(scope, exit) ?? Effect.void
-      } else if (
-        !disableFatalDefects &&
-        // a notification or a discarded call only ever fails itself
-        !isNotification &&
-        !isDiscard &&
-        Cause.hasDies(exit.cause) &&
-        !Cause.hasInterrupts(exit.cause)
-      ) {
-        write = sendDefect(client, Cause.squash(exit.cause))
-      } else {
-        write = respond(exit)
-      }
-      const close = Scope.closeUnsafe(scope, exit)
-      if (exit._tag === "Failure") {
-        reportCauseUnsafe(Fiber.getCurrent()!, exit.cause)
-      }
-      return close ? Effect.ensuring(write, close) : write
-    })
+        const close = Scope.closeUnsafe(scope, exit)
+        if (exit._tag === "Failure") {
+          reportCauseUnsafe(Fiber.getCurrent()!, exit.cause)
+        }
+        return close ? Effect.ensuring(write, close) : write
+      })
+    }
+
+    const scope = Scope.makeUnsafe()
+    let effect = run(result, scope)
     if (opts?.onRequest) {
-      effect = opts.onRequest(effect, request)
+      // Each further run of the wrapped effect constructs the handler again in
+      // a fresh request scope.
+      const first = effect
+      let runs = 0
+      effect = opts.onRequest(
+        Effect.suspend(() => {
+          if (runs++ === 0) return first
+          responded = false
+          acknowledged = false
+          deferred = undefined
+          writeFailure = undefined
+          const scope = Scope.makeUnsafe()
+          return Effect.provideService(run(construct(), scope), Scope.Scope, scope)
+        }),
+        request
+      )
     }
     const tracing = Context.get(rpc.annotations, Rpc.TracingEnabled)
     if (enableTracing && (tracing === "both" || tracing === "server")) {
@@ -425,7 +451,15 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any>(
       )
     )
     fiber.addObserver(function onExit(exit: Exit.Exit<any, any>): void {
-      if (deferred) {
+      if (deferred && exit._tag === "Failure") {
+        // the request failed after its handler returned, e.g. when its
+        // transaction could not commit, so the Deferred is never completed
+        deferred = undefined
+        if (isNotification || acknowledged) {
+          reportCauseUnsafe(fiber, exit.cause)
+        }
+        trackFiber(runFork(respond(exit)))
+      } else if (deferred) {
         const fiber = trackFiber(
           runFork(
             Effect.onExit(Deferred.await(deferred), (exit) => {
@@ -667,7 +701,8 @@ export interface InvalidRequest {
  * and handler and, when the handler returns its result directly, the response
  * write. The wrapped effect is interrupted when the request is cancelled, its
  * client disconnects or the server stops. It runs inside the request's tracing
- * span unless tracing is disabled.
+ * span unless tracing is disabled. Running the wrapped effect again calls the
+ * handler again in a fresh request scope and sends another response.
  *
  * `onDisconnect` is called for each disconnect reported by the `Protocol`,
  * after the server has requested interruption of that client's in-flight
