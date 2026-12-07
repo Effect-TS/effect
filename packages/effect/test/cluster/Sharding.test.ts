@@ -2492,19 +2492,47 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         { disableFatalDefects: true }
       )
 
+      const saving = Latch.makeUnsafe()
       yield* Effect.gen(function*() {
         const driver = yield* MessageStorage.MemoryDriver
         const client = (yield* TransactionEntity.client)("1")
         const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
         yield* TestClock.adjust(1)
         assert.strictEqual(calls.length, 1)
-        assert.strictEqual(driver.replyIds.size, 0)
-        yield* Fiber.interrupt(fiber)
-        yield* TestClock.adjust(1)
-        assert.strictEqual(driver.replyIds.size, 1)
+        yield* Fiber.interrupt(fiber).pipe(Effect.forkChild)
+        // The backoff ends while the interrupt is still being saved.
         yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 0)
+        yield* saving.open
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 1)
         assert.strictEqual(calls.length, 1)
-      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        saveReply: (reply) => Effect.andThen(saving.await, storage.saveReply(reply))
+      }))))
+    }))
+
+  it.effect("saves the defect when the transaction adds an interrupt", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "flaky" })))))
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        withTransaction: (effect) =>
+          Effect.catchCause(
+            storage.withTransaction(effect),
+            (cause) => Effect.failCause(Cause.combine(cause, Cause.interrupt()))
+          )
+      }))))
     }))
 })
 
@@ -2522,7 +2550,10 @@ const TransactionEntity = Entity.make("TransactionRetry", [
 const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
   Effect.suspend(() => calls.push(id) <= failures ? Effect.die(new TransientError()) : Effect.succeed(id))
 
-const TransactionSharding = <R>(entityLayer: Layer.Layer<never, never, R>) =>
+const TransactionSharding = <R>(
+  entityLayer: Layer.Layer<never, never, R>,
+  override?: (storage: MessageStorage.MessageStorage["Service"]) => Partial<MessageStorage.MessageStorage["Service"]>
+) =>
   entityLayer.pipe(
     Layer.provideMerge(Sharding.layer),
     Layer.provide(RunnerStorage.layerMemory),
@@ -2530,6 +2561,7 @@ const TransactionSharding = <R>(entityLayer: Layer.Layer<never, never, R>) =>
     Layer.provide(Runners.layerNoop),
     Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
       ...storage,
+      ...override?.(storage),
       isRetryableError: (defect) => defect instanceof TransientError
     })),
     Layer.provideMerge(MessageStorage.layerMemory),

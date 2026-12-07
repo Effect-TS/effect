@@ -508,10 +508,14 @@ export const make = Effect.fnUntraced(function*<
                     )
                   ) return restartFrom(outcome.cause)
                   // A transient storage failure is not the request's result.
-                  // The handler's writes were rolled back, so run it again.
+                  // Run the request again only when the transaction failed
+                  // with nothing else, so its writes were rolled back and no
+                  // interrupt is dropped.
                   const isRetryable = options.storage.isRetryableError
-                  return isRetryable && exit.cause.reasons.length > 0 &&
-                      exit.cause.reasons.every((reason) => Cause.isDieReason(reason) && isRetryable(reason.defect))
+                  const isTransient = (cause: Cause.Cause<unknown>) =>
+                    cause.reasons.length > 0 &&
+                    cause.reasons.every((reason) => Cause.isDieReason(reason) && isRetryable!(reason.defect))
+                  return isRetryable && Exit.isFailure(outcome) && isTransient(exit.cause) && isTransient(outcome.cause)
                     ? rerun(request)
                     : respond
                 }
@@ -560,8 +564,9 @@ export const make = Effect.fnUntraced(function*<
           )
 
         // Runs a request again after a backoff, once its fiber has exited. A
-        // rebuild replays the request itself; a retired entity, or one whose
-        // shard is gone, leaves it for the next owner.
+        // rebuild replays the request itself, and an interrupt arriving during
+        // the backoff answers it; a retired entity, or one whose shard is
+        // gone, leaves it for the next owner.
         const rerun = (request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>) => {
           const requestId = request.message.envelope.requestId
           const isOwner = () => isActive() && options.sharding.hasShardId(address.shardId)
@@ -569,14 +574,14 @@ export const make = Effect.fnUntraced(function*<
           request.sentReply = Option.isSome(request.lastSentChunk)
           return Effect.ignore(restartDelay).pipe(
             Effect.andThen(Effect.suspend(() =>
-              activeRequests.get(requestId) !== request
+              activeRequests.get(requestId) !== request || request.sentExit
                 ? Effect.void
                 : isOwner()
                 ? server.write(0, requestEnvelope(request), requestWriteOptions(request))
                 : Effect.interrupt
             )),
             Effect.onInterrupt(() => {
-              if (activeRequests.get(requestId) !== request || isOwner()) return Effect.void
+              if (activeRequests.get(requestId) !== request || request.sentExit || isOwner()) return Effect.void
               removeActiveRequest(requestId)
               return options.storage.unregisterReplyHandler(requestId)
             }),
