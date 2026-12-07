@@ -444,6 +444,11 @@ export interface Data extends Declared {
    */
   readonly skipOnRestore?: true | undefined
   /**
+   * When `true`, server rendering drops this Command without reporting
+   * `ServerCommandIssued`.
+   */
+  readonly skipOnServer?: true | undefined
+  /**
    * The args Schema, for the log.
    *
    * @internal
@@ -1754,9 +1759,9 @@ export type AwaitsRefetch<C> = C extends Unmatched<infer _A, infer _E, infer R, 
   : C extends Issued<infer _Msg, infer R, infer _S, infer K, infer _SE> ? AwaitsRefetchOf<R, K>
   : never
 
-// `SourceE` is contravariant: `never` admits every issued Command.
+// `Source` and `SourceE` are contravariant: `never` admits every issued Command.
 type Awaitable =
-  | Issued<any, any, any, Kind, never>
+  | Issued<any, any, never, Kind, never>
   | Unmatched<any, any, any, Kind>
 
 type AwaitsRefetchOf<R, K> = [K] extends ["Effect"] ? [R] extends [never] ? {
@@ -1947,6 +1952,46 @@ export const skipOnRestore = <C extends Awaitable>(self: C): C =>
   )
 
 /**
+ * Marks a Command that server rendering is expected to drop, so it is not
+ * reported as `ServerCommandIssued`. The browser still runs it.
+ *
+ * **When to use**
+ *
+ * Use when `update` issues a Command the browser repeats after hydration,
+ * such as one the new state's `init` issues again. Read data the server
+ * renders from a query instead.
+ *
+ * **Details**
+ *
+ * Accepts issued and unmatched Commands; `match` and `map` preserve the
+ * marker. The server still logs a `CommandDropped` entry for it. Story
+ * tests can inspect its `skipOnServer` field. `Command.interrupt` needs no
+ * marker: the server ignores it, since nothing runs there to interrupt.
+ *
+ * **Example** (Restarting a tracker when a prop changes)
+ *
+ * ```ts import.meta.vitest
+ * import { Command } from "effect/ui"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Track = Command.make("Track", { args: { order: Schema.String } }, () => Effect.never)
+ *
+ * // In `update`: `$.run(Command.interrupt(Track)).run(track)`
+ * const track = Track.make({ order: "order-2" }).pipe(Command.skipOnServer)
+ * track.skipOnServer // => true
+ * ```
+ *
+ * @stability experimental
+ * @category mapping
+ * @since 4.2.2
+ */
+export const skipOnServer = <C extends Awaitable>(self: C): C =>
+  makeIssued(
+    { ...(self as unknown as Fields), skipOnServer: true },
+    UnmatchedTypeId in self
+  )
+
+/**
  * Issues a Command that interrupts the running and queued runs of another one.
  *
  * **When to use**
@@ -1961,7 +2006,8 @@ export const skipOnRestore = <C extends Awaitable>(self: C): C =>
  * a `queue` or `switch` run issued after the interrupt starts once the
  * interrupted run's cleanup has finished. With a pick of the Command's `group`
  * fields, only the runs of that group are interrupted. Without one, every run
- * of the Command the instance has is.
+ * of the Command the instance has is. Server rendering ignores it, since no
+ * Command runs there.
  *
  * **Example** (Cancelling an upload)
  *
@@ -2006,7 +2052,8 @@ export const interrupt = <Args, G extends string>(
  *
  * Data the server renders comes from a query: a query fetched by the
  * server's per-request cache. `init`'s Commands are dropped silently, since
- * the client runs them when it adopts the Model.
+ * the client runs them when it adopts the Model. So are Commands marked with
+ * `Command.skipOnServer`, and `Command.interrupt` is ignored.
  *
  * @stability experimental
  * @category problems

@@ -789,7 +789,8 @@ export interface CommandAwaiting extends InstanceBase {
 /**
  * A Command that never ran: dropped by the server, where no Command runs.
  * Only a Command from `update` is logged; `init`'s are dropped silently,
- * since the client runs them when it adopts.
+ * since the client runs them when it adopts. `Command.interrupt` is not
+ * logged.
  *
  * @stability experimental
  * @category models
