@@ -3326,8 +3326,11 @@ interface CacheInternals {
         | undefined
     } | undefined
   ) => void
-  /** Closes the fetch-free window: unwatched hydrated Failures go, raw ones included. */
-  readonly closeWindow: () => void
+  /**
+   * Closes the fetch-free window: unwatched hydrated Failures go, raw ones
+   * included. With `watched`, only the watched entries leave it.
+   */
+  readonly closeWindow: (watched?: boolean) => void
   readonly isWindowOpen: () => boolean
   /**
    * History restore: fills a cold entry from a snapshot's Success, stored
@@ -7119,7 +7122,48 @@ const buildCache = (
       if (def !== undefined) decodeRaw(def)
     }
   }
-  const closeWindow = (): void => {
+  const leaveWindow = (entry: Entry): void => {
+    entry.hydrated = false
+    if (entry.watchers.size === 0 && isBareFailure(entry.result)) {
+      entry.result = undefined
+      afterQuiet(entry)
+    }
+    // A watched stream query opens its stream, which the window held back.
+    if (entry.def.live !== undefined) {
+      const build = survivingBuild(entry)
+      if (build !== undefined) {
+        let path: string | undefined
+        for (const watcher of entry.watchers) {
+          if (watcher.build === build) {
+            path = watcher.path
+            break
+          }
+        }
+        ensureFetch(entry, "watch", build, undefined, path)
+      }
+    }
+    if (
+      entry.def.list !== undefined && entry.fetch === undefined &&
+      !hasLive(entry)
+    ) {
+      const deferredWatcher = entry.deferredWatcher
+      entry.deferredWatcher = undefined
+      entry.def.list.ops.heldLoadMore(
+        cacheEnv(),
+        entry,
+        "loadMore",
+        undefined,
+        deferredWatcher
+      )
+    }
+  }
+  const closeWindow = (watched?: boolean): void => {
+    if (watched) {
+      for (const entry of allEntries()) {
+        if (entry.hydrated && entry.watchers.size > 0) leaveWindow(entry)
+      }
+      return
+    }
     adopting = false
     // An entry made while the page was adopted gets its saved value now: as its
     // result, or under a Failure that has no previous Success.
@@ -7152,40 +7196,7 @@ const buildCache = (
       if (byKey.size === 0) raw.delete(name)
     }
     for (const entry of allEntries()) {
-      if (!entry.hydrated) continue
-      entry.hydrated = false
-      if (entry.watchers.size === 0 && isBareFailure(entry.result)) {
-        entry.result = undefined
-        afterQuiet(entry)
-      }
-      // A watched stream query opens its stream, which the window held back.
-      if (entry.def.live !== undefined) {
-        const build = survivingBuild(entry)
-        if (build !== undefined) {
-          let path: string | undefined
-          for (const watcher of entry.watchers) {
-            if (watcher.build === build) {
-              path = watcher.path
-              break
-            }
-          }
-          ensureFetch(entry, "watch", build, undefined, path)
-        }
-      }
-      if (
-        entry.def.list !== undefined && entry.fetch === undefined &&
-        !hasLive(entry)
-      ) {
-        const deferredWatcher = entry.deferredWatcher
-        entry.deferredWatcher = undefined
-        entry.def.list.ops.heldLoadMore(
-          cacheEnv(),
-          entry,
-          "loadMore",
-          undefined,
-          deferredWatcher
-        )
-      }
+      if (entry.hydrated) leaveWindow(entry)
     }
   }
   let emitted:

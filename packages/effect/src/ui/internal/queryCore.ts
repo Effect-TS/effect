@@ -340,11 +340,12 @@ export interface ShippedHydration {
 
 /**
  * Fills a cache that `Query.layer()` builds from the hydrating page's `~query`.
- * Its fetch-free window closes once `ready`, when given, calls back.
+ * When given, `ready` takes over its fetch-free window: `close(false)` closes it
+ * for the watched entries, `close(true)` for all of them.
  *
  * @internal
  */
-export type HydrateCache = (cache: Cache, ready?: (close: () => void) => void) => void
+export type HydrateCache = (cache: Cache, ready?: (close: (all: boolean) => void) => void) => void
 
 /** @internal */
 export const HydrateCache: Context.Reference<HydrateCache | undefined> = Context

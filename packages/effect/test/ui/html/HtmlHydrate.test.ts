@@ -1786,7 +1786,8 @@ describe("HtmlHydrate", () => {
       }).pipe(Effect.scoped))
 
     // Nothing is adopted, so the root's window closes before the Feature's `Query.layer()` cache is built, and the
-    // reader inherits that cache under a Layer of its own that a second gate holds.
+    // Feature's Layer settles a step later. The reader inherits that cache under a Layer of its own, which a second gate
+    // holds and which builds a private cache.
     it.effect("a late Query.layer() cache keeps a shipped Failure, and a shipped Success with staleTime 0, without fetching", () =>
       Effect.forEach([["fail", "failed"], ["fresh", "ada"]] as const, ([mode, shows]) =>
         Effect.gen(function*() {
@@ -1817,9 +1818,10 @@ describe("HtmlHydrate", () => {
               init: () => null,
               update: ($) => $.model,
               view: (h) => h.p(shown(h.queries.account))
-            }).pipe(Component.provide(Layer.effectDiscard(Effect.suspend(() =>
-              side.serving ? Effect.void : Effect.promise(() => childGate)
-            ))))
+            }).pipe(Component.provide(
+              Layer.effectDiscard(Effect.suspend(() => side.serving ? Effect.void : Effect.promise(() => childGate)))
+                .pipe(Layer.provide(Query.layer()))
+            ))
             const Settings = Html.component({
               name: "Settings",
               props: Page.props,
@@ -1827,8 +1829,7 @@ describe("HtmlHydrate", () => {
               message: Schema.Never
             }).make({
               init: () => ({ password: Redacted.make("") }),
-              update: ($) =>
-                $.model,
+              update: ($) => $.model,
               view: (h) => h.div(Line(h, { key: "l" }))
             })
             return Html.component({ name: "Workspace", model: Secret, message: Schema.Never }).make({
@@ -1837,7 +1838,9 @@ describe("HtmlHydrate", () => {
               view: (h) => h.main(Page.render(h, { key: "p", props: {}, fallback: () => h.p("loading page") }))
             }).pipe(Component.provide(
               Layer.merge(
-                Page.toLayer(Settings.pipe(Component.provide(Query.layer()))),
+                Page.toLayer(
+                  Settings.pipe(Component.provide(Layer.merge(Query.layer(), Layer.effectDiscard(Effect.yieldNow))))
+                ),
                 Layer.effectDiscard(Effect.suspend(() => side.gate))
               ).pipe(Layer.provideMerge(Account.layer), Layer.provideMerge(Query.layer()))
             ))

@@ -675,8 +675,9 @@ export const hydrating = (
           at: input.at,
           decodeSuccess: shipped()?.decodeRaw
         })
-        const done = () => windowClosed ? cache.closeWindow() : open.add(cache)
-        if (ready === undefined) done()
+        // While the root's window is open, the cache closes with it.
+        const done = (all: boolean) => windowClosed ? cache.closeWindow(!all) : all && open.add(cache)
+        if (ready === undefined) done(true)
         else ready(done)
       }
       const closeWindow = () => {

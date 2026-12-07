@@ -71,11 +71,12 @@ const settle = (
   }
 }
 
-// The fetch-free window of a `Query.layer()` cache a server-rendered build fills. It closes once that build and the
-// server-rendered builds that inherit the cache have settled and their readers have mounted.
+// The fetch-free window of a `Query.layer()` cache a server-rendered build fills. As that build and each
+// server-rendered build that inherits the cache settles and mounts its readers, the watched entries leave it. It
+// closes once all have, since only then does it know none of them read the cache.
 interface Window {
   holds: number
-  readonly close: () => void
+  readonly close: (all: boolean) => void
 }
 
 const windows = new WeakMap<object, Window>()
@@ -84,7 +85,7 @@ const holding = new WeakMap<Kernel.Env, { readonly tree: Kernel.Tree; readonly w
 
 const release = (held: Array<Window>): void => {
   for (const window of held.splice(0)) {
-    if (--window.holds === 0) window.close()
+    window.close(--window.holds === 0)
   }
 }
 
@@ -110,8 +111,6 @@ const buildContext = (
   addFinalizer(tree, ctx, scope, Effect.sync(() => release(held)))
   // A Feature's implementation may carry another build's `HydrateCache`, so an inner `ready` passes through it.
   return Context.add(ctx, queryCore.HydrateCache, (cache, ready = (close) => {
-    // The build's readers use its own cache, so it stops holding the one it inherited.
-    if (held[0] === inherited) release(held.splice(0, 1))
     const window = { holds: 1, close }
     windows.set(cache, window)
     held.push(window)
