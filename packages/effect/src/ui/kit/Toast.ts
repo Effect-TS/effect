@@ -501,12 +501,22 @@ const follow = (node: HTMLElement, options: SwipeOptions, report: Report) => {
   }
 }
 
+// Once the finite animations the ending style starts have run, or at once
+// without any. It waits until stopped, not while connected, so a host
+// detached for a moment doesn't strand the toast.
+const exit = (node: HTMLElement, report: Report) => {
+  const frame = frameOf(node.ownerDocument.defaultView)
+  let live = true
+  frame(() => whenFinished(() => [node], frame, () => live, () => report({ _tag: "FinishedExit" })))
+  return () => {
+    live = false
+  }
+}
+
 // Measures a toast and follows its swipes until it closes, then reports
 // when its exit transition has finished. `ending` follows the toast, so one
 // added again while it's ending is measured again, and its cut wait reports
-// nothing. It waits until interrupted, not while connected, so a host
-// detached for a moment doesn't strand the toast. `id` names the toast in
-// the log.
+// nothing. `id` names the toast in the log.
 const TrackToast = Mount.makeStream(
   "TrackToast",
   {
@@ -519,32 +529,14 @@ const TrackToast = Mount.makeStream(
   (node: HTMLElement, _args, changes) =>
     Stream.callback<Tracked>((queue) => {
       const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
-      const frame = frameOf(node.ownerDocument.defaultView)
-      let generation = 0
       let stop = () => {}
       return Effect.ensuring(
         Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             stop()
-            stop = () => {}
-            const mine = ++generation
-            if (next.ending) {
-              frame(() =>
-                whenFinished(
-                  () => [node],
-                  frame,
-                  () => mine === generation,
-                  () => report({ _tag: "FinishedExit" })
-                )
-              )
-            } else {
-              stop = follow(node, next, report)
-            }
+            stop = next.ending ? exit(node, report) : follow(node, next, report)
           })),
-        Effect.sync(() => {
-          generation++
-          stop()
-        })
+        Effect.sync(() => stop())
       )
     })
 )
