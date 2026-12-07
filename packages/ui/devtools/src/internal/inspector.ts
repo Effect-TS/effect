@@ -58,7 +58,6 @@ const walk = (
   if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
     return emit("unknown", before, after)
   }
-  // The encoder shares what an update kept, so most of a Model is the same object.
   if (before === after) return false
   if (Array.isArray(before) && Array.isArray(after)) {
     const length = Math.max(before.length, after.length)
@@ -159,23 +158,10 @@ const makeSession = (
   const active = new Set<InstanceState>()
   let app: string | undefined
   let last = -Infinity
-  // Records an `Open` ended, kept while the entry after it is.
-  let lost: Array<Mutable<Inspector.Record>> = []
-  // `Open` frames that closed something, kept while any older entry is held.
-  const opens: Array<MessageLog.WireOpen> = []
   // Instance numbers grow, so one above `settled` mounted since the last shown entry.
   let newest = -1
   let settled = -1
   const resolve = (_: string, seq: number) => entries.get(seq)
-
-  const pruneOpens = () => {
-    const first = entries.keys().next().value
-    if (first === undefined) {
-      opens.length = 0
-      return
-    }
-    while (opens.length > 0 && opens[0]!.seq < first) opens.shift()
-  }
 
   const link = (
     from: number,
@@ -257,8 +243,7 @@ const makeSession = (
   const droppable = (inst: InstanceState) =>
     inst.buffered === 0 && inst.records.length === 0 &&
     inst.children.size === 0 &&
-    (inst.info.unmounted !== undefined || inst.info.lost !== undefined ||
-      inst.info.mounted === undefined)
+    (inst.info.unmounted !== undefined || inst.info.mounted === undefined)
 
   const drop = (inst: InstanceState) => {
     const path = inst.info.path
@@ -446,8 +431,6 @@ const makeSession = (
         return
       }
       case "SubscriptionStarted": {
-        const prior = inst.subscriptions.get(entry.key)
-        if (prior !== undefined) close(prior, seq, "lost")
         const record = open(inst, {
           kind: "subscription",
           instance,
@@ -513,7 +496,6 @@ const makeSession = (
   const evict = (seq: number, entry: Entry, prune = true) => {
     // An end evicted with its issuer may be visited again.
     if (!entries.delete(seq)) return
-    if (opens.length > 0) pruneOpens()
     hidden.delete(seq)
     previous.delete(seq)
     for (const named of back.get(seq) ?? []) {
@@ -537,8 +519,6 @@ const makeSession = (
       if (record.issued !== undefined) runs.delete(runKey(record.issued))
       tally(record, -1)
       refresh(owner)
-      // A lost record can be another instance's last trace.
-      if (prune && droppable(owner)) drop(owner)
     }
     ended.delete(seq)
     if (entry._tag === "SessionStarted" || entry._tag === "FetchStarted") return
@@ -616,84 +596,15 @@ const makeSession = (
       for (const inst of instances.values()) inst.baseline = inst.latest
       for (const [seq, entry] of Array.from(entries)) evict(seq, entry)
       coalesced.clear()
-      opens.length = 0
-    }
-  }
-
-  const reconcile = (open: MessageLog.WireOpen) => {
-    const { seq } = open
-    const listed = new Set<string>(open.runs.map(runKey))
-    for (const instance of open.instances) listed.add("instance/" + instance)
-    for (const instance of open.layers) listed.add("layer/" + instance)
-    for (const { instance, key } of open.subscriptions) listed.add("sub/" + instance + "/" + key)
-    for (const start of open.mounts) listed.add("mount/" + start)
-    let changed = false
-    const lose = (record: Mutable<Inspector.Record>) => {
-      changed = true
-      amend(record, { end: seq, reason: "lost" })
-      lost.push(record)
-    }
-    for (const inst of Array.from(instances.values())) {
-      const { info } = inst
-      if (
-        inst.layer !== undefined && inst.layer.start! <= seq &&
-        !listed.has("layer/" + info.instance)
-      ) {
-        lose(inst.layer)
-        inst.layer = undefined
-      }
-      for (const [key, record] of inst.subscriptions) {
-        if (record.start! > seq || listed.has("sub/" + info.instance + "/" + key)) continue
-        lose(record)
-        inst.subscriptions.delete(key)
-      }
-      if (
-        info.mounted !== undefined && info.mounted <= seq &&
-        info.unmounted === undefined && info.lost === undefined &&
-        !listed.has("instance/" + info.instance)
-      ) {
-        changed = true
-        info.lost = seq
-        if (droppable(inst)) drop(inst)
-      }
-    }
-    for (const [start, record] of mounts) {
-      if (start > seq || listed.has("mount/" + start)) continue
-      lose(record)
-      mounts.delete(start)
-    }
-    for (const [key, record] of runs) {
-      if (record.end === undefined && record.issued!.seq <= seq && !listed.has(key)) lose(record)
-    }
-    const first = entries.keys().next().value
-    if (changed && first !== undefined && seq >= first) {
-      if (opens.length === 0 || opens[opens.length - 1]!.seq <= seq) {
-        opens.push(open)
-      } else {
-        const index = opens.findIndex((existing) => existing.seq > seq)
-        opens.splice(index, 0, open)
-      }
     }
   }
 
   return {
     session,
-    frames: function*() {
-      let at = 0
-      for (const entry of entries.values()) {
-        while (at < opens.length && opens[at]!.seq < entry.seq) {
-          yield opens[at++]!
-        }
-        yield entry
-      }
-      while (at < opens.length) yield opens[at++]!
-    },
-    reconcile,
+    frames: () => entries.values(),
     ingest: (entry: Entry) => {
       if (entry.seq <= last) return
       last = entry.seq
-      for (const record of lost) push(ended, entry.seq, record)
-      lost = []
       let transient = false
       if ("instance" in entry) newest = Math.max(newest, entry.instance)
       if (
@@ -745,18 +656,14 @@ export const make = (options: {
   readonly size?: number | undefined
   readonly isExcluded?: IsExcluded | undefined
 }): Inspector.Inspector & {
-  /** Every entry held, excluded and effective Open frames too, oldest first. */
-  readonly frames: (session: string) => Iterable<Entry | MessageLog.WireOpen>
+  /** Every entry held, excluded ones too, oldest first. */
+  readonly frames: (session: string) => Iterable<Entry>
 } => {
   const size = Math.max(1, options.size ?? 1_000)
   const sessions = new Map<string, ReturnType<typeof makeSession>>()
   return {
     ingest: (batch) => {
       for (const entry of batch) {
-        if (entry._tag === "Open") {
-          sessions.get(entry.session)?.reconcile(entry)
-          continue
-        }
         let state = sessions.get(entry.session)
         if (state === undefined) {
           state = makeSession(entry.session, size, options.isExcluded)

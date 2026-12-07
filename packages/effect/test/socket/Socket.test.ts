@@ -6,7 +6,6 @@ import * as Latch from "effect/Latch"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
-import * as TestClock from "effect/testing/TestClock"
 
 type EventType = "open" | "message" | "error" | "close"
 
@@ -16,7 +15,6 @@ class TestWebSocket implements Socket.WebSocketLike {
     Set<{ readonly listener: (event: Socket.WebSocketEvent) => void; readonly once: boolean }>
   >()
   readyState = 0
-  bufferedAmount = 0
   readonly closes: Array<ReadonlyArray<unknown>> = []
   // Like a global WebSocket, which only accepts 1000 and 3000-4999.
   rejectsCloseCode = false
@@ -59,9 +57,7 @@ class TestWebSocket implements Socket.WebSocketLike {
     if (args.length > 0 && this.rejectsCloseCode) throw new Error("InvalidAccessError")
     this.closes.push(args)
   }
-  send(data: string | Uint8Array): void {
-    this.bufferedAmount += data.length
-  }
+  send(): void {}
 }
 
 class PausableTestWebSocket extends TestWebSocket {
@@ -257,64 +253,6 @@ describe("Socket", () => {
         assert.deepStrictEqual(yield* pull, ["", "", "abc"])
         assert.strictEqual(ws.resumeCount, 1)
         assert.deepStrictEqual(ws.closes, [])
-      }))
-
-    it.effect("waits after a write until bufferedAmount falls below the writeHighWaterMark", () =>
-      Effect.gen(function*() {
-        const ws = new TestWebSocket(Latch.makeUnsafe(false))
-        ws.readyState = 1
-        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws), { writeHighWaterMark: 4 })
-        yield* socket.reader
-        const { write } = yield* socket.writer
-
-        yield* write("abc")
-        const blocked = yield* write("d").pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(16)
-        assert.isUndefined(blocked.pollUnsafe())
-
-        yield* write(new Socket.CloseEvent())
-        assert.deepStrictEqual(ws.closes, [[1000, undefined]])
-
-        ws.bufferedAmount = 3
-        yield* TestClock.adjust(16)
-        yield* Fiber.join(blocked)
-      }))
-
-    it.effect("releases writes waiting for room when the WebSocket starts closing", () =>
-      Effect.gen(function*() {
-        const ws = new TestWebSocket(Latch.makeUnsafe(false))
-        ws.readyState = 1
-        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws), { writeHighWaterMark: 4 })
-        yield* socket.reader
-        const { write } = yield* socket.writer
-
-        const sent = yield* write("abcd").pipe(Effect.forkChild({ startImmediately: true }))
-        const queued = yield* write("e").pipe(Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust(16)
-        assert.isUndefined(queued.pollUnsafe())
-
-        ws.readyState = 2
-        yield* TestClock.adjust(16)
-        yield* Fiber.join(sent)
-        yield* Fiber.join(queued)
-      }))
-
-    it.effect("sends to an empty socket with a writeHighWaterMark of 0, then waits until it drains", () =>
-      Effect.gen(function*() {
-        const ws = new TestWebSocket(Latch.makeUnsafe(false))
-        ws.readyState = 1
-        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws), { writeHighWaterMark: 0 })
-        yield* socket.reader
-        const { write } = yield* socket.writer
-
-        const blocked = yield* write("ab").pipe(Effect.forkChild({ startImmediately: true }))
-        assert.strictEqual(ws.bufferedAmount, 2)
-        yield* TestClock.adjust(16)
-        assert.isUndefined(blocked.pollUnsafe())
-
-        ws.bufferedAmount = 0
-        yield* TestClock.adjust(16)
-        yield* Fiber.join(blocked)
       }))
 
     for (

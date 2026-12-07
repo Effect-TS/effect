@@ -110,7 +110,7 @@ export const make = (options: Options) => {
       return Effect.gen(function*() {
         const pull = yield* Socket.readerString(socket)
         return yield* Effect.forever(Effect.map(pull, (chunks) => {
-          const batch: Array<MessageLog.WireEntry | MessageLog.WireOpen> = []
+          const batch: Array<MessageLog.WireEntry> = []
           for (const chunk of chunks) {
             const decoded = decodeWire(chunk)
             if (decoded._tag === "None") continue
@@ -134,10 +134,7 @@ export const make = (options: Options) => {
           }
           if (batch.length === 0) return
           inspector.ingest(batch)
-          for (const frame of batch) {
-            if (frame._tag === "Open") history.reconcile(frame)
-            else history.record(frame)
-          }
+          for (const frame of batch) history.record(frame)
           notify()
         }))
       }).pipe(Effect.ensuring(Effect.sync(() => {
@@ -251,7 +248,7 @@ export const make = (options: Options) => {
         if (started !== undefined) {
           Queue.offerUnsafe(outbox, JSON.stringify(started))
         }
-        // Excluded and effective Open frames too, so a late viewer converges with a live one.
+        // Excluded frames too, so the viewer's diffs match a live one's.
         for (const frame of inspector.frames(session.id)) {
           Queue.offerUnsafe(outbox, JSON.stringify(frame))
         }

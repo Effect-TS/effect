@@ -667,11 +667,9 @@ export const handlers = (server: Backend) => {
         instance,
         path: held.path,
         at: seq,
-        unmounted: held.unmounted !== undefined
-          ? "unmounted at #" + held.unmounted
-          : held.lost !== undefined
-          ? "unmounted in a gap of the log, by #" + held.lost
-          : undefined,
+        unmounted: held.unmounted === undefined
+          ? undefined
+          : "unmounted at #" + held.unmounted,
         model: held.model,
         props: held.props,
         queries: held.queries

@@ -1195,9 +1195,6 @@ const RunWire = {
  * value is unknown: two placeholders aren't known to be equal, and a value
  * that is one isn't known to have changed.
  *
- * An `Open` frame isn't an entry. It follows a gap in a session's entries
- * (see `WireOpen`).
- *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
@@ -1369,15 +1366,6 @@ export const Wire = Schema.Union([
   Schema.TaggedStruct("SubscriptionStopped", {
     ...InstanceWire,
     ...SubscriptionWire
-  }),
-  Schema.TaggedStruct("Open", {
-    session: Schema.String,
-    seq: Schema.Number,
-    instances: Schema.Array(Schema.Number),
-    layers: Schema.Array(Schema.Number),
-    subscriptions: Schema.Array(Schema.Struct({ instance: Schema.Number, key: Schema.String })),
-    mounts: Schema.Array(Schema.Number),
-    runs: Schema.Array(IssuedWire)
   })
 ])
 
@@ -1391,34 +1379,13 @@ export const Wire = Schema.Union([
 export type Wire = typeof Wire.Type
 
 /**
- * The Wire's form of an entry, without the `Hello` and `Open` frames.
+ * The Wire's form of an entry, without the `Hello` frame.
  *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
  */
-export type WireEntry = Exclude<Wire, { readonly _tag: "Hello" | "Open" }>
-
-/**
- * What a session has open as of its entry `seq`, sent after a gap in its
- * entries, such as a lost connection or entries skipped for a slow reader.
- *
- * **Details**
- *
- * It lists the mounted `instances`, the `instance` of each pending Layer,
- * the active Subscriptions, the running mounts by the `seq` of their
- * `MountStarted`, and the Command runs not yet ended by their `issued`.
- * The entries that began them were sent before it.
- *
- * A reader ends what it holds open that began at `seq` or before and isn't
- * listed: its end was in the gap. Ending something twice does nothing, so the
- * same frame can be read again.
- *
- * @stability experimental
- * @category Wire
- * @since 4.2.0
- */
-export type WireOpen = Extract<Wire, { readonly _tag: "Open" }>
+export type WireEntry = Exclude<Wire, { readonly _tag: "Hello" }>
 
 /**
  * A value the encoder sent in place of one it couldn't or mustn't send.
@@ -2486,8 +2453,6 @@ interface Sent {
   readonly id: number
   readonly seq: number
   readonly tag: WireEntry["_tag"]
-  readonly session: string
-  readonly instance: number | undefined
   readonly owner: string
   /**
    * Identifies frames that replace one another during replay. State frames
@@ -2498,89 +2463,12 @@ interface Sent {
   readonly frame: WireEntry
   /** The length of the frame as JSON. */
   readonly length: number
-  /**
-   * What the frame opens: `""` for the instance, a run's slot,
-   * `"mount/" + seq`, `"sub/" + key` or `"layer"`.
-   */
-  readonly opens: ReadonlyArray<string> | undefined
-  /** What the frame closes, named as in `opens`. */
-  readonly closes: string | undefined
-}
-
-const opensOf = (entry: WireEntry, slot: string): Array<string> | undefined => {
-  switch (entry._tag) {
-    case "Waiting":
-      return [""]
-    case "Mounted":
-    case "Update": {
-      const opens = [""]
-      entry.commands.forEach((command, index) => {
-        if (command._tag !== "Interrupt") opens.push(slot + "/" + index)
-      })
-      return opens
-    }
-    case "CommandStarted":
-    case "MountStarted":
-    case "SubscriptionStarted":
-    case "LayerPending":
-      return ["", slot]
-    default:
-      return undefined
-  }
-}
-
-const closesOf = (entry: WireEntry, slot: string): string | undefined => {
-  switch (entry._tag) {
-    case "Unmounted":
-      return ""
-    case "LayerReady":
-    case "LayerFailed":
-    case "SubscriptionStopped":
-    case "MountEnded":
-    case "Failed":
-    case "CommandEnded":
-    case "CommandInterrupted":
-    case "CommandDropped":
-      return slot === "" ? undefined : slot
-    default:
-      return undefined
-  }
-}
-
-// What a session has open as of `seq`, per instance, named as in `Sent.opens`.
-interface Boundary {
-  seq: number
-  readonly open: Map<number, Set<string>>
-}
-
-const openFrame = (session: string, { open, seq }: Boundary): WireOpen => {
-  const frame = {
-    _tag: "Open",
-    session,
-    seq,
-    instances: [] as Array<number>,
-    layers: [] as Array<number>,
-    subscriptions: [] as Array<{ instance: number; key: string }>,
-    mounts: [] as Array<number>,
-    runs: [] as Array<Issued>
-  } satisfies WireOpen
-  for (const [instance, keys] of open) {
-    for (const key of keys) {
-      if (key === "") frame.instances.push(instance)
-      else if (key === "layer") frame.layers.push(instance)
-      else if (key.startsWith("sub/")) frame.subscriptions.push({ instance, key: key.slice(4) })
-      else if (key.startsWith("mount/")) frame.mounts.push(Number(key.slice(6)))
-      else {
-        const slash = key.indexOf("/")
-        frame.runs.push({ seq: Number(key.slice(0, slash)), index: Number(key.slice(slash + 1)) })
-      }
-    }
-  }
-  return frame
 }
 
 // Frames are counted in UTF-16 code units, which is close enough for a memory cap.
 const replayBudget = 8 * 1024 * 1024
+// Wait to write while the WebSocket has at least this many bytes queued.
+const writeHighWaterMark = 1024 * 1024
 // Writing a frame stringifies and copies it on the app's thread, so a reader
 // that keeps up still gets at most this many bytes a second, after a burst.
 const writeRate = 8 * 1024 * 1024
@@ -2623,17 +2511,6 @@ const slotOf = (entry: WireEntry): string => {
       return "props"
     case "QueryChanged":
       return "query/" + entry.name
-    case "LayerPending":
-    case "LayerReady":
-    case "LayerFailed":
-      return "layer"
-    case "SubscriptionStarted":
-    case "SubscriptionStopped":
-      return "sub/" + entry.key
-    case "MountStarted":
-      return "mount/" + entry.seq
-    case "MountEnded":
-      return "mount/" + entry.started
     case "Failed":
     case "CommandStarted":
     case "CommandEnded":
@@ -2656,18 +2533,15 @@ const slotOf = (entry: WireEntry): string => {
  * Entries are encoded by `makeEncoded`. The Layer keeps the last `buffer`
  * frames (1,000 by default, up to about 8 MiB), which every new connection
  * receives after its `Hello`. It also retains older frames needed to
- * reconstruct mounted instances, their current state, waiting or running
- * commands, pending Layers, active Subscriptions and running mounts.
- * Retained command outcomes prevent completed commands from appearing as
- * waiting. Older history may be missing.
+ * reconstruct mounted instances, their current state, and waiting or running
+ * commands. Retained command outcomes prevent completed commands from
+ * appearing as waiting. Older history may be missing.
  *
  * Frames are sent as the WebSocket drains, waiting while 1 MiB or more is
  * buffered, and at about 8 MiB a second at most, as each write takes the
  * app's thread. A frame that leaves the buffer before it is sent is skipped,
  * and never stringified, so a slow reader gets the latest state with gaps in
- * its history. After a gap that may have ended something, and on every new
- * connection, each session that lost frames sends an `Open` frame, so the
- * reader ends what it holds open that the gap ended.
+ * its history.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2709,12 +2583,6 @@ export const socket = (url: string, options?: {
       // Retained frames past `cursor`, newest first, sent before `replay`.
       // `undefined` when a frame left `replay` unsent, so it must be rebuilt.
       let backlog: Array<Sent> | undefined
-      // What each session had open when its last frame left `replay`.
-      const boundaries = new Map<string, Boundary>()
-      // Sessions owing an `Open`, sent after the retained frames.
-      const gaps = new Set<string>()
-      // Whether any connection has sent a frame, so a reader may hold something.
-      let delivered = false
       const wake = Latch.makeUnsafe(false)
       // Bytes written beyond `writeRate`, as of `paidAt`.
       let owed = 0
@@ -2729,8 +2597,6 @@ export const socket = (url: string, options?: {
         })
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
-      const isStart = (tag: WireEntry["_tag"]) =>
-        tag === "LayerPending" || tag === "SubscriptionStarted" || tag === "MountStarted"
       const issues = (owner: string, slot: string) => {
         for (const run of pending.get(owner) ?? []) {
           if (run.startsWith(slot + "/")) return true
@@ -2743,12 +2609,8 @@ export const socket = (url: string, options?: {
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
         if (tag === "Unmounted") return void live.delete(owner)
         let kept = live.get(owner)
-        if (kept === undefined) {
-          // A Layer can be pending before the instance logs any state.
-          if (!isState(tag) && !isStart(tag)) return
-          live.set(owner, kept = new Map())
-        }
         if (isState(tag)) {
+          if (kept === undefined) live.set(owner, kept = new Map())
           // State frames include props and query results, superseding earlier
           // changes. Keep Mounted to establish the instance, and older state
           // frames only while they are needed to restore queued commands.
@@ -2766,11 +2628,11 @@ export const socket = (url: string, options?: {
             ) kept.delete(at)
           }
           kept.set(slot, sent)
-        } else if (slot === "") {
+        } else if (kept === undefined || slot === "") {
           return
         } else if (
           tag === "CommandStarted" || tag === "PropsChanged" ||
-          tag === "QueryChanged" || isStart(tag) ||
+          tag === "QueryChanged" ||
           // A run's end is kept while the frame that issued it is, so
           // replaying that frame doesn't open the run again.
           kept.has(slot.slice(0, slot.indexOf("/")))
@@ -2778,37 +2640,7 @@ export const socket = (url: string, options?: {
         else kept.delete(slot)
       }
 
-      const fold = ({ closes, instance, opens, seq, session }: Sent) => {
-        let at = boundaries.get(session)
-        if (at === undefined) boundaries.set(session, at = { seq, open: new Map() })
-        at.seq = seq
-        if (instance === undefined) return
-        let keys = at.open.get(instance)
-        if (opens !== undefined) {
-          if (keys === undefined) at.open.set(instance, keys = new Set())
-          for (const key of opens) keys.add(key)
-        } else if (keys !== undefined && closes !== undefined) {
-          // An unmount ends the instance, its Layer and its Subscriptions,
-          // and leaves its runs and mounts to end on their own.
-          if (closes === "") {
-            for (const key of keys) {
-              if (key === "" || key === "layer" || key.startsWith("sub/")) keys.delete(key)
-            }
-          } else keys.delete(closes)
-          if (keys.size === 0) at.open.delete(instance)
-        }
-      }
-
-      const evict = (sent: Sent) => {
-        fold(sent)
-        if (sent.id > cursor) {
-          backlog = undefined
-          if (delivered && sent.closes !== undefined) gaps.add(sent.session)
-        }
-        keep(sent)
-      }
-
-      const next = (): { readonly id: number; readonly frame: Wire } | undefined => {
+      const next = (): Sent | undefined => {
         if (backlog === undefined) {
           backlog = []
           for (const sent of sessions.values()) {
@@ -2823,11 +2655,6 @@ export const socket = (url: string, options?: {
         }
         const sent = backlog.pop()
         if (sent !== undefined) return sent
-        // Every frame up to the session's `Open` has been sent or skipped.
-        for (const session of gaps) {
-          gaps.delete(session)
-          return { id: cursor, frame: openFrame(session, boundaries.get(session)!) }
-        }
         // Ids in `replay` are consecutive, and every retained frame precedes it.
         const first = replay[0]
         return first === undefined
@@ -2857,14 +2684,10 @@ export const socket = (url: string, options?: {
                 id: ++nextId,
                 seq: encoded.seq,
                 tag: encoded._tag,
-                session: encoded.session,
-                instance: "instance" in encoded ? encoded.instance : undefined,
                 owner,
                 slot,
                 frame: encoded,
-                length,
-                opens: opensOf(encoded, slot),
-                closes: closesOf(encoded, slot)
+                length
               })
               replayLength += length
               // `size` is at least 1, and the newest frame stays whatever its size.
@@ -2874,7 +2697,8 @@ export const socket = (url: string, options?: {
               ) {
                 const oldest = replay.shift()!
                 replayLength -= oldest.length
-                evict(oldest)
+                if (oldest.id > cursor) backlog = undefined
+                keep(oldest)
               }
             }
             wake.openUnsafe()
@@ -2883,31 +2707,45 @@ export const socket = (url: string, options?: {
       )
 
       const connection = Effect.gen(function*() {
-        const ws = yield* Socket.makeWebSocket(url, {
-          writeHighWaterMark: 1024 * 1024
-        })
+        const makeWs = yield* Socket.WebSocketConstructor
+        let rawWs: Socket.WebSocketLike | undefined
+        const ws = yield* Socket.fromWebSocket(
+          Effect.acquireRelease(
+            Effect.sync(() => (rawWs = makeWs(url))),
+            (socket) =>
+              Effect.sync(() => {
+                if (rawWs === socket) rawWs = undefined
+                socket.close(1000)
+              })
+          )
+        )
         const writer = yield* ws.writer
         const reader = yield* ws.reader
         cursor = 0
         backlog = undefined
-        // The reader may hold what earlier connections sent.
-        if (delivered) { for (const session of boundaries.keys()) gaps.add(session) }
         yield* writer.write(hello)
+        const drain = Effect.whileLoop({
+          while: () =>
+            rawWs !== undefined &&
+            rawWs.readyState === 1 &&
+            ((rawWs as { readonly bufferedAmount?: number }).bufferedAmount ?? 0) >= writeHighWaterMark,
+          body: () => Effect.sleep("16 millis"),
+          step: () => {}
+        })
         // Writes wait while the socket is congested, so frames that pile up
         // meanwhile are coalesced by `keep` rather than queued.
-        const send = Effect.suspend(() => {
-          const sent = next()
-          if (sent === undefined) {
-            wake.closeUnsafe()
-            return wake.await
-          }
-          // A write can succeed and still be lost with the connection, so the
-          // next connection's `Open` frames make up for it.
-          cursor = sent.id
-          delivered = true
-          const frame = JSON.stringify(sent.frame)
-          return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
-        })
+        const send = drain.pipe(
+          Effect.andThen(Effect.suspend(() => {
+            const sent = next()
+            if (sent === undefined) {
+              wake.closeUnsafe()
+              return wake.await
+            }
+            cursor = sent.id
+            const frame = JSON.stringify(sent.frame)
+            return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
+          }))
+        )
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.
           Effect.forever(send, { disableYield: true }),

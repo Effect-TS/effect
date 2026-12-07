@@ -9,18 +9,12 @@ export interface Held {
   readonly props: unknown
   readonly queries: unknown
   readonly unmounted?: number | undefined
-  readonly lost?: number | undefined
-}
-
-interface HeldState extends Held {
-  readonly since: number
 }
 
 export type State = (path: string) => BrowserHost.Recorded | undefined
 
 export interface History {
   readonly record: (entry: Entry) => void
-  readonly reconcile: (open: MessageLog.WireOpen) => void
   readonly clear: (session: string, upTo: number) => void
   readonly drop: (session: string) => void
   readonly holds: (session: string, seq: number) => boolean
@@ -28,7 +22,7 @@ export interface History {
   readonly entry: (session: string, seq: number) => Entry | undefined
   /** Retained cause of a held shown `PropsChanged`, even after eviction. */
   readonly cause: (session: string, seq: number) => Entry | undefined
-  /** The last seq recorded or reconciled, excluded entries included. */
+  /** The last seq recorded, excluded entries included. */
   readonly latest: (session: string) => number | undefined
   /**
    * Why a seq up to `latest` isn't held: older than every entry kept, in a
@@ -52,24 +46,21 @@ const merge = (queries: unknown, name: string, result: unknown) =>
     : { ...(queries as object | undefined), [name]: result }
 
 const apply = (
-  states: Map<number, HeldState>,
+  states: Map<number, Held>,
   entry: Entry,
   keepUnmounted: boolean
 ) => {
   switch (entry._tag) {
     case "Waiting":
     case "Mounted":
-    case "Update": {
-      const prior = states.get(entry.instance)
+    case "Update":
       states.set(entry.instance, {
         path: entry.path,
         props: entry.props,
         model: entry.model,
-        queries: entry.queries ?? prior?.queries,
-        since: prior?.since ?? entry.seq
+        queries: entry.queries ?? states.get(entry.instance)?.queries
       })
       return
-    }
     case "PropsChanged": {
       const held = states.get(entry.instance)
       if (held !== undefined) {
@@ -93,25 +84,6 @@ const apply = (
         states.set(entry.instance, { ...held, unmounted: entry.seq })
       } else states.delete(entry.instance)
       return
-    }
-  }
-}
-
-const applyLost = (
-  states: Map<number, HeldState>,
-  seq: number,
-  instances: ReadonlyArray<number>,
-  keepUnmounted: boolean
-) => {
-  for (const instance of instances) {
-    const held = states.get(instance)
-    if (held === undefined) continue
-    if (keepUnmounted) {
-      if (held.unmounted === undefined && held.lost === undefined) {
-        states.set(instance, { ...held, lost: seq })
-      }
-    } else if (held.since <= seq) {
-      states.delete(instance)
     }
   }
 }
@@ -163,7 +135,7 @@ const carryQueries = (
 }
 
 const makeSession = (size: number) => {
-  const base = new Map<number, HeldState>()
+  const base = new Map<number, Held>()
   const entries = new Map<number, Entry>()
   const shown = new Set<number>()
   const causes = new Map<number, Entry>()
@@ -171,11 +143,8 @@ const makeSession = (size: number) => {
   const coalesced = new Map<number, Map<string, Entry>>()
   // Ranges of seqs that never arrived, kept until older than the entries held.
   const gaps: Array<readonly [number, number]> = []
-  // Instances lost at an `Open` boundary, ordered by seq, pruned with `floor`.
-  const boundaries: Array<{ readonly seq: number; readonly instances: Array<number> }> = []
   let floor = -Infinity
   let last = -Infinity
-  let reconciled = -Infinity
   // Instance numbers grow, so one above `settled` mounted since the last shown entry.
   let newest = -1
   let settled = -1
@@ -194,15 +163,7 @@ const makeSession = (size: number) => {
         if (entry === oldest) kept.delete(key)
       }
     }
-    while (boundaries.length > 0 && boundaries[0]!.seq < oldest.seq) {
-      const boundary = boundaries.shift()!
-      applyLost(base, boundary.seq, boundary.instances, false)
-    }
     apply(base, oldest, false)
-    while (boundaries.length > 0 && boundaries[0]!.seq <= oldest.seq) {
-      const boundary = boundaries.shift()!
-      applyLost(base, boundary.seq, boundary.instances, false)
-    }
     while (gaps.length > 0 && gaps[0]![1] < floor) gaps.shift()
   }
   const exclude = (entry: Entry & { readonly instance: number }) => {
@@ -242,18 +203,9 @@ const makeSession = (size: number) => {
   }
   const fold = (seq: number) => {
     const states = new Map(base)
-    let at = 0
     for (const entry of entries.values()) {
       if (entry.seq > seq) break
-      while (at < boundaries.length && boundaries[at]!.seq < entry.seq) {
-        const boundary = boundaries[at++]!
-        applyLost(states, boundary.seq, boundary.instances, true)
-      }
       apply(states, entry, true)
-    }
-    while (at < boundaries.length && boundaries[at]!.seq <= seq) {
-      const boundary = boundaries[at++]!
-      applyLost(states, boundary.seq, boundary.instances, true)
     }
     return states
   }
@@ -283,63 +235,28 @@ const makeSession = (size: number) => {
         drop(oldest)
       }
     },
-    reconcile: (open: MessageLog.WireOpen) => {
-      if (open.seq > reconciled) reconciled = open.seq
-      const listed = new Set(open.instances)
-      if (open.seq <= floor) {
-        for (const [instance, held] of base) {
-          if (held.since <= open.seq && !listed.has(instance)) {
-            base.delete(instance)
-          }
-        }
-        return
-      }
-      const closed: Array<number> = []
-      for (const [instance, held] of fold(open.seq)) {
-        if (
-          held.unmounted === undefined && held.lost === undefined &&
-          !listed.has(instance)
-        ) closed.push(instance)
-      }
-      if (closed.length === 0) return
-      for (let i = boundaries.length - 1; i >= 0; i--) {
-        if (boundaries[i]!.seq === open.seq) {
-          boundaries[i]!.instances.push(...closed)
-          return
-        }
-        if (boundaries[i]!.seq < open.seq) {
-          boundaries.splice(i + 1, 0, { seq: open.seq, instances: closed })
-          return
-        }
-      }
-      boundaries.unshift({ seq: open.seq, instances: closed })
-    },
     clear: (upTo: number) => {
       for (const oldest of entries.values()) {
         if (oldest.seq > upTo) break
         drop(oldest)
       }
-      while (boundaries.length > 0 && boundaries[0]!.seq <= upTo) {
-        const boundary = boundaries.shift()!
-        applyLost(base, boundary.seq, boundary.instances, false)
-      }
     },
     holds: (seq: number) => shown.has(seq),
     entry: (seq: number) => entries.get(seq),
     cause: (seq: number) => causes.get(seq),
-    latest: () => Math.max(last, reconciled),
+    latest: () => last,
     missing: (seq: number) =>
       seq <= floor
         ? "evicted" as const
-        : seq > last || gaps.some(([from, to]) => from <= seq && seq <= to)
+        : gaps.some(([from, to]) => from <= seq && seq <= to)
         ? "skipped" as const
         : "excluded" as const,
     at: (seq: number): State => {
       const states = fold(seq)
       const byPath = new Map<string, BrowserHost.Recorded>()
       for (const instance of Array.from(states.keys()).sort((a, b) => a - b)) {
-        const { lost, path, since: _, unmounted, ...recorded } = states.get(instance)!
-        if (unmounted === undefined && lost === undefined) {
+        const { path, unmounted, ...recorded } = states.get(instance)!
+        if (unmounted === undefined) {
           byPath.set(path, recorded as BrowserHost.Recorded)
         }
       }
@@ -372,13 +289,8 @@ const makeSession = (size: number) => {
       }
       return (path) => byPath.get(path)
     },
-    instanceAt: (seq: number, instance: number): Held | "outside" | undefined => {
-      if (seq < floor) return "outside"
-      const held = fold(seq).get(instance)
-      if (held === undefined) return undefined
-      const { since: _, ...rest } = held
-      return rest
-    }
+    instanceAt: (seq: number, instance: number): Held | "outside" | undefined =>
+      seq < floor ? "outside" : fold(seq).get(instance)
   }
 }
 
@@ -391,9 +303,6 @@ export const make = (size: number): History => {
         sessions.set(entry.session, session = makeSession(size))
       }
       session.record(entry)
-    },
-    reconcile: (open) => {
-      sessions.get(open.session)?.reconcile(open)
     },
     clear: (session, upTo) => {
       sessions.get(session)?.clear(upTo)

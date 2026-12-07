@@ -54,7 +54,6 @@ export interface Options {
   readonly server?: string | undefined
   readonly webMcp?: boolean | WebMcpOptions | undefined
   readonly fields?: ReadonlyArray<string> | undefined
-  readonly maxEntryBytes?: number | undefined
   /** `false` mounts no overlay iframe. The log, roots, WebMCP and server stay. */
   readonly panel?: boolean | undefined
 }
@@ -161,8 +160,6 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         options.size ?? (typeof page.size === "number" ? page.size : 1_000)
       )
       const fields = fieldNames(options.fields ?? page.fields)
-      const maxEntryBytes = options.maxEntryBytes ??
-        (typeof page.maxEntryBytes === "number" ? page.maxEntryBytes : undefined)
       const modelContext = options.webMcp === false
         ? undefined
         : WebMcp.modelContext()
@@ -642,7 +639,8 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           inspector.ingest(batch)
           notify()
           return PubSub.publish(changes, undefined)
-        }), { maxEntryBytes })
+        })
+      )
       const record = (entry: MessageLog.Entry) => {
         if (isFailure(entry)) failures++
         history.record(entry)
@@ -660,10 +658,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
       }
       if (server !== undefined) {
         const sent = yield* Layer.build(
-          MessageLog.socket(Control.socketUrl(server, "/log"), {
-            buffer: size,
-            maxEntryBytes
-          })
+          MessageLog.socket(Control.socketUrl(server, "/log"), { buffer: size })
         )
         logs.push(Context.get(sent, MessageLog.MessageLog))
         yield* Remote.connect(Control.socketUrl(server, "/control"), {

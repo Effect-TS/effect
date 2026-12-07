@@ -800,11 +800,6 @@ export interface WebSocketEvent {
  */
 export interface WebSocketLike {
   readonly readyState: number
-  /**
-   * Bytes queued by `send` but not yet transmitted. Read when the socket has
-   * a `writeHighWaterMark`.
-   */
-  readonly bufferedAmount?: number | undefined
   addEventListener(
     type: "open" | "message" | "error" | "close",
     listener: (event: WebSocketEvent) => void,
@@ -914,7 +909,6 @@ export const makeWebSocket = (url: string | Effect.Effect<string>, options?: {
   readonly protocols?: string | Array<string> | undefined
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly highWaterMark?: number | undefined
-  readonly writeHighWaterMark?: number | undefined
 }): Effect.Effect<Socket, never, WebSocketConstructor> =>
   WebSocketConstructor.use((makeWs) =>
     fromWebSocket(
@@ -964,17 +958,10 @@ const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
  * is discarded, and the WebSocket is closed with code 1008, or without a code
  * where the runtime rejects 1008.
  *
- * By default writes never wait, so a slow peer lets `bufferedAmount` grow
- * without limit. With a `writeHighWaterMark`, a write that leaves
- * `bufferedAmount` at or above it waits until it falls below, checking every
- * 16 milliseconds, or until the WebSocket stops being open. A limit of 0 or
- * less waits until the buffer is empty. Closing never waits.
- *
  * **Gotchas**
  *
  * The buffer can hold the `highWaterMark` plus one frame, so pair the limit
- * with the transport's maximum payload size. A frame larger than the
- * `writeHighWaterMark` is still sent once the buffer has room.
+ * with the transport's maximum payload size.
  *
  * @stability unstable
  * @category constructors
@@ -985,7 +972,6 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
   options?: {
     readonly openTimeout?: Duration.Input | undefined
     readonly highWaterMark?: number | undefined
-    readonly writeHighWaterMark?: number | undefined
     /** Set to true for a single connection that cannot be reacquired. Defaults to false. */
     readonly disableReconnects?: boolean | undefined
   } | undefined
@@ -1222,44 +1208,26 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
       )
       : connect
 
-    // An empty buffer is never full, so a limit of 0 waits for each write to drain.
-    const writeHighWaterMark = options?.writeHighWaterMark === undefined
-      ? undefined
-      : Math.max(1, options.writeHighWaterMark)
-    const full = (ws: WebSocketLike) =>
-      writeHighWaterMark !== undefined && currentWS === ws && ws.readyState === 1 &&
-      (ws.bufferedAmount ?? 0) >= writeHighWaterMark
-    // WebSockets have no drain event, so poll `bufferedAmount`.
-    const drained = (ws: WebSocketLike): Effect.Effect<void> =>
-      Effect.whileLoop({
-        while: () => full(ws),
-        body: () => Effect.sleep(16),
-        step: constVoid
-      })
-
     const write = (chunk: Uint8Array | string | CloseEvent): Effect.Effect<void, SocketError> =>
       Effect.suspend(() => {
         if (terminalError !== undefined) return Effect.fail(terminalError)
         const ws = currentWS
         if (ws === undefined) return latch.whenOpen(write(chunk))
-        const close = isCloseEvent(chunk)
-        // Another writer filled the buffer: wait, then write to whichever socket is current.
-        if (!close && full(ws)) return Effect.andThen(drained(ws), write(chunk))
         try {
-          if (close) {
+          if (isCloseEvent(chunk)) {
             ws.close(chunk.code, chunk.reason)
           } else {
             ws.send(chunk as string | Uint8Array<ArrayBuffer>)
           }
+          return Effect.void
         } catch (cause) {
           return Effect.fail(new SocketError({ reason: new SocketWriteError({ cause }) }))
         }
-        return !close && full(ws) ? drained(ws) : Effect.void
       })
     const writeAll = (
       chunks: NonEmptyReadonlyArray<Uint8Array | string>
     ): Effect.Effect<void, SocketError> =>
-      writeHighWaterMark !== undefined ? Effect.forEach(chunks, write, { discard: true }) : Effect.suspend(() => {
+      Effect.suspend(() => {
         if (terminalError !== undefined) return Effect.fail(terminalError)
         const ws = currentWS
         if (ws === undefined) return latch.whenOpen(writeAll(chunks))
@@ -1295,7 +1263,6 @@ export const makeWebSocketChannel = <IE = never>(
     readonly protocols?: string | Array<string> | undefined
     readonly headers?: Readonly<Record<string, string>> | undefined
     readonly highWaterMark?: number | undefined
-    readonly writeHighWaterMark?: number | undefined
   }
 ): Channel.Channel<
   NonEmptyReadonlyArray<Uint8Array>,
@@ -1326,7 +1293,6 @@ export const layerWebSocket: (
     readonly protocols?: string | Array<string> | undefined
     readonly headers?: Readonly<Record<string, string>> | undefined
     readonly highWaterMark?: number | undefined
-    readonly writeHighWaterMark?: number | undefined
   } | undefined
 ) => Layer.Layer<Socket, never, WebSocketConstructor> = flow(makeWebSocket, Layer.effect(Socket))
 

@@ -252,8 +252,6 @@ export const statusesOf = (
   }
   if (summary.unmounted !== undefined) {
     statuses.push({ text: "unmounted", tone: "bad" })
-  } else if (summary.lost !== undefined) {
-    statuses.push({ text: "unmounted in a gap", tone: "bad" })
   }
   return statuses
 }
@@ -361,8 +359,6 @@ export type Step =
     readonly ref: Ref
     readonly selected: boolean
     readonly after: number | undefined
-    /** The end was in a gap of the log, at `ref` or before. */
-    readonly lost: boolean
   }
   | { readonly _tag: "Running"; readonly since: Ref | undefined }
   | { readonly _tag: "Result"; readonly ref: Ref }
@@ -411,17 +407,14 @@ const runSteps = (
     return steps
   }
   const end = refOf(session, run.end)
-  const lost = run.reason === "lost"
   steps.push({
     _tag: "End",
     ref: end,
     selected: run.end === selected,
-    after: lost || end.entry._tag === "Outside" ? undefined : end.entry.at - issuing.at,
-    lost
+    after: end.entry._tag === "Outside" ? undefined : end.entry.at - issuing.at
   })
   if (
-    !lost && end.entry._tag === "CommandInterrupted" &&
-    end.entry.causedBy !== undefined
+    end.entry._tag === "CommandInterrupted" && end.entry.causedBy !== undefined
   ) {
     steps.push({ _tag: "CausedBy", ref: refOf(session, end.entry.causedBy) })
   }
@@ -719,8 +712,7 @@ export const reasonText: { readonly [R in Inspector.Reason]: string } = {
   switch: "interrupted (switch)",
   unmount: "interrupted (unmount)",
   layer: "interrupted (layer)",
-  self: "interrupted (self)",
-  lost: "ended in a gap"
+  self: "interrupted (self)"
 }
 
 export const reasonTone: { readonly [R in Inspector.Reason]: "ok" | "bad" } = {
@@ -735,6 +727,5 @@ export const reasonTone: { readonly [R in Inspector.Reason]: "ok" | "bad" } = {
   switch: "bad",
   unmount: "bad",
   layer: "bad",
-  self: "bad",
-  lost: "bad"
+  self: "bad"
 }

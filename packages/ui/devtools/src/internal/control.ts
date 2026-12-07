@@ -121,7 +121,6 @@ export const fromPage = (): {
   readonly url?: unknown
   readonly size?: unknown
   readonly fields?: unknown
-  readonly maxEntryBytes?: unknown
 } => {
   const content = document.querySelector<HTMLMetaElement>(
     "meta[name=\"" + metaName + "\"]"

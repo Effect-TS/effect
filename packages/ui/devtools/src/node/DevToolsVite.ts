@@ -72,12 +72,6 @@ export interface Options extends DevToolsServer.Options {
    * Off unless set.
    */
   readonly workbench?: WorkbenchOptions | undefined
-  /**
-   * Sends a Model or message over this many bytes as
-   * `{ "~truncated": bytes }`, in the overlay and to the server. No limit by
-   * default.
-   */
-  readonly maxEntryBytes?: number | undefined
 }
 
 /**
@@ -292,10 +286,9 @@ const reasonOf = (error: unknown): string =>
  * **Details**
  *
  * The plugin applies to `vite dev` only, not to builds, previews or Vitest.
- * It adds a `<meta>` tag with the server's URL, `size`, `fields` and
- * `maxEntryBytes` to each HTML page Vite serves, and `DevTools` reads it so
- * the page sends its frames there, takes the server's requests and shows the
- * same fields. If the port
+ * It adds a `<meta>` tag with the server's URL, `size` and `fields` to each
+ * HTML page Vite serves, and `DevTools` reads it so the page sends its frames
+ * there, takes the server's requests and shows the same fields. If the port
  * is taken, the plugin warns and omits the tag. Vite continues without the
  * DevTools server, avoiding an automatic connection to another project's server.
  *
@@ -442,12 +435,7 @@ export const plugin = (options?: Options): Plugin => {
           tag: "meta",
           attrs: {
             name: metaName,
-            content: JSON.stringify({
-              url,
-              size,
-              fields,
-              maxEntryBytes: options?.maxEntryBytes
-            })
+            content: JSON.stringify({ url, size, fields })
           },
           injectTo: "head"
         })
