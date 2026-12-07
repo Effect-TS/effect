@@ -155,8 +155,13 @@ export const make = (
 ): Hydration => {
   const deferred = new Set(state["~deferred"])
   const adopting = new WeakSet<Kernel.Instance>()
-  // Instances at a deferred slot of the server render, and those their first render mounts.
-  const unshipped = new WeakSet<Kernel.Instance>()
+  // The slots, by record, of the deferred instances the server rendered: a deferred path placed in its adopted
+  // owner's first render, or any child placed in such an instance's first render. An instance that resolves late,
+  // as a Feature does, keeps its slot; a remount at the same path gets a new record. The root has none, so is its own.
+  const unshipped = new WeakSet<object>()
+  const fromServer = (inst: Kernel.Instance) => adopting.has(inst) || unshipped.has(inst.at ?? inst)
+  const firstSlot = (owner: Kernel.Instance, path: string) =>
+    owner.rendered === undefined && (adopting.has(owner) ? deferred.has(path) : fromServer(owner))
   const decoded = new Map<string, Decoded | undefined>()
   if (root !== undefined) {
     decoded.set(root[0], Exit.isSuccess(root[1]) ? root[1].value : undefined)
@@ -253,6 +258,7 @@ export const make = (
   ) => {
     const view = rec.v as View.Child<any, any>
     const path = (at || owner.path) + "/" + segment(view)
+    if (firstSlot(owner, path)) unshipped.add(rec)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
@@ -328,7 +334,7 @@ export const make = (
             ? (state["~status"] as Record<string, string> | undefined)
               ?.[inst.path] ?? "Ready"
             : undefined
-        tree.fromServer = (inst) => adopting.has(inst) || unshipped.has(inst)
+        tree.fromServer = fromServer
         // A bound child whose served state decodes later starts once it has.
         const defer = tree.defer
         tree.defer = (owner, rec, path, component, go) => {
@@ -411,13 +417,9 @@ export const make = (
           settled()
         }
       }
-      // A later instance at the same path, mounted once its parent has rendered, is the client's own.
+      // For the root, and a child placed without the host's `hold`.
       const parent = inst.parent
-      if (
-        parent === undefined
-          ? pass && deferred.has(path)
-          : parent.rendered === undefined && (adopting.has(parent) ? deferred.has(path) : unshipped.has(parent))
-      ) unshipped.add(inst)
+      if (parent === undefined ? pass && deferred.has(path) : firstSlot(parent, path)) unshipped.add(inst.at ?? inst)
       let got: Decoded | undefined
       if (!serves(parent, path)) return undefined
       if (decoded.has(path)) {
