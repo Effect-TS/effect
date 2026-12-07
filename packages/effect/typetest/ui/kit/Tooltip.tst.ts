@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { type Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Tooltip, type TooltipProvider } from "effect/ui/kit"
+import { Tooltip, type TooltipEvents, type TooltipProvider } from "effect/ui/kit"
 import { describe, expect, it } from "tstyche"
 
 const Msg = UiSchema.TaggedEnum({ Clicked: {} })
@@ -80,6 +80,30 @@ describe("Tooltip", () => {
             expect(tooltip.positioner).type.not.toBeCallableWith(h.span)
             expect(tooltip.popup).type.not.toBeCallableWith(h.span)
             expect(tooltip.arrow).type.not.toBeCallableWith(h.span)
+            return tooltip.trigger(h.button)
+          }
+        })
+    })
+  })
+
+  it("RequestedOpen carries the id of a trigger that has one", () => {
+    expect<Extract<TooltipEvents, { readonly _tag: "RequestedOpen" }>["triggerId"]>().type.toBe<string | undefined>()
+  })
+
+  it("takes a triggerId prop, and keeps one-trigger usage as it was", () => {
+    Html.component({
+      name: "App",
+      model: Schema.Null,
+      message: Msg
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        Tooltip(h, {
+          key: "t",
+          props: { open: true, triggerId: "a" },
+          view: (tooltip) => {
+            expect(tooltip.trigger(h.button.attr("id", "a"))).type.toBe<Button>()
             return tooltip.trigger(h.button)
           }
         })

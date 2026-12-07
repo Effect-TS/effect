@@ -591,3 +591,104 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.strictEqual(root.model()!.rowClicks, 1)
     }).pipe(Effect.scoped))
 })
+
+const SharedMessage = UiSchema.TaggedEnum({
+  RequestedOpenFor: { id: Schema.NullOr(Schema.String) },
+  RequestedClose: {}
+})
+
+// One tooltip for three triggers, open for the first.
+const Shared = Html.component({
+  name: "Shared",
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    trigger: Schema.NullOr(Schema.String)
+  }),
+  message: SharedMessage
+}).make({
+  init: () => ({ open: true, trigger: "s1" }),
+  update: {
+    RequestedOpenFor: (_, { id }) => ({ open: true, trigger: id }),
+    RequestedClose: ($) => ({ ...$.model, open: false })
+  },
+  view: (h, model) =>
+    Tooltip(h, {
+      props: {
+        open: model.open,
+        triggerId: model.trigger,
+        side: "top",
+        sideOffset: 8,
+        delay: 60000
+      },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? SharedMessage.RequestedOpenFor({ id: event.triggerId ?? null })
+          : SharedMessage.RequestedClose(),
+      view: (tooltip) =>
+        h.div(
+          ...["s1", "s2", "s3"].map((id) => tooltip.trigger(h.button.attr("id", id)).children(id)),
+          tooltip.positioner(h.div.attr("id", "positioner")).children(
+            tooltip.popup(h.div.attr("id", "popup")).children(model.trigger ?? "")
+          )
+        )
+    })
+})
+
+describe("Tooltip with several triggers in a document", { concurrent: false }, () => {
+  const mountShared = Effect.fnUntraced(function*(shadow?: ShadowRoot) {
+    yield* popovers
+    yield* geometry
+    rects.set("s1", { x: 100, y: 400, width: 40, height: 20 })
+    rects.set("s2", { x: 300, y: 400, width: 40, height: 20 })
+    rects.set("s3", { x: 500, y: 400, width: 40, height: 20 })
+    const app = shadow?.appendChild(document.createElement("div")) ?? (yield* container)
+    const root = yield* BrowserHost.mountEffect(Shared, {}, app)
+    yield* tick
+    return root
+  })
+
+  it.effect("re-anchors the one positioner to the trigger it moves to, with no hover delay", () =>
+    Effect.gen(function*() {
+      const root = yield* mountShared()
+      assert.strictEqual(style("left"), "20px")
+      assert.strictEqual(style("top"), "292px")
+      assert.strictEqual(style("--anchor-width"), "40px")
+      assert.isNull(byId("positioner").getAttribute("data-moved"))
+
+      // The delay is a minute, so the move can't be the hover waiting.
+      mouse(byId("s1"), "mouseenter", 120, 410)
+      mouse(byId("s1"), "mouseleave", 140, 410)
+      mouse(byId("s2"), "mouseenter", 320, 410)
+      yield* tick
+      assert.strictEqual(root.model()!.trigger, "s2")
+      assert.strictEqual(style("left"), "220px")
+      assert.strictEqual(style("top"), "292px")
+      assert.strictEqual(byId("positioner").getAttribute("data-moved"), "")
+      assert.strictEqual(byId("s2").getAttribute("data-popup-open"), "")
+      assert.isNull(byId("s1").getAttribute("data-popup-open"))
+
+      mouse(byId("s2"), "mouseleave", 340, 410)
+      mouse(byId("s3"), "mouseenter", 520, 410)
+      yield* tick
+      assert.strictEqual(style("left"), "420px")
+    }).pipe(Effect.scoped))
+
+  it.effect("in a shadow root it anchors to its trigger, not to an earlier element with the same ID", () =>
+    Effect.gen(function*() {
+      const shadow = (yield* container).attachShadow({ mode: "open" })
+      // Not a trigger of the tooltip, so the marker keeps it out.
+      const decoy = shadow.appendChild(document.createElement("div"))
+      decoy.id = "s2"
+      decoy.getBoundingClientRect = () => new DOMRect(700, 100, 40, 20)
+      const root = yield* mountShared(shadow)
+      const inside = (id: string) => shadow.querySelector<HTMLElement>(`button#${id}`)!
+      mouse(inside("s1"), "mouseenter", 120, 410)
+      mouse(inside("s1"), "mouseleave", 140, 410)
+      mouse(inside("s2"), "mouseenter", 320, 410)
+      yield* tick
+      assert.strictEqual(root.model()!.trigger, "s2")
+      const positioner = shadow.getElementById("positioner")!
+      assert.strictEqual(positioner.style.getPropertyValue("left"), "220px")
+      assert.strictEqual(positioner.style.getPropertyValue("top"), "292px")
+    }).pipe(Effect.scoped))
+})
