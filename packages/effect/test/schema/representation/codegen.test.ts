@@ -293,10 +293,15 @@ describe("Codegen.Module.addSchemas", () => {
         rejects: [{ a: false }, { [Symbol.for("a")]: 1 }]
       }
     ),
-    example("Union anyOf", Schema.Union([Schema.String, Schema.Number]), "string | number", {
-      accepts: ["a", 1],
-      rejects: [true, null]
-    }),
+    example(
+      "Union anyOf",
+      Schema.Union([Schema.String, Schema.Literal("a"), Schema.Number]),
+      "string | number",
+      {
+        accepts: ["a", "b", 1],
+        rejects: [true, null]
+      }
+    ),
     example(
       "Union overlapping oneOf",
       Schema.Union([Schema.String, Schema.Literal("a")], { mode: "oneOf" }),
@@ -493,6 +498,12 @@ describe("Codegen.Module.addSchemas", () => {
         Schema.TemplateLiteral([Schema.String, Schema.Literal("-"), Schema.Number]),
         template(["string", "\"-\"", "number"]),
         { accepts: ["abc-123"], rejects: ["abc-x"] }
+      ),
+      example(
+        "template bigint",
+        Schema.TemplateLiteral([Schema.Literal(1n), Schema.Literal(":"), Schema.BigInt]),
+        template(["1n", "\":\"", "bigint"]),
+        { accepts: ["1:123"], rejects: ["1:1.5", "2:123"] }
       ),
       example(
         "nested template",
@@ -1130,11 +1141,11 @@ describe("Codegen.Module.addSchemas", () => {
           [Option.some(1)]
         ]
       ] as const
-      const schemas = cases.map(([, make], i) => {
+      const schemas = Arr.map(cases, ([, make], i) => {
         const Child = Schema.String.annotate({ identifier: `Child${i}` })
         return make(Child).annotate({ identifier: `Parent${i}` })
       })
-      const input = represent(schemas as Arr.NonEmptyReadonlyArray<Schema.Top>)
+      const input = represent(schemas)
       // Put every dependent before its dependency so no position can pass by preserving input order.
       const references = Object.fromEntries([
         ...cases.map((_, i) => [`Parent${i}`, input.references[`Parent${i}`]] as const),
