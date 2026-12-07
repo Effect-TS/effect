@@ -2141,9 +2141,11 @@ export class Cache extends Context.Service<Cache, {
  *
  * Through `Component.provide`, the cache serves the component and its descendants
  * unless a nested provider supplies another cache. Its lifetime and sharing
- * follow the Layer build, as described in `Component.provide`. A keyed provide
- * creates a new, empty cache when its key changes. During server rendering,
- * queries use the request's cache.
+ * follow the Layer build, as described in `Component.provide`. A cache built
+ * while the page hydrates starts with the entries the server shipped, so its
+ * readers show what the server rendered. A keyed provide creates a new, empty
+ * cache when its key changes. During server rendering, queries use the
+ * request's cache.
  *
  * **Gotchas**
  *
@@ -2161,12 +2163,14 @@ export const layer = (options?: {
     Cache,
     Effect.gen(function*() {
       const context = yield* Effect.context<never>()
-      return yield* makeCache({
+      const cache = yield* makeCache({
         idleMs,
         visibility: Context.get(context, Visibility),
         connectivity: Context.get(context, Connectivity),
         report: Context.get(context, Problems)
       })
+      Context.get(context, queryCore.HydrateCache)?.(cache)
+      return cache
     })
   )
 }
@@ -7116,6 +7120,7 @@ const buildCache = (
     }
   }
   const closeWindow = (): void => {
+    if (disposed) return
     adopting = false
     // An entry made while the page was adopted gets its saved value now: as its
     // result, or under a Failure that has no previous Success.

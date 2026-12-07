@@ -11,6 +11,7 @@ import type * as Component from "../Component.ts"
 import { heldBy, hold } from "./closing.ts"
 import { follow, owned, servicesOf, withScheduler } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
+import * as queryCore from "./queryCore.ts"
 import { scopeAddFinalizerUnsafe } from "./scope.ts"
 import { serverFailure } from "./slotStatus.ts"
 
@@ -58,7 +59,10 @@ const settle = (
 ): void => {
   env.ctx = ctx
   env.cause = cause
-  for (const wake of env.waiting.splice(0)) wake()
+  // A wake may queue another, as hydration's adoption check does to run after the instances' watches.
+  while (env.waiting.length > 0) {
+    for (const wake of env.waiting.splice(0)) wake()
+  }
 }
 
 const track = (
@@ -271,7 +275,11 @@ class Provide {
         } catch (defect) {
           return failed(Cause.die(defect))
         }
-        build(tree, layer, parentCtx, undefined, scope, (exit) => {
+        // A rebuild for new keys starts its `Query.layer()` cache empty, not from the page's `~query`.
+        const buildCtx = status === "Rebuilding"
+          ? Context.add(parentCtx, queryCore.HydrateCache, undefined)
+          : parentCtx
+        build(tree, layer, buildCtx, undefined, scope, (exit) => {
           if (!current()) return
           if (Exit.isFailure(exit)) return failed(exit.cause)
           if (pending || unsettled) this.log({ _tag: "LayerReady" })

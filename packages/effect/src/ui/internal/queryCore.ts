@@ -338,6 +338,17 @@ export interface ShippedHydration {
   readonly cancelPending: (all: boolean) => void
 }
 
+/**
+ * Hydrates a cache that `Query.layer()` builds inside a page that is still
+ * hydrating, from that page's `~query`.
+ *
+ * @internal
+ */
+export const HydrateCache: Context.Reference<((cache: Cache) => void) | undefined> = Context
+  .Reference<((cache: Cache) => void) | undefined>("effect/ui/Query/HydrateCache", {
+    defaultValue: () => undefined
+  })
+
 /** @internal */
 export const Shipped: Context.Reference<ShippedContext | undefined> = Context
   .Reference<ShippedContext | undefined>("effect/ui/Query/Shipped", {

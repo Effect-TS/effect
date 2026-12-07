@@ -481,6 +481,16 @@ const watch = (
       if (folds !== undefined) folds.push(fold)
       else fold()
     }
+    // While an ancestor's Layer builds, a mounting reader starts from what the page shipped instead of Initial.
+    if (
+      state.mounting && inst.env.ctx === undefined && inst.env.cause === undefined &&
+      inst.tree.hydrating?.() === true
+    ) {
+      const shipped = cacheIn(inst.tree, inst.tree.context!).inspect(def, marker.args)
+      if (shipped !== undefined && shipped.view._tag !== "Initial") {
+        folds.push(() => send(shipped.view as Settled, shipped.patched, shipped.more))
+      }
+    }
     const start = () => against(inst, go)
     if (
       marker.entry.debounce === undefined || !state.synced ||

@@ -494,14 +494,15 @@ class Waits {
     }
     return undefined
   }
-  mount(inst: Kernel.Instance): void {
+  // From `settling`'s waiters, adoption is checked after the rest of them, so their watches start inside the fetch-free window.
+  mount(inst: Kernel.Instance, settling?: Kernel.Env): void {
     const draft = this.waiting.get(inst)
     if (draft === undefined) return
     const parent = inst.parent
-    if (parent?.env.ctx !== undefined) this.mount(parent)
+    if (parent?.env.ctx !== undefined) this.mount(parent, settling)
     const behind = this.behindOf(inst)
     if (behind !== undefined) {
-      if (behind.env.ctx !== undefined) this.mount(behind)
+      if (behind.env.ctx !== undefined) this.mount(behind, settling)
       if (this.waiting.has(behind)) return
     }
     this.waiting.delete(inst)
@@ -510,7 +511,8 @@ class Waits {
     if (!inst.closed) {
       this.log(inst, { ...draft, model: inst.model, props: inst.props })
     }
-    this.checkAdopted()
+    if (settling === undefined) this.checkAdopted()
+    else settling.waiting.push(this.checkAdopted)
     if (latest !== undefined && !inst.closed && !latest[0].closed) {
       Kernel.patchChild(latest[0], inst.at!, latest[1])
       Kernel.markDirty(latest[0])
@@ -544,11 +546,12 @@ class Waits {
             ? undefined
             : { queries: inst.results ?? bound.empty })
         })
-        if (!layered && !behind) env.waiting.push(() => this.mount(inst))
+        if (!layered && !behind) env.waiting.push(() => this.mount(inst, env))
         return undefined
       }
     } else if (draft._tag === "LayerPending" && this.waiting.has(inst)) {
-      inst.env.waiting.push(() => this.mount(inst))
+      const env = inst.env
+      env.waiting.push(() => this.mount(inst, env))
     } else if (draft._tag === "Unmounted" && this.waiting.delete(inst)) {
       this.held.delete(inst)
       this.seq = this.log(inst, draft)
@@ -592,6 +595,8 @@ export interface Session {
     first: Kernel.Next
   ) => Kernel.Next | undefined
   readonly onCache: (cache: queryCore.Cache) => void
+  /** Hydrates a subtree's cache built before the fetch-free window closes. */
+  readonly onSubCache: (cache: queryCore.Cache) => void
   readonly closeWindow: () => void
   readonly end: () => void
   readonly close: () => void
@@ -651,10 +656,22 @@ export const hydrating = (
       let adoptionHead: unknown
       let headOf: (() => unknown) | undefined
       const adoptedWaiters: Array<() => void> = []
+      const raw = state["~query"]
       let windowClosed = false
+      // Subtree caches hydrated inside the window, which closes with the root's.
+      const subCaches = new Set<queryCore.Cache>()
+      const fill = (cache: queryCore.Cache) =>
+        cache.hydrate(raw, {
+          static: fromStatic,
+          at: input.at,
+          decodeSuccess: shipped()?.decodeRaw
+        })
       const closeWindow = () => {
+        if (windowClosed) return
         windowClosed = true
         input.cache()?.closeWindow()
+        for (const cache of subCaches) cache.closeWindow()
+        subCaches.clear()
       }
       const checkAdopted = () => {
         if (adoptedDone || !started || !hydration.settled()) return
@@ -680,7 +697,7 @@ export const hydrating = (
         shipped
       )
       return {
-        hasQuery: state["~query"] !== undefined,
+        hasQuery: raw !== undefined,
         record: (inst, draft) => {
           const next = waits.step(inst, draft, hydration)
           return next === undefined ? { done: true, seq: waits.seq } : next
@@ -690,19 +707,19 @@ export const hydrating = (
           if (inst.tree.holds === undefined) {
             inst.tree.holds = waits.holds
             inst.tree.held = waits.heldAt
+            if (raw !== undefined) inst.tree.hydrating = () => !windowClosed
           }
           return hydration.init(inst, first)
         },
         onCache: (cache) => {
-          const raw = state["~query"]
-          if (raw !== undefined) {
-            cache.hydrate(raw, {
-              static: fromStatic,
-              at: input.at,
-              decodeSuccess: shipped()?.decodeRaw
-            })
-            if (windowClosed) cache.closeWindow()
-          }
+          if (raw === undefined) return
+          fill(cache)
+          if (windowClosed) cache.closeWindow()
+        },
+        onSubCache: (cache) => {
+          if (raw === undefined || windowClosed) return
+          fill(cache)
+          subCaches.add(cache)
         },
         closeWindow,
         end: () => {

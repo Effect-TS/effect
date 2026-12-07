@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, SchemaGetter } from "effect"
-import { Component, Feature, MessageLog, UiSchema } from "effect/ui"
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, SchemaGetter, Stream } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { Component, Feature, MessageLog, Query, UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
 import * as HtmlHydrate from "effect/ui/html/HtmlHydrate"
@@ -1518,5 +1519,198 @@ describe("HtmlHydrate", () => {
         assert.isTrue(Schema.isSchemaError(error))
       }).pipe(Effect.provide(Logger.layer([logger])))
     })
+  })
+
+  describe("readers of a query the server shipped", () => {
+    interface Side {
+      serving: boolean
+      gate: Effect.Effect<void>
+    }
+    // Renders `app` on the server, then hydrates it with the Layers that wait on `gate` held until `open`.
+    const hydrateHeld = Effect.fnUntraced(function*(app: (side: Side) => any, props: object) {
+      const side: Side = { serving: true, gate: Effect.void }
+      const App = app(side)
+      const rendered = yield* HtmlServer.renderToHtml<string, any, any, any, any, never, any>(App, props)
+      side.serving = false
+      const latch = yield* Deferred.make<void>()
+      side.gate = Deferred.await(latch)
+      const root = yield* container(rendered.html)
+      const server = root.textContent
+      const hydrated = yield* HtmlHydrate.hydrateEffect<string, any, any, any, any, never, any>(
+        App,
+        props,
+        root,
+        rendered.state
+      )
+      yield* tick
+      return { root, server, hydrated, open: Deferred.succeed(latch, undefined) }
+    })
+    const Secret = Schema.Struct({ password: Schema.Redacted(Schema.String) })
+    const shown = (result: AsyncResult.AsyncResult<string, never>) =>
+      AsyncResult.isSuccess(result) ? result.value : "loading"
+
+    it.effect("a deferred reader inside a Query.layer() Layer shows the shipped stream value, and one stream opens", () =>
+      Effect.gen(function*() {
+        let opens = 0
+        const { hydrated, open, root, server } = yield* hydrateHeld((side) => {
+          class Account extends Query.StreamService<Account>()("hydrate/Account", {
+            success: Schema.String,
+            error: Schema.Never
+          }) {
+            static readonly layer = this.toLayer(() =>
+              side.serving ? Stream.succeed("ada@example.com") : Stream.unwrap(Effect.sync(() => {
+                opens++
+                return Stream.never
+              }))
+            )
+          }
+          class Page extends Feature.Service<Page>()("hydrate/Page", { props: Schema.Struct({}) }) {}
+          const Email = Html.component({
+            name: "Email",
+            model: Secret,
+            message: Schema.Never,
+            queries: { account: { query: Account, args: () => ({}) } }
+          }).make({
+            init: () => ({ password: Redacted.make("") }),
+            update: ($) => $.model,
+            view: (h) => h.p(shown(h.queries.account))
+          })
+          const Settings = Html.component({
+            name: "Settings",
+            props: Page.props,
+            model: Schema.Null,
+            message: Schema.Never,
+            queries: { account: { query: Account, args: () => ({}) } }
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.section(h.h2(shown(h.queries.account)), Email(h, { key: "e" }))
+          })
+          return Html.component({
+            name: "Workspace",
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.main(Page.render(h, { key: "p", props: {}, fallback: () => h.p("loading page") }))
+          }).pipe(Component.provide(
+            Layer.merge(Page.toLayer(Settings), Layer.effectDiscard(Effect.suspend(() => side.gate))).pipe(
+              Layer.provideMerge(Account.layer),
+              Layer.provideMerge(Query.layer())
+            )
+          ))
+        }, {})
+        assert.strictEqual(server, "ada@example.comada@example.com")
+        yield* open
+        yield* hydrated.adopted
+        yield* tick
+        assert.strictEqual(root.textContent, server)
+        assert.strictEqual(opens, 1)
+      }).pipe(Effect.scoped))
+
+    it.effect("a deferred reader shows the shipped value while its Layer builds, and nothing refetches", () =>
+      Effect.gen(function*() {
+        let fetches = 0
+        const { hydrated, open, root, server } = yield* hydrateHeld((side) => {
+          class Account extends Query.Service<Account>()("hydrate/FreshAccount", {
+            success: Schema.String,
+            error: Schema.Never,
+            staleTime: 0
+          }) {
+            static readonly layer = this.toLayer(() =>
+              Effect.suspend(() => {
+                if (side.serving) return Effect.succeed("ada@example.com")
+                fetches++
+                return Effect.never
+              })
+            )
+          }
+          const Email = Html.component({
+            name: "Email",
+            model: Secret,
+            message: Schema.Never,
+            queries: { account: { query: Account, args: () => ({}) } }
+          }).make({
+            init: () => ({ password: Redacted.make("") }),
+            update: ($) => $.model,
+            view: (h) => h.p(shown(h.queries.account))
+          })
+          return Html.component({
+            name: "Settings",
+            model: Schema.Null,
+            message: Schema.Never,
+            queries: { account: { query: Account, args: () => ({}) } }
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.section(h.h2(shown(h.queries.account)), Email(h, { key: "e" }))
+          }).pipe(Component.provide(
+            Layer.merge(Account.layer, Layer.effectDiscard(Effect.suspend(() => side.gate)))
+          ))
+        }, {})
+        assert.strictEqual(root.textContent, server)
+        yield* open
+        yield* hydrated.adopted
+        yield* tick
+        assert.strictEqual(root.textContent, server)
+        assert.strictEqual(fetches, 0)
+      }).pipe(Effect.scoped))
+
+    it.effect("a keyed Query.layer() rebuilt for new keys while the page hydrates starts empty", () =>
+      Effect.gen(function*() {
+        const { hydrated, open, root } = yield* hydrateHeld((side) => {
+          class Account extends Query.Service<Account>()("hydrate/KeyedAccount", {
+            success: Schema.String,
+            error: Schema.Never,
+            staleTime: "1 minute"
+          }) {}
+          const Person = Component.provide(
+            Html.component({
+              name: "Person",
+              props: Schema.Struct({ person: Schema.String }),
+              model: Schema.Null,
+              message: Schema.Never,
+              queries: { account: { query: Account, args: () => ({}) } }
+            }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => h.p(shown(h.queries.account))
+            }),
+            {
+              key: (props) => props.person,
+              layer: (person) =>
+                Account.toLayer(() => Effect.succeed(`${person}@example.com`)).pipe(
+                  Layer.provideMerge(Query.layer())
+                )
+            }
+          )
+          // Its Layer keeps the page hydrating.
+          const Pending = Component.provide(
+            Html.component({ name: "Pending", model: Schema.Null, message: Schema.Never }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => h.i("pending")
+            }),
+            Layer.effectDiscard(Effect.suspend(() => side.gate))
+          )
+          return Html.component({
+            name: "People",
+            props: Schema.Struct({ person: Schema.String }),
+            model: Schema.Null,
+            message: Schema.Never
+          }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => h.div(Person(h, { key: "p", props: { person: h.props.person } }), Pending(h, { key: "w" }))
+          })
+        }, { person: "ada" })
+        assert.strictEqual(root.textContent, "ada@example.compending")
+        hydrated.setProps({ person: "bob" })
+        yield* tick
+        assert.strictEqual(root.textContent, "bob@example.compending")
+        yield* open
+        yield* hydrated.adopted
+      }).pipe(Effect.scoped))
   })
 })

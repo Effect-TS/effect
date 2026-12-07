@@ -347,6 +347,8 @@ export interface Tree {
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
   readonly onCache?: ((cache: any) => void) | undefined
+  /** Whether the fetch-free window of a hydration that shipped `~query` is still open. */
+  hydrating?: (() => boolean) | undefined
   watched?:
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
