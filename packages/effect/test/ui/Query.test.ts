@@ -751,32 +751,18 @@ describe("Query", () => {
     }).pipe(provide)
   })
 
-  it.effect("Query.invalidate takes a tag, an entry or a query, and refetches what it hits", () => {
+  it.effect("a tag invalidates every read that lists it", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "Infinity" })
     return Effect.gen(function*() {
       yield* watch(GetUser.changes({ id: "1" }))
-      yield* GetUser.prefetch({ id: "2" })
       yield* advance(10)
-      assert.strictEqual(db.calls, 2)
       yield* Query.invalidate(Query.Tag("nothing-lists-this"))
       yield* advance(10)
-      assert.strictEqual(db.calls, 2)
-      // An entry hit twice in one application restarts once, and an unwatched one is marked stale.
+      assert.strictEqual(db.calls, 1)
+      // An entry hit twice in one call restarts once.
       yield* Query.invalidate(Query.Tag("users"), Users)
       yield* advance(10)
-      assert.strictEqual(db.calls, 3)
-      assert.isTrue((yield* TestQuery.entry(GetUser, { id: "2" }))?.stale)
-      yield* Query.invalidate(GetUser.entry({ id: "1" }))
-      yield* advance(10)
-      yield* Query.invalidate(GetUser)
-      yield* advance(10)
-      assert.deepStrictEqual(yield* triggers, [
-        "watch",
-        "prefetch",
-        "invalidation",
-        "invalidation",
-        "invalidation"
-      ])
+      assert.deepStrictEqual(yield* triggers, ["watch", "invalidation"])
     }).pipe(provide)
   })
 

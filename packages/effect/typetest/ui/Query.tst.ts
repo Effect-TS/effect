@@ -82,6 +82,13 @@ describe("Query", () => {
     expect(GetUser.layer).type.toBe<Layer.Layer<GetUser, never, Api>>()
   })
 
+  it("invalidates through the cache in context or a captured one", () => {
+    expect(Query.invalidate(GetUser, GetUser.entry({ id: "1" }), Query.Tag("users"))).type.toBe<
+      Effect.Effect<void, never, Query.Cache>
+    >()
+    expect<ReturnType<Query.Cache["Service"]["invalidate"]>>().type.toBe<Effect.Effect<void>>()
+  })
+
   it("args are a fields record or any Schema", () => {
     expect(Count.get).type.toBe<
       (args: string) => Effect.Effect<number, never, Count | Query.Cache>

@@ -354,7 +354,10 @@ const makeCell = (
   }
   const cell: queryCore.CacheCell = {
     [queryCore.CacheTypeId]: queryCore.CacheTypeId,
-    [queryCore.CacheCellTypeId]: get
+    [queryCore.CacheCellTypeId]: get,
+    // Without `Query` loaded there are no entries to invalidate.
+    invalidate: (...targets) =>
+      Effect.suspend(() => queryCore.loaded === undefined ? Effect.void : get().invalidate(...targets))
   }
   return {
     cell,

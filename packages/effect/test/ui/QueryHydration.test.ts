@@ -429,7 +429,7 @@ describe("Query hydration", () => {
         Effect.forkScoped
       )
       yield* advance(1)
-      query.invalidate([Users])
+      yield* query.invalidate(Users)
       yield* advance(10)
       assert.deepStrictEqual(yield* fetchLog, ["invalidation"])
       // The raw entry of a query the cache never saw is gone: registering it later finds nothing.

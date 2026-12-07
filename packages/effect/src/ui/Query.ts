@@ -602,14 +602,7 @@ const queryClass = (def: QueryDef) => {
       )
     }
     static invalidate(args?: unknown) {
-      return withCache((cache, context) =>
-        Effect.sync(() => {
-          const span = Context.getOrUndefined(context, Tracer.ParentSpan)
-          cache.invalidate([
-            args === undefined ? QueryService : entryTarget(QueryService, args)
-          ], { byHand: true, parent: span && queryCore.spanContextOf(span) })
-        })
-      )
+      return withCache((cache) => cache.invalidate(args === undefined ? QueryService : entryTarget(QueryService, args)))
     }
     static changes(args: unknown) {
       return Stream.fromChannel(
@@ -1588,33 +1581,33 @@ export interface EntryTarget<R extends Query.Any = Query.Any> {
 export type Target = Query.Any | EntryTarget | Tag
 
 /**
- * Invalidates queries from an Effect, as a Command's `invalidates` does:
- * whole queries, one entry or every query listing a `Tag`.
+ * Invalidates whole queries, single entries or every query listing a `Tag`
+ * in the `Query.Cache` of the calling Effect.
  *
  * **When to use**
  *
- * Use when no Command declares the change, such as in a service that learns
- * from elsewhere that data changed, or in code loaded apart from the queries:
- * a `Tag` invalidates the queries that list it without importing them.
+ * Use when no Command declares the change, such as after a server push, or
+ * to invalidate a `Tag` without importing the queries that list it.
  *
  * **Details**
  *
- * A watched entry that is hit refetches at once, and an unwatched one is
- * marked stale for its next watcher. A query's own `invalidate` does the
- * same for that query or one of its entries. On a per-request server cache
- * it does nothing and reports `InvalidateIgnored`.
+ * A watched entry that is hit refetches at once, a fetch in flight is
+ * restarted, and any other entry refetches the next time it's asked for. An
+ * entry hit by several targets is invalidated once. On a per-request server
+ * cache it does nothing and reports `InvalidateIgnored`.
+ *
+ * Inside a Command or a component subtree this is the cache in scope there.
+ * A service that shouldn't require `Query.Cache` in its methods captures the
+ * cache in its Layer and calls `cache.invalidate` instead.
+ *
+ * @see {@link Cache} for invalidating through a captured cache
  *
  * @stability experimental
  * @category utils
  * @since 4.2.2
  */
 export const invalidate = (...targets: ReadonlyArray<Target>): Effect.Effect<void, never, Cache> =>
-  withCache((cache, context) =>
-    Effect.sync(() => {
-      const span = Context.getOrUndefined(context, Tracer.ParentSpan)
-      cache.invalidate(targets, { byHand: true, parent: span && queryCore.spanContextOf(span) })
-    })
-  )
+  withCache((cache) => cache.invalidate(...targets))
 
 /**
  * An optimistic patch, built by a query's `patch` or `patchAll`. It is a
@@ -2148,12 +2141,53 @@ export const Problems: Context.Reference<(problem: Problem.Any) => void> = query
 /**
  * The cache service used by queries.
  *
+ * **Details**
+ *
+ * `invalidate` works as `Query.invalidate` on this cache. A service that
+ * captures the cache in its Layer can invalidate from methods that don't
+ * require `Query.Cache`.
+ *
+ * **Gotchas**
+ *
+ * A captured cache is the one in context where the Layer is built. Layers
+ * listed together in `Component.provide` are built side by side, so a
+ * service listed next to `Query.layer()` captures the cache above it.
+ * Build the service on top of the new cache with
+ * `Layer.provideMerge(Query.layer())`.
+ *
+ * **Example** (Invalidating a tag from a service)
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Query } from "effect/ui"
+ *
+ * const Artifacts = Query.Tag("artifacts")
+ *
+ * class History extends Context.Service<History, {
+ *   readonly artifactsChanged: Effect.Effect<void>
+ * }>()("app/History") {
+ *   static readonly layer = Layer.effect(
+ *     History,
+ *     Effect.gen(function*() {
+ *       const cache = yield* Query.Cache
+ *       return { artifactsChanged: cache.invalidate(Artifacts) }
+ *     })
+ *   )
+ * }
+ * ```
+ *
  * @stability experimental
  * @category services
  * @since 4.2.0
  */
 export class Cache extends Context.Service<Cache, {
   readonly "~effect/ui/Query/Cache": "~effect/ui/Query/Cache"
+  /**
+   * Invalidates targets in this cache, as `Query.invalidate` does.
+   *
+   * @since 4.2.2
+   */
+  readonly invalidate: (...targets: ReadonlyArray<Target>) => Effect.Effect<void>
 }>()("effect/ui/Query/Cache") {}
 
 /**
@@ -2177,6 +2211,10 @@ export class Cache extends Context.Service<Cache, {
  * **Gotchas**
  *
  * Throws on a negative `idleTimeToLive`.
+ *
+ * Layers listed beside it in one `Component.provide` list are built under
+ * the cache above, so a service there that captures `Query.Cache` gets that
+ * cache. Build the service with `Layer.provideMerge(Query.layer())` instead.
  *
  * @stability experimental
  * @category layers
@@ -3300,16 +3338,10 @@ interface CacheInternals {
   /** A list's reset: drops the pages after the first, then invalidates. */
   readonly reset: (def: QueryDef, args: unknown) => void
   /**
-   * One synchronous batch: an entry hit twice restarts once. `byHand` is a
-   * query's own `invalidate`, which a settle-once cache reports and ignores.
+   * `Query.Cache`'s `invalidate`: one batch, so an entry hit twice restarts
+   * once, under the caller's span. A settle-once cache reports and ignores it.
    */
-  readonly invalidate: (
-    targets: ReadonlyArray<Target>,
-    options?: {
-      readonly byHand?: boolean | undefined
-      readonly parent?: queryCore.SpanContext | undefined
-    } | undefined
-  ) => void
+  readonly invalidate: (...targets: ReadonlyArray<Target>) => Effect.Effect<void>
   /**
    * Begins a run at issue: registers its patches, which are live from now on.
    * Throws, registering nothing, when a patch throws on first application.
@@ -6666,14 +6698,11 @@ const buildCache = (
       }
     }
   }
-  const invalidate: CacheInternals["invalidate"] = (
-    targets,
-    invalidateOptions
-  ) => {
-    if (disposed) return
-    registerTargets(targets)
-    if (settleOnce) {
-      if (invalidateOptions?.byHand === true) {
+  const invalidate: CacheInternals["invalidate"] = (...targets) =>
+    targets.length === 0 ? Effect.void : Effect.withFiberSucceed((fiber) => {
+      if (disposed) return
+      registerTargets(targets)
+      if (settleOnce) {
         const named = targets.find((target) => isQuery(target) || target._tag === "Entry")
         const query = named === undefined
           ? undefined
@@ -6688,14 +6717,14 @@ const buildCache = (
               " was called on a per-request server cache, where it does nothing."
           })
         )
+        return
       }
-      return
-    }
-    const parent = invalidateOptions?.parent
-    for (const entry of resolve(compileTargets(targets))) {
-      invalidateEntry(entry, "invalidation", parent)
-    }
-  }
+      const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
+      const parent = span && queryCore.spanContextOf(span)
+      for (const entry of resolve(compileTargets(targets))) {
+        invalidateEntry(entry, "invalidation", parent)
+      }
+    })
 
   // -- runs, patches and writes -----------------------------------------------
   /** The check made when a run's patches stop being live on an entry: a refetch that was held back. */
