@@ -138,7 +138,7 @@ async function checkMenu(chunks) {
   })
 }
 
-async function bundle(root, input, check) {
+async function bundle(root, input, check, absent = []) {
   // `mode` and `format` are Vite's defaults, pinned because the report states them.
   const { output } = await build({
     configFile: false,
@@ -153,6 +153,15 @@ async function bundle(root, input, check) {
   })
   const chunks = output.filter((file) => file.type === "chunk")
   assert.equal(chunks.length, output.length, "expected JavaScript chunks only")
+  for (const chunk of chunks) {
+    for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
+      const name = path.basename(id, ".js")
+      assert.ok(
+        !absent.includes(name) || renderedLength === 0,
+        name + ".js was bundled"
+      )
+    }
+  }
   await check(chunks)
   return {
     chunks: chunks.length,
@@ -193,6 +202,8 @@ const apps = [
     name: "features",
     variant: "",
     check: checkFeatures,
+    // A Layer-only `Component.provide` must leave out the code that restores hosted providers' state.
+    absent: ["stateCodec", "schemaRedact"],
     prepare: single("features.ts")
   },
   {
@@ -223,7 +234,7 @@ async function measure() {
     const results = []
     for (const app of apps) {
       const { input, root: appRoot } = app.prepare(root)
-      const size = await bundle(appRoot, input, app.check)
+      const size = await bundle(appRoot, input, app.check, app.absent)
       results.push({
         name: app.name,
         variant: app.variant,
