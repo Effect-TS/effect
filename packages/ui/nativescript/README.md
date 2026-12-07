@@ -1,0 +1,96 @@
+# `@effect/ui-nativescript`
+
+NativeScript host for `effect/ui`. `MasonHost` renders `Html.component` trees on native iOS and Android views, laid out with CSS Flexbox and Grid by [MasonKit](https://github.com/triniwiz/mason). The same component runs in the browser and on a device.
+
+## Requirements
+
+- Peer dependencies: `effect`, `@nativescript/core` (`^9.1.0`), and `@triniwiz/nativescript-masonkit`
+- A NativeScript 9 app on iOS or Android
+
+## Modules
+
+- `MasonHost`: `run`, which starts the app; `mount`, `mountEffect`, and `layer` for a container view you own; `makeHost`, the `Renderer.Host`; and `Extension`, for elements the host draws itself
+- `@effect/ui-nativescript/testing`: `TestMasonView`, in-memory views for running the host in Node
+
+## An app
+
+The app's entry module renders a component with `MasonHost.run`:
+
+```ts
+// src/app.ts
+import * as MasonHost from "@effect/ui-nativescript/MasonHost"
+import { Counter } from "./Counter.ts"
+
+MasonHost.run(Counter, {}, { title: "Counter" })
+```
+
+`run` puts the tree in a MasonKit `Scroll` inside a `Page` and `Frame`, turns on MasonKit's CSS preflight unless `preflight` is `false`, and keeps the `ActionBar` title in step with `Head.title`. `actionBarHidden` hides the bar for apps that draw their own header, and `layer` provides the services the app requires. `createRoot` replaces the default root: it receives `mountInto`, to call with the container to render into.
+
+To render into a view of your own, such as one page of an existing app, use `MasonHost.mount` (a Layer) or `MasonHost.mountEffect` (scoped, returning the `Renderer.Root`).
+
+## Elements
+
+Each HTML tag gets a MasonKit view that keeps the tag as its CSS type, so `button { ... }` and Tailwind classes apply as they do in a browser. Block, phrasing and list tags, headings, tables, `<a>`, `<img>`, `<input>`, `<textarea>`, and `<label>` render natively; an unknown tag renders as a block. `MakeHostOptions.elements` replaces the class for a tag.
+
+- **Controlled props.** `value`, `checked`, `selected`, `open`, and `popoverOpen` hold what the app set: a user edit the app rejects is reverted, as in the browser host.
+- **Forms.** A `<button>` submits its form, `submit` carries the form's fields, and Return in a single-line input submits.
+- **Text inputs.** On iOS, `type`, `inputmode`, `autocapitalize`, `autocorrect`, `spellcheck`, `enterkeyhint`, and `autocomplete` set the keyboard, and in an app started with `run`, tapping outside a field dismisses it.
+- **Links.** A tapped `<a href>` whose click handler does not prevent it navigates the `Router` in context when the routes parse it, and opens `http(s):`, `mailto:`, `tel:` and `sms:` URLs with the system. `onNavigate` takes over.
+- **Asset URLs.** There is no document origin, so root-relative `src` and `poster` URLs resolve against `assetBaseUrl` (such as `~/assets` or a CDN), or through `resolveUrl`.
+- **Accessibility.** Buttons and links are native accessibility elements labelled with their text unless they have `aria-label`, and ARIA roles map to native accessibility roles.
+
+`Html.Host` and the `HtmlSubscription` services work natively: focus, blur, measuring and `requestSubmit` on refs, animation frames, media queries over the screen size and appearance, and app resume and suspend as window focus and blur.
+
+## Extensions
+
+An `Extension` adds an element that the core host would render as a plain block: one whose native view is drawn from its logical subtree, or shown outside its parent.
+
+```ts
+import type { View } from "@nativescript/core"
+
+const gauge: MasonHost.Extension = {
+  make: (host) => {
+    const dirty = new Set<View>()
+    return {
+      ownsChildren: (tag) => tag === "gauge",
+      inserted: (node) => {
+        const parent = host.parentOf(node)
+        if (host.isElement(parent) && host.tagOf(parent) === "gauge") dirty.add(parent)
+      },
+      commit: () => {
+        for (const view of dirty) drawGauge(view, host.childrenOf(view))
+        dirty.clear()
+      }
+    }
+  }
+}
+
+MasonHost.run(App, {}, { host: { extensions: [gauge] } })
+```
+
+`make` runs once per host. Its hooks run for every element and act on the ones the extension owns; a hook that returns `true` has handled the call. The children of an element whose tag `ownsChildren` accepts stay in the host's logical tree only, and `commit` runs after each flush.
+
+## Platform
+
+NativeScript's iOS and Android runtimes have no ICU, so the host installs `Intl.DateTimeFormat`, `Intl.NumberFormat` and `toLocaleString` when it starts, formatting through `NSDateFormatter` and `NSNumberFormatter` on iOS and `android.icu` on Android. A runtime whose own `Intl` works keeps it.
+
+`effect/ui/kit` components render, and by default `runsMounts` selectively runs `@effect/ui-nativescript/` mounts while safely skipping browser-DOM mounts from `effect/ui/kit`. Pass `runsMounts: true` for trees whose mounts are all host-neutral, `runsMounts: false` to disable all mounts, or a custom stand-in function.
+
+## Testing
+
+`TestMasonView.make` creates in-memory views, so a host runs under Vitest with `@nativescript/core` and MasonKit mocked:
+
+```ts
+it("increments", () =>
+  Effect.gen(function*() {
+    const root = TestMasonView.make("div")
+    const counter = yield* MasonHost.mountEffect(Counter, {}, root, {
+      host: { createElement: TestMasonView.make }
+    })
+    TestMasonView.find(root, (view) => view.id === "increment")[0]!.emit("click")
+    yield* Effect.sleep("10 millis")
+    assert.strictEqual(counter.model()?.count, 1)
+  }).pipe(Effect.scoped, Effect.runPromise))
+```
+
+`TestMasonView.find` searches the native subtree, `TestMasonView.textContent` reads its text, and `emit` raises a native event on a view.
