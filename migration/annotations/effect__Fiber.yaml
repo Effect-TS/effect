@@ -12,7 +12,7 @@ effect/Fiber#done:
   note: "Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required."
 effect/Fiber#dumpAll:
   replacement: "none"
-  note: "Fiber dumps were removed. If you hold fiber handles, iterate them and read `fiber.id` and `fiber.pollUnsafe()` for completion (including finished fibers). For live wait diagnostics across a region, install an experimental `FiberDiagnostics` Supervisor before starting the work with `Effect.withSupervisor` or `Supervisor.layer` and call `FiberDiagnostics.snapshot`, which lists only live observed fibers."
+  note: "Fiber dumps were removed. Read `id` and `pollUnsafe()` on fiber handles you keep, including finished ones. For live wait diagnostics, install the experimental `FiberDiagnostics` Supervisor before starting the work and call `FiberDiagnostics.snapshot`; it lists only live fibers."
 effect/Fiber#fail:
   replacement: "Effect.runFork(Effect.fail(error))"
   note: "Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required."

@@ -12,7 +12,7 @@
   note: "Moved unchanged."
 "@effect/platform/HttpServerResponse#fromWeb":
   replacement: "HttpServerResponse.fromWeb"
-  note: "Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass { raw: true } to forward the ReadableStream unchanged."
+  note: "Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass `{ raw: true }` to forward the ReadableStream unchanged."
 "@effect/platform/HttpServerResponse#isServerResponse":
   replacement: "HttpServerResponse.isHttpServerResponse"
   note: "Renamed."

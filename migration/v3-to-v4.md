@@ -7612,7 +7612,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpServerResponse.fileWeb` -> `HttpServerResponse.fileWeb`: Web File offset, bytesToRead, and chunkSize options use number, unlike path-backed ByteSize.Input ranges.
 
-- `HttpServerResponse.fromWeb` -> `HttpServerResponse.fromWeb`: Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass { raw: true } to forward the ReadableStream unchanged.
+- `HttpServerResponse.fromWeb` -> `HttpServerResponse.fromWeb`: Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass `{ raw: true }` to forward the ReadableStream unchanged.
 
 - `HttpServerResponse.isServerResponse` -> `HttpServerResponse.isHttpServerResponse`: Renamed.
 
@@ -11468,7 +11468,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.done` -> `Effect.runFork`: Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required.
 
-- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. If you hold fiber handles, iterate them and read `fiber.id` and `fiber.pollUnsafe()` for completion (including finished fibers). For live wait diagnostics across a region, install an experimental `FiberDiagnostics` Supervisor before starting the work with `Effect.withSupervisor` or `Supervisor.layer` and call `FiberDiagnostics.snapshot`, which lists only live observed fibers.
+- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. Read `id` and `pollUnsafe()` on fiber handles you keep, including finished ones. For live wait diagnostics, install the experimental `FiberDiagnostics` Supervisor before starting the work and call `FiberDiagnostics.snapshot`; it lists only live fibers.
 
 - `Fiber.fail` -> `Effect.runFork(Effect.fail(error))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
@@ -16540,9 +16540,9 @@ switch (strategy) {
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
-- `Supervisor.track` -> `FiberDiagnostics.make`: Use the experimental `FiberDiagnostics` Supervisor (`FiberDiagnostics.make()` + `FiberDiagnostics.snapshot`), or use `FiberSet` for fibers you fork yourself. `FiberDiagnostics` holds live fibers until they end.
+- `Supervisor.track` -> `FiberDiagnostics.make`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
-- `Supervisor.unsafeTrack` -> `FiberDiagnostics.makeUnsafe`: Use the experimental `FiberDiagnostics` Supervisor (`FiberDiagnostics.makeUnsafe()` + `FiberDiagnostics.snapshotUnsafe`), or use `FiberSet` for fibers you fork yourself. `FiberDiagnostics` holds live fibers until they end.
+- `Supervisor.unsafeTrack` -> `FiberDiagnostics.makeUnsafe`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
 ### `effect/Symbol`
 

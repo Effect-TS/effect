@@ -24,7 +24,7 @@ effect/Supervisor#SupervisorTypeId:
   note: "There is no type identifier: any object with the four hooks is a `Supervisor.Supervisor`."
 effect/Supervisor#track:
   replacement: "FiberDiagnostics.make"
-  note: "Use the experimental `FiberDiagnostics` Supervisor (`FiberDiagnostics.make()` + `FiberDiagnostics.snapshot`), or use `FiberSet` for fibers you fork yourself. `FiberDiagnostics` holds live fibers until they end."
+  note: "Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself."
 effect/Supervisor#unsafeTrack:
   replacement: "FiberDiagnostics.makeUnsafe"
-  note: "Use the experimental `FiberDiagnostics` Supervisor (`FiberDiagnostics.makeUnsafe()` + `FiberDiagnostics.snapshotUnsafe`), or use `FiberSet` for fibers you fork yourself. `FiberDiagnostics` holds live fibers until they end."
+  note: "Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself."

@@ -23,13 +23,4 @@ export const stableJson = (value: unknown): string => {
 
 export const fingerprint = (value: unknown): string => createHash("sha256").update(stableJson(value)).digest("hex")
 
-export const prettyJson = (value: unknown): string => {
-  try {
-    return `${JSON.stringify(value, null, 2)}\n`
-  } catch (error) {
-    if (error instanceof RangeError) {
-      return `${JSON.stringify(value)}\n`
-    }
-    throw error
-  }
-}
+export const prettyJson = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
