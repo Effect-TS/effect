@@ -2326,7 +2326,6 @@ export const makeEncoded = (
 interface Sent {
   /** Arrival order across sessions. A connection has sent every id up to its cursor. */
   readonly id: number
-  readonly seq: number
   readonly tag: WireEntry["_tag"]
   readonly owner: string
   /**
@@ -2479,11 +2478,9 @@ export const socket = (url: string, options?: {
 
       // The current connection has written every frame up to `cursor`.
       let cursor = 0
-      // Set when a frame leaves `replay` unsent, so `backlog` must be rebuilt.
-      let stale = true
-      // Retained frames past `cursor`, oldest first, sent before `replay`.
-      let backlog: Array<Sent> = []
-      let backlogAt = 0
+      // Retained frames past `cursor`, newest first, sent before `replay`.
+      // `undefined` when a frame left `replay` unsent, so it must be rebuilt.
+      let backlog: Array<Sent> | undefined
       // Frames that left `replay` unsent and close what the reader holds open.
       // They and `held` outlive a connection, as the server keeps its state.
       let closures: Array<Sent> = []
@@ -2507,10 +2504,12 @@ export const socket = (url: string, options?: {
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
         if (tag === "Unmounted") return void live.delete(owner)
         let kept = live.get(owner)
-        // A Layer can be pending before the instance logs any state.
-        if (kept === undefined && isStart(tag)) live.set(owner, kept = new Map())
+        if (kept === undefined) {
+          // A Layer can be pending before the instance logs any state.
+          if (!isState(tag) && !isStart(tag)) return
+          live.set(owner, kept = new Map())
+        }
         if (isState(tag)) {
-          if (kept === undefined) live.set(owner, kept = new Map())
           // State frames include props and query results, superseding earlier
           // changes. Keep Mounted to establish the instance, and older state
           // frames only while they are needed to restore queued commands.
@@ -2528,14 +2527,14 @@ export const socket = (url: string, options?: {
             ) kept.delete(at)
           }
           kept.set(slot, sent)
-        } else if (kept === undefined || slot === "") {
+        } else if (slot === "") {
           return
         } else if (
           tag === "CommandStarted" || tag === "PropsChanged" ||
           tag === "QueryChanged" || isStart(tag) ||
           // A run's end is kept while the frame that issued it is, so
           // replaying that frame doesn't open the run again.
-          (/^\d/.test(slot) && kept.has(slot.slice(0, slot.indexOf("/"))))
+          kept.has(slot.slice(0, slot.indexOf("/")))
         ) kept.set(slot, sent)
         else kept.delete(slot)
       }
@@ -2558,8 +2557,7 @@ export const socket = (url: string, options?: {
 
       const evict = (sent: Sent) => {
         if (sent.id > cursor) {
-          stale = true
-          backlog = []
+          backlog = undefined
           if (release(sent) !== undefined) closures.push(sent)
         }
         keep(sent)
@@ -2572,8 +2570,7 @@ export const socket = (url: string, options?: {
       }
 
       const next = (): Sent | undefined => {
-        if (stale) {
-          stale = false
+        if (backlog === undefined) {
           closures = closures.filter((sent) => sent.id > cursor)
           const kept = new Set(closures)
           for (const sent of sessions.values()) {
@@ -2584,11 +2581,10 @@ export const socket = (url: string, options?: {
               if (sent.id > cursor) kept.add(sent)
             }
           }
-          backlog = Array.from(kept).sort((a, b) => a.id - b.id)
-          backlogAt = 0
+          backlog = Array.from(kept).sort((a, b) => b.id - a.id)
         }
-        if (backlogAt < backlog.length) return backlog[backlogAt++]
-        if (backlog.length > 0) backlog = []
+        const sent = backlog.pop()
+        if (sent !== undefined) return sent
         // Ids in `replay` are consecutive, and every retained frame precedes it.
         const first = replay[0]
         return first === undefined
@@ -2605,24 +2601,22 @@ export const socket = (url: string, options?: {
                 ? encoded.session + "/" + encoded.instance
                 : encoded.session
               const slot = slotOf(encoded)
-              const opens = opensOf(encoded, slot)
               if (encoded._tag === "Unmounted") pending.delete(owner)
-              else if ("commands" in encoded && opens !== undefined) {
-                // After the instance, `opens` names the runs this frame issued.
-                for (let index = 1; index < opens.length; index++) {
+              else if ("commands" in encoded) {
+                encoded.commands.forEach((command, index) => {
+                  if (command._tag === "Interrupt") return
                   let runs = pending.get(owner)
                   if (runs === undefined) pending.set(owner, runs = new Set())
-                  runs.add(opens[index])
-                }
+                  runs.add(slot + "/" + index)
+                })
               } else if (slot !== "") pending.get(owner)?.delete(slot)
               replay.push({
                 id: ++nextId,
-                seq: encoded.seq,
                 tag: encoded._tag,
                 owner,
                 slot,
                 frame,
-                opens,
+                opens: opensOf(encoded, slot),
                 closes: closesOf(encoded, slot)
               })
               replayLength += frame.length
@@ -2649,7 +2643,7 @@ export const socket = (url: string, options?: {
         const reader = yield* ws.reader
         closures = closures.filter((sent) => sent.id > cursor)
         cursor = 0
-        stale = true
+        backlog = undefined
         yield* writer.write(hello)
         // Writes wait while the socket is congested, so frames that pile up
         // meanwhile are coalesced by `keep` rather than queued.

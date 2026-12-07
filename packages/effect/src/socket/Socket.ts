@@ -1223,11 +1223,13 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
       )
       : connect
 
-    const writeHighWaterMark = options?.writeHighWaterMark
     // An empty buffer is never full, so a limit of 0 waits for each write to drain.
+    const writeHighWaterMark = options?.writeHighWaterMark === undefined
+      ? undefined
+      : Math.max(1, options.writeHighWaterMark)
     const full = (ws: WebSocketLike) =>
       writeHighWaterMark !== undefined && currentWS === ws && ws.readyState === 1 &&
-      (ws.bufferedAmount ?? 0) > 0 && (ws.bufferedAmount ?? 0) >= writeHighWaterMark
+      (ws.bufferedAmount ?? 0) >= writeHighWaterMark
     // WebSockets have no drain event, so poll `bufferedAmount`.
     const drained = (ws: WebSocketLike): Effect.Effect<void> =>
       Effect.whileLoop({
