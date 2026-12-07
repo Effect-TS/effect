@@ -1938,7 +1938,8 @@ export const encodeSend = (
 const fieldsOf = memoize(
   (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
     ast._tag === "Objects" && ast.encoding === undefined &&
-      ast.checks === undefined && ast.indexSignatures.length === 0 &&
+      ast.checks === undefined && ast.encodingChecks === undefined &&
+      ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
       ast.propertySignatures.every((property) => typeof property.name === "string")
       ? ast.propertySignatures
       : null
@@ -1967,12 +1968,14 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
 const encodeJson = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
   const fields = fieldsOf(ast)
   if (fields === null || !isPlainRecord(value)) return codecOf(ast)(value)
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return codecOf(ast)(value)
   const out: Record<string, Schema.Json> = {}
   try {
     for (const field of fields) {
       const name = field.name as string
       if (!Object.hasOwn(value, name)) {
-        if (SchemaAST.isOptional(field.type)) continue
+        if (SchemaAST.isOptional(field.type) && field.type.encoding === undefined) continue
         // Fails as a whole, with the struct's own error.
         return codecOf(ast)(value)
       }
@@ -2022,16 +2025,24 @@ const isJson = (value: unknown, depth: number): boolean => {
   if (value === null) return true
   // Deeper than this could be a cycle, which `structural` finds.
   if (depth > 256) return false
+  if ("toJSON" in value) return false
   if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) return false
     for (let index = 0; index < value.length; index++) {
-      if (!(index in value) || !isJson(value[index], depth + 1)) return false
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      if (descriptor === undefined || !("value" in descriptor) || !isJson(descriptor.value, depth + 1)) {
+        return false
+      }
     }
     return true
   }
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) return false
   for (const key of Object.keys(value)) {
-    if (!isJson((value as Record<string, unknown>)[key], depth + 1)) return false
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined || !("value" in descriptor) || !isJson(descriptor.value, depth + 1)) {
+      return false
+    }
   }
   return true
 }
@@ -2881,7 +2892,7 @@ export const socket = (url: string, options?: {
           cursor = sent.id
           delivered = true
           const frame = JSON.stringify(sent.frame)
-          return Effect.andThen(writer.write(frame), pace(frame.length))
+          return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
         })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.
