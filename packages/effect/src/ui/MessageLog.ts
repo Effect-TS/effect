@@ -1441,10 +1441,9 @@ export interface Encoder {
  *
  * **Details**
  *
- * A struct Model's fields are encoded one by one, and a field that holds an
- * object is encoded once per object, as Models are immutable. A frame shares
- * the encoded fields an update kept with earlier frames, so treat frames as
- * read-only.
+ * A value with a struct Schema is encoded field by field, and a field holding
+ * an object is encoded once per object. Frames share those encoded fields, so
+ * don't mutate logged values or frames.
  *
  * @stability experimental
  * @category Wire
@@ -1904,15 +1903,15 @@ export const encodeSend = (
  */
 const fieldsOf = memoize(
   (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
-    ast._tag === "Objects" && ast.encoding === undefined &&
+    SchemaAST.isObjects(ast) && ast.encoding === undefined &&
       ast.checks === undefined && ast.encodingChecks === undefined &&
       ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
       ast.propertySignatures.every((property) => typeof property.name === "string")
       ? ast.propertySignatures
       : null
 )
-/** What `encodeJson` encoded through a field's Schema, by the encoded object. */
-const encodedOf = memoize((_: SchemaAST.AST) => new WeakMap<object, Schema.Json>())
+/** `codecOf`, cached by the encoded object. */
+const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => codecOf(ast)(value)))
 /** The redacting JSON codec of `ast`, which throws when it has none. */
 const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
   try {
@@ -1929,38 +1928,26 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
     }
   }
 })
-/**
- * Encodes `value` through the JSON codec of `ast`, and throws when it fails.
- *
- * A struct's fields are encoded one by one, and a field holding an object is
- * encoded once per object. A Model is immutable, so the parts an update keeps
- * aren't encoded again, and frames share them.
- */
+/** `codecOf(ast)(value)`, reusing the encoded object fields of a struct. */
 const encodeJson = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
   const fields = fieldsOf(ast)
-  if (fields === null || !isPlainRecord(value)) return codecOf(ast)(value)
-  const proto = Object.getPrototypeOf(value)
-  if (proto !== Object.prototype && proto !== null) return codecOf(ast)(value)
+  const proto = typeof value === "object" && value !== null ? Object.getPrototypeOf(value) : undefined
+  if (fields === null || (proto !== Object.prototype && proto !== null)) return codecOf(ast)(value)
   const out: Record<string, Schema.Json> = {}
   try {
     for (const field of fields) {
       const name = field.name as string
-      if (!Object.hasOwn(value, name)) {
+      if (!Object.hasOwn(value as object, name)) {
         if (SchemaAST.isOptional(field.type) && field.type.encoding === undefined) continue
         // Fails as a whole, with the struct's own error.
         return codecOf(ast)(value)
       }
-      const item = value[name]
-      let encoded: Schema.Json | undefined
-      if (typeof item === "object" && item !== null) {
-        const cache = encodedOf(field.type)
-        encoded = cache.get(item)
-        if (encoded === undefined) {
-          encoded = codecOf(field.type)(item)
-          cache.set(item, encoded)
-        }
-      } else encoded = codecOf(field.type)(item)
-      InternalRecord.assignProperty(out, name, encoded)
+      const item = (value as Record<string, unknown>)[name]
+      InternalRecord.assignProperty(
+        out,
+        name,
+        typeof item === "object" && item !== null ? encodedOf(field.type)(item) : codecOf(field.type)(item)
+      )
     }
   } catch {
     // Reported with the struct's own error.
@@ -2151,8 +2138,8 @@ const encodeArray = (
 ): Schema.Json => {
   const [rest, ...tail] = ast.rest
   const tailStart = Math.max(ast.elements.length, value.length - tail.length)
-  const out: Array<Schema.Json> = []
-  for (let i = 0; i < value.length; i++) {
+  // Indexes rather than `map`, which keeps an Array subclass and its `toJSON`.
+  return Array.from({ length: value.length }, (_, i) => {
     const element = i < ast.elements.length
       ? ast.elements[i]
       : rest === undefined
@@ -2160,13 +2147,10 @@ const encodeArray = (
       : i >= tailStart
       ? tail[i - tailStart]
       : rest
-    out.push(
-      element === undefined
-        ? walk.leaf(ast, value[i])
-        : encodeAt(element, value[i], walk)
-    )
-  }
-  return out
+    return element === undefined
+      ? walk.leaf(ast, value[i])
+      : encodeAt(element, value[i], walk)
+  })
 }
 const fallback = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
   holdsRedacted(ast) ? redacted : guarded(() => structural(value))
@@ -2266,11 +2250,7 @@ export const structural = (
       }
     }
     if (Array.isArray(value)) {
-      const out: Array<Schema.Json> = []
-      for (let index = 0; index < value.length; index++) {
-        out.push(guarded(() => structural(value[index], visited)))
-      }
-      return out
+      return Array.from({ length: value.length }, (_, index) => structural(value[index], visited))
     }
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
@@ -2656,7 +2636,7 @@ export const socket = (url: string, options?: {
         // meanwhile are coalesced by `keep` rather than queued.
         const send = Effect.suspend(() => {
           if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
-            return Effect.sleep("16 millis")
+            return Effect.sleep(16)
           }
           const sent = next()
           if (sent === undefined) {

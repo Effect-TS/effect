@@ -4243,7 +4243,7 @@ describe("Runtime", () => {
         assert.strictEqual(sent.at(-1), 60)
       })).pipe(Effect.provide(Logger.layer([]))))
 
-    it("an encoder encodes kept Model fields once and matches the whole struct codec", () => {
+    it("an encoder encodes kept struct fields once, matches the whole struct codec, and returns inert JSON", () => {
       let encodes = 0
       const warnings: Array<string> = []
       const encoder = MessageLog.makeEncoder({ onWarning: (message) => warnings.push(message) })
@@ -4305,105 +4305,31 @@ describe("Runtime", () => {
       assert.deepStrictEqual(encodeModel(checked, { count: 1 }), { count: 1 })
       assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
       assert.strictEqual(warnings.length, 1)
+
+      // The socket stringifies frames later, so they must not run app code again.
+      const hook = { a: 1 }
+      Object.defineProperty(hook, "toJSON", {
+        value: () => {
+          throw new Error("toJSON ran twice")
+        }
+      })
+      let getterReads = 0
+      const accessor = {
+        get a() {
+          if (++getterReads > 1) throw new Error("getter ran twice")
+          return 2
+        }
+      }
+      class Rows extends Array<number> {
+        toJSON() {
+          throw new Error("toJSON ran twice")
+        }
+      }
+      const any = Schema.Struct({ hook: Schema.Any, accessor: Schema.Any, rows: Schema.Any })
+      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4) })
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), { hook: { a: 1 }, accessor: { a: 2 }, rows: [4] })
+      assert.strictEqual(getterReads, 1)
     })
-
-    it.effect("socket normalizes Schema.Any objects with toJSON hooks, accessors, or Array subclasses", () =>
-      Effect.scoped(Effect.gen(function*() {
-        const sent: Array<MessageLog.Wire> = []
-        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
-          readyState: 1,
-          addEventListener() {},
-          removeEventListener() {},
-          close() {},
-          send(data) {
-            sent.push(Schema.decodeUnknownSync(MessageLog.Wire)(JSON.parse(String(data))))
-          }
-        }))
-        const Editor = Component.define({
-          name: "Editor",
-          model: Schema.Struct({
-            hook: Schema.Any,
-            accessor: Schema.Any,
-            list: Schema.Any,
-            rows: Schema.Any
-          }),
-          message: Schema.Never
-        }).make({
-          init: () => ({ hook: null, accessor: null, list: null, rows: null }),
-          update: ($) => $.model,
-          view: (h) => h.text("editor")
-        })
-        const context = yield* Layer.build(
-          MessageLog.socket("ws://log").pipe(Layer.provide(ws))
-        )
-        const log = Context.get(context, MessageLog.MessageLog)
-        yield* TestClock.adjust(10)
-
-        const hook = { a: 1 }
-        Object.defineProperty(hook, "toJSON", {
-          value: () => {
-            throw new Error("toJSON must not run at send time")
-          }
-        })
-        let getterReads = 0
-        const accessor = {
-          get a() {
-            getterReads++
-            if (getterReads > 1) throw new Error("getter must not run at send time")
-            return 2
-          }
-        }
-        const list = [3]
-        Object.defineProperty(list, "toJSON", {
-          value: () => {
-            throw new Error("array toJSON must not run at send time")
-          }
-        })
-        class Rows extends Array<number> {
-          toJSON() {
-            throw new Error("subclass toJSON must not run at send time")
-          }
-        }
-
-        log.record({
-          _tag: "Mounted",
-          seq: 1,
-          at: 0,
-          session: "s",
-          path: "/Editor",
-          instance: 1,
-          component: Editor,
-          props: {},
-          model: { hook, accessor, list, rows: Rows.of(4) },
-          commands: [],
-          events: [],
-          adopted: false
-        })
-        log.record({
-          _tag: "SessionStarted",
-          seq: 2,
-          at: 1,
-          session: "s",
-          app: "after"
-        })
-        yield* TestClock.adjust(10)
-        yield* Effect.yieldNow
-        yield* Effect.yieldNow
-
-        assert.deepStrictEqual(sent.map((frame) => frame._tag), [
-          "Hello",
-          "Mounted",
-          "SessionStarted"
-        ])
-        const mounted = sent[1] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
-        assert.deepStrictEqual(mounted.model, {
-          hook: { a: 1 },
-          accessor: { a: 2 },
-          list: [3],
-          rows: [4]
-        })
-        assert.strictEqual(getterReads, 1)
-      })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
       Effect.scoped(Effect.gen(function*() {
