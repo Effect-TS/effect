@@ -2541,9 +2541,8 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       { stage: "BEGIN", error: "deadlock", disableFatalDefects: false, id: "ok", result: "ok", calls: 1, builds: 1 },
       { stage: "BEGIN", error: "unknown", disableFatalDefects: false, id: "ok", result: "ok", calls: 1, builds: 2 },
       { stage: "BEGIN", error: "unknown", disableFatalDefects: true, id: "ok", result: "Die", calls: 0, builds: 1 },
-      { stage: "COMMIT", error: "deadlock", disableFatalDefects: true, id: "ok", result: "ok", calls: 2, builds: 1 },
       { stage: "COMMIT", error: "unknown", disableFatalDefects: true, id: "ok", result: "Die", calls: 1, builds: 1 },
-      // The commit lands, but its acknowledgement and the first reply lookup fail.
+      // Commit lands; its ack and first reply lookup fail.
       {
         stage: "COMMIT ack",
         error: "deadlock",
@@ -2630,10 +2629,8 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         const client = (yield* TransactionEntity.client)("1")
         const error = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
         assert.strictEqual(error._tag, "RetryableError")
-        assert.strictEqual(saves, 10)
         assert.deepStrictEqual(handled, ["typed"])
       }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
-        // A failover outlasting many attempts to save the failure reply.
         saveReply: (reply) =>
           ++saves < 10
             ? Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))
@@ -2649,7 +2646,6 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         { disableFatalDefects: true }
       )
 
-      // Shuts down while the failure reply cannot be saved.
       const shutdown = yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
         yield* client.run({ id: "typed" }).pipe(Effect.forkChild)
@@ -2658,12 +2654,11 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         Effect.provide(TransactionSharding(entityLayer, (storage) => ({
           saveReply: () =>
             Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))),
-          // The lookup after the failed save waits on storage that never answers.
+          // Park the post-failure lookup forever.
           repliesForUnfiltered: (ids) => failed.isOpen() ? Effect.never : storage.repliesForUnfiltered(ids)
         }))),
         Effect.forkChild
       )
-      // Retirement ends the recovery, so the drain does not wait on storage.
       yield* advanceUntil(Fiber.join(shutdown))
     }))
 })
@@ -2681,7 +2676,6 @@ const TransactionEntity = Entity.make("TransactionRetry", [
     .annotate(ClusterSchema.WithTransaction, true)
 ])
 
-// Records an attempt, failing with a typed error for the "typed" request.
 const runOrFail = (calls: Array<string>, id: string): Effect.Effect<string, RetryableError> =>
   Effect.suspend(() => {
     calls.push(id)

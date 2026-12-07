@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix persisted `WithTransaction` entity requests saving an interrupt as their reply when the transaction cannot begin, losing their reply when saving it fails for longer than a second, and restarting entities with `disableFatalDefects` when the commit, rollback or reply save fails.
+Recover persisted `WithTransaction` requests when beginning the transaction or saving a reply fails, instead of storing an interrupt or dropping the reply after brief storage outages. With `disableFatalDefects`, commit, rollback, and in-transaction save failures now settle or retry the request without restarting the entity.

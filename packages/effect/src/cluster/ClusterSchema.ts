@@ -62,20 +62,18 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  * The default value is `false`. When `true`, entity handling wraps server
  * writes with the configured storage transaction.
  *
- * Persisted requests deliver terminal replies and mark requests processed only
- * after commit or clean rollback. Success replies are saved in the transaction;
- * failures are saved after rollback, retrying while storage is unavailable. If
- * commit reports failure, a stored success reply is recovered. Otherwise,
- * failures to begin, commit or roll back the transaction restart the entity,
- * which runs the request again. Handlers must tolerate retries.
+ * Persisted requests save success replies in the transaction and failure
+ * replies after rollback (retrying while storage is unavailable). A failed
+ * commit recovers a stored success reply if one landed; otherwise begin,
+ * commit, and rollback failures restart the entity and replay the request.
+ * Handlers must tolerate retries.
  *
- * A retryable `SqlError`, such as a deadlock or a lost connection, runs only
- * that request again after the entity's `defectRetryPolicy` delay, and
- * requests queued behind it may run first. This applies to a failure to begin
- * the transaction and, with `disableFatalDefects`, to a handler defect or a
- * failed commit. With `disableFatalDefects`, other transaction failures do not
- * restart the entity: the request fails with a defect, or with the handler's
- * own failure when only the rollback failed.
+ * Retryable `SqlError` defects (such as deadlocks or lost connections) retry
+ * only the request after `defectRetryPolicy` — allowing queued requests to run
+ * first — for begin failures and, with `disableFatalDefects`, for handler
+ * defects and failed commits. With `disableFatalDefects`, other transaction
+ * failures settle as a defect (or the handler's own failure when only rollback
+ * fails) instead of restarting the entity.
  *
  * **Gotchas**
  *
