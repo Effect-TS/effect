@@ -333,8 +333,8 @@ export const makeHost = (
 
   // What the host put in the top layer, from the bottom up, so far as it
   // knows. A popover shown again from a new source waits for those above it.
-  // Each commit and each show drops the layers that have left, so closed
-  // and removed elements aren't kept.
+  // Each commit drops the layers that have left, so closed and removed
+  // elements aren't kept.
   const layers = new Set<globalThis.Element>()
   const pruneLayers = () => {
     for (const layer of layers) {
@@ -344,7 +344,6 @@ export const makeHost = (
     }
   }
   const raised = (element: globalThis.Element) => {
-    pruneLayers()
     layers.delete(element)
     layers.add(element)
   }
