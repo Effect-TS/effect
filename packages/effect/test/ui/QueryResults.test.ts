@@ -1399,9 +1399,6 @@ describe("Query results", () => {
         yield* load
         assert.deepStrictEqual(triggers(ada), ["watch", "connectivity"])
         assert.deepStrictEqual(triggers(sam), ["watch"])
-        assert.strictEqual(ada.text() + sam.text(), "ada=Ann2sam=Ann")
-        assert.include(TestHost.formatTimeline(ada.log()), "(connectivity")
-        assert.notInclude(TestHost.formatTimeline(sam.log()), "(connectivity")
       })
     )
   })

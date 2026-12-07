@@ -152,11 +152,11 @@ describe("Query", () => {
       assert.isTrue(Exit.hasDies(yield* Effect.exit(TestHost.setOnline(false))))
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("a root's subscribers see the same connectivity changes, and its get is current mid-delivery", () =>
+  it.effect("a root's signal reads current and notifies its subscribers in order", () =>
     Effect.gen(function*() {
       const testHost = yield* TestHost.TestHost
       testHost.connectivity.set(false)
-      // Registered before the root subscribes to the host, so it runs while the root's change is still queued.
+      // Runs before the root hears of the change.
       const read: Array<boolean> = []
       testHost.connectivity.subscribe(() => read.push(connectivity.get()))
       const { connectivity } = yield* TestHost.rootSignals(testHost)

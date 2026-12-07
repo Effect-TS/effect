@@ -568,7 +568,7 @@ const flushFrom = (value: string): Flush | undefined => {
  *
  * The Layer owns settable `Query.Visibility` and `Query.Connectivity`, both
  * starting true, and collects the problems every mounted cache reports. Each
- * root also has its own pair: see `Root`'s `setOnline`.
+ * root has its own as well: see `Root`.
  *
  * It also provides a `Scheduler` to what is built and run on top of it, such
  * as an app's Layers and the fibers a test forks. Their tasks join the test
@@ -757,13 +757,12 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
   /** Gives the root new props without remounting. */
   readonly setProps: (props: Props) => void
   /**
-   * Sets this root's own `Query.Connectivity`, as one person's device going
-   * offline while the others stay on. It starts true, and the root is
-   * online while both it and the host's `setOnline` are. Going online
-   * refetches this root's stale watched entries only.
+   * Sets this root's own `Query.Connectivity`, starting true. The root is
+   * online while both it and the host are, and going online refetches only
+   * its own stale watched entries.
    */
   readonly setOnline: (online: boolean) => void
-  /** Sets this root's own `Query.Visibility`, as `setOnline` does connectivity. */
+  /** Sets this root's own `Query.Visibility`, as `setOnline` does. */
   readonly setVisible: (visible: boolean) => void
   /** Looks up a mounted component by its logged instance number for inspection or dispatch. See `Renderer.instance`. */
   readonly instance: (instance: number) => Renderer.ControlledInstance | undefined
@@ -820,9 +819,9 @@ export interface TestRoot<out Model, in Msg, out Events, in Props = never> exten
  * Layer builds wait for `settle`. The test host shows every vocabulary, so
  * any root mounts.
  *
- * The mount uses the host's problem collector, and `Query.Visibility` and
- * `Query.Connectivity` that are true while both the host's and the root's
- * own are, even if a nearer provide overrides them. Its `Clock`
+ * The mount uses the host's problem collector, and reads `Query.Visibility`
+ * and `Query.Connectivity` as true while both the host and the root are,
+ * even if a nearer provide overrides them. Its `Clock`
  * drains the test scheduler whenever a sleeper wakes, so `TestClock.adjust`
  * runs the awakened work without waiting for `settle`.
  * `frames` projects the tree after each commit for `root.frames()`, and
@@ -920,11 +919,7 @@ export const mount = <
     return testRoot
   }) as any
 
-/**
- * A root's signal: true while both `host` and the root's own, which `set`
- * sets, are. It follows the host's values in the order they're delivered and
- * delivers its own changes in order, as any settable signal does.
- */
+/** True while both `host` and the root's own value, which `set` sets, are. */
 const rootSignal = (host: Query.Signal): Effect.Effect<Query.SettableSignal, never, Scope.Scope> =>
   Effect.gen(function*() {
     let own = true
@@ -936,7 +931,7 @@ const rootSignal = (host: Query.Signal): Effect.Effect<Query.SettableSignal, nev
     })
     yield* Effect.addFinalizer(() => Effect.sync(off))
     return {
-      // Reads both now, not the value queued for delivery.
+      // The current value, not the one still queued for delivery.
       get: () => host.get() && own,
       subscribe: signal.subscribe,
       set: (value) => {
@@ -947,9 +942,8 @@ const rootSignal = (host: Query.Signal): Effect.Effect<Query.SettableSignal, nev
   })
 
 /**
- * A root's `Query.Visibility` and `Query.Connectivity`, beneath the host's,
- * until the Scope closes. Provide them to the mount and pass them to
- * `register`.
+ * A root's `Query.Visibility` and `Query.Connectivity`, following the
+ * host's until the Scope closes.
  *
  * @internal
  */

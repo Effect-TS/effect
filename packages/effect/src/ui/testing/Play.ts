@@ -14,9 +14,8 @@
  *
  * Every step is an Effect, one `yield*` per step. A step settles before it
  * acts, so it picks up a `TestClock.adjust`, a navigation or a
- * `TestHost.setOnline` or `root.setOnline` the test made since the last
- * one, and settles again after, so the work it caused has run before the
- * test moves on. `expect`
+ * `setOnline` the test made since the last one, and settles again after,
+ * so the work it caused has run before the test moves on. `expect`
  * settles, then checks. A failed check is a defect, with the stack of the
  * step's call site. A crashed root, an unhandled child failure or query
  * problem fails the step with `settle`'s typed error. Take an expected one
