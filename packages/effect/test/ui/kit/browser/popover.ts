@@ -3,12 +3,17 @@ import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
 
+// The page's elements in order, such as `?order=a,popup,b`.
+const order = (new URLSearchParams(location.search).get("order") ?? "a,b,c,popup")
+  .split(",")
+
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { triggerId: Schema.NullOr(Schema.String) },
   RequestedClose: {}
 })
 
-// Detached triggers A, B and C, then a non-modal popover portaled after them.
+// Detached triggers and a non-modal popover, by default A, B and C, then the
+// popover's portal.
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({}),
@@ -21,37 +26,40 @@ const Page = Html.component({
     RequestedClose: ($) => $.evolve({ active: null })
   },
   view: (h, model) =>
-    h.div(
-      ...["a", "b", "c"].map((id) =>
-        PopoverTrigger(h, {
+    h.div(...order.map((id) =>
+      id === "details"
+        // Chromium's Tab reaches a `<details>` without a summary, but script
+        // can't focus it.
+        ? h.details.attr("id", id).children(h.div.children("Details"))
+        : id !== "popup"
+        ? PopoverTrigger(h, {
           element: h.button.attr("id", id),
           props: { open: model.active === id, popupId: "popup" }
         }).children(id.toUpperCase())
-      ),
-      Popover(h, {
-        props: {
-          id: "popup",
-          open: model.active !== null,
-          triggerId: model.active
-        },
-        onEmit: {
-          RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
-          RequestedClose: () => Message.RequestedClose(),
-          Settled: () => undefined
-        },
-        view: (popover) =>
-          h.div(
-            popover.portal(h.div)?.children(
-              popover.positioner(h.div).children(
-                popover.popup(h.div).children(
-                  popover.title(h.h2).children("Popup"),
-                  popover.close(h.button.attr("id", "close")).children("Close")
+        : Popover(h, {
+          props: {
+            id: "popup",
+            open: model.active !== null,
+            triggerId: model.active
+          },
+          onEmit: {
+            RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
+            RequestedClose: () => Message.RequestedClose(),
+            Settled: () => undefined
+          },
+          view: (popover) =>
+            h.div(
+              popover.portal(h.div)?.children(
+                popover.positioner(h.div).children(
+                  popover.popup(h.div).children(
+                    popover.title(h.h2).children("Popup"),
+                    popover.close(h.button.attr("id", "close")).children("Close")
+                  )
                 )
               )
             )
-          )
-      })
-    )
+        })
+    ))
 })
 
 BrowserHost.mount(Page, {}, document.getElementById("root")!).pipe(

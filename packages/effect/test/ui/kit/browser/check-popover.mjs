@@ -1,9 +1,15 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
 
 await run("popover", async ({ browser, expect, failures, url }) => {
-  const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
-  page.on("pageerror", (error) => failures.push("page error " + String(error)))
-  await page.goto(url + "popover.html")
+  let page
+  // A new page for each layout, as Chromium can carry focus that left the
+  // page across navigations.
+  const load = async (order = "a,b,c,popup") => {
+    await page?.close()
+    page = await browser.newPage({ viewport: { width: 800, height: 600 } })
+    page.on("pageerror", (error) => failures.push("page error " + String(error)))
+    await page.goto(url + "popover.html?order=" + order)
+  }
 
   const state = () =>
     page.evaluate(() => ({
@@ -26,6 +32,7 @@ await run("popover", async ({ browser, expect, failures, url }) => {
 
   // Tab order places a non-modal popup right after its active trigger,
   // though its portal is drawn after the other triggers.
+  await load()
   expect(await openFrom("b"), "Enter on B moves focus into the popup", await state())
   await page.keyboard.press("Shift+Tab")
   expect(await settles("b", true), "Shift+Tab from the popup goes back to B", await state())
@@ -43,4 +50,26 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   expect(await openFrom("c"), "Enter on C moves focus into the popup", await state())
   await page.keyboard.press("Tab")
   expect(await settles("body", false), "Tab from the popup out of the page closes it", await state())
+
+  // Shift+Tab from the first trigger leaves the page and closes the popup.
+  await load()
+  expect(await openFrom("a"), "Enter on A moves focus into the popup", await state())
+  await page.keyboard.press("Shift+Tab")
+  expect(await settles("a", true), "Shift+Tab from the popup goes back to A", await state())
+  await page.keyboard.press("Shift+Tab")
+  expect(await settles("body", false), "Shift+Tab from A out of the page closes it", await state())
+
+  // A portal drawn before the last trigger: Tab past the popup leaves the
+  // page rather than going back to the trigger.
+  await load("a,popup,b")
+  expect(await openFrom("b"), "Enter on B before its portal moves focus into the popup", await state())
+  await page.keyboard.press("Tab")
+  expect(await settles("body", false), "Tab from a popup drawn before its last trigger leaves the page", await state())
+
+  // Tab from the popup reaches a `<details>` after the trigger, which script
+  // can't focus in Chromium.
+  await load("a,b,details,c,popup")
+  expect(await openFrom("b"), "Enter on B moves focus into the popup before details", await state())
+  await page.keyboard.press("Tab")
+  expect(await settles("details", false), "Tab from the popup goes on to the details after B", await state())
 }, { root: import.meta.dirname })

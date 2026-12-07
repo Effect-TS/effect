@@ -761,12 +761,15 @@ const TrackDialog = Mount.makeStream(
             focused !== null && inOtherLayer(stack, node, focused)
           ) return
           // The popup takes its place in Tab order just after its trigger,
-          // though its portal is drawn elsewhere. Tab out of the page sends
-          // no `focusin`, so it closes the dialog here.
+          // though its portal is drawn elsewhere. Tab out of the page from
+          // the popup or its trigger sends no `focusin`, so it closes the
+          // dialog here, unless focus already moved on the way out.
+          const active = findTrigger() ?? trigger
           if (
-            bridgeTab(node, findTrigger() ?? trigger, event) === null &&
-            node.contains(focused) && current.dismissible &&
-            topmost("focus-out")
+            bridgeTab(node, active, event) === null &&
+            focusedNow() === focused && focused !== null &&
+            (node.contains(focused) || active?.contains(focused) === true) &&
+            current.dismissible && topmost("focus-out")
           ) send(DialogMessage.FocusedOutside())
           return
         }

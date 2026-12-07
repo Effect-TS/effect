@@ -288,6 +288,17 @@ const stepFrom = (
   return order[back ? slot - 1 : slot]
 }
 
+// Lets the browser's Tab run from a stop `place` puts on the page, for the
+// rest of the key press. A stop, as Chromium's Tab from an element that is
+// none at the page's edge wraps around to its start.
+const tabFrom = (document: Document, place: (stop: HTMLElement) => void) => {
+  const stop = document.createElement("span")
+  stop.tabIndex = 0
+  place(stop)
+  stop.focus({ preventScroll: true })
+  setTimeout(() => stop.remove(), 0)
+}
+
 // Tab goes through the page with `node`, a portal drawn elsewhere, just
 // after `trigger`. Moves focus where the browser wouldn't, and returns the
 // stop Tab moves to, `null` when it leaves the page, or `undefined` when
@@ -298,7 +309,9 @@ export const bridgeTab = (
   event: KeyboardEvent
 ): HTMLElement | null | undefined => {
   const focused = focusedOf(node)
-  const page = tabStopsIn(rootOf(node))
+  const root = rootOf(node)
+  const document = node.ownerDocument
+  const page = tabStopsIn(root)
   const inside = node.contains(focused)
   if (!isHTMLElement(focused) || !inside && !page.includes(focused)) {
     return undefined
@@ -316,21 +329,30 @@ export const bridgeTab = (
     ? stepFrom(panel, focused, back, after, order)
     : stepFrom(order, focused, back)
   if (next === undefined) {
-    // A panel drawn before its trigger leaves its last stop for the page.
-    if (native !== undefined && !node.contains(native)) return native
-    // Tab leaves the page, but the browser would step into the panel first,
-    // so the panel is inert until the key's default action has run.
-    if (native !== undefined && !node.inert) {
-      node.inert = true
-      setTimeout(() => {
-        node.inert = false
-      }, 0)
+    if (native === undefined) return null
+    if (node.contains(native)) {
+      // Tab leaves the page, but the browser would step into the panel
+      // first, so the panel is inert until the key's default action has run.
+      if (!node.inert) {
+        node.inert = true
+        setTimeout(() => {
+          node.inert = false
+        }, 0)
+      }
+    } else {
+      // The browser would step back to the page from a panel drawn before
+      // its trigger, so Tab runs from the page's edge instead.
+      const edge = root === document ? document.body ?? document.documentElement : root
+      tabFrom(document, (stop) => edge[back ? "prepend" : "append"](stop))
     }
     return null
   }
   if (next !== native) {
-    event.preventDefault()
     next.focus()
+    if (focusedOf(node) === next) event.preventDefault()
+    // Chromium can't focus a `<details>` without a summary from script,
+    // only with Tab, so Tab runs from a stop beside it.
+    else tabFrom(document, (stop) => next[back ? "after" : "before"](stop))
   }
   return next
 }
