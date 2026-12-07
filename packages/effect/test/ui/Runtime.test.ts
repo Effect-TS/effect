@@ -5959,7 +5959,9 @@ describe("Runtime", () => {
         Effect.provide(Renderer.layer({
           ...TestHost.makeHost(),
           runsMounts: (_mount, _send, changes) =>
-            Stream.runForEach(changes, (args) => Effect.sync(() => seen.push(args)))
+            changes === undefined
+              ? Effect.void
+              : Stream.runForEach(changes, (args) => Effect.sync(() => seen.push(args)))
         })),
         provideHost
       )

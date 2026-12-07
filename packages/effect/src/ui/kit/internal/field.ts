@@ -58,7 +58,7 @@ export const withoutField = <Msg, R>(
 // The browser focuses an invalid input when it blocks a submission. This
 // hands that focus on to the control drawn just before the input, for a
 // control that has no message to do it with.
-const FocusControl = Mount.make("FocusControl", {}, (node: HTMLInputElement) =>
+const FocusControl = Mount.node("FocusControl", (node: HTMLInputElement) =>
   Effect.sync(() => {
     node.addEventListener("focus", () => (node.previousElementSibling as HTMLElement | null)?.focus())
     return Component.noop

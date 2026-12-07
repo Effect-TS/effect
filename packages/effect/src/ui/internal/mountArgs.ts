@@ -118,3 +118,24 @@ export const changes = (self: MountArgs): Stream.Stream<any> =>
       pull
     )
   }))
+
+/**
+ * What a mount with args gives the runtime, which reaches it only through
+ * such a mount. `changes` defers making the args to the first reader.
+ *
+ * @internal
+ */
+export interface Keeper {
+  readonly make: typeof make
+  readonly publish: typeof publish
+  readonly close: typeof close
+  readonly changes: (get: () => MountArgs) => Stream.Stream<any>
+}
+
+/** @internal */
+export const keeper: Keeper = {
+  make,
+  publish,
+  close,
+  changes: (get) => Stream.suspend(() => changes(get()))
+}

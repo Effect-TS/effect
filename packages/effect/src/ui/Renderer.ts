@@ -171,7 +171,8 @@ export interface HostMount<Node> {
  * body, with the mount's lifecycle and log unchanged: `send` delivers a
  * result as the body would, `changes` starts each reader with the latest args
  * and supplies subsequent updates, and the Effect is interrupted when the
- * element goes.
+ * element goes. `changes` is `undefined` for a mount made with `Mount.node`,
+ * whose args never change.
  * Use `Mount.run` to run a local mount factory on another host's node.
  * `commit` is called once at the end of each flush and after mounting, for
  * hosts that apply changes in a batch.
@@ -275,7 +276,7 @@ export interface Host<Node> {
     | ((
       mount: HostMount<Node>,
       send: (result: unknown) => Effect.Effect<void>,
-      changes: Stream.Stream<unknown>
+      changes: Stream.Stream<unknown> | undefined
     ) => Effect.Effect<void>)
   /**
    * Returns `attrs` keyed by the names `setAttr` stores them under on `node`,
@@ -782,7 +783,7 @@ const budgetOf = (input: Duration.Input | undefined): number | undefined =>
  * import { Effect } from "effect"
  * import { Component, Mount, Renderer } from "effect/ui"
  *
- * const AnimateLayout = Mount.make("AnimateLayout", {}, (list: HTMLElement) =>
+ * const AnimateLayout = Mount.node("AnimateLayout", (list: HTMLElement) =>
  *   Effect.gen(function*() {
  *     const rects = new Map<Element, DOMRect>()
  *     yield* Renderer.onFlush({

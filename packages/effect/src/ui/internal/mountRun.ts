@@ -4,7 +4,6 @@ import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as Scope from "../../Scope.ts"
-import * as Stream from "../../Stream.ts"
 import type * as Mount from "../Mount.ts"
 import { follow, fork, inlined, servicesOf } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
@@ -69,8 +68,8 @@ class Running {
         }
         follow(tree)(() => Kernel.send(inst, message, source))
       })
-    const changes = Stream.suspend(() => {
-      const kept = this.mount["~args"]
+    const kept = this.mount["~args"]
+    const changes = kept === undefined ? undefined : kept.changes(() => {
       let made = this.args
       if (made === undefined) {
         const fresh = made = this.args = kept.make(this.published)
@@ -78,7 +77,7 @@ class Running {
           Scope.addFinalizer(this.scope, Effect.sync(() => kept.close(fresh)))
         )
       }
-      return kept.changes(made)
+      return made
     })
     const scope = this.scope
     const standIn = tree.host.runsMounts
@@ -141,7 +140,7 @@ class Running {
     if (latest["~sameArgs"](this.published)) return
     this.published = latest.args
     if (this.args !== undefined) {
-      inlined(() => latest["~args"].publish(this.args!, latest.args))
+      inlined(() => latest["~args"]!.publish(this.args!, latest.args))
     }
   }
   update(mount: Mount.Any): void {

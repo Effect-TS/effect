@@ -13,7 +13,8 @@
  * `Mount.map`. When there is nothing to report, return `Component.noop`.
  * It sends no message, but the log still records when the body starts and
  * ends. Use `Mount.makeStream` for a mount that reports as it goes, such as
- * a widget that sends events. Its body is a Stream of results.
+ * a widget that sends events. Its body is a Stream of results. Use
+ * `Mount.node` for a mount that takes no args: its body gets only the node.
  *
  * **Example** (A mount that follows its args)
  *
@@ -237,7 +238,7 @@ export interface Issued<
   readonly run: (
     node: Node,
     args: any,
-    changes: Stream.Stream<any>,
+    changes: Stream.Stream<any> | undefined,
     send: (result: any) => Effect.Effect<void>
   ) => Effect.Effect<void, never, R>
   /**
@@ -256,13 +257,13 @@ export interface Issued<
   /** @internal */
   readonly beforeCommit: boolean | undefined
   /**
-   * What keeps a running mount's args and gives their changes. A runtime
-   * reaches it through the mount, so an app that issues none ships none of
-   * it.
+   * What keeps a running mount's args and gives their changes, `undefined`
+   * for a mount made with `node`. A runtime reaches it through the mount, so
+   * an app that issues none ships none of it.
    *
    * @internal
    */
-  readonly "~args": typeof mountArgs
+  readonly "~args": mountArgs.Keeper | undefined
   /**
    * Compares this mount's args with `args` using the args Schema's equivalence.
    *
@@ -324,16 +325,6 @@ const Proto = {
     _Node: identity,
     _Source: identity
   },
-  "~args": {
-    make: mountArgs.make,
-    publish: mountArgs.publish,
-    close: mountArgs.close,
-    changes: mountArgs.changes
-  },
-  "~sameArgs"(this: Any, args: unknown) {
-    return this.args === args ||
-      Schema.toEquivalence(this.argsSchema as Schema.Schema<unknown>)(this.args, args)
-  },
   "~attach"(this: Any, rec: Kernel.Rec) {
     mountRun.attach(this, rec)
   },
@@ -345,10 +336,17 @@ const Proto = {
   }
 }
 
-interface Fields {
+// What a mount with args and one without differ by. Only `make` and
+// `makeStream` reach the args machinery, so an app without them drops it.
+interface Kind {
+  readonly argsSchema: Schema.Top
+  readonly "~args": Issued<any, any, any, any>["~args"]
+  readonly "~sameArgs": Issued<any, any, any, any>["~sameArgs"]
+}
+
+interface Fields extends Kind {
   readonly name: string
   readonly args: unknown
-  readonly argsSchema: Schema.Top
   readonly stream: boolean
   readonly run: Issued<any, any, any, any>["run"]
   readonly resolve: (result: any) => any
@@ -454,7 +452,8 @@ export const make = <
     name,
     options,
     false,
-    (node, args, changes, send) => Effect.flatMap(run(node, args, changes), send)
+    (node, args, changes, send) => Effect.flatMap(run(node, args, changes!), send),
+    withArgs(options.args)
   )
 
 /**
@@ -528,7 +527,8 @@ export const makeStream = <
     name,
     options,
     true,
-    (node, args, changes, send) => Stream.runForEach(run(node, args, changes), send)
+    (node, args, changes, send) => Stream.runForEach(run(node, args, changes!), send),
+    withArgs(options.args)
   )
 
 const define = (
@@ -539,16 +539,14 @@ const define = (
     readonly beforeCommit?: boolean | undefined
   },
   stream: boolean,
-  run: Fields["run"]
+  run: Fields["run"],
+  kind: Kind
 ): any => {
-  const argsSchema = Schema.isSchema(options.args)
-    ? options.args as Schema.Top
-    : Schema.Struct((options.args ?? {}) as Schema.Struct.Fields)
   const factory = (args: unknown = {}) =>
     makeIssued({
+      ...kind,
       name,
       args,
-      argsSchema,
       stream,
       run,
       resolve: identity,
@@ -558,8 +556,94 @@ const define = (
   Object.defineProperty(factory, "name", { value: name })
   return Object.assign(factory, {
     [DefinitionTypeId]: DefinitionTypeId,
-    args: argsSchema
+    args: kind.argsSchema
   })
+}
+
+const withArgs = (args: Command.ArgsInput | undefined): Kind => {
+  const argsSchema = Schema.isSchema(args)
+    ? args as Schema.Top
+    : Schema.Struct((args ?? {}) as Schema.Struct.Fields)
+  let equivalence: ((self: unknown, that: unknown) => boolean) | undefined
+  return {
+    argsSchema,
+    "~args": mountArgs.keeper,
+    "~sameArgs"(this: Any, args: unknown) {
+      return this.args === args ||
+        (equivalence ??= Schema.toEquivalence(argsSchema as Schema.Schema<unknown>))(this.args, args)
+    }
+  }
+}
+
+const alwaysSame = () => true
+
+/**
+ * Defines a mount that takes no args.
+ *
+ * **When to use**
+ *
+ * Use when work needs only an element's host node, such as focusing or
+ * marking it, and no args from the view.
+ *
+ * **Details**
+ *
+ * As `make` without `args`: the factory takes nothing, as in
+ * `h.div.onMount(Mark())`, and the body gets only the node. It runs once per
+ * element and its Scope closes when the element goes. A render never
+ * restarts it or gives it updates. `paint` gets only the node.
+ *
+ * An app whose mounts all come from `node` ships no code for comparing or
+ * publishing args. One mount from `make` or `makeStream` brings that code
+ * back, so switching a single mount only helps when no other needs args.
+ *
+ * **Example** (Marking a node)
+ *
+ * ```ts import.meta.vitest
+ * import { Component, Mount } from "effect/ui"
+ * import { Effect } from "effect"
+ *
+ * const Mark = Mount.node("Mark", (node: HTMLDivElement) =>
+ *   Effect.sync(() => {
+ *     node.dataset.ready = "yes"
+ *     return Component.noop
+ *   }))
+ *
+ * // In a view: `h.div.onMount(Mark())`
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.3.0
+ */
+export const node: {
+  <const Name extends string, A = never, Node = unknown, R = never>(
+    name: Name,
+    run: (node: Node) => Effect.Effect<A, never, R>
+  ): Factory<Command.ArgsOf<{}>, A, Node, R>
+  <const Name extends string, A = never, Node = unknown, R = never>(
+    name: Name,
+    options: {
+      readonly paint?: ((node: Node) => void) | undefined
+      readonly beforeCommit?: [R] extends [never] ? boolean | undefined : false | undefined
+    },
+    run: (node: Node) => Effect.Effect<A, never, R>
+  ): Factory<Command.ArgsOf<{}>, A, Node, R>
+} = (
+  name: string,
+  options: {
+    readonly paint?: ((node: any) => void) | undefined
+    readonly beforeCommit?: boolean | undefined
+  } | ((node: any) => Effect.Effect<any, never, any>),
+  run?: (node: any) => Effect.Effect<any, never, any>
+): any => {
+  const body = typeof options === "function" ? options : run!
+  return define(
+    name,
+    typeof options === "function" ? {} : options,
+    false,
+    (node, _args, _changes, send) => Effect.flatMap(body(node), send),
+    { argsSchema: Schema.Struct({}), "~args": undefined, "~sameArgs": alwaysSame }
+  )
 }
 
 /**
