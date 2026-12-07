@@ -1564,8 +1564,7 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * import { RpcClient } from "effect/rpc"
  * import type { Socket } from "effect/socket"
  *
- * // `status` needs `NodeWS.layerWebSocketConstructor`; close code 4401 works
- * // on every runtime.
+ * // NodeWS reports the HTTP status. Browsers can receive close code 4401.
  * const isRejected = ({ reason }: Socket.SocketError) =>
  *   (reason._tag === "SocketOpenError" && reason.status === 401) ||
  *   (reason._tag === "SocketCloseError" && reason.code === 4401)
