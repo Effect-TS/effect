@@ -52,9 +52,13 @@ export const byReferenceInstances = new WeakSet<object>()
  */
 export const isDomReference = (u: object): boolean => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
+    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
     if (
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
-      Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" ||
+      tag === "AbstractRange" ||
+      tag === "FormData" ||
+      tag === "URLSearchParams" ||
+      tag === "Headers" ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
     ) return true
   }

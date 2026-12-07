@@ -316,7 +316,33 @@ describe("SchemaGetter", () => {
 
   describe("decodeFormData / encodeFormData", () => {
     const decoding = makeAsserts(SchemaGetter.decodeFormData())
-    const encoding = makeAsserts(SchemaGetter.encodeFormData())
+    const encoding = async (input: SchemaGetter.FormDataObject, expected: FormData) => {
+      const r = await Effect.runPromise(
+        SchemaGetter.run(SchemaGetter.encodeFormData(), Option.some(input), {}).pipe(
+          Effect.mapError(formatIssue),
+          Effect.result
+        )
+      )
+      if (Result.isFailure(r) || Option.isNone(r.success)) {
+        deepStrictEqual(r, Result.succeed(Option.some(expected)))
+        return
+      }
+      const actualEntries = [...r.success.value.entries()]
+      const expectedEntries = [...expected.entries()]
+      deepStrictEqual(actualEntries.length, expectedEntries.length)
+      for (let i = 0; i < expectedEntries.length; i++) {
+        deepStrictEqual(actualEntries[i][0], expectedEntries[i][0])
+        const actualVal = actualEntries[i][1]
+        const expectedVal = expectedEntries[i][1]
+        if (expectedVal instanceof File && actualVal instanceof File) {
+          deepStrictEqual(actualVal.name, expectedVal.name)
+          deepStrictEqual(actualVal.type, expectedVal.type)
+          deepStrictEqual(await actualVal.text(), await expectedVal.text())
+        } else {
+          deepStrictEqual(actualVal, expectedVal)
+        }
+      }
+    }
 
     it("should support multiple values for the same key", async () => {
       const formData = new FormData()
@@ -529,7 +555,19 @@ describe("SchemaGetter", () => {
 
   describe("decodeURLSearchParams / encodeURLSearchParams", () => {
     const decoding = makeAsserts(SchemaGetter.decodeURLSearchParams())
-    const encoding = makeAsserts(SchemaGetter.encodeURLSearchParams())
+    const encoding = async (input: SchemaGetter.URLSearchParamsObject, expected: URLSearchParams) => {
+      const r = await Effect.runPromise(
+        SchemaGetter.run(SchemaGetter.encodeURLSearchParams(), Option.some(input), {}).pipe(
+          Effect.mapError(formatIssue),
+          Effect.result
+        )
+      )
+      if (Result.isFailure(r) || Option.isNone(r.success)) {
+        deepStrictEqual(r, Result.succeed(Option.some(expected)))
+        return
+      }
+      deepStrictEqual([...r.success.value.entries()], [...expected.entries()])
+    }
 
     it("should support multiple values for the same key", async () => {
       const urlSearchParams = new URLSearchParams("a=1&a=2")

@@ -1763,4 +1763,26 @@ describe("Equal.equals", () => {
       await other.happyDOM.close()
     }
   })
+
+  it("treats FormData, URLSearchParams, and Headers as opaque references rather than empty records", () => {
+    const fd1 = new FormData()
+    fd1.append("a", "1")
+    const fd2 = new FormData()
+    fd2.append("b", "2")
+    assert.isTrue(Equal.equals(fd1, fd1))
+    assert.isFalse(Equal.equals(fd1, fd2))
+    assert.isFalse(Equal.equals({ fd: fd1 }, { fd: fd2 }))
+
+    const sp1 = new URLSearchParams("a=1")
+    const sp2 = new URLSearchParams("b=2")
+    assert.isTrue(Equal.equals(sp1, sp1))
+    assert.isFalse(Equal.equals(sp1, sp2))
+    assert.isFalse(Equal.equals([sp1], [sp2]))
+
+    const h1 = new Headers({ a: "1" })
+    const h2 = new Headers({ b: "2" })
+    assert.isTrue(Equal.equals(h1, h1))
+    assert.isFalse(Equal.equals(h1, h2))
+    assert.isFalse(Equal.equals({ h: h1 }, { h: h2 }))
+  })
 })
