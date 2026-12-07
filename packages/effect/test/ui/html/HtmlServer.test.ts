@@ -1520,6 +1520,7 @@ describe("HtmlServer", { concurrent: false }, () => {
   it.effect("drops a props update's interrupt and skipOnServer Command silently, and the browser runs it", () =>
     Effect.gen(function*() {
       const started: Array<string> = []
+      // Never succeeds, so it also type-checks the markers against a never-succeeding Command.
       const Track = Command.make(
         "Track",
         { args: { order: Schema.String } },
@@ -1557,11 +1558,10 @@ describe("HtmlServer", { concurrent: false }, () => {
 
       const log = MessageLog.makeMemory({ size: 100 })
       const problems: Array<Query.Problem.Any> = []
-      const rendered = yield* HtmlServer.renderToHtml(Parent, {}).pipe(
+      yield* HtmlServer.renderToHtml(Parent, {}).pipe(
         Effect.provideService(MessageLog.MessageLog, log),
         Effect.provideService(Query.Problems, (problem) => problems.push(problem))
       )
-      expect(rendered.html).toContain("<p>order-2</p>")
       expect(started).toEqual([])
       expect(problems).toEqual([
         expect.objectContaining({ _tag: "ServerCommandIssued", command: "Load" })

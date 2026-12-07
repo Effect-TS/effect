@@ -1942,21 +1942,19 @@ export const withParentSpan: {
 export const skipOnRestore = <C extends Awaitable>(self: C): C => withFields(self, { skipOnRestore: true })
 
 /**
- * Marks a Command that server rendering is expected to drop, so it is not
- * reported as `ServerCommandIssued`. The browser still runs it.
+ * Marks a Command the server is expected to drop, so it isn't reported as
+ * `ServerCommandIssued`. The browser still runs it.
  *
  * **When to use**
  *
- * Use when `update` issues a Command the browser repeats after hydration,
- * such as one the new state's `init` issues again. Read data the server
- * renders from a query instead.
+ * Use when `update` issues a Command the browser repeats after hydration.
+ * Data the server renders still belongs in a query.
  *
  * **Details**
  *
  * Accepts issued and unmatched Commands; `match` and `map` preserve the
- * marker. The server still logs a `CommandDropped` entry for it. Story
- * tests can inspect its `skipOnServer` field. `Command.interrupt` needs no
- * marker: the server ignores it, since nothing runs there to interrupt.
+ * marker. The server still logs `CommandDropped`. `Command.interrupt`
+ * needs no marker: the server ignores it.
  *
  * **Example** (Restarting a tracker when a prop changes)
  *

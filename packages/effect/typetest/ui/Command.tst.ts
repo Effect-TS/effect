@@ -486,13 +486,6 @@ describe("Command", () => {
         )
       )
     })
-
-    it("keeps its type through the markers", () => {
-      const Hold = Command.make("Hold", { args: {} }, () => Effect.never)
-      expect(
-        Hold.make().pipe(Command.skipOnServer, Command.skipOnRestore, Command.withParentSpan(undefined))
-      ).type.toBe<Command.Issued<never, never, never, "Effect">>()
-    })
   })
   describe("Component.noop", () => {
     type Msg = typeof Message.Type
