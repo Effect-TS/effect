@@ -793,18 +793,21 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 
-  // Each construct family gets its own test and default timeout: quadratic
-  // regressions still exceed it, and a timeout names the family that regressed.
-  // Merging them back into one test leaves too little headroom on loaded CI runners.
+  // A quadratic regression exceeds the default timeout. Each family gets its own
+  // budget, which keeps headroom on loaded CI runners and names the regressing family.
   describe("parses long runs of one construct in linear time", () => {
     const n = 200_000
     const text = (value: string) => ({ _tag: "Text", value })
-    const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const link = (url: string, ...content: ReadonlyArray<object>) => ({
+      _tag: "Link",
+      url,
+      title: Option.none(),
+      content
+    })
     const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
     const spaces = " ".repeat(n)
-    // Node's deepStrictEqual compares these large documents several times faster
-    // than expect(...).toStrictEqual, which costs more than parsing them.
+    // expect(...).toStrictEqual costs more than parsing documents this large.
     const expectBlocks = (source: string, blocks: ReadonlyArray<object>) =>
       deepStrictEqual<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
     const expectProse = (source: string) => expectBlocks(source, paragraph([text(source)]))
@@ -837,19 +840,16 @@ describe("parseMarkdownLenient", { concurrent: false }, () => {
     it("autolinks", () => {
       expectProse("www._".repeat(n / 5) + "x")
       expectProse("awww.".repeat(n / 5))
-      expectBlocks("www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))]))
+      expectBlocks("www.a" + ";".repeat(n), paragraph([link("http://www.a", text("www.a")), text(";".repeat(n))]))
       expectBlocks(
         open + "http://a<".repeat(n / 20),
-        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
+        paragraph([text(open), ...repeat(n / 20, link("http://a", text("http://a")), text("<"))])
       )
     })
 
     it("brackets and emphasis", () => {
-      expectBlocks(open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))]))
-      expectBlocks(
-        stars + "[](u)".repeat(n / 4),
-        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
-      )
+      expectBlocks(open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", text("a")))]))
+      expectBlocks(stars + "[](u)".repeat(n / 4), paragraph([text(stars), ...repeat(n / 4, link("u"))]))
       expectProse("[a](b".repeat(n / 5))
     })
 
