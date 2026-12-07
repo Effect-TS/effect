@@ -120,10 +120,14 @@
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
  * - `modal: false`: the page stays usable, and the dialog asks to close when
- *   focus leaves it, also out of the page or to another of its triggers.
- *   Tab reaches the popup just after the trigger it is open for, wherever
- *   its portal is drawn: Shift+Tab from the popup goes back to that trigger,
- *   and Tab past the popup's end goes on to what follows the trigger.
+ *   focus leaves it, including out of the page or to another of its
+ *   triggers. In Tab order the popup follows the trigger it is open for,
+ *   wherever its portal is drawn. The browser keeps this order for a
+ *   top-layer portal where `showPopover` takes a `source` (Chrome 133+,
+ *   Firefox 144+, Safari 26+). Otherwise script keeps it, and Tab can skip a
+ *   closed shadow root or a `<details>` without a summary at the popup's
+ *   edge. In Chromium, Shift+Tab from a shadow root just after the trigger
+ *   can also miss such an element at the popup's end.
  *
  * The popup has `aria-modal="true"` in the first two modes. Live regions, such
  * as the toasts, are never hidden, and what the page adds while the dialog is
@@ -775,8 +779,8 @@ const TrackDialog = Mount.makeStream(
           const from = activeTrigger()
           if (followsTrigger(node, from)) {
             const away = !node.contains(focused) && !from.contains(focused)
-            // Chromium skips the popup on Shift+Tab out of a shadow root just
-            // after the trigger, and lands on the trigger instead.
+            // Chromium's Shift+Tab out of a shadow root just after the
+            // trigger skips the popup and lands on the trigger.
             if (event.shiftKey && away) {
               const skipped = () => {
                 const last = tabStopsIn(node).at(-1)
@@ -798,10 +802,8 @@ const TrackDialog = Mount.makeStream(
             }
             return
           }
-          // Without the browser's help, the popup takes its place in Tab
-          // order just after its trigger here. Tab on from the popup or its
-          // trigger closes the dialog, and the `focusin` it may send is
-          // ignored.
+          // Script keeps Tab order here, and its close request replaces the
+          // `focusin` one.
           if (!bridgeTab(node, from, event, handOff)) return
           leaving = true
           setTimeout(() => (leaving = false), 0)
@@ -1031,8 +1033,8 @@ const TrackDialog = Mount.makeStream(
           inDialogAbove(stack, node, target) ||
           (ignored !== null && target.contains(ignored))
         ) return
-        // Focus on another trigger, such as the next one Tab reaches, closes
-        // the dialog. A press on one switches to it, and `ignored` skips it.
+        // Only the active trigger keeps the dialog open. A press on another
+        // one switches to it and is `ignored`.
         if (
           current.dismissible && activeTrigger()?.contains(target) !== true
         ) send(DialogMessage.FocusedOutside())
@@ -1106,7 +1108,7 @@ const TrackDialog = Mount.makeStream(
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
-        // Focus that left the dialog, also out of the page, stays where it went.
+        // Focus that left, also out of the page, stays there.
         if (away || closedByFocusOut) return
         // A popup item that opened this dialog couldn't return focus to its
         // trigger, because this dialog made the page inert first.
@@ -1195,8 +1197,8 @@ const TrackDialog = Mount.makeStream(
         if (showed || signal.aborted) return
         showed = true
         raiseAboveShown(node, signal)
-        // Only Tab in a non-modal dialog leaves the page. Showing again puts
-        // the popup above any other layer, so it waits until none is.
+        // Only a non-modal dialog shares Tab order with the page. Showing
+        // again would cover a layer above it, so it waits until none is.
         relink = showFrom(
           node,
           () => current.modal === false && topmost("focus") ? activeTrigger() : null,

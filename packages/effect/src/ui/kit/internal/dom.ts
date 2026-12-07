@@ -290,12 +290,11 @@ const stepIn = (
 
 const skipping = new WeakMap<HTMLElement, () => void>()
 
-// Tab goes through the page with `node`, a portal drawn elsewhere, just
-// after `trigger`. Script takes only the steps across the panel's edges,
-// and the browser every other one, so Tab also reaches stops script can't
-// list, such as those in a closed shadow root. Returns whether Tab goes on
-// from the panel or its trigger to the rest of the page. `handOff` focuses
-// the stops on the way, which the caller doesn't count as focus leaving.
+// Keeps `node`, a portal drawn elsewhere, just after `trigger` in Tab
+// order. Script takes only the steps across the panel's edges, and the
+// browser the rest. Returns whether Tab goes on from the panel or its
+// trigger to the page. `handOff` focuses stops without it counting as focus
+// leaving.
 export const bridgeTab = (
   node: HTMLElement,
   trigger: HTMLElement | null,

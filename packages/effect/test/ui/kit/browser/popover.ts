@@ -42,10 +42,6 @@ const Page = Html.component({
       id === "shadow"
         // A button in a closed shadow root, which script can't list.
         ? h.el("shadow-button").attr("id", id)
-        : id === "details"
-        // Chromium's Tab reaches a `<details>` without a summary, but script
-        // can't focus it.
-        ? h.details.attr("id", id).children(h.div.children("Details"))
         : id !== "popup"
         ? PopoverTrigger(h, {
           element: h.button.attr("id", id),
@@ -78,6 +74,8 @@ const Page = Html.component({
                     inner === "shadow"
                       ? h.el("shadow-button").attr("id", "inner")
                       : inner === "details"
+                      // Chromium's Tab reaches a `<details>` without a
+                      // summary, but script can't focus it.
                       ? h.details.attr("id", "inner").children(h.div.children("Details"))
                       : null
                   )

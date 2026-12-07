@@ -8,7 +8,7 @@ const sources = new WeakMap<HTMLElement, HTMLElement>()
 let takesSource: boolean | undefined
 
 // Showing a popover from its trigger puts it just after the trigger in Tab
-// order. The browser then takes every step, also into closed shadow roots.
+// order.
 const show = (element: HTMLElement, source: HTMLElement | undefined): void => {
   if (source === undefined) return element.showPopover()
   let read = false
@@ -61,11 +61,9 @@ export const raiseAbove = (shown: Element): void => {
 export const followsTrigger = (popup: HTMLElement, trigger: HTMLElement | null): trigger is HTMLElement =>
   trigger !== null && showing(popup) && sources.get(popup) === trigger
 
-// Shows a top-layer popup again from its trigger, keeping its focus and the
-// kept layers above it, each time it shows. Call the result when the trigger
-// changes. `trigger` returns null to leave the popup as it is, such as when
-// another layer is above it. Browsers without `source` keep the popup where
-// it is in Tab order.
+// Shows a top-layer popup again from its trigger each time it shows,
+// keeping its focus and the kept layers above it. Call the result when the
+// trigger changes. `trigger` returns null to leave the popup as it is.
 export const showFrom = (
   popup: HTMLElement,
   trigger: () => HTMLElement | null,
