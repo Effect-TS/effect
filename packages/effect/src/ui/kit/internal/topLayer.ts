@@ -1,6 +1,26 @@
 import { flag, withStyle } from "./attributes.ts"
+import { activeOf, isHTMLElement } from "./dom.ts"
 
 const kept = new Set<HTMLElement>()
+// The trigger each popup was last shown from, once the browser took it.
+const sources = new WeakMap<HTMLElement, HTMLElement>()
+// Whether the browser reads `source`, once a popup shows from a trigger.
+let takesSource: boolean | undefined
+
+// Showing a popover from its trigger puts it just after the trigger in Tab
+// order. The browser then takes every step, also into closed shadow roots.
+const show = (element: HTMLElement, source: HTMLElement | undefined): void => {
+  if (source === undefined) return element.showPopover()
+  let read = false
+  element.showPopover({
+    get source() {
+      read = true
+      return source
+    }
+  })
+  takesSource = read
+  if (read) sources.set(element, source)
+}
 
 const showing = (element: HTMLElement): boolean => {
   try {
@@ -31,9 +51,45 @@ export const raiseAbove = (shown: Element): void => {
     ) continue
     // Showing it again puts it last in the top layer, above `shown`. In one
     // task it keeps its animations and focus.
+    const source = sources.get(element)
     element.hidePopover()
-    element.showPopover()
+    show(element, source)
   }
+}
+
+// Whether Tab order puts `popup` just after `trigger` without script.
+export const followsTrigger = (popup: HTMLElement, trigger: HTMLElement | null): trigger is HTMLElement =>
+  trigger !== null && showing(popup) && sources.get(popup) === trigger
+
+// Shows a top-layer popup again from its trigger, keeping its focus, each
+// time it shows. Call the result when the trigger changes. Browsers without
+// `source` keep the popup where it is in Tab order.
+export const showFrom = (
+  popup: HTMLElement,
+  trigger: () => HTMLElement | null,
+  signal: AbortSignal
+): () => void => {
+  const link = () => {
+    const source = trigger()
+    if (
+      signal.aborted || source === null || takesSource === false ||
+      !showing(popup) || sources.get(popup) === source
+    ) return
+    const focused = activeOf(popup.ownerDocument)
+    popup.hidePopover()
+    show(popup, source)
+    // Showing again focuses an `autofocus` field.
+    if (isHTMLElement(focused) && activeOf(popup.ownerDocument) !== focused) {
+      focused.focus({ preventScroll: true })
+    }
+  }
+  if (!popup.hasAttribute("popover")) return link
+  popup.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState === "open") queueMicrotask(link)
+    else sources.delete(popup)
+  }, { signal })
+  link()
+  return link
 }
 
 // A view transition can delay showing the portal until after its mount starts.

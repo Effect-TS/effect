@@ -295,12 +295,22 @@ import {
   ringFor,
   rootOf,
   showsIn,
-  tabbablesIn
+  tabbablesIn,
+  tabStopsIn
 } from "./internal/dom.ts"
 import { methodOf, onPressClick, onScrollbar, trackComposing } from "./internal/interaction.ts"
 import { type Claim, handOff, join, type Layer, rewatch, type Stack, stackOf, topFor } from "./internal/layers.ts"
 import { blocked, holdLayer, modalOf, nextLayerOrder } from "./internal/modal.ts"
-import { dialogBox, dialogPortal, inKept, layered, portalStyle, raiseAboveShown } from "./internal/topLayer.ts"
+import {
+  dialogBox,
+  dialogPortal,
+  followsTrigger,
+  inKept,
+  layered,
+  portalStyle,
+  raiseAboveShown,
+  showFrom
+} from "./internal/topLayer.ts"
 import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transition.ts"
 
 /**
@@ -762,11 +772,37 @@ const TrackDialog = Mount.makeStream(
             event.ctrlKey || event.altKey || event.metaKey ||
             focused !== null && inOtherLayer(stack, node, focused)
           ) return
-          // The popup takes its place in Tab order just after its trigger,
-          // though its portal is drawn elsewhere. Tab on from the popup or
-          // its trigger closes the dialog here, as it can leave the page
-          // without a `focusin`, and the `focusin` it may send is ignored.
-          if (!bridgeTab(node, activeTrigger(), event, handOff)) return
+          const from = activeTrigger()
+          if (followsTrigger(node, from)) {
+            const away = !node.contains(focused) && !from.contains(focused)
+            // Chromium skips the popup on Shift+Tab out of a shadow root just
+            // after the trigger, and lands on the trigger instead.
+            if (event.shiftKey && away) {
+              const skipped = () => {
+                const last = tabStopsIn(node).at(-1)
+                if (last !== undefined) handOff(last)
+              }
+              from.addEventListener("focus", skipped, { once: true })
+              setTimeout(() => from.removeEventListener("focus", skipped), 0)
+            }
+            // Tab leaving the page sends no `focusin`.
+            if (!away) {
+              setTimeout(() => {
+                const now = focusedNow()
+                if (
+                  current.open && current.dismissible &&
+                  (now === null || now === document.body) &&
+                  topmost("focus-out")
+                ) send(DialogMessage.FocusedOutside())
+              }, 0)
+            }
+            return
+          }
+          // Without the browser's help, the popup takes its place in Tab
+          // order just after its trigger here. Tab on from the popup or its
+          // trigger closes the dialog, and the `focusin` it may send is
+          // ignored.
+          if (!bridgeTab(node, from, event, handOff)) return
           leaving = true
           setTimeout(() => (leaving = false), 0)
           if (current.dismissible && topmost("focus-out")) {
@@ -1114,6 +1150,7 @@ const TrackDialog = Mount.makeStream(
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
           trigger = activeTrigger()
+          relink?.()
         }
         // Focus left on the page moves in once the page turns inert.
         if (
@@ -1150,10 +1187,12 @@ const TrackDialog = Mount.makeStream(
       const { signal } = controller
       const composing = trackComposing(document, signal)
       let showed = false
+      let relink: (() => void) | undefined
       const shows = () => {
         if (showed || signal.aborted) return
         showed = true
         raiseAboveShown(node, signal)
+        relink = showFrom(node, activeTrigger, signal)
         // Include focus moves made during mounting, before this call.
         opening(active, activeRing, 0)
       }

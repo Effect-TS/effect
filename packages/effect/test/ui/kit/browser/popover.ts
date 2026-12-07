@@ -6,6 +6,11 @@ import { Popover, PopoverTrigger } from "effect/ui/kit"
 const search = new URLSearchParams(location.search)
 // The page's elements in order, such as `?order=a,popup,b`.
 const order = (search.get("order") ?? "a,b,c,popup").split(",")
+// What the popup holds after its Close button, such as `?inner=shadow`.
+const inner = search.get("inner")
+// With `?inplace`, the portal is drawn in place, where script keeps Tab order.
+const topLayer = !search.has("inplace")
+// With `?keep`, the portal stays mounted while closed.
 // With `?hold`, the owner keeps the popover open on a close request. The
 // check counts the requests through this global.
 const requests = { close: 0 }
@@ -47,7 +52,9 @@ const Page = Html.component({
           props: {
             id: "popup",
             open: model.active !== null,
-            triggerId: model.active
+            triggerId: model.active,
+            topLayer,
+            keepMounted: search.has("keep")
           },
           onEmit: {
             RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
@@ -63,7 +70,12 @@ const Page = Html.component({
                 popover.positioner(h.div).children(
                   popover.popup(h.div).children(
                     popover.title(h.h2).children("Popup"),
-                    popover.close(h.button.attr("id", "close")).children("Close")
+                    popover.close(h.button.attr("id", "close")).children("Close"),
+                    inner === "shadow"
+                      ? h.el("shadow-button").attr("id", "inner")
+                      : inner === "details"
+                      ? h.details.attr("id", "inner").children(h.div.children("Details"))
+                      : null
                   )
                 )
               )
