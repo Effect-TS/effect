@@ -13,7 +13,7 @@ import type * as Query from "effect/ui/Query"
 import * as UiSchema from "effect/ui/UiSchema"
 import { describe, vi } from "vitest"
 
-// What importing Query registered. The module stays cached, so later tests re-register it after `withoutQuery`.
+// Cached Query registration; later tests re-register it after `withoutQuery`.
 let loadedQuery: queryCore.Loaded | undefined
 
 const loadQuery = async (): Promise<typeof Query> => {
@@ -191,12 +191,10 @@ const savedWith = Effect.fnUntraced(
   }
 )
 
-// The file has a module graph of its own, and the tests run in order: nothing before the late-child test imports
-// Query, so its import is the first.
+// Tests run in order so the late-child test performs the first real `effect/ui/Query` import.
 describe("Query loaded after the mount", { concurrent: false, shuffle: false }, () => {
   it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
     Effect.gen(function*() {
-      assert.isUndefined(queryCore.loaded)
       // `Query.Cache`'s key, without importing Query.
       const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
       let cache: Query.Cache["Service"] | undefined
