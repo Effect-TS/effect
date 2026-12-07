@@ -2540,39 +2540,35 @@ export const socket = (url: string, options?: {
         else kept.delete(slot)
       }
 
-      // Whether `sent` closes something the reader holds, which it no longer does.
-      const release = ({ owner, closes }: Sent): boolean => {
+      // Takes what `sent` closes out of what the reader holds, and returns it.
+      const release = ({ owner, closes }: Sent): Array<string> | undefined => {
         const open = held.get(owner)
         if (open === undefined || closes === undefined || !open.has(closes)) {
-          return false
+          return undefined
         }
         // An unmount closes the instance, its Layer and its Subscriptions,
         // and leaves its runs and mounts to end on their own.
-        if (closes === "") {
-          for (const key of open) {
-            if (key === "" || key === "layer" || key.startsWith("sub/")) {
-              open.delete(key)
-            }
-          }
-        } else open.delete(closes)
+        const released = closes === ""
+          ? Array.from(open).filter((key) => key === "" || key === "layer" || key.startsWith("sub/"))
+          : [closes]
+        for (const key of released) open.delete(key)
         if (open.size === 0) held.delete(owner)
-        return true
+        return released
       }
 
       const evict = (sent: Sent) => {
         if (sent.id > cursor) {
           stale = true
           backlog = []
-          if (release(sent)) closures.push(sent)
+          if (release(sent) !== undefined) closures.push(sent)
         }
         keep(sent)
       }
 
-      const hold = (sent: Sent) => {
-        if (sent.opens === undefined) return void release(sent)
-        let open = held.get(sent.owner)
-        if (open === undefined) held.set(sent.owner, open = new Set())
-        for (const key of sent.opens) open.add(key)
+      const hold = (owner: string, keys: ReadonlyArray<string>) => {
+        let open = held.get(owner)
+        if (open === undefined) held.set(owner, open = new Set())
+        for (const key of keys) open.add(key)
       }
 
       const next = (): Sent | undefined => {
@@ -2665,12 +2661,22 @@ export const socket = (url: string, options?: {
           }
           const previous = cursor
           cursor = sent.id
-          hold(sent)
+          let released: Array<string> | undefined
+          if (sent.opens !== undefined) hold(sent.owner, sent.opens)
+          else released = release(sent)
           // A frame whose write fails or is cut short may not have reached the
-          // reader, so the next connection still owes it if it is a closure.
+          // reader, so the next connection sends it again, and an end it owed
+          // stays owed: held until the frame is evicted, or kept as a closure
+          // if it already was.
           return Effect.onError(
             writer.write(sent.frame),
-            () => Effect.sync(() => cursor = previous)
+            () =>
+              Effect.sync(() => {
+                cursor = previous
+                if (released === undefined) return
+                if (sent.id < replay[0].id) closures.push(sent)
+                else hold(sent.owner, released)
+              })
           )
         })
         return yield* Effect.raceFirst(

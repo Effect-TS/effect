@@ -4231,8 +4231,12 @@ describe("Runtime", () => {
         let open = true
         let closePeer: (() => void) | undefined
         let failOn: number | undefined
+        let buffered = 0
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: open ? 1 : 3,
+          get bufferedAmount() {
+            return buffered
+          },
           addEventListener(type, listener) {
             if (type === "close") closePeer = () => listener({ code: 1006 })
           },
@@ -4288,6 +4292,29 @@ describe("Runtime", () => {
         // 0 is replayed state. 3 and 7 end what the reader held, and 6 and 8
         // are still active. 7 fails to send, so the next connection sends it.
         assert.deepStrictEqual(sent, ["Hello", 0, 3, 6, "Hello", 0, 6, 7, 8, 9])
+
+        // A live end whose write fails stays owed after it leaves the buffer.
+        sent.length = 0
+        failOn = 10
+        log.record({ ...base, _tag: "Unmounted", seq: 10, instance: 1 })
+        yield* TestClock.adjust(10)
+        log.record({ ...base, _tag: "PropsChanged", seq: 11, instance: 3, props: {} })
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, [])
+        yield* TestClock.adjust(1_000)
+        assert.deepStrictEqual(sent, ["Hello", 8, 10, 11])
+
+        // Likewise when it leaves the buffer while its write waits to drain.
+        sent.length = 0
+        buffered = 2 * 1024 * 1024
+        log.record({ ...base, _tag: "Unmounted", seq: 12, instance: 3 })
+        yield* TestClock.adjust(10)
+        log.record({ ...base, _tag: "PropsChanged", seq: 13, instance: 4, props: {} })
+        yield* TestClock.adjust(10)
+        failOn = 12
+        buffered = 0
+        yield* TestClock.adjust(2_000)
+        assert.deepStrictEqual(sent, ["Hello", 12, 13])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
