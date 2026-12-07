@@ -233,6 +233,10 @@ const glideTime = 100
 const gestureTime = 500
 // How soon after a clamp another scroll up is the user's going on.
 const clampTime = 100
+// How soon after a key a focus move counts as the key's, and the keys that
+// move the focus.
+const keyTime = 100
+const focusKeys = new Set(["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"])
 // The keys that scroll a focused scroller, unless an editable element or, for
 // Space, a control takes them.
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
@@ -501,11 +505,13 @@ const TrackVirtualList = Mount.makeStream(
         // When the user last scrolled up with a gesture, unless they scrolled
         // down since.
         let leftAt = -Infinity
-        // When a pointer was last pressed on the scroller or in it, and
-        // whether the focus is on an element in the list that no press moved
-        // it to (Tab, a screen reader), which the browser scrolls into view.
-        let pointed = -Infinity
-        let keyFocused = false
+        // Whether the user's last scroll went up, and when they last pressed a
+        // key that moves the focus.
+        let up = false
+        let keyed = -Infinity
+        // A key moved the focus away from the end: no follow until the user
+        // scrolls down or a request comes.
+        let released = false
         const gesturing = () => pressing || performance.now() - gestured < gestureTime
         // A press on a control in the list or a key it takes doesn't scroll.
         const scrolls = (event: Event) => {
@@ -631,7 +637,8 @@ const TrackVirtualList = Mount.makeStream(
             if (top < seen && !clamped) lastClamp = now
             look()
           } else if (!Virtualizer.same(top, seen)) {
-            leftAt = top < seen && gesturing() ? now : -Infinity
+            up = top < seen
+            leftAt = up && gesturing() ? now : -Infinity
           }
           return user
         }
@@ -721,12 +728,12 @@ const TrackVirtualList = Mount.makeStream(
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
           const distance = ownViewport === null ? length - offset - height : toEnd()
-          gap = Math.min(gap, distance)
+          if (!released) gap = Math.min(gap, distance)
           // While `followEnd` follows, content that grew below is about to be
           // followed, so the end still counts as reached.
           const atEnd = glide !== 0 ||
             distance <= (args.threshold ?? Virtualizer.edgeThreshold) ||
-            (args.threshold !== null && !keyFocused && gap <= args.threshold)
+            (args.threshold !== null && gap <= args.threshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -937,7 +944,6 @@ const TrackVirtualList = Mount.makeStream(
 
         const unpin = (event: Event) => {
           pinned = null
-          if (event.type === "pointerdown") pointed = performance.now()
           if (scrolls(event)) {
             gestured = performance.now()
             if (event.type === "pointerdown") pressing = true
@@ -965,8 +971,14 @@ const TrackVirtualList = Mount.makeStream(
             delta * (1 - Math.exp((glided - now) / glideTime))
           )
           glided = now
-          if (delta - by < 1) return scrollBy(delta)
+          // The anchor moves with the step: a layout sync before the step's
+          // scroll event would otherwise take it back.
+          if (delta - by < 1) {
+            scrollBy(delta)
+            return capture()
+          }
           scrollBy(by)
+          capture()
           glide = window.requestAnimationFrame(step)
         }
 
@@ -1001,8 +1013,12 @@ const TrackVirtualList = Mount.makeStream(
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
             // Only the user's scroll measures the gap afresh. The event of a
             // scroll the list or a clamp made can come after content grew, which
-            // would read as the user leaving the end.
-            gap = Infinity
+            // would read as the user leaving the end. A key's release holds
+            // until they scroll down.
+            if (!released || !up) {
+              released = false
+              gap = Infinity
+            }
           }
           startScroll()
           capture()
@@ -1090,6 +1106,7 @@ const TrackVirtualList = Mount.makeStream(
             )
             capture()
             // A request moves the list on purpose: measure the gap afresh.
+            released = false
             gap = Infinity
             report(request.scrollTo)
           } else {
@@ -1099,11 +1116,9 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve a small scroll away from the end until the end moves away,
             // and leave a gesture's scroll up to the user for a moment:
             // following would cancel a key's or a wheel's smooth scroll after
-            // its first small step. A focus moved to an element in the list
-            // by Tab or a screen reader keeps it in view.
+            // its first small step.
             else if (
-              args.threshold !== null && !keyFocused &&
-              performance.now() - leftAt >= gestureTime &&
+              args.threshold !== null && performance.now() - leftAt >= gestureTime &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
@@ -1206,14 +1221,25 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const own = new AbortController()
-        list.addEventListener("focusin", () => {
-          keyFocused = performance.now() - pointed >= gestureTime
-          if (keyFocused) gestured = performance.now()
-        }, { signal: own.signal })
-        list.addEventListener("focusout", (event) => {
-          if (!(event.relatedTarget instanceof window.Node && list.contains(event.relatedTarget))) {
-            keyFocused = false
-          }
+        document.addEventListener("keydown", (event) => {
+          if (focusKeys.has(event.key)) keyed = performance.now()
+        }, { capture: true, signal: own.signal })
+        // A key (Tab, an arrow) that moves the focus to an element the list's
+        // end doesn't show is a scroll away from the end: the browser scrolls
+        // the element into view. A focus the page or the kit moves (a dialog's
+        // return, a removed row's) changes nothing.
+        list.addEventListener("focusin", (event) => {
+          if (
+            args.threshold === null || performance.now() - keyed >= keyTime ||
+            !(event.target instanceof window.Element)
+          ) return
+          const fromEnd = endOf(list.getBoundingClientRect()) -
+            startOf(event.target.getBoundingClientRect())
+          if (fromEnd <= clientSize(scroller())) return
+          halt()
+          pinned = null
+          released = true
+          gap = Infinity
         }, { signal: own.signal })
         list.addEventListener("focusin", onFocus, { signal: own.signal })
         // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.

@@ -1029,7 +1029,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(88))
     }))
 
-  it.effect("keeps an element that Tab focused in the list in view, and follows again once the focus leaves", () =>
+  it.effect("releases the follow for an element a key focuses above the end, until the user scrolls back down", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
       const limit = (trailing: number) => 1000 * itemSize + trailing - 100
@@ -1043,12 +1043,19 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         setTrailing(trailing)
         notify(footer)
       }
+      // A button where its item is, as the layout places only items.
+      const button = (index: number) => {
+        const item = document.querySelector<HTMLElement>(`.item[data-index="${index}"]`)!
+        const element = item.querySelector<HTMLElement>("button")!
+        element.getBoundingClientRect = () => item.getBoundingClientRect()
+        return element
+      }
       scrollTo(limit(48))
       yield* tick
 
-      // Tab to an item's button the browser scrolls 5px into view.
-      const button = document.querySelector<HTMLElement>(".item:last-child button")!
-      button.focus()
+      // Shift+Tab to a button the end doesn't show, which the browser scrolls 5px into view.
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }))
+      button(993).focus()
       scrollTo(limit(48) - 5)
       yield* tick
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 520)))
@@ -1057,18 +1064,44 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(48) - 5)
       assert.strictEqual(events.at(-1)?.atEnd, false)
 
-      button.blur()
+      // Back down to the end by hand: it follows again, the focus where it was.
+      scrollTo(limit(68))
+      yield* tick
       grow(88)
       yield* tick
       assert.strictEqual(scrollTop(), limit(88))
 
-      // A focus a press moved is no reason to stay.
-      const pressed = document.querySelector<HTMLElement>(".item:last-child button")!
-      pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
-      pressed.focus()
+      // A focus no key moved (a dialog's return, a removed row's) changes nothing.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)))
+      button(994).focus()
       grow(108)
       yield* tick
       assert.strictEqual(scrollTop(), limit(108))
+    }))
+
+  it.effect("glides on when a layout sync sees each step before its scroll event", () =>
+    Effect.gen(function*() {
+      const followEnd = { behavior: "smooth" } as const
+      const end = (count: number) => count * itemSize - 100
+      const { next, scrollTo, scrollTop } = yield* Steps([{ followEnd }, { followEnd, count: 1010 }])
+      const { settle } = yield* frames
+      scrollTo(end(1000))
+      yield* tick
+
+      // After each step, in the same frame, a change to the list syncs the layout: the step moves
+      // the anchor with it, or the sync would take the step back.
+      yield* next
+      let left = 60
+      let reached = 0
+      const sync = () => {
+        document.querySelector(".list")!.append(document.createComment(""))
+        if (--left > 0) window.requestAnimationFrame(sync)
+        else reached = scrollTop()
+      }
+      window.requestAnimationFrame(sync)
+      yield* settle
+      // At the end within the 60 frames the syncs came in.
+      assert.strictEqual(reached, end(1010))
     }))
 
   it.effect("counts a press on an item or a key a control takes as no gesture", () =>
