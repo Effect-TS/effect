@@ -80,6 +80,19 @@ async function checkCounter(chunks) {
 }
 
 async function checkFeatures(chunks) {
+  // A Layer-only `Component.provide` must leave out the code that restores hosted providers' state. Only this
+  // checkout must: `--package` also measures a base or an earlier release.
+  if (packageDir === undefined) {
+    for (const chunk of chunks) {
+      for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
+        const name = path.basename(id, ".js")
+        assert.ok(
+          renderedLength === 0 || (name !== "stateCodec" && name !== "schemaRedact"),
+          name + ".js was bundled"
+        )
+      }
+    }
+  }
   await inWindow(async (window, document) => {
     document.body.innerHTML = "<div id=\"app\"></div>"
     await evaluate(window, chunks)
@@ -138,7 +151,7 @@ async function checkMenu(chunks) {
   })
 }
 
-async function bundle(root, input, check, absent = []) {
+async function bundle(root, input, check) {
   // `mode` and `format` are Vite's defaults, pinned because the report states them.
   const { output } = await build({
     configFile: false,
@@ -153,15 +166,6 @@ async function bundle(root, input, check, absent = []) {
   })
   const chunks = output.filter((file) => file.type === "chunk")
   assert.equal(chunks.length, output.length, "expected JavaScript chunks only")
-  for (const chunk of chunks) {
-    for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
-      const name = path.basename(id, ".js")
-      assert.ok(
-        !absent.includes(name) || renderedLength === 0,
-        name + ".js was bundled"
-      )
-    }
-  }
   await check(chunks)
   return {
     chunks: chunks.length,
@@ -202,8 +206,6 @@ const apps = [
     name: "features",
     variant: "",
     check: checkFeatures,
-    // A Layer-only `Component.provide` must leave out the code that restores hosted providers' state.
-    absent: ["stateCodec", "schemaRedact"],
     prepare: single("features.ts")
   },
   {
@@ -234,9 +236,7 @@ async function measure() {
     const results = []
     for (const app of apps) {
       const { input, root: appRoot } = app.prepare(root)
-      // Only this checkout must leave the modules out: `--package` also measures a base or an earlier release.
-      const absent = packageDir === undefined ? app.absent : undefined
-      const size = await bundle(appRoot, input, app.check, absent)
+      const size = await bundle(appRoot, input, app.check)
       results.push({
         name: app.name,
         variant: app.variant,
