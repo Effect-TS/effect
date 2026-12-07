@@ -418,9 +418,8 @@ export class SocketWriteError extends Schema.Error<SocketWriteError>("effect/soc
  *
  * **Details**
  *
- * `status` is the HTTP status of a rejected WebSocket upgrade, when the
- * WebSocket implementation exposes it, as `NodeWS.layerWebSocketConstructor`
- * does. Most implementations, browsers included, hide it.
+ * `status` is the HTTP status of a rejected WebSocket upgrade.
+ * `NodeWS.layerWebSocketConstructor` reports it; browsers hide it.
  *
  * @stability unstable
  * @category errors
@@ -769,9 +768,9 @@ export const makeChannel = <IE = never>(): Channel.Channel<
  *
  * **Details**
  *
- * The socket adapter only reads `data`, `code`, `reason`, and an integer
- * `error.status` on an error before open, which becomes the
- * `SocketOpenError` `status`. Implementations may expose additional fields.
+ * The socket adapter only reads `data`, `code`, `reason`, and, before open,
+ * an integer `error.status` as the `SocketOpenError` `status`.
+ * Implementations may expose additional fields.
  *
  * @stability unstable
  * @category models

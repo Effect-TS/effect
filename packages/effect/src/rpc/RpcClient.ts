@@ -1306,10 +1306,9 @@ export const makeProtocolSocket = (options?: {
   readonly retryTransientErrors?: boolean | undefined
   /**
    * Reconnects after socket errors. Defaults to exponential backoff from
-   * 500 millis, capped at 5 seconds, without limit.
-   *
-   * Once the schedule ends the client stops reconnecting, and every later
-   * request fails with the last error until the protocol is rebuilt.
+   * 500 millis, capped at 5 seconds, without limit. Once the schedule ends,
+   * every later request fails with the last error until the protocol is
+   * rebuilt.
    */
   readonly retryPolicy?: Schedule.Schedule<any, Socket.SocketError> | undefined
   /**
@@ -1557,7 +1556,6 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
  * No pings are sent when the `RpcSerialization` does not support control
  * messages, such as strict JSON-RPC.
- * `retryPolicy` configures retries after socket errors.
  *
  * **Example** (Stopping when the server rejects the credentials)
  *
@@ -1566,9 +1564,8 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * import { RpcClient } from "effect/rpc"
  * import type { Socket } from "effect/socket"
  *
- * // `NodeWS.layerWebSocketConstructor` reports `status`; browsers hide it. A
- * // server that accepts the upgrade and then closes with an application close
- * // code is understood by every runtime.
+ * // `status` needs `NodeWS.layerWebSocketConstructor`; close code 4401 works
+ * // on every runtime.
  * const isRejected = ({ reason }: Socket.SocketError) =>
  *   (reason._tag === "SocketOpenError" && reason.status === 401) ||
  *   (reason._tag === "SocketCloseError" && reason.code === 4401)
@@ -1590,10 +1587,9 @@ export const layerProtocolSocket = (options?: {
   readonly retryTransientErrors?: boolean | undefined
   /**
    * Reconnects after socket errors. Defaults to exponential backoff from
-   * 500 millis, capped at 5 seconds, without limit.
-   *
-   * Once the schedule ends the client stops reconnecting, and every later
-   * request fails with the last error until the protocol is rebuilt.
+   * 500 millis, capped at 5 seconds, without limit. Once the schedule ends,
+   * every later request fails with the last error until the protocol is
+   * rebuilt.
    */
   readonly retryPolicy?: Schedule.Schedule<any, Socket.SocketError> | undefined
   /**
