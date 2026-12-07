@@ -333,19 +333,27 @@ export const makeHost = (
 
   // What the host put in the top layer, from the bottom up, so far as it
   // knows. A popover shown again from a new source waits for those above it.
+  // Each commit and each show drops the layers that have left, so closed
+  // and removed elements aren't kept.
   const layers = new Set<globalThis.Element>()
+  const pruneLayers = () => {
+    for (const layer of layers) {
+      if (!layer.isConnected || !(matches(layer, ":popover-open") || matches(layer, ":modal"))) {
+        layers.delete(layer)
+      }
+    }
+  }
   const raised = (element: globalThis.Element) => {
+    pruneLayers()
     layers.delete(element)
     layers.add(element)
   }
-  const inTopLayer = (element: globalThis.Element) =>
-    element.isConnected && (matches(element, ":popover-open") || matches(element, ":modal"))
   const coveringLayer = (element: globalThis.Element) => {
+    pruneLayers()
     let after = false
     for (const layer of layers) {
-      if (!inTopLayer(layer)) layers.delete(layer)
-      else if (after) return layer
-      else if (layer === element) after = true
+      if (after) return layer
+      if (layer === element) after = true
     }
     return undefined
   }
@@ -1164,6 +1172,7 @@ export const makeHost = (
           popoversToShow.add(element)
         } else applyPopover(element, false)
       }
+      pruneLayers()
       movePopovers()
       if (popoversToShow.size > 0) {
         const popovers = inOrder([...popoversToShow])
@@ -1215,6 +1224,7 @@ export const makeHost = (
       moves = undefined
       flushing?.clear()
       popoversToMove.clear()
+      layers.clear()
       endTargets()
       restore?.clear()
       // Keep `shown` so node removal still closes dialogs. After disposal,
