@@ -278,10 +278,10 @@ export class MessageStorage extends Context.Service<MessageStorage, {
    * deadlock or a lost connection.
    *
    * A persisted `WithTransaction` request that dies with only such defects
-   * is run again instead of saving the defect as its reply. Defaults to
-   * `false`.
+   * is run again instead of saving the defect as its reply. Storage without
+   * transient failures can use `constFalse`.
    */
-  readonly isRetryableError?: ((defect: unknown) => boolean) | undefined
+  readonly isRetryableError: (defect: unknown) => boolean
 }>()("effect/cluster/MessageStorage") {}
 
 /**
@@ -580,10 +580,9 @@ export type Encoded = {
   ) => Effect.Effect<A, E, R>
 
   /**
-   * Whether a handler defect is a transient storage failure. Defaults to
-   * `false`.
+   * Whether a handler defect is a transient storage failure.
    */
-  readonly isRetryableError?: ((defect: unknown) => boolean) | undefined
+  readonly isRetryableError: (defect: unknown) => boolean
 }
 
 /**
@@ -1028,7 +1027,8 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   resetShards: () => Effect.void,
-  withTransaction: identity
+  withTransaction: identity,
+  isRetryableError: constFalse
 }))
 
 /**
@@ -1371,7 +1371,8 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
             }
           }
         }),
-      withTransaction: Effect.provideService(MemoryTransaction, true)
+      withTransaction: Effect.provideService(MemoryTransaction, true),
+      isRetryableError: constFalse
     }
 
     const storage = yield* makeEncoded(encoded)

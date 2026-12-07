@@ -511,11 +511,12 @@ export const make = Effect.fnUntraced(function*<
                   // Run the request again only when the transaction failed
                   // with nothing else, so its writes were rolled back and no
                   // interrupt is dropped.
-                  const isRetryable = options.storage.isRetryableError
                   const isTransient = (cause: Cause.Cause<unknown>) =>
                     cause.reasons.length > 0 &&
-                    cause.reasons.every((reason) => Cause.isDieReason(reason) && isRetryable!(reason.defect))
-                  return isRetryable && Exit.isFailure(outcome) && isTransient(exit.cause) && isTransient(outcome.cause)
+                    cause.reasons.every((reason) =>
+                      Cause.isDieReason(reason) && options.storage.isRetryableError(reason.defect)
+                    )
+                  return Exit.isFailure(outcome) && isTransient(exit.cause) && isTransient(outcome.cause)
                     ? rerun(request)
                     : respond
                 }
