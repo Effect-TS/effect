@@ -480,7 +480,7 @@ describe("Serializers", () => {
 
             const decoding = asserts.decoding()
             await decoding.succeed(1)
-            await encoding.fail(-1, `Expected a value greater than or equal to 1`)
+            await decoding.fail(-1, `Expected a value greater than or equal to 1`)
             await decoding.succeed(1.2)
             await decoding.succeed("Infinity", Infinity)
             await decoding.fail("-Infinity", `Expected a value greater than or equal to 1`)
@@ -1112,6 +1112,10 @@ describe("Serializers", () => {
             return err
           })()
         )
+        strictEqual(
+          Schema.decodeUnknownSync(Schema.toCodecJson(schema))({ name: "b", message: "a", stack: "c" }).stack,
+          "c"
+        )
         // Error: message and cause
         await decoding.succeed(
           { message: "a", cause: { message: "b" } },
@@ -1138,13 +1142,19 @@ describe("Serializers", () => {
         await encoding.succeed(customError, { name: "CustomError", message: "b", stack: "custom stack" })
 
         const decoding = asserts.decoding()
+        const codec = Schema.toCodecJson(schema)
         await decoding.succeed(
           { message: "a", stack: "stack" },
           error
         )
+        strictEqual(Schema.decodeUnknownSync(codec)({ message: "a", stack: "stack" }).stack, "stack")
         await decoding.succeed(
           { name: "CustomError", message: "b", stack: "custom stack" },
           customError
+        )
+        strictEqual(
+          Schema.decodeUnknownSync(codec)({ name: "CustomError", message: "b", stack: "custom stack" }).stack,
+          "custom stack"
         )
       })
 
@@ -1199,6 +1209,10 @@ describe("Serializers", () => {
           "a=1&b=two",
           new URLSearchParams("a=1&b=two")
         )
+        deepStrictEqual(
+          [...Schema.decodeUnknownSync(Schema.toCodecJson(schema))("a=1&b=two").entries()],
+          [["a", "1"], ["b", "two"]]
+        )
       })
 
       it.skipIf(isDeno)("File", async () => {
@@ -1216,6 +1230,16 @@ describe("Serializers", () => {
           { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 },
           new File(["hi"], "note.txt", { type: "text/plain", lastModified: 123 })
         )
+        const decodedFile = await Schema.decodeUnknownPromise(Schema.toCodecJson(schema))({
+          data: "aGk=",
+          type: "text/plain",
+          name: "note.txt",
+          lastModified: 123
+        })
+        strictEqual(await decodedFile.text(), "hi")
+        strictEqual(decodedFile.name, "note.txt")
+        strictEqual(decodedFile.type, "text/plain")
+        strictEqual(decodedFile.lastModified, 123)
       })
 
       it.skipIf(isDeno)("FormData", async () => {
@@ -1238,13 +1262,24 @@ describe("Serializers", () => {
         const expected = new FormData()
         expected.append("a", "1")
         expected.append("b", new File(["hi"], "note.txt", { type: "text/plain", lastModified: 123 }))
-        await decoding.succeed(
-          [
-            ["a", { _tag: "String", value: "1" }],
-            ["b", { _tag: "File", value: { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 } }]
-          ],
-          expected
-        )
+        const formDataInput = [
+          ["a", { _tag: "String", value: "1" }],
+          ["b", { _tag: "File", value: { data: "aGk=", type: "text/plain", name: "note.txt", lastModified: 123 } }]
+        ] as const
+        await decoding.succeed(formDataInput, expected)
+        const decodedFormData = await Schema.decodeUnknownPromise(Schema.toCodecJson(schema))(formDataInput)
+        const formEntries = [...decodedFormData.entries()]
+        strictEqual(formEntries.length, 2)
+        deepStrictEqual(formEntries[0], ["a", "1"])
+        strictEqual(formEntries[1][0], "b")
+        const embeddedFile = formEntries[1][1]
+        if (!(embeddedFile instanceof File)) {
+          throw new Error("Expected FormData entry 'b' to be a File")
+        }
+        strictEqual(await embeddedFile.text(), "hi")
+        strictEqual(embeddedFile.name, "note.txt")
+        strictEqual(embeddedFile.type, "text/plain")
+        strictEqual(embeddedFile.lastModified, 123)
       })
 
       it("RegExp", async () => {
@@ -2671,6 +2706,10 @@ Expected "Infinity" | "-Infinity" | "NaN"`
             err.stack = "c"
             return err
           })()
+        )
+        strictEqual(
+          Schema.decodeUnknownSync(Schema.toCodecStringTree(schema))({ name: "b", message: "a", stack: "c" }).stack,
+          "c"
         )
       })
 
