@@ -80,8 +80,8 @@ async function checkCounter(chunks) {
 }
 
 async function checkFeatures(chunks) {
-  // A Layer-only `Component.provide` must leave out the code that restores hosted providers' state. Only this
-  // checkout must: `--package` also measures a base or an earlier release.
+  // A Layer-only `Component.provide` must not bundle the state codec. Only this checkout must: `--package` also
+  // measures a base or an earlier release.
   if (packageDir === undefined) {
     for (const chunk of chunks) {
       for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
