@@ -148,6 +148,14 @@ export interface PersistedQueue<in out A, out R = never> {
    * Elements that fail to decode with the queue's schema are marked as failed
    * immediately and the next element is taken instead, so schema decode errors
    * never surface from `take`.
+   *
+   * **Gotchas**
+   *
+   * Interrupting a take, including during graceful shutdown, refunds its
+   * attempt and releases the element immediately, without waiting for the
+   * retry schedule. Another worker can then run the handler again, even with
+   * `maxAttempts: 1`, after the interrupted run may already have had side
+   * effects.
    */
   readonly take: <XA, XE, XR>(
     f: (value: A, metadata: {
@@ -196,6 +204,12 @@ export class PersistedQueueFactory extends Context.Service<
  * schedules observe this idealized time. In particular,
  * `Schedule.upTo({ duration })` caps the summed delays rather than real time
  * since the original failure.
+ *
+ * **Gotchas**
+ *
+ * `maxAttempts` bounds failed and crashed attempts, not executions. An
+ * interrupted take, such as one stopped by graceful shutdown, does not count,
+ * so `maxAttempts: 1` does not prevent the handler from running again.
  *
  * @stability unstable
  * @category accessors
