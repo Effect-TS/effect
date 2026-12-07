@@ -2603,13 +2603,15 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
                 ? Effect.fail(new ClusterError.PersistenceError({ cause: defect }))
                 : storage.repliesForUnfiltered(ids)
           }),
-          (transaction) =>
-            stage === "BEGIN"
-              ? Effect.suspend(() => failOnce() ? Effect.die(defect) : transaction)
+          (transaction, attempt) =>
+            attempt > 1
+              ? transaction
+              : stage === "BEGIN"
+              ? Effect.die(defect)
               : stage === "COMMIT"
-              ? Effect.tap(transaction, () => failOnce() ? Effect.die(defect) : Effect.void)
+              ? Effect.andThen(transaction, Effect.die(defect))
               : stage === "ROLLBACK"
-              ? Effect.catchCause(transaction, (cause) => failOnce() ? Effect.die(defect) : Effect.failCause(cause))
+              ? Effect.catchCause(transaction, () => Effect.die(defect))
               : transaction
         )))
       })
@@ -2697,7 +2699,7 @@ const sqlError = (reason: "deadlock" | "unknown") =>
 const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
   Effect.suspend(() =>
     calls.push(id) <= failures
-      ? Effect.die(new SqlError.SqlError({ reason: new SqlError.DeadlockError({ cause: "deadlock" }) }))
+      ? Effect.die(sqlError("deadlock"))
       : Effect.succeed(id)
   )
 
