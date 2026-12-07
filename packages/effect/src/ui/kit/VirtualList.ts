@@ -510,8 +510,9 @@ const TrackVirtualList = Mount.makeStream(
         let up = false
         let keyed = -Infinity
         // A key moved the focus away from the end: no follow until the user
-        // scrolls down or a request comes.
+        // scrolls down or a request comes. `kept` is the gap before it.
         let released = false
+        let kept = Infinity
         const gesturing = () => pressing || performance.now() - gestured < gestureTime
         // A press on a control in the list or a key it takes doesn't scroll.
         const scrolls = (event: Event) => {
@@ -1077,6 +1078,15 @@ const TrackVirtualList = Mount.makeStream(
 
         const sync = () => {
           if (disposed) return
+          // Another dataset: a key's release and the user's last scroll were
+          // the last one's.
+          if (epoch !== undefined && args.epoch !== epoch) {
+            if (released) gap = kept
+            released = false
+            up = false
+            leftAt = -Infinity
+            lastClamp = -Infinity
+          }
           bind()
           refocus()
           const request = args.request
@@ -1224,20 +1234,21 @@ const TrackVirtualList = Mount.makeStream(
         document.addEventListener("keydown", (event) => {
           if (focusKeys.has(event.key)) keyed = performance.now()
         }, { capture: true, signal: own.signal })
-        // A key (Tab, an arrow) that moves the focus to an element the list's
-        // end doesn't show is a scroll away from the end: the browser scrolls
-        // the element into view. A focus the page or the kit moves (a dialog's
+        // A key (Tab, an arrow) that moves the focus to an element the view
+        // doesn't show at the end, its start before the farthest scroll
+        // offset, is a scroll away from the end: the browser scrolls the
+        // element into view. A focus the page or the kit moves (a dialog's
         // return, a removed row's) changes nothing.
         list.addEventListener("focusin", (event) => {
           if (
             args.threshold === null || performance.now() - keyed >= keyTime ||
             !(event.target instanceof window.Element)
           ) return
-          const fromEnd = endOf(list.getBoundingClientRect()) -
-            startOf(event.target.getBoundingClientRect())
-          if (fromEnd <= clientSize(scroller())) return
+          const offset = startOf(event.target.getBoundingClientRect()) - box().top + scrollTop()
+          if (offset >= extent() - 0.5) return
           halt()
           pinned = null
+          if (!released) kept = gap
           released = true
           gap = Infinity
         }, { signal: own.signal })

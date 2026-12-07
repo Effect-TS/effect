@@ -1079,6 +1079,55 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(108))
     }))
 
+  it.effect("releases the follow for a key's focus just above the view at the end, past the room below the list", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], { trailing: 48, footer: true })
+      const footer = document.querySelector(".footer")!
+      scrollTo(limit(48))
+      yield* tick
+
+      // Item 997 ends 60px before the list's end, within a viewport of it, but the 48px below the
+      // list leave its top 8px above the view.
+      const item = document.querySelector<HTMLElement>(`.item[data-index="997"]`)!
+      const button = item.querySelector<HTMLElement>("button")!
+      button.getBoundingClientRect = () => item.getBoundingClientRect()
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }))
+      button.focus()
+      scrollTo(limit(48) - 8)
+      yield* tick
+      setTrailing(68)
+      notify(footer)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(48) - 8)
+    }))
+
+  it.effect("forgets a key's release when the dataset changes, and follows the new end", () =>
+    Effect.gen(function*() {
+      const followEnd = { threshold: 10 }
+      const end = (count: number) => count * itemSize - 100
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { followEnd, dataset: "a" },
+        { followEnd, dataset: "b", count: 1010 }
+      ])
+      scrollTo(end(1000))
+      yield* tick
+      // The first rendered item, above the view.
+      const item = document.querySelector<HTMLElement>(".item")!
+      assert.isBelow(Number(item.getAttribute("data-index")), 995)
+      const button = item.querySelector<HTMLElement>("button")!
+      button.getBoundingClientRect = () => item.getBoundingClientRect()
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }))
+      button.focus()
+      scrollTo(end(1000) - 100)
+      yield* tick
+
+      yield* next
+      assert.strictEqual(scrollTop(), end(1010))
+    }))
+
   it.effect("glides on when a layout sync sees each step before its scroll event", () =>
     Effect.gen(function*() {
       const followEnd = { behavior: "smooth" } as const
