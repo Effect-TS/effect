@@ -234,7 +234,9 @@ async function measure() {
     const results = []
     for (const app of apps) {
       const { input, root: appRoot } = app.prepare(root)
-      const size = await bundle(appRoot, input, app.check, app.absent)
+      // Only this checkout must leave the modules out: `--package` also measures a base or an earlier release.
+      const absent = packageDir === undefined ? app.absent : undefined
+      const size = await bundle(appRoot, input, app.check, absent)
       results.push({
         name: app.name,
         variant: app.variant,
