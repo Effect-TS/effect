@@ -930,12 +930,19 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          if (movedByUser()) {
+          const previousRange = range
+          const user = movedByUser()
+          if (user) {
             halt()
             pinned = null
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
           }
           startScroll()
+          // A queued scroll can see the new end before the resize notification.
+          if (
+            !user && ownViewport !== null && args.threshold !== null &&
+            reported?.atEnd && range !== previousRange
+          ) return sync()
           capture()
           gap = Infinity
           report(null)

@@ -896,6 +896,33 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(atEnd(), true)
     }))
 
+  it.effect("keeps following the end when a queued scroll sees footer growth before its resize notification", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd: true }], { footer: true })
+      const end = 1000 * itemSize - 100
+      const footer = document.querySelector(".footer")!
+      scrollTo(end)
+      yield* tick
+      assert.isTrue(events.at(-1)?.atEnd)
+      events.length = 0
+
+      // Following the first resize queues a scroll. Grow the footer again before the list handles it.
+      document.querySelector(".viewport")!.addEventListener("scroll", () => setTrailing(80), {
+        capture: true,
+        once: true
+      })
+      setTrailing(40)
+      notify(footer)
+      yield* tick
+      notify(footer)
+      yield* tick
+
+      assert.strictEqual(scrollTop(), end + 80)
+      assert.isAbove(events.length, 0)
+      assert.isTrue(events.every((event) => event.atEnd))
+    }))
+
   it.effect("reports the item the viewport starts in while it follows the end past a footer", () =>
     Effect.gen(function*() {
       const { events, scrollTo } = yield* Steps([{ followEnd: true }], { trailing: 48, footer: true })
