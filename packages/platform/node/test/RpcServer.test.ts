@@ -556,6 +556,8 @@ describe("RpcServer", () => {
             yield* failsWithFrameTooLarge(client.Echo({ text: big }))
             yield* Deferred.succeed(release, void 0)
             assert.strictEqual(yield* Fiber.join(ok), "ok")
+            // A batch of one fails the same way.
+            yield* failsWithFrameTooLarge(client.Echo({ text: big }))
           }).pipe(Effect.provide(
             RpcClient.layerProtocolHttp({
               url: "",

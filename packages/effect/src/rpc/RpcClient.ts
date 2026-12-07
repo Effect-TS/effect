@@ -1135,6 +1135,9 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
 
 // Sends RPC requests in one HTTP request, shared by the batched and unbatched
 // HTTP protocols.
+const protocolDefect = (message: string, cause: unknown) =>
+  new RpcClientError({ reason: new RpcClientDefect({ message, cause }) })
+
 const makeHttpExchange = (
   client: HttpClient.HttpClient,
   serialization: RpcSerialization.RpcSerialization["Service"],
@@ -1148,10 +1151,6 @@ const makeHttpExchange = (
   const httpClientError = (cause: any) =>
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
-    })
-  const protocolDefect = (message: string, cause: unknown) =>
-    new RpcClientError({
-      reason: new RpcClientDefect({ message, cause })
     })
   // Requests that cannot be encoded, such as one over the frame size limit,
   // fail on their own and are left out of the HTTP request.
@@ -1183,7 +1182,8 @@ const makeHttpExchange = (
     let encoded: Uint8Array | string
     try {
       encoded = encodeRequests(parser, requests)
-    } catch {
+    } catch (cause) {
+      if (requests.length === 1) return yield* protocolDefect("Error encoding HTTP request", cause)
       requests = requests.filter(isEncodable)
       if (requests.length === 0) return new Set<string>()
       encoded = yield* Effect.try({
@@ -1271,10 +1271,7 @@ const makeHttpExchange = (
     request: RequestEncoded,
     pending: ReadonlySet<string> | undefined
   ): Exit.Exit<void, RpcClientError> => {
-    const error = rejected.get(request)
-    if (error !== undefined) {
-      return Exit.fail(error)
-    } else if (pending === undefined) {
+    if (pending === undefined) {
       return Exit.fail(protocolDefect("Received empty HTTP response from RPC server", request))
     } else if (pending.has(String(request.id))) {
       return Exit.fail(protocolDefect("HTTP response ended before RPC request completed", request))
@@ -1282,10 +1279,7 @@ const makeHttpExchange = (
     return Exit.void
   }
 
-  const acknowledge = (clientId: number, request: RequestEncoded) => {
-    const error = rejected.get(request)
-    return error === undefined ? writeResponse(clientId, discardAck(request.id)) : Effect.fail(error)
-  }
+  const acknowledge = (clientId: number, request: RequestEncoded) => writeResponse(clientId, discardAck(request.id))
 
   return { send, requestExit, isNotification, acknowledge, rejected } as const
 }
@@ -1434,9 +1428,7 @@ export const makeProtocolSocket = (options?: {
       } catch (defect) {
         // The rest of the stream cannot be framed, so close the connection
         // now instead of waiting for the ping timeout.
-        decodeError = new RpcClientError({
-          reason: new RpcClientDefect({ message: "Error decoding message", cause: defect })
-        })
+        decodeError = protocolDefect("Error decoding message", defect)
         const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause: defect }) }))
         return Effect.andThen(
           Effect.logError("Error decoding RPC message", defect),
@@ -1523,9 +1515,7 @@ export const makeProtocolSocket = (options?: {
           encoded = parser.encode(request)
         } catch (cause) {
           // Only this request fails, such as one over the frame size limit.
-          return Effect.fail(
-            new RpcClientError({ reason: new RpcClientDefect({ message: "Error encoding message", cause }) })
-          )
+          return Effect.fail(protocolDefect("Error encoding message", cause))
         }
         return encoded === undefined
           ? Effect.void

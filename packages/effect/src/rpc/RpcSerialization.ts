@@ -10,6 +10,7 @@
  * @stability unstable
  * @since 4.0.0
  */
+import * as Bytes from "../Bytes.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as SchemaBinary from "../encoding/SchemaBinary.ts"
@@ -158,9 +159,11 @@ const defaultMaxBufferSize = 16 * 1024 * 1024
 // last way to end the peer's requests, and a peer that cannot read it fails
 // them with its own size error instead.
 const isConnectionError = (value: unknown): boolean =>
-  Predicate.isObject(value) &&
-  ((value as { _tag?: unknown })._tag === "Defect" ||
-    ((value as { id?: unknown }).id === null && Object.hasOwn(value, "error")))
+  isDefect(value) || (hasProperty(value, "error") && (value as { id?: unknown }).id === null)
+
+const isDefect = (message: unknown): boolean => Predicate.isTagged(message, "Defect")
+
+const hasDefect = (response: unknown): boolean => Array.isArray(response) ? response.some(isDefect) : isDefect(response)
 
 const isBufferSizeExceeded = (
   bufferSize: number,
@@ -405,7 +408,7 @@ export const ndJsonRpc = (options?: {
             }
             throw error
           }
-          if (hasDefect(response)) {
+          if (batches.size > 0 && hasDefect(response)) {
             // The rest of an abandoned batch is sent on its own, and its ids
             // can be reused.
             for (const [id, batch] of batches) {
@@ -417,10 +420,6 @@ export const ndJsonRpc = (options?: {
       })
     }
   })
-
-const isDefect = (message: unknown): boolean => (message as RpcMessage.FromServerEncoded)._tag === "Defect"
-
-const hasDefect = (response: unknown): boolean => Array.isArray(response) ? response.some(isDefect) : isDefect(response)
 
 interface JsonRpcBatch {
   readonly size: number
@@ -760,23 +759,11 @@ const makeSchemaBinary = (options?: {
       const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
       // The encoder keeps no state between frames, so a second, unbounded one
       // can write a `Defect` over the limit. See `isConnectionError`.
-      let defectEncoder: SchemaBinary.Encoder | undefined
-      const encodeFrame = (message: unknown) =>
-        maxFrameSize !== undefined && isDefect(message)
-          ? (defectEncoder ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(message)
+      let unbounded: SchemaBinary.Encoder | undefined
+      const encodeOverLimit = (message: unknown) =>
+        isDefect(message)
+          ? (unbounded ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(message)
           : encoder.encode(message)
-      // A batch with an ordinary frame over the limit throws before anything
-      // is returned.
-      const encodeWithDefects = (messages: ReadonlyArray<unknown>) => {
-        const frames = messages.map(encodeFrame)
-        const out = new Uint8Array(frames.reduce((size, frame) => size + frame.length, 0))
-        let offset = 0
-        for (const frame of frames) {
-          out.set(frame, offset)
-          offset += frame.length
-        }
-        return out
-      }
       // Report frame size errors as NDJSON does, so transports handle both alike.
       const rethrow = (e: unknown): never => {
         if (
@@ -797,11 +784,14 @@ const makeSchemaBinary = (options?: {
         },
         encode: (response) => {
           try {
-            if (!Array.isArray(response)) return encodeFrame(response)
-            if (response.length === 0) return undefined
-            return maxFrameSize !== undefined && hasDefect(response)
-              ? encodeWithDefects(response)
-              : encoder.encodeMany(response)
+            if (!Array.isArray(response)) return encoder.encode(response)
+            return response.length === 0 ? undefined : encoder.encodeMany(response)
+          } catch (e) {
+            if (!hasDefect(response)) return rethrow(e)
+          }
+          // A batch with an ordinary frame over the limit still throws.
+          try {
+            return Array.isArray(response) ? Bytes.concat(response.map(encodeOverLimit)) : encodeOverLimit(response)
           } catch (e) {
             return rethrow(e)
           }
