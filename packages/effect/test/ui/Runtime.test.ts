@@ -4510,8 +4510,12 @@ describe("Runtime", () => {
     it.effect("socket normalizes Schema.Any objects with toJSON hooks or accessors before sending", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<MessageLog.Wire> = []
+        let buffered = 0
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: 1,
+          get bufferedAmount() {
+            return buffered
+          },
           addEventListener() {},
           removeEventListener() {},
           close() {},
@@ -4525,11 +4529,12 @@ describe("Runtime", () => {
             hook: Schema.Any,
             altered: Schema.Any,
             accessor: Schema.Any,
-            list: Schema.Any
+            list: Schema.Any,
+            rows: Schema.Any
           }),
           message: Schema.Never
         }).make({
-          init: () => ({ hook: null, altered: null, accessor: null, list: null }),
+          init: () => ({ hook: null, altered: null, accessor: null, list: null, rows: null }),
           update: ($) => $.model,
           view: (h) => h.text("editor")
         })
@@ -4563,6 +4568,11 @@ describe("Runtime", () => {
             throw new Error("array toJSON must not run at send time")
           }
         })
+        class Rows extends Array<number> {
+          toJSON() {
+            throw new Error("subclass toJSON must not run at send time")
+          }
+        }
 
         log.record({
           _tag: "Mounted",
@@ -4573,7 +4583,7 @@ describe("Runtime", () => {
           instance: 1,
           component: Editor,
           props: {},
-          model: { hook, altered, accessor, list },
+          model: { hook, altered, accessor, list, rows: Rows.of(5) },
           commands: [],
           events: [],
           adopted: false
@@ -4599,9 +4609,50 @@ describe("Runtime", () => {
           hook: { a: 1 },
           altered: { a: 2 },
           accessor: { a: 3 },
-          list: [4]
+          list: [4],
+          rows: [5]
         })
         assert.strictEqual(getterReads, 1)
+
+        // Distinct large plain arrays with a custom Symbol.iterator must still
+        // charge their indexed elements against the 8 MiB replay budget.
+        sent.length = 0
+        buffered = 2 * 1024 * 1024
+        let iterated = 0
+        for (let seq = 3; seq <= 7; seq++) {
+          const huge = [String(seq).padEnd(3 * 1024 * 1024, "x")]
+          Object.defineProperty(huge, Symbol.iterator, {
+            value: function*() {
+              iterated++
+            }
+          })
+          log.record({
+            _tag: "Update",
+            seq,
+            at: seq,
+            session: "s",
+            path: "/Editor",
+            instance: 1,
+            component: Editor,
+            source: { _tag: "Dispatch" },
+            message: null as never,
+            props: {},
+            model: { hook: null, altered: null, accessor: null, list: huge, rows: null },
+            commands: [],
+            events: [],
+            lists: [],
+            sends: []
+          })
+          yield* TestClock.adjust(10)
+        }
+        buffered = 0
+        yield* TestClock.adjust(3_000)
+        const updateSeqs = sent
+          .filter((frame): frame is Extract<MessageLog.Wire, { _tag: "Update" }> => frame._tag === "Update")
+          .map((frame) => frame.seq)
+        assert.strictEqual(iterated, 0)
+        assert.notInclude(updateSeqs, 4)
+        assert.strictEqual(updateSeqs.at(-1), 7)
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>

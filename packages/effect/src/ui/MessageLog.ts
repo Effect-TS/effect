@@ -2027,7 +2027,9 @@ const isJson = (value: unknown, depth: number): boolean => {
   if (depth > 256) return false
   if ("toJSON" in value) return false
   if (Array.isArray(value)) {
-    if (Object.getPrototypeOf(value) !== Array.prototype) return false
+    if (Object.getPrototypeOf(value) !== Array.prototype || Object.hasOwn(value, Symbol.iterator)) {
+      return false
+    }
     for (let index = 0; index < value.length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, index)
       if (descriptor === undefined || !("value" in descriptor) || !isJson(descriptor.value, depth + 1)) {
@@ -2245,7 +2247,8 @@ const encodeArray = (
 ): Schema.Json => {
   const [rest, ...tail] = ast.rest
   const tailStart = Math.max(ast.elements.length, value.length - tail.length)
-  return value.map((item, i) => {
+  const out: Array<Schema.Json> = []
+  for (let i = 0; i < value.length; i++) {
     const element = i < ast.elements.length
       ? ast.elements[i]
       : rest === undefined
@@ -2253,10 +2256,13 @@ const encodeArray = (
       : i >= tailStart
       ? tail[i - tailStart]
       : rest
-    return element === undefined
-      ? walk.leaf(ast, item)
-      : encodeAt(element, item, walk)
-  })
+    out.push(
+      element === undefined
+        ? walk.leaf(ast, value[i])
+        : encodeAt(element, value[i], walk)
+    )
+  }
+  return out
 }
 const fallback = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
   holdsRedacted(ast) ? redacted : guarded(() => structural(value))
@@ -2355,7 +2361,13 @@ export const structural = (
         message: guarded(() => structural(value.message, visited))
       }
     }
-    if (Array.isArray(value)) return value.map((item) => structural(item, visited))
+    if (Array.isArray(value)) {
+      const out: Array<Schema.Json> = []
+      for (let index = 0; index < value.length; index++) {
+        out.push(guarded(() => structural(value[index], visited)))
+      }
+      return out
+    }
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
@@ -2587,7 +2599,9 @@ const jsonLength = (value: Schema.Json): number => {
   if (length !== undefined) return length
   if (Array.isArray(value)) {
     length = Math.max(2, value.length + 1)
-    for (const item of value) length += jsonLength(item)
+    for (let index = 0; index < value.length; index++) {
+      length += jsonLength(value[index])
+    }
   } else {
     const keys = Object.keys(value)
     length = Math.max(2, keys.length + 1)
