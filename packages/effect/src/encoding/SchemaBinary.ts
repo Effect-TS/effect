@@ -247,7 +247,9 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
       options
     ) as (value: unknown) => Uint8Array<ArrayBuffer>
     // A frame's length grows with its body, so this matches the body limit.
-    const maxLength = maxFrameSize === undefined ? undefined : maxFrameSize + uvarintSize(maxFrameSize)
+    const maxLength = maxFrameSize === undefined || maxFrameSize === Infinity
+      ? undefined
+      : maxFrameSize + uvarintSize(maxFrameSize)
     const fallback = maxLength === undefined ? encode : (value: unknown) => {
       const frame = encode(value)
       if (frame.length > maxLength) throw new Schema.SchemaError(frameSizeIssue(frame.length, parseOptions))

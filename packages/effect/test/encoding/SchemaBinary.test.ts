@@ -1533,6 +1533,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Checked = Schema.String.check(Schema.isMinLength(1))
       for (const schema of [Schema.String, Checked]) {
         assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit })("too large"), bytes)
+        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: Infinity })("too large"), bytes)
         assert.match(
           schemaError(() => SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit - 1 })("too large")).message,
           /frame within maxFrameSize/
