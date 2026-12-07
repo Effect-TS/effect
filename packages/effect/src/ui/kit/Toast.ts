@@ -516,48 +516,35 @@ const TrackToast = Mount.makeStream(
       ...SwipeOptions.fields
     }
   },
-  (node: HTMLElement, args, changes) =>
+  (node: HTMLElement, _args, changes) =>
     Stream.callback<Tracked>((queue) => {
       const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
       const frame = frameOf(node.ownerDocument.defaultView)
-      let current = args
       let generation = 0
       let stop = () => {}
-      const apply = (next: typeof args) => {
-        stop()
-        const mine = ++generation
-        if (next.ending) {
-          stop = () => {}
-          frame(() =>
-            whenFinished(
-              () => [node],
-              frame,
-              () => mine === generation,
-              () => report({ _tag: "FinishedExit" })
-            )
-          )
-        } else {
-          stop = follow(node, next, report)
-        }
-      }
-      return Effect.acquireRelease(
-        Effect.sync(() => apply(args)),
-        () =>
+      return Effect.ensuring(
+        Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
-            generation++
             stop()
-          })
-      ).pipe(
-        Effect.andThen(
-          Effect.forkScoped(
-            Stream.runForEach(changes, (next) =>
-              Effect.sync(() => {
-                if (next === current) return
-                current = next
-                apply(next)
-              }))
-          )
-        )
+            stop = () => {}
+            const mine = ++generation
+            if (next.ending) {
+              frame(() =>
+                whenFinished(
+                  () => [node],
+                  frame,
+                  () => mine === generation,
+                  () => report({ _tag: "FinishedExit" })
+                )
+              )
+            } else {
+              stop = follow(node, next, report)
+            }
+          })),
+        Effect.sync(() => {
+          generation++
+          stop()
+        })
       )
     })
 )
