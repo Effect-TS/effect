@@ -79,8 +79,10 @@ const nativeRole = <N>(node: N, read: Reader<N>): string | undefined => {
     : "button"
 }
 
+// The first token of `role` is the element's role, as `HtmlLocator` reads it.
 const hasRole = <N>(node: N, read: Reader<N>, roles: Roles): boolean =>
-  roles.has(read.attr(node, "role")) || roles.has(nativeRole(node, read))
+  roles.has(/\S+/.exec(read.attr(node, "role") ?? "")?.[0]) ||
+  roles.has(nativeRole(node, read))
 
 /**
  * Whether `key` belongs to the control focused at `path[0]`: Space or Enter

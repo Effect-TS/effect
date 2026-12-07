@@ -3,7 +3,7 @@ import * as scene from "../../internal/scene.ts"
 import * as Locator from "../../testing/Locator.ts"
 import type * as Html from "../Html.ts"
 import * as HtmlLocator from "../testing/HtmlLocator.ts"
-import { type Reader, usesKey } from "./controlKey.ts"
+import { composite, type Reader, usesKey } from "./controlKey.ts"
 import { cssProperty } from "./cssProperty.ts"
 import { nonTextInputTypes } from "./editable.ts"
 
@@ -556,9 +556,10 @@ export const controlKey = (
   path: ReadonlyArray<Locator.Node>
 ): boolean => usesKey(key, path, nodeReader)
 
+// The marker is an attribute only: a property of that name doesn't set it.
 const nodeReader: Reader<Locator.Node> = {
   tag: (node) => node.tag,
-  attr: reflected
+  attr: (node, name) => name === composite ? node.attrs?.[name] : reflected(node, name)
 }
 
 /** @internal */
