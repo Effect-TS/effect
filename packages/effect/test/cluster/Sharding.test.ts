@@ -2730,6 +2730,28 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       yield* TestClock.adjust(60_000)
       assert.strictEqual(saves, 1)
     }).pipe(Effect.provide(BlockedRebuildSharding)))
+
+  it.effect("does not write a reply again once the entity retires", () =>
+    Effect.gen(function*() {
+      let saves = 0
+      const { manager, shardId } = yield* startDirectRequest({
+        transaction: false,
+        run: Effect.void,
+        storage: { isProcessed: () => Effect.succeed(false) },
+        // The lock stays confirmed while the shard drains.
+        respond: () =>
+          Effect.suspend(() => {
+            saves++
+            return Effect.fail(transientPersistenceError)
+          })
+      })
+      assert.strictEqual(saves, 1)
+      // Retirement starts while the save backs off.
+      const interrupt = yield* manager.interruptShard(shardId).pipe(Effect.forkChild)
+      yield* TestClock.adjust(100)
+      assert.deepStrictEqual(interrupt.pollUnsafe(), Exit.void)
+      assert.strictEqual(saves, 1)
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
 })
 
 // Sends one persisted request to an EntityManager driven directly, whose

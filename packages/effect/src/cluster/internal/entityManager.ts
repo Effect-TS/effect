@@ -517,8 +517,16 @@ export const make = Effect.fnUntraced(function*<
             committed: boolean | undefined,
             otherwise: () => Effect.Effect<void, E>
           ): Effect.Effect<void, E> => committed === undefined ? abandon : committed ? completeFromStorage : otherwise()
-          const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
-            Effect.andThen(save(exit), complete).pipe(
+          const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> => {
+            // The first write may come from a handler draining under a valid
+            // lock. A retired entity's lock is still confirmed until the drain
+            // ends, so later writes of a durable reply also need it active.
+            let retried = false
+            return Effect.suspend(() => {
+              if (retried && persisted && !canServe()) return abandon
+              retried = true
+              return Effect.andThen(save(exit), complete)
+            }).pipe(
               Effect.catchTag("EntityNotAssignedToRunner", () => abandon),
               // A save can commit and still fail, e.g. when the COMMIT
               // acknowledgement is lost, so its outcome is read before
@@ -538,6 +546,7 @@ export const make = Effect.fnUntraced(function*<
               (effect) => retryRespond(4, effect),
               Effect.orDie
             )
+          }
           const transaction = request.transaction
           if (!transaction) return respond(exit)
 
