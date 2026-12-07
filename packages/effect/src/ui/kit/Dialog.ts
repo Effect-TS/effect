@@ -120,7 +120,10 @@
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
  * - `modal: false`: the page stays usable, and the dialog asks to close when
- *   focus leaves it.
+ *   focus leaves it, also out of the page or to another of its triggers.
+ *   Tab reaches the popup just after the trigger it is open for, wherever
+ *   its portal is drawn: Shift+Tab from the popup goes back to that trigger,
+ *   and Tab past the popup's end goes on to what follows the trigger.
  *
  * The popup has `aria-modal="true"` in the first two modes. Live regions, such
  * as the toasts, are never hidden, and what the page adds while the dialog is
@@ -280,6 +283,7 @@ import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
   type BlockedReturns,
+  bridgeTab,
   byAttribute,
   collectBlockedReturns,
   deepest,
@@ -749,11 +753,23 @@ const TrackDialog = Mount.makeStream(
           send(DialogMessage.PressedEscape())
           return
         }
-        if (
-          event.key !== "Tab" || current.modal === false ||
-          !topmost("focus", event)
-        ) return
+        if (event.key !== "Tab" || !topmost("focus", event)) return
         const focused = focusedNow()
+        if (current.modal === false) {
+          if (
+            event.ctrlKey || event.altKey || event.metaKey ||
+            focused !== null && inOtherLayer(stack, node, focused)
+          ) return
+          // The popup takes its place in Tab order just after its trigger,
+          // though its portal is drawn elsewhere. Tab out of the page sends
+          // no `focusin`, so it closes the dialog here.
+          if (
+            bridgeTab(node, findTrigger() ?? trigger, event) === null &&
+            node.contains(focused) && current.dismissible &&
+            topmost("focus-out")
+          ) send(DialogMessage.FocusedOutside())
+          return
+        }
         if (
           focused !== null && focused !== document.body &&
           !node.contains(focused) &&
@@ -974,9 +990,12 @@ const TrackDialog = Mount.makeStream(
           !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
           (ignored !== null && target.contains(ignored))
         ) return
-        if (current.dismissible && !onTrigger(target)) {
-          send(DialogMessage.FocusedOutside())
-        }
+        // Focus on another trigger, such as the next one Tab reaches, closes
+        // the dialog. A press on one switches to it, and `ignored` skips it.
+        if (
+          current.dismissible &&
+          (findTrigger() ?? trigger)?.contains(target) !== true
+        ) send(DialogMessage.FocusedOutside())
       }
 
       const recover = () =>
@@ -1047,7 +1066,8 @@ const TrackDialog = Mount.makeStream(
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
-        if (away) return
+        // Focus that left the dialog, also out of the page, stays where it went.
+        if (away || closedByFocusOut) return
         // A popup item that opened this dialog couldn't return focus to its
         // trigger, because this dialog made the page inert first.
         const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((

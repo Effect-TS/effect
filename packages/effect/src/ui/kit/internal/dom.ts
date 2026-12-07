@@ -257,18 +257,82 @@ const tabOrder = (element: HTMLElement): number => {
 
 const tabbable = (element: HTMLElement): boolean => tabOrder(element) >= 0 && focusable(element) && !radioOut(element)
 
-export const tabbablesIn = (root: Element): Array<HTMLElement> =>
+export const tabbablesIn = (root: ParentNode): Array<HTMLElement> =>
   Array.from(root.querySelectorAll<HTMLElement>(tabbableSelector))
     .filter(tabbable)
 
 // The Tab stops in `root`, in Tab order: positive `tabindex` first.
-export const tabStopsIn = (root: Element): Array<HTMLElement> => {
+export const tabStopsIn = (root: ParentNode): Array<HTMLElement> => {
   const found = tabbablesIn(root)
   return [
     ...found.filter((element) => tabOrder(element) > 0)
       .sort((a, b) => tabOrder(a) - tabOrder(b)),
     ...found.filter((element) => tabOrder(element) === 0)
   ]
+}
+
+// The stop Tab moves to from `from` in `stops`: the next or previous one
+// when `from` is a stop, or else the first one after it in the document or
+// the last one before it. `stops` sit in `order` from `base`.
+const stepFrom = (
+  stops: ReadonlyArray<HTMLElement>,
+  from: Element,
+  back: boolean,
+  base = 0,
+  order = stops
+): HTMLElement | undefined => {
+  let at = stops.indexOf(from as HTMLElement)
+  if (at !== -1) return order[base + at + (back ? -1 : 1)]
+  at = stops.findIndex((stop) => (from.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+  const slot = base + (at === -1 ? stops.length : at)
+  return order[back ? slot - 1 : slot]
+}
+
+// Tab goes through the page with `node`, a portal drawn elsewhere, just
+// after `trigger`. Moves focus where the browser wouldn't, and returns the
+// stop Tab moves to, `null` when it leaves the page, or `undefined` when
+// focus is neither in `node` nor on a stop, so Tab is left to the browser.
+export const bridgeTab = (
+  node: HTMLElement,
+  trigger: HTMLElement | null,
+  event: KeyboardEvent
+): HTMLElement | null | undefined => {
+  const focused = focusedOf(node)
+  const page = tabStopsIn(rootOf(node))
+  const inside = node.contains(focused)
+  if (!isHTMLElement(focused) || !inside && !page.includes(focused)) {
+    return undefined
+  }
+  const panel = page.filter((stop) => node.contains(stop))
+  const outside = page.filter((stop) => !node.contains(stop))
+  const after = trigger === null ? 0 : outside.indexOf(trigger) + 1
+  const order = after === 0
+    ? page
+    : [...outside.slice(0, after), ...panel, ...outside.slice(after)]
+  const back = event.shiftKey
+  const native = stepFrom(page, focused, back)
+  // From an element in the panel that is no stop, such as the popup.
+  const next = after !== 0 && inside
+    ? stepFrom(panel, focused, back, after, order)
+    : stepFrom(order, focused, back)
+  if (next === undefined) {
+    // A panel drawn before its trigger leaves its last stop for the page.
+    if (native !== undefined && !node.contains(native)) return native
+    // Tab leaves the page, but the browser would step into the panel first,
+    // so the panel is inert until the key's default action has run.
+    if (native !== undefined && !node.inert) {
+      node.inert = true
+      setTimeout(() => {
+        node.inert = false
+      }, 0)
+    }
+    return null
+  }
+  if (next !== native) {
+    event.preventDefault()
+    next.focus()
+  }
+  return next
 }
 
 // Moves focus itself, as the browser's next stop after a positive

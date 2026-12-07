@@ -184,7 +184,7 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, attrSelector, flag, type Keyed, ownStyle } from "./internal/attributes.ts"
 import { provided } from "./internal/direction.ts"
-import { activeOf, elementOf, isHTMLElement, tabStopsIn } from "./internal/dom.ts"
+import { activeOf, bridgeTab, elementOf } from "./internal/dom.ts"
 import { watchHoverArea } from "./internal/hoverArea.ts"
 import { onHover } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
@@ -511,45 +511,6 @@ const TrackPanelArgs = Schema.Struct({
 
 type TrackPanelArgs = typeof TrackPanelArgs.Type
 
-// Tab goes through the page with the panel just after its trigger, though
-// the popup is drawn after the list. Returns whether Tab left the panel
-// past its end, which closes it.
-const bridgeTab = (
-  node: HTMLElement,
-  trigger: HTMLElement,
-  event: KeyboardEvent
-): boolean => {
-  const page = tabStopsIn(node.ownerDocument.body)
-  const panel = page.filter((stop) => node.contains(stop))
-  const outside = page.filter((stop) => !node.contains(stop))
-  const after = outside.indexOf(trigger) + 1
-  const focused = activeOf(node.ownerDocument)
-  if (panel.length === 0 || after === 0 || !isHTMLElement(focused)) {
-    return false
-  }
-  const order = [...outside.slice(0, after), ...panel, ...outside.slice(after)]
-  const step = event.shiftKey ? -1 : 1
-  const at = order.indexOf(focused)
-  const next = at === -1 ? undefined : order[at + step]
-  const native = page[page.indexOf(focused) + step]
-  if (next === undefined) {
-    // Tab leaves the page, but the browser would step into the panel first,
-    // so the panel is inert until the key's default action has run.
-    if (native !== undefined && node.contains(native) && !node.inert) {
-      node.inert = true
-      setTimeout(() => {
-        node.inert = false
-      }, 0)
-    }
-    return false
-  }
-  if (next !== native) {
-    event.preventDefault()
-    next.focus()
-  }
-  return !event.shiftKey && node.contains(focused) && !node.contains(next)
-}
-
 const watchPanel = (
   node: HTMLElement,
   args: TrackPanelArgs,
@@ -576,9 +537,14 @@ const watchPanel = (
       const trigger = root.querySelector<HTMLElement>(
         triggerOf(current.scope, current.value)
       )
-      // Focus leaving the root closes the panel already.
+      if (trigger === null) return
+      // The panel is drawn after the list, but Tab reaches it just after its
+      // trigger, and closes it on leaving it past its end. Focus leaving the
+      // root closes the panel already.
+      const from = node.contains(activeOf(document))
+      const next = bridgeTab(node, trigger, event)
       if (
-        trigger !== null && bridgeTab(node, trigger, event) &&
+        from && !event.shiftKey && next != null && !node.contains(next) &&
         inside(document.activeElement)
       ) send(NavigationMenuMessage.FocusedOutside())
     }
