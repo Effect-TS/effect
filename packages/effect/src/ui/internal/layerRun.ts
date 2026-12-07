@@ -63,26 +63,29 @@ const settle = (
   const waiting = env.waiting
   for (let i = 0; i < waiting.length; i++) waiting[i]()
   waiting.length = 0
-  // After the flush that mounts the readers.
-  const window = windows.get(env)
-  if (window !== undefined) window.tree.schedule(() => release(env))
+  const holds = holding.get(env)
+  if (holds !== undefined) {
+    holding.delete(env)
+    // After the flush that mounts the readers.
+    holds.tree.schedule(() => release(holds.windows))
+  }
 }
 
+// The fetch-free window of a `Query.layer()` cache a server-rendered build fills. It closes once that build and the
+// server-rendered builds that inherit the cache have settled and their readers have mounted.
 interface Window {
-  readonly tree: Kernel.Tree
-  pending: number
-  readonly closes: Array<() => void>
+  holds: number
+  readonly close: () => void
 }
 
-// A server-rendered build's fetch-free window, shared with the server-rendered builds started below it before it
-// closes. It closes the `Query.layer()` caches they fill once all have settled and their readers have mounted.
-const windows = new WeakMap<Kernel.Env, Window>()
+const windows = new WeakMap<object, Window>()
 
-const release = (env: Kernel.Env): void => {
-  const window = windows.get(env)
-  if (window === undefined) return
-  windows.delete(env)
-  if (--window.pending === 0) { for (const close of window.closes) close() }
+const holding = new WeakMap<Kernel.Env, { readonly tree: Kernel.Tree; readonly windows: Array<Window> }>()
+
+const release = (held: Array<Window>): void => {
+  for (const window of held.splice(0)) {
+    if (--window.holds === 0) window.close()
+  }
 }
 
 // Only a component the server rendered fills its first build's `Query.layer()` cache from the page's `~query`.
@@ -96,18 +99,23 @@ const buildContext = (
   const fill = Context.get(ctx, queryCore.HydrateCache)
   if (fill === undefined) return ctx
   if (!shipped) return Context.add(ctx, queryCore.HydrateCache, undefined)
-  let window: Window | undefined
-  for (let at = env.parent; window === undefined && at !== undefined; at = at.parent) window = windows.get(at)
-  window ??= { tree, pending: 0, closes: [] }
-  window.pending++
-  windows.set(env, window)
-  addFinalizer(tree, ctx, scope, Effect.sync(() => release(env)))
-  // A Feature's implementation may carry another build's `HydrateCache`, so an inner window passes through it.
-  return Context.add(
-    ctx,
-    queryCore.HydrateCache,
-    (cache, ready = (close) => window.closes.push(close)) => fill(cache, ready)
-  )
+  const held: Array<Window> = []
+  const above = Context.getOrUndefined(ctx, queryCore.CacheKey)
+  const inherited = above && windows.get(above)
+  if (inherited !== undefined && inherited.holds > 0) {
+    inherited.holds++
+    held.push(inherited)
+  }
+  holding.set(env, { tree, windows: held })
+  addFinalizer(tree, ctx, scope, Effect.sync(() => release(held)))
+  // A Feature's implementation may carry another build's `HydrateCache`, so an inner `ready` passes through it.
+  return Context.add(ctx, queryCore.HydrateCache, (cache, ready = (close) => {
+    // The build's readers use its own cache, so it stops holding the one it inherited.
+    if (held[0] === inherited) release(held.splice(0, 1))
+    const window = { holds: 1, close }
+    windows.set(cache, window)
+    held.push(window)
+  }) => fill(cache, ready))
 }
 
 const track = (

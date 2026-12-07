@@ -1554,11 +1554,13 @@ describe("HtmlHydrate", () => {
     const shown = (result: AsyncResult.AsyncResult<string, unknown>) =>
       AsyncResult.isSuccess(result) ? result.value : AsyncResult.isFailure(result) ? "failed" : "loading"
 
-    // Everything is deferred, and the Feature resolves only after the root's Layer builds.
-    it.effect("a deferred reader inside a Query.layer() Layer shows the shipped stream value, and one stream opens", () =>
+    // Everything is deferred, and the Feature resolves only after the root's Layer builds. A child with its own
+    // `Query.layer()` cache stays pending.
+    it.effect("a deferred reader inside a Query.layer() Layer shows the shipped stream value, then its own stream", () =>
       Effect.gen(function*() {
         let opens = 0
-        const { hydrated, open, root, server } = yield* hydrateHeld((side) => {
+        const sibling = new Promise<void>(() => {})
+        const { open, root, server } = yield* hydrateHeld((side) => {
           class Account extends Query.StreamService<Account>()("hydrate/Account", {
             success: Schema.String,
             error: Schema.Never
@@ -1566,11 +1568,19 @@ describe("HtmlHydrate", () => {
             static readonly layer = this.toLayer(() =>
               side.serving ? Stream.succeed("ada@example.com") : Stream.unwrap(Effect.sync(() => {
                 opens++
-                return Stream.never
+                return Stream.concat(Stream.succeed("bob@example.com"), Stream.never)
               }))
             )
           }
           class Page extends Feature.Service<Page>()("hydrate/Page", { props: Schema.Struct({}) }) {}
+          const Pending = Html.component({ name: "Pending", model: Secret, message: Schema.Never }).make({
+            init: () => ({ password: Redacted.make("") }),
+            update: ($) => $.model,
+            view: (h) => h.p("pending")
+          }).pipe(Component.provide(Layer.merge(
+            Query.layer(),
+            Layer.effectDiscard(Effect.suspend(() => side.serving ? Effect.void : Effect.promise(() => sibling)))
+          )))
           const Settings = Html.component({
             name: "Settings",
             props: Page.props,
@@ -1580,7 +1590,7 @@ describe("HtmlHydrate", () => {
           }).make({
             init: () => ({ password: Redacted.make("") }),
             update: ($) => $.model,
-            view: (h) => h.p(shown(h.queries.account))
+            view: (h) => h.div(h.p(shown(h.queries.account)), Pending(h, { key: "s" }))
           })
           return Html.component({
             name: "Workspace",
@@ -1600,11 +1610,10 @@ describe("HtmlHydrate", () => {
             )
           ))
         }, {})
-        assert.strictEqual(server, "ada@example.com")
+        assert.strictEqual(server, "ada@example.compending")
         yield* open
-        yield* hydrated.adopted
         yield* tick
-        assert.strictEqual(root.textContent, server)
+        assert.strictEqual(root.textContent, "bob@example.compending")
         assert.strictEqual(opens, 1)
       }).pipe(Effect.scoped))
 
