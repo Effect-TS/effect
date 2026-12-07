@@ -718,12 +718,6 @@ export const hydrating = (
           if (inst.tree.holds === undefined) {
             inst.tree.holds = waits.holds
             inst.tree.held = waits.heldAt
-            if (raw !== undefined) {
-              inst.tree.shipped = (def, args) => {
-                const info = windowClosed ? undefined : input.cache()?.inspect(def, args)
-                return info?.view._tag === "Initial" ? undefined : info
-              }
-            }
           }
           return hydration.init(inst, first)
         },

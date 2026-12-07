@@ -85,6 +85,15 @@ export const cacheIn = (
   return cache
 }
 
+// The settled entry in the cache that the nearest built Layer above `env` provides.
+const settledAbove = (env: Kernel.Env, def: ReturnType<queryCore.Loaded["defOf"]>, args: unknown) => {
+  let at = env.parent
+  while (at !== undefined && at.ctx === undefined) at = at.parent
+  const found = at && Context.getOrUndefined(at.ctx!, queryCore.CacheKey)
+  const info = found && loaded().internals(found as never).inspect(def, args)
+  return info?.view._tag === "Initial" ? undefined : info
+}
+
 /** @internal */
 // oxlint-disable-next-line effect/no-unused-internal
 export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, servicesOf(inst.env))
@@ -490,10 +499,11 @@ const watch = (
       if (folds !== undefined) folds.push(fold)
       else fold()
     }
-    // While its Layer builds, a reader the server rendered without a settled result starts from what the page shipped.
+    // While its Layer builds, a reader the server rendered without a settled result starts from the cache above it,
+    // which holds what the page shipped.
     const shipped = state.mounting && inst.env.ctx === undefined && inst.env.cause === undefined &&
-        inst.tree.shipped !== undefined && inst.tree.fromServer?.(inst) === true && !settled(inst, marker)
-      ? inst.tree.shipped(def, marker.args)
+        inst.tree.fromServer?.(inst) === true && !settled(inst, marker)
+      ? settledAbove(inst.env, def, marker.args)
       : undefined
     if (shipped !== undefined) {
       folds.push(() => send(shipped.view as Settled, shipped.patched, shipped.more as never))

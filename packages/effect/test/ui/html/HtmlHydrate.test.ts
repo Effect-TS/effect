@@ -1776,11 +1776,14 @@ describe("HtmlHydrate", () => {
         yield* hydrated.adopted
       }).pipe(Effect.scoped))
 
-    // The Feature's cache is built after the root's window has closed, as nothing is adopted.
+    // Nothing is adopted, so the root's window closes before the Feature's `Query.layer()` cache is built, and the
+    // reader inherits that cache under a Layer of its own that a second gate holds.
     it.effect("a late Query.layer() cache keeps a shipped Failure, and a shipped Success with staleTime 0, without fetching", () =>
       Effect.forEach([["fail", "failed"], ["fresh", "ada"]] as const, ([mode, shows]) =>
         Effect.gen(function*() {
           let fetches = 0
+          let release!: () => void
+          const childGate = new Promise<void>((resolve) => release = resolve)
           const { hydrated, open, root, server } = yield* hydrateHeld((side) => {
             class Account extends Query.Service<Account>()("hydrate/LateAccount", {
               success: Schema.String,
@@ -1796,16 +1799,28 @@ describe("HtmlHydrate", () => {
               )
             }
             class Page extends Feature.Service<Page>()("hydrate/LatePage", { props: Schema.Struct({}) }) {}
+            const Line = Html.component({
+              name: "Line",
+              model: Schema.Null,
+              message: Schema.Never,
+              queries: { account: { query: Account, args: () => ({}) } }
+            }).make({
+              init: () => null,
+              update: ($) => $.model,
+              view: (h) => h.p(shown(h.queries.account))
+            }).pipe(Component.provide(Layer.effectDiscard(Effect.suspend(() =>
+              side.serving ? Effect.void : Effect.promise(() => childGate)
+            ))))
             const Settings = Html.component({
               name: "Settings",
               props: Page.props,
               model: Secret,
-              message: Schema.Never,
-              queries: { account: { query: Account, args: () => ({}) } }
+              message: Schema.Never
             }).make({
               init: () => ({ password: Redacted.make("") }),
-              update: ($) => $.model,
-              view: (h) => h.p(shown(h.queries.account))
+              update: ($) =>
+                $.model,
+              view: (h) => h.div(Line(h, { key: "l" }))
             })
             return Html.component({ name: "Workspace", model: Secret, message: Schema.Never }).make({
               init: () => ({ password: Redacted.make("") }),
@@ -1822,6 +1837,9 @@ describe("HtmlHydrate", () => {
           yield* hydrated.adopted
           yield* tick
           assert.strictEqual(server, shows)
+          assert.strictEqual(root.textContent, shows)
+          release()
+          yield* tick
           assert.strictEqual(root.textContent, shows)
           assert.strictEqual(fetches, 0)
         }).pipe(Effect.scoped), { discard: true }))

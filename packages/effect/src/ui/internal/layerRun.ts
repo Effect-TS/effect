@@ -63,16 +63,50 @@ const settle = (
   const waiting = env.waiting
   for (let i = 0; i < waiting.length; i++) waiting[i]()
   waiting.length = 0
+  // After the flush that mounts the readers.
+  const window = windows.get(env)
+  if (window !== undefined) window.tree.schedule(() => release(env))
+}
+
+interface Window {
+  readonly tree: Kernel.Tree
+  pending: number
+  readonly closes: Array<() => void>
+}
+
+// A server-rendered build's fetch-free window, shared with the server-rendered builds started below it before it
+// closes. It closes the `Query.layer()` caches they fill once all have settled and their readers have mounted.
+const windows = new WeakMap<Kernel.Env, Window>()
+
+const release = (env: Kernel.Env): void => {
+  const window = windows.get(env)
+  if (window === undefined) return
+  windows.delete(env)
+  if (--window.pending === 0) { for (const close of window.closes) close() }
 }
 
 // Only a component the server rendered fills its first build's `Query.layer()` cache from the page's `~query`.
-// The cache's fetch-free window stays open until the readers waiting on the build have watched it.
-const buildContext = (ctx: Context.Context<any>, env: Kernel.Env, shipped: boolean): Context.Context<any> => {
+const buildContext = (
+  tree: Kernel.Tree,
+  ctx: Context.Context<any>,
+  env: Kernel.Env,
+  scope: Scope.Scope,
+  shipped: boolean
+): Context.Context<any> => {
   const fill = Context.get(ctx, queryCore.HydrateCache)
-  return fill === undefined ? ctx : Context.add(
+  if (fill === undefined) return ctx
+  if (!shipped) return Context.add(ctx, queryCore.HydrateCache, undefined)
+  let window: Window | undefined
+  for (let at = env.parent; window === undefined && at !== undefined; at = at.parent) window = windows.get(at)
+  window ??= { tree, pending: 0, closes: [] }
+  window.pending++
+  windows.set(env, window)
+  addFinalizer(tree, ctx, scope, Effect.sync(() => release(env)))
+  // A Feature's implementation may carry another build's `HydrateCache`, so an inner window passes through it.
+  return Context.add(
     ctx,
     queryCore.HydrateCache,
-    shipped ? (cache) => fill(cache, (close) => env.waiting.push(close)) : undefined
+    (cache, ready = (close) => window.closes.push(close)) => fill(cache, ready)
   )
 }
 
@@ -287,7 +321,7 @@ class Provide {
           return failed(Cause.die(defect))
         }
         const shipped = status !== "Rebuilding" && tree.fromServer?.(inst) === true
-        build(tree, layer, buildContext(parentCtx, own, shipped), undefined, scope, (exit) => {
+        build(tree, layer, buildContext(tree, parentCtx, own, scope, shipped), undefined, scope, (exit) => {
           if (!current()) return
           if (Exit.isFailure(exit)) return failed(exit.cause)
           if (pending || unsettled) this.log({ _tag: "LayerReady" })
@@ -441,7 +475,7 @@ const acquireShared = (
     build(
       tree,
       layer,
-      buildContext(parentCtx, entry.env, tree.fromServer?.(inst) === true),
+      buildContext(tree, parentCtx, entry.env, entry.scope, tree.fromServer?.(inst) === true),
       memoMapOf(parent, parentCtx),
       entry.scope,
       (exit) => {

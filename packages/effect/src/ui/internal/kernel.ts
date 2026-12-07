@@ -347,14 +347,6 @@ export interface Tree {
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
   readonly onCache?: ((cache: any) => void) | undefined
-  /** While a hydration's fetch-free window is open, the settled entry the page shipped for a query. */
-  shipped?:
-    | ((def: any, args: unknown) => {
-      readonly view: AsyncResult.AsyncResult<any, any>
-      readonly patched: boolean
-      readonly more?: unknown
-    } | undefined)
-    | undefined
   watched?:
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
