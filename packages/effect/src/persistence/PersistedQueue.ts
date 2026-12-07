@@ -137,9 +137,9 @@ export interface PersistedQueue<in out A, out R = never> {
    *
    * **Details**
    *
-   * If the returned effect succeeds, the element is marked as processed;
-   * otherwise it will be retried with the queue's retry schedule until the
-   * maximum attempts is reached, after which it is marked as failed.
+   * If the returned effect succeeds, the element is marked as processed. When
+   * the handler fails, the element is retried with the queue's retry schedule
+   * until the maximum attempts is reached, after which it is marked as failed.
    *
    * An attempt is counted when the element is claimed, so `attempts` in the
    * handler metadata is 1-based ("this is attempt 3"). A handler crash that
@@ -151,10 +151,11 @@ export interface PersistedQueue<in out A, out R = never> {
    *
    * **Gotchas**
    *
-   * Interrupting a take, including on graceful shutdown, refunds its attempt
-   * and releases the element without waiting for the retry schedule. Another
-   * worker can then run the handler again, even with `maxAttempts: 1`, after
-   * the interrupted run may already have had side effects.
+   * If the take exits solely because of interruption, such as on graceful
+   * shutdown, its attempt is refunded and the element is released without
+   * waiting for the retry schedule. Another worker can then run the handler
+   * again, even with `maxAttempts: 1`, after the interrupted run may already
+   * have had side effects.
    */
   readonly take: <XA, XE, XR>(
     f: (value: A, metadata: {
@@ -190,7 +191,8 @@ export class PersistedQueueFactory extends Context.Service<
  * **Details**
  *
  * `maxAttempts` defaults to 10 and bounds failed and crashed attempts, not
- * executions: interrupted takes do not count (see `PersistedQueue.take`).
+ * executions: a take that exits solely because of interruption does not count
+ * (see `PersistedQueue.take`).
  * `retrySchedule` controls the delay before a failed element becomes visible
  * again, and defaults to an exponential delay starting at 1 second and capped
  * at 5 minutes.
