@@ -374,6 +374,9 @@ export const ndJsonRpc = (options?: {
       const batches = new Map<string | number, JsonRpcBatch>()
       // The batched replies of the last encode, restored if it fails.
       const batched: Array<readonly [string | number, JsonRpcBatch]> = []
+      // Batches restored after a failed encode, dropped once a connection-wide
+      // error ends their requests.
+      const abandoned = new WeakSet<JsonRpcBatch>()
       return ({
         decode: (bytes) => {
           const frames = parser.decode(bytes)
@@ -388,22 +391,36 @@ export const ndJsonRpc = (options?: {
           batched.length = 0
           const frames = encodeJsonRpcFrames(response as any, batches, strict, batched)
           if (frames.length === 0) return undefined
+          let encoded: string | Uint8Array | undefined
           try {
             // Keep each batch response on one line.
-            return parser.encode(frames)
+            encoded = parser.encode(frames)
           } catch (error) {
             // Put the replies back, so the server can still answer the batch,
             // for example with the error of the reply that did not fit.
             for (const [id, batch] of batched) {
               batch.responses.delete(id)
               batches.set(id, batch)
+              abandoned.add(batch)
             }
             throw error
           }
+          if (hasDefect(response)) {
+            // The rest of an abandoned batch is sent on its own, and its ids
+            // can be reused.
+            for (const [id, batch] of batches) {
+              if (abandoned.has(batch)) batches.delete(id)
+            }
+          }
+          return encoded
         }
       })
     }
   })
+
+const isDefect = (message: unknown): boolean => (message as RpcMessage.FromServerEncoded)._tag === "Defect"
+
+const hasDefect = (response: unknown): boolean => Array.isArray(response) ? response.some(isDefect) : isDefect(response)
 
 interface JsonRpcBatch {
   readonly size: number
@@ -741,9 +758,25 @@ const makeSchemaBinary = (options?: {
     makeUnsafe: () => {
       const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
       const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
-      // A `Defect` frame holds no dictionary strings, so an unbounded encoder
-      // can write it over the limit. See `isConnectionError`.
+      // The encoder keeps no state between frames, so a second, unbounded one
+      // can write a `Defect` over the limit. See `isConnectionError`.
       let defectEncoder: SchemaBinary.Encoder | undefined
+      const encodeFrame = (message: unknown) =>
+        maxFrameSize !== undefined && isDefect(message)
+          ? (defectEncoder ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(message)
+          : encoder.encode(message)
+      // A batch with an ordinary frame over the limit throws before anything
+      // is returned.
+      const encodeWithDefects = (messages: ReadonlyArray<unknown>) => {
+        const frames = messages.map(encodeFrame)
+        const out = new Uint8Array(frames.reduce((size, frame) => size + frame.length, 0))
+        let offset = 0
+        for (const frame of frames) {
+          out.set(frame, offset)
+          offset += frame.length
+        }
+        return out
+      }
       // Report frame size errors as NDJSON does, so transports handle both alike.
       const rethrow = (e: unknown): never => {
         if (
@@ -764,12 +797,11 @@ const makeSchemaBinary = (options?: {
         },
         encode: (response) => {
           try {
-            if (!Array.isArray(response)) {
-              return (response as RpcMessage.FromServerEncoded)._tag === "Defect" && maxFrameSize !== undefined
-                ? (defectEncoder ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(response)
-                : encoder.encode(response)
-            }
-            return response.length === 0 ? undefined : encoder.encodeMany(response)
+            if (!Array.isArray(response)) return encodeFrame(response)
+            if (response.length === 0) return undefined
+            return maxFrameSize !== undefined && hasDefect(response)
+              ? encodeWithDefects(response)
+              : encoder.encodeMany(response)
           } catch (e) {
             return rethrow(e)
           }
