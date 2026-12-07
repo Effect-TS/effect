@@ -21,6 +21,9 @@
  * other request goes to the server entry. The template is `index.html`
  * after Vite's HTML transforms. Editing a module or `index.html` reloads
  * the server entry on the next request.
+ * When another plugin replaces the `ssr` environment with one Vite can't
+ * run, such as `@cloudflare/vite-plugin`, that plugin answers page
+ * requests and `virtual:effect/ui/document` still fills `index.html`.
  *
  * In a build, it builds the client, then the server entry, using the
  * client's `index.html` as the template. It requests each `prerender`
@@ -389,6 +392,10 @@ export const plugin = (options: Options): Plugin => {
       templateFile = path.join(server.config.root, "index.html")
       // Read now: on restart, Vite copies the new server's fields onto this one.
       const { client, ssr } = server.environments
+      // Another plugin runs `ssr` outside Vite, such as
+      // `@cloudflare/vite-plugin` in workerd, and answers page requests.
+      // `in` doesn't call the lazy `runner` getter.
+      if (!("runner" in ssr)) return () => {}
       const { logger } = server.config
       let current: ServerModule | undefined
       let closing = false
