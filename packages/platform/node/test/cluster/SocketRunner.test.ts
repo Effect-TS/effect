@@ -1,6 +1,6 @@
 import { NodeClusterSocket, NodeSocketServer } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema } from "effect"
+import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Stream } from "effect"
 import type { Sharding } from "effect/cluster"
 import {
   ClusterSchema,
@@ -12,7 +12,7 @@ import {
   ShardingConfig,
   SocketRunner
 } from "effect/cluster"
-import { Rpc, RpcSerialization } from "effect/rpc"
+import { Rpc, RpcClientError, RpcSerialization } from "effect/rpc"
 import * as SocketServer from "effect/socket/SocketServer"
 
 const HOST = "127.0.0.1"
@@ -149,6 +149,37 @@ const IsolationEntity = Entity
     })
   ])
   .annotateRpcs(ClusterSchema.Persisted, false)
+
+const big = "x".repeat(2048)
+
+const FrameEntity = Entity
+  .make("FrameEntity", [
+    Rpc.make("Big", { success: Schema.String }),
+    Rpc.make("BigStream", { success: Schema.String, stream: true }),
+    Rpc.make("Echo", { payload: { text: Schema.String }, success: Schema.String })
+  ])
+  .annotateRpcs(ClusterSchema.Persisted, false)
+
+const FrameEntityLayer = FrameEntity.toLayer(Effect.succeed({
+  Big: () => Effect.succeed(big),
+  BigStream: () => Stream.concat(Stream.make(big), Stream.never),
+  Echo: ({ payload }) => Effect.succeed(payload.text)
+}))
+
+// Retrying would send the same frame again, so the call fails instead of stalling.
+const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const exit = yield* effect.pipe(
+    Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("the call stalled") }),
+    Effect.exit
+  )
+  assert(Exit.isFailure(exit))
+  const error = Cause.squash(exit.cause)
+  // A frame the gateway rejects fails as an RpcClientError carrying the serialization error.
+  const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "RpcClientDefect"
+    ? error.reason.cause
+    : error
+  assert.include(String(reason), "maximum size of 1024")
+})
 
 // BigDecimal.normalize creates a circular `normalized` self-reference.
 // When a persisted message is sent with discard: true, the notify path in Runners.makeRpc
@@ -318,6 +349,70 @@ describe("SocketRunner", () => {
       }).pipe(Effect.provide(
         SharedStorage
       )),
+    30_000
+  )
+
+  it.live(
+    "a frame over the runner link limit fails only its own call",
+    () =>
+      Effect.gen(function*() {
+        const slowStarted = yield* Deferred.make<void>()
+        const releaseSlow = yield* Deferred.make<void>()
+        const port = yield* startRunner(
+          Layer.merge(
+            FrameEntityLayer,
+            IsolationEntity.toLayer(Effect.succeed({
+              BadReply: () => Effect.succeed(1),
+              Slow: () =>
+                Deferred.succeed(slowStarted, void 0).pipe(
+                  Effect.andThen(Deferred.await(releaseSlow)),
+                  Effect.as("done")
+                )
+            }))
+          ),
+          RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })
+        )
+
+        yield* Effect.gen(function*() {
+          const slowFiber = yield* (yield* IsolationEntity.client)("slow-entity").Slow().pipe(Effect.forkChild)
+          yield* Deferred.await(slowStarted)
+
+          const client = (yield* FrameEntity.client)("frame-entity")
+          yield* failsWithFrameTooLarge(client.Big())
+          yield* failsWithFrameTooLarge(Stream.runDrain(client.BigStream()))
+          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
+
+          yield* Deferred.succeed(releaseSlow, void 0)
+          assert.strictEqual(yield* Fiber.join(slowFiber), "done")
+        }).pipe(
+          Effect.provide(makeConfiguredClientLayer(port, undefined, 1024)),
+          Effect.scoped
+        )
+      }).pipe(Effect.provide(SharedStorage)),
+    30_000
+  )
+
+  it.live(
+    "a frame the other end of the runner link rejects fails the call",
+    () =>
+      Effect.forEach(
+        [{ runner: "unbounded", client: 1024 }, { runner: 1024, client: "unbounded" }] as const,
+        (limits) =>
+          Effect.gen(function*() {
+            const port = yield* startRunner(
+              FrameEntityLayer,
+              RpcSerialization.layerSchemaBinary({ maxFrameSize: limits.runner })
+            )
+            yield* Effect.gen(function*() {
+              const client = (yield* FrameEntity.client)("frame-entity")
+              yield* failsWithFrameTooLarge(limits.client === 1024 ? client.Big() : client.Echo({ text: big }))
+            }).pipe(
+              Effect.provide(makeConfiguredClientLayer(port, undefined, limits.client)),
+              Effect.scoped
+            )
+          }).pipe(Effect.provide(SharedStorage), Effect.scoped),
+        { discard: true }
+      ),
     30_000
   )
 })

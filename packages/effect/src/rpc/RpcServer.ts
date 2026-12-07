@@ -908,17 +908,30 @@ export const make: <Rpcs extends Rpc.Any>(
         ),
         (value) => send(client.id, responseEnvelope(requestId, tag, value), collector && collector.clearUnsafe())
       )
-    return Effect.catchCause(write, (cause) => {
-      client.schemas.delete(requestId)
-      // An encode failure ends the request with the defect, so the request
-      // span records it. Other failures stop the request as a cancellation.
-      return Effect.andThen(
-        sendRequestDefect(client, requestId, schemas.encodeExit, Cause.squash(cause)),
-        encodeFailed
-          ? Effect.failCause(cause)
-          : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
-      )
-    })
+    return Effect.catchCause(write, (cause) =>
+      Effect.withFiber((fiber) => {
+        client.schemas.delete(requestId)
+        const defect = Cause.squash(cause)
+        // `Protocol.send` dies with the error of a message it cannot encode,
+        // such as one over the frame size limit. Transport errors do not.
+        const protocolEncodeFailed = !encodeFailed && Cause.hasDies(cause) && !Cause.hasInterrupts(cause) &&
+          !Socket.isSocketError(defect)
+        if (protocolEncodeFailed) reportCauseUnsafe(fiber, cause)
+        // An encode failure ends the request with the defect, so the request
+        // span records it. Other failures stop the request as a cancellation.
+        return Effect.andThen(
+          sendRequestDefect(client, requestId, schemas.encodeExit, defect),
+          encodeFailed || protocolEncodeFailed
+            ? Effect.andThen(
+              Effect.annotateLogs(Effect.logError(`Failed to send response for RPC "${schemas.tag}"`, cause), {
+                module: "RpcServer",
+                method: "handleEncode"
+              }),
+              Effect.failCause(cause)
+            )
+            : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
+        )
+      }))
   }
 
   const sendRequestDefect = (
@@ -1409,15 +1422,12 @@ export const makeProtocolWithHttpEffect: (
           response._tag === "Request" && response.isNotification === true
             ? Effect.void
             : Queue.offer(queue, response)
-        : (response) => {
-          try {
+        // An encode failure dies, so the server fails only the request it belongs to.
+        : (response) =>
+          Effect.suspend(() => {
             const encoded = parser.encode(response)
-            if (encoded === undefined) return Effect.void
-            return offer(encoded)
-          } catch (cause) {
-            return offer(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
-          }
-        },
+            return encoded === undefined ? Effect.void : offer(encoded)
+          }),
       end: Effect.andThen(Queue.end(queue), Queue.flush(queue))
     }
 
@@ -1455,6 +1465,7 @@ export const makeProtocolWithHttpEffect: (
           yield* writeRequest(id, message)
         }
       } catch (cause) {
+        yield* Effect.logError("Error decoding RPC message", cause)
         yield* client.write(ResponseDefectEncoded(encodeDefectUnsafe(cause)))
       }
       yield* writeRequest(id, constEof)
@@ -1692,18 +1703,25 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
     const queue = yield* Queue.bounded<Uint8Array | string, Cause.Done>(8)
     const errors: Array<unknown> = []
     const parser = serialization.makeUnsafe({ onDecodeError: (error) => errors.push(error) })
-    const write = (response: FromServerEncoded) => {
-      const encoded = parser.encode(response)
-      return encoded === undefined ? Effect.void : Queue.offer(queue, encoded)
-    }
+    // An encode failure dies, so the server fails only the request it belongs to.
+    const write = (response: FromServerEncoded) =>
+      Effect.suspend(() => {
+        const encoded = parser.encode(response)
+        return encoded === undefined ? Effect.void : Queue.offer(queue, encoded)
+      })
 
     yield* stdio.stdin.pipe(
-      Stream.runForEach((data) => {
+      Stream.runForEachWhile((data) => {
         let decoded: ReadonlyArray<FromClientEncoded> = []
+        let thrown: Effect.Effect<void> = Effect.void
+        // A rejected frame leaves the rest of stdin unframed, so reading stops as if it ended.
+        let fatal = false
         try {
           decoded = parser.decode(data) as ReadonlyArray<FromClientEncoded>
         } catch (cause) {
           errors.push(cause)
+          thrown = Effect.logError("Error decoding RPC message", cause)
+          fatal = Predicate.isTagged(cause, "MaxBufferSizeExceeded") || Schema.isSchemaError(cause)
         }
         let i = 0
         const requests = decoded.length === 0 ? Effect.void : Effect.whileLoop({
@@ -1711,15 +1729,17 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
           body: () => writeRequest(0, decoded[i++]),
           step: constVoid
         })
-        if (errors.length === 0) return requests
+        if (errors.length === 0) return Effect.as(requests, true)
         // Answer decode failures instead of failing, which would resubscribe to stdin and lose input.
-        return Effect.andThen(
-          Effect.forEach(
+        return thrown.pipe(
+          Effect.andThen(Effect.forEach(
             errors.splice(0),
-            (error) => write(ResponseDefectEncoded(encodeDefectUnsafe(error))),
+            // A defect too large to encode is only logged.
+            (error) => Effect.catchDefect(write(ResponseDefectEncoded(encodeDefectUnsafe(error))), () => Effect.void),
             { discard: true }
-          ),
-          requests
+          )),
+          Effect.andThen(requests),
+          Effect.as(!fatal)
         )
       }),
       Effect.sandbox,
@@ -1897,19 +1917,12 @@ const makeSocketProtocol: Effect.Effect<
     })
 
     const writer = yield* socket.writer
-    const write = (response: FromServerEncoded) => {
-      try {
+    // An encode failure dies, so the server fails only the request it belongs to.
+    const write = (response: FromServerEncoded) =>
+      Effect.suspend(() => {
         const encoded = parser.encode(response)
-        if (encoded === undefined) {
-          return Effect.void
-        }
-        return Effect.orDie(writer.write(encoded))
-      } catch (cause) {
-        return Effect.orDie(
-          writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
-        )
-      }
-    }
+        return encoded === undefined ? Effect.void : Effect.orDie(writer.write(encoded))
+      })
     clients.set(id, { write })
     clientIds.add(id)
 
@@ -1930,10 +1943,28 @@ const makeSocketProtocol: Effect.Effect<
           step: constVoid
         })
       } catch (cause) {
-        if (Predicate.isTagged(cause, "MaxBufferSizeExceeded")) {
-          return writer.write(new Socket.CloseEvent(1009, String(cause)))
-        }
-        return writer.write(parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!)
+        // A rejected frame leaves the rest of the stream unframed, so the
+        // connection is closed. Other decode errors only lose their message.
+        // The defect reaches the client on transports without close codes,
+        // unless the defect is itself too large to encode.
+        const code = Predicate.isTagged(cause, "MaxBufferSizeExceeded")
+          ? 1009
+          : Schema.isSchemaError(cause)
+          ? 1002
+          : undefined
+        const sendDefect = Effect.try({
+          try: () => parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!,
+          catch: constVoid
+        }).pipe(Effect.flatMap(writer.write), Effect.ignore)
+        return Effect.logError("Error decoding RPC message", cause).pipe(
+          Effect.andThen(sendDefect),
+          Effect.andThen(
+            code === undefined ? Effect.void : Effect.andThen(
+              Effect.ignore(writer.write(new Socket.CloseEvent(code))),
+              Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code }) }))
+            )
+          )
+        )
       }
     }
 
@@ -1947,7 +1978,8 @@ const makeSocketProtocol: Effect.Effect<
       }
     }).pipe(
       Effect.catchReason("SocketError", "SocketCloseError", (_) => Effect.void),
-      Effect.orDie
+      Effect.orDie,
+      Effect.annotateLogs({ module: "RpcServer", method: "makeSocketProtocol" })
     )
   })
 

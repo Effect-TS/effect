@@ -1154,7 +1154,10 @@ const makeHttpExchange = (
   ) {
     const parser = serialization.makeUnsafe()
 
-    const encoded = parser.encode(requests.length === 1 ? requests[0] : requests)!
+    const encoded = yield* Effect.try({
+      try: () => parser.encode(requests.length === 1 ? requests[0] : requests)!,
+      catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
+    })
     const body = typeof encoded === "string" ?
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
@@ -1338,13 +1341,15 @@ export const makeProtocolSocket = (options?: {
     const supportsControlMessages = serialization.supportsControlMessages !== false
     // Encode each ping with the current connection's parser.
     const pinger = supportsControlMessages
-      ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
+      ? yield* makePinger(Effect.suspend(() => write(constPing)), options)
       : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
     const onPingTimeout = Effect.ignoreCause(options?.onPingTimeout ?? Effect.void, {
       log: true,
       message: "RpcClient onPingTimeout hook failed"
     })
     let currentError: RpcClientError | undefined
+    // The parser rejected a frame, so the connection has to be replaced.
+    let decodeError: RpcClientError | undefined
 
     const broadcast = (response: FromServerEncoded) => {
       const deliver = Effect.forEach(Array.from(clientIds), (clientId) => writeResponse(clientId, response))
@@ -1361,7 +1366,7 @@ export const makeProtocolSocket = (options?: {
       })
     }
 
-    const processData = (data: Uint8Array | string): Effect.Effect<void> => {
+    const processData = (data: Uint8Array | string): Effect.Effect<void, Socket.SocketError> => {
       try {
         const responses = parser.decode(data) as Array<FromServerEncoded>
         if (responses.length === 0) return Effect.void
@@ -1387,20 +1392,24 @@ export const makeProtocolSocket = (options?: {
           step: constVoid
         })
       } catch (defect) {
-        return broadcast({
-          _tag: "ClientProtocolError",
-          error: new RpcClientError({
-            reason: new RpcClientDefect({
-              message: "Error decoding message",
-              cause: defect
-            })
-          })
+        // The rest of the stream cannot be framed, so close the connection
+        // now instead of waiting for the ping timeout.
+        decodeError = new RpcClientError({
+          reason: new RpcClientDefect({ message: "Error decoding message", cause: defect })
         })
+        const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause: defect }) }))
+        return Effect.andThen(
+          Effect.logError("Error decoding RPC message", defect),
+          Predicate.isTagged(defect, "MaxBufferSizeExceeded")
+            ? Effect.andThen(Effect.ignore(writer.write(new Socket.CloseEvent(1009))), fail)
+            : fail
+        )
       }
     }
 
     yield* Effect.suspend(() => {
       parser = serialization.makeUnsafe()
+      decodeError = undefined
       pinger.reset()
       let connected = false
       return Effect.gen(function*() {
@@ -1437,7 +1446,7 @@ export const makeProtocolSocket = (options?: {
       Effect.tapCause((cause) => {
         const error = Cause.findError(cause)
         const hasError = Result.isSuccess(error)
-        const rpcError = new RpcClientError({
+        const rpcError = decodeError ?? new RpcClientError({
           reason: hasError ? error.success.reason : new RpcClientDefect({
             message: "Unknown socket error",
             cause: Cause.squash(cause)
@@ -1467,9 +1476,17 @@ export const makeProtocolSocket = (options?: {
       Effect.forkScoped
     )
 
-    const write = (request: FromClientEncoded) =>
+    const write = (request: FromClientEncoded): Effect.Effect<void, RpcClientError> =>
       Effect.suspend(() => {
-        const encoded = parser.encode(request)
+        let encoded: Uint8Array | string | undefined
+        try {
+          encoded = parser.encode(request)
+        } catch (cause) {
+          // Only this request fails, such as one over the frame size limit.
+          return Effect.fail(
+            new RpcClientError({ reason: new RpcClientDefect({ message: "Error encoding message", cause }) })
+          )
+        }
         return encoded === undefined
           ? Effect.void
           : Effect.mapError(writer.write(encoded), (error) => new RpcClientError({ reason: error.reason }))

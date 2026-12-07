@@ -310,6 +310,14 @@ describe("RpcSerialization", () => {
     assertMaxBufferSizeExceeded(() => parser.decode("5"), 4)
   })
 
+  it("ndjson refuses to encode a line its parser would reject", () => {
+    const parser = RpcSerialization.makeNdjson({ maxBufferSize: 8 }).makeUnsafe()
+
+    assert.strictEqual(parser.encode("12345"), "\"12345\"\n")
+    assertMaxBufferSizeExceeded(() => parser.encode("123456789"), 8)
+    assertMaxBufferSizeExceeded(() => parser.encode(["1", "23456789"]), 8)
+  })
+
   it("ndjson allows an unbounded incomplete frame", () => {
     const parser = RpcSerialization.makeNdjson({ maxBufferSize: "unbounded" }).makeUnsafe()
 
@@ -941,9 +949,9 @@ describe("RpcSerialization", () => {
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
         assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024)), [])
-        assert.throws(
+        assertMaxBufferSizeExceeded(
           () => serialization.makeUnsafe().decode(uvarint(16 * 1024 * 1024 + 1)),
-          /frame within maxFrameSize/
+          16 * 1024 * 1024
         )
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary())))
 
@@ -951,8 +959,24 @@ describe("RpcSerialization", () => {
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
         assert.deepStrictEqual(serialization.makeUnsafe().decode(uvarint(4)), [])
-        assert.throws(() => serialization.makeUnsafe().decode(uvarint(5)), /frame within maxFrameSize/)
+        assertMaxBufferSizeExceeded(() => serialization.makeUnsafe().decode(uvarint(5)), 4)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 4 }))))
+
+    it.effect("refuses to encode a frame over maxFrameSize", () =>
+      Effect.gen(function*() {
+        const parser = (yield* RpcSerialization.RpcSerialization).makeUnsafe()
+        const request = (payload: Uint8Array): RpcMessage.RequestEncoded => ({
+          _tag: "Request",
+          id: 1,
+          tag: "Echo",
+          payload,
+          headers: []
+        })
+        const small = request(Uint8Array.of(1))
+        assert.deepStrictEqual(parser.decode(parser.encode(small) as Uint8Array), [small])
+        assertMaxBufferSizeExceeded(() => parser.encode(request(new Uint8Array(64))), 32)
+        assertMaxBufferSizeExceeded(() => parser.encode([small, request(new Uint8Array(64))]), 32)
+      }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 32 }))))
 
     it.effect("layerSchemaBinary allows an unbounded maxFrameSize", () =>
       Effect.gen(function*() {

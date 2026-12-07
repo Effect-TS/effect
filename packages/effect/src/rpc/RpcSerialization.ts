@@ -97,8 +97,8 @@ export interface Parser {
 }
 
 /**
- * Error raised when a streaming parser retains more data than its configured
- * buffer limit.
+ * Error raised when a frame is larger than the configured limit, either while
+ * decoding a frame or while encoding one the peer's parser would reject.
  *
  * @stability unstable
  * @category errors
@@ -143,8 +143,9 @@ export class JsonRpcDecodeError extends Data.TaggedError("JsonRpcDecodeError")<{
  */
 export interface StreamOptions {
   /**
-   * Maximum number of bytes or string code units retained for an incomplete frame.
-   * The default is 16 MiB. Use `"unbounded"` to disable the limit.
+   * Maximum number of bytes or string code units in one frame, enforced when
+   * decoding and encoding. The default is 16 MiB. Use `"unbounded"` to
+   * disable the limit.
    */
   readonly maxBufferSize?: number | "unbounded" | undefined
 }
@@ -202,6 +203,14 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
         decoder = undefined
         throw new MaxBufferSizeExceeded({ maxBufferSize })
       }
+      // A line the peer's parser would reject is never written.
+      const encodeLine = (value: unknown): string => {
+        const line = JSON.stringify(value)
+        if (isBufferSizeExceeded(line.length, maxBufferSize)) {
+          throw new MaxBufferSizeExceeded({ maxBufferSize })
+        }
+        return line + "\n"
+      }
       return ({
         decode: (bytes) => {
           buffer += typeof bytes === "string" ? bytes : (decoder ??= new TextDecoder()).decode(bytes, { stream: true })
@@ -241,11 +250,11 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
             if (response.length === 0) return undefined
             let data = ""
             for (let i = 0; i < response.length; i++) {
-              data += JSON.stringify(response[i]) + "\n"
+              data += encodeLine(response[i])
             }
             return data
           }
-          return JSON.stringify(response) + "\n"
+          return encodeLine(response)
         }
       })
     }
@@ -709,15 +718,32 @@ const makeSchemaBinary = (options?: {
     codecFor,
     makeUnsafe: () => {
       const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
-      const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)
+      const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
+      // Report frame size errors as NDJSON does, so transports handle both alike.
+      const rethrow = (e: unknown): never => {
+        if (
+          Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" &&
+          e.issue.annotations?.expected === "frame within maxFrameSize"
+        ) {
+          throw new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! })
+        }
+        throw e
+      }
       return {
-        decode: (data) => parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data),
-        encode: (response) => {
-          if (!Array.isArray(response)) {
-            return encoder.encode(response)
+        decode: (data) => {
+          try {
+            return parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data)
+          } catch (e) {
+            return rethrow(e)
           }
-          if (response.length === 0) return undefined
-          return encoder.encodeMany(response)
+        },
+        encode: (response) => {
+          try {
+            if (!Array.isArray(response)) return encoder.encode(response)
+            return response.length === 0 ? undefined : encoder.encodeMany(response)
+          } catch (e) {
+            return rethrow(e)
+          }
         }
       }
     }
@@ -795,8 +821,9 @@ export const layerNdJsonRpc = (options?: {
 /**
  * RPC serialization layer that uses SchemaBinary with fingerprinted RPC
  * envelopes. Payload fingerprints are disabled by default to support compatible
- * schema evolution. Frames default to a 16 MiB maximum size. Use `"unbounded"`
- * to disable the frame-size limit.
+ * schema evolution. Frames default to a 16 MiB maximum size, checked when
+ * decoding and encoding; a frame over it throws `MaxBufferSizeExceeded`. Use
+ * `"unbounded"` to disable the frame-size limit.
  *
  * @stability unstable
  * @category layers

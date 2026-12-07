@@ -1329,7 +1329,12 @@ describe("RpcServer", () => {
       })
       const socketServer = SocketServer.SocketServer.of({
         address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
-        run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
+        run: (handler) =>
+          handler(socket).pipe(
+            Effect.orDie,
+            Effect.andThen(Deferred.succeed(completed, void 0)),
+            Effect.andThen(Effect.never)
+          )
       })
 
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
@@ -1343,6 +1348,7 @@ describe("RpcServer", () => {
       yield* Deferred.await(completed)
 
       assert.deepStrictEqual(handledChunks, ["12", "34", "5"])
+      // The defect line is itself over the limit, so only the close is written.
       assert.strictEqual(writes.length, 1)
       const closeEvent = writes[0]
       assert(Socket.isCloseEvent(closeEvent))

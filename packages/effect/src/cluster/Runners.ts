@@ -18,6 +18,7 @@ import * as Fiber from "../Fiber.ts"
 import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
 import * as RcMap from "../RcMap.ts"
 import * as Rpc from "../rpc/Rpc.ts"
@@ -622,6 +623,11 @@ export class Rpcs extends RpcGroup.make(
  */
 export interface RpcClient extends RpcClient_.FromGroup<typeof Rpcs, RpcClientError> {}
 
+const isFrameTooLarge = (error: RpcClientError): boolean =>
+  error.reason._tag === "RpcClientDefect"
+    ? Predicate.isTagged(error.reason.cause, "MaxBufferSizeExceeded")
+    : error.reason._tag === "SocketCloseError" && error.reason.code === 1009
+
 /**
  * Builds a runner RPC client from the current `RpcClient.Protocol`, using the
  * `Runners` span prefix with tracing disabled.
@@ -652,6 +658,11 @@ export const makeRpc: Effect.Effect<
 > = Effect.gen(function*() {
   const clientProtocol = yield* RpcClientProtocol
   const snowflakeGen = yield* Snowflake.Generator
+
+  // A frame over the size limit fails the same way on every attempt, so it
+  // ends the request instead of being retried as an unavailable runner.
+  const onClientError = (address: RunnerAddress) => (error: RpcClientError) =>
+    isFrameTooLarge(error) ? Effect.die(error) : Effect.fail(new RunnerUnavailable({ address }))
 
   const clients = yield* RcMap.make({
     lookup: (address: RunnerAddress) =>
@@ -692,14 +703,17 @@ export const makeRpc: Effect.Effect<
             })
           ),
           Effect.scoped,
-          Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address })))
+          Effect.catchTag("RpcClientError", onClientError(address))
         )
       }
       // Persisted requests can recover their reply from storage via the
       // `RunnerUnavailable` path, volatile requests receive the defect as their reply.
       const respondDefect = (defect: unknown) =>
         isPersisted
-          ? Effect.fail(new RunnerUnavailable({ address }))
+          ? Effect.andThen(
+            Effect.logWarning("Persisted request failed, recovering its reply from storage", defect),
+            Effect.fail(new RunnerUnavailable({ address }))
+          )
           : message.respond(
             new Reply.WithExit({
               id: snowflakeGen.nextUnsafe(),
@@ -732,7 +746,7 @@ export const makeRpc: Effect.Effect<
                     )
                   ),
                   Effect.flatMap(message.respond),
-                  Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address }))),
+                  Effect.catchTag("RpcClientError", onClientError(address)),
                   Effect.catchDefect(respondDefect)
                 ),
               onFailure: respondMalformed
@@ -757,7 +771,7 @@ export const makeRpc: Effect.Effect<
                     Effect.forever,
                     Effect.provideContext(message.context),
                     Effect.catchTag("Done", (_) => Effect.void),
-                    Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address }))),
+                    Effect.catchTag("RpcClientError", onClientError(address)),
                     Effect.catchDefect(respondDefect)
                   )
                 })
@@ -787,10 +801,18 @@ export const makeRpc: Effect.Effect<
               persisted: isPersisted
             }))
         }),
-        Effect.scoped,
-        Effect.catchTag("RpcClientError", () => Effect.fail(new RunnerUnavailable({ address: address.value })))
+        Effect.scoped
       )
-      return isPersisted ? Effect.ignore(notify) : notify
+      // A persisted message is already stored, so a failed wake-up is ignored.
+      return isPersisted
+        ? notify.pipe(
+          Effect.catchTag("RpcClientError", (error) =>
+            isFrameTooLarge(error)
+              ? Effect.logWarning("Persisted message wake-up exceeded the frame size limit", error)
+              : Effect.void),
+          Effect.ignore
+        )
+        : Effect.catchTag(notify, "RpcClientError", onClientError(address.value))
     },
     onRunnerUnavailable: (address) => RcMap.invalidate(clients, address)
   })
