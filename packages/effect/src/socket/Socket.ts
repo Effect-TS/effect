@@ -964,20 +964,18 @@ const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
  * is discarded, and the WebSocket is closed with code 1008, or without a code
  * where the runtime rejects 1008.
  *
- * Writes don't wait for the WebSocket by default, so a peer that reads slower
- * than the socket writes lets `bufferedAmount` grow without limit. With a
- * `writeHighWaterMark`, a write that leaves `bufferedAmount` at or above it
- * waits until it falls below, checking every 16 milliseconds, or until the
- * WebSocket closes. A limit of 0 or less waits until the buffer is empty.
- * Closing the socket never waits. Since a WebSocket that is closing drops
- * frames without an error, a write fails with a `SocketWriteError` when the
- * WebSocket is no longer open, including when it closes while the write waits.
+ * By default writes never wait, so a slow peer lets `bufferedAmount` grow
+ * without limit. With a `writeHighWaterMark`, a write that leaves
+ * `bufferedAmount` at or above it waits until it falls below, checking every
+ * 16 milliseconds. A limit of 0 or less waits until the buffer is empty.
+ * Closing never waits. A write fails with a `SocketWriteError` if the
+ * WebSocket stops being open before it is sent or while it waits.
  *
  * **Gotchas**
  *
  * The buffer can hold the `highWaterMark` plus one frame, so pair the limit
- * with the transport's maximum payload size. Likewise, a frame larger than the
- * `writeHighWaterMark` is still sent once the outgoing buffer has room.
+ * with the transport's maximum payload size. A frame larger than the
+ * `writeHighWaterMark` is still sent once the buffer has room.
  *
  * @stability unstable
  * @category constructors

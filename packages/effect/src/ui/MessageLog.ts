@@ -2427,19 +2427,18 @@ const slotOf = (entry: WireEntry): string => {
  * **Details**
  *
  * Entries are encoded by `makeEncoded`. The Layer keeps the last `buffer`
- * frames (1,000 by default), up to about 8 MiB of them, which every new
- * connection receives after its `Hello`. It also retains older frames needed
- * to reconstruct mounted instances, their current state, waiting or running
- * commands, and pending Layers, active Subscriptions and running mounts.
+ * frames (1,000 by default, up to about 8 MiB), which every new connection
+ * receives after its `Hello`. It also retains older frames needed to
+ * reconstruct mounted instances, their current state, waiting or running
+ * commands, pending Layers, active Subscriptions and running mounts.
  * Retained command outcomes prevent completed commands from appearing as
  * waiting. Older history may be missing.
  *
- * Frames are sent as the WebSocket drains, waiting while it holds 1 MiB or
- * more. A frame that leaves the buffer before it was sent is skipped, and the
- * connection continues with the retained frames it hasn't sent, so a slow
- * reader receives the latest state with gaps in its history. Ends of what it
- * already holds open, such as an `Unmounted` or a command's outcome, are
- * kept until they are sent, on the next connection if this one is lost.
+ * Frames are sent as the WebSocket drains, waiting while 1 MiB or more is
+ * buffered. A frame that leaves the buffer before it is sent is skipped, so a
+ * slow reader gets the latest state with gaps in its history. Ends of what the
+ * reader already holds open, such as an `Unmounted` or a command's outcome,
+ * are still sent, on the next connection if this one is lost.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.

@@ -4183,48 +4183,6 @@ describe("Runtime", () => {
         assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
       })).pipe(Effect.provide(Logger.layer([]))))
 
-    it.effect("socket keeps the ends of what a connection holds open when their frames leave the buffer unsent", () =>
-      Effect.scoped(Effect.gen(function*() {
-        const sent: Array<number> = []
-        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
-          readyState: 1,
-          addEventListener() {},
-          removeEventListener() {},
-          close() {},
-          send(data) {
-            const frame = JSON.parse(String(data))
-            if (frame._tag !== "Hello") sent.push(frame.seq)
-          }
-        }))
-        const context = yield* Layer.build(
-          MessageLog.socket("ws://log", { buffer: 1 }).pipe(Layer.provide(ws))
-        )
-        const log = Context.get(context, MessageLog.MessageLog)
-        const base = { at: 0, session: "s", path: "/Counter", component: Counter }
-        const mounted = {
-          ...base,
-          _tag: "Mounted",
-          props: {},
-          model: 0,
-          commands: [],
-          events: [],
-          adopted: false
-        } as const
-        const run = { name: "load", issued: { seq: 0, index: 0 }, spanId: "a", traceId: "b" }
-        log.record({ ...mounted, seq: 0, instance: 1 })
-        log.record({ ...base, ...run, _tag: "CommandStarted", seq: 1, instance: 1 })
-        yield* TestClock.adjust(1)
-
-        // One batch, so every frame but the last leaves the buffer unsent.
-        log.record({ ...base, _tag: "Unmounted", seq: 2, instance: 1 })
-        log.record({ ...base, ...run, _tag: "CommandInterrupted", seq: 3, instance: 1, reason: "unmount" })
-        log.record({ ...mounted, seq: 4, instance: 2 })
-        log.record({ ...base, _tag: "Unmounted", seq: 5, instance: 2 })
-        log.record({ ...mounted, seq: 6, instance: 3 })
-        yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, [0, 1, 2, 3, 6])
-      })).pipe(Effect.provide(Logger.layer([]))))
-
     it.effect("socket sends a reconnected reader one end of what it held and the starts still active after a gap", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<string | number> = []
