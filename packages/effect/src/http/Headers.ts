@@ -861,7 +861,9 @@ export const RetryAfterEquivalence: Equ.Equivalence<RetryAfter> = (self, that) =
  * @category models
  * @since 4.1.6
  */
-export interface Link extends LinkInput {
+export interface Link {
+  readonly target: string
+  readonly rel: ReadonlyArray<string>
   readonly params: { readonly [name: string]: string }
 }
 
@@ -875,7 +877,7 @@ export interface Link extends LinkInput {
  *
  * **Details**
  *
- * It has the same fields as `Link`, but `params` may be omitted, so parsed
+ * It has the same fields as `Link`, but `params` may be omitted. Parsed
  * `Link` values are also valid inputs.
  *
  * @see {@link formatLink} for how links are written
