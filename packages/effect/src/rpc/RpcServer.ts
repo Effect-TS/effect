@@ -1165,11 +1165,10 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
   readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   readonly streamBufferSize?: number | "unbounded" | undefined
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Applies only to
-   * the `"websocket"` protocol. Disabled by default.
+   * Closes a WebSocket connection with code 1001 when no frame, pings
+   * included, arrives for this long. Set it above the client's
+   * `pingInterval`. JSON-RPC clients do not ping, so it can cut a slow
+   * request. Ignored by the `"http"` protocol. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
@@ -1248,10 +1247,9 @@ export class Protocol extends Context.Service<
  */
 export const makeProtocolSocketServer: (options?: {
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }) => Effect.Effect<
@@ -1276,10 +1274,9 @@ export const makeProtocolSocketServer: (options?: {
  */
 export const layerProtocolSocketServer = (options?: {
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
@@ -1298,10 +1295,9 @@ export const layerProtocolSocketServer = (options?: {
  */
 export const makeProtocolWithHttpEffectWebsocket: (options?: {
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }) => Effect.Effect<
@@ -1343,10 +1339,9 @@ export const makeProtocolWithHttpEffectWebsocket: (options?: {
 export const makeProtocolWebsocket: (options: {
   readonly path: HttpRouter.PathInput
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }) => Effect.Effect<
@@ -1370,10 +1365,9 @@ export const makeProtocolWebsocket: (options: {
 export const layerProtocolWebsocket = (options: {
   readonly path: HttpRouter.PathInput
   /**
-   * Closes a connection with code 1001 after this long without a frame from
-   * the client. Client pings count, so set it above the client's
-   * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
@@ -1678,10 +1672,9 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
     /**
-     * Closes a connection with code 1001 after this long without a frame from
-     * the client. Client pings count, so set it above the client's
-     * `pingInterval`. Serializations without control messages, such as
-     * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+     * Closes a connection with code 1001 when no frame, pings included, arrives
+     * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+     * do not ping, so it can cut a slow request. Disabled by default.
      */
     readonly idleTimeout?: Duration.Input | undefined
   } | undefined
@@ -1954,10 +1947,7 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
 
     const writer = yield* socket.writer
     const clock = idleNanos === undefined ? undefined : yield* Clock.Clock
-    // `idleSince` is undefined while the reader processes a batch, as frames
-    // sent meanwhile wait in the socket until the next pull. A reader blocked
-    // on its own socket write waits on the peer instead, so that counts as idle
-    // from the start of the write.
+    // Undefined while the reader is busy. A reader write waits on the peer, so it counts as idle.
     let reader: Fiber.Fiber<unknown, unknown> | undefined
     let idleSince = clock?.monotonicTimeNanosUnsafe()
     const busy = Effect.sync(() => {
@@ -2028,9 +2018,6 @@ const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
     )
     if (idleNanos === undefined || clock === undefined) return yield* read
 
-    // Sleeps until the deadline, which frames move forward, instead of
-    // rescheduling a timer for each frame. While busy, it checks again after a
-    // full timeout.
     const idle: Effect.Effect<void> = Effect.suspend(() => {
       const remaining = idleSince === undefined ? idleNanos : idleSince + idleNanos - clock.monotonicTimeNanosUnsafe()
       return remaining > 0 ? Effect.flatMap(clock.sleep(Duration.nanos(remaining)), () => idle) : Effect.void

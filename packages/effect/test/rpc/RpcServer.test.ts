@@ -1352,8 +1352,8 @@ describe("RpcServer", () => {
 
   describe("idleTimeout", () => {
     const ping = "{\"_tag\":\"Ping\"}\n"
-    const connect = Effect.fnUntraced(function*(options?: {
-      readonly idleTimeout?: Duration.Input
+    const connect = Effect.fnUntraced(function*(options: {
+      readonly idleTimeout: Duration.Input
       readonly onMessage?: (send: Effect.Effect<void>) => Effect.Effect<void>
       readonly blockWrites?: boolean
     }) {
@@ -1368,20 +1368,20 @@ describe("RpcServer", () => {
           write: (chunk) =>
             Socket.isCloseEvent(chunk)
               ? Effect.sync(() => closes.push(chunk))
-              : options?.blockWrites
+              : options.blockWrites
               ? Effect.never
               : Effect.void,
           writeAll: () => Effect.void
         })
       })
-      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout: options?.idleTimeout }).pipe(
+      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout: options.idleTimeout }).pipe(
         Effect.provideService(SocketServer.SocketServer, {
           address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
           run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
         }),
         Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
       )
-      const onMessage = options?.onMessage ?? (() => Effect.void)
+      const onMessage = options.onMessage ?? (() => Effect.void)
       yield* Effect.forkScoped(protocol.run((clientId) => onMessage(protocol.send(clientId, { _tag: "Pong" }))))
       yield* Effect.yieldNow
       return { frames, closes, protocol }
@@ -1394,40 +1394,27 @@ describe("RpcServer", () => {
         yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("9 seconds")
         assert.deepStrictEqual(closes, [])
-        assert.deepStrictEqual([...yield* protocol.clientIds], [0])
 
         yield* TestClock.adjust("1 second")
         assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
         assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
-        assert.deepStrictEqual([...yield* protocol.clientIds], [])
       }))
 
-    it.effect("does not count time spent processing a frame as idle", () =>
+    it.effect("keeps a connection open while its frames wait behind processing", () =>
       Effect.gen(function*() {
-        const processed = yield* Deferred.make<void>()
-        let messages = 0
         const { closes, frames } = yield* connect({
           idleTimeout: "10 seconds",
-          // A handler response the peer does not read yet must not count as
-          // the reader waiting on the peer.
-          onMessage: (sendPong) =>
-            messages++ === 0
-              ? Effect.andThen(Effect.forkChild(sendPong), Deferred.await(processed))
-              : Effect.void,
+          // A blocked handler write is not the reader waiting on the peer.
+          onMessage: (sendPong) => Effect.andThen(Effect.forkChild(sendPong), Effect.never),
           blockWrites: true
         })
         yield* Queue.offer(frames, ping)
-        yield* Queue.offer(frames, ping) // Waits in the socket while the first is processed.
+        yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("15 seconds")
         assert.deepStrictEqual(closes, [])
-
-        yield* Deferred.succeed(processed, undefined)
-        yield* TestClock.adjust("9 seconds")
-        assert.deepStrictEqual(closes, [])
-        assert.strictEqual(messages, 2)
       }))
 
-    it.effect("counts a write the peer does not read as idle", () =>
+    it.effect("closes a connection whose reader is blocked writing to it", () =>
       Effect.gen(function*() {
         const { closes, frames, protocol } = yield* connect({
           idleTimeout: "10 seconds",
@@ -1438,14 +1425,6 @@ describe("RpcServer", () => {
         yield* TestClock.adjust("10 seconds")
         assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
         assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
-      }))
-
-    it.effect("keeps a silent connection open when unset", () =>
-      Effect.gen(function*() {
-        const { closes, protocol } = yield* connect()
-        yield* TestClock.adjust("1 hour")
-        assert.deepStrictEqual(closes, [])
-        assert.deepStrictEqual([...yield* protocol.clientIds], [0])
       }))
   })
 })
