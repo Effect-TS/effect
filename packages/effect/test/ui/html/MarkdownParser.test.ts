@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { deepStrictEqual } from "@effect/vitest/utils"
 import { Option, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
@@ -6,7 +7,7 @@ const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = Ma
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
-describe("parseMarkdown", () => {
+describe("parseMarkdown", { concurrent: false }, () => {
   it("parses GFM strikethrough and tables with column alignments", () => {
     const row = (...cells: ReadonlyArray<string>) => ({
       _tag: "TableRow",
@@ -581,7 +582,7 @@ describe("parseMarkdown", () => {
   })
 })
 
-describe("parseMarkdownWithFrontmatter", () => {
+describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
   const options: MarkdownParser.Options = {
     frontmatter: Schema.Struct({
       title: Schema.String,
@@ -720,7 +721,7 @@ describe("parseMarkdownWithFrontmatter", () => {
   })
 })
 
-describe("parseMarkdownLenient", () => {
+describe("parseMarkdownLenient", { concurrent: false }, () => {
   it("keeps unsupported constructs as source text and reports each one by line", () => {
     const source = lines(
       "---",
@@ -792,60 +793,72 @@ describe("parseMarkdownLenient", () => {
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 
-  it("parses long runs of one construct in linear time", () => {
-    // These lengths make quadratic regressions exceed the default timeout.
+  // A quadratic regression exceeds the default timeout. Each family gets its own
+  // budget, which keeps headroom on loaded CI runners and names the regressing family.
+  describe("parses long runs of one construct in linear time", () => {
     const n = 200_000
     const text = (value: string) => ({ _tag: "Text", value })
-    const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const link = (url: string, ...content: ReadonlyArray<object>) => ({
+      _tag: "Link",
+      url,
+      title: Option.none(),
+      content
+    })
     const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
-    const prose = (source: string) => [source, paragraph([text(source)])] as const
     const spaces = " ".repeat(n)
+    // expect(...).toStrictEqual costs more than parsing documents this large.
+    const expectBlocks = (source: string, blocks: ReadonlyArray<object>) =>
+      deepStrictEqual<ReadonlyArray<object>>(parseMarkdownLenient(source).document.blocks, blocks)
+    const expectProse = (source: string) => expectBlocks(source, paragraph([text(source)]))
     // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
-    // Catch repeated indentation scans across nested list items.
-    const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
-    let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
-    for (let depth = 0; depth < 99; depth++) {
-      nested = [{
-        _tag: "List",
-        isOrdered: false,
-        startNumber: Option.none(),
-        items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
-      }]
-    }
-    const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
-      prose("a".repeat(n)),
-      ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
-      [
-        "    a" + "\n".repeat(n) + "    b",
-        [{ _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }]
-      ],
-      prose("a\n-|-" + spaces + "x"),
-      prose("a|b|c\n-|-\n".repeat(n / 10) + "end"),
-      prose("www._".repeat(n / 5) + "x"),
-      prose("awww.".repeat(n / 5)),
-      ["www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))])],
-      [
+
+    it("block runs and nested lists", () => {
+      expectProse("a".repeat(n))
+      expectBlocks("# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }])
+      expectBlocks("    a" + "\n".repeat(n) + "    b", [
+        { _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }
+      ])
+      expectProse("a\n-|-" + spaces + "x")
+      expectProse("a|b|c\n-|-\n".repeat(n / 10) + "end")
+      // Catch repeated indentation scans across nested list items.
+      const lists = Array.from({ length: 99 }, (_, depth) => "  ".repeat(depth) + "-").join("\n")
+      let nested: ReadonlyArray<object> = paragraph([text("a" + "\nb".repeat(1500))])
+      for (let depth = 0; depth < 99; depth++) {
+        nested = [{
+          _tag: "List",
+          isOrdered: false,
+          startNumber: Option.none(),
+          items: [{ _tag: "ListItem", checked: Option.none(), blocks: nested }]
+        }]
+      }
+      expectBlocks(lists + " a" + ("\n" + " ".repeat(4000) + "b").repeat(1500), nested)
+    })
+
+    it("autolinks", () => {
+      expectProse("www._".repeat(n / 5) + "x")
+      expectProse("awww.".repeat(n / 5))
+      expectBlocks("www.a" + ";".repeat(n), paragraph([link("http://www.a", text("www.a")), text(";".repeat(n))]))
+      expectBlocks(
         open + "http://a<".repeat(n / 20),
-        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
-      ],
-      [open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))])],
-      [
-        stars + "[](u)".repeat(n / 4),
-        paragraph([text(stars), ...repeat(n / 4, { _tag: "Link", url: "u", title: Option.none(), content: [] })])
-      ],
-      prose("[a](b".repeat(n / 5)),
-      prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
-      prose("x <br>\n".repeat(n / 7) + "x"),
-      prose(":a{".repeat(n / 3)),
-      prose("x ::a{".repeat(n / 6) + "\"}"),
-      [lists + " a" + ("\n" + " ".repeat(4000) + "b").repeat(1500), nested]
-    ]
-    for (const [source, blocks] of cases) {
-      expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)
-    }
+        paragraph([text(open), ...repeat(n / 20, link("http://a", text("http://a")), text("<"))])
+      )
+    })
+
+    it("brackets and emphasis", () => {
+      expectBlocks(open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", text("a")))]))
+      expectBlocks(stars + "[](u)".repeat(n / 4), paragraph([text(stars), ...repeat(n / 4, link("u"))]))
+      expectProse("[a](b".repeat(n / 5))
+    })
+
+    it("HTML and islands", () => {
+      expectProse("x " + "<!--<?<![CDATA[<!a".repeat(n / 8))
+      expectProse("x <br>\n".repeat(n / 7) + "x")
+      expectProse(":a{".repeat(n / 3))
+      expectProse("x ::a{".repeat(n / 6) + "\"}")
+    })
   })
 
   it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {
