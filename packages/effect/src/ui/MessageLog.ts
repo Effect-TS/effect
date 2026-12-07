@@ -26,6 +26,7 @@
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { memoize } from "../Function.ts"
@@ -2470,7 +2471,10 @@ interface Sent {
    * use their sequence number so queued commands can keep older frames alive.
    */
   readonly slot: string
-  readonly frame: string
+  /** Stringified only when written, as most frames of a slow reader never are. */
+  readonly frame: WireEntry
+  /** The length of the frame as JSON. */
+  readonly length: number
   /**
    * What the frame opens: `""` for the instance, a run's slot,
    * `"mount/" + seq`, `"sub/" + key` or `"layer"`.
@@ -2526,7 +2530,7 @@ interface Boundary {
   readonly open: Map<number, Set<string>>
 }
 
-const openFrame = (session: string, { open, seq }: Boundary): string => {
+const openFrame = (session: string, { open, seq }: Boundary): WireOpen => {
   const frame = {
     _tag: "Open",
     session,
@@ -2549,11 +2553,40 @@ const openFrame = (session: string, { open, seq }: Boundary): string => {
       }
     }
   }
-  return JSON.stringify(frame)
+  return frame
 }
 
 // Frames are counted in UTF-16 code units, which is close enough for a memory cap.
 const replayBudget = 8 * 1024 * 1024
+// Writing a frame stringifies and copies it on the app's thread, so a reader
+// that keeps up still gets at most this many bytes a second, after a burst.
+const writeRate = 8 * 1024 * 1024
+const writeBurst = 1024 * 1024
+
+const jsonLengths = new WeakMap<object, number>()
+/**
+ * The length of `JSON.stringify(value)`. Frames share what the encoder
+ * kept from earlier frames, so the length of each object is kept too.
+ */
+const jsonLength = (value: Schema.Json): number => {
+  if (typeof value !== "object" || value === null) {
+    return typeof value === "string" ? JSON.stringify(value).length : String(value).length
+  }
+  let length = jsonLengths.get(value)
+  if (length !== undefined) return length
+  if (Array.isArray(value)) {
+    length = Math.max(2, value.length + 1)
+    for (const item of value) length += jsonLength(item)
+  } else {
+    const keys = Object.keys(value)
+    length = Math.max(2, keys.length + 1)
+    for (const key of keys) {
+      length += JSON.stringify(key).length + 1 + jsonLength((value as Schema.JsonObject)[key])
+    }
+  }
+  jsonLengths.set(value, length)
+  return length
+}
 
 const slotOf = (entry: WireEntry): string => {
   switch (entry._tag) {
@@ -2604,11 +2637,12 @@ const slotOf = (entry: WireEntry): string => {
  * waiting. Older history may be missing.
  *
  * Frames are sent as the WebSocket drains, waiting while 1 MiB or more is
- * buffered. A frame that leaves the buffer before it is sent is skipped, so a
- * slow reader gets the latest state with gaps in its history. After a gap that
- * may have ended something, and on every new connection, each session that
- * lost frames sends an `Open` frame, so the reader ends what it holds open
- * that the gap ended.
+ * buffered, and at about 8 MiB a second at most, as each write takes the
+ * app's thread. A frame that leaves the buffer before it is sent is skipped,
+ * and never stringified, so a slow reader gets the latest state with gaps in
+ * its history. After a gap that may have ended something, and on every new
+ * connection, each session that lost frames sends an `Open` frame, so the
+ * reader ends what it holds open that the gap ended.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2657,6 +2691,17 @@ export const socket = (url: string, options?: {
       // Whether any connection has sent a frame, so a reader may hold something.
       let delivered = false
       const wake = Latch.makeUnsafe(false)
+      // Bytes written beyond `writeRate`, as of `paidAt`.
+      let owed = 0
+      let paidAt = 0
+      const pace = (bytes: number) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          owed = Math.max(0, owed - (now - paidAt) * writeRate / 1000) + bytes
+          paidAt = now
+          return owed > writeBurst
+            ? Effect.sleep((owed - writeBurst) * 1000 / writeRate)
+            : Effect.void
+        })
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
       const isStart = (tag: WireEntry["_tag"]) =>
@@ -2738,7 +2783,7 @@ export const socket = (url: string, options?: {
         keep(sent)
       }
 
-      const next = (): { readonly id: number; readonly frame: string } | undefined => {
+      const next = (): { readonly id: number; readonly frame: Wire } | undefined => {
         if (backlog === undefined) {
           backlog = []
           for (const sent of sessions.values()) {
@@ -2769,7 +2814,7 @@ export const socket = (url: string, options?: {
         (batch) =>
           Effect.sync(() => {
             for (const encoded of batch) {
-              const frame = JSON.stringify(encoded)
+              const length = jsonLength(encoded)
               const owner = "instance" in encoded
                 ? encoded.session + "/" + encoded.instance
                 : encoded.session
@@ -2791,18 +2836,19 @@ export const socket = (url: string, options?: {
                 instance: "instance" in encoded ? encoded.instance : undefined,
                 owner,
                 slot,
-                frame,
+                frame: encoded,
+                length,
                 opens: opensOf(encoded, slot),
                 closes: closesOf(encoded, slot)
               })
-              replayLength += frame.length
+              replayLength += length
               // `size` is at least 1, and the newest frame stays whatever its size.
               while (
                 replay.length > 1 &&
                 (replay.length > size || replayLength > replayBudget)
               ) {
                 const oldest = replay.shift()!
-                replayLength -= oldest.frame.length
+                replayLength -= oldest.length
                 evict(oldest)
               }
             }
@@ -2834,7 +2880,8 @@ export const socket = (url: string, options?: {
           // next connection's `Open` frames make up for it.
           cursor = sent.id
           delivered = true
-          return writer.write(sent.frame)
+          const frame = JSON.stringify(sent.frame)
+          return Effect.andThen(writer.write(frame), pace(frame.length))
         })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.

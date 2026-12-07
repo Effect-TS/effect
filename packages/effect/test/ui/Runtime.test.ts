@@ -4225,6 +4225,63 @@ describe("Runtime", () => {
         assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
       })).pipe(Effect.provide(Logger.layer([]))))
 
+    it.effect("socket writes about 8 MiB a second to a reader that keeps up", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const MiB = 1024 * 1024
+        const sent: Array<number> = []
+        let bytes = 0
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: 1,
+          bufferedAmount: 0,
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            bytes += String(data).length
+            const frame = JSON.parse(String(data))
+            if (frame._tag !== "Hello") sent.push(frame.seq)
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "",
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log").pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        // A 1 MiB Model updated every animation frame for a second.
+        for (let seq = 1; seq <= 60; seq++) {
+          log.record({
+            _tag: "Update",
+            seq,
+            at: 0,
+            session: "s",
+            path: "/Editor",
+            instance: 1,
+            component: Editor,
+            source: { _tag: "Dispatch" },
+            message: "tick",
+            props: {},
+            model: String(seq).padEnd(MiB, "x"),
+            commands: [],
+            events: [],
+            lists: [],
+            sends: []
+          })
+          yield* TestClock.adjust(16)
+        }
+        // 8 MiB a second after a 1 MiB burst, and the write that went over.
+        assert.isBelow(bytes, 11 * MiB)
+        yield* TestClock.adjust(1_000)
+        assert.strictEqual(sent.at(-1), 60)
+      })).pipe(Effect.provide(Logger.layer([]))))
+
     it.effect("socket sends what each session holds open after a gap, between its retained and buffered frames", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<unknown> = []
