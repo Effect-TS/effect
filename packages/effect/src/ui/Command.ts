@@ -1764,6 +1764,10 @@ type Awaitable =
   | Issued<any, any, never, Kind, never>
   | Unmatched<any, any, any, Kind>
 
+// Re-issues `self` with `fields` set, keeping it unmatched if it was.
+const withFields = (self: Awaitable, fields: Partial<Data>): any =>
+  makeIssued({ ...(self as unknown as Fields), ...fields }, UnmatchedTypeId in self)
+
 type AwaitsRefetchOf<R, K> = [K] extends ["Effect"] ? [R] extends [never] ? {
       readonly "Command.afterRefetch takes a Command.Service Command. A Command.make Command invalidates nothing": never
     }
@@ -1838,14 +1842,10 @@ export const afterRefetch: {
     budget: Duration.Input
   ): <C extends Awaitable>(self: C & AwaitsRefetch<C>) => C
   <C extends Awaitable>(self: C & AwaitsRefetch<C>, budget: Duration.Input): C
-} = dual(2, (self: Awaitable, budget: Duration.Input): any =>
-  makeIssued(
-    {
-      ...(self as unknown as Fields),
-      afterRefetch: Duration.fromInputUnsafe(budget)
-    },
-    UnmatchedTypeId in self
-  ))
+} = dual(
+  2,
+  (self: Awaitable, budget: Duration.Input): any => withFields(self, { afterRefetch: Duration.fromInputUnsafe(budget) })
+)
 
 /**
  * Runs a Command as a child of an earlier span context, continuing its trace
@@ -1902,13 +1902,7 @@ export const withParentSpan: {
       span == null || span.traceId === noSpan.traceId ||
       span.spanId === noSpan.spanId
     ) return self
-    return makeIssued(
-      {
-        ...(self as unknown as Fields),
-        parentSpan: spanContextOf(span)
-      },
-      UnmatchedTypeId in self
-    )
+    return withFields(self, { parentSpan: spanContextOf(span) })
   }
 )
 
@@ -1945,11 +1939,7 @@ export const withParentSpan: {
  * @category mapping
  * @since 4.2.0
  */
-export const skipOnRestore = <C extends Awaitable>(self: C): C =>
-  makeIssued(
-    { ...(self as unknown as Fields), skipOnRestore: true },
-    UnmatchedTypeId in self
-  )
+export const skipOnRestore = <C extends Awaitable>(self: C): C => withFields(self, { skipOnRestore: true })
 
 /**
  * Marks a Command that server rendering is expected to drop, so it is not
@@ -1985,11 +1975,7 @@ export const skipOnRestore = <C extends Awaitable>(self: C): C =>
  * @category mapping
  * @since 4.2.2
  */
-export const skipOnServer = <C extends Awaitable>(self: C): C =>
-  makeIssued(
-    { ...(self as unknown as Fields), skipOnServer: true },
-    UnmatchedTypeId in self
-  )
+export const skipOnServer = <C extends Awaitable>(self: C): C => withFields(self, { skipOnServer: true })
 
 /**
  * Issues a Command that interrupts the running and queued runs of another one.
