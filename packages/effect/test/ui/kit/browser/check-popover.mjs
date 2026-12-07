@@ -72,4 +72,13 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   expect(await openFrom("b"), "Enter on B moves focus into the popup before details", await state())
   await page.keyboard.press("Tab")
   expect(await settles("details", false), "Tab from the popup goes on to the details after B", await state())
+
+  // An owner that keeps the popover open hears one close request for one Tab.
+  await load("a,b,details,c,popup&hold")
+  expect(await openFrom("b"), "Enter on B moves focus into a held popup", await state())
+  await page.keyboard.press("Tab")
+  const held = await settles("details", true)
+  await page.waitForTimeout(300)
+  const closes = await page.evaluate(() => globalThis.requests.close)
+  expect(held && closes === 1, "Tab from a held popup to the details asks to close once", { closes, ...await state() })
 }, { root: import.meta.dirname })

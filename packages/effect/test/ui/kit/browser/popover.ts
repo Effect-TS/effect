@@ -3,9 +3,13 @@ import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger } from "effect/ui/kit"
 
+const search = new URLSearchParams(location.search)
 // The page's elements in order, such as `?order=a,popup,b`.
-const order = (new URLSearchParams(location.search).get("order") ?? "a,b,c,popup")
-  .split(",")
+const order = (search.get("order") ?? "a,b,c,popup").split(",")
+// With `?hold`, the owner keeps the popover open on a close request. The
+// check counts the requests through this global.
+const requests = { close: 0 }
+Object.assign(globalThis, { requests })
 
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { triggerId: Schema.NullOr(Schema.String) },
@@ -44,7 +48,10 @@ const Page = Html.component({
           },
           onEmit: {
             RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
-            RequestedClose: () => Message.RequestedClose(),
+            RequestedClose: () => {
+              requests.close++
+              return search.has("hold") ? undefined : Message.RequestedClose()
+            },
             Settled: () => undefined
           },
           view: (popover) =>

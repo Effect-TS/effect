@@ -766,7 +766,7 @@ const TrackDialog = Mount.makeStream(
           // dialog here, unless focus already moved on the way out.
           const active = findTrigger() ?? trigger
           if (
-            bridgeTab(node, active, event) === null &&
+            bridgeTab(node, active, event, handOff) === null &&
             focusedNow() === focused && focused !== null &&
             (node.contains(focused) || active?.contains(focused) === true) &&
             current.dismissible && topmost("focus-out")

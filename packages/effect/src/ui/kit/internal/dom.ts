@@ -291,11 +291,15 @@ const stepFrom = (
 // Lets the browser's Tab run from a stop `place` puts on the page, for the
 // rest of the key press. A stop, as Chromium's Tab from an element that is
 // none at the page's edge wraps around to its start.
-const tabFrom = (document: Document, place: (stop: HTMLElement) => void) => {
+const tabFrom = (
+  document: Document,
+  place: (stop: HTMLElement) => void,
+  focus: (stop: HTMLElement) => void = (stop) => stop.focus({ preventScroll: true })
+) => {
   const stop = document.createElement("span")
   stop.tabIndex = 0
   place(stop)
-  stop.focus({ preventScroll: true })
+  focus(stop)
   setTimeout(() => stop.remove(), 0)
 }
 
@@ -303,10 +307,13 @@ const tabFrom = (document: Document, place: (stop: HTMLElement) => void) => {
 // after `trigger`. Moves focus where the browser wouldn't, and returns the
 // stop Tab moves to, `null` when it leaves the page, or `undefined` when
 // focus is neither in `node` nor on a stop, so Tab is left to the browser.
+// `handOff` focuses a stop on the way to the next one, which the caller
+// doesn't count as focus leaving.
 export const bridgeTab = (
   node: HTMLElement,
   trigger: HTMLElement | null,
-  event: KeyboardEvent
+  event: KeyboardEvent,
+  handOff?: (stop: HTMLElement) => void
 ): HTMLElement | null | undefined => {
   const focused = focusedOf(node)
   const root = rootOf(node)
@@ -352,7 +359,7 @@ export const bridgeTab = (
     if (focusedOf(node) === next) event.preventDefault()
     // Chromium can't focus a `<details>` without a summary from script,
     // only with Tab, so Tab runs from a stop beside it.
-    else tabFrom(document, (stop) => next[back ? "after" : "before"](stop))
+    else tabFrom(document, (stop) => next[back ? "after" : "before"](stop), handOff)
   }
   return next
 }
