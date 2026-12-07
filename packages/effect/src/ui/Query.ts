@@ -6699,8 +6699,8 @@ const buildCache = (
     }
   }
   const invalidate: CacheInternals["invalidate"] = (...targets) =>
-    targets.length === 0 ? Effect.void : Effect.withFiberSucceed((fiber) => {
-      if (disposed) return
+    Effect.withFiberSucceed((fiber) => {
+      if (disposed || targets.length === 0) return
       registerTargets(targets)
       if (settleOnce) {
         const named = targets.find((target) => isQuery(target) || target._tag === "Entry")

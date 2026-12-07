@@ -356,13 +356,10 @@ const makeCell = (
   const cell: queryCore.CacheCell = {
     [queryCore.CacheTypeId]: queryCore.CacheTypeId,
     [queryCore.CacheCellTypeId]: get,
-    // Builds the cache only to invalidate something, and never after the root is disposed.
+    // Builds the cache only to invalidate something, and never after the root is disposed. A target
+    // can only come from `Query`, so it is loaded.
     invalidate: (...targets) =>
-      Effect.suspend(() =>
-        disposed || targets.length === 0 || queryCore.loaded === undefined
-          ? Effect.void
-          : get().invalidate(...targets)
-      )
+      Effect.suspend(() => disposed || targets.length === 0 ? Effect.void : get().invalidate(...targets))
   }
   return {
     cell,
