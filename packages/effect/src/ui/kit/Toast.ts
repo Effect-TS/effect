@@ -529,14 +529,19 @@ const TrackToast = Mount.makeStream(
   (node: HTMLElement, _args, changes) =>
     Stream.callback<Tracked>((queue) => {
       const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
-      let stop = () => {}
+      let stop: (() => void) | undefined
+      const clear = () => {
+        const previous = stop
+        stop = undefined
+        previous?.()
+      }
       return Effect.ensuring(
         Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
-            stop()
+            clear()
             stop = next.ending ? exit(node, report) : follow(node, next, report)
           })),
-        Effect.sync(() => stop())
+        Effect.sync(clear)
       )
     })
 )
