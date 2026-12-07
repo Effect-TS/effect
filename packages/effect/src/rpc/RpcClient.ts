@@ -1574,7 +1574,6 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  *   (reason._tag === "SocketCloseError" && reason.code === 4401)
  *
  * const ProtocolLive = RpcClient.layerProtocolSocket({
- *   retryTransientErrors: true,
  *   retryPolicy: Schedule.spaced("1 second").pipe(
  *     Schedule.while(({ input }: { readonly input: Socket.SocketError }) => !isRejected(input))
  *   )

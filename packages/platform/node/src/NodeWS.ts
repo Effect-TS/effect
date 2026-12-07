@@ -22,8 +22,8 @@ class StatusWebSocket extends WebSocket {
   override emit(event: string | symbol, ...args: Array<any>): boolean {
     if (event === "unexpected-response") {
       this.#status = args[1].statusCode
-    } else if (event === "error" && this.#status !== undefined && args[0] instanceof Error) {
-      ;(args[0] as Error & { status?: number }).status = this.#status
+    } else if (event === "error" && this.#status !== undefined) {
+      args[0].status = this.#status
     }
     return super.emit(event, ...args)
   }

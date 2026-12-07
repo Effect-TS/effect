@@ -128,8 +128,8 @@ const kinds: { readonly [K in Kind]: null } = {
  * `kind` is the `HttpClientError` reason for HTTP failures, and the reason's
  * tag for socket, worker and protocol failures. `status` is present when an
  * HTTP failure has a response or a `SocketOpenError` has one, and `code`
- * when a socket closed with one. The
- * `message` getter derives the same text before and after serialization.
+ * when a socket closed with one. The `message` getter derives the same text
+ * before and after serialization.
  *
  * @stability experimental
  * @category errors

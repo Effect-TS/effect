@@ -419,8 +419,8 @@ export class SocketWriteError extends Schema.Error<SocketWriteError>("effect/soc
  * **Details**
  *
  * `status` is the HTTP status of a rejected WebSocket upgrade, when the
- * WebSocket implementation exposes it. `NodeWS.layerWebSocketConstructor`
- * does; browsers, Bun, Deno and Node's global `WebSocket` hide it.
+ * WebSocket implementation exposes it, as `NodeWS.layerWebSocketConstructor`
+ * does. Most implementations, browsers included, hide it.
  *
  * @stability unstable
  * @category errors
@@ -441,9 +441,7 @@ export class SocketOpenError extends Schema.Error<SocketOpenError>("effect/socke
   override get message() {
     return this.kind === "Timeout"
       ? `timeout waiting for "open"`
-      : this.status === undefined
-      ? `An error occurred during Open`
-      : `An error occurred during Open (status ${this.status})`
+      : `An error occurred during Open${this.status === undefined ? "" : ` (status ${this.status})`}`
   }
 }
 
