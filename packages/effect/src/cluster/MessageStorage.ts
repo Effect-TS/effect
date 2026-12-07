@@ -266,34 +266,12 @@ export class MessageStorage extends Context.Service<MessageStorage, {
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
    * the outermost commit; stream chunks notify immediately. Replies saved in a failed
-   * transaction must be discarded. The wrapped effect's own failures and
-   * defects are kept as they are. Failing to begin or commit the transaction
-   * fails with `PersistenceError`. A failed rollback is a defect, and turns
-   * the wrapped effect's failures into defects too.
+   * transaction must be discarded. The wrapper may fail only with the wrapped
+   * effect's own failure or a defect.
    */
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E | PersistenceError, R>
-
-  /**
-   * Whether an error, or a defect raised by a handler, is a transient storage
-   * failure such as a deadlock or a lost connection. Entities retry a
-   * transactional request that failed with one.
-   */
-  readonly isRetryableError: (error: unknown) => boolean
-
-  /**
-   * Whether the request has its final reply stored, or no longer exists.
-   *
-   * **Details**
-   *
-   * Entities use this to learn whether a transaction committed after its
-   * `COMMIT` failed, and run the request again when it did not. An
-   * implementation must wait for a transaction still committing a reply for
-   * the request, so that `false` means it will not commit. Reading the
-   * replies is enough only when a failed `COMMIT` can never commit later.
-   */
-  readonly isProcessed: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
+  ) => Effect.Effect<A, E, R>
 }>()("effect/cluster/MessageStorage") {}
 
 /**
@@ -585,24 +563,11 @@ export type Encoded = {
   }) => Effect.Effect<number, PersistenceError>
 
   /**
-   * Used to wrap requests with transactions. Failing to begin or commit the
-   * transaction fails with `PersistenceError`. A failed rollback is a defect,
-   * and turns the wrapped effect's failures into defects too.
+   * Used to wrap requests with transactions.
    */
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E | PersistenceError, R>
-
-  /**
-   * Whether an error is a transient storage failure. Defaults to `false`.
-   */
-  readonly isRetryableError?: ((error: unknown) => boolean) | undefined
-
-  /**
-   * Whether the request has its final reply stored, or no longer exists,
-   * waiting for a transaction still committing a reply for it.
-   */
-  readonly isProcessed: (requestId: string) => Effect.Effect<boolean, PersistenceError>
+  ) => Effect.Effect<A, E, R>
 }
 
 /**
@@ -657,17 +622,9 @@ export const make = (
   storage:
     & Omit<
       MessageStorage["Service"],
-      | "saveReply"
-      | "registerReplyHandler"
-      | "unregisterReplyHandler"
-      | "unregisterShardReplyHandlers"
-      | "isRetryableError"
+      "saveReply" | "registerReplyHandler" | "unregisterReplyHandler" | "unregisterShardReplyHandlers"
     >
     & {
-      /**
-       * Defaults to `false`.
-       */
-      readonly isRetryableError?: ((error: unknown) => boolean) | undefined
       /**
        * Save the provided `Reply`, returning the reply as it was persisted.
        *
@@ -699,7 +656,6 @@ export const make = (
       )
     return MessageStorage.of({
       ...storage,
-      isRetryableError: storage.isRetryableError ?? constFalse,
       // Nested transactions defer notifications to the outermost commit.
       withTransaction: (effect) =>
         TransactionNotifications.use((outer) => {
@@ -925,9 +881,7 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
       return encoded.resetShards(shards)
     },
-    withTransaction: encoded.withTransaction,
-    isRetryableError: encoded.isRetryableError,
-    isProcessed: (requestId) => encoded.isProcessed(String(requestId))
+    withTransaction: encoded.withTransaction
   })
 
   const decodeMessages = (
@@ -1057,8 +1011,7 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   resetShards: () => Effect.void,
-  withTransaction: identity,
-  isProcessed: () => Effect.succeed(true)
+  withTransaction: identity
 }))
 
 /**
@@ -1278,11 +1231,6 @@ export class MemoryDriver extends Context.Service<MemoryDriver>()("effect/cluste
       repliesFor: (requestIds) => Effect.sync(() => repliesFor(requestIds)),
       repliesForUnfiltered: (requestIds) =>
         Effect.sync(() => requestIds.flatMap((id) => requests.get(String(id))?.replies ?? [])),
-      isProcessed: (requestId) =>
-        Effect.sync(() => {
-          const entry = requests.get(requestId)
-          return entry === undefined || entry.replies.some((reply) => reply._tag === "WithExit")
-        }),
       unprocessedMessages: (shardIds, now, options) =>
         options?.addresses?.length === 0 ? Effect.succeed([]) : Effect.sync(() => {
           if (unprocessed.size === 0) return []

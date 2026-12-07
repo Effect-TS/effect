@@ -7,7 +7,6 @@ import {
   ErrorReporter,
   Exit,
   Fiber,
-  Latch,
   Layer,
   Option,
   PubSub,
@@ -30,6 +29,21 @@ import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSchema, RpcSerialization, R
 import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
 import * as TestClock from "effect/testing/TestClock"
+
+// NDJSON with a 4 byte limit that cannot encode the `Defect` for a rejected frame.
+const rejectsDefects: RpcSerialization.RpcSerialization["Service"] = {
+  ...RpcSerialization.makeNdjson({ maxBufferSize: 4 }),
+  makeUnsafe: (options) => {
+    const parser = RpcSerialization.makeNdjson({ maxBufferSize: 4 }).makeUnsafe(options)
+    return {
+      ...parser,
+      encode: (response) => {
+        if ((response as RpcMessage.FromServerEncoded)._tag === "Defect") throw new Error("cannot encode")
+        return parser.encode(response)
+      }
+    }
+  }
+}
 
 const exitCode = (exit: Exit.Exit<unknown, unknown>): number => {
   let code = -1
@@ -767,64 +781,6 @@ describe("RpcServer", () => {
       assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
     }))
 
-  it.effect("calls the handler again in a fresh scope when onRequest runs the request again", () =>
-    Effect.gen(function*() {
-      const group = RpcGroup.make(Rpc.make("count", { success: Schema.Number }))
-      const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
-      const closed: Array<number> = []
-      let calls = 0
-      const server = yield* RpcServer.makeNoSerialization(group, {
-        onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
-      }).pipe(Effect.provide(group.toLayerHandler("count", () => {
-        const call = ++calls
-        return Effect.as(Effect.addFinalizer(() => Effect.sync(() => closed.push(call))), call)
-      })))
-      yield* server.write(1, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("1"),
-        tag: "count",
-        payload: undefined,
-        headers: Headers.empty
-      }, { onRequest: (effect) => Effect.andThen(effect, effect) })
-      for (const value of [1, 2]) {
-        const message = yield* Queue.take(messages)
-        assert(message._tag === "Exit")
-        assert.deepStrictEqual(message.exit, Exit.succeed(value))
-      }
-      assert.deepStrictEqual(closed, [1, 2])
-    }))
-
-  it.effect("answers with the failure when the request fails after its handler returned a Deferred", () =>
-    Effect.gen(function*() {
-      const group = RpcGroup.make(Rpc.make("later", { success: Schema.String }))
-      const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
-      const deferred = yield* Deferred.make<string>()
-      const writing = yield* Latch.make()
-      const server = yield* RpcServer.makeNoSerialization(group, {
-        onFromServer: (message) =>
-          Effect.andThen(
-            message._tag === "Exit" ? writing.await : Effect.void,
-            Queue.offer(messages, message)
-          ).pipe(Effect.asVoid)
-      }).pipe(Effect.provide(group.toLayerHandler("later", () => Effect.succeed(deferred))))
-      yield* server.write(1, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("1"),
-        tag: "later",
-        payload: undefined,
-        headers: Headers.empty
-      }, { onRequest: (effect) => Effect.andThen(effect, Effect.die("commit failed")) })
-      // The client must not end while the failure is still being written.
-      yield* server.write(1, { _tag: "Eof" })
-      yield* Effect.yieldNow
-      yield* writing.open
-      const message = yield* Queue.take(messages)
-      assert(message._tag === "Exit")
-      assert(Exit.isFailure(message.exit))
-      assert.strictEqual(Cause.squash(message.exit.cause), "commit failed")
-      assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 1 })
-    }))
-
   it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>
     Effect.gen(function*() {
       class Throws extends RpcMiddleware.Service<Throws>()("Throws") {}
@@ -1340,7 +1296,7 @@ describe("RpcServer", () => {
       assert.strictEqual(produced, 100)
     }))
 
-  it.effect("closes a socket when the serialization buffer limit is exceeded", () =>
+  it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>
     Effect.gen(function*() {
       const handledChunks: Array<string> = []
       const writes: Array<Uint8Array | string | Socket.CloseEvent> = []
@@ -1388,15 +1344,17 @@ describe("RpcServer", () => {
       })
       const socketServer = SocketServer.SocketServer.of({
         address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
-        run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
+        run: (handler) =>
+          handler(socket).pipe(
+            Effect.orDie,
+            Effect.andThen(Deferred.succeed(completed, void 0)),
+            Effect.andThen(Effect.never)
+          )
       })
 
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
         Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
-        Effect.provide(Layer.succeed(
-          RpcSerialization.RpcSerialization,
-          RpcSerialization.makeNdjson({ maxBufferSize: 4 })
-        ))
+        Effect.provide(Layer.succeed(RpcSerialization.RpcSerialization, rejectsDefects))
       )
       yield* Effect.forkScoped(protocol.run(() => Effect.void))
       yield* Deferred.await(completed)

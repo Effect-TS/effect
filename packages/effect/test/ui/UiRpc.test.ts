@@ -45,7 +45,8 @@ const failures: Record<number, RpcClientError.RpcClientError> = {
   3: statusCodeError(502),
   4: clientError(new Socket.SocketCloseError({ code: 1011, closeReason: "s3cret" })),
   5: clientError(new RpcClientError.RpcClientDefect({ message: "s3cret", cause: new Error("s3cret") })),
-  6: clientError(new WorkerError.WorkerSpawnError({ message: "s3cret", cause: new Error("s3cret") }))
+  6: clientError(new WorkerError.WorkerSpawnError({ message: "s3cret", cause: new Error("s3cret") })),
+  7: clientError(new Socket.SocketOpenError({ kind: "Unknown", status: 401, cause: new Error("s3cret") }))
 }
 
 class GetTodo extends UiRpc.QueryService<GetTodo>()("todos/GetTodo", {
@@ -90,7 +91,7 @@ describe("UiRpc", () => {
       message: Schema.Never,
       queries: {
         health: { query: Health, args: () => ({}) },
-        todos: { queryMany: GetTodo, args: () => [1, 2, 3, 4, 5, 6].map((id) => ({ id })) }
+        todos: { queryMany: GetTodo, args: () => [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id })) }
       }
     }).make({
       init: () => ({}),
@@ -113,7 +114,8 @@ describe("UiRpc", () => {
         "StatusCodeError (502)",
         "SocketCloseError (1011)",
         "RpcClientDefect",
-        "WorkerSpawnError"
+        "WorkerSpawnError",
+        "SocketOpenError (401)"
       ].join("")
       // The browser renders its decoded errors to the server's text, without fetching.
       assert.deepStrictEqual(rendered.root.frames(), [text])

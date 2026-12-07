@@ -64,18 +64,9 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  *
  * Persisted requests deliver terminal replies and mark requests processed only
  * after commit or clean rollback. Success replies are saved in the transaction;
- * failures are saved after rollback. When commit fails,
- * `MessageStorage.isProcessed` waits for any commit still in flight: a stored
- * reply is recovered, otherwise the request runs again. Handlers must tolerate
- * retries.
- *
- * An error `MessageStorage.isRetryableError` accepts, such as a deadlock or a
- * lost connection, runs the request again after a jittered exponential backoff
- * when the transaction cannot begin, or at any point with
- * `disableFatalDefects`. The request keeps its concurrency permit while it
- * waits, so a `concurrency: 1` entity stays in order. Any other failure to
- * begin is a defect. Any other defect or storage failure is saved as the reply
- * with `disableFatalDefects`, and restarts the entity without it.
+ * failures are saved after rollback. If commit reports failure, a stored success
+ * reply is recovered. Otherwise, commit or rollback failures retry the request
+ * without delivering a reply. Handlers must tolerate retries.
  *
  * **Gotchas**
  *

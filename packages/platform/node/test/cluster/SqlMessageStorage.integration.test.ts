@@ -3,7 +3,6 @@ import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Schema } from "effect"
 import {
-  ClusterError,
   Entity,
   EntityAddress,
   EntityId,
@@ -22,7 +21,7 @@ import {
 } from "effect/cluster"
 import { Reactivity } from "effect/reactivity"
 import { Rpc } from "effect/rpc"
-import { SqlClient, SqlError, Statement } from "effect/sql"
+import { SqlClient, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MssqlContainer } from "../fixtures/mssql-utils.ts"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -669,52 +668,6 @@ describe("SqlMessageStorage", () => {
             ).toEqual(1)
           }))
       }
-
-      for (const outcome of ["commit", "rollback"] as const) {
-        it.effect(`isProcessed waits for a transaction saving the reply to ${outcome}`, () =>
-          Effect.gen(function*() {
-            yield* truncate
-            const sql = yield* SqlClient.SqlClient
-            const storage = yield* MessageStorage.MessageStorage
-            const request = yield* makeRequest()
-            const requestId = request.envelope.requestId
-            // A missing request, like a pruned one, is never run again.
-            assert.isTrue(yield* storage.isProcessed(requestId))
-            yield* storage.saveRequest(request)
-            assert.isFalse(yield* storage.isProcessed(requestId))
-
-            const saved = Latch.makeUnsafe()
-            const finish = Latch.makeUnsafe()
-            const transaction = yield* Effect.gen(function*() {
-              yield* storage.saveReply(yield* makeReply(request))
-              yield* saved.open
-              yield* finish.await
-              if (outcome === "rollback") return yield* Effect.fail("rollback")
-            }).pipe(sql.withTransaction, Effect.exit, Effect.forkChild)
-            yield* saved.await
-            const check = yield* storage.isProcessed(requestId).pipe(Effect.forkChild({ startImmediately: true }))
-            yield* Effect.sleep("200 millis")
-            // The uncommitted reply is neither visible nor proof of a rollback.
-            assert.isUndefined(check.pollUnsafe())
-
-            yield* finish.open
-            yield* Fiber.join(transaction)
-            assert.strictEqual(yield* Fiber.join(check), outcome === "commit")
-          }).pipe(TestClock.withLive))
-      }
-
-      it.effect("withTransaction keeps the body's SqlError apart from the transaction's", () =>
-        Effect.gen(function*() {
-          const sql = yield* SqlClient.SqlClient
-          const storage = yield* MessageStorage.MessageStorage
-          const error = yield* storage.withTransaction(sql`SELECT * FROM cluster_missing_table`).pipe(Effect.flip)
-          assert(SqlError.isSqlError(error), String(error))
-          assert.isFalse(storage.isRetryableError(error))
-          const deadlock = new SqlError.SqlError({ reason: new SqlError.DeadlockError({ cause: error }) })
-          assert.isTrue(storage.isRetryableError(deadlock))
-          assert.isTrue(storage.isRetryableError(new ClusterError.PersistenceError({ cause: deadlock })))
-          assert.isFalse(storage.isRetryableError(new ClusterError.PersistenceError({ cause: error })))
-        }))
 
       it.effect("resetRequests with no IDs leaves existing claims untouched", () =>
         Effect.gen(function*() {
@@ -1447,19 +1400,6 @@ describe("SqlMessageStorage", () => {
     }).pipe(Effect.provide(StorageLayer.pipe(
       Layer.provideMerge(SqliteLayer)
     ))), { timeout: 15_000 })
-
-  it.effect("withTransaction fails a failed rollback with a defect, keeping the body's failure", () =>
-    Effect.gen(function*() {
-      const storage = yield* MessageStorage.MessageStorage
-      for (const failure of [Effect.fail("body"), Effect.die("body")]) {
-        const exit = yield* Effect.exit(storage.withTransaction(failure))
-        assert(Exit.isFailure(exit))
-        const [body, rollback] = exit.cause.reasons
-        assert.strictEqual(exit.cause.reasons.length, 2)
-        assert.strictEqual(body._tag === "Fail" ? body.error : body._tag === "Die" ? body.defect : body, "body")
-        assert(rollback._tag === "Die" && SqlError.isSqlError(rollback.defect), String(rollback))
-      }
-    }).pipe(Effect.provide(StorageLayer.pipe(Layer.provide(FailingRollbackSqliteLayer)))))
 })
 
 const SqliteLayer = Effect.gen(function*() {
@@ -1469,36 +1409,6 @@ const SqliteLayer = Effect.gen(function*() {
     filename: dir + "/test.db"
   })
 }).pipe(Layer.unwrap, Layer.provide(NodeFileSystem.layer))
-
-// Rolls back, then reports that the ROLLBACK failed.
-const FailingRollbackSqliteLayer = Layer.effect(
-  SqlClient.SqlClient,
-  Effect.gen(function*() {
-    const sqlite = yield* SqliteClient.make({ filename: ":memory:" })
-    const connection = yield* sqlite.reserve
-    return yield* SqlClient.make({
-      driver: "sqlite-failing-rollback",
-      compiler: Statement.makeCompilerSqlite(),
-      spanAttributes: [],
-      acquirer: Effect.succeed({
-        ...connection,
-        executeUnprepared: (sql, params, transform) => {
-          const execute = connection.executeUnprepared(sql, params, transform)
-          return sql === "ROLLBACK"
-            ? Effect.andThen(
-              execute,
-              Effect.fail(
-                new SqlError.SqlError({
-                  reason: new SqlError.UnknownError({ cause: undefined, message: "ROLLBACK failed" })
-                })
-              )
-            )
-            : execute
-        }
-      })
-    })
-  })
-).pipe(Layer.provide(Reactivity.layer))
 
 const NumberSqliteLayer = Layer.effect(
   SqlClient.SqlClient,

@@ -228,35 +228,53 @@ function assembleCodec<S extends Schema.Constraint>(
  */
 export function encodeUnknownSync<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options
+  options?: SchemaAST.ParseOptions & Options & { readonly maxFrameSize?: number | undefined }
 ): (value: unknown) => Uint8Array<ArrayBuffer> {
   const { exact, exitSuccess, layout } = compileTarget(schema)
   const mode = compileMode(layout, options?.fingerprint)
   const parseOptions: SchemaAST.ParseOptions = options ?? SchemaAST.defaultParseOptions
-  if (!exact || parseOptions.onExcessProperty === "error") {
-    const fallback = Schema.encodeUnknownSync(
-      toCodec(schema, options) as unknown as Schema.ConstraintEncoder<unknown, never>,
-      options
-    ) as (value: unknown) => Uint8Array<ArrayBuffer>
-    // The binary layer drops excess keys instead of reporting them.
-    if (!exitSuccess || parseOptions.onExcessProperty === "error") return fallback
-    return (value) => {
-      if (!isSuccessExit(value)) return fallback(value)
-      try {
-        return encodeFrame(layout, value, parseOptions, mode)
-      } catch (e) {
-        throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
-      }
-    }
-  }
-  return (value) => {
+  const maxFrameSize = options?.maxFrameSize
+  const direct = (value: unknown) => {
     try {
-      return encodeFrame(layout, value, parseOptions, mode)
+      return encodeFrame(layout, value, parseOptions, mode, undefined, maxFrameSize)
     } catch (e) {
       throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
     }
   }
+  if (!exact || parseOptions.onExcessProperty === "error") {
+    const encode = Schema.encodeUnknownSync(
+      toCodec(schema, options) as unknown as Schema.ConstraintEncoder<unknown, never>,
+      options
+    ) as (value: unknown) => Uint8Array<ArrayBuffer>
+    // A frame's length grows with its body, so this matches the body limit.
+    const maxLength = maxFrameSize === undefined || maxFrameSize === Infinity
+      ? undefined
+      : maxFrameSize + uvarintSize(maxFrameSize)
+    const fallback = maxLength === undefined ? encode : (value: unknown) => {
+      const frame = encode(value)
+      if (frame.length > maxLength) {
+        throw new Schema.SchemaError(
+          new SchemaIssue.InvalidValue({ expected: frameSizeExpected }, frame.length, parseOptions)
+        )
+      }
+      return frame
+    }
+    // The binary layer drops excess keys instead of reporting them.
+    if (!exitSuccess || parseOptions.onExcessProperty === "error") return fallback
+    return (value) => isSuccessExit(value) ? direct(value) : fallback(value)
+  }
+  return direct
 }
+
+const frameSizeExpected = "frame within maxFrameSize"
+
+/**
+ * Whether an error is a frame over `maxFrameSize`, from a parser or encoder.
+ *
+ * @internal
+ */
+export const isFrameSizeError = (e: unknown): boolean =>
+  Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" && e.issue.annotations?.expected === frameSizeExpected
 
 /**
  * Encodes concatenated frames in one writer pass, so a batch costs no more
@@ -268,7 +286,7 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
  */
 export function encodeManyUnknownSync<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options
+  options?: SchemaAST.ParseOptions & Options & { readonly maxFrameSize?: number | undefined }
 ): (values: ReadonlyArray<unknown>) => Uint8Array<ArrayBuffer> {
   const { exact, layout } = compileTarget(schema)
   const parseOptions: SchemaAST.ParseOptions = options ?? SchemaAST.defaultParseOptions
@@ -279,7 +297,7 @@ export function encodeManyUnknownSync<S extends Schema.Constraint>(
   const mode = compileMode(layout, options?.fingerprint)
   return (values) => {
     try {
-      return encodeFrames(layout, values, parseOptions, mode)
+      return encodeFrames(layout, values, parseOptions, mode, undefined, options?.maxFrameSize)
     } catch (e) {
       throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
     }
@@ -400,6 +418,11 @@ function requireDictionary(exact: boolean, options: StreamOptions | undefined): 
  * dictionary that the matching {@link parser} rebuilds as it reads them, so the
  * two have to be created from the same schema and the same options.
  *
+ * **Details**
+ *
+ * With `maxFrameSize`, a frame the matching {@link parser} would reject
+ * throws a `Schema.SchemaError`, and a failed `encodeMany` writes nothing.
+ *
  * **Gotchas**
  *
  * As with {@link toCodec}, `Uint8Array` values of 16 KiB or more are copied
@@ -412,7 +435,7 @@ function requireDictionary(exact: boolean, options: StreamOptions | undefined): 
  */
 export function encoder<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options & StreamOptions
+  options?: SchemaAST.ParseOptions & Options & StreamOptions & { readonly maxFrameSize?: number | undefined }
 ): Encoder {
   const { exact, layout, target } = compileTarget(schema)
   const dictionary = requireDictionary(exact, options)
@@ -428,6 +451,7 @@ export function encoder<S extends Schema.Constraint>(
     ) as (value: unknown) => unknown
     : undefined
   const dict = makeDictWrite()
+  const maxFrameSize = options?.maxFrameSize
   const run = <A>(f: () => A): A => {
     try {
       return f()
@@ -437,7 +461,9 @@ export function encoder<S extends Schema.Constraint>(
   }
   return {
     encode: (value) =>
-      run(() => encodeFrame(layout, validate === undefined ? value : validate(value), parseOptions, mode, dict)),
+      run(() =>
+        encodeFrame(layout, validate === undefined ? value : validate(value), parseOptions, mode, dict, maxFrameSize)
+      ),
     encodeMany: (values) =>
       run(() =>
         encodeFrames(
@@ -445,7 +471,8 @@ export function encoder<S extends Schema.Constraint>(
           validate === undefined ? values : values.map(validate),
           parseOptions,
           mode,
-          dict
+          dict,
+          maxFrameSize
         )
       )
   }
@@ -599,7 +626,7 @@ function makeParser<T>(
         }
         if (frameLen === 0) return fail("nonzero frame length", frameLen)
         if (maxFrameSize !== undefined && frameLen > maxFrameSize) {
-          return fail("frame within maxFrameSize", frameLen)
+          return fail(frameSizeExpected, frameLen)
         }
         if (headerLen + frameLen > buffered) return done()
         const savedPathLen = issuePathLen
@@ -1472,10 +1499,11 @@ class Writer {
     this.ensure(1)
     return this.len++
   }
-  endSized(mark: number) {
+  endSized(mark: number): number {
     const code = this.sizeAfter(mark)
     if (code < 0x80) this.buf[this.start + mark] = code
     else this.growSized(mark, code)
+    return code
   }
   // Row-run regions prefix `length * 2`; odd codes are back-references.
   endSizedRun(mark: number) {
@@ -4333,12 +4361,21 @@ function encodeValue(ctx: EncodeContext, layout: Layout, value: unknown, w: Writ
 // Reuse one top-level writer while allowing nested codecs to allocate their own.
 let pooledWriter: Writer | undefined = new Writer()
 
-function writeFrame(ctx: EncodeContext, layout: Layout, value: unknown, mode: Mode, w: Writer) {
+function writeFrame(
+  ctx: EncodeContext,
+  layout: Layout,
+  value: unknown,
+  mode: Mode,
+  w: Writer,
+  maxFrameSize: number | undefined
+) {
   const mark = w.beginSized()
   w.byte(mode.envelope)
   if (mode.positional) w.bytes(mode.fingerprint)
   encodeValue(ctx, layout, value, w)
-  w.endSized(mark)
+  const size = w.endSized(mark)
+  // Checked before deferred payloads are copied.
+  if (maxFrameSize !== undefined && size > maxFrameSize) invalid(frameSizeExpected, size, ctx.options)
 }
 
 // One context and one writer across a batch, so the caches built for the
@@ -4351,7 +4388,8 @@ function runFrames(
   values: ReadonlyArray<unknown> | undefined,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict: DictWrite | undefined
+  dict: DictWrite | undefined,
+  maxFrameSize: number | undefined
 ): Uint8Array<ArrayBuffer> {
   const ctx: EncodeContext = {
     options,
@@ -4372,11 +4410,11 @@ function runFrames(
   try {
     if (values === undefined) {
       issuePathLen = 0
-      writeFrame(ctx, layout, value, mode, w)
+      writeFrame(ctx, layout, value, mode, w, maxFrameSize)
     } else {
       for (let i = 0; i < values.length; i++) {
         issuePathLen = 0
-        writeFrame(ctx, layout, values[i], mode, w)
+        writeFrame(ctx, layout, values[i], mode, w, maxFrameSize)
       }
     }
     const out = w.out()
@@ -4398,9 +4436,10 @@ function encodeFrames(
   values: ReadonlyArray<unknown>,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict?: DictWrite | undefined
+  dict?: DictWrite | undefined,
+  maxFrameSize?: number | undefined
 ): Uint8Array<ArrayBuffer> {
-  return runFrames(layout, undefined, values, options, mode, dict)
+  return runFrames(layout, undefined, values, options, mode, dict, maxFrameSize)
 }
 
 function encodeFrame(
@@ -4408,9 +4447,10 @@ function encodeFrame(
   value: unknown,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict?: DictWrite | undefined
+  dict?: DictWrite | undefined,
+  maxFrameSize?: number | undefined
 ): Uint8Array<ArrayBuffer> {
-  return runFrames(layout, value, undefined, options, mode, dict)
+  return runFrames(layout, value, undefined, options, mode, dict, maxFrameSize)
 }
 
 // The direct paths bypass the schema pass for values the binary layer fully

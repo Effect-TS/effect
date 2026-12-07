@@ -33,7 +33,6 @@
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
-import * as Cause from "../Cause.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -56,25 +55,6 @@ import type { ShardingConfig } from "./ShardingConfig.ts"
 import * as Snowflake from "./Snowflake.ts"
 
 const withTracerDisabled = Effect.withTracerEnabled(false)
-
-class BodyError<E> {
-  readonly error: E
-  constructor(error: E) {
-    this.error = error
-  }
-}
-
-// Unwraps the body's own failures, which a failed ROLLBACK turns into defects,
-// and wraps the transaction's.
-const transactionReason = (reason: Cause.Reason<unknown>): Cause.Reason<unknown> => {
-  if (reason._tag === "Fail") {
-    const error = reason.error instanceof BodyError ? reason.error.error : new PersistenceError({ cause: reason.error })
-    return Cause.makeFailReason(error).annotate(Cause.reasonAnnotations(reason))
-  }
-  return reason._tag === "Die" && reason.defect instanceof BodyError
-    ? Cause.makeDieReason(reason.defect.error).annotate(Cause.reasonAnnotations(reason))
-    : reason
-}
 
 /**
  * Creates a SQL-backed encoded message storage driver, running its migrations
@@ -1062,29 +1042,9 @@ export const makeEncodedStorage: (options?: {
         withTracerDisabled
       ),
 
-    // Tags the body's own failures, so a `SqlError` it fails with is kept
-    // apart from the transaction's.
-    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      sql.withTransaction(Effect.mapError(effect, (error) => new BodyError(error))).pipe(
-        Effect.catchCause((cause) =>
-          Effect.failCause(Cause.fromReasons(cause.reasons.map(transactionReason)) as Cause.Cause<E | PersistenceError>)
-        )
-      ),
-
-    isRetryableError: (error) => {
-      const cause = PersistenceError.is(error) ? error.cause : error
-      return isSqlError(cause) && cause.isRetryable
-    },
-
-    // Locks the request row, which a transaction saving its reply holds until
-    // it commits or rolls back, so this waits for one still in flight.
-    isProcessed: (requestId) =>
-      sql<
-        { readonly processed: unknown }
-      >`SELECT processed FROM ${messagesTableSql} ${updateLock} WHERE id = ${requestId} ${forUpdate}`.pipe(
-        Effect.map((rows) => rows.length === 0 || Boolean(rows[0].processed)),
-        PersistenceError.refail,
-        withTracerDisabled
+    withTransaction: (effect) =>
+      sql.withTransaction(effect).pipe(
+        Effect.catchIf(isSqlError, Effect.die)
       )
   }
   return encoded
