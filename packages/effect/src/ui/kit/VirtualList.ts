@@ -228,6 +228,17 @@ const spacerAttr = "data-virtual-list-spacer"
 const scrollEndDelay = 100
 // Milliseconds for a glide to cover all but 1/e of the way left.
 const glideTime = 100
+// How long after a wheel, a touch, a scrolling key or a press on the scroller a
+// scroll up counts as the user's while the content's size changes.
+const gestureTime = 500
+// How soon after a clamp another scroll up is the user's going on.
+const clampTime = 100
+// The keys that scroll a focused scroller, unless an editable element or, for
+// Space, a control takes them.
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
+const editableSelector = "input,textarea,select,[contenteditable]:not([contenteditable=\"false\"])"
+const controlSelector = "button,a[href],summary,[role=button],[role=checkbox],[role=switch]," +
+  "[role=radio],[role=option],[role=menuitem],[role=tab]"
 const layoutAttributes = ["class", "style", "hidden", "open"]
 
 /**
@@ -369,7 +380,8 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * and `scrolling`, whether it's scrolling. The end boundary is the
  * `viewport` part's scroll limit, or the list's end with `scrollContainer`
  * or page scrolling. `atEnd` uses the `followEnd` threshold as its tolerance,
- * or 1px by default. It stays true past the end or during an end-following glide.
+ * or 1px by default. It stays true past the end, during an end-following glide,
+ * and while `followEnd` follows content that grew below the viewport.
  *
  * `offset` measures how far the viewport's top is past the first item's top,
  * in the units of an `Offset` scroll target. `height` is the viewport's
@@ -479,6 +491,27 @@ const TrackVirtualList = Mount.makeStream(
         // Initial placement and dataset changes jump instead of gliding.
         let epoch: number | undefined
         let reduced: MediaQueryList | undefined
+        // When the user last wheeled, touched, pressed a scrolling key or
+        // pressed the scroller itself (its scrollbar), and whether that press
+        // still holds.
+        let gestured = -Infinity
+        let pressing = false
+        // When a scroll up last counted as a clamp despite the content growing.
+        let lastClamp = -Infinity
+        // When the user last scrolled up with a gesture, unless they scrolled
+        // down since.
+        let leftAt = -Infinity
+        const gesturing = () => pressing || performance.now() - gestured < gestureTime
+        // A press on a control in the list or a key it takes doesn't scroll.
+        const scrolls = (event: Event) => {
+          if (event.type === "pointerdown") {
+            return event.target === (viewport ?? document.documentElement)
+          }
+          if (!(event instanceof window.KeyboardEvent)) return true
+          const element = event.target instanceof window.Element ? event.target : null
+          return scrollKeys.has(event.key) && element?.closest(editableSelector) == null &&
+            (event.key !== " " || element?.closest(controlSelector) == null)
+        }
         const observed = new Set<Element>()
         const watched = new Set<Element>()
         const framed = new Set<Element>()
@@ -568,14 +601,33 @@ const TrackVirtualList = Mount.makeStream(
           seen = scrollTop()
           range = extent()
         }
-        // Shrinking content can clamp scrollTop near the rounded scroll range.
-        // Record the clamp so subsequent scrolls count as movement.
+        // Shrinking content can clamp scrollTop near the rounded scroll range,
+        // and content that grows after the clamp, before anything looks,
+        // leaves it short of the new end. Without a gesture, a scroll up of at
+        // most half the viewport while the content's size changed is such a
+        // clamp. A clamp moves the scroll up by what was cut from the end,
+        // which no measurement shows once the content grew again; half the
+        // viewport covers what a live list cuts (a status line, a card, a
+        // composer that shrinks) and leaves out a move to something out of
+        // view, such as a find in the page, which centres its match. A scroll
+        // up again soon after goes on, as a smooth scroll or an autoscroll
+        // does, so it's the user's. Record the clamp so subsequent scrolls
+        // count as movement.
         const moved = () => {
           const top = scrollTop()
           const max = extent()
+          const clamped = max < range && top >= max - 1.5
+          const now = performance.now()
+          const clamp = !Virtualizer.same(max, range) && !gesturing() &&
+            seen - top <= clientSize(scroller()) / 2 && now - lastClamp >= clampTime
           const user = !Virtualizer.same(top, seen) &&
-            (max >= range || top > seen || top < max - 1.5)
-          if (!user) look()
+            (top > seen || (!clamped && !clamp))
+          if (!user) {
+            if (top < seen && !clamped) lastClamp = now
+            look()
+          } else if (!Virtualizer.same(top, seen)) {
+            leftAt = top < seen && gesturing() ? now : -Infinity
+          }
           return user
         }
         const movedByUser = () => {
@@ -665,8 +717,11 @@ const TrackVirtualList = Mount.makeStream(
           const atStart = start <= Virtualizer.edgeThreshold
           const distance = ownViewport === null ? length - offset - height : toEnd()
           gap = Math.min(gap, distance)
+          // While `followEnd` follows, content that grew below is about to be
+          // followed, so the end still counts as reached.
           const atEnd = glide !== 0 ||
-            distance <= (args.threshold ?? Virtualizer.edgeThreshold)
+            distance <= (args.threshold ?? Virtualizer.edgeThreshold) ||
+            (args.threshold !== null && gap <= args.threshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -877,6 +932,10 @@ const TrackVirtualList = Mount.makeStream(
 
         const unpin = (event: Event) => {
           pinned = null
+          if (scrolls(event)) {
+            gestured = performance.now()
+            if (event.type === "pointerdown") pressing = true
+          }
           // A wheel or touch scrolls after its event, so stop the glide now
           // rather than overwrite that scroll.
           if (
@@ -934,10 +993,13 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             pinned = null
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
+            // Only the user's scroll measures the gap afresh. The event of a
+            // scroll the list or a clamp made can come after content grew, which
+            // would read as the user leaving the end.
+            gap = Infinity
           }
           startScroll()
           capture()
-          gap = Infinity
           report(null)
         }
 
@@ -953,12 +1015,19 @@ const TrackVirtualList = Mount.makeStream(
             viewport = next
             look()
             listening = new AbortController()
+            // A release the old listeners missed doesn't hold a press.
+            pressing = false
             const options = { signal: listening.signal, passive: true }
             const target = viewport ?? window
             for (
               const type of ["wheel", "touchmove", "keydown", "pointerdown"]
             ) {
               target.addEventListener(type, unpin, options)
+            }
+            for (const type of ["pointerup", "pointercancel"]) {
+              window.addEventListener(type, () => {
+                pressing = false
+              }, { ...options, capture: true })
             }
             ;(viewport ?? document).addEventListener(
               "scrollend",
@@ -1014,14 +1083,19 @@ const TrackVirtualList = Mount.makeStream(
               request.scrollTo.behavior === "smooth" ? follow : undefined
             )
             capture()
+            // A request moves the list on purpose: measure the gap afresh.
+            gap = Infinity
             report(request.scrollTo)
           } else {
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            // Preserve a small scroll away from the end until the end moves away.
+            // Preserve a small scroll away from the end until the end moves away,
+            // and leave a gesture's scroll up to the user for a moment:
+            // following would cancel a key's or a wheel's smooth scroll after
+            // its first small step.
             else if (
-              args.threshold !== null &&
+              args.threshold !== null && performance.now() - leftAt >= gestureTime &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {

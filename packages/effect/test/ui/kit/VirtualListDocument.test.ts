@@ -896,6 +896,190 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(atEnd(), true)
     }))
 
+  it.effect("follows a footer that grows before the event of its own follow's scroll", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], {
+        trailing: 48,
+        footer: true
+      })
+      const footer = document.querySelector(".footer")!
+      scrollTo(limit(48))
+      yield* tick
+
+      // The follow scrolls now; its scroll event comes after the footer grows again, before the
+      // footer's next resize notification.
+      const reported = events.length
+      setTrailing(68)
+      notify(footer)
+      setTrailing(268)
+      yield* tick
+      notify(footer)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(268))
+      // At the end all along, so a jump-to-end button never flashes.
+      assert.deepStrictEqual(events.slice(reported).map((event) => event.atEnd).filter((atEnd) => !atEnd), [])
+    }))
+
+  it.effect("follows a footer that grows after a shrink clamped the scroll, unless the user moved it", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], {
+        trailing: 108,
+        footer: true
+      })
+      const viewport = document.querySelector(".viewport")!
+      const footer = document.querySelector(".footer")!
+      // The footer shrinks, a layout read clamps the scroll, and the footer grows in the same task.
+      const shrinkThenGrow = () => {
+        setTrailing(68)
+        void scrollTop()
+        setTrailing(268)
+        notify(footer)
+      }
+      scrollTo(limit(108))
+      yield* tick
+
+      shrinkThenGrow()
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(268))
+      assert.strictEqual(events.at(-1)?.atEnd, true)
+
+      // After a wheel, the same scroll up is the user's.
+      setTrailing(108)
+      notify(footer)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(108))
+      viewport.dispatchEvent(new Event("wheel"))
+      shrinkThenGrow()
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(68))
+      assert.strictEqual(events.at(-1)?.atEnd, false)
+    }))
+
+  it.effect("releases the follow for a scroll up while the content grows that no clamp makes", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { scrollTop, setTrailing } = yield* Steps([{ followEnd }], { trailing: 48, footer: true })
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      const footer = document.querySelector(".footer")!
+      const grow = (trailing: number) => {
+        setTrailing(trailing)
+        notify(footer)
+      }
+      const up = (by: number, trailing: number) => {
+        viewport.scrollTop = scrollTop() - by
+        setTrailing(trailing)
+        notify(footer)
+      }
+      viewport.scrollTop = limit(48)
+      grow(48)
+      yield* tick
+
+      // More than half the viewport, as a find in the page moves to its match.
+      up(60, 68)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(48) - 60)
+
+      // Back at the end, two steps of a smooth scroll a frame apart: the first reads as a clamp, the
+      // second as the scroll going on.
+      viewport.scrollTop = limit(68)
+      viewport.dispatchEvent(new Event("scroll"))
+      yield* tick
+      up(10, 88)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(88))
+      up(10, 108)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(88) - 10)
+    }))
+
+  it.effect("leaves a small scroll up to the user for a moment, then follows the end again", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], { trailing: 48, footer: true })
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      const footer = document.querySelector(".footer")!
+      const grow = (trailing: number) => {
+        setTrailing(trailing)
+        notify(footer)
+      }
+      scrollTo(limit(48))
+      yield* tick
+
+      // A key's smooth scroll: its first step is smaller than the threshold.
+      viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }))
+      scrollTo(limit(48) - 5)
+      yield* tick
+      grow(68)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(48) - 5)
+
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 520)))
+      grow(88)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(88))
+    }))
+
+  it.effect("counts a press on an item or a key a control takes as no gesture", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const followEnd = { threshold: 10 }
+      const { scrollTo, scrollTop, setTrailing } = yield* Steps([{ followEnd }], {
+        trailing: 108,
+        footer: true
+      })
+      const footer = document.querySelector(".footer")!
+      const shrinkThenGrow = (from: number) => {
+        setTrailing(from - 40)
+        void scrollTop()
+        setTrailing(from + 160)
+        notify(footer)
+      }
+      scrollTo(limit(108))
+      yield* tick
+      const button = document.querySelector<HTMLElement>(".item:last-child button")!
+
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+      shrinkThenGrow(108)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(268))
+
+      // Past the time in which another scroll up goes on from the first.
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)))
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))
+      shrinkThenGrow(268)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(428))
+    }))
+
+  it.effect("stays at a requested key after a press and growth, without following the end", () =>
+    Effect.gen(function*() {
+      const followEnd = { threshold: 10 }
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { followEnd },
+        { followEnd, scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) } },
+        { followEnd, scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) }, count: 1010 }
+      ])
+      scrollTo(1000 * itemSize - 100)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), 500 * itemSize)
+
+      document.querySelector(".viewport")!.dispatchEvent(new PointerEvent("pointerdown"))
+      yield* next
+      assert.strictEqual(scrollTop(), 500 * itemSize)
+    }))
+
   it.effect("reports the item the viewport starts in while it follows the end past a footer", () =>
     Effect.gen(function*() {
       const { events, scrollTo } = yield* Steps([{ followEnd: true }], { trailing: 48, footer: true })
