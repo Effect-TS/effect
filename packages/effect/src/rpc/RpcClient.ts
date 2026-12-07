@@ -1566,9 +1566,9 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * import { RpcClient } from "effect/rpc"
  * import type { Socket } from "effect/socket"
  *
- * // `status` is only reported by `NodeWS.layerWebSocketConstructor`. A server
- * // that accepts the upgrade and then closes with an application close code
- * // is understood by every runtime.
+ * // `NodeWS.layerWebSocketConstructor` reports `status`; browsers hide it. A
+ * // server that accepts the upgrade and then closes with an application close
+ * // code is understood by every runtime.
  * const isRejected = ({ reason }: Socket.SocketError) =>
  *   (reason._tag === "SocketOpenError" && reason.status === 401) ||
  *   (reason._tag === "SocketCloseError" && reason.code === 4401)
