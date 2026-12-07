@@ -195,6 +195,21 @@ export interface Factory<
 }
 
 /**
+ * What `node` returns: call it with nothing to issue the mount.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.3.0
+ */
+export interface NodeFactory<
+  in out A,
+  in Node = unknown,
+  out R = never
+> extends Definition<{}, A, Node, R> {
+  (): Issued<A, R, Node, A>
+}
+
+/**
  * An issued mount: what a definition's factory returns, and what `onMount`
  * takes.
  *
@@ -594,7 +609,8 @@ const alwaysSame = () => true
  *
  * An app whose mounts all come from `node` ships no code for comparing or
  * publishing args. One mount from `make` or `makeStream` brings that code
- * back, so switching a single mount only helps when no other needs args.
+ * back, and so does `run`, so switching a single mount only helps when
+ * nothing else needs args.
  *
  * **Example** (Marking a node)
  *
@@ -619,7 +635,7 @@ export const node: {
   <const Name extends string, A = never, Node = unknown, R = never>(
     name: Name,
     run: (node: Node) => Effect.Effect<A, never, R>
-  ): Factory<Command.ArgsOf<{}>, A, Node, R>
+  ): NodeFactory<A, Node, R>
   <const Name extends string, A = never, Node = unknown, R = never>(
     name: Name,
     options: {
@@ -627,7 +643,7 @@ export const node: {
       readonly beforeCommit?: [R] extends [never] ? boolean | undefined : false | undefined
     },
     run: (node: Node) => Effect.Effect<A, never, R>
-  ): Factory<Command.ArgsOf<{}>, A, Node, R>
+  ): NodeFactory<A, Node, R>
 } = (
   name: string,
   options: {

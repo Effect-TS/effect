@@ -27,6 +27,19 @@ describe("Mount.make", () => {
   })
 })
 
+describe("Mount.node", () => {
+  it("issues a mount that takes no args, which Mount.run still runs", () => {
+    const Mark = Mount.node("Mark", (_node: { readonly id: string }) => Effect.succeed(0))
+    expect(Mark).type.toBeCallableWith()
+    expect(Mark).type.not.toBeCallableWith({ color: "red" })
+    expect(Mount.run).type.toBeCallableWith(Mark, {
+      node: { id: "a" },
+      args: {},
+      send: (result: number) => Effect.log(result)
+    })
+  })
+})
+
 describe("Mount.run", () => {
   it("types args, changes and results by the mount's definition", () => {
     const Track = Mount.make("Track", { args: { n: Schema.Number } }, () => Effect.succeed<string | number>(0))
