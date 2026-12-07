@@ -2515,29 +2515,68 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
     }))
 
-  it.effect("runs a request again when its transaction cannot begin", () =>
-    Effect.gen(function*() {
-      const generations = yield* makeGenerations()
-      const calls: Array<string> = []
-      const entityLayer = TransactionEntity.toLayer(
-        Effect.as(
-          generations.next,
-          TransactionEntity.of({
-            run: ({ payload }) => Effect.sync(() => calls.push(payload.id)).pipe(Effect.as(payload.id))
-          })
+  it.effect.each(
+    [
+      { failure: "transient", disableFatalDefects: false, result: "request", generations: 1 },
+      // A permanent failure must not hold the only permit forever.
+      { failure: "permanent", disableFatalDefects: false, result: "request", generations: 2 },
+      { failure: "permanent", disableFatalDefects: true, result: persistenceDefect, generations: 1 }
+    ] as const
+  )(
+    "settles a $failure BEGIN failure (disableFatalDefects=$disableFatalDefects)",
+    ({ disableFatalDefects, failure, generations, result }) =>
+      Effect.gen(function*() {
+        const generation = yield* makeGenerations()
+        const calls: Array<string> = []
+        const entityLayer = TransactionEntity.toLayer(
+          Effect.as(
+            generation.next,
+            TransactionEntity.of({
+              run: ({ payload }) => Effect.sync(() => calls.push(payload.id)).pipe(Effect.as(payload.id))
+            })
+          ),
+          { disableFatalDefects, concurrency: 1, defectRetryPolicy }
         )
+
+        yield* Effect.gen(function*() {
+          const client = (yield* TransactionEntity.client)("1")
+          // An unanswered BEGIN failure must not be saved as an interrupt.
+          assert.strictEqual(yield* advanceUntil(summarize(client.run({ id: "request" }))), result)
+          assert.strictEqual(yield* advanceUntil(client.run({ id: "next" })), "next")
+          assert.deepStrictEqual(calls, result === "request" ? ["request", "next"] : ["next"])
+          assert.strictEqual(yield* Ref.get(generation.count), generations)
+        }).pipe(Effect.provide(TransactionSharding(
+          entityLayer,
+          RollbackMemoryStorage((transaction, attempt) =>
+            attempt === 1
+              ? Effect.fail(
+                failure === "transient"
+                  ? transientPersistenceError
+                  : new ClusterError.PersistenceError({ cause: "BEGIN failed" })
+              )
+              : transaction
+          )
+        )))
+      })
+  )
+
+  it.effect("fails a Deferred handler with a defect when its commit fails", () =>
+    Effect.gen(function*() {
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: () => Deferred.make<string, TransientError>()
+        }),
+        { disableFatalDefects: true }
       )
 
       yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
-        // An unanswered BEGIN failure must not be saved as an interrupt.
-        assert.strictEqual(yield* advanceUntil(client.run({ id: "request" })), "request")
-        assert.deepStrictEqual(calls, ["request"])
-        assert.strictEqual(yield* Ref.get(generations.count), 1)
+        // Not a typed error the RPC does not declare, which would be lost.
+        assert.strictEqual(yield* advanceUntil(summarize(client.run({ id: "request" }))), persistenceDefect)
       }).pipe(Effect.provide(TransactionSharding(
         entityLayer,
-        RollbackMemoryStorage((transaction, attempt) =>
-          attempt === 1 ? Effect.fail(new ClusterError.PersistenceError({ cause: "BEGIN failed" })) : transaction
+        RollbackMemoryStorage((transaction) =>
+          Effect.andThen(transaction, Effect.fail(new ClusterError.PersistenceError({ cause: "COMMIT failed" })))
         )
       )))
     }))
@@ -2634,6 +2673,24 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
     }))
 })
+
+const persistenceDefect = "Die: ~effect/cluster/ClusterError/PersistenceError"
+
+// The success, or the kind and name of each failure.
+const summarize = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(
+    Effect.exit(effect),
+    (exit) =>
+      Exit.isSuccess(exit) ? exit.value : exit.cause.reasons.map((reason) =>
+        `${reason._tag}: ${
+          reason._tag === "Die"
+            ? (reason.defect as Error).name
+            : reason._tag === "Fail"
+            ? (reason.error as Error).name
+            : ""
+        }`
+      ).join(", ")
+  )
 
 // A failure that the test storage reports as retryable, like a deadlock.
 class TransientError extends Schema.TaggedError<TransientError>()("TransientError", {}) {}

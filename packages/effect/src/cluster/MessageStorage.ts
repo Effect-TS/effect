@@ -25,7 +25,7 @@ import type { Predicate } from "../Predicate.ts"
 import type * as Rpc from "../rpc/Rpc.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
-import { EntityNotAssignedToRunner, MalformedMessage, PersistenceError } from "./ClusterError.ts"
+import { EntityNotAssignedToRunner, MalformedMessage, type PersistenceError } from "./ClusterError.ts"
 import * as DeliverAt from "./DeliverAt.ts"
 import type { EntityAddress } from "./EntityAddress.ts"
 import * as Envelope from "./Envelope.ts"
@@ -266,9 +266,10 @@ export class MessageStorage extends Context.Service<MessageStorage, {
    *
    * `WithExit` replies and discarded sends saved in a transaction notify after
    * the outermost commit; stream chunks notify immediately. Replies saved in a failed
-   * transaction must be discarded. The wrapped effect's own failures are kept
-   * as they are; failing to begin, commit or roll back the transaction fails
-   * with `PersistenceError`.
+   * transaction must be discarded. The wrapped effect's own failures and
+   * defects are kept as they are. Failing to begin or commit the transaction
+   * fails with `PersistenceError`. A failed rollback is a defect, and turns
+   * the wrapped effect's failures into defects too.
    */
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
@@ -287,9 +288,10 @@ export class MessageStorage extends Context.Service<MessageStorage, {
    * **Details**
    *
    * Entities use this to learn whether a transaction committed after its
-   * `COMMIT` failed. An implementation should wait for a transaction still
-   * committing a reply for the request, so that `false` means it will not
-   * commit.
+   * `COMMIT` failed, and run the request again when it did not. An
+   * implementation must wait for a transaction still committing a reply for
+   * the request, so that `false` means it will not commit. Reading the
+   * replies is enough only when a failed `COMMIT` can never commit later.
    */
   readonly isProcessed: (requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>
 }>()("effect/cluster/MessageStorage") {}
@@ -583,8 +585,9 @@ export type Encoded = {
   }) => Effect.Effect<number, PersistenceError>
 
   /**
-   * Used to wrap requests with transactions. Failing to begin, commit or roll
-   * back the transaction fails with `PersistenceError`.
+   * Used to wrap requests with transactions. Failing to begin or commit the
+   * transaction fails with `PersistenceError`. A failed rollback is a defect,
+   * and turns the wrapped effect's failures into defects too.
    */
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
@@ -597,10 +600,9 @@ export type Encoded = {
 
   /**
    * Whether the request has its final reply stored, or no longer exists,
-   * waiting for a transaction still committing a reply for it. Defaults to
-   * reading the request's replies.
+   * waiting for a transaction still committing a reply for it.
    */
-  readonly isProcessed?: ((requestId: string) => Effect.Effect<boolean, PersistenceError>) | undefined
+  readonly isProcessed: (requestId: string) => Effect.Effect<boolean, PersistenceError>
 }
 
 /**
@@ -660,20 +662,12 @@ export const make = (
       | "unregisterReplyHandler"
       | "unregisterShardReplyHandlers"
       | "isRetryableError"
-      | "isProcessed"
     >
     & {
       /**
        * Defaults to `false`.
        */
       readonly isRetryableError?: ((error: unknown) => boolean) | undefined
-      /**
-       * Defaults to reading the request's replies, which does not wait for a
-       * transaction still committing one.
-       */
-      readonly isProcessed?:
-        | ((requestId: Snowflake.Snowflake) => Effect.Effect<boolean, PersistenceError>)
-        | undefined
       /**
        * Save the provided `Reply`, returning the reply as it was persisted.
        *
@@ -706,11 +700,6 @@ export const make = (
     return MessageStorage.of({
       ...storage,
       isRetryableError: storage.isRetryableError ?? constFalse,
-      isProcessed: storage.isProcessed ?? ((requestId) =>
-        storage.repliesForUnfiltered([requestId]).pipe(
-          Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
-          Effect.mapError((error) => PersistenceError.is(error) ? error : new PersistenceError({ cause: error }))
-        )),
       // Nested transactions defer notifications to the outermost commit.
       withTransaction: (effect) =>
         TransactionNotifications.use((outer) => {
@@ -938,7 +927,7 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
     },
     withTransaction: encoded.withTransaction,
     isRetryableError: encoded.isRetryableError,
-    isProcessed: encoded.isProcessed && ((requestId) => encoded.isProcessed!(String(requestId)))
+    isProcessed: (requestId) => encoded.isProcessed(String(requestId))
   })
 
   const decodeMessages = (
@@ -1068,7 +1057,8 @@ export const noop: MessageStorage["Service"] = Effect.runSync(make({
   clearAddress: () => Effect.void,
   deleteProcessed: () => Effect.succeed(0),
   resetShards: () => Effect.void,
-  withTransaction: identity
+  withTransaction: identity,
+  isProcessed: () => Effect.succeed(true)
 }))
 
 /**

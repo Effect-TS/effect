@@ -620,7 +620,7 @@ export const make = Effect.fnUntraced(function*<
         }
 
         // Runs a transactional request, running it again when its transaction
-        // could not begin or `settle` asks for a retry.
+        // could not begin for a transient reason or `settle` asks for a retry.
         const transactional =
           (request: ActiveRequest) => <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
             // Set while an answered attempt waits to run again. RpcServer has
@@ -654,11 +654,22 @@ export const make = Effect.fnUntraced(function*<
                         return retry ? logRetry(outcome) : Effect.succeed(result)
                       })
                     }
-                    // Nothing ran when the transaction could not begin, so the
-                    // request runs again whatever the failure.
-                    return !begun && Exit.isFailure(outcome) && !Cause.hasInterrupts(outcome.cause)
-                      ? logRetry(outcome)
-                      : Effect.succeed(result)
+                    if (Exit.isSuccess(outcome) || Cause.hasInterrupts(outcome.cause)) return Effect.succeed(result)
+                    // A failure to begin or commit the transaction is a defect,
+                    // not one of the handler's typed errors.
+                    const defect = Exit.die(Cause.squash(outcome.cause))
+                    if (!begun) {
+                      // Nothing ran, so a transient failure runs the request again.
+                      if (isRetryableCause(outcome.cause, true)) return logRetry(outcome)
+                      // RpcServer answers a failure before the handler ran with an
+                      // interrupt, so answer here and succeed to keep it silent.
+                      return Effect.as(
+                        disableFatalDefects ? onExit(request, defect) : restartFrom(outcome.cause),
+                        Exit.void as unknown as Exit.Exit<A, E>
+                      )
+                    }
+                    // Reached by a handler that returned a Deferred.
+                    return Effect.succeed(committing ? defect : result)
                   })
                 )
               }

@@ -1453,6 +1453,19 @@ describe("SqlMessageStorage", () => {
     }).pipe(Effect.provide(StorageLayer.pipe(
       Layer.provideMerge(SqliteLayer)
     ))), { timeout: 15_000 })
+
+  it.effect("withTransaction fails a failed rollback with a defect, keeping the body's failure", () =>
+    Effect.gen(function*() {
+      const storage = yield* MessageStorage.MessageStorage
+      for (const failure of [Effect.fail("body"), Effect.die("body")]) {
+        const exit = yield* Effect.exit(storage.withTransaction(failure))
+        assert(Exit.isFailure(exit))
+        const [body, rollback] = exit.cause.reasons
+        assert.strictEqual(exit.cause.reasons.length, 2)
+        assert.strictEqual(body._tag === "Fail" ? body.error : body._tag === "Die" ? body.defect : body, "body")
+        assert(rollback._tag === "Die" && SqlError.isSqlError(rollback.defect), String(rollback))
+      }
+    }).pipe(Effect.provide(StorageLayer.pipe(Layer.provide(FailingRollbackSqliteLayer)))))
 })
 
 const SqliteLayer = Effect.gen(function*() {
@@ -1462,6 +1475,36 @@ const SqliteLayer = Effect.gen(function*() {
     filename: dir + "/test.db"
   })
 }).pipe(Layer.unwrap, Layer.provide(NodeFileSystem.layer))
+
+// Rolls back, then reports that the ROLLBACK failed.
+const FailingRollbackSqliteLayer = Layer.effect(
+  SqlClient.SqlClient,
+  Effect.gen(function*() {
+    const sqlite = yield* SqliteClient.make({ filename: ":memory:" })
+    const connection = yield* sqlite.reserve
+    return yield* SqlClient.make({
+      driver: "sqlite-failing-rollback",
+      compiler: Statement.makeCompilerSqlite(),
+      spanAttributes: [],
+      acquirer: Effect.succeed({
+        ...connection,
+        executeUnprepared: (sql, params, transform) => {
+          const execute = connection.executeUnprepared(sql, params, transform)
+          return sql === "ROLLBACK"
+            ? Effect.andThen(
+              execute,
+              Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.UnknownError({ cause: undefined, message: "ROLLBACK failed" })
+                })
+              )
+            )
+            : execute
+        }
+      })
+    })
+  })
+).pipe(Layer.provide(Reactivity.layer))
 
 const NumberSqliteLayer = Layer.effect(
   SqlClient.SqlClient,

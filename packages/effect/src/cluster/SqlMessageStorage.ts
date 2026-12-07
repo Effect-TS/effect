@@ -33,6 +33,7 @@
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
+import * as Cause from "../Cause.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -61,6 +62,18 @@ class BodyError<E> {
   constructor(error: E) {
     this.error = error
   }
+}
+
+// Unwraps the body's own failures, which a failed ROLLBACK turns into defects,
+// and wraps the transaction's.
+const transactionReason = (reason: Cause.Reason<unknown>): Cause.Reason<unknown> => {
+  if (reason._tag === "Fail") {
+    const error = reason.error instanceof BodyError ? reason.error.error : new PersistenceError({ cause: reason.error })
+    return Cause.makeFailReason(error).annotate(Cause.reasonAnnotations(reason))
+  }
+  return reason._tag === "Die" && reason.defect instanceof BodyError
+    ? Cause.makeDieReason(reason.defect.error).annotate(Cause.reasonAnnotations(reason))
+    : reason
 }
 
 /**
@@ -1053,8 +1066,8 @@ export const makeEncodedStorage: (options?: {
     // apart from the transaction's.
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       sql.withTransaction(Effect.mapError(effect, (error) => new BodyError(error))).pipe(
-        Effect.mapError((error) =>
-          error instanceof BodyError ? error.error as E : new PersistenceError({ cause: error })
+        Effect.catchCause((cause) =>
+          Effect.failCause(Cause.fromReasons(cause.reasons.map(transactionReason)) as Cause.Cause<E | PersistenceError>)
         )
       ),
 
