@@ -4230,6 +4230,7 @@ describe("Runtime", () => {
         const sent: Array<string | number> = []
         let open = true
         let closePeer: (() => void) | undefined
+        let failOn: number | undefined
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: open ? 1 : 3,
           addEventListener(type, listener) {
@@ -4239,6 +4240,10 @@ describe("Runtime", () => {
           close() {},
           send(data) {
             const frame = JSON.parse(String(data))
+            if (frame.seq !== undefined && frame.seq === failOn) {
+              failOn = undefined
+              throw new Error("send failed")
+            }
             sent.push(frame._tag === "Hello" ? frame._tag : frame.seq)
           }
         }))
@@ -4278,9 +4283,11 @@ describe("Runtime", () => {
         yield* TestClock.adjust(10)
 
         open = true
-        yield* TestClock.adjust(200)
-        // 0 is replayed state. 3 and 7 end what the reader held, and 6 and 8 are still active.
-        assert.deepStrictEqual(sent, ["Hello", 0, 3, 6, 7, 8, 9])
+        failOn = 7
+        yield* TestClock.adjust(1_000)
+        // 0 is replayed state. 3 and 7 end what the reader held, and 6 and 8
+        // are still active. 7 fails to send, so the next connection sends it.
+        assert.deepStrictEqual(sent, ["Hello", 0, 3, 6, "Hello", 0, 6, 7, 8, 9])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>

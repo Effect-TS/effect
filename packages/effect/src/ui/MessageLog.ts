@@ -2663,9 +2663,15 @@ export const socket = (url: string, options?: {
             wake.closeUnsafe()
             return wake.await
           }
+          const previous = cursor
           cursor = sent.id
           hold(sent)
-          return writer.write(sent.frame)
+          // A frame whose write fails or is cut short may not have reached the
+          // reader, so the next connection still owes it if it is a closure.
+          return Effect.onError(
+            writer.write(sent.frame),
+            () => Effect.sync(() => cursor = previous)
+          )
         })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.
