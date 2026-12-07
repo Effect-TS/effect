@@ -1926,23 +1926,7 @@ const makeSocketProtocol: Effect.Effect<
     // An encode failure dies, so the server fails only the request it belongs to.
     const write = (response: FromServerEncoded) =>
       Effect.suspend(() => {
-        let encoded: Uint8Array | string | undefined
-        try {
-          encoded = parser.encode(response)
-        } catch (cause) {
-          if (response._tag !== "Defect") throw cause
-          // The defect was the last way to end the client's requests, so the
-          // connection is closed instead.
-          return Effect.andThen(
-            Effect.annotateLogs(Effect.logError("Failed to send RPC defect, closing the connection", cause), {
-              module: "RpcServer",
-              method: "makeSocketProtocol"
-            }),
-            Effect.ignore(
-              writer.write(new Socket.CloseEvent(Predicate.isTagged(cause, "MaxBufferSizeExceeded") ? 1009 : 1011))
-            )
-          )
-        }
+        const encoded = parser.encode(response)
         return encoded === undefined ? Effect.void : Effect.orDie(writer.write(encoded))
       })
     clients.set(id, { write })
@@ -1968,22 +1952,14 @@ const makeSocketProtocol: Effect.Effect<
         // A rejected frame leaves the rest of the stream unframed, so the
         // connection is closed. Other decode errors only lose their message.
         // The defect reaches the client on transports without close codes,
-        // such as TCP. If it is over a small frame size limit, only its
-        // message is sent.
+        // such as TCP.
         const code = Predicate.isTagged(cause, "MaxBufferSizeExceeded")
           ? 1009
           : Schema.isSchemaError(cause)
           ? 1002
           : undefined
-        const encodeDefect = (defect: unknown) => parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(defect)))!
         const sendDefect = Effect.try({
-          try: () => {
-            try {
-              return encodeDefect(cause)
-            } catch {
-              return encodeDefect(Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause))
-            }
-          },
+          try: () => parser.encode(ResponseDefectEncoded(encodeDefectUnsafe(cause)))!,
           catch: constVoid
         }).pipe(Effect.flatMap(writer.write), Effect.ignore)
         return Effect.logError("Error decoding RPC message", cause).pipe(

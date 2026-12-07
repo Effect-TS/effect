@@ -417,15 +417,15 @@ describe("SocketRunner", () => {
   )
 
   // TCP has no close codes, so the runner's size error has to reach the caller
-  // even when the limit is too small for its usual defect.
+  // even when the limit is too small to carry it.
   it.live(
     "a request the runner rejects with a tiny limit fails the call",
     () =>
       Effect.gen(function*() {
-        const port = yield* startRunner(FrameEntityLayer, RpcSerialization.layerSchemaBinary({ maxFrameSize: 96 }))
+        const port = yield* startRunner(FrameEntityLayer, RpcSerialization.layerSchemaBinary({ maxFrameSize: 64 }))
         yield* Effect.gen(function*() {
           const client = (yield* FrameEntity.client)("frame-entity")
-          yield* failsWithFrameTooLarge(client.Echo({ text: "" }), 96)
+          yield* failsWithFrameTooLarge(client.Echo({ text: "" }), 64)
         }).pipe(
           Effect.provide(makeConfiguredClientLayer(port, undefined, "unbounded")),
           Effect.scoped

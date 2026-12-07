@@ -144,13 +144,23 @@ export class JsonRpcDecodeError extends Data.TaggedError("JsonRpcDecodeError")<{
 export interface StreamOptions {
   /**
    * Maximum number of bytes or string code units in one frame, enforced when
-   * decoding and encoding. The default is 16 MiB. Use `"unbounded"` to
-   * disable the limit.
+   * decoding and encoding. A connection-wide `Defect` is still written over
+   * it, so the peer learns why its requests ended. The default is 16 MiB. Use
+   * `"unbounded"` to disable the limit.
    */
   readonly maxBufferSize?: number | "unbounded" | undefined
 }
 
 const defaultMaxBufferSize = 16 * 1024 * 1024
+
+// A message that ends every request on the connection, an RPC `Defect` or a
+// JSON-RPC error with a null id, is written over the size limit. It is the
+// last way to end the peer's requests, and a peer that cannot read it fails
+// them with its own size error instead.
+const isConnectionError = (value: unknown): boolean =>
+  Predicate.isObject(value) &&
+  ((value as { _tag?: unknown })._tag === "Defect" ||
+    ((value as { id?: unknown }).id === null && Object.hasOwn(value, "error")))
 
 const isBufferSizeExceeded = (
   bufferSize: number,
@@ -203,10 +213,11 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
         decoder = undefined
         throw new MaxBufferSizeExceeded({ maxBufferSize })
       }
-      // A line the peer's parser would reject is never written.
+      // A line the peer's parser would reject is never written, except a
+      // connection error. See `isConnectionError`.
       const encodeLine = (value: unknown): string => {
         const line = JSON.stringify(value)
-        if (isBufferSizeExceeded(line.length, maxBufferSize)) {
+        if (isBufferSizeExceeded(line.length, maxBufferSize) && !isConnectionError(value)) {
           throw new MaxBufferSizeExceeded({ maxBufferSize })
         }
         return line + "\n"
@@ -730,6 +741,9 @@ const makeSchemaBinary = (options?: {
     makeUnsafe: () => {
       const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
       const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
+      // A `Defect` frame holds no dictionary strings, so an unbounded encoder
+      // can write it over the limit. See `isConnectionError`.
+      let defectEncoder: SchemaBinary.Encoder | undefined
       // Report frame size errors as NDJSON does, so transports handle both alike.
       const rethrow = (e: unknown): never => {
         if (
@@ -750,7 +764,11 @@ const makeSchemaBinary = (options?: {
         },
         encode: (response) => {
           try {
-            if (!Array.isArray(response)) return encoder.encode(response)
+            if (!Array.isArray(response)) {
+              return (response as RpcMessage.FromServerEncoded)._tag === "Defect" && maxFrameSize !== undefined
+                ? (defectEncoder ??= SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)).encode(response)
+                : encoder.encode(response)
+            }
             return response.length === 0 ? undefined : encoder.encodeMany(response)
           } catch (e) {
             return rethrow(e)
@@ -833,8 +851,9 @@ export const layerNdJsonRpc = (options?: {
  * RPC serialization layer that uses SchemaBinary with fingerprinted RPC
  * envelopes. Payload fingerprints are disabled by default to support compatible
  * schema evolution. Frames default to a 16 MiB maximum size, checked when
- * decoding and encoding; a frame over it throws `MaxBufferSizeExceeded`. Use
- * `"unbounded"` to disable the frame-size limit.
+ * decoding and encoding; a frame over it throws `MaxBufferSizeExceeded`. A
+ * connection-wide `Defect` is still written over it, so the peer learns why
+ * its requests ended. Use `"unbounded"` to disable the frame-size limit.
  *
  * @stability unstable
  * @category layers

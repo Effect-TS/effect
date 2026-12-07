@@ -392,6 +392,20 @@ describe("RpcSerialization", () => {
     assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
   })
 
+  // A peer that cannot read it fails its requests with its own size error.
+  it.effect("writes a connection-wide Defect over the size limit", () =>
+    Effect.forEach([
+      RpcSerialization.layerNdjsonWith({ maxBufferSize: 16 }),
+      RpcSerialization.layerNdJsonRpc({ maxBufferSize: 16 }),
+      RpcSerialization.layerSchemaBinary({ maxFrameSize: 16 })
+    ], (layer) =>
+      Effect.gen(function*() {
+        const serialization = yield* RpcSerialization.RpcSerialization
+        const defect = Schema.encodeSync(serialization.codecFor(Schema.Defect()))("x".repeat(64))
+        const encoded = serialization.makeUnsafe().encode({ _tag: "Defect", defect })!
+        assert.isAbove(encoded.length, 64)
+      }).pipe(Effect.provide(layer)), { discard: true }))
+
   it("ndJsonRpc keeps a batch whose response line is over maxBufferSize", () => {
     const parser = RpcSerialization.ndJsonRpc({ maxBufferSize: 100 }).makeUnsafe()
     parser.decode("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]\n")

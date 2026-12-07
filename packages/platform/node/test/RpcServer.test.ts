@@ -484,7 +484,7 @@ describe("RpcServer", () => {
       )
 
     // The failure arrives before the client's 5 second ping timeout.
-    const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
+    const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>, limit = 1024) {
       const exit = yield* effect.pipe(
         Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
         Effect.exit
@@ -495,7 +495,7 @@ describe("RpcServer", () => {
       const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "RpcClientDefect"
         ? error.reason.cause
         : error
-      assert.include(String(reason), "maximum size of 1024")
+      assert.include(String(reason), `maximum size of ${limit}`)
     })
 
     it.live("a frame over the limit fails only its own call", () =>
@@ -581,18 +581,15 @@ describe("RpcServer", () => {
     }
 
     // 96 bytes fit a request and a pong, but not the defect for the reply.
-    it.live("a reply whose error is also over the limit closes the connection", () =>
-      Effect.gen(function*() {
-        const client = yield* RpcClient.make(group)
-        const exit = yield* client.Big().pipe(
-          Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
-          Effect.exit
-        )
-        assert(Exit.isFailure(exit))
-        const error = Cause.squash(exit.cause)
-        // TCP has no close codes, so the client sees a plain close.
-        assert(error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketCloseError")
-      }).pipe(Effect.provide(makeLayer({ server: 96, client: 96 })), Effect.scoped), { timeout: 30_000 })
+    it.live(
+      "a reply whose error is also over the limit fails the call with a size error",
+      () =>
+        Effect.gen(function*() {
+          const client = yield* RpcClient.make(group)
+          yield* failsWithFrameTooLarge(client.Big(), 96)
+        }).pipe(Effect.provide(makeLayer({ server: 96, client: 96 })), Effect.scoped),
+      { timeout: 30_000 }
+    )
   })
 })
 

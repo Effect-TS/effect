@@ -1348,9 +1348,10 @@ describe("RpcServer", () => {
       yield* Deferred.await(completed)
 
       assert.deepStrictEqual(handledChunks, ["12", "34", "5"])
-      // The defect line is itself over the limit, so only the close is written.
-      assert.strictEqual(writes.length, 1)
-      const closeEvent = writes[0]
+      // The defect is written over the limit, so the client learns why before the close.
+      assert.strictEqual(writes.length, 2)
+      assert.include(writes[0] as string, "MaxBufferSizeExceeded")
+      const closeEvent = writes[1]
       assert(Socket.isCloseEvent(closeEvent))
       assert.strictEqual(closeEvent.code, 1009)
     }))
