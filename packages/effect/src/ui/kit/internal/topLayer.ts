@@ -1,26 +1,6 @@
 import { flag, withStyle } from "./attributes.ts"
-import { activeOf, isHTMLElement } from "./dom.ts"
 
 const kept = new Set<HTMLElement>()
-// The trigger each popup was last shown from, once the browser took it.
-const sources = new WeakMap<HTMLElement, HTMLElement>()
-// Whether the browser reads `source`, once a popup shows from a trigger.
-let takesSource: boolean | undefined
-
-// Showing a popover from its trigger puts it just after the trigger in Tab
-// order.
-const show = (element: HTMLElement, source: HTMLElement | undefined): void => {
-  if (source === undefined) return element.showPopover()
-  let read = false
-  element.showPopover({
-    get source() {
-      read = true
-      return source
-    }
-  })
-  takesSource = read
-  if (read) sources.set(element, source)
-}
 
 const showing = (element: HTMLElement): boolean => {
   try {
@@ -51,59 +31,20 @@ export const raiseAbove = (shown: Element): void => {
     ) continue
     // Showing it again puts it last in the top layer, above `shown`. In one
     // task it keeps its animations and focus.
-    const source = sources.get(element)
     element.hidePopover()
-    show(element, source)
+    element.showPopover()
   }
 }
 
-// Whether Tab order puts `popup` just after `trigger` without script.
-export const followsTrigger = (popup: HTMLElement, trigger: HTMLElement | null): trigger is HTMLElement =>
-  trigger !== null && showing(popup) && sources.get(popup) === trigger
-
-// Shows a top-layer popup again from its trigger each time it shows,
-// keeping its focus and the kept layers above it. Call the result when the
-// trigger changes. `trigger` returns null to leave the popup as it is.
-export const showFrom = (
-  popup: HTMLElement,
-  trigger: () => HTMLElement | null,
-  signal: AbortSignal
-): () => void => {
-  const link = () => {
-    const source = trigger()
-    if (
-      signal.aborted || source === null || takesSource === false ||
-      !showing(popup) || sources.get(popup) === source
-    ) return
-    const focused = activeOf(popup.ownerDocument)
-    popup.hidePopover()
-    show(popup, source)
-    raiseAbove(popup)
-    // Showing again focuses an `autofocus` field.
-    if (isHTMLElement(focused) && activeOf(popup.ownerDocument) !== focused) {
-      focused.focus({ preventScroll: true })
-    }
-  }
-  if (!popup.hasAttribute("popover")) return link
-  popup.addEventListener("beforetoggle", (event) => {
-    if ((event as ToggleEvent).newState === "open") queueMicrotask(link)
-    else sources.delete(popup)
-  }, { signal })
-  link()
-  return link
-}
-
-// A view transition can delay showing the portal until after its mount starts.
-// Raise kept elements only after the portal enters the top layer.
+// A view transition can delay showing the portal until after its mount starts,
+// and a new source shows it again. Raise kept elements each time the portal
+// enters the top layer.
 export const raiseAboveShown = (shown: Element, signal: AbortSignal): void => {
   if (!shown.hasAttribute("popover")) return
-  if (showing(shown as HTMLElement)) return raiseAbove(shown)
-  const opens = (event: Event) => {
-    if ((event as ToggleEvent).newState !== "open") return
-    shown.removeEventListener("beforetoggle", opens)
-    queueMicrotask(() => raiseAbove(shown))
-  }
-  shown.addEventListener("beforetoggle", opens, { signal })
+  if (showing(shown as HTMLElement)) raiseAbove(shown)
+  shown.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState === "open") queueMicrotask(() => raiseAbove(shown))
+  }, { signal })
 }
 
 const boxReset =
@@ -121,16 +62,21 @@ export const dialogPortal = "[data-dialog-portal]"
 
 export const atDocumentOrigin = "position:absolute;inset:0 auto auto 0"
 
-// A popup in the top layer is a manual popover. One drawn in place, with
-// `topLayer: false`, is an ordinary element, `hidden` while it doesn't show.
+// A popup in the top layer is a manual popover, shown from `source`, an id.
+// One drawn in place, with `topLayer: false`, is an ordinary element,
+// `hidden` while it doesn't show.
 export const layered = <
   B extends {
     readonly attr: (name: string, value: string | undefined) => B
-    readonly popover: (mode: "manual", open: boolean) => B
+    readonly popover: (
+      mode: "manual",
+      open: boolean,
+      options?: { readonly source?: string | undefined }
+    ) => B
   }
->(builder: B, topLayer: boolean, shown: boolean): B =>
+>(builder: B, topLayer: boolean, shown: boolean, source?: string): B =>
   topLayer
-    ? builder.popover("manual", shown)
+    ? builder.popover("manual", shown, { source })
     : builder.attr("hidden", flag(!shown))
 
 // The box of a portal drawn in place: no box of its own, and no containing

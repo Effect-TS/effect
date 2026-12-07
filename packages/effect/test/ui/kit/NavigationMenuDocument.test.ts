@@ -179,30 +179,38 @@ describe("NavigationMenu panels in a document", { concurrent: false }, () => {
       assert.strictEqual(focused(), "products-first")
       assert.isTrue(key("Tab", { shiftKey: true }))
       assert.strictEqual(focused(), "products")
-      // Past the panel's end, the browser takes Tab on from the trigger, here
-      // to Solutions.
       byId("products-last").focus()
-      assert.isFalse(key("Tab"))
-      assert.strictEqual(focused(), "products")
-      byId("solutions").focus()
+      assert.isTrue(key("Tab"))
+      assert.strictEqual(focused(), "solutions")
       yield* tick
       yield* tick
       assert.deepStrictEqual(log().slice(1), ["RequestedClose focus-out"])
 
-      // From Docs, the browser's Tab skips the panel it would step into next.
       assert.isTrue(key("ArrowDown"))
       yield* tick
       yield* tick
       key("ArrowRight")
       assert.strictEqual(focused(), "docs")
-      assert.isFalse(key("Tab"))
-      assert.isNotNull(byId("solutions-first").closest("[inert]"))
-      byId("outside").focus()
+      assert.isTrue(key("Tab"))
+      assert.strictEqual(focused(), "outside")
       yield* tick
       assert.deepStrictEqual(log().slice(2), [
         "RequestedOpen solutions list-navigation",
         "RequestedClose focus-out"
       ])
+
+      // With nothing after Docs, Tab leaves the page, skipping the panel the
+      // browser would step into next.
+      byId("outside").tabIndex = -1
+      byId("solutions").focus()
+      assert.isTrue(key("ArrowDown"))
+      yield* tick
+      yield* tick
+      key("ArrowRight")
+      assert.isFalse(key("Tab"))
+      assert.isNotNull(byId("solutions-first").closest("[inert]"))
+      yield* tick
+      assert.isNull(byId("solutions-first").closest("[inert]"))
     }))
 
   it.effect("Escape in the panel returns focus to its trigger, and an outside press closes it without moving focus there", () =>

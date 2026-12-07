@@ -369,6 +369,16 @@ export const makeHost = (
     element.removeAttribute("popover")
     element.toggleAttribute(name, (want === true) === (name === "open"))
   }
+  // The id of the element each popover shows from, and the popovers to show
+  // again because it changed while they showed.
+  const popoverSources = new WeakMap<globalThis.Node, string>()
+  const popoversToMove = new Set<HTMLElement>()
+  const showPopover = (element: HTMLElement) => {
+    const id = popoverSources.get(element)
+    const root = element.getRootNode() as globalThis.Document | globalThis.ShadowRoot
+    const source = id === undefined ? null : root.getElementById(id)
+    keepingScroll(() => source === null ? element.showPopover() : element.showPopover({ source }))
+  }
   const applyPopover = (element: HTMLElement, want: unknown, now?: boolean) => {
     if (want !== true) {
       popoversToShow.delete(element)
@@ -377,7 +387,16 @@ export const makeHost = (
     else if (
       element.isConnected && element.hasAttribute("popover") &&
       !matches(element, ":popover-open")
-    ) keepingScroll(() => element.showPopover())
+    ) showPopover(element)
+  }
+  // Showing a popover again from its new source keeps focus where it is.
+  const movePopover = (element: HTMLElement) => {
+    if (!element.isConnected || !matches(element, ":popover-open")) return
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    element.hidePopover()
+    showPopover(element)
+    if (focused?.isConnected && !focused.matches(":focus")) (focused as HTMLElement).focus({ preventScroll: true })
   }
 
   const restoreNode = (node: globalThis.Node) => {
@@ -945,6 +964,15 @@ export const makeHost = (
     },
     setProp(node, name, value) {
       const element = node as any
+      if (name === "popoverSource") {
+        const id = typeof value === "string" ? value : undefined
+        if (id === popoverSources.get(node)) return
+        if (id === undefined) return void popoverSources.delete(node)
+        popoverSources.set(node, id)
+        // A popover shows from one source until it shows again.
+        if (matches(element, ":popover-open")) popoversToMove.add(element)
+        return
+      }
       if (
         name === "popoverOpen" &&
         (inPlace.has(node) || !element.showPopover || !element.hidePopover)
@@ -1098,6 +1126,10 @@ export const makeHost = (
         else if (written.get(element)?.get("popoverOpen") === true) {
           popoversToShow.add(element)
         } else applyPopover(element, false)
+      }
+      if (!held) {
+        for (const element of popoversToMove) movePopover(element)
+        popoversToMove.clear()
       }
       if (popoversToShow.size > 0) {
         const popovers = inOrder([...popoversToShow])

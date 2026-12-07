@@ -4,28 +4,17 @@ import { BrowserHost, Html } from "effect/ui/html"
 import { Popover, PopoverTrigger, ToastProvider } from "effect/ui/kit"
 
 const search = new URLSearchParams(location.search)
-// The page's elements in order, such as `?order=a,popup,b`.
-const order = (search.get("order") ?? "a,b,c,popup").split(",")
-// What the popup holds after its Close button, such as `?inner=shadow`.
-const inner = search.get("inner")
-// With `?inplace`, the portal is drawn in place, where script keeps Tab order.
-const topLayer = !search.has("inplace")
 // With `?toast`, a toast viewport kept on top covers the whole window.
 const toast = search.has("toast")
-// With `?modal`, the popover is modal.
-// With `?keep`, the portal stays mounted while closed.
-// With `?hold`, the owner keeps the popover open on a close request. The
-// check counts the requests through this global.
-const requests = { close: 0 }
-Object.assign(globalThis, { requests })
+// With `?hold`, the owner keeps the popover open on a close request.
+const hold = search.has("hold")
 
 const Message = UiSchema.TaggedEnum({
   RequestedOpen: { triggerId: Schema.NullOr(Schema.String) },
   RequestedClose: {}
 })
 
-// Detached triggers and a non-modal popover, by default A, B and C, then the
-// popover's portal.
+// Detached triggers A, B and C, then a non-modal popover's portal.
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({}),
@@ -35,55 +24,36 @@ const Page = Html.component({
   init: () => ({ active: null }),
   update: {
     RequestedOpen: ($, { triggerId }) => $.evolve({ active: triggerId }),
-    RequestedClose: ($) => $.evolve({ active: null })
+    RequestedClose: ($) => hold ? $.model : $.evolve({ active: null })
   },
   view: (h, model) => {
-    const page = h.div(...order.map((id) =>
-      id === "shadow"
-        // A button in a closed shadow root, which script can't list.
-        ? h.el("shadow-button").attr("id", id)
-        : id !== "popup"
-        ? PopoverTrigger(h, {
+    const page = h.div(
+      ...["a", "b", "c"].map((id) =>
+        PopoverTrigger(h, {
           element: h.button.attr("id", id),
           props: { open: model.active === id, popupId: "popup" }
         }).children(id.toUpperCase())
-        : Popover(h, {
-          props: {
-            id: "popup",
-            open: model.active !== null,
-            triggerId: model.active,
-            topLayer,
-            keepMounted: search.has("keep"),
-            modal: search.has("modal")
-          },
-          onEmit: {
-            RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
-            RequestedClose: () => {
-              requests.close++
-              return search.has("hold") ? undefined : Message.RequestedClose()
-            },
-            Settled: () => undefined
-          },
-          view: (popover) =>
-            h.div(
-              popover.portal(h.div)?.children(
-                popover.positioner(h.div).children(
-                  popover.popup(h.div).children(
-                    popover.title(h.h2).children("Popup"),
-                    popover.close(h.button.attr("id", "close")).children("Close"),
-                    inner === "shadow"
-                      ? h.el("shadow-button").attr("id", "inner")
-                      : inner === "details"
-                      // Chromium's Tab reaches a `<details>` without a
-                      // summary, but script can't focus it.
-                      ? h.details.attr("id", "inner").children(h.div.children("Details"))
-                      : null
-                  )
+      ),
+      Popover(h, {
+        props: { id: "popup", open: model.active !== null, triggerId: model.active },
+        onEmit: {
+          RequestedOpen: ({ triggerId }) => Message.RequestedOpen({ triggerId }),
+          RequestedClose: () => Message.RequestedClose(),
+          Settled: () => undefined
+        },
+        view: (popover) =>
+          h.div(
+            popover.portal(h.div)?.children(
+              popover.positioner(h.div).children(
+                popover.popup(h.div).children(
+                  popover.title(h.h2).children("Popup"),
+                  popover.close(h.button.attr("id", "close")).children("Close")
                 )
               )
             )
-        })
-    ))
+          )
+      })
+    )
     return toast
       ? ToastProvider(h, {
         view: (toastProvider) =>
@@ -100,15 +70,6 @@ const Page = Html.component({
       : page
   }
 })
-
-customElements.define(
-  "shadow-button",
-  class extends HTMLElement {
-    connectedCallback() {
-      this.attachShadow({ mode: "closed" }).append(document.createElement("button"))
-    }
-  }
-)
 
 BrowserHost.mount(Page, {}, document.getElementById("root")!).pipe(
   Layer.launch,

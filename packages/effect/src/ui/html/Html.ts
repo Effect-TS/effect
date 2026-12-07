@@ -1342,10 +1342,22 @@ export class VoidElement<
    * layer or light dismiss: `open` sets a `dialog`'s `open` attribute or
    * clears another element's `hidden`.
    *
+   * `source` is the id of the element the popover shows from, such as the
+   * button that opens it, in the popover's document or shadow root. The
+   * browser puts the popover just after it in Tab order and makes it the
+   * popover's implicit anchor. A new `source` while the popover shows
+   * shows it again from there, and focus stays where it is. Browsers
+   * without `showPopover({ source })` ignore it.
+   *
    * @since 4.2.0
    */
-  popover(mode: PopoverMode, open: boolean): this {
-    return this.attr("popover", mode).prop("popoverOpen", open)
+  popover(
+    mode: PopoverMode,
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
+  ): this {
+    const popover = this.attr("popover", mode).prop("popoverOpen", open)
+    return options?.source === undefined ? popover : popover.prop("popoverSource", options.source)
   }
   /**
    * Makes this element a drag source carrying `data`, strings by type such
@@ -2371,7 +2383,8 @@ export interface CustomElementBuilder<
   popover(
     this: Undeclared<P, "popover">,
     mode: PopoverMode,
-    open: boolean
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
   ): this
   draggable(
     this: Undeclared<P, "draggable">,

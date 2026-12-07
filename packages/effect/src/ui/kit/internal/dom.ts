@@ -1,5 +1,3 @@
-import { visuallyHidden } from "./attributes.ts"
-
 export const isElement = (node: unknown): node is Element => (node as Node | null)?.nodeType === 1
 
 export const composedParent = (node: Node): Node | null => node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null
@@ -259,117 +257,18 @@ const tabOrder = (element: HTMLElement): number => {
 
 const tabbable = (element: HTMLElement): boolean => tabOrder(element) >= 0 && focusable(element) && !radioOut(element)
 
-export const tabbablesIn = (root: ParentNode): Array<HTMLElement> =>
+export const tabbablesIn = (root: Element): Array<HTMLElement> =>
   Array.from(root.querySelectorAll<HTMLElement>(tabbableSelector))
     .filter(tabbable)
 
 // The Tab stops in `root`, in Tab order: positive `tabindex` first.
-export const tabStopsIn = (root: ParentNode): Array<HTMLElement> => {
+export const tabStopsIn = (root: Element): Array<HTMLElement> => {
   const found = tabbablesIn(root)
   return [
     ...found.filter((element) => tabOrder(element) > 0)
       .sort((a, b) => tabOrder(a) - tabOrder(b)),
     ...found.filter((element) => tabOrder(element) === 0)
   ]
-}
-
-// The index in `stops` Tab moves to from `from`: the next or previous one
-// when `from` is a stop, or else the first one after it in the document or
-// the last one before it.
-const stepIn = (
-  stops: ReadonlyArray<HTMLElement>,
-  from: Element,
-  back: boolean
-): number => {
-  const at = stops.indexOf(from as HTMLElement)
-  if (at !== -1) return back ? at - 1 : at + 1
-  const later = stops.findIndex((stop) => (from.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
-  const slot = later === -1 ? stops.length : later
-  return back ? slot - 1 : slot
-}
-
-const skipping = new WeakMap<HTMLElement, () => void>()
-
-// Keeps `node`, a portal drawn elsewhere, just after `trigger` in Tab
-// order. Script takes only the steps across the panel's edges, and the
-// browser the rest. Returns whether Tab goes on from the panel or its
-// trigger to the page. `handOff` focuses stops without it counting as focus
-// leaving.
-export const bridgeTab = (
-  node: HTMLElement,
-  trigger: HTMLElement | null,
-  event: KeyboardEvent,
-  handOff: (element: HTMLElement) => void = (element) => element.focus()
-): boolean => {
-  skipping.get(node)?.()
-  const document = node.ownerDocument
-  const focused = focusedOf(node)
-  const back = event.shiftKey
-  const panel = tabStopsIn(node)
-  const takes = (element: HTMLElement) => {
-    handOff(element)
-    return focusedOf(node) === element
-  }
-  // The browser skips the panel where it is drawn until the key's default
-  // action has run, or the next key comes first.
-  const skip = () => {
-    if (node.inert) return
-    node.inert = true
-    const end = () => {
-      if (skipping.get(node) !== end) return
-      skipping.delete(node)
-      node.inert = false
-    }
-    skipping.set(node, end)
-    setTimeout(end, 0)
-  }
-  if (focused !== null && node.contains(focused)) {
-    if (panel[stepIn(panel, focused, back)] !== undefined) return false
-    if (trigger === null) return true
-    if (back) {
-      if (takes(trigger)) event.preventDefault()
-      return false
-    }
-    // Past the panel's end, Tab goes on from the trigger.
-    if (takes(trigger)) skip()
-    return true
-  }
-  if (trigger === null) return false
-  const first = panel[0]
-  const last = panel.at(-1)
-  if (focused === trigger) {
-    if (back || first === undefined) {
-      skip()
-      return true
-    }
-    if (takes(first)) event.preventDefault()
-    else {
-      // Chromium can't focus a `<details>` without a summary from script,
-      // only with Tab, so Tab runs from a stop just before it.
-      const stop = document.createElement("span")
-      stop.tabIndex = 0
-      first.before(stop)
-      handOff(stop)
-      setTimeout(() => stop.remove(), 0)
-    }
-    return false
-  }
-  skip()
-  if (back && last !== undefined) {
-    // Shift+Tab from the stop after the trigger reaches a stop just after
-    // it, which hands focus to the panel's last stop.
-    const stop = document.createElement("span")
-    stop.tabIndex = 0
-    stop.style.cssText = visuallyHidden
-    stop.addEventListener("focus", () => {
-      stop.remove()
-      skipping.get(node)?.()
-      takes(last)
-    }, { once: true })
-    trigger.after(stop)
-    setTimeout(() => stop.remove(), 0)
-  }
-  return false
 }
 
 // Moves focus itself, as the browser's next stop after a positive
