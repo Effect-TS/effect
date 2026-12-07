@@ -2357,13 +2357,10 @@ const opensOf = (entry: WireEntry, slot: string): Array<string> | undefined => {
       return opens
     }
     case "CommandStarted":
-      return ["", slot]
     case "MountStarted":
-      return ["", "mount/" + entry.seq]
     case "SubscriptionStarted":
-      return ["", "sub/" + entry.key]
     case "LayerPending":
-      return ["", "layer"]
+      return ["", slot]
     default:
       return undefined
   }
@@ -2375,11 +2372,8 @@ const closesOf = (entry: WireEntry, slot: string): string | undefined => {
       return ""
     case "LayerReady":
     case "LayerFailed":
-      return "layer"
     case "SubscriptionStopped":
-      return "sub/" + entry.key
     case "MountEnded":
-      return "mount/" + entry.started
     case "Failed":
     case "CommandEnded":
     case "CommandInterrupted":
@@ -2403,6 +2397,17 @@ const slotOf = (entry: WireEntry): string => {
       return "props"
     case "QueryChanged":
       return "query/" + entry.name
+    case "LayerPending":
+    case "LayerReady":
+    case "LayerFailed":
+      return "layer"
+    case "SubscriptionStarted":
+    case "SubscriptionStopped":
+      return "sub/" + entry.key
+    case "MountStarted":
+      return "mount/" + entry.seq
+    case "MountEnded":
+      return "mount/" + entry.started
     case "Failed":
     case "CommandStarted":
     case "CommandEnded":
@@ -2425,16 +2430,17 @@ const slotOf = (entry: WireEntry): string => {
  * Entries are encoded by `makeEncoded`. The Layer keeps the last `buffer`
  * frames (1,000 by default), up to about 8 MiB of them, which every new
  * connection receives after its `Hello`. It also retains older frames needed
- * to reconstruct mounted instances, their current state, and waiting or
- * running commands. Retained command outcomes prevent completed commands from
- * appearing as waiting. Older history may be missing.
+ * to reconstruct mounted instances, their current state, waiting or running
+ * commands, and pending Layers, active Subscriptions and running mounts.
+ * Retained command outcomes prevent completed commands from appearing as
+ * waiting. Older history may be missing.
  *
  * Frames are sent as the WebSocket drains, waiting while it holds 1 MiB or
  * more. A frame that leaves the buffer before it was sent is skipped, and the
  * connection continues with the retained frames it hasn't sent, so a slow
  * reader receives the latest state with gaps in its history. Ends of what it
  * already holds open, such as an `Unmounted` or a command's outcome, are
- * kept until they are sent.
+ * kept until they are sent, on the next connection if this one is lost.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2471,8 +2477,7 @@ export const socket = (url: string, options?: {
         host: options?.host ?? "browser"
       })
 
-      // The current connection. It has written every frame up to `cursor`.
-      let connected = false
+      // The current connection has written every frame up to `cursor`.
       let cursor = 0
       // Set when a frame leaves `replay` unsent, so `backlog` must be rebuilt.
       let stale = true
@@ -2480,12 +2485,16 @@ export const socket = (url: string, options?: {
       let backlog: Array<Sent> = []
       let backlogAt = 0
       // Frames that left `replay` unsent and close what the reader holds open.
+      // They and `held` outlive a connection, as the server keeps its state.
       let closures: Array<Sent> = []
-      // What the reader holds open per instance, as named by `Sent.opens`.
-      let held = new Map<string, Set<string>>()
+      // What the reader holds open per instance, as named by `Sent.opens`,
+      // less what `closures` will close.
+      const held = new Map<string, Set<string>>()
       const wake = Latch.makeUnsafe(false)
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
+      const isStart = (tag: WireEntry["_tag"]) =>
+        tag === "LayerPending" || tag === "SubscriptionStarted" || tag === "MountStarted"
       const issues = (owner: string, slot: string) => {
         for (const run of pending.get(owner) ?? []) {
           if (run.startsWith(slot + "/")) return true
@@ -2498,6 +2507,8 @@ export const socket = (url: string, options?: {
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
         if (tag === "Unmounted") return void live.delete(owner)
         let kept = live.get(owner)
+        // A Layer can be pending before the instance logs any state.
+        if (kept === undefined && isStart(tag)) live.set(owner, kept = new Map())
         if (isState(tag)) {
           if (kept === undefined) live.set(owner, kept = new Map())
           // State frames include props and query results, superseding earlier
@@ -2521,42 +2532,47 @@ export const socket = (url: string, options?: {
           return
         } else if (
           tag === "CommandStarted" || tag === "PropsChanged" ||
-          tag === "QueryChanged" ||
+          tag === "QueryChanged" || isStart(tag) ||
           // A run's end is kept while the frame that issued it is, so
           // replaying that frame doesn't open the run again.
-          kept.has(slot.slice(0, slot.indexOf("/")))
+          (/^\d/.test(slot) && kept.has(slot.slice(0, slot.indexOf("/"))))
         ) kept.set(slot, sent)
         else kept.delete(slot)
       }
 
+      // Whether `sent` closes something the reader holds, which it no longer does.
+      const release = ({ owner, closes }: Sent): boolean => {
+        const open = held.get(owner)
+        if (open === undefined || closes === undefined || !open.has(closes)) {
+          return false
+        }
+        // An unmount closes the instance, its Layer and its Subscriptions,
+        // and leaves its runs and mounts to end on their own.
+        if (closes === "") {
+          for (const key of open) {
+            if (key === "" || key === "layer" || key.startsWith("sub/")) {
+              open.delete(key)
+            }
+          }
+        } else open.delete(closes)
+        if (open.size === 0) held.delete(owner)
+        return true
+      }
+
       const evict = (sent: Sent) => {
-        if (connected && sent.id > cursor) {
+        if (sent.id > cursor) {
           stale = true
           backlog = []
-          if (
-            sent.closes !== undefined && held.get(sent.owner)?.has(sent.closes)
-          ) closures.push(sent)
+          if (release(sent)) closures.push(sent)
         }
         keep(sent)
       }
 
-      const hold = ({ owner, opens, closes }: Sent) => {
-        let open = held.get(owner)
-        if (opens !== undefined) {
-          if (open === undefined) held.set(owner, open = new Set())
-          for (const key of opens) open.add(key)
-        } else if (open !== undefined && closes !== undefined) {
-          // An unmount closes the instance, its Layer and its Subscriptions,
-          // and leaves its runs and mounts to end on their own.
-          if (closes === "") {
-            for (const key of open) {
-              if (key === "" || key === "layer" || key.startsWith("sub/")) {
-                open.delete(key)
-              }
-            }
-          } else open.delete(closes)
-          if (open.size === 0) held.delete(owner)
-        }
+      const hold = (sent: Sent) => {
+        if (sent.opens === undefined) return void release(sent)
+        let open = held.get(sent.owner)
+        if (open === undefined) held.set(sent.owner, open = new Set())
+        for (const key of sent.opens) open.add(key)
       }
 
       const next = (): Sent | undefined => {
@@ -2635,7 +2651,7 @@ export const socket = (url: string, options?: {
         })
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        connected = true
+        closures = closures.filter((sent) => sent.id > cursor)
         cursor = 0
         stale = true
         yield* writer.write(hello)
@@ -2656,15 +2672,7 @@ export const socket = (url: string, options?: {
           Effect.forever(send, { disableYield: true }),
           Effect.forever(reader.pull)
         )
-      }).pipe(
-        Effect.scoped,
-        Effect.ensuring(Effect.sync(() => {
-          connected = false
-          backlog = []
-          closures = []
-          held = new Map()
-        }))
-      )
+      }).pipe(Effect.scoped)
 
       let warned = false
       yield* connection.pipe(

@@ -968,7 +968,8 @@ const isPausable = (ws: WebSocketLike): ws is WebSocketLike & Pausable =>
  * than the socket writes lets `bufferedAmount` grow without limit. With a
  * `writeHighWaterMark`, a write that leaves `bufferedAmount` at or above it
  * waits until it falls below, checking every 16 milliseconds, or until the
- * WebSocket closes. Closing the socket never waits.
+ * WebSocket closes. A limit of 0 or less waits until the buffer is empty.
+ * Closing the socket never waits.
  *
  * **Gotchas**
  *
@@ -1223,9 +1224,10 @@ export const fromWebSocket = <RO, WS extends WebSocketLike>(
       : connect
 
     const writeHighWaterMark = options?.writeHighWaterMark
+    // An empty buffer is never full, so a limit of 0 waits for each write to drain.
     const full = (ws: WebSocketLike) =>
       writeHighWaterMark !== undefined && currentWS === ws && ws.readyState === 1 &&
-      (ws.bufferedAmount ?? 0) >= writeHighWaterMark
+      (ws.bufferedAmount ?? 0) > 0 && (ws.bufferedAmount ?? 0) >= writeHighWaterMark
     // WebSockets have no drain event, so poll `bufferedAmount`.
     const drained = (ws: WebSocketLike): Effect.Effect<void> =>
       Effect.whileLoop({

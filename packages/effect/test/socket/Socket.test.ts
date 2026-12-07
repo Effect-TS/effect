@@ -280,6 +280,24 @@ describe("Socket", () => {
         yield* Fiber.join(blocked)
       }))
 
+    it.effect("sends to an empty socket with a writeHighWaterMark of 0, then waits until it drains", () =>
+      Effect.gen(function*() {
+        const ws = new TestWebSocket(Latch.makeUnsafe(false))
+        ws.readyState = 1
+        const socket = yield* Socket.fromWebSocket(Effect.succeed(ws), { writeHighWaterMark: 0 })
+        yield* socket.reader
+        const { write } = yield* socket.writer
+
+        const blocked = yield* write("ab").pipe(Effect.forkChild({ startImmediately: true }))
+        assert.strictEqual(ws.bufferedAmount, 2)
+        yield* TestClock.adjust(16)
+        assert.isUndefined(blocked.pollUnsafe())
+
+        ws.bufferedAmount = 0
+        yield* TestClock.adjust(16)
+        yield* Fiber.join(blocked)
+      }))
+
     for (
       const { closes, frames, highWaterMark, name, rejectsCloseCode, retained } of [
         { name: "byte frames", highWaterMark: 2, frames: ["a", "b", "c", "d"], retained: 3 },

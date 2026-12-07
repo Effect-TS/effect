@@ -4225,6 +4225,64 @@ describe("Runtime", () => {
         assert.deepStrictEqual(sent, [0, 1, 2, 3, 6])
       })).pipe(Effect.provide(Logger.layer([]))))
 
+    it.effect("socket sends a reconnected reader one end of what it held and the starts still active after a gap", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const sent: Array<string | number> = []
+        let open = true
+        let closePeer: (() => void) | undefined
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: open ? 1 : 3,
+          addEventListener(type, listener) {
+            if (type === "close") closePeer = () => listener({ code: 1006 })
+          },
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            const frame = JSON.parse(String(data))
+            sent.push(frame._tag === "Hello" ? frame._tag : frame.seq)
+          }
+        }))
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { buffer: 1 }).pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        const base = { at: 0, session: "s", path: "/Counter", component: Counter }
+        const mounted = {
+          ...base,
+          _tag: "Mounted",
+          props: {},
+          model: 0,
+          commands: [],
+          events: [],
+          adopted: false
+        } as const
+        const sub = { ...base, instance: 1, key: "k", name: "k", deps: undefined }
+        log.record({ ...mounted, seq: 0, instance: 1 })
+        log.record({ ...sub, _tag: "SubscriptionStarted", seq: 1 })
+        log.record({ ...mounted, seq: 2, instance: 2 })
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello", 0, 1, 2])
+
+        sent.length = 0
+        open = false
+        closePeer!()
+        yield* TestClock.adjust(10)
+        // One batch, so every frame but the last leaves the buffer unsent.
+        log.record({ ...sub, _tag: "SubscriptionStopped", seq: 3 })
+        log.record({ ...sub, _tag: "SubscriptionStarted", seq: 4 })
+        log.record({ ...sub, _tag: "SubscriptionStopped", seq: 5 })
+        log.record({ ...sub, _tag: "SubscriptionStarted", seq: 6 })
+        log.record({ ...base, _tag: "Unmounted", seq: 7, instance: 2 })
+        log.record({ ...base, _tag: "LayerPending", seq: 8, instance: 3, status: "Pending" })
+        log.record({ ...base, _tag: "PropsChanged", seq: 9, instance: 1, props: {} })
+        yield* TestClock.adjust(10)
+
+        open = true
+        yield* TestClock.adjust(200)
+        // 0 is replayed state. 3 and 7 end what the reader held, and 6 and 8 are still active.
+        assert.deepStrictEqual(sent, ["Hello", 0, 3, 6, 7, 8, 9])
+      })).pipe(Effect.provide(Logger.layer([]))))
+
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<MessageLog.Wire> = []
