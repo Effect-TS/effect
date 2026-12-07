@@ -228,7 +228,15 @@ describe("Context", () => {
     const left = Context.makeUnsafe<never>(base)
 
     strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
+    strictEqual(
+      (Context.merge(left, Context.add(Context.empty(), B, 2)) as unknown as ContextInternals).base,
+      base
+    )
+    const replaced = Context.merge(Context.add(left, B, 2), Context.make(B, 3))
+    strictEqual((replaced as unknown as ContextInternals).base, base)
+    strictEqual(Context.getUnsafe(replaced, B), 3)
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.add(Context.empty(), Cached, 1))))
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(

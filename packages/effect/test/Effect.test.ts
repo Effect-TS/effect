@@ -4300,6 +4300,42 @@ describe("Effect", () => {
   })
 
   describe("catchCauseFilter", () => {
+    it.effect("catchCause and matchCauseEffect pass only one argument to handlers", () =>
+      Effect.gen(function*() {
+        let catchArgCount = -1
+        yield* Effect.fail("boom").pipe(
+          Effect.catchCause((...args: Array<unknown>) => {
+            catchArgCount = args.length
+            return Effect.void
+          })
+        )
+        assert.strictEqual(catchArgCount, 1)
+
+        let successArgCount = -1
+        yield* Effect.succeed(1).pipe(
+          Effect.matchCauseEffect({
+            onSuccess: (...args: Array<unknown>) => {
+              successArgCount = args.length
+              return Effect.void
+            },
+            onFailure: () => Effect.void
+          })
+        )
+        assert.strictEqual(successArgCount, 1)
+
+        let failureArgCount = -1
+        yield* Effect.fail("boom").pipe(
+          Effect.matchCauseEffect({
+            onSuccess: () => Effect.void,
+            onFailure: (...args: Array<unknown>) => {
+              failureArgCount = args.length
+              return Effect.void
+            }
+          })
+        )
+        assert.strictEqual(failureArgCount, 1)
+      }))
+
     it.effect("first argument as success", () =>
       Effect.gen(function*() {
         const result = yield* Effect.catchCauseFilter(Effect.succeed(1), (_) => Result.fail(_), () => Effect.fail("e2"))

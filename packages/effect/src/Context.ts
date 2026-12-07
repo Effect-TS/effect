@@ -835,7 +835,11 @@ const emptyContext = makeUnsafe(new Map())
 export const make = <I, S>(
   key: Key<I, S>,
   service: Types.NoInfer<S>
-): Context<I> => makeUnsafe(new Map([[key.key, service]]))
+): Context<I> => {
+  const map = new Map<string, any>()
+  map.set(key.key, service)
+  return makeUnsafe(map)
+}
 
 /**
  * Adds a service to a given `Context`.
@@ -1336,14 +1340,58 @@ export const getOption: {
  * @category combining
  * @since 2.0.0
  */
+const mergeOne = <Services, R1>(
+  impl: ContextImpl<Services>,
+  key: string,
+  value: unknown
+): Context<Services | R1> => {
+  const cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) || fiberCachedKeys.has(key)
+    ? undefined
+    : impl.cacheRoot
+  if (!impl.base.has(key)) {
+    const replaced = replaceOverlay(impl.overlay, key, value)
+    if (replaced !== undefined) {
+      return makeOverlay(cacheRoot, impl.base, replaced, impl.depth, impl.maxDepth)
+    }
+    if (impl.depth < impl.maxDepth) {
+      return makeOverlay(
+        cacheRoot,
+        impl.base,
+        { key, value, parent: impl.overlay },
+        impl.depth + 1,
+        impl.maxDepth
+      )
+    }
+  }
+  const map = copyMap(impl)
+  map.set(key, value)
+  return makeFlat(cacheRoot, map, impl.maxDepth)
+}
+
 export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
   const impl = self as ContextImpl<Services>
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
+  const thatImpl = that as ContextImpl<R1>
+  if (thatImpl.base !== undefined) {
+    if (thatImpl.overlay === undefined) {
+      if (thatImpl.base.size === 0) return self as any
+      if (thatImpl.base.size === 1) {
+        const entry = thatImpl.base.entries().next().value!
+        return mergeOne(impl, entry[0], entry[1])
+      }
+    } else if (thatImpl.overlay.parent === undefined && thatImpl.base.size === 0) {
+      return mergeOne(impl, thatImpl.overlay.key, thatImpl.overlay.value)
+    }
+  }
   const right = that.mapUnsafe
   if (right.size === 0) return self as any
+  if (right.size === 1) {
+    const entry = right.entries().next().value!
+    return mergeOne(impl, entry[0], entry[1])
+  }
   // Older copies of Effect use the context itself as the root, which would
   // retain replaced services.
   let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot

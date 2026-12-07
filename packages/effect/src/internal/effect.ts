@@ -2791,24 +2791,24 @@ export const catchCause: {
   <A, E, R, B, E2, R2>(
     self: Effect.Effect<A, E, R>,
     f: (cause: NoInfer<Cause.Cause<E>>) => Effect.Effect<B, E2, R2>
-  ): Effect.Effect<A | B, E2, R | R2> => catchCauseUnary(self, f.length !== 1 ? (cause: Cause.Cause<E>) => f(cause) : f)
+  ): Effect.Effect<A | B, E2, R | R2> => new OnFailureImpl(self, f)
 )
 
-// The run loop calls a failure handler with the cause, the fiber and the exit,
-// so `catchCause` wraps handlers that do not declare exactly one parameter.
-// Internal handlers take only the cause and skip that `length` read, which is
-// slow in JavaScriptCore.
 const catchCauseUnary = <A, E, R, B, E2, R2>(
   self: Effect.Effect<A, E, R>,
   f: (cause: Cause.Cause<E>) => Effect.Effect<B, E2, R2>
 ): Effect.Effect<A | B, E2, R | R2> => new OnFailureImpl(self, f)
 const OnFailureProto = makePrimitiveProto({
   op: "OnFailure",
-  [evaluate]: evaluateCont
+  [evaluate]: evaluateCont,
+  [contE](this: any, cause) {
+    const f = this.payload
+    return f(cause)
+  }
 })
 const OnFailureImpl = function(this: any, self: Effect.Effect<any, any, any>, f: any) {
   this[args] = self
-  this[contE] = f
+  this.payload = f
 } as unknown as PrimitiveCtor<[self: Effect.Effect<any, any, any>, f: any]>
 OnFailureImpl.prototype = OnFailureProto
 
@@ -3693,17 +3693,19 @@ export const matchCauseEffect: {
       readonly onSuccess: (a: A) => Effect.Effect<A3, E3, R3>
     }
   ): Effect.Effect<A2 | A3, E2 | E3, R2 | R3 | R> =>
-    new OnSuccessAndFailureImpl(
-      self,
-      options.onSuccess.length !== 1 ? (a: A) => options.onSuccess(a) : options.onSuccess,
-      options.onFailure.length !== 1
-        ? (cause: Cause.Cause<E>) => options.onFailure(cause)
-        : options.onFailure
-    )
+    new OnSuccessAndFailureImpl(self, options.onSuccess, options.onFailure)
 )
 const OnSuccessAndFailureProto = makePrimitiveProto({
   op: "OnSuccessAndFailure",
-  [evaluate]: evaluateCont
+  [evaluate]: evaluateCont,
+  [contA](this: any, value) {
+    const f = this.onSuccess
+    return f(value)
+  },
+  [contE](this: any, cause) {
+    const f = this.onFailure
+    return f(cause)
+  }
 })
 const OnSuccessAndFailureImpl = function(
   this: any,
@@ -3712,8 +3714,8 @@ const OnSuccessAndFailureImpl = function(
   onFailure: any
 ) {
   this[args] = self
-  this[contA] = onSuccess
-  this[contE] = onFailure
+  this.onSuccess = onSuccess
+  this.onFailure = onFailure
 } as unknown as PrimitiveCtor<[self: Effect.Effect<any, any, any>, onSuccess: any, onFailure: any]>
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto
 
