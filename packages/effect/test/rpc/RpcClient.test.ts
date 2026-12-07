@@ -461,9 +461,7 @@ describe("RpcClient", () => {
         headers: []
       }).pipe(Effect.exit)
       assert(Exit.isFailure(exit))
-      const error = Cause.squash(exit.cause)
-      assert(error instanceof RpcClientError && error.reason._tag === "RpcClientDefect")
-      assert.strictEqual(error.reason.cause, defect)
+      assert.strictEqual(Cause.squash(exit.cause), defect)
       yield* protocol.send(2, { _tag: "Request", id: "healthy", tag: "Ping", payload: undefined, headers: [] })
       const late = { _tag: "Exit", requestId: "old", exit: { _tag: "Success", value: "late" } } as const
       const healthy = { _tag: "Exit", requestId: "healthy", exit: { _tag: "Success", value: "ok" } } as const

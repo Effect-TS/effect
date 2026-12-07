@@ -624,7 +624,7 @@ export class Rpcs extends RpcGroup.make(
 export interface RpcClient extends RpcClient_.FromGroup<typeof Rpcs, RpcClientError> {}
 
 const isFrameTooLarge = (error: RpcClientError): boolean =>
-  error.reason._tag === "RpcClientDefect"
+  error.reason._tag === "SocketReadError"
     ? Predicate.isTagged(error.reason.cause, "MaxBufferSizeExceeded")
     : error.reason._tag === "SocketCloseError" && error.reason.code === 1009
 

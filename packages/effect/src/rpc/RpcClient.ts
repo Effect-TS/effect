@@ -1123,9 +1123,6 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
   })
 })
 
-const protocolDefect = (message: string, cause: unknown) =>
-  new RpcClientError({ reason: new RpcClientDefect({ message, cause }) })
-
 // Sends RPC requests in one HTTP request, shared by the batched and unbatched
 // HTTP protocols.
 const makeHttpExchange = (
@@ -1142,6 +1139,10 @@ const makeHttpExchange = (
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
     })
+  const protocolDefect = (message: string, cause: unknown) =>
+    new RpcClientError({
+      reason: new RpcClientDefect({ message, cause })
+    })
 
   // Writes each response as it is decoded. Returns the ids of the requests left
   // without a terminal response, or `undefined` when the server sent no
@@ -1153,11 +1154,7 @@ const makeHttpExchange = (
   ) {
     const parser = serialization.makeUnsafe()
 
-    // A batch with a request over the frame size limit fails as a whole.
-    const encoded = yield* Effect.try({
-      try: () => parser.encode(requests.length === 1 ? requests[0] : requests)!,
-      catch: (cause) => protocolDefect("Error encoding HTTP request", cause)
-    })
+    const encoded = parser.encode(requests.length === 1 ? requests[0] : requests)!
     const body = typeof encoded === "string" ?
       HttpBody.text(encoded, serialization.contentType) :
       HttpBody.uint8Array(encoded, serialization.contentType)
@@ -1341,15 +1338,13 @@ export const makeProtocolSocket = (options?: {
     const supportsControlMessages = serialization.supportsControlMessages !== false
     // Encode each ping with the current connection's parser.
     const pinger = supportsControlMessages
-      ? yield* makePinger(Effect.suspend(() => write(constPing)), options)
+      ? yield* makePinger(Effect.suspend(() => writer.write(parser.encode(constPing)!)), options)
       : { timeout: Effect.never, reset: constVoid, onFrame: constVoid }
     const onPingTimeout = Effect.ignoreCause(options?.onPingTimeout ?? Effect.void, {
       log: true,
       message: "RpcClient onPingTimeout hook failed"
     })
     let currentError: RpcClientError | undefined
-    // Set when the parser rejects a frame, failing the connection's requests.
-    let decodeError: RpcClientError | undefined
 
     const broadcast = (response: FromServerEncoded) => {
       const deliver = Effect.forEach(Array.from(clientIds), (clientId) => writeResponse(clientId, response))
@@ -1391,13 +1386,12 @@ export const makeProtocolSocket = (options?: {
           },
           step: constVoid
         })
-      } catch (defect) {
+      } catch (cause) {
         // The rest of the stream cannot be framed, so reconnect now.
-        decodeError = protocolDefect("Error decoding message", defect)
-        const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause: defect }) }))
+        const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause }) }))
         return Effect.andThen(
-          Effect.logError("Error decoding RPC message", defect),
-          Predicate.isTagged(defect, "MaxBufferSizeExceeded")
+          Effect.logError("Error decoding RPC message", cause),
+          Predicate.isTagged(cause, "MaxBufferSizeExceeded")
             ? Effect.andThen(Effect.ignore(writer.write(new Socket.CloseEvent(1009))), fail)
             : fail
         )
@@ -1406,7 +1400,6 @@ export const makeProtocolSocket = (options?: {
 
     yield* Effect.suspend(() => {
       parser = serialization.makeUnsafe()
-      decodeError = undefined
       pinger.reset()
       let connected = false
       return Effect.gen(function*() {
@@ -1443,7 +1436,7 @@ export const makeProtocolSocket = (options?: {
       Effect.tapCause((cause) => {
         const error = Cause.findError(cause)
         const hasError = Result.isSuccess(error)
-        const rpcError = decodeError ?? new RpcClientError({
+        const rpcError = new RpcClientError({
           reason: hasError ? error.success.reason : new RpcClientDefect({
             message: "Unknown socket error",
             cause: Cause.squash(cause)
@@ -1473,14 +1466,9 @@ export const makeProtocolSocket = (options?: {
       Effect.forkScoped
     )
 
-    const write = (request: FromClientEncoded): Effect.Effect<void, RpcClientError> =>
+    const write = (request: FromClientEncoded) =>
       Effect.suspend(() => {
-        let encoded: Uint8Array | string | undefined
-        try {
-          encoded = parser.encode(request)
-        } catch (cause) {
-          return Effect.fail(protocolDefect("Error encoding message", cause))
-        }
+        const encoded = parser.encode(request)
         return encoded === undefined
           ? Effect.void
           : Effect.mapError(writer.write(encoded), (error) => new RpcClientError({ reason: error.reason }))

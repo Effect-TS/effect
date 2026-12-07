@@ -492,7 +492,7 @@ describe("RpcServer", () => {
       assert(Exit.isFailure(exit))
       const error = Cause.squash(exit.cause)
       // A frame the client rejects fails as an RpcClientError carrying the serialization error.
-      const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "RpcClientDefect"
+      const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketReadError"
         ? error.reason.cause
         : error
       assert.include(String(reason), "maximum size of 1024")

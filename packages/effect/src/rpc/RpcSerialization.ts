@@ -702,18 +702,18 @@ const makeSchemaBinary = (options?: {
   const codecFor: CodecFor = options?.fingerprintPayloads === true
     ? (schema) => SchemaBinary.toCodecDirect(schema, { fingerprint: true })
     : SchemaBinary.toCodecDirect
-  const envelopeOptions = { fingerprint: true } as const
+  const envelopeOptions = { fingerprint: true, maxFrameSize } as const
+  // Match NDJSON's size error, so transports handle both alike.
+  const rethrow = (e: unknown): never => {
+    throw SchemaBinary.isFrameSizeError(e) ? new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! }) : e
+  }
   return RpcSerialization.of({
     contentType: "application/vnd.effect.rpc+schema-binary",
     includesFraming: true,
     codecFor,
     makeUnsafe: () => {
-      const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
-      const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
-      // Match NDJSON's size error, so transports handle both alike.
-      const rethrow = (e: unknown): never => {
-        throw SchemaBinary.isFrameSizeError(e) ? new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! }) : e
-      }
+      const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, envelopeOptions)
+      const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)
       return {
         decode: (data) => {
           try {

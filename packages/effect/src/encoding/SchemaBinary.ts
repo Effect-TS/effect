@@ -252,7 +252,11 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
       : maxFrameSize + uvarintSize(maxFrameSize)
     const fallback = maxLength === undefined ? encode : (value: unknown) => {
       const frame = encode(value)
-      if (frame.length > maxLength) throw new Schema.SchemaError(frameSizeIssue(frame.length, parseOptions))
+      if (frame.length > maxLength) {
+        throw new Schema.SchemaError(
+          new SchemaIssue.InvalidValue({ expected: frameSizeExpected }, frame.length, parseOptions)
+        )
+      }
       return frame
     }
     // The binary layer drops excess keys instead of reporting them.
@@ -271,10 +275,6 @@ const frameSizeExpected = "frame within maxFrameSize"
  */
 export const isFrameSizeError = (e: unknown): boolean =>
   Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" && e.issue.annotations?.expected === frameSizeExpected
-
-function frameSizeIssue(size: number, options: SchemaAST.ParseOptions | undefined): SchemaIssue.InvalidValue {
-  return new SchemaIssue.InvalidValue({ expected: frameSizeExpected }, size, options)
-}
 
 /**
  * Encodes concatenated frames in one writer pass, so a batch costs no more
@@ -4375,7 +4375,7 @@ function writeFrame(
   encodeValue(ctx, layout, value, w)
   const size = w.endSized(mark)
   // Checked before deferred payloads are copied.
-  if (maxFrameSize !== undefined && size > maxFrameSize) throw issueError(frameSizeIssue(size, ctx.options))
+  if (maxFrameSize !== undefined && size > maxFrameSize) invalid(frameSizeExpected, size, ctx.options)
 }
 
 // One context and one writer across a batch, so the caches built for the

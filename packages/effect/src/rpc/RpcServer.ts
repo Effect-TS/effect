@@ -896,15 +896,12 @@ export const make: <Rpcs extends Rpc.Any>(
             collector ? Effect.provideService(effect, Transferable.Collector, collector) : effect,
             schemas.context
           ),
-          (error) =>
-            Effect.withFiber((fiber) => {
-              const defect = Cause.die(
-                `Failed to encode response for RPC "${schemas.tag}": ${SchemaIssue.defaultFormatter(error.issue)}`
-              )
-              reportCauseUnsafe(fiber, defect)
-              encodeFailed = true
-              return Effect.failCause(defect)
-            })
+          (error) => {
+            encodeFailed = true
+            return Effect.die(
+              `Failed to encode response for RPC "${schemas.tag}": ${SchemaIssue.defaultFormatter(error.issue)}`
+            )
+          }
         ),
         (value) => send(client.id, responseEnvelope(requestId, tag, value), collector && collector.clearUnsafe())
       )
@@ -913,21 +910,13 @@ export const make: <Rpcs extends Rpc.Any>(
         client.schemas.delete(requestId)
         const defect = Cause.squash(cause)
         // The protocol dies with `MaxBufferSizeExceeded` for a frame over the limit.
-        const tooLarge = !encodeFailed && Predicate.isTagged(defect, "MaxBufferSizeExceeded")
-        if (tooLarge) reportCauseUnsafe(fiber, cause)
-        // An encode failure ends the request with the defect, so the request
-        // span records it. Other failures stop the request as a cancellation.
+        const failed = encodeFailed || Predicate.isTagged(defect, "MaxBufferSizeExceeded")
+        if (failed) reportCauseUnsafe(fiber, cause)
+        // A response that cannot be sent ends the request with the defect, so the
+        // request span records it. Other failures stop the request as a cancellation.
         return Effect.andThen(
           sendRequestDefect(client, requestId, schemas.encodeExit, defect),
-          encodeFailed || tooLarge
-            ? Effect.andThen(
-              Effect.annotateLogs(Effect.logError(`Failed to send response for RPC "${schemas.tag}"`, cause), {
-                module: "RpcServer",
-                method: "handleEncode"
-              }),
-              Effect.failCause(cause)
-            )
-            : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
+          failed ? Effect.failCause(cause) : server.write(client.id, { _tag: "Interrupt", requestId, interruptors: [] })
         )
       }))
   }
