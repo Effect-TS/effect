@@ -314,6 +314,13 @@ export const make = Effect.fnUntraced(function*<
     const retired = Latch.makeUnsafe()
     const isActive = () => !retired.isOpen()
     const isOwner = () => isActive() && options.sharding.hasShardId(address.shardId)
+    // Leaves a request for the next owner once the entity retires, cancelling
+    // a recovery step that may wait on storage indefinitely.
+    const untilRetired = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E | EntityNotAssignedToRunner> =>
+      Effect.raceFirst(
+        Effect.interruptible(effect),
+        Effect.andThen(retired.await, Effect.fail(new EntityNotAssignedToRunner({ address })))
+      )
 
     // Per-activation restart backoff, reset when a request completes.
     let restartStep: Effect.Success<typeof newRestartStep> | undefined
@@ -482,27 +489,36 @@ export const make = Effect.fnUntraced(function*<
                   complete,
                   options.storage.unregisterReplyHandler(request.message.envelope.requestId)
                 )
-                const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
-                  Effect.andThen(save(exit), complete).pipe(
-                    Effect.catchTag("EntityNotAssignedToRunner", () => abandon),
+                // A failover can outlast any fixed number of attempts, so a
+                // durable reply is saved again until it is stored or this
+                // entity can no longer serve the request.
+                const respond = (exit: Exit.Exit<unknown, unknown>, retry = false): Effect.Effect<void> =>
+                  Effect.andThen(
+                    retry
+                      ? untilRetired(Effect.andThen(
+                        Effect.ignore(restartDelay),
+                        Effect.suspend(() =>
+                          isOwner() ? save(exit) : Effect.fail(new EntityNotAssignedToRunner({ address }))
+                        )
+                      ))
+                      : save(exit),
+                    complete
+                  ).pipe(
                     // A save can commit and still fail, e.g. when the COMMIT
                     // acknowledgement is lost. Volatile requests skip the lookup:
                     // their replies are never stored, and a storage read could
                     // stall a custom responder's failure.
-                    Effect.catchTag("PersistenceError", (error) =>
-                      persisted
-                        ? Effect.flatMap(
-                          hasStoredExit(request.message.envelope.requestId),
-                          (committed) =>
-                            committed ? completeFromStorage : Effect.andThen(
-                              // A failover can outlast any fixed number of
-                              // attempts. A retired entity leaves the request
-                              // for the next owner.
-                              Effect.raceFirst(Effect.ignore(restartDelay), retired.await),
-                              Effect.suspend(() => isOwner() ? respond(exit) : abandon)
-                            )
-                        )
-                        : Effect.fail(error)),
+                    Effect.catchTag(
+                      "PersistenceError",
+                      (error): Effect.Effect<void, PersistenceError | EntityNotAssignedToRunner> =>
+                        persisted
+                          ? Effect.flatMap(
+                            hasStoredExit(request.message.envelope.requestId),
+                            (committed) => committed ? completeFromStorage : respond(exit, true)
+                          )
+                          : Effect.fail(error)
+                    ),
+                    Effect.catchTag("EntityNotAssignedToRunner", () => abandon),
                     Effect.orDie
                   )
                 const transaction = request.transaction
@@ -533,7 +549,7 @@ export const make = Effect.fnUntraced(function*<
                           // The handler's writes were rolled back, so its
                           // success is not the reply.
                           : respond(Exit.die(Cause.squash(outcome.cause)))
-                    )
+                    ).pipe(Effect.catchTag("EntityNotAssignedToRunner", () => abandon))
                   }
                   return Effect.orDie(save(exit))
                 }
@@ -593,12 +609,17 @@ export const make = Effect.fnUntraced(function*<
           Effect.setContext(Context.merge(handlerContext, handlers))
         )
 
-        // Replay if the stored reply cannot be read.
-        const hasStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean> =>
-          options.storage.repliesForUnfiltered([requestId]).pipe(
-            Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
-            Effect.catchCause(() => Effect.succeed(false))
-          )
+        // Whether a request's reply is stored. A failed read proves nothing,
+        // so it is read again until one succeeds or this entity can no longer
+        // serve the request.
+        const hasStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean, EntityNotAssignedToRunner> =>
+          untilRetired(Effect.suspend(function read(): Effect.Effect<boolean, EntityNotAssignedToRunner> {
+            if (!isOwner()) return Effect.fail(new EntityNotAssignedToRunner({ address }))
+            return options.storage.repliesForUnfiltered([requestId]).pipe(
+              Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
+              Effect.catchCause(() => Effect.andThen(Effect.ignore(restartDelay), Effect.suspend(read)))
+            )
+          }))
 
         // Runs a request again after a backoff, once its fiber has exited. A
         // rebuild replays the request itself, and an interrupt arriving during
