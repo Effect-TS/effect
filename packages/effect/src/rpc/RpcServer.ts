@@ -912,8 +912,7 @@ export const make: <Rpcs extends Rpc.Any>(
       Effect.withFiber((fiber) => {
         client.schemas.delete(requestId)
         const defect = Cause.squash(cause)
-        // `Protocol.send` dies with the error of a message it cannot encode,
-        // such as one over the frame size limit. Transport errors do not.
+        // A die that is not a socket error means `Protocol.send` could not encode.
         const protocolEncodeFailed = !encodeFailed && Cause.hasDies(cause) && !Cause.hasInterrupts(cause) &&
           !Socket.isSocketError(defect)
         if (protocolEncodeFailed) reportCauseUnsafe(fiber, cause)
@@ -947,8 +946,7 @@ export const make: <Rpcs extends Rpc.Any>(
         (exit) => send(client.id, responseEnvelope(requestId, "Exit", exit))
       ),
       (cause) =>
-        // A defect that cannot be sent, such as one over the frame size limit,
-        // is replaced once by the smaller error it raised.
+        // A defect too large to send is replaced once by the error it raised.
         retry
           ? sendRequestDefect(client, requestId, encodeExit, Cause.squash(cause), false)
           : sendDefect(client, Cause.squash(cause))
@@ -1711,7 +1709,7 @@ export const makeProtocolStdio = Effect.fnUntraced(function*(options?: {
       Stream.runForEachWhile((data) => {
         let decoded: ReadonlyArray<FromClientEncoded> = []
         let thrown: Effect.Effect<void> = Effect.void
-        // A rejected frame leaves the rest of stdin unframed, so reading stops as if it ended.
+        // A rejected frame leaves the rest of stdin unframed, so reading stops.
         let fatal = false
         try {
           decoded = parser.decode(data) as ReadonlyArray<FromClientEncoded>
@@ -1894,15 +1892,14 @@ const encodeThen = <E, R>(
   return encoded === undefined ? Effect.void : f(encoded)
 }
 
-// Best effort, so a defect that cannot be encoded or written does not stop the
-// handling of the decode error it reports.
+// Best effort, so failing to report a decode error does not stop its handling.
 const writeDefect = (
   write: (response: FromServerEncoded) => Effect.Effect<void>,
   encodeDefect: (defect: unknown) => unknown,
   cause: unknown
 ) => Effect.ignoreCause(Effect.suspend(() => write(ResponseDefectEncoded(encodeDefect(cause)))))
 
-// A decode error that leaves the rest of the stream unframed, as a close code.
+// The close code for a decode error that leaves the rest of the stream unframed.
 const frameErrorCode = (cause: unknown): 1009 | 1002 | undefined =>
   Predicate.isTagged(cause, "MaxBufferSizeExceeded") ? 1009 : Schema.isSchemaError(cause) ? 1002 : undefined
 
@@ -1962,10 +1959,8 @@ const makeSocketProtocol: Effect.Effect<
           step: constVoid
         })
       } catch (cause) {
-        // A rejected frame leaves the rest of the stream unframed, so the
-        // connection is closed. Other decode errors only lose their message.
-        // The defect reaches the client on transports without close codes,
-        // such as TCP.
+        // A rejected frame leaves the rest of the stream unframed, so close the
+        // connection. The defect reaches clients without close codes, such as TCP.
         const code = frameErrorCode(cause)
         return Effect.logError("Error decoding RPC message", cause).pipe(
           Effect.andThen(writeDefect(write, encodeDefectUnsafe, cause)),

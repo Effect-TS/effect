@@ -259,7 +259,7 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
   return direct
 }
 
-// The body length in a frame's header, which is what `maxFrameSize` limits.
+// The body length from a frame's header.
 function frameBodySize(frame: Uint8Array): number {
   let size = 0
   let scale = 1
@@ -419,9 +419,8 @@ function requireDictionary(exact: boolean, options: StreamOptions | undefined): 
  *
  * **Details**
  *
- * With `maxFrameSize`, a frame the matching {@link parser} would reject is
- * not returned: the call throws a `Schema.SchemaError` instead, and a
- * failed `encodeMany` returns none of the batch.
+ * With `maxFrameSize`, a frame the matching {@link parser} would reject
+ * throws a `Schema.SchemaError`, and a failed `encodeMany` writes nothing.
  *
  * **Gotchas**
  *
@@ -4374,7 +4373,7 @@ function writeFrame(
   if (mode.positional) w.bytes(mode.fingerprint)
   encodeValue(ctx, layout, value, w)
   const size = w.endSized(mark)
-  // Checked before the frame is assembled, so large deferred payloads are never copied.
+  // Checked before deferred payloads are copied.
   if (maxFrameSize !== undefined && size > maxFrameSize) throw issueError(frameSizeIssue(size, ctx.options))
 }
 

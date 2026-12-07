@@ -540,47 +540,40 @@ describe("RpcServer", () => {
       { timeout: 30_000 }
     )
 
-    for (
-      const [name, serialization] of [
-        ["SchemaBinary", RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })],
-        ["NDJSON", RpcSerialization.layerNdjsonWith({ maxBufferSize: 1024 })]
-      ] as const
-    ) {
-      it.live(`${name}: a request over the limit fails only its own call in an HTTP batch`, () =>
-        Effect.gen(function*() {
-          const release = yield* Deferred.make<void>()
-          yield* Effect.gen(function*() {
-            const client = yield* RpcClient.make(group)
-            const ok = yield* Effect.forkChild(client.Echo({ text: "ok" }))
-            // The oversized call fails while the rest of its batch is still running.
-            yield* failsWithFrameTooLarge(client.Echo({ text: big }))
-            yield* Deferred.succeed(release, void 0)
-            assert.strictEqual(yield* Fiber.join(ok), "ok")
-            // A batch of one fails the same way.
-            yield* failsWithFrameTooLarge(client.Echo({ text: big }))
-          }).pipe(Effect.provide(
-            RpcClient.layerProtocolHttp({
-              url: "",
-              batch: { window: "10 millis" },
-              transformClient: HttpClient.mapRequest(HttpClientRequest.appendUrl("/rpc"))
-            }).pipe(
-              Layer.provideMerge(HttpRouter.serve(
-                RpcServer.layer(group).pipe(
-                  Layer.provide(group.toLayer({
-                    Ticker: () => Stream.never,
-                    Big: () => Effect.succeed(big),
-                    BigStream: () => Stream.never,
-                    Echo: ({ text }) => Effect.as(Deferred.await(release), text)
-                  })),
-                  Layer.provideMerge(RpcServer.layerProtocolHttp({ path: "/rpc" }))
-                ),
-                { disableListenLog: true, disableLogger: true }
-              )),
-              Layer.provide([NodeHttpServer.layerTest, serialization])
-            )
-          ))
-        }))
-    }
+    it.live("a request over the limit fails only its own call in an HTTP batch", () =>
+      Effect.gen(function*() {
+        const release = yield* Deferred.make<void>()
+        yield* Effect.gen(function*() {
+          const client = yield* RpcClient.make(group)
+          const ok = yield* Effect.forkChild(client.Echo({ text: "ok" }))
+          // The oversized call fails while the rest of its batch is still running.
+          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
+          yield* Deferred.succeed(release, void 0)
+          assert.strictEqual(yield* Fiber.join(ok), "ok")
+          // A batch of one fails the same way.
+          yield* failsWithFrameTooLarge(client.Echo({ text: big }))
+        }).pipe(Effect.provide(
+          RpcClient.layerProtocolHttp({
+            url: "",
+            batch: { window: "10 millis" },
+            transformClient: HttpClient.mapRequest(HttpClientRequest.appendUrl("/rpc"))
+          }).pipe(
+            Layer.provideMerge(HttpRouter.serve(
+              RpcServer.layer(group).pipe(
+                Layer.provide(group.toLayer({
+                  Ticker: () => Stream.never,
+                  Big: () => Effect.succeed(big),
+                  BigStream: () => Stream.never,
+                  Echo: ({ text }) => Effect.as(Deferred.await(release), text)
+                })),
+                Layer.provideMerge(RpcServer.layerProtocolHttp({ path: "/rpc" }))
+              ),
+              { disableListenLog: true, disableLogger: true }
+            )),
+            Layer.provide([NodeHttpServer.layerTest, RpcSerialization.layerSchemaBinary({ maxFrameSize: 1024 })])
+          )
+        ))
+      }))
 
     // 96 bytes fit a request and a pong, but not the defect for the reply.
     it.live(

@@ -1107,7 +1107,7 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
         closeBatch(clientId, batch)
         batch.full.openUnsafe()
       }
-      // A request that could not be encoded fails without waiting for the rest.
+      // An unencodable request fails without waiting for the batch.
       yield* Deferred.await(batch.encoded)
       const rejected = exchange.rejected.get(request)
       if (rejected !== undefined) return yield* rejected
@@ -1133,10 +1133,11 @@ const makeProtocolHttpBatched = Effect.fnUntraced(function*(client: HttpClient.H
   })
 })
 
-// Sends RPC requests in one HTTP request, shared by the batched and unbatched
-// HTTP protocols.
 const protocolDefect = (message: string, cause: unknown) =>
   new RpcClientError({ reason: new RpcClientDefect({ message, cause }) })
+
+// Sends RPC requests in one HTTP request, shared by the batched and unbatched
+// HTTP protocols.
 
 const makeHttpExchange = (
   client: HttpClient.HttpClient,
@@ -1152,8 +1153,7 @@ const makeHttpExchange = (
     new RpcClientError({
       reason: HttpClientErrorSchema.fromHttpClientError(cause)
     })
-  // Requests that cannot be encoded, such as one over the frame size limit,
-  // fail on their own and are left out of the HTTP request.
+  // Unencodable requests fail on their own and are left out of the batch.
   const rejected = new WeakMap<RequestEncoded, RpcClientError>()
   const encodeRequests = (parser: RpcSerialization.Parser, requests: ReadonlyArray<RequestEncoded>) =>
     parser.encode(requests.length === 1 ? requests[0] : requests)!
@@ -1382,7 +1382,7 @@ export const makeProtocolSocket = (options?: {
       message: "RpcClient onPingTimeout hook failed"
     })
     let currentError: RpcClientError | undefined
-    // The parser rejected a frame, so the connection has to be replaced.
+    // Set when the parser rejects a frame, failing the connection's requests.
     let decodeError: RpcClientError | undefined
 
     const broadcast = (response: FromServerEncoded) => {
@@ -1426,8 +1426,7 @@ export const makeProtocolSocket = (options?: {
           step: constVoid
         })
       } catch (defect) {
-        // The rest of the stream cannot be framed, so close the connection
-        // now instead of waiting for the ping timeout.
+        // The rest of the stream cannot be framed, so reconnect now.
         decodeError = protocolDefect("Error decoding message", defect)
         const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause: defect }) }))
         return Effect.andThen(
@@ -1514,7 +1513,6 @@ export const makeProtocolSocket = (options?: {
         try {
           encoded = parser.encode(request)
         } catch (cause) {
-          // Only this request fails, such as one over the frame size limit.
           return Effect.fail(protocolDefect("Error encoding message", cause))
         }
         return encoded === undefined

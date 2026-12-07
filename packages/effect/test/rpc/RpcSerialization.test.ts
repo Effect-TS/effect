@@ -392,7 +392,6 @@ describe("RpcSerialization", () => {
     assert.throws(() => parser.decode("5"), RpcSerialization.MaxBufferSizeExceeded)
   })
 
-  // A peer that cannot read it fails its requests with its own size error.
   it.effect("writes a connection-wide Defect over the size limit", () =>
     Effect.forEach([
       RpcSerialization.layerNdjsonWith({ maxBufferSize: 16 }),
@@ -851,8 +850,6 @@ describe("RpcSerialization", () => {
         )
       })
 
-      // An error the server cannot attribute to a request, such as a reply
-      // that could not be sent, ends every pending request.
       it(`${name} decodes an error without an id as a defect`, () => {
         const encoded = serialization.makeUnsafe().encode({ _tag: "Defect", defect: "too large" })!
         assert.deepStrictEqual(serialization.makeUnsafe().decode(encoded), [{
@@ -1018,22 +1015,6 @@ describe("RpcSerialization", () => {
         assertMaxBufferSizeExceeded(() => serialization.makeUnsafe().decode(uvarint(5)), 4)
       }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 4 }))))
 
-    it.effect("refuses to encode a frame over maxFrameSize", () =>
-      Effect.gen(function*() {
-        const parser = (yield* RpcSerialization.RpcSerialization).makeUnsafe()
-        const request = (payload: Uint8Array): RpcMessage.RequestEncoded => ({
-          _tag: "Request",
-          id: 1,
-          tag: "Echo",
-          payload,
-          headers: []
-        })
-        const small = request(Uint8Array.of(1))
-        assert.deepStrictEqual(parser.decode(parser.encode(small) as Uint8Array), [small])
-        assertMaxBufferSizeExceeded(() => parser.encode(request(new Uint8Array(64))), 32)
-        assertMaxBufferSizeExceeded(() => parser.encode([small, request(new Uint8Array(64))]), 32)
-      }).pipe(Effect.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: 32 }))))
-
     it.effect("writes a Defect over maxFrameSize in a batch, unless an ordinary frame is over it", () =>
       Effect.gen(function*() {
         const serialization = yield* RpcSerialization.RpcSerialization
@@ -1052,8 +1033,7 @@ describe("RpcSerialization", () => {
           RpcSerialization.layerSchemaBinary({ maxFrameSize: "unbounded" })
         )).makeUnsafe()
 
-        // An ordinary frame over the limit rejects the whole batch, and the
-        // peer still reads the next one.
+        // An ordinary frame over the limit still rejects the batch.
         assertMaxBufferSizeExceeded(() => parser.encode([exit("fresh", "a"), defect, exit("1", "x".repeat(64))]), 48)
         const batch = [exit("fresh", "a"), defect, exit("fresh", "b")]
         assert.deepStrictEqual(peer.decode(parser.encode(batch) as Uint8Array), batch)

@@ -659,8 +659,7 @@ export const makeRpc: Effect.Effect<
   const clientProtocol = yield* RpcClientProtocol
   const snowflakeGen = yield* Snowflake.Generator
 
-  // A frame over the size limit fails the same way on every attempt, so it
-  // ends the request instead of being retried as an unavailable runner.
+  // Retrying an oversized frame would fail again, so it is a defect.
   const onClientError = (address: RunnerAddress) => (error: RpcClientError) =>
     isFrameTooLarge(error) ? Effect.die(error) : Effect.fail(new RunnerUnavailable({ address }))
 
@@ -803,7 +802,7 @@ export const makeRpc: Effect.Effect<
         }),
         Effect.scoped
       )
-      // A persisted message is already stored, so a failed wake-up is ignored.
+      // The message is stored, so a failed wake-up is ignored.
       return isPersisted
         ? notify.pipe(
           Effect.catchTag("RpcClientError", (error) =>
