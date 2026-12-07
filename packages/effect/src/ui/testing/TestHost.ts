@@ -960,7 +960,8 @@ const rootSignal = (host: Query.Signal): Query.SettableSignal => {
       throw error
     }
   )
-  return { ...signal, set: own.set }
+  // `get` reads both now, not the value queued for delivery.
+  return { get: () => host.get() && own.get(), subscribe: signal.subscribe, set: own.set }
 }
 
 /**
