@@ -678,6 +678,8 @@ describe("SqlMessageStorage", () => {
             const storage = yield* MessageStorage.MessageStorage
             const request = yield* makeRequest()
             const requestId = request.envelope.requestId
+            // A missing request, like a pruned one, is never run again.
+            assert.isTrue(yield* storage.isProcessed(requestId))
             yield* storage.saveRequest(request)
             assert.isFalse(yield* storage.isProcessed(requestId))
 
@@ -700,14 +702,6 @@ describe("SqlMessageStorage", () => {
             assert.strictEqual(yield* Fiber.join(check), outcome === "commit")
           }).pipe(TestClock.withLive))
       }
-
-      it.effect("isProcessed reports a deleted request as processed", () =>
-        Effect.gen(function*() {
-          yield* truncate
-          const storage = yield* MessageStorage.MessageStorage
-          const request = yield* makeRequest()
-          assert.isTrue(yield* storage.isProcessed(request.envelope.requestId))
-        }))
 
       it.effect("withTransaction keeps the body's SqlError apart from the transaction's", () =>
         Effect.gen(function*() {

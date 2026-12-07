@@ -64,21 +64,18 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  *
  * Persisted requests deliver terminal replies and mark requests processed only
  * after commit or clean rollback. Success replies are saved in the transaction;
- * failures are saved after rollback. A request whose transaction cannot begin
- * runs again after a backoff when the storage reports the error as retryable
- * (`MessageStorage.isRetryableError`); any other failure to begin is a defect.
- * If commit reports failure, the storage is checked
- * with `MessageStorage.isProcessed`, which waits for a commit still in flight:
- * a stored reply is recovered, otherwise the request runs again. Handlers must
- * tolerate retries.
+ * failures are saved after rollback. When commit fails,
+ * `MessageStorage.isProcessed` waits for any commit still in flight: a stored
+ * reply is recovered, otherwise the request runs again. Handlers must tolerate
+ * retries.
  *
- * With `disableFatalDefects`, a transaction that fails with an error the
- * storage reports as retryable (`MessageStorage.isRetryableError`), such as a
- * deadlock or a lost connection, runs only that request again after a jittered
- * exponential backoff. The request keeps its concurrency permit while it waits,
- * so requests behind it on a `concurrency: 1` entity stay in order. Other
- * failures are saved as the request's reply. Without `disableFatalDefects`,
- * a failure after the handler started restarts the entity.
+ * An error `MessageStorage.isRetryableError` accepts, such as a deadlock or a
+ * lost connection, runs the request again after a jittered exponential backoff
+ * when the transaction cannot begin, or at any point with
+ * `disableFatalDefects`. The request keeps its concurrency permit while it
+ * waits, so a `concurrency: 1` entity stays in order. Any other failure to
+ * begin is a defect. Any other defect or storage failure is saved as the reply
+ * with `disableFatalDefects`, and restarts the entity without it.
  *
  * **Gotchas**
  *

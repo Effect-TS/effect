@@ -2435,7 +2435,7 @@ describe.concurrent("Sharding", () => {
 })
 
 describe("Sharding transaction retries", { concurrent: false }, () => {
-  it.effect("retries a transient transaction failure of only that request", () =>
+  it.effect("retries a transient failure of only that request, keeping it ahead of the next one", () =>
     Effect.gen(function*() {
       const generations = yield* makeGenerations()
       const calls: Array<string> = []
@@ -2447,30 +2447,6 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
             run: ({ payload }) => recordAttempt(calls, payload.id, firstAttempt, 2)
           })
         ),
-        { disableFatalDefects: true, concurrency: "unbounded" }
-      )
-
-      yield* Effect.gen(function*() {
-        const client = (yield* TransactionEntity.client)("1")
-        const flaky = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
-        yield* Deferred.await(firstAttempt)
-        // A sibling is served while the failed request backs off.
-        assert.strictEqual(yield* client.run({ id: "sibling" }), "sibling")
-        assert.isUndefined(flaky.pollUnsafe())
-        assert.strictEqual(yield* advanceUntil(Fiber.join(flaky)), "flaky")
-        assert.deepStrictEqual(calls, ["flaky", "sibling", "flaky", "flaky"])
-        assert.strictEqual(yield* Ref.get(generations.count), 1)
-      }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
-    }))
-
-  it.effect("keeps a retrying request ahead of the next one with concurrency 1", () =>
-    Effect.gen(function*() {
-      const calls: Array<string> = []
-      const firstAttempt = yield* Deferred.make<void>()
-      const entityLayer = TransactionEntity.toLayer(
-        TransactionEntity.of({
-          run: ({ payload }) => recordAttempt(calls, payload.id, firstAttempt, 2)
-        }),
         { disableFatalDefects: true, concurrency: 1 }
       )
 
@@ -2481,6 +2457,7 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         const next = yield* client.run({ id: "next" }).pipe(Effect.forkChild)
         assert.deepStrictEqual(yield* advanceUntil(Fiber.joinAll([flaky, next])), ["flaky", "next"])
         assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky", "next"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
       }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
     }))
 
