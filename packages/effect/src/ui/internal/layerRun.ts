@@ -59,14 +59,13 @@ const settle = (
 ): void => {
   env.ctx = ctx
   env.cause = cause
-  // A wake may queue another, as hydration's adoption check does to run after the instances' watches.
+  // A wake may queue another, as hydration's adoption check does.
   const waiting = env.waiting
   for (let i = 0; i < waiting.length; i++) waiting[i]()
   waiting.length = 0
 }
 
-// Only the first build of a component the server rendered fills its `Query.layer()` cache from the page's
-// `~query`. A rebuild for new keys, or a component mounted since, may fetch for other data.
+// Only a component the server rendered fills its first build's `Query.layer()` cache from the page's `~query`.
 const buildContext = (ctx: Context.Context<any>, shipped: boolean): Context.Context<any> =>
   shipped || Context.get(ctx, queryCore.HydrateCache) === undefined
     ? ctx

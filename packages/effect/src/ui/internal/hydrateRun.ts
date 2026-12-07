@@ -155,9 +155,8 @@ export const make = (
 ): Hydration => {
   const deferred = new Set(state["~deferred"])
   const adopting = new WeakSet<Kernel.Instance>()
-  // The slots, by record, of the deferred instances the server rendered: a deferred path placed in its adopted
-  // owner's first render, or any child placed in such an instance's first render. An instance that resolves late,
-  // as a Feature does, keeps its slot; a remount at the same path gets a new record. The root has none, so is its own.
+  // Records of the slots the server rendered but deferred, so a Feature that resolves late keeps its slot and a
+  // remount at the same path does not. The root has no record, so it stands for itself.
   const unshipped = new WeakSet<object>()
   const fromServer = (inst: Kernel.Instance) => adopting.has(inst) || unshipped.has(inst.at ?? inst)
   const firstSlot = (owner: Kernel.Instance, path: string) =>
@@ -417,7 +416,7 @@ export const make = (
           settled()
         }
       }
-      // For the root, and a child placed without the host's `hold`.
+      // The root, and children placed without `hold`.
       const parent = inst.parent
       if (parent === undefined ? pass && deferred.has(path) : firstSlot(parent, path)) unshipped.add(inst.at ?? inst)
       let got: Decoded | undefined
@@ -506,7 +505,7 @@ class Waits {
     }
     return undefined
   }
-  // From `settling`'s waiters, adoption is checked after the rest of them, so their watches start inside the fetch-free window.
+  // Under `settling`, adoption is checked after its other waiters, so their watches start inside the fetch-free window.
   mount(inst: Kernel.Instance, settling?: Kernel.Env): void {
     const draft = this.waiting.get(inst)
     if (draft === undefined) return
@@ -607,8 +606,6 @@ export interface Session {
     first: Kernel.Next
   ) => Kernel.Next | undefined
   readonly onCache: (cache: queryCore.Cache) => void
-  /** Hydrates a subtree's cache built before the fetch-free window closes. */
-  readonly onSubCache: (cache: queryCore.Cache) => void
   readonly closeWindow: () => void
   readonly end: () => void
   readonly close: () => void
@@ -670,7 +667,7 @@ export const hydrating = (
       const adoptedWaiters: Array<() => void> = []
       const raw = state["~query"]
       let windowClosed = false
-      // The root and subtree caches filled from `~query` while the window is open.
+      // Filled caches whose window is still open.
       const open = new Set<queryCore.Cache>()
       const fill = (cache: queryCore.Cache) => {
         cache.hydrate(raw, {
@@ -731,9 +728,6 @@ export const hydrating = (
         },
         onCache: (cache) => {
           if (raw !== undefined) fill(cache)
-        },
-        onSubCache: (cache) => {
-          if (!windowClosed) fill(cache)
         },
         closeWindow,
         end: () => {

@@ -339,8 +339,7 @@ export interface ShippedHydration {
 }
 
 /**
- * Hydrates a cache that `Query.layer()` builds inside a page that is still
- * hydrating, from that page's `~query`.
+ * Fills a cache that `Query.layer()` builds from the hydrating page's `~query`.
  *
  * @internal
  */

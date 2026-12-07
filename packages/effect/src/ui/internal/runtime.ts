@@ -701,7 +701,7 @@ const start = (
   let rootCtx = Context.add(ctx, queryCore.CacheKey, queries.cell as never)
   if (hydrating?.hasQuery) {
     queries.cache()
-    rootCtx = Context.add(rootCtx, queryCore.HydrateCache, hydrating.onSubCache)
+    rootCtx = Context.add(rootCtx, queryCore.HydrateCache, hydrating.onCache)
   }
   let kernelRoot: Kernel.Root | undefined
   kernelRoot = recording.session(() =>

@@ -2141,12 +2141,11 @@ export class Cache extends Context.Service<Cache, {
  *
  * Through `Component.provide`, the cache serves the component and its descendants
  * unless a nested provider supplies another cache. Its lifetime and sharing
- * follow the Layer build, as described in `Component.provide`. While the page
- * hydrates, a cache provided to a component the server rendered starts with
- * the entries the server shipped, so its readers show what the server
- * rendered. A component mounted on the client, or a keyed provide whose key
- * changes, gets a new, empty cache. During server rendering, queries use the
- * request's cache.
+ * follow the Layer build, as described in `Component.provide`. When hydration
+ * first builds it for a component the server rendered, the cache starts with
+ * the entries the server shipped. A component mounted on the client, or a
+ * keyed provide whose key changes, gets a new, empty cache. During server
+ * rendering, queries use the request's cache.
  *
  * **Gotchas**
  *
@@ -7121,7 +7120,6 @@ const buildCache = (
     }
   }
   const closeWindow = (): void => {
-    if (disposed) return
     adopting = false
     // An entry made while the page was adopted gets its saved value now: as its
     // result, or under a Failure that has no previous Success.
