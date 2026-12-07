@@ -899,32 +899,9 @@ export const blocked = <Msg = never>(
   const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
     const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
     if (engine === undefined) return undefined
-    const onAttempt = f && ((attempt: Attempt) => {
-      let message: Msg
-      try {
-        message = f(attempt)
-      } catch (error) {
-        // A throwing `f` fails the Subscription, not the navigation.
-        return fail(Cause.die(error))
-      }
-      emit(message, constVoid)
-    })
-    let release: () => void
-    try {
-      release = engine.block(key, onAttempt)
-    } catch (error) {
-      return { initial: Effect.die(error), close: constVoid }
-    }
     return {
       initial: Effect.void,
-      close: () => {
-        try {
-          release()
-        } catch {
-          // A throwing `onBlocked` mustn't stop the instance's other Subscriptions. The hold is already
-          // removed, and the stopped Stream's finalizer defect went unobserved too.
-        }
-      }
+      close: engine.block(key, f && blockedAttempt(f, emit, fail))
     }
   }
   return Object.assign(
@@ -949,6 +926,22 @@ export const blocked = <Msg = never>(
     ),
     { [services.direct]: direct }
   )
+}
+
+const blockedAttempt = <Msg>(
+  f: (attempt: Attempt) => Msg,
+  emit: (message: unknown, accepted: () => void) => void,
+  fail: (cause: Cause.Cause<unknown>) => void
+) =>
+(attempt: Attempt): void => {
+  let message: Msg
+  try {
+    message = f(attempt)
+  } catch (error) {
+    // A throwing `f` fails the Subscription, not the navigation.
+    return fail(Cause.die(error))
+  }
+  emit(message, constVoid)
 }
 
 /**

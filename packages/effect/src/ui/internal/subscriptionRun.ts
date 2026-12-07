@@ -3,6 +3,7 @@ import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
+import { constVoid } from "../../Function.ts"
 import * as Scope from "../../Scope.ts"
 import * as Stream from "../../Stream.ts"
 import type * as MessageLog from "../MessageLog.ts"
@@ -38,8 +39,13 @@ interface State {
 const stateOf = new WeakMap<Kernel.Instance, State>()
 
 const stop = (running: Running): void => {
-  running.attached?.close()
-  running.fiber?.interruptUnsafe(Fiber.getCurrent()?.id)
+  try {
+    running.attached?.close()
+  } catch {
+    // A throwing direct teardown mustn't leak this Subscription's fiber or skip sibling Subscriptions.
+  } finally {
+    running.fiber?.interruptUnsafe(Fiber.getCurrent()?.id)
+  }
 }
 
 /** @internal */
@@ -256,17 +262,22 @@ const start = (
     })
   const failed = (cause: Cause.Cause<unknown>) =>
     follow(tree)(() => Kernel.fail(inst, "subscription", cause, undefined, undefined, key))
-  const attached = (subscription as services.Direct)[services.direct]?.(
-    context,
-    (message, accepted) => {
-      if (current()) deliver(message, accepted)
-    },
-    (cause) => {
-      if (current()) failed(cause)
-    },
-    enter,
-    () => drawn(inst)
-  )
+  let attached: ReturnType<NonNullable<services.Direct[typeof services.direct]>>
+  try {
+    attached = (subscription as services.Direct)[services.direct]?.(
+      context,
+      (message, accepted) => {
+        if (current()) deliver(message, accepted)
+      },
+      (cause) => {
+        if (current()) failed(cause)
+      },
+      enter,
+      () => drawn(inst)
+    )
+  } catch (error) {
+    attached = { initial: Effect.die(error), close: constVoid }
+  }
   // Emitting during `attach` can stop this subscription.
   if (!current()) {
     try {
