@@ -2434,6 +2434,108 @@ describe.concurrent("Sharding", () => {
   )
 })
 
+describe("Sharding transaction retries", { concurrent: false }, () => {
+  it.effect("runs only the request again after a transient defect", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => recordAttempt(calls, payload.id, 2)
+          })
+        ),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "flaky" })), "flaky")
+        assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves other failures as the reply without running the request again", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) =>
+            Effect.suspend(() => {
+              calls.push(payload.id)
+              // A typed failure is the handler's own result, even when the
+              // storage would retry it as a defect.
+              return payload.id === "typed" ? Effect.fail(new TransientError()) : Effect.die("bug")
+            })
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
+        const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
+        assert.strictEqual(typed._tag, "TransientError")
+        assert.deepStrictEqual(calls, ["defect", "typed"])
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves a client interrupt that arrives during the backoff", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* TransactionEntity.client)("1")
+        const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(calls.length, 1)
+        assert.strictEqual(driver.replyIds.size, 0)
+        yield* Fiber.interrupt(fiber)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(driver.replyIds.size, 1)
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+})
+
+// A defect that the test storage reports as retryable, like a deadlock.
+class TransientError extends Schema.TaggedError<TransientError>()("TransientError", {}) {}
+
+const TransactionEntity = Entity.make("TransactionRetry", [
+  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: TransientError })
+    .annotate(ClusterSchema.Persisted, true)
+    .annotate(ClusterSchema.WithTransaction, true)
+])
+
+// Records an attempt, dying with a transient defect for the first `failures`
+// attempts.
+const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
+  Effect.suspend(() => calls.push(id) <= failures ? Effect.die(new TransientError()) : Effect.succeed(id))
+
+const TransactionSharding = <R>(entityLayer: Layer.Layer<never, never, R>) =>
+  entityLayer.pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
+      ...storage,
+      isRetryableError: (defect) => defect instanceof TransientError
+    })),
+    Layer.provideMerge(MessageStorage.layerMemory),
+    Layer.provide(TestShardingConfig)
+  )
+
 // Memory storage that discards replies saved inside a failed transaction, like
 // a SQL rollback. `wrap` runs around each transaction with its 1-based attempt.
 const RollbackMemoryStorage = (

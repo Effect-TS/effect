@@ -272,6 +272,16 @@ export class MessageStorage extends Context.Service<MessageStorage, {
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E, R>
+
+  /**
+   * Whether a handler defect is a transient storage failure, such as a
+   * deadlock or a lost connection.
+   *
+   * A persisted `WithTransaction` request that dies with only such defects
+   * is run again instead of saving the defect as its reply. Defaults to
+   * `false`.
+   */
+  readonly isRetryableError?: ((defect: unknown) => boolean) | undefined
 }>()("effect/cluster/MessageStorage") {}
 
 /**
@@ -568,6 +578,12 @@ export type Encoded = {
   readonly withTransaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E, R>
+
+  /**
+   * Whether a handler defect is a transient storage failure. Defaults to
+   * `false`.
+   */
+  readonly isRetryableError?: ((defect: unknown) => boolean) | undefined
 }
 
 /**
@@ -881,7 +897,8 @@ export const makeEncoded: (encoded: Encoded) => Effect.Effect<
       if (!Arr.isArrayNonEmpty(shards)) return Effect.void
       return encoded.resetShards(shards)
     },
-    withTransaction: encoded.withTransaction
+    withTransaction: encoded.withTransaction,
+    isRetryableError: encoded.isRetryableError
   })
 
   const decodeMessages = (

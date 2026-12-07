@@ -499,14 +499,22 @@ export const make = Effect.fnUntraced(function*<
                   }
                   return Effect.orDie(save)
                 }
-                transaction.settle = (outcome) =>
+                transaction.settle = (outcome) => {
                   // Transaction wrappers can add defects, but not typed errors; interrupts may be repeated.
-                  Exit.isSuccess(outcome) || !outcome.cause.reasons.some((reason) =>
+                  if (
+                    Exit.isFailure(outcome) && outcome.cause.reasons.some((reason) =>
                       Cause.isDieReason(reason) &&
                       !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
                     )
-                    ? respond
-                    : restartFrom(outcome.cause)
+                  ) return restartFrom(outcome.cause)
+                  // A transient storage failure is not the request's result.
+                  // The handler's writes were rolled back, so run it again.
+                  const isRetryable = options.storage.isRetryableError
+                  return isRetryable && exit.cause.reasons.length > 0 &&
+                      exit.cause.reasons.every((reason) => Cause.isDieReason(reason) && isRetryable(reason.defect))
+                    ? rerun(request)
+                    : respond
+                }
                 return Effect.void
               }
               case "Chunk": {
@@ -550,6 +558,32 @@ export const make = Effect.fnUntraced(function*<
             Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
             Effect.catchCause(() => Effect.succeed(false))
           )
+
+        // Runs a request again after a backoff, once its fiber has exited. A
+        // rebuild replays the request itself; a retired entity, or one whose
+        // shard is gone, leaves it for the next owner.
+        const rerun = (request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>) => {
+          const requestId = request.message.envelope.requestId
+          const isOwner = () => isActive() && options.sharding.hasShardId(address.shardId)
+          request.sentExit = false
+          request.sentReply = Option.isSome(request.lastSentChunk)
+          return Effect.ignore(restartDelay).pipe(
+            Effect.andThen(Effect.suspend(() =>
+              activeRequests.get(requestId) !== request
+                ? Effect.void
+                : isOwner()
+                ? server.write(0, requestEnvelope(request), requestWriteOptions(request))
+                : Effect.interrupt
+            )),
+            Effect.onInterrupt(() => {
+              if (activeRequests.get(requestId) !== request || isOwner()) return Effect.void
+              removeActiveRequest(requestId)
+              return options.storage.unregisterReplyHandler(requestId)
+            }),
+            Effect.setContext(handlerContext),
+            Effect.forkIn(handlerScope)
+          )
+        }
 
         // Do not inherit the failed handler's transaction context.
         const restartFrom = (cause: Cause.Cause<unknown>): Effect.Effect<void> => {
