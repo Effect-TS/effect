@@ -4097,6 +4097,89 @@ describe("Runtime", () => {
       )
     })
 
+    it.effect("socket bounds its backlog while the WebSocket stops draining, then sends the latest state", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const MiB = 1024 * 1024
+        const sent: Array<number> = []
+        let buffered = 0
+        let peak = 0
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: 1,
+          get bufferedAmount() {
+            return buffered
+          },
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            buffered += String(data).length
+            peak = Math.max(peak, buffered)
+            const frame = JSON.parse(String(data))
+            if (frame._tag !== "Hello") sent.push(frame.seq)
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "",
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log").pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        const base = {
+          at: 0,
+          session: "s",
+          path: "/Editor",
+          instance: 1,
+          component: Editor,
+          props: {},
+          commands: [],
+          events: []
+        }
+        log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
+        yield* TestClock.adjust(16)
+
+        // getGc uses Node's V8 flags, unavailable on Bun and Deno.
+        const gc = process.versions.bun === undefined && process.versions.deno === undefined
+          ? yield* Effect.promise(getGc)
+          : undefined
+        let before = 0
+        if (gc !== undefined) {
+          gc()
+          before = process.memoryUsage().heapUsed
+        }
+        // A 1 MiB Model updated every animation frame while the peer reads nothing.
+        for (let seq = 1; seq <= 64; seq++) {
+          log.record({
+            ...base,
+            _tag: "Update",
+            seq,
+            source: { _tag: "Dispatch" },
+            message: "tick",
+            model: String(seq).padEnd(MiB, "x"),
+            lists: [],
+            sends: []
+          })
+          yield* TestClock.adjust(16)
+        }
+        assert.isBelow(peak, 4 * MiB)
+        if (gc !== undefined) {
+          gc()
+          assert.isBelow(process.memoryUsage().heapUsed - before, 24 * MiB)
+        }
+
+        // The peer catches up.
+        buffered = 0
+        yield* TestClock.adjust(1_000)
+        assert.strictEqual(sent.at(-1), 64)
+        assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
+      })).pipe(Effect.provide(Logger.layer([]))))
+
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<MessageLog.Wire> = []
