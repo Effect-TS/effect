@@ -1367,7 +1367,7 @@ export const makeProtocolSocket = (options?: {
       })
     }
 
-    const processData = (data: Uint8Array | string): Effect.Effect<void> => {
+    const processData = (data: Uint8Array | string): Effect.Effect<void, Socket.SocketError> => {
       try {
         const responses = parser.decode(data) as Array<FromServerEncoded>
         if (responses.length === 0) return Effect.void
@@ -1392,16 +1392,15 @@ export const makeProtocolSocket = (options?: {
           },
           step: constVoid
         })
-      } catch (defect) {
-        return broadcast({
-          _tag: "ClientProtocolError",
-          error: new RpcClientError({
-            reason: new RpcClientDefect({
-              message: "Error decoding message",
-              cause: defect
-            })
-          })
-        })
+      } catch (cause) {
+        // The rest of the stream cannot be framed, so reconnect now.
+        const fail = Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause }) }))
+        return Effect.andThen(
+          Effect.logError("Error decoding RPC message", cause),
+          Predicate.isTagged(cause, "MaxBufferSizeExceeded")
+            ? Effect.andThen(Effect.ignore(writer.write(new Socket.CloseEvent(1009))), fail)
+            : fail
+        )
       }
     }
 

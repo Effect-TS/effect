@@ -1527,6 +1527,22 @@ describe("SchemaBinary", { concurrent: false }, () => {
       exact.endSync()
     })
 
+    it("encoders reject a frame the parser would reject", () => {
+      const bytes = encode(Schema.String, "too large")
+      const limit = bytes[0]
+      const Checked = Schema.String.check(Schema.isMinLength(1))
+      for (const schema of [Schema.String, Checked]) {
+        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit })("too large"), bytes)
+        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: Infinity })("too large"), bytes)
+        assert.match(
+          schemaError(() => SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit - 1 })("too large")).message,
+          /frame within maxFrameSize/
+        )
+        const many = SchemaBinary.encodeManyUnknownSync(schema, { maxFrameSize: limit - 1 })
+        assert.match(schemaError(() => many(["ok", "too large"])).message, /frame within maxFrameSize/)
+      }
+    })
+
     it("fails a ten-byte unterminated length immediately", () => {
       const bytes = new Uint8Array(10).fill(0x80)
       const parser = SchemaBinary.parser(Schema.String, { reportInput: true })
