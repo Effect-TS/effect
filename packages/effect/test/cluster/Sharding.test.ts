@@ -2672,6 +2672,110 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         assert.strictEqual(calls.length, attempts)
       }).pipe(Effect.provide(TransactionSharding(entityLayer, MessageStorage.layerMemory)))
     }))
+
+  it.effect("releases the shard while a commit check waits on a lock", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const checking = yield* Deferred.make<void>()
+      const { manager, shardId } = yield* startDirectRequest({
+        run: Effect.sync(() => {
+          calls++
+        }),
+        storage: {
+          // The COMMIT outcome is unknown, and its check waits on a lock that
+          // is never released.
+          withTransaction: (effect) => Effect.flatMap(effect, () => Effect.fail(transientPersistenceError)),
+          isProcessed: () => Effect.andThen(Deferred.succeed(checking, undefined), Effect.never)
+        }
+      })
+      yield* Deferred.await(checking)
+      const interrupt = yield* manager.interruptShard(shardId).pipe(Effect.forkChild)
+      yield* TestClock.adjust(100)
+      assert.deepStrictEqual(interrupt.pollUnsafe(), Exit.void)
+      assert.strictEqual(calls, 1)
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
+
+  it.effect("does not run a request again after its shard is lost", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const shard = { held: true, owned: true }
+      yield* startDirectRequest({
+        shard,
+        run: Effect.suspend(() => ++calls === 1 ? Effect.die(new TransientError()) : Effect.void)
+      })
+      assert.strictEqual(calls, 1)
+      // Sharding drops the shard before it retires the shard's entities.
+      shard.held = false
+      yield* TestClock.adjust(60_000)
+      assert.strictEqual(calls, 1)
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
+
+  it.effect("checks shard ownership again before writing a reply again", () =>
+    Effect.gen(function*() {
+      let saves = 0
+      const shard = { held: true, owned: true }
+      yield* startDirectRequest({
+        shard,
+        transaction: false,
+        run: Effect.void,
+        storage: { isProcessed: () => Effect.succeed(false) },
+        // Another runner takes the shard after the first write fails.
+        respond: () =>
+          Effect.suspend(() => {
+            saves++
+            shard.owned = false
+            return Effect.fail(transientPersistenceError)
+          })
+      })
+      yield* TestClock.adjust(60_000)
+      assert.strictEqual(saves, 1)
+    }).pipe(Effect.provide(BlockedRebuildSharding)))
+})
+
+// Sends one persisted request to an EntityManager driven directly, whose
+// shard membership and lock follow `shard`.
+const startDirectRequest = Effect.fnUntraced(function*(options: {
+  readonly run: Effect.Effect<void>
+  readonly shard?: { held: boolean; owned: boolean }
+  readonly storage?: Partial<MessageStorage.MessageStorage["Service"]>
+  readonly transaction?: boolean
+  readonly respond?: () => Effect.Effect<void, ClusterError.PersistenceError>
+}) {
+  const shard = options.shard ?? { held: true, owned: true }
+  const run = Rpc.make("run")
+  const entity = Entity.make("DirectRequest", [run])
+  const sharding = yield* Sharding.Sharding
+  const manager = yield* EntityManager.make(entity, Effect.succeed(entity.of({ run: () => options.run })), {
+    sharding: { ...sharding, hasShardId: () => shard.held },
+    storage: { ...MessageStorage.noop, isRetryableError: isTransient, ...options.storage },
+    runnerAddress: RunnerAddress.make("localhost", 1234),
+    residency: { admitUnsafe: () => true, releaseUnsafe: () => {} },
+    abandonUndelivered: () => Effect.void,
+    isShardOwned: () => Effect.sync(() => shard.owned),
+    maxIdleTime: Infinity,
+    disableFatalDefects: true
+  })
+  const entityId = EntityId.make("direct")
+  const shardId = sharding.getShardId(entityId, "default")
+  yield* TestClock.adjust(1)
+  yield* manager.sendLocal(
+    new Message.IncomingRequestLocal<typeof run>({
+      envelope: Envelope.makeRequest<typeof run>({
+        requestId: yield* sharding.getSnowflake,
+        address: EntityAddress.make({ shardId, entityType: EntityType.make(entity.type), entityId }),
+        tag: "run",
+        payload: undefined,
+        headers: Headers.empty
+      }),
+      lastSentReply: Option.none(),
+      annotations: Context.make(ClusterSchema.Persisted, true).pipe(
+        Context.add(ClusterSchema.WithTransaction, options.transaction ?? true)
+      ),
+      respond: options.respond ?? (() => Effect.void)
+    })
+  )
+  yield* TestClock.adjust(1)
+  return { manager, shardId } as const
 })
 
 const persistenceDefect = "Die: ~effect/cluster/ClusterError/PersistenceError"

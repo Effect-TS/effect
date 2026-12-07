@@ -322,6 +322,8 @@ export const make = Effect.fnUntraced(function*<
 
     const retired = Latch.makeUnsafe()
     const isActive = () => !retired.isOpen()
+    // Sharding drops a lost shard before it retires the shard's entities.
+    const canServe = () => isActive() && options.sharding.hasShardId(address.shardId)
     const annotateLogs = Effect.annotateLogs({
       module: "EntityManager",
       address,
@@ -449,8 +451,7 @@ export const make = Effect.fnUntraced(function*<
             // A durable request interrupted by shutdown, or abandoned
             // because this owner can no longer serve it, is left for
             // replay instead of being answered.
-            const abandoned = ClusterAbandon.isCause(exit.cause) &&
-              (!isActive() || !options.sharding.hasShardId(address.shardId))
+            const abandoned = ClusterAbandon.isCause(exit.cause) && !canServe()
             if (isShuttingDown || request.terminating || abandoned) {
               removeActiveRequest(requestId)
               return options.storage.unregisterReplyHandler(requestId)
@@ -465,15 +466,13 @@ export const make = Effect.fnUntraced(function*<
             }
           }
           // A runner that lost the shard must not decide the stored
-          // result. A rejection is not retried.
+          // result, so each write of a durable reply checks ownership first.
+          // A rejection is not retried.
           let fenced = false
-          const save = (exit: Exit.Exit<unknown, unknown>, times: number) => {
-            const write = retryRespond(
-              times,
-              Effect.suspend(() =>
-                request.message.respond(
-                  new Reply.WithExit({ requestId, id: snowflakeGen.nextUnsafe(), exit })
-                )
+          const save = (exit: Exit.Exit<unknown, unknown>) => {
+            const write = Effect.suspend(() =>
+              request.message.respond(
+                new Reply.WithExit({ requestId, id: snowflakeGen.nextUnsafe(), exit })
               )
             )
             return !persisted ? write : Effect.flatMap(
@@ -519,12 +518,13 @@ export const make = Effect.fnUntraced(function*<
             otherwise: () => Effect.Effect<void, E>
           ): Effect.Effect<void, E> => committed === undefined ? abandon : committed ? completeFromStorage : otherwise()
           const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
-            Effect.andThen(save(exit, 4), complete).pipe(
+            Effect.andThen(save(exit), complete).pipe(
               Effect.catchTag("EntityNotAssignedToRunner", () => abandon),
               // A save can commit and still fail, e.g. when the COMMIT
-              // acknowledgement is lost. Volatile requests skip the lookup:
-              // their replies are never stored, and a storage read could
-              // stall a custom responder's failure.
+              // acknowledgement is lost, so its outcome is read before
+              // another write. Volatile requests skip the lookup: their
+              // replies are never stored, and a storage read could stall a
+              // custom responder's failure.
               Effect.catchTag("PersistenceError", (error) =>
                 persisted
                   ? Effect.flatMap(isCommitted(requestId), (committed) =>
@@ -535,6 +535,7 @@ export const make = Effect.fnUntraced(function*<
                 while: (error) =>
                   persisted && error._tag === "PersistenceError" && options.storage.isRetryableError(error)
               }),
+              (effect) => retryRespond(4, effect),
               Effect.orDie
             )
           const transaction = request.transaction
@@ -575,7 +576,7 @@ export const make = Effect.fnUntraced(function*<
               )
             }
             // A failed save aborts the transaction, so it is not retried here.
-            return Effect.orDie(save(exit, 0))
+            return Effect.orDie(save(exit))
           }
           transaction.settle = (outcome) => {
             if (disableFatalDefects) {
@@ -596,13 +597,18 @@ export const make = Effect.fnUntraced(function*<
 
         // Whether a request whose reply failed to save has it stored anyway,
         // or `undefined` once this entity can no longer serve it. A failed
-        // read proves nothing, so it is retried.
+        // read proves nothing, so it is retried. Retirement ends the read,
+        // which can wait on another runner's transaction, so the shard can be
+        // released.
         const isCommitted = (requestId: Snowflake.Snowflake): Effect.Effect<boolean | undefined> =>
-          Effect.suspend(() =>
-            isActive() && options.sharding.hasShardId(address.shardId)
-              ? options.storage.isProcessed(requestId)
-              : Effect.undefined
-          ).pipe(Effect.retry(storageRetryPolicy), Effect.orDie)
+          Effect.raceFirst(
+            Effect.suspend(() => canServe() ? options.storage.isProcessed(requestId) : Effect.undefined).pipe(
+              Effect.retry(storageRetryPolicy),
+              Effect.orDie,
+              Effect.interruptible
+            ),
+            Effect.as(retired.await, undefined)
+          )
 
         // Runs a transactional request, running it again when its transaction
         // could not begin for a transient reason or `settle` asks for a retry.
@@ -671,7 +677,7 @@ export const make = Effect.fnUntraced(function*<
             const loop: Effect.Effect<A, E, R> = Effect.flatMap(attempt, (outcome) =>
               outcome ?? Effect.andThen(
                 Effect.raceFirst(backoff, retired.await),
-                Effect.suspend(() => isActive() ? loop : abandoned)
+                Effect.suspend(() => canServe() ? loop : abandoned)
               ))
             return Effect.onError(loop, (cause) => retrying ? onExit(request, Exit.failCause(cause)) : Effect.void)
           }
