@@ -658,20 +658,21 @@ export const hydrating = (
       const adoptedWaiters: Array<() => void> = []
       const raw = state["~query"]
       let windowClosed = false
-      // Subtree caches hydrated inside the window, which closes with the root's.
-      const subCaches = new Set<queryCore.Cache>()
-      const fill = (cache: queryCore.Cache) =>
+      // The root and subtree caches filled from `~query` while the window is open.
+      const open = new Set<queryCore.Cache>()
+      const fill = (cache: queryCore.Cache) => {
         cache.hydrate(raw, {
           static: fromStatic,
           at: input.at,
           decodeSuccess: shipped()?.decodeRaw
         })
+        if (windowClosed) cache.closeWindow()
+        else open.add(cache)
+      }
       const closeWindow = () => {
-        if (windowClosed) return
         windowClosed = true
-        input.cache()?.closeWindow()
-        for (const cache of subCaches) cache.closeWindow()
-        subCaches.clear()
+        for (const cache of open) cache.closeWindow()
+        open.clear()
       }
       const checkAdopted = () => {
         if (adoptedDone || !started || !hydration.settled()) return
@@ -707,19 +708,20 @@ export const hydrating = (
           if (inst.tree.holds === undefined) {
             inst.tree.holds = waits.holds
             inst.tree.held = waits.heldAt
-            if (raw !== undefined) inst.tree.hydrating = () => !windowClosed
+            if (raw !== undefined) {
+              inst.tree.shipped = (def, args) => {
+                const info = windowClosed ? undefined : input.cache()?.inspect(def, args)
+                return info?.view._tag === "Initial" ? undefined : info
+              }
+            }
           }
           return hydration.init(inst, first)
         },
         onCache: (cache) => {
-          if (raw === undefined) return
-          fill(cache)
-          if (windowClosed) cache.closeWindow()
+          if (raw !== undefined) fill(cache)
         },
         onSubCache: (cache) => {
-          if (raw === undefined || windowClosed) return
-          fill(cache)
-          subCaches.add(cache)
+          if (!windowClosed) fill(cache)
         },
         closeWindow,
         end: () => {

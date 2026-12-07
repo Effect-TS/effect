@@ -60,9 +60,9 @@ const settle = (
   env.ctx = ctx
   env.cause = cause
   // A wake may queue another, as hydration's adoption check does to run after the instances' watches.
-  while (env.waiting.length > 0) {
-    for (const wake of env.waiting.splice(0)) wake()
-  }
+  const waiting = env.waiting
+  for (let i = 0; i < waiting.length; i++) waiting[i]()
+  waiting.length = 0
 }
 
 const track = (
