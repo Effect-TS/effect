@@ -867,6 +867,32 @@ export interface Link {
   readonly params: { readonly [name: string]: string }
 }
 
+/**
+ * A single link accepted by `formatLink`.
+ *
+ * **When to use**
+ *
+ * Use to type a collection of links built before formatting, such as
+ * `Array<Headers.LinkInput>`.
+ *
+ * **Details**
+ *
+ * It has the same fields as `Link`, but `params` may be omitted. Parsed
+ * `Link` values are also valid inputs.
+ *
+ * @see {@link formatLink} for how links are written
+ * @see {@link Link} for parsed links
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface LinkInput {
+  readonly target: string
+  readonly rel: ReadonlyArray<string>
+  readonly params?: { readonly [name: string]: string } | undefined
+}
+
 const isLinkWhitespace = (char: string | undefined): boolean => char === " " || char === "\t"
 
 /**
@@ -1037,13 +1063,7 @@ const formatLinkParam = (name: string, value: string): string => {
  * @category header values
  * @since 4.1.6
  */
-export const formatLink = (
-  links: Iterable<{
-    readonly target: string
-    readonly rel: ReadonlyArray<string>
-    readonly params?: { readonly [name: string]: string } | undefined
-  }>
-): string =>
+export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
     let out = `<${link.target}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
