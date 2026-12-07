@@ -1,7 +1,7 @@
 /**
  * Whether the focused element uses a key itself, for the `controlKey` of a
  * document key payload. The browser host and the test tools share it, each
- * reading roles from its own nodes.
+ * reading its own nodes.
  *
  * @internal
  */
@@ -15,10 +15,21 @@ import { nonTextInputTypes } from "./editable.ts"
  */
 export const composite = "data-composite"
 
-type Roles = ReadonlyArray<string | null | undefined>
+/**
+ * How a host reads a node: its tag, and an attribute, `null` or `undefined`
+ * when absent.
+ *
+ * @internal
+ */
+export interface Reader<N> {
+  readonly tag: (node: N) => string | undefined
+  readonly attr: (node: N, name: string) => string | null | undefined
+}
+
+type Roles = ReadonlySet<string | null | undefined>
 
 // Roles that Space and Enter activate.
-const activated: ReadonlySet<string | null | undefined> = new Set([
+const activated: Roles = new Set([
   "button",
   "link",
   "checkbox",
@@ -34,8 +45,7 @@ const activated: ReadonlySet<string | null | undefined> = new Set([
 ])
 
 // Roles whose arrow, Home, End and page keys move focus or a value.
-const navigated: ReadonlySet<string | null | undefined> = new Set([
-  composite,
+const navigated: Roles = new Set([
   "radiogroup",
   "radio",
   "combobox",
@@ -53,44 +63,38 @@ const navigated: ReadonlySet<string | null | undefined> = new Set([
 
 const navigation = /^(?:Arrow(?:Up|Down|Left|Right)|Home|End|Page(?:Up|Down))$/
 
-/**
- * The roles that decide which keys an element takes: its `role` attribute,
- * the role of the native control its tag makes, since a `<button>` keeps
- * Space whatever its `role`, and {@link composite} when it is marked. `type`
- * is read for an `input` only.
- *
- * @internal
- */
-export const rolesOf = (
-  tag: string | undefined,
-  role: string | null | undefined,
-  type: string | undefined,
-  href: boolean,
-  marked: boolean
-): Roles => [
-  role,
-  tag === "button" || tag === "summary"
-    ? "button"
-    : tag === "a" && href
-    ? "link"
-    : tag === "input" && nonTextInputTypes.has(type!)
-    ? type === "range" ? "slider" : type === "checkbox" || type === "radio" ? type : "button"
-    : undefined,
-  marked ? composite : undefined
-]
+// The role of the native control a tag makes, which keeps its keys whatever its `role`.
+const nativeRole = <N>(node: N, read: Reader<N>): string | undefined => {
+  const tag = read.tag(node)
+  if (tag === "button" || tag === "summary") return "button"
+  if (tag === "a") return read.attr(node, "href") == null ? undefined : "link"
+  if (tag !== "input") return undefined
+  const type = read.attr(node, "type")?.toLowerCase() ?? "text"
+  return !nonTextInputTypes.has(type)
+    ? undefined
+    : type === "range"
+    ? "slider"
+    : type === "checkbox" || type === "radio"
+    ? type
+    : "button"
+}
+
+const hasRole = <N>(node: N, read: Reader<N>, roles: Roles): boolean =>
+  roles.has(read.attr(node, "role")) || roles.has(nativeRole(node, read))
 
 /**
  * Whether `key` belongs to the control focused at `path[0]`: Space or Enter
- * on one it activates, or a navigation key inside a composite widget.
+ * on one it activates, or a navigation key inside a composite widget or one
+ * marked {@link composite}.
  *
  * @internal
  */
 export const usesKey = <N>(
   key: string,
   path: ReadonlyArray<N>,
-  roles: (node: N) => Roles
+  read: Reader<N>
 ): boolean =>
   key === " " || key === "Enter"
-    ? path.length > 0 && roles(path[0]!).some((role) => activated.has(role))
+    ? path.length > 0 && hasRole(path[0]!, read, activated)
     : navigation.test(key) &&
-      path.some((node) => roles(node).some((role) => navigated.has(role)))
+      path.some((node) => read.attr(node, composite) != null || hasRole(node, read, navigated))

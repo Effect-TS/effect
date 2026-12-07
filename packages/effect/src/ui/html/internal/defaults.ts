@@ -3,7 +3,7 @@ import * as scene from "../../internal/scene.ts"
 import * as Locator from "../../testing/Locator.ts"
 import type * as Html from "../Html.ts"
 import * as HtmlLocator from "../testing/HtmlLocator.ts"
-import { composite, rolesOf, usesKey } from "./controlKey.ts"
+import { type Reader, usesKey } from "./controlKey.ts"
 import { cssProperty } from "./cssProperty.ts"
 import { nonTextInputTypes } from "./editable.ts"
 
@@ -554,15 +554,12 @@ export const changePayload = (
 export const controlKey = (
   key: string,
   path: ReadonlyArray<Locator.Node>
-): boolean =>
-  usesKey(key, path, (node) =>
-    rolesOf(
-      node.tag,
-      reflected(node, "role"),
-      inputType(node),
-      node.attrs?.href !== undefined,
-      node.attrs?.[composite] !== undefined
-    ))
+): boolean => usesKey(key, path, nodeReader)
+
+const nodeReader: Reader<Locator.Node> = {
+  tag: (node) => node.tag,
+  attr: reflected
+}
 
 /** @internal */
 export const keyPayload = (
