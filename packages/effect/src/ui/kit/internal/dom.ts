@@ -1,3 +1,5 @@
+import { visuallyHidden } from "./attributes.ts"
+
 export const isElement = (node: unknown): node is Element => (node as Node | null)?.nodeType === 1
 
 export const composedParent = (node: Node): Node | null => node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null
@@ -286,81 +288,89 @@ const stepIn = (
   return back ? slot - 1 : slot
 }
 
-// Lets the browser's Tab run from a stop `place` puts on the page, for the
-// rest of the key press. A stop, as Chromium's Tab from an element that is
-// none at the page's edge wraps around to its start.
-const tabFrom = (
-  document: Document,
-  place: (stop: HTMLElement) => void,
-  focus: (stop: HTMLElement) => void = (stop) => stop.focus({ preventScroll: true })
-) => {
-  const stop = document.createElement("span")
-  stop.tabIndex = 0
-  place(stop)
-  focus(stop)
-  setTimeout(() => stop.remove(), 0)
-}
+const skipping = new WeakMap<HTMLElement, () => void>()
 
 // Tab goes through the page with `node`, a portal drawn elsewhere, just
-// after `trigger`. Moves focus where the browser wouldn't, and returns the
-// stop Tab moves to, `null` when it leaves the page, or `undefined` when
-// focus is neither in `node` nor on a stop, so Tab is left to the browser.
-// `handOff` focuses a stop on the way to the next one, which the caller
-// doesn't count as focus leaving.
+// after `trigger`. Script takes only the steps across the panel's edges,
+// and the browser every other one, so Tab also reaches stops script can't
+// list, such as those in a closed shadow root. Returns whether Tab goes on
+// from the panel or its trigger to the rest of the page. `handOff` focuses
+// the stops on the way, which the caller doesn't count as focus leaving.
 export const bridgeTab = (
   node: HTMLElement,
   trigger: HTMLElement | null,
   event: KeyboardEvent,
-  handOff?: (stop: HTMLElement) => void
-): HTMLElement | null | undefined => {
-  const focused = focusedOf(node)
-  const root = rootOf(node)
+  handOff: (element: HTMLElement) => void = (element) => element.focus()
+): boolean => {
+  skipping.get(node)?.()
   const document = node.ownerDocument
-  const page = tabStopsIn(root)
-  const inside = node.contains(focused)
-  if (!isHTMLElement(focused) || !inside && !page.includes(focused)) {
-    return undefined
-  }
-  const panel = page.filter((stop) => node.contains(stop))
-  const outside = page.filter((stop) => !node.contains(stop))
-  const after = trigger === null ? 0 : outside.indexOf(trigger) + 1
-  const order = after === 0
-    ? page
-    : [...outside.slice(0, after), ...panel, ...outside.slice(after)]
+  const focused = focusedOf(node)
   const back = event.shiftKey
-  const native = page[stepIn(page, focused, back)]
-  // From the panel, also from an element in it that is no stop, such as the
-  // popup, Tab steps through the panel's stops where they sit in `order`.
-  const next = after !== 0 && inside
-    ? order[after + stepIn(panel, focused, back)]
-    : order[stepIn(order, focused, back)]
-  if (next === undefined) {
-    if (native === undefined) return null
-    if (node.contains(native)) {
-      // Tab leaves the page, but the browser would step into the panel
-      // first, so the panel is inert until the key's default action has run.
-      if (!node.inert) {
-        node.inert = true
-        setTimeout(() => {
-          node.inert = false
-        }, 0)
-      }
-    } else {
-      // The browser would step back to the page from a panel drawn before
-      // its trigger, so Tab runs from the page's edge instead.
-      const edge = root === document ? document.body ?? document.documentElement : root
-      tabFrom(document, (stop) => edge[back ? "prepend" : "append"](stop))
+  const panel = tabStopsIn(node)
+  const takes = (element: HTMLElement) => {
+    handOff(element)
+    return focusedOf(node) === element
+  }
+  // The browser skips the panel where it is drawn until the key's default
+  // action has run, or the next key comes first.
+  const skip = () => {
+    if (node.inert) return
+    node.inert = true
+    const end = () => {
+      if (skipping.get(node) !== end) return
+      skipping.delete(node)
+      node.inert = false
     }
-    return null
+    skipping.set(node, end)
+    setTimeout(end, 0)
   }
-  if (next !== native) {
-    next.focus()
-    if (focusedOf(node) === next) event.preventDefault()
-    // Chromium can't focus a `<details>` without a summary from script,
-    // only with Tab, so Tab runs from a stop beside it.
-    else tabFrom(document, (stop) => next[back ? "after" : "before"](stop), handOff)
+  if (focused !== null && node.contains(focused)) {
+    if (panel[stepIn(panel, focused, back)] !== undefined) return false
+    if (trigger === null) return true
+    if (back) {
+      if (takes(trigger)) event.preventDefault()
+      return false
+    }
+    // Past the panel's end, Tab goes on from the trigger.
+    if (takes(trigger)) skip()
+    return true
   }
-  return next
+  if (trigger === null) return false
+  const first = panel[0]
+  const last = panel.at(-1)
+  if (focused === trigger) {
+    if (back || first === undefined) {
+      skip()
+      return true
+    }
+    if (takes(first)) event.preventDefault()
+    else {
+      // Chromium can't focus a `<details>` without a summary from script,
+      // only with Tab, so Tab runs from a stop just before it.
+      const stop = document.createElement("span")
+      stop.tabIndex = 0
+      first.before(stop)
+      handOff(stop)
+      setTimeout(() => stop.remove(), 0)
+    }
+    return false
+  }
+  skip()
+  if (back && last !== undefined) {
+    // Shift+Tab from the stop after the trigger reaches a stop just after
+    // it, which hands focus to the panel's last stop.
+    const stop = document.createElement("span")
+    stop.tabIndex = 0
+    stop.style.cssText = visuallyHidden
+    stop.addEventListener("focus", () => {
+      stop.remove()
+      skipping.get(node)?.()
+      takes(last)
+    }, { once: true })
+    trigger.after(stop)
+    setTimeout(() => stop.remove(), 0)
+  }
+  return false
 }
 
 // Moves focus itself, as the browser's next stop after a positive

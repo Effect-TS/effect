@@ -744,6 +744,7 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
+      let leaving = false
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.defaultPrevented || !current.open) return
         const target = event.target as Node | null
@@ -762,16 +763,15 @@ const TrackDialog = Mount.makeStream(
             focused !== null && inOtherLayer(stack, node, focused)
           ) return
           // The popup takes its place in Tab order just after its trigger,
-          // though its portal is drawn elsewhere. Tab out of the page from
-          // the popup or its trigger sends no `focusin`, so it closes the
-          // dialog here, unless focus already moved on the way out.
-          const active = activeTrigger()
-          if (
-            bridgeTab(node, active, event, handOff) === null &&
-            focusedNow() === focused &&
-            (node.contains(focused) || active?.contains(focused) === true) &&
-            current.dismissible && topmost("focus-out")
-          ) send(DialogMessage.FocusedOutside())
+          // though its portal is drawn elsewhere. Tab on from the popup or
+          // its trigger closes the dialog here, as it can leave the page
+          // without a `focusin`, and the `focusin` it may send is ignored.
+          if (!bridgeTab(node, activeTrigger(), event, handOff)) return
+          leaving = true
+          setTimeout(() => (leaving = false), 0)
+          if (current.dismissible && topmost("focus-out")) {
+            send(DialogMessage.FocusedOutside())
+          }
           return
         }
         if (
@@ -991,7 +991,8 @@ const TrackDialog = Mount.makeStream(
           !current.open || !showed
         ) return
         if (
-          !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
+          leaving || !topmost("focus-out", event) ||
+          inDialogAbove(stack, node, target) ||
           (ignored !== null && target.contains(ignored))
         ) return
         // Focus on another trigger, such as the next one Tab reaches, closes

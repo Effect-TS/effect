@@ -31,7 +31,10 @@ const Page = Html.component({
   },
   view: (h, model) =>
     h.div(...order.map((id) =>
-      id === "details"
+      id === "shadow"
+        // A button in a closed shadow root, which script can't list.
+        ? h.el("shadow-button").attr("id", id)
+        : id === "details"
         // Chromium's Tab reaches a `<details>` without a summary, but script
         // can't focus it.
         ? h.details.attr("id", id).children(h.div.children("Details"))
@@ -68,6 +71,15 @@ const Page = Html.component({
         })
     ))
 })
+
+customElements.define(
+  "shadow-button",
+  class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "closed" }).append(document.createElement("button"))
+    }
+  }
+)
 
 BrowserHost.mount(Page, {}, document.getElementById("root")!).pipe(
   Layer.launch,

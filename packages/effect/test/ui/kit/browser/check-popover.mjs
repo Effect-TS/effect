@@ -81,4 +81,16 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(300)
   const closes = await page.evaluate(() => globalThis.requests.close)
   expect(held && closes === 1, "Tab from a held popup to the details asks to close once", { closes, ...await state() })
+
+  // Tab from the popup reaches a stop in a closed shadow root after B, and
+  // Shift+Tab from it goes back into the popup.
+  await load("a,b,shadow,c,popup&hold")
+  expect(await openFrom("b"), "Enter on B moves focus into the popup before a shadow root", await state())
+  await page.keyboard.press("Tab")
+  expect(await settles("shadow", true), "Tab from the popup goes on to the shadow root's button after B", await state())
+  await page.keyboard.press("Shift+Tab")
+  expect(await settles("close", true), "Shift+Tab from the shadow root's button goes back into the popup", await state())
+  await page.waitForTimeout(300)
+  const shadowCloses = await page.evaluate(() => globalThis.requests.close)
+  expect(shadowCloses === 1, "Tab out of the popup and back asks to close once", shadowCloses)
 }, { root: import.meta.dirname })

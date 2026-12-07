@@ -539,14 +539,17 @@ const watchPanel = (
       )
       if (trigger === null) return
       // The panel is drawn after the list, but Tab reaches it just after its
-      // trigger, and closes it on leaving it past its end. Focus leaving the
+      // trigger, and closes it on going on from its end. Focus leaving the
       // root closes the panel already.
       const from = node.contains(activeOf(document))
-      const next = bridgeTab(node, trigger, event)
-      if (
-        from && !event.shiftKey && next != null && !node.contains(next) &&
-        inside(document.activeElement)
-      ) send(NavigationMenuMessage.FocusedOutside())
+      if (bridgeTab(node, trigger, event) && from) {
+        setTimeout(() => {
+          const focused = activeOf(document)
+          if (inside(focused) && !node.contains(focused)) {
+            send(NavigationMenuMessage.FocusedOutside())
+          }
+        }, 0)
+      }
     }
     const escaped = () => send(NavigationMenuMessage.PressedEscape())
     const controller = new AbortController()
