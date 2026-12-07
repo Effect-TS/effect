@@ -322,12 +322,32 @@ export const makeHost = (
     if (current !== false) closeDialog(dialog, true)
     if (want === "modal") {
       keepingScroll(() => dialog.showModal())
+      raised(dialog)
       // A reopen before the browser's `close` arrived keeps its hold.
       if (!modals.has(dialog)) modals.set(dialog, modalHolds.hold(dialog))
       modalPseudo ??= matches(dialog, ":modal")
     } else dialog.show()
     showingsOf(dialog).push({ byHost: false, closed: false })
     shown.add(dialog)
+  }
+
+  // What the host put in the top layer, from the bottom up, so far as it
+  // knows. A popover shown again from a new source waits for those above it.
+  const layers = new Set<globalThis.Element>()
+  const raised = (element: globalThis.Element) => {
+    layers.delete(element)
+    layers.add(element)
+  }
+  const inTopLayer = (element: globalThis.Element) =>
+    element.isConnected && (matches(element, ":popover-open") || matches(element, ":modal"))
+  const coveringLayer = (element: globalThis.Element) => {
+    let after = false
+    for (const layer of layers) {
+      if (!inTopLayer(layer)) layers.delete(layer)
+      else if (after) return layer
+      else if (layer === element) after = true
+    }
+    return undefined
   }
 
   const popoversToShow = new Set<HTMLElement>()
@@ -378,6 +398,7 @@ export const makeHost = (
     const root = element.getRootNode() as globalThis.Document | globalThis.ShadowRoot
     const source = id === undefined ? null : root.getElementById(id)
     keepingScroll(() => source === null ? element.showPopover() : element.showPopover({ source }))
+    raised(element)
   }
   const applyPopover = (element: HTMLElement, want: unknown, now?: boolean) => {
     if (want !== true) {
@@ -390,13 +411,29 @@ export const makeHost = (
     ) showPopover(element)
   }
   // Showing a popover again from its new source keeps focus where it is.
-  const movePopover = (element: HTMLElement) => {
-    if (!element.isConnected || !matches(element, ":popover-open")) return
+  // Showing it again would also raise it, so it waits while the host has
+  // shown another layer above it, such as a popover opened from it, and
+  // tries again when that layer toggles. Returns whether it is done.
+  const movePopover = (element: HTMLElement): boolean => {
+    if (!element.isConnected || !matches(element, ":popover-open")) return true
+    const above = coveringLayer(element)
+    if (above !== undefined) {
+      above.addEventListener("toggle", movePopovers, { once: true })
+      return false
+    }
     let focused = document.activeElement
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
     element.hidePopover()
     showPopover(element)
     if (focused?.isConnected && !focused.matches(":focus")) (focused as HTMLElement).focus({ preventScroll: true })
+    return true
+  }
+
+  const movePopovers = () => {
+    if (held) return
+    for (const element of popoversToMove) {
+      if (movePopover(element)) popoversToMove.delete(element)
+    }
   }
 
   const restoreNode = (node: globalThis.Node) => {
@@ -967,9 +1004,9 @@ export const makeHost = (
       if (name === "popoverSource") {
         const id = typeof value === "string" ? value : undefined
         if (id === popoverSources.get(node)) return
-        if (id === undefined) return void popoverSources.delete(node)
-        popoverSources.set(node, id)
-        // A popover shows from one source until it shows again.
+        if (id === undefined) popoverSources.delete(node)
+        else popoverSources.set(node, id)
+        // A popover shows from one source, or none, until it shows again.
         if (matches(element, ":popover-open")) popoversToMove.add(element)
         return
       }
@@ -1127,10 +1164,7 @@ export const makeHost = (
           popoversToShow.add(element)
         } else applyPopover(element, false)
       }
-      if (!held) {
-        for (const element of popoversToMove) movePopover(element)
-        popoversToMove.clear()
-      }
+      movePopovers()
       if (popoversToShow.size > 0) {
         const popovers = inOrder([...popoversToShow])
         popoversToShow.clear()
@@ -1180,6 +1214,7 @@ export const makeHost = (
       listening.clear()
       moves = undefined
       flushing?.clear()
+      popoversToMove.clear()
       endTargets()
       restore?.clear()
       // Keep `shown` so node removal still closes dialogs. After disposal,

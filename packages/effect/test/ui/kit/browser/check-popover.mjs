@@ -4,11 +4,11 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   let page
   // A new page for each run, as Chromium can carry focus that left the page
   // across navigations.
-  const load = async (query = "") => {
+  const load = async (query = "", file = "popover.html") => {
     await page?.close()
     page = await browser.newPage({ viewport: { width: 800, height: 600 } })
     page.on("pageerror", (error) => failures.push("page error " + String(error)))
-    await page.goto(url + "popover.html" + query)
+    await page.goto(url + file + query)
   }
 
   const state = () =>
@@ -80,4 +80,51 @@ await run("popover", async ({ browser, expect, failures, url }) => {
   expect(await settles("close", true), "Tab from C goes into the popup", await state())
   await page.keyboard.press("Shift+Tab")
   expect(await settles("c", true), "Shift+Tab from the popup goes back to C", await state())
+
+  // `Html.popover`'s source, updated while the popover shows.
+  await load("", "popover-source.html")
+  const click = (id) => page.evaluate((id) => document.getElementById(id).click(), id)
+  const tabFrom = async (id) => {
+    await page.focus("#" + id)
+    await page.keyboard.press("Tab")
+    await page.waitForTimeout(50)
+    return page.evaluate(() => document.activeElement?.id)
+  }
+  const top = () =>
+    page.evaluate(() => document.elementFromPoint(400, 150)?.closest("[popover]")?.id)
+  await page.waitForTimeout(100)
+  let to = await tabFrom("b")
+  expect(to === "inner", "Tab from B goes into the popover shown from it", to)
+  await click("clear")
+  to = await tabFrom("b")
+  expect(to === "c", "With its source removed, Tab from B goes on to C", to)
+
+  await load("", "popover-source.html")
+  await click("upper-on")
+  await page.waitForTimeout(50)
+  let hit = await top()
+  expect(hit === "upper", "The upper popover covers the lower one", hit)
+  await click("to-c")
+  await page.waitForTimeout(50)
+  hit = await top()
+  expect(hit === "upper", "A new source for the lower popover keeps the upper one above it", hit)
+  await click("upper-off")
+  await page.waitForTimeout(50)
+  hit = await top()
+  to = await tabFrom("c")
+  expect(hit === "lower" && to === "inner", "Once the upper popover closes, Tab from C goes into the lower one", { hit, to })
+
+  // An auto upper popover closes on light dismiss, without a render.
+  await load("?auto", "popover-source.html")
+  await click("upper-on")
+  await page.waitForTimeout(50)
+  await click("to-c")
+  await page.waitForTimeout(50)
+  hit = await top()
+  expect(hit === "upper", "A new source for the lower popover keeps the auto popover above it", hit)
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(50)
+  hit = await top()
+  to = await tabFrom("c")
+  expect(hit === "lower" && to === "inner", "Once Escape closes the auto popover, Tab from C goes into the lower one", { hit, to })
 }, { root: import.meta.dirname })

@@ -1345,9 +1345,11 @@ export class VoidElement<
    * `source` is the id of the element the popover shows from, such as the
    * button that opens it, in the popover's document or shadow root. The
    * browser puts the popover just after it in Tab order and makes it the
-   * popover's implicit anchor. A new `source` while the popover shows
-   * shows it again from there, and focus stays where it is. Browsers
-   * without `showPopover({ source })` ignore it.
+   * popover's implicit anchor. When `source` changes or is removed while
+   * the popover shows, the host shows it again and keeps focus where it is.
+   * It waits while a layer the host showed later, such as a popover opened
+   * from this one, still shows. Browsers without `showPopover({ source })`
+   * ignore it.
    *
    * @since 4.2.0
    */
