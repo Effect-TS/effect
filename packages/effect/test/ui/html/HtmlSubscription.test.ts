@@ -99,10 +99,8 @@ const Phases = Html.component({
   ]
 })
 
-// Space and ArrowRight shortcuts, heard before any element, beside a toggle
-// group, a select trigger, a switch with a fallback role and a toolbar, which
-// use those keys, a group marked by a property rather than the attribute,
-// which doesn't, and an Enter shortcut that takes the key from them.
+// Capture-phase shortcuts beside controls that use their keys, and a group
+// with `data-composite` set as a property, which doesn't mark it.
 const Controls = Html.component({
   name: "Controls",
   model: Schema.Array(Schema.String),
@@ -122,9 +120,10 @@ const Controls = Html.component({
           )
       }),
       h.button.attr("role", "combobox").attr("aria-label", "Pick"),
-      h.div.attr("tabindex", "0").attr("role", " switch checkbox" as "switch").attr("aria-label", "Mode"),
+      h.div.attr("role", "toolbar").children(
+        h.div.attr("tabindex", "0").attr("role", " switch checkbox" as "switch").attr("aria-label", "Mode")
+      ),
       h.div.prop("data-composite", "").children(h.button.children("Plain")),
-      h.div.attr("role", "toolbar").children(h.button.children("Bold")),
       h.output(log.join(","))
     ),
   subscriptions: () => [
@@ -298,38 +297,32 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       assert.deepStrictEqual(root.model()?.log, ["ax", "fieldEnter!"])
     }).pipe(Effect.scoped))
 
-  it.effect("shortcuts leave Space and arrow keys to the focused control, unless the row sets whileOnControl, as in HtmlPlay", () =>
+  it.effect("shortcuts leave keys to the focused control unless the row sets whileOnControl, as in HtmlPlay", () =>
     Effect.gen(function*() {
       const root = yield* BrowserHost.mountEffect(Controls, {}, yield* container)
       yield* tick
-      const button = (name: string) => HtmlLocator.getByRole(document.body, "button", { name })
+      const get = (role: "button" | "combobox" | "switch", name: string) =>
+        HtmlLocator.getByRole(document.body, role, { name })
+      const pressOn = (role: "button" | "combobox" | "switch", name: string, key: string) => {
+        get(role, name).focus()
+        return press(get(role, name), key)
+      }
       press(document.body, " ")
-      press(document.body, "ArrowRight")
-      button("Left").focus()
-      assert.isFalse(press(button("Left"), " "))
-      press(button("Left"), "ArrowRight")
+      pressOn("button", "Left", "ArrowRight")
       yield* tick
-      assert.strictEqual(document.activeElement, button("Right"))
-      const pick = HtmlLocator.getByRole(document.body, "combobox", { name: "Pick" })
-      pick.focus()
-      assert.isFalse(press(pick, " "))
-      const mode = HtmlLocator.getByRole(document.body, "switch", { name: "Mode" })
-      mode.focus()
-      assert.isFalse(press(mode, " "))
-      button("Plain").focus()
-      press(button("Plain"), "ArrowRight")
-      button("Bold").focus()
-      press(button("Bold"), "ArrowRight")
-      press(button("Bold"), "Enter")
+      assert.strictEqual(document.activeElement, get("button", "Right"))
+      assert.isFalse(pressOn("combobox", "Pick", " "))
+      assert.isFalse(pressOn("switch", "Mode", " "))
+      pressOn("switch", "Mode", "ArrowRight")
+      pressOn("switch", "Mode", "Enter")
+      assert.isFalse(pressOn("button", "Plain", " "))
+      pressOn("button", "Plain", "ArrowRight")
       yield* tick
-      assert.deepStrictEqual(root.model(), ["space", "right", "right", "enter"])
+      assert.deepStrictEqual(root.model(), ["space", "enter", "right"])
 
       const play = yield* HtmlPlay.make(Controls, {}).pipe(Effect.provide(TestHost.layer()))
       yield* play.press(" ")
-      yield* play.press("ArrowRight")
       yield* play.focus(HtmlLocator.role("button", { name: "Left" }))
-      yield* play.press(" ")
-      yield* play.expectIgnored()
       yield* play.press("ArrowRight")
       yield* play.expect(HtmlLocator.role("button", { name: "Right" })).toBeFocused()
       yield* play.focus(HtmlLocator.role("combobox", { name: "Pick" }))
@@ -338,12 +331,13 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       yield* play.focus(HtmlLocator.role("switch", { name: "Mode" }))
       yield* play.press(" ")
       yield* play.expectIgnored()
-      yield* play.focus(HtmlLocator.role("button", { name: "Plain" }))
-      yield* play.press("ArrowRight")
-      yield* play.focus(HtmlLocator.role("button", { name: "Bold" }))
       yield* play.press("ArrowRight")
       yield* play.expectIgnored()
       yield* play.press("Enter")
+      yield* play.focus(HtmlLocator.role("button", { name: "Plain" }))
+      yield* play.press(" ")
+      yield* play.expectIgnored()
+      yield* play.press("ArrowRight")
       assert.deepStrictEqual(play.root.model(), root.model())
     }).pipe(Effect.scoped))
 

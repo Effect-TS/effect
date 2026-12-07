@@ -58,10 +58,9 @@ export const NoteList = Html.component({
   // `keySequences` takes single-key rows too.
   //
   // Rows skip keys typed into a field unless `whileTyping` is set, and keys
-  // the focused control uses, such as Space on a button or an arrow key in a
-  // tab list, unless `whileOnControl` is set. The
-  // listener reads the table from the latest `subscriptions`, so a row can
-  // depend on the Model: Escape is listed only while help is open.
+  // the focused control uses, such as Space on a button, unless
+  // `whileOnControl` is set. The listener reads the table from the latest
+  // `subscriptions`, so a row can depend on the Model: Escape is listed only while help is open.
   // Use `onWindow` for window focus, page scroll, and viewport resize events.
   subscriptions: ({ model }) => [
     HtmlSubscription.keySequences([

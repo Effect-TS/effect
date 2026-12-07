@@ -477,9 +477,9 @@ export const makeToggleGroup = <V extends string>(
  * The group's own attributes win over the ones the consumer set on the
  * builder before the part, including the ones a state leaves absent:
  *
- * - `root`: `role="group"`, `data-composite`, which makes document
- *   shortcuts leave the arrow keys to the group, `data-orientation`,
- *   `data-disabled` and `data-multiple`
+ * - `root`: `role="group"`, `data-composite`, so document shortcuts leave
+ *   its arrow keys alone, `data-orientation`, `data-disabled` and
+ *   `data-multiple`
  * - `item`: `type="button"`, `aria-pressed`, `disabled`, `aria-disabled`,
  *   which it never sets, `tabindex`, `data-pressed` and `data-disabled`
  *

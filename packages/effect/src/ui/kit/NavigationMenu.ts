@@ -661,9 +661,9 @@ const TrackNavigationPanel = Mount.makeStream(
  * `aria-hidden` on the arrow; the data attributes on every part; and
  * `data-navigation-item` and `data-navigation-menu-trigger`, which the list
  * tells its triggers and links by, and `data-navigation-menu`, which the
- * root is found by, and `data-composite` on the list, which makes document
- * shortcuts leave the arrow keys to it. The trigger adds the popup's id to the consumer's
- * `aria-controls` while its panel is open. The viewport's children are
+ * root is found by; and `data-composite` on the list, so document shortcuts
+ * leave its arrow keys alone. The trigger adds the popup's id to the
+ * consumer's `aria-controls` while its panel is open. The viewport's children are
  * drawn inside its `data-current` container. Consumer inline styles override
  * the portal's box defaults. The portal's document-origin placement and the
  * positioner's and arrow's position are added after consumer styles. A handler

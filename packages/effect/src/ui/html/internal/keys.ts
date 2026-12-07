@@ -9,7 +9,7 @@ import type * as HtmlKeyboard from "../HtmlKeyboard.ts"
 
 type Row = HtmlKeyboard.Shortcut<unknown> | HtmlKeyboard.Sequence<unknown>
 
-// Only document listener payloads carry `modal` and `controlKey`; element payloads omit them.
+// Only document payloads carry `modal` and `controlKey`.
 type Press =
   & Pick<
     Html.KeyPayload,

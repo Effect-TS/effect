@@ -146,9 +146,8 @@ export type NavigationLinksProps = typeof NavigationLinksProps.Type
  * builder they were given. The consumer chains classes, attributes, handlers
  * and children on the result. No part sets a handler, so every event is the
  * consumer's to handle. The list's arrow keys are a mount on a layer of its
- * own, so the consumer's `onMount` on the list stays. The list writes
- * `data-composite`, which makes document shortcuts leave the arrow keys to
- * it.
+ * own, so the consumer's `onMount` on the list stays. The list sets
+ * `data-composite`, so document shortcuts leave its arrow keys alone.
  *
  * The link's own attributes win over the ones the consumer set on the
  * builder before the part: `aria-current`, which is `page` on the active

@@ -1,7 +1,6 @@
 /**
- * Whether the focused element uses a key itself, for the `controlKey` of a
- * document key payload. The browser host and the test tools share it, each
- * reading its own nodes.
+ * The `controlKey` of a document key payload, shared by the browser host and
+ * the test tools.
  *
  * @internal
  */

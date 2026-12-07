@@ -67,24 +67,18 @@ export interface DocumentEvents {
 }
 
 /**
- * The payload of a document `keydown` or `keyup`: an element's
- * `Html.KeyPayload`, and `controlKey`, whether the focused control uses the
- * key itself.
+ * The payload of a document `keydown` or `keyup`: `Html.KeyPayload` and
+ * `controlKey`, whether the focused control uses the key itself.
  *
  * **Details**
  *
- * `controlKey` is true for Space and Enter on a control they activate: a
- * `button`, a link, a `summary` or an `input` such as a checkbox, radio or
- * submit button, whatever its `role`, or an element whose `role` is
- * `button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `option`,
- * `combobox`, `treeitem` or a `menuitem` role. It is true for the arrow
- * keys, Home, End, PageUp and PageDown inside a composite widget, the focused
- * element or an ancestor through open shadow roots: a `radiogroup`,
- * `combobox`, `tablist`, `toolbar`, `listbox`, `menu`, `menubar`, `grid`,
- * `treegrid`, `tree`, `slider` or `spinbutton` role, a radio, a range
- * input, or a kit widget whose arrow keys move focus under another role, such
- * as `ToggleGroup`, `NavigationLinks` and `NavigationMenu`. `HtmlKeyboard.shortcuts`
- * skips rows without `whileOnControl` then.
+ * `controlKey` is true for Space and Enter on a control they activate, such
+ * as a button, link, checkbox, switch, tab or option, and for the arrow keys,
+ * Home, End, PageUp and PageDown inside a composite widget, such as a tab
+ * list, listbox, menu, radio group, slider or the kit's `ToggleGroup`. A
+ * native control keeps its keys whatever its `role`, and only the first
+ * token of `role` counts. While it is true, `HtmlKeyboard.shortcuts` skips
+ * rows without `whileOnControl`.
  *
  * @stability experimental
  * @category events
@@ -393,9 +387,8 @@ export const onDocument = <K extends keyof DocumentEvents, Msg>(
  * `HtmlKeyboard.shortcuts` describes, and the key is that of
  * {@link onDocument}: `effect/ui/html/document:"keydown"`.
  *
- * A row skips a key the focused control uses, such as Space on a button or
- * an arrow key in a tab list, so the control keeps it. Set
- * `whileOnControl: true` on a row that should take it anyway.
+ * A row skips a key the focused control uses, such as Space on a button,
+ * unless it sets `whileOnControl: true`.
  *
  * **Example** (Document shortcuts from a table)
  *

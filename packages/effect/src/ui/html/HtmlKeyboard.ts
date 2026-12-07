@@ -25,9 +25,8 @@ import * as keys from "./internal/keys.ts"
  * The guards default to `false`, which skips the row:
  *
  * - `whileTyping`: when `editable` is true.
- * - `whileOnControl`: on a document listener, when `controlKey` is true:
- *   the focused control uses the key itself, such as Space on a button or
- *   an arrow key in a tab list.
+ * - `whileOnControl`: on a document listener, when `controlKey` is true,
+ *   such as for Space on a focused button.
  * - `whileModal`: on a document listener, while a modal is open.
  * - `repeat`: while the key auto-repeats.
  *
@@ -81,10 +80,10 @@ export interface Sequence<Msg> extends Omit<Shortcut<Msg>, "key"> {
  *
  * Events with `composing` are always ignored, and on document listeners
  * (`HtmlSubscription.onDocument`) events with `defaultPrevented` are ignored as
- * well. While `modal` is true, only rows with `whileModal: true` can match,
- * and while `controlKey` is true, only rows with `whileOnControl: true`.
- * Element payloads carry none of these flags. Each row is checked in order and the
- * first match returns its `message`. Unmatched events return
+ * well. While `modal` or `controlKey` is true, only rows with `whileModal`
+ * or `whileOnControl` respectively can match. Element payloads carry none of
+ * these flags. Each row is checked in order and the first match returns its
+ * `message`. Unmatched events return
  * `undefined`, so `{ preventDefault: true }` cancels the browser's default
  * only for matched shortcuts. On element handlers, returning `undefined` does
  * not fall through to an ancestor element's handler because the host stops at
