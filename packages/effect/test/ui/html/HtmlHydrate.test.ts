@@ -1551,8 +1551,8 @@ describe("HtmlHydrate", () => {
       return { root, server, hydrated, open: Deferred.succeed(latch, undefined) }
     })
     const Secret = Schema.Struct({ password: Schema.Redacted(Schema.String) })
-    const shown = (result: AsyncResult.AsyncResult<string, never>) =>
-      AsyncResult.isSuccess(result) ? result.value : "loading"
+    const shown = (result: AsyncResult.AsyncResult<string, unknown>) =>
+      AsyncResult.isSuccess(result) ? result.value : AsyncResult.isFailure(result) ? "failed" : "loading"
 
     // Everything is deferred, and the Feature resolves only after the root's Layer builds.
     it.effect("a deferred reader inside a Query.layer() Layer shows the shipped stream value, and one stream opens", () =>
@@ -1775,5 +1775,55 @@ describe("HtmlHydrate", () => {
         yield* open
         yield* hydrated.adopted
       }).pipe(Effect.scoped))
+
+    // The Feature's cache is built after the root's window has closed, as nothing is adopted.
+    it.effect("a late Query.layer() cache keeps a shipped Failure, and a shipped Success with staleTime 0, without fetching", () =>
+      Effect.forEach([["fail", "failed"], ["fresh", "ada"]] as const, ([mode, shows]) =>
+        Effect.gen(function*() {
+          let fetches = 0
+          const { hydrated, open, root, server } = yield* hydrateHeld((side) => {
+            class Account extends Query.Service<Account>()("hydrate/LateAccount", {
+              success: Schema.String,
+              error: Schema.String,
+              staleTime: 0
+            }) {
+              static readonly layer = this.toLayer(() =>
+                Effect.suspend(() => {
+                  if (side.serving) return mode === "fail" ? Effect.fail("nope") : Effect.succeed("ada")
+                  fetches++
+                  return Effect.never
+                })
+              )
+            }
+            class Page extends Feature.Service<Page>()("hydrate/LatePage", { props: Schema.Struct({}) }) {}
+            const Settings = Html.component({
+              name: "Settings",
+              props: Page.props,
+              model: Secret,
+              message: Schema.Never,
+              queries: { account: { query: Account, args: () => ({}) } }
+            }).make({
+              init: () => ({ password: Redacted.make("") }),
+              update: ($) => $.model,
+              view: (h) => h.p(shown(h.queries.account))
+            })
+            return Html.component({ name: "Workspace", model: Secret, message: Schema.Never }).make({
+              init: () => ({ password: Redacted.make("") }),
+              update: ($) => $.model,
+              view: (h) => h.main(Page.render(h, { key: "p", props: {}, fallback: () => h.p("loading page") }))
+            }).pipe(Component.provide(
+              Layer.merge(
+                Page.toLayer(Settings.pipe(Component.provide(Query.layer()))),
+                Layer.effectDiscard(Effect.suspend(() => side.gate))
+              ).pipe(Layer.provideMerge(Account.layer), Layer.provideMerge(Query.layer()))
+            ))
+          }, {})
+          yield* open
+          yield* hydrated.adopted
+          yield* tick
+          assert.strictEqual(server, shows)
+          assert.strictEqual(root.textContent, shows)
+          assert.strictEqual(fetches, 0)
+        }).pipe(Effect.scoped), { discard: true }))
   })
 })

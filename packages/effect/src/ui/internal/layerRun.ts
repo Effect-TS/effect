@@ -66,10 +66,15 @@ const settle = (
 }
 
 // Only a component the server rendered fills its first build's `Query.layer()` cache from the page's `~query`.
-const buildContext = (ctx: Context.Context<any>, shipped: boolean): Context.Context<any> =>
-  shipped || Context.get(ctx, queryCore.HydrateCache) === undefined
-    ? ctx
-    : Context.add(ctx, queryCore.HydrateCache, undefined)
+// The cache's fetch-free window stays open until the readers waiting on the build have watched it.
+const buildContext = (ctx: Context.Context<any>, env: Kernel.Env, shipped: boolean): Context.Context<any> => {
+  const fill = Context.get(ctx, queryCore.HydrateCache)
+  return fill === undefined ? ctx : Context.add(
+    ctx,
+    queryCore.HydrateCache,
+    shipped ? (cache) => fill(cache, (close) => env.waiting.push(close)) : undefined
+  )
+}
 
 const track = (
   fibers: Set<Fiber.Fiber<any, any>>,
@@ -282,7 +287,7 @@ class Provide {
           return failed(Cause.die(defect))
         }
         const shipped = status !== "Rebuilding" && tree.fromServer?.(inst) === true
-        build(tree, layer, buildContext(parentCtx, shipped), undefined, scope, (exit) => {
+        build(tree, layer, buildContext(parentCtx, own, shipped), undefined, scope, (exit) => {
           if (!current()) return
           if (Exit.isFailure(exit)) return failed(exit.cause)
           if (pending || unsettled) this.log({ _tag: "LayerReady" })
@@ -436,7 +441,7 @@ const acquireShared = (
     build(
       tree,
       layer,
-      buildContext(parentCtx, tree.fromServer?.(inst) === true),
+      buildContext(parentCtx, entry.env, tree.fromServer?.(inst) === true),
       memoMapOf(parent, parentCtx),
       entry.scope,
       (exit) => {

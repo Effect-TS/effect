@@ -340,11 +340,15 @@ export interface ShippedHydration {
 
 /**
  * Fills a cache that `Query.layer()` builds from the hydrating page's `~query`.
+ * Its fetch-free window closes once `ready`, when given, calls back.
  *
  * @internal
  */
-export const HydrateCache: Context.Reference<((cache: Cache) => void) | undefined> = Context
-  .Reference<((cache: Cache) => void) | undefined>("effect/ui/Query/HydrateCache", {
+export type HydrateCache = (cache: Cache, ready?: (close: () => void) => void) => void
+
+/** @internal */
+export const HydrateCache: Context.Reference<HydrateCache | undefined> = Context
+  .Reference<HydrateCache | undefined>("effect/ui/Query/HydrateCache", {
     defaultValue: () => undefined
   })
 

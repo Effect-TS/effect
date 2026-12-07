@@ -605,7 +605,7 @@ export interface Session {
     inst: Kernel.Instance,
     first: Kernel.Next
   ) => Kernel.Next | undefined
-  readonly onCache: (cache: queryCore.Cache) => void
+  readonly onCache: queryCore.HydrateCache
   readonly closeWindow: () => void
   readonly end: () => void
   readonly close: () => void
@@ -669,14 +669,15 @@ export const hydrating = (
       let windowClosed = false
       // Filled caches whose window is still open.
       const open = new Set<queryCore.Cache>()
-      const fill = (cache: queryCore.Cache) => {
+      const fill: queryCore.HydrateCache = (cache, ready) => {
         cache.hydrate(raw, {
           static: fromStatic,
           at: input.at,
           decodeSuccess: shipped()?.decodeRaw
         })
-        if (windowClosed) cache.closeWindow()
-        else open.add(cache)
+        const done = () => windowClosed ? cache.closeWindow() : open.add(cache)
+        if (ready === undefined) done()
+        else ready(done)
       }
       const closeWindow = () => {
         windowClosed = true
@@ -726,8 +727,8 @@ export const hydrating = (
           }
           return hydration.init(inst, first)
         },
-        onCache: (cache) => {
-          if (raw !== undefined) fill(cache)
+        onCache: (cache, ready) => {
+          if (raw !== undefined) fill(cache, ready)
         },
         closeWindow,
         end: () => {
