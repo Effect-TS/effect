@@ -271,21 +271,19 @@ export const tabStopsIn = (root: ParentNode): Array<HTMLElement> => {
   ]
 }
 
-// The stop Tab moves to from `from` in `stops`: the next or previous one
+// The index in `stops` Tab moves to from `from`: the next or previous one
 // when `from` is a stop, or else the first one after it in the document or
-// the last one before it. `stops` sit in `order` from `base`.
-const stepFrom = (
+// the last one before it.
+const stepIn = (
   stops: ReadonlyArray<HTMLElement>,
   from: Element,
-  back: boolean,
-  base = 0,
-  order = stops
-): HTMLElement | undefined => {
-  let at = stops.indexOf(from as HTMLElement)
-  if (at !== -1) return order[base + at + (back ? -1 : 1)]
-  at = stops.findIndex((stop) => (from.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
-  const slot = base + (at === -1 ? stops.length : at)
-  return order[back ? slot - 1 : slot]
+  back: boolean
+): number => {
+  const at = stops.indexOf(from as HTMLElement)
+  if (at !== -1) return back ? at - 1 : at + 1
+  const later = stops.findIndex((stop) => (from.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+  const slot = later === -1 ? stops.length : later
+  return back ? slot - 1 : slot
 }
 
 // Lets the browser's Tab run from a stop `place` puts on the page, for the
@@ -330,11 +328,12 @@ export const bridgeTab = (
     ? page
     : [...outside.slice(0, after), ...panel, ...outside.slice(after)]
   const back = event.shiftKey
-  const native = stepFrom(page, focused, back)
-  // From an element in the panel that is no stop, such as the popup.
+  const native = page[stepIn(page, focused, back)]
+  // From the panel, also from an element in it that is no stop, such as the
+  // popup, Tab steps through the panel's stops where they sit in `order`.
   const next = after !== 0 && inside
-    ? stepFrom(panel, focused, back, after, order)
-    : stepFrom(order, focused, back)
+    ? order[after + stepIn(panel, focused, back)]
+    : order[stepIn(order, focused, back)]
   if (next === undefined) {
     if (native === undefined) return null
     if (node.contains(native)) {

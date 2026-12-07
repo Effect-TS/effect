@@ -645,6 +645,7 @@ const TrackDialog = Mount.makeStream(
             : root.querySelector<HTMLElement>(controls))
       }
       let trigger = findTrigger()
+      const activeTrigger = () => findTrigger() ?? trigger
       const active = focusedNow()
       const activeRing = ringFor(args.openMethod, active)
       let focusInside = node.contains(active)
@@ -764,10 +765,10 @@ const TrackDialog = Mount.makeStream(
           // though its portal is drawn elsewhere. Tab out of the page from
           // the popup or its trigger sends no `focusin`, so it closes the
           // dialog here, unless focus already moved on the way out.
-          const active = findTrigger() ?? trigger
+          const active = activeTrigger()
           if (
             bridgeTab(node, active, event, handOff) === null &&
-            focusedNow() === focused && focused !== null &&
+            focusedNow() === focused &&
             (node.contains(focused) || active?.contains(focused) === true) &&
             current.dismissible && topmost("focus-out")
           ) send(DialogMessage.FocusedOutside())
@@ -996,8 +997,7 @@ const TrackDialog = Mount.makeStream(
         // Focus on another trigger, such as the next one Tab reaches, closes
         // the dialog. A press on one switches to it, and `ignored` skips it.
         if (
-          current.dismissible &&
-          (findTrigger() ?? trigger)?.contains(target) !== true
+          current.dismissible && activeTrigger()?.contains(target) !== true
         ) send(DialogMessage.FocusedOutside())
       }
 
@@ -1112,7 +1112,7 @@ const TrackDialog = Mount.makeStream(
         current = next
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
-          trigger = findTrigger() ?? trigger
+          trigger = activeTrigger()
         }
         // Focus left on the page moves in once the page turns inert.
         if (
