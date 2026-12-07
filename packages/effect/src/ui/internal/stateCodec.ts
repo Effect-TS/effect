@@ -185,9 +185,8 @@ export const decodeAt = (
 ): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path])
 
 /**
- * Decodes what `from` saved of the providers of the host at `path`, so none of them starts from `init` while its
- * state decodes, or `undefined` when it saved none. Hydration adopts every provider; `history` skips one with
- * `restore: false`.
+ * Decodes what `from` saved of the providers of the host at `path`, or `undefined` when it saved none. `history`
+ * skips providers with `restore: false`.
  *
  * @internal
  */

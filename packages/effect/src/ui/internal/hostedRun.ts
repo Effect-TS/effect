@@ -114,8 +114,7 @@ export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, 
 }
 
 /**
- * A root host's `~restore`: decodes what history saved of its providers, then mounts it. The Router decodes, so a
- * host with no Router doesn't bundle the state codec.
+ * A root host's `~restore`: mounts it with what the Router decoded of its providers' history.
  *
  * @internal
  */

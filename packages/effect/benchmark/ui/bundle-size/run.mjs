@@ -80,8 +80,7 @@ async function checkCounter(chunks) {
 }
 
 async function checkFeatures(chunks) {
-  // A Layer-only `Component.provide` must not bundle the state codec. Only this checkout must: `--package` also
-  // measures a base or an earlier release.
+  // Skipped with `--package`, which may measure a base that still bundles them.
   if (packageDir === undefined) {
     for (const chunk of chunks) {
       for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
