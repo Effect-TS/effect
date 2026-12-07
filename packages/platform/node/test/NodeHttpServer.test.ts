@@ -1546,8 +1546,15 @@ describe("HttpServer", () => {
     )
   })
 
-  it.live.each([false, true])("shuts down WebSockets (unresponsive: %s)", (unresponsive) =>
+  const shutdowns = [
+    { peer: "responsive", timeout: "10 seconds" },
+    { peer: "unresponsive", timeout: "250 millis" },
+    // Outlasts the close timeout, which is 30 seconds in ws by default
+    { peer: "unresponsive", timeout: "10 seconds" }
+  ] as const
+  it.live.each(shutdowns)("shuts down $peer WebSockets within $timeout", (options) =>
     Effect.gen(function*() {
+      const unresponsive = options.peer === "unresponsive"
       const server = Http.createServer()
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
@@ -1562,10 +1569,7 @@ describe("HttpServer", () => {
         })
       ).pipe(
         (layer) => HttpRouter.serve(layer, { disableListenLog: true }),
-        Layer.provide(NodeHttpServer.layer(() => server, {
-          port: 0,
-          gracefulShutdownTimeout: unresponsive ? "250 millis" : "10 seconds"
-        })),
+        Layer.provide(NodeHttpServer.layer(() => server, { port: 0, gracefulShutdownTimeout: options.timeout })),
         Layer.buildWithScope(scope)
       )
       const client = yield* Effect.acquireRelease(
