@@ -15,7 +15,7 @@ import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
 import { readersPrefix, restored as release } from "./sharedRun.ts"
-import { type Decoded, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
+import { type Decoded, decodeHosted, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
 /** @internal */
 export type Saved = Record<string, unknown>
@@ -309,7 +309,7 @@ export const make = (options: Options): StateRestore => {
     // A host with `restore: false` starts fresh, but still waits for its providers' saved state.
     const found = component.definition.restore === false ? undefined : restoreAt(path)
     const current = entry()
-    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
+    const hosted = current && decodeHosted(component as unknown as Kernel.Runnable, path, current, true)
     if (found === undefined && hosted === undefined) return undefined
     const own = found &&
       Effect.map(Effect.exit(decodePage(component, found.state, found.reported)), (exit): Hosted => [[path, exit]])

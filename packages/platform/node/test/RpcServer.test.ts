@@ -1,10 +1,10 @@
 import { NodeHttpServer, NodeSocket, NodeSocketServer, NodeWorker } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
+import { Cause, Deferred, Effect, ErrorReporter, Exit, Fiber, Layer, Ref, Schedule, Schema, Stream } from "effect"
 import { Entity, EntityProxy, EntityProxyServer, Sharding } from "effect/cluster"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
 import type * as NetAddress from "effect/net/NetAddress"
-import { Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer, RpcTest } from "effect/rpc"
+import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer, RpcTest } from "effect/rpc"
 import { SocketServer } from "effect/socket"
 import { SharedMemory } from "effect/workers"
 import * as ChildProcess from "node:child_process"
@@ -440,6 +440,109 @@ describe("RpcServer", () => {
           })),
           "the handler defect"
         ).pipe(Effect.provide(IsolationClient.pipe(Layer.provideMerge(DefectServer)))),
+      { timeout: 30_000 }
+    )
+  })
+
+  describe("frame size limit", () => {
+    const Big = Rpc.make("Big", { success: Schema.String })
+    const BigStream = Rpc.make("BigStream", { success: Schema.String, stream: true })
+    const Echo = Rpc.make("Echo", { payload: { text: Schema.String }, success: Schema.String })
+    const group = RpcGroup.make(Ticker, Big, BigStream, Echo)
+    const big = "x".repeat(2048)
+
+    const makeLayer = (options: {
+      readonly server: number | "unbounded"
+      readonly client: number | "unbounded"
+      readonly onStreamEnd?: Effect.Effect<void>
+    }) =>
+      RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(
+          Effect.gen(function*() {
+            const server = yield* SocketServer.SocketServer
+            const address = server.address as NetAddress.InetAddress
+            return NodeSocket.layerNet({ port: address.port })
+          }).pipe(Layer.unwrap)
+        ),
+        Layer.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: options.client })),
+        Layer.provideMerge(
+          RpcServer.layer(group).pipe(
+            Layer.provide(group.toLayer({
+              Ticker: () => Stream.fromSchedule(Schedule.spaced("60 millis")),
+              Big: () => Effect.succeed(big),
+              BigStream: () =>
+                Stream.concat(Stream.make(big), Stream.never).pipe(
+                  Stream.ensuring(options.onStreamEnd ?? Effect.void)
+                ),
+              Echo: ({ text }) => Effect.succeed(text)
+            })),
+            Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+            Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
+            Layer.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: options.server }))
+          )
+        )
+      )
+
+    // The failure arrives before the client's 5 second ping timeout.
+    const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
+      const exit = yield* effect.pipe(
+        Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.die("the call stalled") }),
+        Effect.exit
+      )
+      assert(Exit.isFailure(exit))
+      const error = Cause.squash(exit.cause)
+      // A frame the client rejects fails as an RpcClientError carrying the serialization error.
+      const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketReadError"
+        ? error.reason.cause
+        : error
+      assert.include(String(reason), "maximum size of 1024")
+    })
+
+    it.live("a frame over the limit fails only its own call", () =>
+      Effect.gen(function*() {
+        const reports: Array<string> = []
+        const streamEnded = yield* Deferred.make<void>()
+        yield* assertTickerSurvives(
+          Effect.map(RpcClient.make(group), (client) => ({
+            ticker: client.Ticker(),
+            failingCall: Effect.gen(function*() {
+              yield* failsWithFrameTooLarge(client.Big())
+              yield* failsWithFrameTooLarge(Stream.runDrain(client.BigStream()))
+              yield* Deferred.await(streamEnded)
+              yield* failsWithFrameTooLarge(client.Echo({ text: big }))
+            })
+          })),
+          "the oversized frames"
+        ).pipe(
+          Effect.provide(makeLayer({
+            server: 1024,
+            client: 1024,
+            onStreamEnd: Deferred.succeed(streamEnded, void 0)
+          })),
+          Effect.provide(ErrorReporter.layer([ErrorReporter.make(({ error }) => reports.push(String(error)))]))
+        )
+        // The server reports the replies it could not send.
+        assert.isTrue(reports.some((report) => report.includes("maximum size of 1024")))
+      }), { timeout: 30_000 })
+
+    it.live(
+      "a frame the peer rejects fails the calls on its connection, which reconnects",
+      () =>
+        Effect.gen(function*() {
+          for (
+            const limits of [{ server: "unbounded", client: 1024 }, { server: 1024, client: "unbounded" }] as const
+          ) {
+            yield* Effect.gen(function*() {
+              const client = yield* RpcClient.make(group)
+              yield* failsWithFrameTooLarge(limits.client === 1024 ? client.Big() : client.Echo({ text: big }))
+              // Calls fail with the connection's error until the client has reconnected.
+              const echo = client.Echo({ text: "ok" }).pipe(
+                Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 })
+              )
+              assert.strictEqual(yield* echo, "ok")
+            }).pipe(Effect.provide(makeLayer(limits)), Effect.scoped)
+          }
+        }),
       { timeout: 30_000 }
     )
   })

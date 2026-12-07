@@ -1082,9 +1082,10 @@ export interface QueryOptions {
  * message that changes a query's args fetches the next key in the same
  * render. No Command runs: `init`'s are dropped silently, and one from
  * `update` is dropped, logged as `CommandDropped` with reason `"server"`
- * and reported as `Command.ServerCommandIssued`. Events are applied, so a
- * child can change its parent. Subscriptions other than query watches, and
- * `onMount` work, never run.
+ * and reported as `Command.ServerCommandIssued` unless it is marked with
+ * `Command.skipOnServer`. `Command.interrupt` is ignored. Events are
+ * applied, so a child can change its parent. Subscriptions other than query
+ * watches, and `onMount` work, never run.
  *
  * Rendering waits until nothing is in flight or `budget` (default 500 ms) is
  * spent, whichever comes first. Any fetch in flight holds it, a prefetch

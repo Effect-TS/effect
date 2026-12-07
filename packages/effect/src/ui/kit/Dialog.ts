@@ -120,7 +120,12 @@
  *   screen readers with `aria-hidden`, but the page behind still scrolls and
  *   takes clicks.
  * - `modal: false`: the page stays usable, and the dialog asks to close when
- *   focus leaves it.
+ *   focus leaves it, including out of the page or to another of its
+ *   triggers. In Tab order the popup follows the trigger it is open for,
+ *   wherever its portal is drawn, in browsers where `showPopover` takes a
+ *   `source` (Chrome 133+, Firefox 144+, Safari 26+). It keeps document
+ *   order when drawn in place, in older browsers, and when it opens with
+ *   neither a trigger press nor `triggerId`.
  *
  * The popup has `aria-modal="true"` in the first two modes. Live regions, such
  * as the toasts, are never hidden, and what the page adds while the dialog is
@@ -641,6 +646,7 @@ const TrackDialog = Mount.makeStream(
             : root.querySelector<HTMLElement>(controls))
       }
       let trigger = findTrigger()
+      const activeTrigger = () => findTrigger() ?? trigger
       const active = focusedNow()
       const activeRing = ringFor(args.openMethod, active)
       let focusInside = node.contains(active)
@@ -749,11 +755,26 @@ const TrackDialog = Mount.makeStream(
           send(DialogMessage.PressedEscape())
           return
         }
-        if (
-          event.key !== "Tab" || current.modal === false ||
-          !topmost("focus", event)
-        ) return
+        if (event.key !== "Tab" || !topmost("focus", event)) return
         const focused = focusedNow()
+        if (current.modal === false) {
+          if (
+            event.ctrlKey || event.altKey || event.metaKey ||
+            focused !== null && inOtherLayer(stack, node, focused)
+          ) return
+          // Tab out of the page sends no `focusin`.
+          if (node.contains(focused) || activeTrigger()?.contains(focused)) {
+            setTimeout(() => {
+              const now = focusedNow()
+              if (
+                current.open && current.dismissible &&
+                (now === null || now === document.body) &&
+                topmost("focus-out")
+              ) send(DialogMessage.FocusedOutside())
+            }, 0)
+          }
+          return
+        }
         if (
           focused !== null && focused !== document.body &&
           !node.contains(focused) &&
@@ -974,9 +995,11 @@ const TrackDialog = Mount.makeStream(
           !topmost("focus-out", event) || inDialogAbove(stack, node, target) ||
           (ignored !== null && target.contains(ignored))
         ) return
-        if (current.dismissible && !onTrigger(target)) {
-          send(DialogMessage.FocusedOutside())
-        }
+        // Only the active trigger keeps the dialog open. A press on another
+        // one switches to it and is `ignored`.
+        if (
+          current.dismissible && activeTrigger()?.contains(target) !== true
+        ) send(DialogMessage.FocusedOutside())
       }
 
       const recover = () =>
@@ -1047,7 +1070,8 @@ const TrackDialog = Mount.makeStream(
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
-        if (away) return
+        // Focus that left, also out of the page, stays there.
+        if (away || closedByFocusOut) return
         // A popup item that opened this dialog couldn't return focus to its
         // trigger, because this dialog made the page inert first.
         const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
@@ -1089,7 +1113,7 @@ const TrackDialog = Mount.makeStream(
         current = next
         if (next.mounted && !previous.mounted) shows()
         if (next.open && next.triggerId !== previous.triggerId) {
-          trigger = findTrigger() ?? trigger
+          trigger = activeTrigger()
         }
         // Focus left on the page moves in once the page turns inert.
         if (
@@ -1510,10 +1534,12 @@ export const Dialog = Html.component({
     )
 
     const portalPart = p.part("div", (b) => {
+      // A non-modal popup follows its trigger in Tab order.
       const dialog = layered(
         b.attr("data-dialog-portal", popupId),
         topLayer,
-        shown
+        shown,
+        modal === false ? activeTrigger ?? undefined : undefined
       )
         .forward((node) =>
           node.attr(

@@ -90,7 +90,8 @@ export interface Server {
   readonly drop: (
     inst: Instance,
     name: string,
-    issued: Issued | undefined
+    issued: Issued | undefined,
+    expected?: boolean | undefined
   ) => void
   readonly defer: (inst: Instance) => void
   readonly report: (problem: any) => void
@@ -133,14 +134,7 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
-  /**
-   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
-   * saved none. With `history`, skips a provider with `restore: false`.
-   */
-  readonly "~decode"?:
-    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
-    | undefined
-  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  /** Set with `hosts`: before the host mounts as a root, restores what history saved of its providers. */
   readonly "~restore"?:
     | (<A, E, R>(
       path: string,

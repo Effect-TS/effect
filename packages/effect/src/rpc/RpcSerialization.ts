@@ -98,7 +98,7 @@ export interface Parser {
 
 /**
  * Error raised when a streaming parser retains more data than its configured
- * buffer limit.
+ * buffer limit, or when SchemaBinary encodes a frame over its limit.
  *
  * @stability unstable
  * @category errors
@@ -691,6 +691,7 @@ type JsonRpcMessage = JsonRpcRequest | JsonRpcResponse
 const defaultSchemaBinaryMaxFrameSize = 16 * 1024 * 1024
 
 const schemaBinaryTextEncoder = new TextEncoder()
+const emptyBytes = new Uint8Array(0)
 
 const makeSchemaBinary = (options?: {
   readonly maxFrameSize?: number | "unbounded" | undefined
@@ -702,22 +703,39 @@ const makeSchemaBinary = (options?: {
   const codecFor: CodecFor = options?.fingerprintPayloads === true
     ? (schema) => SchemaBinary.toCodecDirect(schema, { fingerprint: true })
     : SchemaBinary.toCodecDirect
-  const envelopeOptions = { fingerprint: true } as const
+  const envelopeOptions = { fingerprint: true, maxFrameSize } as const
+  // Match NDJSON's size error, so transports handle both alike.
+  const rethrow = (e: unknown): never => {
+    throw SchemaBinary.isFrameSizeError(e) ? new MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize! }) : e
+  }
   return RpcSerialization.of({
     contentType: "application/vnd.effect.rpc+schema-binary",
     includesFraming: true,
     codecFor,
     makeUnsafe: () => {
-      const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, { ...envelopeOptions, maxFrameSize })
+      const parser = SchemaBinary.parser(RpcMessage.EncodedSchema, envelopeOptions)
       const encoder = SchemaBinary.encoder(RpcMessage.EncodedSchema, envelopeOptions)
       return {
-        decode: (data) => parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data),
-        encode: (response) => {
-          if (!Array.isArray(response)) {
-            return encoder.encode(response)
+        decode: (data) => {
+          try {
+            const decoded = parser.feedSync(typeof data === "string" ? schemaBinaryTextEncoder.encode(data) : data)
+            // Throw an error held behind complete frames, as the peer may send nothing more.
+            if (decoded.length > 0) parser.feedSync(emptyBytes)
+            return decoded
+          } catch (e) {
+            return rethrow(e)
           }
-          if (response.length === 0) return undefined
-          return encoder.encodeMany(response)
+        },
+        encode: (response) => {
+          try {
+            if (!Array.isArray(response)) {
+              return encoder.encode(response)
+            }
+            if (response.length === 0) return undefined
+            return encoder.encodeMany(response)
+          } catch (e) {
+            return rethrow(e)
+          }
         }
       }
     }
@@ -795,8 +813,9 @@ export const layerNdJsonRpc = (options?: {
 /**
  * RPC serialization layer that uses SchemaBinary with fingerprinted RPC
  * envelopes. Payload fingerprints are disabled by default to support compatible
- * schema evolution. Frames default to a 16 MiB maximum size. Use `"unbounded"`
- * to disable the frame-size limit.
+ * schema evolution. Frames over `maxFrameSize` (16 MiB by default) throw
+ * `MaxBufferSizeExceeded` when decoded or encoded. Use `"unbounded"` to
+ * disable the limit.
  *
  * @stability unstable
  * @category layers
