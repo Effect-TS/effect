@@ -3,4 +3,4 @@
 "@effect/platform-node-shared": patch
 ---
 
-Node WebSocket servers now disconnect a peer that does not answer the close frame after 500 ms instead of 30 seconds, so half-open connections no longer hold sockets or delay shutdown.
+`NodeHttpServer` and `NodeSocketServer.makeWebSocket` now destroy a WebSocket peer that does not answer the close frame within 500 ms instead of 30 seconds, so half-open connections stop holding up shutdown. Override it with `closeTimeout`, under the `websocket` option on `NodeHttpServer`.

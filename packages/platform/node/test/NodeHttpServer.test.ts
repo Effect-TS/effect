@@ -1549,10 +1549,10 @@ describe("HttpServer", () => {
   const shutdowns = [
     { peer: "responsive", timeout: "10 seconds" },
     { peer: "unresponsive", timeout: "250 millis" },
-    // Outlasts the close timeout, which is 30 seconds in ws by default
+    // Only the close timeout can end this shutdown within the 2 second join
     { peer: "unresponsive", timeout: "10 seconds" }
   ] as const
-  it.live.each(shutdowns)("shuts down $peer WebSockets within $timeout", (options) =>
+  it.live.each(shutdowns)("shuts down $peer WebSockets ($timeout)", (options) =>
     Effect.gen(function*() {
       const unresponsive = options.peer === "unresponsive"
       const server = Http.createServer()
