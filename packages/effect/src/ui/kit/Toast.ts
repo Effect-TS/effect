@@ -482,52 +482,31 @@ const measure = (node: HTMLElement, report: Report) => {
   }
 }
 
-// Once the finite animations the ending style starts have run, or at once
-// without any. It waits until interrupted, not while connected, so a host
-// detached for a moment doesn't strand the toast.
-const exited = (node: HTMLElement) =>
-  Stream.fromEffect(Effect.callback<Tracked>((resume, signal) => {
-    const frame = frameOf(node.ownerDocument.defaultView)
-    frame(() =>
-      whenFinished(
-        () => [node],
-        frame,
-        () => !signal.aborted,
-        () => resume(Effect.succeed({ _tag: "FinishedExit" }))
-      )
-    )
-  }))
-
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
 // Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
-const follow = (node: HTMLElement, options: SwipeOptions) =>
-  Stream.callback<Tracked>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
-        node.style.removeProperty(movementX)
-        node.style.removeProperty(movementY)
-        node.removeAttribute("data-swipe-direction")
-        if (node.hasAttribute("data-swiping")) {
-          report({ _tag: "EndedSwipe", dismissed: false })
-        }
-        const unmeasure = measure(node, report)
-        const unswipe = swipe(node, movementX, movementY, report, options)
-        return () => {
-          unmeasure()
-          unswipe()
-        }
-      }),
-      (stop) => Effect.sync(stop)
-    )
-  )
+const follow = (node: HTMLElement, options: SwipeOptions, report: Report) => {
+  node.style.removeProperty(movementX)
+  node.style.removeProperty(movementY)
+  node.removeAttribute("data-swipe-direction")
+  if (node.hasAttribute("data-swiping")) {
+    report({ _tag: "EndedSwipe", dismissed: false })
+  }
+  const unmeasure = measure(node, report)
+  const unswipe = swipe(node, movementX, movementY, report, options)
+  return () => {
+    unmeasure()
+    unswipe()
+  }
+}
 
 // Measures a toast and follows its swipes until it closes, then reports
 // when its exit transition has finished. `ending` follows the toast, so one
 // added again while it's ending is measured again, and its cut wait reports
-// nothing. `id` names the toast in the log.
+// nothing. It waits until interrupted, not while connected, so a host
+// detached for a moment doesn't strand the toast. `id` names the toast in
+// the log.
 const TrackToast = Mount.makeStream(
   "TrackToast",
   {
@@ -537,8 +516,50 @@ const TrackToast = Mount.makeStream(
       ...SwipeOptions.fields
     }
   },
-  (node: HTMLElement, _args, changes) =>
-    Stream.switchMap(changes, (args) => args.ending ? exited(node) : follow(node, args))
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<Tracked>((queue) => {
+      const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
+      const frame = frameOf(node.ownerDocument.defaultView)
+      let current = args
+      let generation = 0
+      let stop = () => {}
+      const apply = (next: typeof args) => {
+        stop()
+        const mine = ++generation
+        if (next.ending) {
+          stop = () => {}
+          frame(() =>
+            whenFinished(
+              () => [node],
+              frame,
+              () => mine === generation,
+              () => report({ _tag: "FinishedExit" })
+            )
+          )
+        } else {
+          stop = follow(node, next, report)
+        }
+      }
+      return Effect.acquireRelease(
+        Effect.sync(() => apply(args)),
+        () =>
+          Effect.sync(() => {
+            generation++
+            stop()
+          })
+      ).pipe(
+        Effect.andThen(
+          Effect.forkScoped(
+            Stream.runForEach(changes, (next) =>
+              Effect.sync(() => {
+                if (next === current) return
+                current = next
+                apply(next)
+              }))
+          )
+        )
+      )
+    })
 )
 
 type ViewportFact =

@@ -7,7 +7,7 @@ import { BrowserHost, Html } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
-import { holdExits, popovers, resizeObservers, retarget } from "./utils/document.ts"
+import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/document.ts"
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
@@ -109,9 +109,6 @@ const Page = Html.component({
         )
     })
 })
-
-/** Lets the render flush and the mounts run. */
-const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
 
 const mountPage = Effect.fnUntraced(function*(
   timeout: number,
