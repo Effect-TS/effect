@@ -1082,56 +1082,56 @@ describe("Codegen.Module.addSchemas", () => {
 
     it("orders eager references across all representation positions", async () => {
       const cases = [
-        ["tuple element", (Child: Schema.Top) => Schema.Tuple([Child]), "readonly [string]", [["a"]], [[1]]],
-        ["array rest", (Child: Schema.Top) => Schema.Array(Child), "ReadonlyArray<string>", [["a"]], [[1]]],
+        ["tuple element", (Child: Schema.String) => Schema.Tuple([Child]), "readonly [string]", [["a"]], [[1]]],
+        ["array rest", (Child: Schema.String) => Schema.Array(Child), "ReadonlyArray<string>", [["a"]], [[1]]],
         [
           "tuple rest",
-          (Child: Schema.Top) => Schema.TupleWithRest(Schema.Tuple([Schema.Number]), [Child]),
+          (Child: Schema.String) => Schema.TupleWithRest(Schema.Tuple([Schema.Number]), [Child]),
           "readonly [number, ...Array<string>]",
           [[1, "a"]],
           [[1, 2]]
         ],
         [
           "tuple post-rest",
-          (Child: Schema.Top) => Schema.TupleWithRest(Schema.Tuple([Schema.Boolean]), [Schema.Number, Child]),
+          (Child: Schema.String) => Schema.TupleWithRest(Schema.Tuple([Schema.Boolean]), [Schema.Number, Child]),
           "readonly [boolean, ...Array<number>, string]",
           [[true, 1, "a"]],
           [[true, 1, 2]]
         ],
         [
           "property",
-          (Child: Schema.Top) => Schema.Struct({ value: Child }),
+          (Child: Schema.String) => Schema.Struct({ value: Child }),
           "{ readonly value: string }",
           [{ value: "a" }],
           [{ value: 1 }]
         ],
         [
           "index value",
-          (Child: Schema.Top) => Schema.Record(Schema.String, Child),
+          (Child: Schema.String) => Schema.Record(Schema.String, Child),
           "{ readonly [x: string]: string }",
           [{ a: "a" }],
           [{ a: 1 }]
         ],
         [
           "index parameter",
-          (Child: Schema.Top) => Schema.Record(Child, Schema.Number),
+          (Child: Schema.String) => Schema.Record(Child, Schema.Number),
           "{ readonly [x: string]: number }",
           [{ a: 1 }],
           [{ a: "a" }]
         ],
-        ["union member", (Child: Schema.Top) => Schema.Union([Schema.Number, Child]), "number | string", [1, "a"], [
+        ["union member", (Child: Schema.String) => Schema.Union([Schema.Number, Child]), "number | string", [1, "a"], [
           true
         ]],
         [
           "template part",
-          (Child: Schema.Top) => Schema.TemplateLiteral([Child, Schema.Literal("!")]),
+          (Child: Schema.String) => Schema.TemplateLiteral([Child, Schema.Literal("!")]),
           "`${string}!`",
           ["a!"],
           ["a"]
         ],
         [
           "declaration parameter",
-          (Child: Schema.Top) => Schema.Option(Child),
+          (Child: Schema.String) => Schema.Option(Child),
           "Option.Option<string>",
           [Option.some("a")],
           [Option.some(1)]
