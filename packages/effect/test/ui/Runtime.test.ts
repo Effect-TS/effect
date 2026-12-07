@@ -3698,6 +3698,48 @@ describe("Runtime", () => {
         assert.strictEqual(diverged.divergence?.seq, wire[2].seq)
       })))
 
+    it("an encoder encodes the part of a Model that updates keep once", () => {
+      let encodes = 0
+      const Editor = Component.define({
+        name: "Editor",
+        model: Schema.Struct({
+          time: Schema.Number,
+          document: Schema.Array(Schema.String).check(Schema.makeFilter(() => {
+            encodes++
+            return true
+          }))
+        }),
+        message: Schema.String
+      }).make({
+        init: () => ({ time: 0, document: [] }),
+        update: ($) => $.model,
+        view: (h) => h.text("editor")
+      })
+      const document = ["a", "b"]
+      const update = (seq: number): MessageLog.Entry => ({
+        _tag: "Update",
+        seq,
+        at: 0,
+        session: "s",
+        path: "/Editor",
+        instance: 1,
+        component: Editor,
+        source: { _tag: "Dispatch" },
+        message: "tick",
+        props: {},
+        model: { time: seq, document },
+        commands: [],
+        events: [],
+        lists: [],
+        sends: []
+      })
+      const encoder = MessageLog.makeEncoder()
+      encoder.encode(update(1))
+      const second = encoder.encode(update(2)) as Extract<MessageLog.Wire, { _tag: "Update" }>
+      assert.deepStrictEqual(second.model, { time: 2, document: ["a", "b"] })
+      assert.strictEqual(encodes, 1)
+    })
+
     it.effect("a message whose update throws is on its Failed entry, and crosses the Wire", () =>
       provideHost(Effect.gen(function*() {
         const Message = UiSchema.TaggedEnum({ Break: { why: Schema.String } })

@@ -1471,6 +1471,13 @@ export interface Encoder {
  * first time its Schema fails to encode a value, which is sent as a
  * placeholder instead.
  *
+ * **Details**
+ *
+ * A struct Model's fields are encoded one by one, and a field that holds an
+ * object is encoded once per object, as Models are immutable. A frame shares
+ * the encoded fields an update kept with earlier frames, so treat frames as
+ * read-only.
+ *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
@@ -1481,7 +1488,6 @@ export const makeEncoder = (options?: {
 }): Encoder => {
   const maxEntryBytes = options?.maxEntryBytes ?? Infinity
   const warned = new Set<string>()
-  const encoders = new WeakMap<Schema.Top, (value: unknown) => unknown>()
   const through = (
     component: Component.Mountable.Any,
     field: "props" | "model" | "message" | "events",
@@ -1508,18 +1514,8 @@ export const makeEncoder = (options?: {
       if (rejected) warn(id, "a part of it didn't match its Schema")
       return out
     }
-    let encode = encoders.get(schema)
-    if (encode === undefined) {
-      encode = Schema.encodeUnknownSync(
-        Schema.toCodecJson(
-          Schema.make<Schema.Codec<unknown, unknown>>(redactAST(schema.ast))
-        )
-      )
-      encoders.set(schema, encode)
-    }
     try {
-      // `Schema.Any` can pass through values that JSON cannot serialize.
-      return structural(encode(value))
+      return encodeJson(schema.ast, value)
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1934,6 +1930,111 @@ export const encodeSend = (
   message: encodeArgs(send.owner.receives, send.message)
 })
 
+/**
+ * The fields of a struct whose codec encodes each field on its own, or
+ * `null` for any other Schema.
+ */
+const fieldsOf = memoize(
+  (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
+    ast._tag === "Objects" && ast.encoding === undefined &&
+      ast.checks === undefined && ast.indexSignatures.length === 0 &&
+      ast.propertySignatures.every((property) => typeof property.name === "string")
+      ? ast.propertySignatures
+      : null
+)
+/** What `encodeJson` encoded through a field's Schema, by the encoded object. */
+const encodedOf = memoize((_: SchemaAST.AST) => new WeakMap<object, Schema.Json>())
+const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
+  const encode = encoderOf(ast)
+  if (encode === null) {
+    return () => {
+      // Throws the reason the codec can't be made.
+      Schema.toCodecJson(Schema.make<Schema.Top>(redactAST(ast)))
+      throw new Error("MessageLog: no JSON codec")
+    }
+  }
+  // `Schema.Any` can pass through values that JSON cannot serialize.
+  return (value) => json(encode(value))
+})
+/**
+ * Encodes `value` through the JSON codec of `ast`, and throws when it fails.
+ *
+ * A struct's fields are encoded one by one, and a field holding an object is
+ * encoded once per object. A Model is immutable, so the parts an update keeps
+ * aren't encoded again, and frames share them.
+ */
+const encodeJson = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
+  const fields = fieldsOf(ast)
+  if (fields === null || !isPlainRecord(value)) return codecOf(ast)(value)
+  const out: Record<string, Schema.Json> = {}
+  try {
+    for (const field of fields) {
+      const name = field.name as string
+      if (!Object.hasOwn(value, name)) {
+        if (SchemaAST.isOptional(field.type)) continue
+        // Fails as a whole, with the struct's own error.
+        return codecOf(ast)(value)
+      }
+      const item = value[name]
+      let encoded: Schema.Json | undefined
+      if (typeof item === "object" && item !== null) {
+        const cache = encodedOf(field.type)
+        encoded = cache.get(item)
+        if (encoded === undefined) {
+          encoded = codecOf(field.type)(item)
+          cache.set(item, encoded)
+        }
+      } else encoded = codecOf(field.type)(item)
+      InternalRecord.assignProperty(out, name, encoded)
+    }
+  } catch {
+    // Reported with the struct's own error.
+    return codecOf(ast)(value)
+  }
+  return out
+}
+
+/**
+ * `value` itself when it's already JSON, so a codec's output isn't copied, or
+ * else its `structural` form.
+ */
+const json = (value: unknown): Schema.Json => {
+  try {
+    if (isJson(value, 0)) return value as Schema.Json
+  } catch {
+    // A getter threw, and `structural` turns it into a placeholder.
+  }
+  return structural(value)
+}
+const isJson = (value: unknown, depth: number): boolean => {
+  switch (typeof value) {
+    case "string":
+    case "boolean":
+      return true
+    case "number":
+      return Number.isFinite(value)
+    case "object":
+      break
+    default:
+      return false
+  }
+  if (value === null) return true
+  // Deeper than this could be a cycle, which `structural` finds.
+  if (depth > 256) return false
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      if (!(index in value) || !isJson(value[index], depth + 1)) return false
+    }
+    return true
+  }
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  for (const key of Object.keys(value)) {
+    if (!isJson((value as Record<string, unknown>)[key], depth + 1)) return false
+  }
+  return true
+}
+
 /** The redacting codec of `ast`, or `null` when it has none. */
 const encoderOf = memoize(
   (ast: SchemaAST.AST): ((value: unknown) => unknown) | null => {
@@ -2039,8 +2140,8 @@ const encodeAt = (
   const encode = overlap ? null : encoderOf(ast)
   if (encode !== null) {
     try {
-      // A Schema such as `Schema.Any` passes a value through, so the result goes through `structural` too.
-      return structural(encode(value))
+      // A Schema such as `Schema.Any` passes a value through, so the result goes through `json` too.
+      return json(encode(value))
     } catch {
       // Encoded part by part below.
     }

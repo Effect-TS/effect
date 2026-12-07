@@ -58,6 +58,8 @@ const walk = (
   if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
     return emit("unknown", before, after)
   }
+  // The encoder shares what an update kept, so most of a Model is the same object.
+  if (before === after) return false
   if (Array.isArray(before) && Array.isArray(after)) {
     const length = Math.max(before.length, after.length)
     for (let index = 0; index < length; index++) {
