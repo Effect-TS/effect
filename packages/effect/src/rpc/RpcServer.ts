@@ -1168,7 +1168,8 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
    * Closes a connection with code 1001 after this long without a frame from
    * the client. Client pings count, so set it above the client's
    * `pingInterval`. Serializations without control messages, such as
-   * JSON-RPC, have no pings, so a slow request can be cut. Disabled by default.
+   * JSON-RPC, have no pings, so a slow request can be cut. Applies only to
+   * the `"websocket"` protocol. Disabled by default.
    */
   readonly idleTimeout?: Duration.Input | undefined
 }): Layer.Layer<
