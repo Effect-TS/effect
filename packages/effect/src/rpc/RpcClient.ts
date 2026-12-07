@@ -1304,6 +1304,12 @@ export const makeProtocolSocket = (options?: {
   readonly pingInterval?: Duration.Input | undefined
   readonly pingTimeout?: Duration.Input | undefined
   readonly retryTransientErrors?: boolean | undefined
+  /**
+   * Reconnects after socket errors. Defaults to exponential backoff from
+   * 500 millis, capped at 5 seconds, without limit. Once the schedule ends,
+   * every later request fails with the last error until the protocol is
+   * rebuilt.
+   */
   readonly retryPolicy?: Schedule.Schedule<any, Socket.SocketError> | undefined
   /**
    * Runs for each retried `SocketOpenError` when `retryTransientErrors` is enabled.
@@ -1550,7 +1556,25 @@ const makePinger = Effect.fnUntraced(function*<A, E, R>(writePing: Effect.Effect
  * The timeout is checked on each ping tick; any decoded frame counts as liveness.
  * No pings are sent when the `RpcSerialization` does not support control
  * messages, such as strict JSON-RPC.
- * `retryPolicy` configures retries after socket errors.
+ *
+ * **Example** (Stopping when the server rejects the credentials)
+ *
+ * ```ts
+ * import { Schedule } from "effect"
+ * import { RpcClient } from "effect/rpc"
+ * import type { Socket } from "effect/socket"
+ *
+ * // NodeWS reports the HTTP status. Browsers can receive close code 4401.
+ * const isRejected = ({ reason }: Socket.SocketError) =>
+ *   (reason._tag === "SocketOpenError" && reason.status === 401) ||
+ *   (reason._tag === "SocketCloseError" && reason.code === 4401)
+ *
+ * const ProtocolLive = RpcClient.layerProtocolSocket({
+ *   retryPolicy: Schedule.spaced("1 second").pipe(
+ *     Schedule.while(({ input }: { readonly input: Socket.SocketError }) => !isRejected(input))
+ *   )
+ * })
+ * ```
  *
  * @stability unstable
  * @category layers
@@ -1560,6 +1584,12 @@ export const layerProtocolSocket = (options?: {
   readonly pingInterval?: Duration.Input | undefined
   readonly pingTimeout?: Duration.Input | undefined
   readonly retryTransientErrors?: boolean | undefined
+  /**
+   * Reconnects after socket errors. Defaults to exponential backoff from
+   * 500 millis, capped at 5 seconds, without limit. Once the schedule ends,
+   * every later request fails with the last error until the protocol is
+   * rebuilt.
+   */
   readonly retryPolicy?: Schedule.Schedule<any, Socket.SocketError> | undefined
   /**
    * Runs for each retried `SocketOpenError` when `retryTransientErrors` is enabled.
