@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `HtmlServerVite` answering dev page requests with HTTP 500 when another plugin, such as `@cloudflare/vite-plugin`, runs the `ssr` environment.
+Fix `HtmlServerVite` dev page requests failing with HTTP 500 when a plugin such as `@cloudflare/vite-plugin` runs the `ssr` environment.

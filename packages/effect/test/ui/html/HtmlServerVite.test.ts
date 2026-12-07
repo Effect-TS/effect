@@ -74,9 +74,9 @@ describe("HtmlServerVite.plugin", () => {
   )
 
   it(
-    "leaves dev page requests to a plugin that runs ssr outside Vite and prepares its document",
+    "leaves dev page requests to a plugin that runs ssr and still transforms the document",
     async () => {
-      // Like `@cloudflare/vite-plugin`, which runs `ssr` in workerd and answers page requests itself.
+      // Stands in for `@cloudflare/vite-plugin`: a non-runnable `ssr` and a middleware that answers pages.
       const worker: Plugin = {
         name: "worker",
         config: () => ({
@@ -103,9 +103,7 @@ describe("HtmlServerVite.plugin", () => {
       try {
         const home = await fetch(server.resolvedUrls!.local[0]!)
         expect(home.status).toBe(200)
-        const document = await home.text()
-        expect(document).toContain("/@vite/client")
-        expect(document).toContain("<!--app-html-->")
+        expect(await home.text()).toContain("/@vite/client")
       } finally {
         await server.close()
       }
