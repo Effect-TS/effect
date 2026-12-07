@@ -175,7 +175,7 @@ export const makeWebSocket: (
     NodeWS.WebSocket,
     readonly [request: Http.IncomingMessage, remove: () => void]
   >()
-  const serverOptions = { closeTimeout: 500, ...options }
+  const serverOptions = { ...options, closeTimeout: options.closeTimeout ?? 500 }
   const server = yield* Effect.acquireRelease(
     Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (server) =>

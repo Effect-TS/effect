@@ -266,7 +266,7 @@ export const make = Effect.fnUntraced(function*(
   const boundAddress = yield* effectAddress
 
   const { highWaterMark, ...wsOptions } = options.websocket ?? {}
-  const serverOptions = { closeTimeout: closeGracePeriod, ...wsOptions, noServer: true }
+  const serverOptions = { ...wsOptions, closeTimeout: wsOptions.closeTimeout ?? closeGracePeriod, noServer: true }
   const wss = yield* Effect.acquireRelease(
     Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (wss) =>
