@@ -72,9 +72,10 @@ export interface Outside {
  *   `Unmounted`.
  * - A Subscription: `"stopped"` for `SubscriptionStopped`, and
  *   `"unmount"` for one still going at its instance's `Unmounted`.
- * - Any record: `"lost"` when an `Open` frame doesn't list it, so it
- *   ended in a gap of the log and how isn't known. Its `end` is the
- *   `Open`'s `seq`: it ended then or before.
+ * - Any record: `"lost"` when an `Open` frame doesn't list it, or a newer
+ *   `SubscriptionStarted` for the same key arrives while the earlier one is
+ *   still open, so it ended in a gap of the log and how isn't known. Its
+ *   `end` is the `Open`'s or newer start's `seq`: it ended then or before.
  *
  * @stability experimental
  * @category models

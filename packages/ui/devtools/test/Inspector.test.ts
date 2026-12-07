@@ -329,6 +329,57 @@ describe("Inspector", () => {
     assert.deepStrictEqual(read(), expected)
   })
 
+  it("marks an earlier subscription run lost when a newer start arrives for the same key", () => {
+    const base = (seq: number) => ({
+      session: "s",
+      seq,
+      at: seq,
+      path: "/Note",
+      instance: 1,
+      component: "Note"
+    })
+    const sub = (seq: number, _tag: "SubscriptionStarted" | "SubscriptionStopped"): Entry => ({
+      ...base(seq),
+      _tag,
+      key: "k",
+      name: "tick",
+      deps: null
+    })
+    const inspector = Inspector.make()
+    inspector.ingest([
+      {
+        ...base(1),
+        _tag: "Mounted",
+        props: {},
+        model: null,
+        commands: [],
+        events: [],
+        adopted: false
+      },
+      sub(2, "SubscriptionStarted"),
+      // Stop at #3 was dropped in a stall; the restarted start arrives before Open.
+      sub(4, "SubscriptionStarted"),
+      {
+        _tag: "Open",
+        session: "s",
+        seq: 5,
+        instances: [1],
+        layers: [],
+        subscriptions: [{ instance: 1, key: "k" }],
+        mounts: [],
+        runs: []
+      },
+      sub(6, "SubscriptionStopped")
+    ])
+    assert.deepStrictEqual(
+      inspector.sessions()[0]!.records(1).map((record) => [record.start, record.end, record.reason]),
+      [
+        [2, 4, "lost"],
+        [4, 6, "stopped"]
+      ]
+    )
+  })
+
   it.effect("ends only the run a Failed names, of two running the same Command", () =>
     Effect.gen(function*() {
       const Message = UiSchema.TaggedEnum({ Saved: {} })

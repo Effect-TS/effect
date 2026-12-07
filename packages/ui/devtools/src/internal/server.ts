@@ -33,8 +33,6 @@ interface Meta {
   connected: boolean
   closed: number
   started?: MessageLog.WireEntry | undefined
-  // The latest, which a late viewer reads after the entries.
-  open?: string | undefined
 }
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
@@ -130,8 +128,6 @@ export const make = (options: Options) => {
             }
             if (frame._tag === "SessionStarted") {
               meta.get(frame.session)!.started = frame
-            } else if (frame._tag === "Open") {
-              meta.get(frame.session)!.open = chunk
             }
             batch.push(frame)
             broadcast(chunk)
@@ -139,7 +135,8 @@ export const make = (options: Options) => {
           if (batch.length === 0) return
           inspector.ingest(batch)
           for (const frame of batch) {
-            if (frame._tag !== "Open") history.record(frame)
+            if (frame._tag === "Open") history.reconcile(frame)
+            else history.record(frame)
           }
           notify()
         }))
@@ -254,12 +251,10 @@ export const make = (options: Options) => {
         if (started !== undefined) {
           Queue.offerUnsafe(outbox, JSON.stringify(started))
         }
-        // Excluded frames too, so the viewer's diffs match a live one's.
+        // Excluded and effective Open frames too, so a late viewer converges with a live one.
         for (const frame of inspector.frames(session.id)) {
           Queue.offerUnsafe(outbox, JSON.stringify(frame))
         }
-        const open = meta.get(session.id)?.open
-        if (open !== undefined) Queue.offerUnsafe(outbox, open)
       }
       watchers.add(outbox)
       yield* Effect.addFinalizer(() => Effect.sync(() => watchers.delete(outbox)))

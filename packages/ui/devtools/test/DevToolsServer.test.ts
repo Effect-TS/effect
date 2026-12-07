@@ -638,18 +638,117 @@ describe("DevToolsServer", { concurrent: false }, () => {
         log.record(props(5) as MessageLog.Entry)
         yield* last(5)
 
-        const [noteA, noteB] = yield* agent.call<ReadonlyArray<any>>("list_instances")
+        // A second gap produces a later Open that also omits instance 1;
+        // late viewers must still place instance 1's loss at #4, not #8.
+        log.record(mounted(6, 3) as MessageLog.Entry)
+        yield* last(6)
+        lose = true
+        log.record({ _tag: "Unmounted", ...base(7, 3) } as MessageLog.Entry)
+        yield* wait(50)
+        lose = false
+        socket!.close()
+        log.record(props(8) as MessageLog.Entry)
+        log.record(props(9) as MessageLog.Entry)
+        yield* last(9)
+
+        const [noteA, noteB, noteC] = yield* agent.call<ReadonlyArray<any>>("list_instances")
         assert.strictEqual(noteA.status, "unmounted in a gap")
         assert.strictEqual(noteA.lost, 4)
         assert.isUndefined(noteB.lost)
-        yield* until(() => live.some((frame) => frame.seq === 5))
+        assert.strictEqual(noteC.lost, 8)
+        yield* until(() => live.some((frame) => frame.seq === 9))
         const late = yield* watch
-        yield* until(() => late.some((frame) => frame._tag === "Open"))
+        yield* until(() => late.some((frame) => frame.seq === 9))
         for (const frames of [live, late]) {
           const session = viewer(frames)
           assert.strictEqual(session.summary(1)?.lost, 4)
           assert.isUndefined(session.summary(2)?.lost)
+          assert.strictEqual(session.summary(3)?.lost, 8)
         }
+      }).pipe(Effect.scoped),
+    30_000
+  )
+
+  it.live(
+    "reconciles history at Open boundaries and prunes lost models once the boundary leaves the window",
+    () =>
+      Effect.gen(function*() {
+        const { agent, url } = yield* serve({ size: 2 })
+        const log = yield* connectSocket(url.replace("http", "ws") + "/log")
+        yield* Effect.addFinalizer(() => Effect.sync(() => log.close()))
+        const send = (frame: unknown) => log.send(JSON.stringify(frame))
+        const mounted = (seq: number, instance: number, name: string) => ({
+          _tag: "Mounted",
+          session: "s",
+          seq,
+          at: seq,
+          path: "/Note" + instance,
+          instance,
+          component: "Note",
+          props: {},
+          model: { name },
+          commands: [],
+          events: [],
+          adopted: false
+        })
+        const props = (seq: number) => ({
+          _tag: "PropsChanged",
+          session: "s",
+          seq,
+          at: seq,
+          path: "/Note2",
+          instance: 2,
+          component: "Note",
+          props: { seq }
+        })
+        const last = (seq: number) =>
+          agent.call<ReadonlyArray<any>>("list_sessions").pipe(
+            Effect.filterOrFail(([session]) => session?.last === seq),
+            Effect.retry(Schedule.spaced("10 millis")),
+            Effect.timeout("5 seconds")
+          )
+
+        send({ _tag: "Hello", version: 2, host: "test" })
+        send({ _tag: "SessionStarted", session: "s", seq: 0, at: 0, app: "Note" })
+        send(mounted(1, 1, "a"))
+        send(mounted(2, 2, "b"))
+        send({
+          _tag: "Open",
+          session: "s",
+          seq: 4,
+          instances: [2],
+          layers: [],
+          subscriptions: [],
+          mounts: [],
+          runs: []
+        })
+        send(props(5))
+        yield* last(5)
+
+        // #1 was evicted, so the inspector pruned instance 1 while boundary #4 is still in history.
+        const instances: ReadonlyArray<any> = yield* agent.call("list_instances")
+        assert.deepStrictEqual(instances.map((instance) => instance.instance), [2])
+        const before = yield* agent.call("get_state", { instance: 1, at: 2 })
+        assert.deepStrictEqual(before.model, { name: "a" })
+        assert.isUndefined(before.unmounted)
+        const after = yield* agent.call("get_state", { instance: 1 })
+        assert.deepStrictEqual(after.model, { name: "a" })
+        assert.strictEqual(after.unmounted, "unmounted in a gap of the log, by #4")
+
+        // Evicting #5 moves the floor past #4 and prunes instance 1's model from history.
+        send(props(6))
+        send(props(7))
+        yield* last(7)
+        assert.include(
+          yield* agent.fails("get_state", { instance: 1 }),
+          "Instance 1 has no state at #7."
+        )
+        assert.include(
+          yield* agent.fails("get_state", { instance: 1, at: 2 }),
+          "older than the last 2 entries"
+        )
+        const surviving = yield* agent.call("get_state", { instance: 2 })
+        assert.deepStrictEqual(surviving.model, { name: "b" })
       }).pipe(Effect.scoped),
     30_000
   )

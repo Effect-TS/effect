@@ -652,7 +652,6 @@ export const handlers = (server: Backend) => {
       const s = yield* sessionOf(session)
       const seq = at ?? history.latest(s.id) ?? -1
       const held = history.instanceAt(s.id, seq, instance)
-      const lost = s.summary(instance)?.lost
       if (held === "outside") {
         return yield* fail(
           "#" + seq + " is older than the last " + options.size +
@@ -670,8 +669,8 @@ export const handlers = (server: Backend) => {
         at: seq,
         unmounted: held.unmounted !== undefined
           ? "unmounted at #" + held.unmounted
-          : lost !== undefined && lost <= seq
-          ? "unmounted in a gap of the log, by #" + lost
+          : held.lost !== undefined
+          ? "unmounted in a gap of the log, by #" + held.lost
           : undefined,
         model: held.model,
         props: held.props,
