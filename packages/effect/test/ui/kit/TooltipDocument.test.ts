@@ -354,6 +354,34 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isFalse(open())
     }).pipe(Effect.scoped))
 
+  it.effect("a move from the popup into an iframe closes it, though only the iframe hears the moves after", () =>
+    Effect.gen(function*() {
+      rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
+      const frame = (yield* container).appendChild(document.createElement("iframe"))
+      const trigger = byId("trigger")
+      const popup = byId("popup")
+      mouse(trigger, "mouseenter", 430, 310)
+      mouse(trigger, "mouseleave", 440.5, 315)
+      mouse(popup, "mousemove", 480, 360)
+      // Within the page the next element hears the move: still in the hover area.
+      popup.dispatchEvent(
+        new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: trigger })
+      )
+      yield* tick
+      assert.isTrue(open())
+
+      // Into a frame: its own document gets the moves from now on, and this
+      // `pointerout` names the iframe, not null as a move out of the window does.
+      popup.dispatchEvent(
+        new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: frame })
+      )
+      yield* tick
+      assert.isFalse(open())
+    }).pipe(Effect.scoped))
+
   it.effect("a press in the triangle closes it", () =>
     Effect.gen(function*() {
       rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
