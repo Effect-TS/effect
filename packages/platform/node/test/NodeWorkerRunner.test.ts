@@ -9,9 +9,12 @@ import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
+import * as ChildProcess from "node:child_process"
+import { fileURLToPath } from "node:url"
 import { Worker as NativeWorker } from "node:worker_threads"
 
 const fixture = new URL("./fixtures/worker-runner.ts", import.meta.url)
+const hostFixture = new URL("./fixtures/worker-host.ts", import.meta.url)
 const unresponsive = `require("node:worker_threads").parentPort.postMessage([0]); setInterval(() => {}, 1000)`
 
 describe("NodeWorkerRunner", () => {
@@ -62,4 +65,32 @@ describe("NodeWorkerRunner", () => {
       yield* Fiber.join(closing)
       assert.strictEqual(terminated, 1)
     }))
+
+  it.live("a child process worker ends when its host is killed", () =>
+    Effect.gen(function*() {
+      const host = ChildProcess.spawn(process.execPath, [fileURLToPath(hostFixture)], {
+        stdio: ["ignore", "pipe", "inherit"]
+      })
+      // The worker shares the host's stdout, so `close` fires on the host only
+      // once the worker has exited too
+      const closed = Effect.callback<void>((resume) => {
+        host.once("close", () => resume(Effect.void))
+      })
+      const workerPid = yield* Effect.callback<number>((resume) => {
+        host.stdout.once("data", (chunk) => resume(Effect.succeed(Number(String(chunk).trim()))))
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(workerPid, "SIGKILL")
+          } catch {
+            // already gone
+          }
+        })
+      )
+
+      host.kill("SIGKILL")
+
+      yield* closed.pipe(Effect.timeout(Duration.seconds(10)))
+    }), { timeout: 20_000 })
 })

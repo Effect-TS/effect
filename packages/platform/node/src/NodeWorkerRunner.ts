@@ -6,7 +6,8 @@
  * worker through `parentPort`, or inside a child process through
  * `process.send`. It listens for parent messages, runs handlers registered with
  * `WorkerRunner`, sends replies over the same channel, and closes when the
- * parent sends the close message.
+ * parent sends the close message or, for a child process, when the parent
+ * process is gone.
  *
  * @stability unstable
  * @since 4.0.0
@@ -103,9 +104,15 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               })
             )
           }
+          // A child process is disconnected when its parent is gone
+          function onDisconnect() {
+            Deferred.doneUnsafe(closeLatch, Exit.void)
+          }
           if (WorkerThreads.parentPort) {
             WorkerThreads.parentPort.on("messageerror", onMessageError)
             WorkerThreads.parentPort.on("error", onError)
+          } else {
+            process.on("disconnect", onDisconnect)
           }
 
           yield* Scope.addFinalizer(
@@ -115,6 +122,8 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               if (WorkerThreads.parentPort) {
                 WorkerThreads.parentPort.off("messageerror", onMessageError)
                 WorkerThreads.parentPort.off("error", onError)
+              } else {
+                process.off("disconnect", onDisconnect)
               }
             })
           )
