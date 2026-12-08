@@ -221,10 +221,10 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
-    it.effect("empty liveness probe bypasses a wedged reserved connection", () => {
+    it.effect("an empty refresh fails on a wedged reserved connection and succeeds on its replacement", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
-        Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
+        Layer.provideMerge(blackholeReservedConnection(partitioned, false)),
         Layer.provide(ShardingConfig.layer(partitionConfig))
       )
 
@@ -239,26 +239,74 @@ describe("SqlRunnerStorage", () => {
 
         yield* storage.register(runner, true)
         yield* storage.acquire(runnerAddress1, shards)
-        partitionConnection(partitioned)
+        const wedged = partitioned.reservedConnections
+        partitioned.wedgedConnection = wedged
 
-        // shard lock operations are stuck behind the wedged reserved connection
-        const exit = yield* storage.refresh(runnerAddress1, shards).pipe(Effect.exit)
+        // Sharding takes a successful empty refresh as proof that lock
+        // operations work, so it must not bypass the wedged connection.
+        const exit = yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)
         assert(Exit.isFailure(exit))
 
-        // the liveness probe runs on the shared pool, so it must succeed while
-        // the reserved connection stays wedged
-        expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
-
-        restoreConnection(partitioned)
-        // the replacement session lost the previous session's lock, so recovery reacquires it
+        // the failure replaces the connection, and the replacement works
         expect(
-          yield* storage.acquire(runnerAddress1, shards).pipe(
-            Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
+          yield* storage.refresh(runnerAddress1, []).pipe(
+            Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
           )
-        ).toEqual(shards)
+        ).toEqual([])
+        assert.isAbove(partitioned.reservedConnections, wedged)
+        // the replacement session does not hold the wedged session's lock
+        expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
+      }).pipe(
+        Effect.provide(layer),
+        TestClock.withLive
+      )
+    }, 60_000)
+
+    it.effect("an empty refresh needs as many lock connection round trips as acquiring", () => {
+      const partitioned = makePartitionState()
+      const layer = StorageLayer.pipe(
+        Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
+        Layer.provide(ShardingConfig.layer(partitionConfig))
+      )
+
+      return Effect.gen(function*() {
+        const storage = yield* RunnerStorage.RunnerStorage
+        const runner = Runner.make({
+          address: runnerAddress1,
+          groups: ["default"],
+          weight: 1
+        })
+        const held = [ShardId.make("default", 1)]
+        yield* storage.register(runner, true)
+        expect(yield* storage.acquire(runnerAddress1, held)).toEqual(held)
+
+        const operations = [
+          storage.refresh(runnerAddress1, []),
+          storage.refresh(runnerAddress1, held),
+          storage.acquire(runnerAddress1, [ShardId.make("default", 2)])
+        ]
+        // Runs the operation with each lock connection statement delayed by a
+        // share of the deadline, once a failed operation's replacement
+        // connection is ready.
+        const withDelay = Effect.fnUntraced(function*(operation: Effect.Effect<unknown, unknown>, share: number) {
+          partitioned.queryDelay = 0
+          yield* storage.refresh(runnerAddress1, []).pipe(
+            Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
+          )
+          partitioned.queryDelay = lockOperationInterval * share
+          return yield* Effect.exit(operation)
+        })
+
+        // two statements in a row miss the deadline
+        for (const operation of operations) {
+          assert(Exit.isFailure(yield* withDelay(operation, 0.6)))
+        }
+        for (const operation of operations) {
+          assert(Exit.isSuccess(yield* withDelay(operation, 0.2)))
+        }
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
-          restoreConnection(partitioned)
+          partitioned.queryDelay = 0
         })),
         Effect.provide(layer),
         TestClock.withLive
@@ -940,13 +988,8 @@ describe("SqlRunnerStorage", () => {
             const shard = ShardId.make("default", 1)
 
             yield* storage.register(runner, true)
-            // Without shards, only the liveness probe runs, and it uses the shared
-            // pool, so the lock connection stays idle past shardLockExpiration.
-            const idleUntil = (yield* Clock.currentTimeMillis) + shardLockExpiration * 1.5
-            while ((yield* Clock.currentTimeMillis) < idleUntil) {
-              expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
-              yield* Effect.sleep(lockOperationInterval)
-            }
+            // the lock connection stays idle past shardLockExpiration
+            yield* Effect.sleep(shardLockExpiration * 1.5)
 
             expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
             expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
@@ -969,6 +1012,10 @@ const runnerAddress2 = RunnerAddress.make("localhost", 5678)
 
 interface PartitionState {
   connectionAvailable: Latch.Latch
+  // statements on this reserved connection, by reservation order, never complete
+  wedgedConnection: number | undefined
+  // milliseconds added to each statement on a reserved connection
+  queryDelay: number
   blockRelease: boolean
   activeQueries: number
   maxActiveQueries: number
@@ -1023,6 +1070,8 @@ const withStalledRelease = (
 
 const makePartitionState = (): PartitionState => ({
   connectionAvailable: Latch.makeUnsafe(true),
+  wedgedConnection: undefined,
+  queryDelay: 0,
   blockRelease: false,
   activeQueries: 0,
   maxActiveQueries: 0,
@@ -1095,7 +1144,7 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
     SqlClient.SqlClient,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const wrapConnection = (connection: SqlConnection.Connection): SqlConnection.Connection => {
+      const wrapConnection = (connection: SqlConnection.Connection, index: number): SqlConnection.Connection => {
         let usable = false
         const execute = <A, E extends SqlError.SqlError, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.suspend((): Effect.Effect<A, E | SqlError.SqlError, R> => {
@@ -1109,11 +1158,14 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
             }
             partitioned.activeQueries++
             partitioned.maxActiveQueries = Math.max(partitioned.maxActiveQueries, partitioned.activeQueries)
-            return (!Latch.isOpen(partitioned.connectionAvailable)
+            const delayed = partitioned.queryDelay > 0 ? Effect.delay(effect, partitioned.queryDelay) : effect
+            return (partitioned.wedgedConnection === index
+              ? Effect.never
+              : !Latch.isOpen(partitioned.connectionAvailable)
               ? resumePending
-                ? Effect.andThen(Latch.await(partitioned.connectionAvailable), effect)
+                ? Effect.andThen(Latch.await(partitioned.connectionAvailable), delayed)
                 : Effect.never
-              : effect).pipe(
+              : delayed).pipe(
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
                     partitioned.activeQueries--
@@ -1154,10 +1206,7 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
                   )
                 }))
               ),
-              Effect.map(target.reserve, (connection) => {
-                partitioned.reservedConnections++
-                return wrapConnection(connection)
-              })
+              Effect.map(target.reserve, (connection) => wrapConnection(connection, ++partitioned.reservedConnections))
             )
           }
           if (property === "withoutTransforms") {

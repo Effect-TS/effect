@@ -520,7 +520,10 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     orElse: () => (s: string) => `'${s}'`
   })
   const stringLiteral = (s: string) => sql.literal(wrapString(s))
-  const stringLiteralArr = (arr: ReadonlyArray<string>) => sql.literal(`(${arr.map(wrapString).join(",")})`)
+  // An empty refresh still runs its lock queries, and `IN ()` is invalid SQL,
+  // so an empty list matches nothing instead.
+  const stringLiteralArr = (arr: ReadonlyArray<string>) =>
+    sql.literal(arr.length === 0 ? "(NULL)" : `(${arr.map(wrapString).join(",")})`)
 
   // An advisory lock refresh only confirms the locks the current lock session
   // holds. A replaced session has lost its predecessor's locks, possibly to
@@ -685,10 +688,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
           withTracerDisabled
         ),
 
-    // A runner without shards leaves its lock connection idle, so the server
-    // may have ended the session, and the first operation on it fails and
-    // replaces it. Acquiring does not depend on the previous session, so retry
-    // once on the replacement.
+    // The server may have ended an idle lock session, so the first operation
+    // on it fails and replaces it. Acquiring does not depend on the previous
+    // session, so retry once on the replacement.
     acquire: (address, shardIds) =>
       withLockOperationDeadline(
         lockConn
@@ -699,18 +701,10 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       ),
 
+    // An empty refresh runs the same queries on the lock connection, as
+    // Sharding treats its success as proof that lock operations work.
     refresh: (address, shardIds) => {
       const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
-      // An empty refresh is the liveness probe used while lock storage is
-      // unhealthy. Run it on the shared pool, so a wedged reserved lock
-      // connection cannot block recovery.
-      if (shardIds.length === 0) {
-        return withDeadline(heartbeat).pipe(
-          Effect.as([]),
-          PersistenceError.refail,
-          withTracerDisabled
-        )
-      }
       return withLockOperationDeadline(
         heartbeat.pipe(
           // Ordinary queries can start vtgate's asynchronous lock heartbeat.

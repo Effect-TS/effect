@@ -179,14 +179,17 @@ const staleOwnerTest = Effect.fnUntraced(
 const resetOverlap = Effect.fnUntraced(
   function*() {
     const probe = makeProbe(1234)
-    let denyOnce = true
+    // Every attempt of the lock refresh that checks the reply's shard fails,
+    // including its retries.
+    let denials = 6
+    const denying = () => denials > 0
     const ownership = Layer.effect(
       RunnerStorage.RunnerStorage,
       RunnerStorage.RunnerStorage.useSync((storage) => ({
         ...storage,
         refresh: (address, shards) => {
-          if (denyOnce && Deferred.isDoneUnsafe(probe.returned) && Array.from(shards).length === 1) {
-            denyOnce = false
+          if (denials > 0 && Deferred.isDoneUnsafe(probe.returned)) {
+            denials--
             return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
           }
           return storage.refresh(address, shards)
@@ -203,7 +206,7 @@ const resetOverlap = Effect.fnUntraced(
         ...storage,
         resetRequests: (ids) =>
           storage.resetRequests(ids).pipe(Effect.andThen(() => {
-            if (denyOnce || resetId !== undefined || ids.length !== 1) return Effect.void
+            if (denying() || resetId !== undefined || ids.length !== 1) return Effect.void
             resetId = ids[0]
             return readerAdvanced.await
           })),

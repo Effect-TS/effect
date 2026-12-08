@@ -62,6 +62,11 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
 
   /**
    * Refresh the locks owned by the given runner.
+   *
+   * Sharding treats a successful refresh as proof that lock operations work,
+   * including an empty one, which it runs while it holds no shards. So an
+   * empty refresh must take the same path, with the same cost, as one with
+   * shards.
    */
   readonly refresh: (
     address: RunnerAddress,
@@ -123,6 +128,10 @@ export interface Encoded {
   /**
    * Refresh the lock on the given shards, returning the shards that were
    * successfully locked.
+   *
+   * An empty refresh must take the same path, with the same cost, as one with
+   * shards, since Sharding treats its success as proof that lock operations
+   * work.
    */
   readonly refresh: (
     address: string,

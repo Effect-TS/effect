@@ -82,21 +82,25 @@ describe.concurrent("ClusterWorkflowEngine", () => {
 
   for (const transactional of [false, true]) {
     it.effect(
-      `${transactional ? "reruns a rolled-back" : "reuses a completed"} activity when its reply is redelivered`,
+      `saves a ${
+        transactional ? "transactional" : "non-transactional"
+      } activity reply despite a transient lock refresh failure`,
       () =>
         Effect.gen(function*() {
           let calls = 0
-          let fenced = false
-          // The ownership check for the activity's reply is inconclusive once.
+          let failed = false
+          // The first lock refresh after the activity runs fails once; its retry
+          // confirms the reply's shard.
           const runnerStorage = Layer.effect(
             RunnerStorage.RunnerStorage,
             Effect.map(RunnerStorage.makeMemory, (storage) => ({
               ...storage,
-              refresh: (address, shards) => {
-                if (calls === 0 || fenced || Array.from(shards).length !== 1) return storage.refresh(address, shards)
-                fenced = true
-                return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
-              }
+              refresh: (address, shards) =>
+                Effect.suspend(() => {
+                  if (calls === 0 || failed) return storage.refresh(address, shards)
+                  failed = true
+                  return Effect.fail(new ClusterError.PersistenceError({ cause: "transient lock refresh failure" }))
+                })
             }))
           )
           const workflow = Workflow.make("ActivityReplyRedelivery", {
@@ -118,8 +122,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* Effect.gen(function*() {
             const caller = yield* workflow.execute({}).pipe(Effect.forkScoped)
             yield* advanceUntil(() => caller.pollUnsafe() !== undefined, "the caller must receive the activity result")
-            assert.isTrue(fenced)
-            assert.strictEqual(yield* Fiber.join(caller), transactional ? 2 : 1)
+            assert.isTrue(failed)
+            assert.strictEqual(yield* Fiber.join(caller), 1)
           }).pipe(Effect.provide(layer))
         })
     )

@@ -243,7 +243,7 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
   const refreshPaused = Latch.makeUnsafe()
   const syncPaused = Latch.makeUnsafe()
   let mode: "frozen" | "killed" | "running" = "running"
-  let heldShard: string | undefined
+  let held: { readonly shard: string; readonly armed: () => boolean } | undefined
   let lastRunners: Array<readonly [RunnerModel.Runner, boolean]> = []
 
   const waitWhileFrozen = <A, E>(
@@ -270,8 +270,8 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
     ),
     refresh: (address, shardIds) => {
       const shards = Array.from(shardIds)
-      if (shards.length === 1 && shards[0].toString() === heldShard) {
-        heldShard = undefined
+      if (held && held.armed() && shards.some((shard) => shard.toString() === held!.shard)) {
+        held = undefined
         return Effect.never
       }
       return waitWhileFrozen(refreshPaused, storage.refresh(address, shards), () => shards)
@@ -287,9 +287,9 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
       mode = "frozen"
       gate.closeUnsafe()
     }).pipe(Effect.andThen(Effect.all([refreshPaused.await, syncPaused.await], { discard: true }))),
-    holdShardLockCheck: (shardId: ShardId.ShardId) =>
+    holdShardLockCheck: (shardId: ShardId.ShardId, armed: () => boolean) =>
       Effect.sync(() => {
-        heldShard = shardId.toString()
+        held = { shard: shardId.toString(), armed }
       }),
     kill: Effect.sync(() => {
       mode = "killed"
@@ -598,11 +598,11 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
     return Object.fromEntries(rows.map((row) => [row.name, row.value]))
   })
 
-  // Hangs the runner's next refresh of only this shard, which is how a
-  // persisted reply confirms its lock. A periodic refresh matches too when
-  // the runner owns no other shard.
-  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId) =>
-    entryFor(runner).controller.holdShardLockCheck(shardId)
+  // Hangs the runner's next lock refresh that covers this shard once `armed`
+  // returns true. A persisted reply confirms its lock with the next refresh,
+  // which covers every shard the runner holds.
+  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId, armed: () => boolean = () => true) =>
+    entryFor(runner).controller.holdShardLockCheck(shardId, armed)
 
   const assignmentMap = () => {
     const assignments: Record<string, ReadonlyArray<string>> = {}

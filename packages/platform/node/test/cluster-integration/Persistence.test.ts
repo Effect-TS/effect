@@ -275,7 +275,12 @@ describe("cluster message persistence integration", () => {
         yield* cluster.waitForStableAssignments()
         const client = yield* cluster.getClient(PersistenceEntity)
         const id = `${backend}-fenced`
-        yield* cluster.holdShardLockCheck(runner, yield* cluster.shardOfEntity(PersistenceEntity, "fence"))
+        // hold the refresh that confirms the reply, not one before the handler runs
+        yield* cluster.holdShardLockCheck(
+          runner,
+          yield* cluster.shardOfEntity(PersistenceEntity, "fence"),
+          () => count("Persisted", id) > 0
+        )
 
         assert.strictEqual(yield* client("fence").Persisted(new KeyedPayload({ id })), `persisted:${id}`)
         assert.strictEqual(count("Persisted", id), 2)
