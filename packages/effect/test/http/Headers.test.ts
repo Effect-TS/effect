@@ -325,6 +325,13 @@ describe("Link", () => {
     strictEqual(Headers.formatLink([{ target: "/c", rel: ["x\"; a=\"b c"] }]), "</c>; rel=\"x%22;%20a=%22b%20c\"")
   })
 
+  it("formatLink accepts URL targets", () => {
+    strictEqual(
+      Headers.formatLink([{ target: new URL("https://example.com/page"), rel: ["canonical"] }]),
+      "<https://example.com/page>; rel=\"canonical\""
+    )
+  })
+
   it("Schema.LinkHeaderFromString decodes and encodes through Schema", () => {
     const header = "<https://example.com/>; rel=\"canonical\""
     const links = Schema.decodeUnknownSync(Schema.LinkHeaderFromString)(header)
