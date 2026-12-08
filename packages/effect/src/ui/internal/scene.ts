@@ -793,8 +793,8 @@ export class SceneCursor extends Cursor {
       throw new Error(`${step}: the view didn't call h.lazy`)
     }
     const counts = new Map<string, number>()
-    lazies.missed = (entry, fn, args) => {
-      const reason = classifyLazyMiss(entry, lazies.round, fn, args)
+    lazies.missed = (rootSlot, slot, fn, args, depth) => {
+      const reason = classifyLazyMiss(rootSlot, slot, lazies.round, fn, args, depth)
       counts.set(reason, (counts.get(reason) ?? 0) + 1)
     }
     engine.viewOfFields(this.state, shared, store, collected)
@@ -812,42 +812,64 @@ export class SceneCursor extends Cursor {
 
 const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
+const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
+const hasUnusedEntry = (slot: View.LazySlot | undefined, round: number): boolean => {
+  if (slot === undefined) return false
+  const stack: Array<View.LazySlot> = [slot]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (!(current instanceof Map)) {
+      if (current.round !== round) return true
+      continue
+    }
+    for (const child of current.values()) stack.push(child)
+  }
+  return false
+}
+
 const classifyLazyMiss = (
-  head: View.LazyEntry | undefined,
+  rootSlot: View.LazySlot | undefined,
+  slot: View.LazySlot | undefined,
   round: number,
   fn: Function,
-  args: ReadonlyArray<unknown>
+  args: ReadonlyArray<unknown>,
+  depth: number
 ): string => {
   const name = fnName(fn)
-  if (head === undefined) {
+  if (slot === undefined) {
     return args.length === 0
       ? `${name}: no entry (function identity changed or not called on first render)`
       : `${name}: no entry for first argument`
   }
-  // Compare with an entry of the first argument this render hasn't used, preferring one of `fn`.
-  let entry: View.LazyEntry | undefined
-  for (let next: View.LazyEntry | undefined = head; next !== undefined; next = next.next) {
-    if (next.round === round) continue
-    entry ??= next
-    if (next.fn === fn) {
-      entry = next
-      break
+  if (!(slot instanceof Map)) {
+    if (slot.round !== round) {
+      if (slot.fn !== fn) return `${name}: function changed`
+      const changed: Array<number> = []
+      const length = Math.max(slot.args.length, args.length)
+      for (let i = 0; i < length; i++) {
+        if (
+          i >= slot.args.length ||
+          i >= args.length ||
+          !sameValueZero(args[i], slot.args[i])
+        ) {
+          changed.push(i)
+        }
+      }
+      return changed.length === 1
+        ? `${name}: argument ${changed[0]} changed`
+        : `${name}: arguments ${changed.join(", ")} changed`
     }
+    return hasUnusedEntry(rootSlot, round)
+      ? `${name}: function changed`
+      : `${name}: no entry for these arguments`
   }
-  if (entry === undefined) return `${name}: no entry for these arguments`
-  if (entry.fn !== fn) return `${name}: function changed`
-  const changed: Array<number> = []
-  const length = Math.max(entry.args.length, args.length)
-  for (let i = 0; i < length; i++) {
-    if (
-      i >= entry.args.length || i >= args.length || args[i] !== entry.args[i]
-    ) {
-      changed.push(i)
-    }
+  if (depth >= 2 && hasUnusedEntry(slot, round)) {
+    return `${name}: argument ${depth - 1} changed`
   }
-  return changed.length === 1
-    ? `${name}: argument ${changed[0]} changed`
-    : `${name}: arguments ${changed.join(", ")} changed`
+  return hasUnusedEntry(rootSlot, round)
+    ? `${name}: function changed`
+    : `${name}: no entry for these arguments`
 }
 
 const describeInteraction = (state: engine.State<any, any, any, any>): string =>

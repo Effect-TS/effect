@@ -998,6 +998,14 @@ describe("Scene", () => {
       )
       assert.match(arity, /optCell.*argument 1\b/i)
 
+      let nanTick = 0
+      const nanCell = (
+        h: Html.H<never>,
+        row: typeof Row.Type,
+        n: number,
+        v: number
+      ) => h.li(`${row.id}:${n}:${v}`)
+      const deepPrefix = Array.from({ length: 12_000 }, (_, i) => i)
       const cases: ReadonlyArray<
         readonly [
           (
@@ -1020,11 +1028,28 @@ describe("Scene", () => {
           /hoursCell.*argument 1\b/i
         ],
         [
+          (h, model) => h.ul(h.lazy(nanCell, model.rows[0]!, Number.NaN, nanTick++)),
+          /nanCell: argument 2 changed$/i
+        ],
+        [
           (h, model) => {
             const rowView = (h: Html.H<never>, row: typeof Row.Type) => h.li(row.id)
             return h.ul(model.rows.map((row) => h.lazy(rowView, row)))
           },
           /rowView.*function changed/i
+        ],
+        [
+          (h) => {
+            const deep = (
+              h: Html.H<never>,
+              ...args: ReadonlyArray<string | number>
+            ) => h.span(String(args[args.length - 1]))
+            return h.div(
+              h.lazy(deep, ...deepPrefix, "a"),
+              h.lazy(deep, ...deepPrefix, "b")
+            )
+          },
+          /deep.*function changed/i
         ],
         [
           (h, model) =>
