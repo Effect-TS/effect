@@ -901,9 +901,19 @@ export const blocked = <Msg = never>(
   const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
     const router = Context.get(context as Context.Context<Router>, Router)
     if (!engines.has(router)) return undefined
+    const onAttempt = f && ((attempt: Attempt) => {
+      let message: Msg
+      try {
+        message = f(attempt)
+      } catch (error) {
+        // A throwing `f` fails the Subscription, not the navigation.
+        return fail(Cause.die(error))
+      }
+      emit(message, constVoid)
+    })
     const scope = Scope.makeUnsafe()
     // A throwing `onBlocked` fails the Subscription on block and is dropped on release, as with the Stream.
-    const exit = Effect.runSyncExit(Scope.provide(router.block(key, f && blockedAttempt(f, emit, fail)), scope))
+    const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
     return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
   }
   return Object.assign(
@@ -928,22 +938,6 @@ export const blocked = <Msg = never>(
     ),
     { [services.direct]: direct }
   )
-}
-
-const blockedAttempt = <Msg>(
-  f: (attempt: Attempt) => Msg,
-  emit: (message: unknown, accepted: () => void) => void,
-  fail: (cause: Cause.Cause<unknown>) => void
-) =>
-(attempt: Attempt): void => {
-  let message: Msg
-  try {
-    message = f(attempt)
-  } catch (error) {
-    // A throwing `f` fails the Subscription, not the navigation.
-    return fail(Cause.die(error))
-  }
-  emit(message, constVoid)
 }
 
 /**
