@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Cache `Persistable.exitSchema` and its JSON exit encoder/decoder by the shared schema descriptor instead of the request instance so fresh `Persistable.Class` requests reuse them.
+`Persistable.exitSchema`, `serializeExit`, and `deserializeExit` now reuse cached exit schemas and JSON codecs across fresh `Persistable.Class` requests instead of rebuilding them on every call.
