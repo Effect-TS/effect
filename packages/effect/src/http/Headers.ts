@@ -1023,8 +1023,7 @@ const formatLinkParam = (name: string, value: string): string => {
  * **Details**
  *
  * Each link is written as `<target>`, then `rel` when it has relation types,
- * then the other parameters, and links are joined with `", "`. `URL` targets
- * are written as their `href`; string targets are written as given.
+ * then the other parameters, and links are joined with `", "`.
  *
  * - A parameter with the value `""` is written as a bare name.
  * - A value made of tabs, spaces and visible ASCII is written as a
@@ -1040,9 +1039,9 @@ const formatLinkParam = (name: string, value: string): string => {
  *
  * **Gotchas**
  *
- * The serialized `target` (including a `URL`'s `href`) and parameter names are
- * written as given. They must not contain `>`, line breaks or other characters
- * that are invalid in a header value.
+ * `target` (or a `URL` target's `href`) and parameter names are written as
+ * given. They must not contain `>`, line breaks or other characters that are
+ * invalid in a header value.
  *
  * **Example** (Writing canonical and alternate links)
  *
@@ -1063,8 +1062,7 @@ const formatLinkParam = (name: string, value: string): string => {
  */
 export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
-    const target = link.target
-    let out = `<${typeof target === "string" ? target : target.href}>`
+    let out = `<${link.target}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
     for (const [name, value] of Object.entries(link.params ?? {})) {
       if (name.toLowerCase() !== "rel") out += `; ${formatLinkParam(name, value)}`
