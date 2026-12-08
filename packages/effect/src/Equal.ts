@@ -18,9 +18,9 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   objectKind,
-  toBytes
+  toBytes,
+  webKind
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -137,10 +137,14 @@ export interface Equal extends Hash.Hash {
  * is `false`.
  *
  * Dates compare by ISO string, RegExps compare by string representation,
- * arrays compare element-by-element, Maps and Sets compare entries
- * order-independently, and plain objects compare enumerable keys recursively.
- * Functions, DOM nodes, and DOM ranges without an `Equal` implementation
- * compare by reference. Circular structures use coinductive equality.
+ * arrays compare element-by-element (a hole differs from `undefined`), Maps
+ * and Sets compare entries order-independently, and plain objects compare
+ * enumerable keys recursively. `URLSearchParams`, `Headers`, and `FormData`
+ * compare their `entries()` in order, so duplicate keys and order matter;
+ * `Headers` normalizes name casing and order itself. Functions, `Blob`s
+ * (including `File`s), DOM nodes, and DOM ranges without an `Equal`
+ * implementation compare by reference. Circular structures use coinductive
+ * equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual
@@ -301,7 +305,26 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  return !isDomReference(self) && !isDomReference(that) && compareRecords(self as any, that as any)
+  const web = webKind(self)
+  if (web < 0 || web !== webKind(that)) {
+    return false
+  }
+  return web > 0 ?
+    compareEntries((self as WebEntries).entries(), (that as WebEntries).entries()) :
+    compareRecords(self as any, that as any)
+}
+
+interface WebEntries {
+  entries(): Iterator<[string, unknown]>
+}
+
+function compareEntries(self: Iterator<[string, unknown]>, that: Iterator<[string, unknown]>): boolean {
+  while (true) {
+    const a = self.next()
+    const b = that.next()
+    if (a.done || b.done) return a.done === b.done
+    if (a.value[0] !== b.value[0] || !compareBoth(a.value[1], b.value[1])) return false
+  }
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
@@ -309,7 +332,14 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
     return false
   }
   for (let i = 0; i < self.length; i++) {
-    if (!compareBoth(self[i], that[i])) {
+    const a = self[i]
+    const b = that[i]
+    if (a === undefined && b === undefined) {
+      // A hole differs from an own element holding `undefined`.
+      if (Object.hasOwn(self, i) !== Object.hasOwn(that, i)) {
+        return false
+      }
+    } else if (!compareBoth(a, b)) {
       return false
     }
   }

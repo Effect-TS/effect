@@ -41,24 +41,46 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 export const byReferenceInstances = new WeakSet<object>()
 
 /**
- * DOM nodes and ranges compare and hash by reference: walking their properties
- * traverses the document and can throw. `Node.prototype` owns `DOCUMENT_NODE`
- * and `nodeType` in every realm. Browsers tag `AbstractRange.prototype` (the
- * base of `Range` and `StaticRange`); happy-dom's `Range.prototype` instead owns
- * `compareBoundaryPoints` and `startOffset`. Only own descriptors are read, so
- * no getter runs.
+ * Tags of the web types that compare and hash by their `entries()`. A
+ * `webKind` above `0` indexes this array from `1`.
  *
  * @internal
  */
-export const isDomReference = (u: object): boolean => {
-  for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
+export const webEntryTags = ["URLSearchParams", "Headers", "FormData"]
+
+/**
+ * Classifies objects whose state is not visible through their properties.
+ *
+ * - `1`, `2`, `3`: `URLSearchParams`, `Headers`, `FormData` (see
+ *   {@link webEntryTags}), which keep their entries in internal slots.
+ * - `-1`: values compared and hashed by reference. Walking the properties of
+ *   DOM nodes and ranges traverses the document and can throw, and `Blob`
+ *   (including `File`) contents can only be read asynchronously.
+ * - `0`: everything else.
+ *
+ * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every realm. Browsers
+ * tag `AbstractRange.prototype` (the base of `Range` and `StaticRange`);
+ * happy-dom's `Range.prototype` instead owns `compareBoundaryPoints` and
+ * `startOffset`. Only own descriptors are read, so no getter runs and the
+ * checks work across realms without resolving any global.
+ *
+ * @internal
+ */
+export const webKind = (u: object): number => {
+  for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
     if (
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
-      Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" ||
-      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
-    ) return true
+      tag === "AbstractRange" ||
+      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
+      (tag === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice"))
+    ) return -1
+    if (Object.hasOwn(p, "append") && typeof Object.getOwnPropertyDescriptor(p, "entries")?.value === "function") {
+      const index = webEntryTags.indexOf(tag)
+      if (index >= 0) return index + 1
+    }
   }
-  return false
+  return 0
 }
 
 /** @internal */

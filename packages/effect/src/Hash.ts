@@ -18,10 +18,11 @@ import {
   combine as combineDataFirst,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   mix,
   objectKind,
-  toBytes
+  toBytes,
+  webEntryTags,
+  webKind
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -92,8 +93,9 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * Functions, DOM nodes, and DOM ranges without a `Hash` implementation hash by
- * reference.
+ * `URLSearchParams`, `Headers`, and `FormData` hash their `entries()` in order.
+ * Functions, `Blob`s (including `File`s), DOM nodes, and DOM ranges without a
+ * `Hash` implementation hash by reference.
  *
  * **Gotchas**
  *
@@ -168,7 +170,12 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           } else if (kind === 4) {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
-            h = isDomReference(self) ? random(self) : structure(self)
+            const web = webKind(self)
+            h = web < 0 ?
+              random(self) :
+              web > 0 ?
+              hashEntries(mix(string(webEntryTags[web - 1])), (self as any).entries()) :
+              structure(self)
           }
         } finally {
           visitedObjects.delete(self)
@@ -520,10 +527,21 @@ export const array = <A>(arr: Iterable<A>): number => {
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
   for (let i = 0; i < arr.length; i++) {
-    h = combineDataFirst(h, hash(arr[i]))
+    const element = arr[i]
+    h = combineDataFirst(h, element === undefined && !Object.hasOwn(arr, i) ? holeHash : hash(element))
   }
   return optimize(h)
 }
+
+const hashEntries = (seed: number, entries: Iterable<[string, unknown]>): number => {
+  let h = seed
+  for (const [key, value] of entries) {
+    h = combineDataFirst(combineDataFirst(h, string(key)), hash(value))
+  }
+  return optimize(h)
+}
+
+const holeHash = optimize(mix(string("[Hole]")))
 
 const mapSeed = string("Map")
 const setSeed = string("Set")
