@@ -870,7 +870,9 @@ describe("Scene", () => {
         message: Schema.Never
       }).make({ init: () => initialGrid, update: ($) => $.model, view })
 
-    it.effect("passes on stable reuse with defaulted shared reads and throws when h.lazy is never called", () =>
+    it.effect(
+      "passes on stable reuse with defaulted shared reads and shared first arguments, and throws when h.lazy is never called",
+      () =>
       Effect.gen(function*() {
         const ThemeDef = Component.define({
           name: "Theme",
@@ -935,6 +937,21 @@ describe("Scene", () => {
           .expect(Locator.tag("span")).toHaveText("none")
           .expect(Locator.tag("li")).toHaveCount(3)
 
+        Scene.start(
+          grid((h, model) =>
+            h.div(
+              model.rows.map((row) =>
+                h.div(
+                  h.lazy(nameCell, row),
+                  h.lazy(hoursCell, row, model.shifts, model.weekStart),
+                  h.lazy(hoursCell, row, model.shifts, "alt")
+                )
+              )
+            )
+          ),
+          {}
+        ).expectLazyReused()
+
         assert.throws(
           () => Scene.start(grid((h) => h.p("plain")), {}).expectLazyReused(),
           /Scene\.expectLazyReused:.*h\.lazy/i
@@ -992,18 +1009,6 @@ describe("Scene", () => {
           RegExp
         ]
       > = [
-        [
-          (h, model) =>
-            h.div(
-              model.rows.map((row) =>
-                h.div(
-                  h.lazy(nameCell, row),
-                  h.lazy(hoursCell, row, model.shifts, model.weekStart)
-                )
-              )
-            ),
-          /hoursCell.*first argument.*(shared|already|used)/i
-        ],
         [
           (h, model) => {
             const rowView = (h: Html.H<never>, row: typeof Row.Type) => h.li(row.id)
