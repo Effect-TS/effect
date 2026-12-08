@@ -222,15 +222,31 @@ export const Class = <
  */
 export const exitSchema = <A extends Schema.Constraint, E extends Schema.Constraint>(
   self: Persistable<A, E>
-): Schema.Exit<A, E, Schema.Defect> => {
-  let schema = exitSchemaCache.get(self)
-  if (schema) return schema as Schema.Exit<A, E, Schema.Defect>
-  schema = Schema.Exit(self[symbol].success, self[symbol].error, Schema.Defect())
-  exitSchemaCache.set(self, schema)
-  return schema as Schema.Exit<A, E, Schema.Defect>
+): Schema.Exit<A, E, Schema.Defect> => getExitSchemaEntry(self).schema as Schema.Exit<A, E, Schema.Defect>
+
+interface ExitSchemaEntry {
+  readonly schema: Schema.Exit<any, any, Schema.Defect>
+  encode: ((exit: Exit.Exit<any, any>) => Effect.Effect<unknown, Schema.SchemaError, any>) | undefined
+  decode: ((encoded: unknown) => Effect.Effect<Exit.Exit<any, any>, Schema.SchemaError, any>) | undefined
 }
 
-const exitSchemaCache = new WeakMap<Persistable<any, any>, Schema.Exit<any, any, Schema.Defect>>()
+const exitSchemaCache = new WeakMap<Any[typeof symbol], ExitSchemaEntry>()
+
+const getExitSchemaEntry = <A extends Schema.Constraint, E extends Schema.Constraint>(
+  self: Persistable<A, E>
+): ExitSchemaEntry => {
+  const descriptor = self[symbol]
+  let entry = exitSchemaCache.get(descriptor)
+  if (entry === undefined) {
+    entry = {
+      schema: Schema.Exit(descriptor.success, descriptor.error, Schema.Defect()),
+      encode: undefined,
+      decode: undefined
+    }
+    exitSchemaCache.set(descriptor, entry)
+  }
+  return entry
+}
 
 /**
  * Encodes an `Exit` for a persistable request using its success and error
@@ -244,8 +260,8 @@ export const serializeExit = <A extends Schema.Constraint, E extends Schema.Cons
   self: Persistable<A, E>,
   exit: Exit.Exit<A["Type"], E["Type"]>
 ): Effect.Effect<unknown, Schema.SchemaError, A["EncodingServices"] | E["EncodingServices"]> => {
-  const schema = Schema.toCodecJson(exitSchema(self))
-  return Schema.encodeEffect(schema)(exit)
+  const entry = getExitSchemaEntry(self)
+  return (entry.encode ??= Schema.encodeEffect(Schema.toCodecJson(entry.schema)))(exit)
 }
 
 /**
@@ -264,6 +280,6 @@ export const deserializeExit = <A extends Schema.Constraint, E extends Schema.Co
   Schema.SchemaError,
   A["DecodingServices"] | E["DecodingServices"]
 > => {
-  const schema = Schema.toCodecJson(exitSchema(self))
-  return Schema.decodeUnknownEffect(schema)(encoded)
+  const entry = getExitSchemaEntry(self)
+  return (entry.decode ??= Schema.decodeUnknownEffect(Schema.toCodecJson(entry.schema)))(encoded)
 }
