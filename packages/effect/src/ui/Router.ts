@@ -89,6 +89,7 @@ import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
 import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
@@ -897,25 +898,12 @@ export const blocked = <Msg = never>(
   // as the Subscription stops and a `Router.Retry` from the same update isn't blocked by it. The Stream
   // runs for a Router without an engine, such as `Router.static`.
   const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
-    const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
-    if (engine === undefined) return undefined
-    let release: () => void
-    try {
-      release = engine.block(key, f && blockedAttempt(f, emit, fail))
-    } catch (error) {
-      return { initial: Effect.die(error), close: constVoid }
-    }
-    return {
-      initial: Effect.void,
-      close: () => {
-        try {
-          release()
-        } catch {
-          // A throwing `onBlocked` mustn't stop the instance's other Subscriptions. The hold is already
-          // removed, and the stopped Stream's finalizer defect went unobserved too.
-        }
-      }
-    }
+    const router = Context.get(context as Context.Context<Router>, Router)
+    if (!engines.has(router)) return undefined
+    const scope = Scope.makeUnsafe()
+    // A throwing `onBlocked` fails the Subscription on block and is dropped on release, as with the Stream.
+    const exit = Effect.runSyncExit(Scope.provide(router.block(key, f && blockedAttempt(f, emit, fail)), scope))
+    return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
   }
   return Object.assign(
     Subscription.make(
@@ -1856,8 +1844,6 @@ interface Engine {
   readonly delivered: (seq: number) => void
   /** Holds off settlement until the returned release runs. */
   readonly hold: () => () => void
-  /** Holds a navigation block until the returned release runs. */
-  readonly block: (key: string, onAttempt: ((attempt: Attempt) => void) | undefined) => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
 }
@@ -2098,23 +2084,6 @@ const build = (
         }
       }
       return "blocked"
-    }
-    const block = (key: string, onAttempt: ((attempt: Attempt) => void) | undefined) => {
-      // One per acquisition, so each release removes its own.
-      const hold = { key, onAttempt }
-      holds.push(hold)
-      if (holds.length === 1) {
-        try {
-          options.onBlocked?.(true)
-        } catch (error) {
-          holds.splice(holds.indexOf(hold), 1)
-          throw error
-        }
-      }
-      return () => {
-        holds.splice(holds.indexOf(hold), 1)
-        if (holds.length === 0) options.onBlocked?.(false)
-      }
     }
     const snapshots = new Map<number, Record<string, unknown>>()
     const roots = new Set<services.RootHandle>()
@@ -2834,11 +2803,32 @@ const build = (
             ? move(attempt.index)
             : "navigated"
         ),
-      block: (key, onAttempt) =>
-        Effect.acquireRelease(
-          Effect.sync(() => block(key, onAttempt)),
-          (release) => Effect.sync(release)
-        ).pipe(Effect.asVoid),
+      block: (key, onAttempt) => {
+        const release = (hold: (typeof holds)[number]) => {
+          holds.splice(holds.indexOf(hold), 1)
+        }
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            // One per acquisition, so each release removes its own.
+            const hold = { key, onAttempt }
+            holds.push(hold)
+            if (holds.length === 1) {
+              try {
+                options.onBlocked?.(true)
+              } catch (error) {
+                release(hold)
+                throw error
+              }
+            }
+            return hold
+          }),
+          (hold) =>
+            Effect.sync(() => {
+              release(hold)
+              if (holds.length === 0) options.onBlocked?.(false)
+            })
+        ).pipe(Effect.asVoid)
+      },
       blocked: () => holds.length > 0,
       reporting: () => holds.some((hold) => hold.onAttempt !== undefined),
       intent: (href) =>
@@ -2881,7 +2871,6 @@ const build = (
           if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
-      block,
       listen: (f) => {
         listeners.add(f)
         return () => {
