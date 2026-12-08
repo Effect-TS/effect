@@ -422,10 +422,11 @@ export const make = Effect.fnUntraced(function*<
                   )
                 )
                 // A runner that lost the shard must not decide the stored
-                // result. A rejection is not retried.
+                // result. A rejection is not retried. A failed transactional
+                // reply is saved after its rollback, outside the transaction.
                 let fenced = false
                 const save = !persisted ? write : Effect.flatMap(
-                  options.isShardOwned(address.shardId, request.transaction !== undefined),
+                  Effect.suspend(() => options.isShardOwned(address.shardId, request.transaction !== undefined)),
                   (owned): Effect.Effect<void, MalformedMessage | PersistenceError | EntityNotAssignedToRunner> => {
                     if (owned) return write
                     fenced = true

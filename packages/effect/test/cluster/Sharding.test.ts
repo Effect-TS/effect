@@ -4576,6 +4576,54 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     )
   })
 
+  it.effect("confirms a rolled back transactional reply with the shared refresh", () => {
+    const refreshGate = Latch.makeUnsafe(true)
+    const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
+    let active = 0
+    let maxActive = 0
+    return withFencedEntity(
+      Effect.fnUntraced(function*({ client, driver, probe }) {
+        yield* client.FailedTransaction().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        assert.strictEqual(yield* Queue.take(probe.entered), "FailedTransaction")
+
+        // The handler fails while a periodic refresh is held. Its transaction
+        // rolls back before the reply is saved, so the reply holds no
+        // connection and waits for the next shared refresh.
+        refreshGate.closeUnsafe()
+        const before = refreshes.length
+        while (refreshes.length === before) {
+          yield* TestClock.adjust(1000)
+        }
+        yield* probe.release.open
+        yield* TestClock.adjust(1)
+        assert.strictEqual(driver.replyIds.size, 0)
+
+        yield* refreshGate.open
+        yield* TestClock.adjust(1)
+        assert.strictEqual(refreshes.length, before + 2)
+        assert.strictEqual(driver.replyIds.size, 1)
+        assert.strictEqual(maxActive, 1)
+      }),
+      (storage) =>
+        Object.assign({
+          ...storage,
+          refresh: (address: RunnerAddress.RunnerAddress, shardIds: Iterable<ShardId.ShardId>) =>
+            Effect.suspend(() => {
+              const shards = globalThis.Array.from(shardIds)
+              refreshes.push(shards)
+              maxActive = Math.max(maxActive, ++active)
+              return Effect.ensuring(
+                Effect.andThen(refreshGate.await, storage.refresh(address, shards)),
+                Effect.sync(() => {
+                  active--
+                })
+              )
+            })
+        }, { [Symbol.for("effect/cluster/RunnerStorage/refreshUsesPool")]: true })
+    )
+  })
+
   it.effect("shares one lock refresh between replies on several shards", () => {
     const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
     const refreshGate = Latch.makeUnsafe(true)
@@ -4639,6 +4687,10 @@ const FencedEntity = Entity.make("FencedEntity", [
   Rpc.make("Transaction", { success: Schema.Number }).annotate(
     ClusterSchema.Dynamic,
     Context.add(ClusterSchema.WithTransaction, true)
+  ),
+  Rpc.make("FailedTransaction", { error: Schema.String }).annotate(
+    ClusterSchema.Dynamic,
+    Context.add(ClusterSchema.WithTransaction, true)
   )
 ]).annotateRpcs(ClusterSchema.Persisted, true)
 
@@ -4651,7 +4703,12 @@ interface FencedProbe {
 const FencedEntityLayer = (probe: FencedProbe) =>
   FencedEntity.toLayer(FencedEntity.of({
     Request: () => Effect.andThen(Queue.offer(probe.entered, "Request"), Effect.as(probe.release.await, 1)),
-    Transaction: () => Effect.andThen(Queue.offer(probe.entered, "Transaction"), Effect.as(probe.release.await, 1))
+    Transaction: () => Effect.andThen(Queue.offer(probe.entered, "Transaction"), Effect.as(probe.release.await, 1)),
+    FailedTransaction: () =>
+      Effect.andThen(
+        Queue.offer(probe.entered, "FailedTransaction"),
+        Effect.andThen(probe.release.await, Effect.fail("failed"))
+      )
   }))
 
 interface ShardFence {
