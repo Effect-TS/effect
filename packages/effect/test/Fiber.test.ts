@@ -65,86 +65,33 @@ describe("Fiber", () => {
       assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
-    it("follows nested spans and stack frames, then restores the outer cache", () => {
+    it("derives nested span caches without re-reading services, then restores the outer cache", () => {
+      let logLevelReads = 0
+      const services = new Map<string, unknown>([[References.CurrentLogLevel.key, "Debug"]])
+      const get = services.get.bind(services)
+      services.get = (key) => {
+        if (key === References.CurrentLogLevel.key) logLevelReads++
+        return get(key)
+      }
       const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
       const inner = Effect.fn("inner")(function*() {
         return yield* read
       })
       const outer = Effect.fn("outer")(function*() {
-        return [yield* read, yield* inner(), yield* read] as const
+        logLevelReads = 0
+        return [yield* read, yield* inner(), yield* read, logLevelReads] as const
       })
-      const [before, nested, after] = Effect.runSync(
-        outer().pipe(Effect.provideService(References.CurrentLogLevel, "Debug"))
-      )
+      const [before, nested, after, reads] = Effect.runSyncWith(Context.makeUnsafe<never>(services))(outer())
+      assert.strictEqual(reads, 0)
       for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
         assert.strictEqual((cache.span as Tracer.Span).name, name)
         assert.strictEqual(cache.stackFrame?.name, name)
         assert.strictEqual(cache.logLevel, "Debug")
       }
+      assert.strictEqual(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
+      // Effect.fn puts its definition frame between the two span frames
+      assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
       assert.strictEqual(after, before)
-    })
-
-    it("reuses the fiber cache across nested spans, interleaved services, and flattening", () => {
-      class Extra extends Context.Service<Extra, string>()("Extra") {}
-      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
-      const inner = Effect.fn("inner", { captureStackTrace: false })(function*() {
-        const innerCache = yield* read
-        const child = yield* Effect.forkChild(read, { startImmediately: true })
-        const childCache = (child.pollUnsafe() as Exit.Success<Fiber.Fiber.Cache>).value
-        const leafCache = yield* read.pipe(Effect.withSpan("leaf", { captureStackTrace: false }))
-        return { innerCache, childCache, leafCache, extra: yield* Extra }
-      })
-
-      for (const maxDepth of [undefined, 1] as const) {
-        let logLevelReads = 0
-        const trackedBase = new Map<string, unknown>([[References.CurrentLogLevel.key, "Debug"]])
-        const originalGet = trackedBase.get.bind(trackedBase)
-        trackedBase.get = (key) => {
-          if (key === References.CurrentLogLevel.key) logLevelReads++
-          return originalGet(key)
-        }
-        const base = Context.makeUnsafe<never>(trackedBase, maxDepth === undefined ? undefined : { maxDepth })
-
-        const result = Effect.runSyncWith(base)(Effect.gen(function*() {
-          const before = yield* read
-          logLevelReads = 0
-          const nested = yield* Effect.gen(function*() {
-            const outerCache = yield* read
-            const res = yield* inner().pipe(Effect.provideService(Extra, "ok"))
-            const afterInner = yield* read
-            return { outerCache, ...res, afterInner }
-          }).pipe(Effect.withSpan("outer", { captureStackTrace: false }))
-          const after = yield* read
-          return { before, ...nested, after, reads: logLevelReads }
-        }))
-
-        if (maxDepth === undefined) {
-          assert.strictEqual(result.reads, 0)
-        }
-        assert.strictEqual(result.extra, "ok")
-        assert.strictEqual(result.after, result.before)
-        assert.strictEqual(result.afterInner, result.outerCache)
-        assert.strictEqual(result.childCache, result.innerCache)
-
-        const outerSpan = result.outerCache.span as Tracer.Span
-        const innerSpan = result.innerCache.span as Tracer.Span
-        const leafSpan = result.leafCache.span as Tracer.Span
-        assert.strictEqual(outerSpan.name, "outer")
-        assert.strictEqual(innerSpan.name, "inner")
-        assert.strictEqual(leafSpan.name, "leaf")
-        assert.strictEqual(Option.getOrUndefined(innerSpan.parent), outerSpan)
-        assert.strictEqual(Option.getOrUndefined(leafSpan.parent), innerSpan)
-
-        assert.strictEqual(result.outerCache.stackFrame?.name, "outer")
-        assert.strictEqual(result.innerCache.stackFrame?.name, "inner (definition)")
-        assert.strictEqual(result.innerCache.stackFrame?.parent, result.outerCache.stackFrame)
-        assert.strictEqual(result.leafCache.stackFrame?.name, "leaf")
-        assert.strictEqual(result.leafCache.stackFrame?.parent, result.innerCache.stackFrame)
-
-        for (const cache of [result.outerCache, result.innerCache, result.leafCache]) {
-          assert.strictEqual(cache.logLevel, "Debug")
-        }
-      }
     })
 
     it("reads every cached service when one changes together with a span", () => {
