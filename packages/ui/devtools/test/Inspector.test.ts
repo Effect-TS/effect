@@ -738,11 +738,14 @@ describe("Inspector", () => {
     const shared = { token: { "~redacted": true }, text: "a" } as const
     const before = { shared, count: 1 }
     const after = { shared, count: 2 }
-    const expected = [
+    const expected: ReadonlyArray<Inspector.Change> = [
       { kind: "unknown", path: ["shared", "token"], before: { "~redacted": true }, after: { "~redacted": true } },
       { kind: "changed", path: ["count"], before: 1, after: 2 }
     ]
     assert.deepStrictEqual(Inspector.diff(before, after), expected)
-    assert.deepStrictEqual(Inspector.diff(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))), expected)
+    assert.deepStrictEqual(
+      Inspector.diff(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))),
+      expected
+    )
   })
 })

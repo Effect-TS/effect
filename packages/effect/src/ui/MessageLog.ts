@@ -2658,10 +2658,14 @@ export const socket = (url: string, options?: {
             return wake.await
           }
           cursor = sent.id
-          if (sent.frame._tag === "Unmounted") {
+          const tag = sent.frame._tag
+          // Registered by the frames logged only before an instance's
+          // `Unmounted`, as a command or mount can end after it.
+          if (tag === "Waiting" || tag === "Mounted" || tag === "Failed") seen.add(sent.owner)
+          else if (tag === "Unmounted") {
             seen.delete(sent.owner)
             closing.delete(sent.owner)
-          } else if ("instance" in sent.frame) seen.add(sent.owner)
+          }
           const frame = JSON.stringify(sent.frame)
           return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
         })
