@@ -35,15 +35,20 @@ import * as WorkerThreads from "node:worker_threads"
 export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succeed(WorkerRunner.WorkerRunnerPlatform)({
   start<O = unknown, I = unknown>() {
     return Effect.gen(function*() {
-      if (!WorkerThreads.parentPort && !process.send) {
+      const parentPort = WorkerThreads.parentPort
+      if (!parentPort && !process.send) {
         return yield* new WorkerError({
           reason: new WorkerSpawnError({ message: "not in a worker" })
         })
       }
 
-      const sendRaw = WorkerThreads.parentPort
-        ? (_portId: number, message: any, transfers?: any) => WorkerThreads.parentPort!.postMessage(message, transfers)
-        : (_portId: number, message: any, _transfers?: any) => process.send!(message)
+      const sendRaw = parentPort
+        ? (_portId: number, message: any, transfers?: any) => parentPort.postMessage(message, transfers)
+        : (_portId: number, message: any, _transfers?: any) => {
+          if (process.connected) {
+            process.send!(message)
+          }
+        }
       const sendUnsafe = (_portId: number, message: O, transfers?: ReadonlyArray<unknown>) =>
         sendRaw(_portId, [1, message], transfers)
       const send = (_portId: number, message: O, transfers?: ReadonlyArray<unknown>) =>
@@ -53,6 +58,9 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
         handler: (portId: number, message: I) => Effect.Effect<A, E, R> | void
       ): Effect.Effect<void, WorkerError, R> =>
         Effect.scopedWith(Effect.fnUntraced(function*(scope) {
+          if (!parentPort && !process.connected) {
+            return
+          }
           const closeLatch = Deferred.makeUnsafe<void, WorkerError>()
           const trackFiber = Fiber.runIn(scope)
           const services = yield* Effect.context<R>()
@@ -62,7 +70,7 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               runFork(Effect.logError("unhandled error in worker", exit.cause))
             }
           }
-          const port = WorkerThreads.parentPort ?? process
+          const port = parentPort ?? process
           function onMessage(message: WorkerRunner.PlatformMessage<I>) {
             if (message[0] === 0) {
               const result = handler(0, message[1])
@@ -72,8 +80,8 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
                 trackFiber(fiber)
               }
             } else {
-              if (WorkerThreads.parentPort) {
-                WorkerThreads.parentPort.close()
+              if (parentPort) {
+                parentPort.close()
               } else {
                 process.channel?.unref()
               }
@@ -108,9 +116,9 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
           function onDisconnect() {
             Deferred.doneUnsafe(closeLatch, Exit.void)
           }
-          if (WorkerThreads.parentPort) {
-            WorkerThreads.parentPort.on("messageerror", onMessageError)
-            WorkerThreads.parentPort.on("error", onError)
+          if (parentPort) {
+            parentPort.on("messageerror", onMessageError)
+            parentPort.on("error", onError)
           } else {
             process.on("disconnect", onDisconnect)
           }
@@ -119,9 +127,9 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
             scope,
             Effect.sync(() => {
               port.off("message", onMessage)
-              if (WorkerThreads.parentPort) {
-                WorkerThreads.parentPort.off("messageerror", onMessageError)
-                WorkerThreads.parentPort.off("error", onError)
+              if (parentPort) {
+                parentPort.off("messageerror", onMessageError)
+                parentPort.off("error", onError)
               } else {
                 process.off("disconnect", onDisconnect)
               }

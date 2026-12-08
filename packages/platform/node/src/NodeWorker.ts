@@ -35,7 +35,8 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
   Worker.makePlatform<WorkerThreads.Worker | ChildProcess.ChildProcess>()({
     setup({ scope, worker }) {
       const exitDeferred = Deferred.makeUnsafe<void, WorkerError>()
-      const thing = "postMessage" in worker ?
+      const isWorkerThread = "postMessage" in worker
+      const thing = isWorkerThread ?
         {
           postMessage(msg: any, t?: any) {
             worker.postMessage(msg, t)
@@ -53,7 +54,7 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
       worker.on("exit", () => {
         Deferred.doneUnsafe(exitDeferred, Exit.void)
       })
-      if (!("postMessage" in worker)) {
+      if (!isWorkerThread) {
         // A child process that could not be spawned emits `error` and never
         // `exit`; it has no pid.
         worker.on("error", () => {
@@ -67,6 +68,9 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
           Scope.addFinalizer(
             scope,
             Effect.suspend(() => {
+              if (Deferred.isDoneUnsafe(exitDeferred)) {
+                return Effect.void
+              }
               thing.postMessage([1])
               return Deferred.await(exitDeferred)
             }).pipe(

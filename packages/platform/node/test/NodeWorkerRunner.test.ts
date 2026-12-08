@@ -72,11 +72,11 @@ describe("NodeWorkerRunner", () => {
       const host = ChildProcess.spawn(process.execPath, [fileURLToPath(hostFixture)], {
         stdio: ["ignore", "pipe", "inherit"]
       })
+      yield* Effect.addFinalizer(() => Effect.sync(() => host.kill("SIGKILL")))
       // The worker shares the host's stdout, so `close` fires on the host only
       // once the worker has exited too
-      const closed = Effect.callback<void>((resume) => {
-        host.once("close", () => resume(Effect.void))
-      })
+      const closed = Deferred.makeUnsafe<void>()
+      host.once("close", () => Deferred.doneUnsafe(closed, Exit.void))
       const workerPid = yield* Effect.callback<number>((resume) => {
         host.stdout.once("data", (chunk) => resume(Effect.succeed(Number(String(chunk).trim()))))
       })
@@ -92,7 +92,7 @@ describe("NodeWorkerRunner", () => {
 
       host.kill("SIGKILL")
 
-      yield* closed.pipe(Effect.timeout(Duration.seconds(10)))
+      yield* Deferred.await(closed).pipe(Effect.timeout(Duration.seconds(10)))
     }), { timeout: 20_000 })
 
   it.live("fails a worker that cannot be spawned before CloseTimeout", () =>
