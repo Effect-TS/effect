@@ -126,13 +126,6 @@ describe("stack capture", { concurrent: false }, () => {
     assert.strictEqual(count, 0)
   })
 
-  it("data-last Effect.withSpan skips Error capture when captureStackTrace is false", () => {
-    const count = countErrors(() => {
-      Effect.runSync(Effect.void.pipe(Effect.withSpan("test", { captureStackTrace: false })))
-    })
-    assert.strictEqual(count, 0)
-  })
-
   it("explicit span capture works at limit zero", () => {
     const frame = withCaptureDisabled(() => {
       const frame = Effect.runSync(Effect.withSpan(References.CurrentStackFrame, "test", { captureStackTrace: true }))
@@ -140,6 +133,60 @@ describe("stack capture", { concurrent: false }, () => {
       return frame
     })
     assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+  })
+
+  it("data-last withSpan honors captureStackTrace options", () => {
+    let disabled: References.StackFrame | undefined
+    assert.strictEqual(
+      countErrors(() => {
+        disabled = Effect.runSync(
+          References.CurrentStackFrame.pipe(Effect.withSpan("disabled", { captureStackTrace: false }))
+        )
+      }),
+      0
+    )
+    assert.strictEqual(disabled?.name, "disabled")
+    assert.isUndefined(disabled?.stack())
+
+    const explicit = withCaptureDisabled(() =>
+      Effect.runSync(References.CurrentStackFrame.pipe(Effect.withSpan("explicit", { captureStackTrace: true })))
+    )
+    assert.match(explicit!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+
+    let custom: References.StackFrame | undefined
+    assert.strictEqual(
+      countErrors(() => {
+        custom = Effect.runSync(
+          References.CurrentStackFrame.pipe(Effect.withSpan("custom", { captureStackTrace: () => "custom-stack" }))
+        )
+      }),
+      0
+    )
+    assert.strictEqual(custom?.stack(), "custom-stack")
+
+    let overridden: References.StackFrame | undefined
+    assert.strictEqual(
+      countErrors(() => {
+        overridden = Effect.runSync(
+          References.CurrentStackFrame.pipe(
+            Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false })
+          )
+        )
+      }),
+      0
+    )
+    assert.isUndefined(overridden?.stack())
+
+    let fromCallback: References.StackFrame | undefined
+    assert.strictEqual(
+      countErrors(() => {
+        fromCallback = Effect.runSync(
+          Effect.withSpan("callback", () => ({}), { captureStackTrace: false })(References.CurrentStackFrame)
+        )
+      }),
+      0
+    )
+    assert.isUndefined(fromCallback?.stack())
   })
 
   it("atom labels format the location once, on first read", () => {

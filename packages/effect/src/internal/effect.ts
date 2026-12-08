@@ -847,53 +847,21 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   }
 }
 
-const copyFiberContextCache = (
-  cache: Fiber.Fiber.Cache,
-  span: Tracer.AnySpan | undefined,
-  stackFrame: StackFrame | undefined
-): Fiber.Fiber.Cache => ({
-  scheduler: cache.scheduler,
-  tracer: cache.tracer,
-  tracerContext: cache.tracerContext,
-  tracerEnabled: cache.tracerEnabled,
-  span,
-  logLevel: cache.logLevel,
-  minimumLogLevel: cache.minimumLogLevel,
-  stackFrame,
-  runtimeMetrics: cache.runtimeMetrics,
-  supervisor: cache.supervisor,
-  maxOpsBeforeYield: cache.maxOpsBeforeYield,
-  preventYield: cache.preventYield
-})
-
-// Traced calls usually add or replace one span or stack frame overlay (or both
-// together) on top of the previous context, so copy its cache with those fields
-// replaced. Checking the base rules out an unrelated flat `previous`.
+// Traced calls usually add one span or stack frame overlay on top of the
+// previous context, so copy its cache with that field replaced. Checking the
+// base rules out an unrelated flat `previous`.
 const deriveFiberContextCache = (
   previous: any,
   context: any
 ): Fiber.Fiber.Cache | undefined => {
   const overlay = context.overlay
   const cache: Fiber.Fiber.Cache | undefined = previous?.cacheRoot._fiberCache
-  if (cache === undefined || overlay === undefined || context.base !== previous.base) return
-  const prevOverlay = previous.overlay
   if (
-    overlay.parent === prevOverlay ||
-    (prevOverlay !== undefined && overlay.key === prevOverlay.key && overlay.parent === prevOverlay.parent)
-  ) {
-    if (overlay.key === ParentSpanKey) return copyFiberContextCache(cache, overlay.value, cache.stackFrame)
-    if (overlay.key === CurrentStackFrameKey) return copyFiberContextCache(cache, cache.span, overlay.value)
-    return
-  }
-  const parent = overlay.parent
-  if (parent !== undefined && parent.parent === prevOverlay) {
-    if (overlay.key === CurrentStackFrameKey && parent.key === ParentSpanKey) {
-      return copyFiberContextCache(cache, parent.value, overlay.value)
-    }
-    if (overlay.key === ParentSpanKey && parent.key === CurrentStackFrameKey) {
-      return copyFiberContextCache(cache, overlay.value, parent.value)
-    }
-  }
+    cache === undefined || overlay === undefined || overlay.parent !== previous.overlay ||
+    context.base !== previous.base
+  ) return
+  if (overlay.key === ParentSpanKey) return { ...cache, span: overlay.value }
+  if (overlay.key === CurrentStackFrameKey) return { ...cache, stackFrame: overlay.value }
 }
 
 const makeFiberContextCache = (context: Context.Context<never>): Fiber.Fiber.Cache => {
@@ -6444,13 +6412,20 @@ export const withSpan: {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
   const fnArg = !dataFirst && typeof arguments[1] === "function" ? arguments[1] : undefined
-  const options = dataFirst ? arguments[2] : fnArg ? undefined : arguments[1]
-  const captured = addSpanStackTrace(dataFirst ? arguments[2] : arguments[2] ?? options).captureStackTrace
+  const traceOptions = dataFirst
+    ? arguments[2]
+    : arguments[2]?.captureStackTrace !== undefined
+    ? arguments[2]
+    : fnArg
+    ? undefined
+    : arguments[1]
+  const captured = addSpanStackTrace(traceOptions).captureStackTrace
   const stack = typeof captured === "function" ? captured : constUndefined
   const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {
-    return withSpanAndFrame(arguments[0], name, options, frame)
+    return withSpanAndFrame(arguments[0], name, arguments[2], frame)
   }
+  const options = fnArg ? undefined : arguments[1]
   return (self: Effect.Effect<any, any, any>, ...args: any) =>
     withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
@@ -6472,13 +6447,17 @@ const withSpanAndFrame = <A, E, R>(
       if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
       endSpanUnsafe(span, exit, clock, timingEnabled)
     })
-    const nextFrame = frame(fiber.cache.stackFrame, span)
+    const stackFrame = frame(fiber.cache.stackFrame, span)
     const nextContext = Context.add(
       Context.add(context, Tracer.ParentSpan, span),
       CurrentStackFrame,
-      nextFrame
+      stackFrame
     )
-    ;(nextContext as any).cacheRoot._fiberCache = copyFiberContextCache(fiber.cache, span, nextFrame)
+    const cache = fiber.cache
+    const cacheRoot = (nextContext as any).cacheRoot
+    if (cache !== undefined && cacheRoot !== undefined) {
+      cacheRoot._fiberCache = { ...cache, span, stackFrame }
+    }
     fiber.setContext(nextContext)
     return self as any
   })
