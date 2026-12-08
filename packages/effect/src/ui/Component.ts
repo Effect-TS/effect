@@ -3016,7 +3016,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<never>>)
           | undefined
       }
@@ -3087,7 +3087,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3152,7 +3152,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3215,7 +3215,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3334,7 +3334,7 @@ export interface Hosted<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3700,7 +3700,8 @@ export type ChildRequirements<Ch> = {
 /**
  * What `subscriptions`, `head` and a query's `args` are asked with: the
  * current Model, props and query results of the instance. A query's `args`
- * gets the results of the other queries.
+ * gets the results of the other queries, and `head` and `args` also get
+ * `reads`.
  *
  * @stability experimental
  * @category models
@@ -4110,8 +4111,9 @@ export interface Define<V extends View.Elements> {
  * and the message log use it. A component is a function, so its own `name`
  * is the function's and doesn't carry it.
  *
- * `props` and `events` are optional. `subscriptions`, `head` and a query's
- * `args` each get one object: `{ model, props, queries }`. `subscriptions`
+ * `props` and `events` are optional. `subscriptions` gets
+ * `{ model, props, queries }`, and `head` and a query's `args` also get
+ * `reads`. `subscriptions`
  * returns keyed Streams run while their key is listed, and falsy entries are
  * skipped. Two entries with one key fail the instance. `elements` supplies
  * an element vocabulary for this component; without it, `h` is host-neutral
@@ -4165,7 +4167,8 @@ export interface Define<V extends View.Elements> {
  * `head` returns the instance's head entries, typed by the component's
  * vocabulary: `Head.title`, `Head.titleTemplate` and `Head.reduce` on any
  * vocabulary, and `HtmlHead`'s on `Html`. It's a pure function of the
- * Model, the props and the queries' results, like a view. On every flush that
+ * Model, the props, the queries' results and the component's declared `reads`,
+ * like a view. On every flush that
  * changed a view, the runtime folds the head of the placed tree, a child's
  * `fallback` content included, with the root vocabulary's merge (see
  * `Head`). A `Head.reduce` or `HtmlHead.reduce` entry maps the folded
@@ -4694,7 +4697,7 @@ const finish = (
       >)
       | undefined
     readonly head?:
-      | (($: Current<any, any, any>) => ReadonlyArray<unknown>)
+      | (($: Current<any, any, any> & { readonly reads: any }) => ReadonlyArray<unknown>)
       | undefined
   }
 ): Any => {
@@ -4872,8 +4875,10 @@ const finish = (
             .filter((entry) => !!entry),
       head: head === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
-          head({ model, props, queries: open(model, props, results, shared) }),
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) => {
+          const record = readsOf(shared)
+          return head({ model, props, queries: open(model, props, results, record), reads: record })
+        },
       elements,
       layer: undefined,
       layerKeys: undefined,

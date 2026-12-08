@@ -1,5 +1,5 @@
 import { Layer, Schema } from "effect"
-import { Component, UiSchema } from "effect/ui"
+import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Scene } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
@@ -571,6 +571,107 @@ describe("a component that reads its own kind", () => {
       init: () => null,
       update: ($: { readonly model: null }) => $.model,
       parts: () => ({})
+    })
+  })
+
+  it("types reads in head across define, headless, Logic and Hosted, while omitting reads in subscriptions", () => {
+    const TitleKey = Component.sharedKey({
+      name: "TitleKey",
+      schema: Schema.String
+    })
+    Component.define({
+      name: "HeadReads",
+      model: Schema.Null,
+      message: TipMessage,
+      reads: {
+        provider: TipsProvider,
+        maybe: { provider: TipsProvider, optional: true },
+        keyed: TitleKey
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      subscriptions: ($) => {
+        expect($).type.not.toHaveProperty("reads")
+        return []
+      },
+      head: ({ reads }) => {
+        expect(reads).type.toBe<{
+          readonly provider: { open: string | null }
+          readonly maybe: { open: string | null } | undefined
+          readonly keyed: string
+        }>()
+        return [Head.title(reads.keyed)]
+      },
+      view: (h) => h.text(h.reads.keyed)
+    })
+
+    Component.define({
+      name: "HeadlessPartsReads",
+      model: Schema.Null,
+      message: TipMessage,
+      shares: () => ({ depth: 1 }),
+      reads: { parent: { provider: "self", optional: true } }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: ({ reads }) => {
+        expect(reads.parent).type.toBe<{ depth: number } | undefined>()
+        return []
+      },
+      parts: () => ({})
+    })
+
+    Component.define({
+      name: "HeadlessProviderReads",
+      model: Schema.Null,
+      message: TipMessage,
+      shares: () => ({ depth: 1 }),
+      reads: { parent: { provider: "self", optional: true } }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: ({ reads }) => {
+        expect(reads.parent).type.toBe<{ depth: number } | undefined>()
+        return []
+      }
+    })
+
+    const logic = Component.define({
+      name: "LogicReads",
+      model: Schema.Struct({ count: Schema.Number }),
+      message: TipMessage,
+      reads: { provider: TipsProvider }
+    }).logic({
+      init: () => ({ count: 0 }),
+      update: ($) => $.model,
+      head: ({ reads }) => {
+        expect(reads.provider).type.toBe<{ open: string | null }>()
+        return []
+      }
+    })
+
+    Html.component(logic).make({
+      head: ({ reads }) => {
+        expect(reads.provider).type.toBe<{ open: string | null }>()
+        return []
+      },
+      view: (h) => h.p(h.reads.provider.open ?? "")
+    })
+
+    Component.define({
+      name: "NoReads",
+      model: Schema.Null,
+      message: TipMessage
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: ({ reads }) => {
+        expect(reads).type.toBe<{}>()
+        expect(reads).type.not.toHaveProperty("missing")
+        return []
+      },
+      view: (h) => h.text("")
     })
   })
 })
