@@ -79,7 +79,7 @@ describe("FetchWeather", () => {
   it.effect("reports an HTTP error as a failed fetch", () =>
     Effect.gen(function*() {
       const { message } = yield* fetchWeather({
-        geocoding: new Response(null, { status: 429 })
+        geocoding: Response.json({ results: [] }, { status: 429 })
       })
       assert.deepStrictEqual(
         message,
