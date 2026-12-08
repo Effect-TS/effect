@@ -16,10 +16,10 @@ import {
   addBackEdge,
   backEdges,
   byReferenceInstances,
+  customArray,
   getAllObjectKeys,
   hashCache,
   objectKind,
-  ownElements,
   toBytes,
   webEntries
 } from "./internal/equal.ts"
@@ -294,7 +294,10 @@ function compareStructure(self: object, that: object): boolean {
     const thatBytes = toBytes(that as ArrayBufferLike | DataView, kind)
     return selfBytes !== undefined && thatBytes !== undefined && compareTypedArrays(selfBytes, thatBytes)
   } else if (kind === 5) {
-    return compareArrays(ownElements(self as Array<unknown>), ownElements(that as Array<unknown>))
+    return (customArray(self) || customArray(that) ? compareOwnElements : compareArrays)(
+      self as Array<unknown>,
+      that as Array<unknown>
+    )
   } else if (kind === 6) {
     return (self as ArrayBufferView).byteLength === (that as ArrayBufferView).byteLength &&
       compareTypedArrays(self as Uint8Array, that as Uint8Array)
@@ -320,9 +323,19 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
     const a = self[i]
     const b = that[i]
     // A hole differs from an own `undefined` element.
-    if (a === undefined && b === undefined ? i in self !== i in that : !compareBoth(a, b)) {
-      return false
-    }
+    if (a === undefined && b === undefined ? i in self !== i in that : !compareBoth(a, b)) return false
+  }
+  return true
+}
+
+// Checks ownership before reading, so inherited indices never fill holes.
+function compareOwnElements(self: Array<unknown>, that: Array<unknown>): boolean {
+  if (self.length !== that.length) {
+    return false
+  }
+  for (let i = 0; i < self.length; i++) {
+    const has = Object.hasOwn(self, i)
+    if (has !== Object.hasOwn(that, i) || (has && !compareBoth(self[i], that[i]))) return false
   }
   return true
 }

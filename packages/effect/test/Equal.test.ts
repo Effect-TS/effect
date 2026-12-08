@@ -521,6 +521,14 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(hidden, Items.from([7])))
       assert.strictEqual(Hash.hash(hidden), Hash.hash(Items.from([7])))
 
+      const guarded = Object.defineProperty(Items.from([1, 2]), 1, {
+        get() {
+          throw new Error("read")
+        }
+      })
+      assert.isFalse(Equal.equals(guarded, []))
+      assert.isFalse(Equal.equals(guarded, [9, 2]))
+
       const readOnce = () => {
         let reads = 0
         return Object.defineProperty([0], 0, {
@@ -1897,6 +1905,7 @@ describe("Equal.equals", () => {
       const C = class {
         constructor(readonly value: number) {}
         slice() {}
+        *entries() {}
       }
       Object.defineProperty(C, "name", { value: name })
       return C

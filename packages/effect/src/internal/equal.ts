@@ -52,8 +52,8 @@ const ownValue = (o: any, key: PropertyKey): any => o && Object.getOwnPropertyDe
  * Reads only own data descriptors, so no getter runs and the `FormData` and
  * `Headers` globals are never resolved. happy-dom leaves `Blob`, `Headers`,
  * and `FormData` untagged, so those names may also come from
- * `constructor.name`; every match also requires the type's own `slice` or
- * `entries` method.
+ * `constructor.name`; every match also requires the type's own methods
+ * (`arrayBuffer` and `slice`, or `append` and `entries`).
  *
  * @internal
  */
@@ -65,32 +65,25 @@ export const webEntries = (u: any): Array<unknown> | null | undefined => {
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
       tag === "AbstractRange"
     ) return null
-    const name = tag || ((Object.hasOwn(p, "entries") || Object.hasOwn(p, "slice")) &&
-      ownValue(ownValue(p, "constructor"), "name"))
-    if (name === "Blob" && Object.hasOwn(p, "slice")) return null
+    const append = Object.hasOwn(p, "append")
+    const name = tag || ((append || Object.hasOwn(p, "arrayBuffer")) && ownValue(ownValue(p, "constructor"), "name"))
+    if (name === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return null
     if (
       (tag === "URLSearchParams" || name === "Headers" || name === "FormData") &&
-      typeof ownValue(p, "entries") === "function"
+      append && typeof ownValue(p, "entries") === "function"
     ) return [name, ...u.entries()]
   }
 }
 
 /**
- * Copies the own elements of an array whose prototype is not `Array.prototype`
- * into a plain array, so holes are never filled by (or read through) an
- * inherited index. Indexed properties on `Array.prototype` itself are not
+ * True for arrays whose prototype is not `Array.prototype`. Their elements are
+ * read only after an ownership check, so an inherited index never fills a hole
+ * or runs a getter. Indexed properties on `Array.prototype` itself are not
  * supported.
  *
  * @internal
  */
-export const ownElements = <A>(u: A): A => {
-  if (!Array.isArray(u) || Object.getPrototypeOf(u) === Array.prototype) return u
-  const out = Array(u.length)
-  for (let i = 0; i < u.length; i++) {
-    if (Object.hasOwn(u, i)) out[i] = u[i]
-  }
-  return out as A
-}
+export const customArray = (u: unknown): boolean => Array.isArray(u) && Object.getPrototypeOf(u) !== Array.prototype
 
 /** @internal */
 export const objectKind = (u: object): number =>

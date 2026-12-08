@@ -16,11 +16,11 @@ import {
   backEdges,
   byReferenceInstances,
   combine as combineDataFirst,
+  customArray,
   getAllObjectKeys,
   hashCache,
   mix,
   objectKind,
-  ownElements,
   toBytes,
   webEntries
 } from "./internal/equal.ts"
@@ -164,7 +164,7 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
             const bytes = toBytes(self as any, kind)
             h = bytes === undefined ? random(self) : hashIndexed(bytes)
           } else if (kind >= 5) {
-            h = hashIndexed(ownElements(self as any))
+            h = hashIndexed(self as any)
           } else if (kind === 3) {
             h = hashUnordered(mapSeed, self as any as Map<unknown, unknown>, hashMapEntry)
           } else if (kind === 4) {
@@ -522,10 +522,12 @@ export const array = <A>(arr: Iterable<A>): number => {
 
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
+  const own = customArray(arr)
+  let element: unknown
   for (let i = 0; i < arr.length; i++) {
-    const element = arr[i]
     // A hole hashes differently from an own `undefined` element (arbitrary constant).
-    h = combineDataFirst(h, element === undefined && !(i in arr) ? 1e9 : hash(element))
+    const isHole = own ? !Object.hasOwn(arr, i) : (element = arr[i]) === undefined && !(i in arr)
+    h = combineDataFirst(h, isHole ? 1e9 : hash(own ? arr[i] : element))
   }
   return optimize(h)
 }
