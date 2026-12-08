@@ -1222,4 +1222,20 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       assert.closeTo(item(7).getBoundingClientRect().top, visibleTop, 1)
     }))
+
+  it.effect("keeps repeated sub-0.5px scrolls when a layout sync runs before each scroll event", () =>
+    Effect.gen(function*() {
+      const { scrollTo, scrollTop } = yield* Steps([{}])
+      scrollTo(100)
+      yield* tick
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      const list = document.querySelector(".list")!
+      // Two 1/3px moves (1 device px at DPR 3), each synced before its scroll event fires.
+      for (const offset of [100 + 1 / 3, 100 + 2 / 3]) {
+        viewport.scrollTo({ top: offset })
+        list.append(document.createComment(""))
+        yield* tick
+      }
+      assert.closeTo(scrollTop(), 100 + 2 / 3, 0.01)
+    }))
 })

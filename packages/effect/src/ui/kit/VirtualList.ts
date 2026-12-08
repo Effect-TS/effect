@@ -1036,6 +1036,7 @@ const TrackVirtualList = Mount.makeStream(
             report(request.scrollTo)
           } else {
             // Preserve scrolls whose events have not fired yet.
+            const shifted = scrollTop() !== seen
             if (moved()) onScroll()
             let kept = false
             if (pinned !== null) go(pinned, follow)
@@ -1049,7 +1050,7 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              kept = keepAnchor()
+              kept = !shifted && keepAnchor()
             }
             if (!kept) capture()
             report(null)
