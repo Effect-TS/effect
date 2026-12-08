@@ -18,10 +18,9 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
-  mayInheritIndices,
   objectKind,
   toBytes,
-  webKind
+  webEntries
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -305,48 +304,25 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  const web = webKind(self)
-  if (web === null || web !== webKind(that)) {
-    return false
-  }
-  return web ?
-    compareEntries((self as WebEntries).entries(), (that as WebEntries).entries()) :
-    compareRecords(self as any, that as any)
-}
-
-interface WebEntries {
-  entries(): Iterator<[string, unknown]>
-}
-
-function compareEntries(self: Iterator<[string, unknown]>, that: Iterator<[string, unknown]>): boolean {
-  while (true) {
-    const a = self.next()
-    const b = that.next()
-    if (a.done || b.done) return a.done === b.done
-    if (!equalEntries(a.value, b.value)) return false
-  }
+  const selfEntries = webEntries(self)
+  const thatEntries = webEntries(that)
+  return selfEntries && thatEntries ?
+    compareArrays(selfEntries, thatEntries) :
+    selfEntries === undefined && thatEntries === undefined && compareRecords(self as any, that as any)
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
   if (self.length !== that.length) {
     return false
   }
-  const ownOnly = mayInheritIndices(self) || mayInheritIndices(that)
-  // Check presence before reading under ownOnly; read each own index at most once.
   for (let i = 0; i < self.length; i++) {
-    if (ownOnly) {
-      const own = Object.hasOwn(self, i)
-      if (own !== Object.hasOwn(that, i)) return false
-      if (own && !compareBoth(self[i], that[i])) return false
-    } else {
-      const a = self[i]
-      const b = that[i]
-      if (a === undefined && b === undefined) {
-        if (Object.hasOwn(self, i) !== Object.hasOwn(that, i)) return false
-      } else if (!compareBoth(a, b)) return false
+    const a = self[i]
+    const b = that[i]
+    // A hole differs from an own `undefined` element.
+    if (a === undefined && b === undefined ? i in self !== i in that : !compareBoth(a, b)) {
+      return false
     }
   }
-
   return true
 }
 

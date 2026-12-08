@@ -40,58 +40,32 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-const ownValue = (o: unknown, key: PropertyKey): unknown =>
-  o == null ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value
-
 /**
- * Classifies built-in web objects whose state lives outside own properties:
- * - `"URLSearchParams" | "Headers" | "FormData"`: compare/hash by `entries()`.
- * - `null`: compare/hash by reference (DOM nodes/ranges, `Blob`/`File`).
+ * Classifies objects whose state is not in their own properties:
+ * - `null`: compare/hash by reference (DOM nodes and ranges, `Blob`/`File`).
+ * - an array: compare/hash `[tag, ...entries()]` (`URLSearchParams`,
+ *   `Headers`, `FormData`).
  * - `undefined`: ordinary objects.
  *
- * Reads only own data descriptors so no getters run and globals (`FormData`,
- * `Headers`) are never resolved. Falls back to `constructor.name` only for
- * happy-dom's untagged `Blob`, `Headers`, and `FormData` prototypes.
+ * Reads `Symbol.toStringTag` from own data descriptors, so no getter runs and
+ * the `FormData` and `Headers` globals are never resolved. Untagged prototypes
+ * that own `entries` or `slice` (happy-dom) fall back to `constructor.name`, so
+ * a user class with one of these names and methods is classified the same way.
  *
  * @internal
  */
-export const webKind = (u: object): "URLSearchParams" | "Headers" | "FormData" | null | undefined => {
+export const webEntries = (u: any): Array<unknown> | null | undefined => {
   for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value ||
+      ((Object.hasOwn(p, "entries") || Object.hasOwn(p, "slice")) && p.constructor?.name)
     if (
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
-      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
+      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
+      tag === "AbstractRange" || tag === "Blob"
     ) return null
-    const tagged = Object.hasOwn(p, Symbol.toStringTag)
-    if (!tagged && !Object.hasOwn(p, "append") && !Object.hasOwn(p, "slice")) continue
-    const name = tagged ? ownValue(p, Symbol.toStringTag) : ownValue(ownValue(p, "constructor"), "name")
-    switch (name) {
-      case "AbstractRange":
-        if (tagged) return null
-        break
-      case "Blob":
-        if (Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return null
-        break
-      case "URLSearchParams":
-      case "Headers":
-      case "FormData":
-        if (
-          (tagged || name !== "URLSearchParams") &&
-          Object.hasOwn(p, "append") && typeof ownValue(p, "entries") === "function"
-        ) return name
-    }
+    if (tag === "URLSearchParams" || tag === "Headers" || tag === "FormData") return [tag, ...u.entries()]
   }
-  return undefined
 }
-
-/**
- * True when an array's prototype may supply values for holes (subclasses,
- * custom prototypes, or cross-realm arrays). Indexed properties on
- * `Array.prototype` itself are not supported.
- *
- * @internal
- */
-export const mayInheritIndices = (u: ArrayLike<unknown>): boolean =>
-  Array.isArray(u) && Object.getPrototypeOf(u) !== Array.prototype
 
 /** @internal */
 export const objectKind = (u: object): number =>

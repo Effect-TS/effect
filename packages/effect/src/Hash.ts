@@ -18,11 +18,10 @@ import {
   combine as combineDataFirst,
   getAllObjectKeys,
   hashCache,
-  mayInheritIndices,
   mix,
   objectKind,
   toBytes,
-  webKind
+  webEntries
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -170,12 +169,8 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           } else if (kind === 4) {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
-            const web = webKind(self)
-            h = web === null ?
-              random(self) :
-              web ?
-              hashEntries(string(web), (self as any).entries()) :
-              structure(self)
+            const entries = webEntries(self)
+            h = entries === null ? random(self) : entries ? hashIndexed(entries) : structure(self)
           }
         } finally {
           visitedObjects.delete(self)
@@ -526,28 +521,13 @@ export const array = <A>(arr: Iterable<A>): number => {
 
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
-  const ownOnly = mayInheritIndices(arr)
-  // Check presence before reading under ownOnly; read each own index at most once.
   for (let i = 0; i < arr.length; i++) {
-    if (ownOnly) {
-      h = combineDataFirst(h, Object.hasOwn(arr, i) ? hash(arr[i]) : holeHash)
-    } else {
-      const element = arr[i]
-      h = combineDataFirst(h, element === undefined && !Object.hasOwn(arr, i) ? holeHash : hash(element))
-    }
+    const element = arr[i]
+    // A hole hashes differently from an own `undefined` element (arbitrary constant).
+    h = combineDataFirst(h, element === undefined && !(i in arr) ? 1e9 : hash(element))
   }
   return optimize(h)
 }
-
-const hashEntries = (seed: number, entries: Iterable<[string, unknown]>): number => {
-  let h = seed
-  for (const entry of entries) {
-    h = combineDataFirst(h, hashMapEntry(entry))
-  }
-  return optimize(h)
-}
-
-const holeHash = optimize(mix(string("[Hole]")))
 
 const mapSeed = string("Map")
 const setSeed = string("Set")
