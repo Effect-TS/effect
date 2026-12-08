@@ -466,37 +466,24 @@ export const make = Effect.fnUntraced(function*<
                     }
                   )
                 const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> => {
-                  const onFailure = (error: MalformedMessage | EntityNotAssignedToRunner): Effect.Effect<void> =>
-                    error._tag === "EntityNotAssignedToRunner" ? abandon(requestId) : Effect.die(error)
-                  return Effect.matchEffect(save(exit), {
-                    onSuccess: () => complete(requestId),
-                    onFailure: (error) => {
-                      if (error._tag !== "PersistenceError") return onFailure(error)
-                      // A failed save may still have committed (e.g. lost COMMIT ack).
-                      const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect
-                        .flatMap(
-                          readStoredExit(requestId),
-                          (committed) =>
-                            committed
-                              ? Effect.succeed(true)
-                              : Effect.andThen(
-                                restartDelay,
-                                Effect.suspend(() =>
-                                  isOwner()
-                                    ? Effect.catch(
-                                      Effect.as(save(exit), false),
-                                      (error) => error._tag === "PersistenceError" ? recover : Effect.fail(error)
-                                    )
-                                    : notAssigned
-                                )
-                              )
-                        )
-                      return Effect.matchEffect(untilRetired(recover), {
-                        onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
-                        onFailure
-                      })
-                    }
-                  })
+                  const saveOnce = Effect.as(save(exit), false)
+                  // A failed save may still have committed (e.g. lost COMMIT ack),
+                  // so look for a stored reply before saving again.
+                  const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect.flatMap(
+                    readStoredExit(requestId),
+                    (stored) =>
+                      stored
+                        ? Effect.succeed(true)
+                        : Effect.andThen(restartDelay, Effect.catchTag(saveOnce, "PersistenceError", () => recover))
+                  )
+                  // Only recovery races retirement: a draining entity still saves its replies.
+                  return Effect.catchTag(saveOnce, "PersistenceError", () => untilRetired(recover)).pipe(
+                    Effect.matchEffect({
+                      onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
+                      onFailure: (error) =>
+                        error._tag === "EntityNotAssignedToRunner" ? abandon(requestId) : Effect.die(error)
+                    })
+                  )
                 }
                 const transaction = request.transaction
                 if (!transaction) return respond(exit)
@@ -509,6 +496,8 @@ export const make = Effect.fnUntraced(function*<
                       hasStoredExit(requestId),
                       (committed) => {
                         if (committed) return completeFromStorage(requestId)
+                        // Unlike a failed BEGIN, the handler ran, and its in-memory
+                        // changes outlive the rollback, so rebuild the entity by default.
                         if (!options.disableFatalDefects) return restartFrom(outcome.cause)
                         if (isTransient(outcome.cause)) return rerun(request)
                         // Writes were rolled back, so do not reply with the handler's success.
