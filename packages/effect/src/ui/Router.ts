@@ -894,27 +894,8 @@ export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
 ): Subscription.Subscription<Msg, Router> => {
-  // Built-in Routers implement `block` synchronously; release in `close` so a same-update `Router.Retry` succeeds.
-  const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
-    const router = Context.get(context as Context.Context<Router>, Router)
-    if (!engines.has(router)) return undefined
-    const onAttempt = f && ((attempt: Attempt) => {
-      let message: Msg
-      try {
-        message = f(attempt)
-      } catch (error) {
-        // A throwing `f` fails the Subscription, not the navigation.
-        return fail(Cause.die(error))
-      }
-      emit(message, constVoid)
-    })
-    const scope = Scope.makeUnsafe()
-    // Match the Stream on `onBlocked` throws: fail on acquire, ignore on release.
-    const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
-    return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
-  }
-  return Object.assign(
-    Subscription.make(
+  const subscription: Subscription.Subscription<Msg, Router> & services.Direct = {
+    ...Subscription.make(
       "effect/ui/Router/blocked",
       key,
       (key) =>
@@ -933,8 +914,27 @@ export const blocked = <Msg = never>(
           (attempt) => f!(attempt)
         )
     ),
-    { [services.direct]: direct }
-  )
+    // Built-in Routers implement `block` synchronously; release in `close` so a same-update `Router.Retry` succeeds.
+    [services.direct]: (context, emit, fail) => {
+      const router = Context.get(context as Context.Context<Router>, Router)
+      if (!engines.has(router)) return undefined
+      const onAttempt = f && ((attempt: Attempt) => {
+        let message: Msg
+        try {
+          message = f(attempt)
+        } catch (error) {
+          // A throwing `f` fails the Subscription, not the navigation.
+          return fail(Cause.die(error))
+        }
+        emit(message, constVoid)
+      })
+      const scope = Scope.makeUnsafe()
+      // Match the Stream on `onBlocked` throws: fail on acquire, ignore on release.
+      const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
+      return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
+    }
+  }
+  return subscription
 }
 
 /**
