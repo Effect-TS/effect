@@ -573,7 +573,9 @@ describe("a component that reads its own kind", () => {
       parts: () => ({})
     })
   })
+})
 
+describe("head reads", () => {
   it("types reads in head across define, headless, Logic and Hosted, while omitting reads in subscriptions", () => {
     const TitleKey = Component.sharedKey({
       name: "TitleKey",
@@ -606,13 +608,14 @@ describe("a component that reads its own kind", () => {
       view: (h) => h.text(h.reads.keyed)
     })
 
-    Component.define({
-      name: "HeadlessPartsReads",
+    const SelfReader = Component.define({
+      name: "SelfReader",
       model: Schema.Null,
       message: TipMessage,
       shares: () => ({ depth: 1 }),
       reads: { parent: { provider: "self", optional: true } }
-    }).make({
+    })
+    SelfReader.make({
       init: () => null,
       update: ($) => $.model,
       head: ({ reads }) => {
@@ -621,14 +624,7 @@ describe("a component that reads its own kind", () => {
       },
       parts: () => ({})
     })
-
-    Component.define({
-      name: "HeadlessProviderReads",
-      model: Schema.Null,
-      message: TipMessage,
-      shares: () => ({ depth: 1 }),
-      reads: { parent: { provider: "self", optional: true } }
-    }).make({
+    SelfReader.make({
       init: () => null,
       update: ($) => $.model,
       head: ({ reads }) => {
@@ -639,18 +635,17 @@ describe("a component that reads its own kind", () => {
 
     const logic = Component.define({
       name: "LogicReads",
-      model: Schema.Struct({ count: Schema.Number }),
+      model: Schema.Null,
       message: TipMessage,
       reads: { provider: TipsProvider }
     }).logic({
-      init: () => ({ count: 0 }),
+      init: () => null,
       update: ($) => $.model,
       head: ({ reads }) => {
         expect(reads.provider).type.toBe<{ open: string | null }>()
         return []
       }
     })
-
     Html.component(logic).make({
       head: ({ reads }) => {
         expect(reads.provider).type.toBe<{ open: string | null }>()
@@ -668,7 +663,6 @@ describe("a component that reads its own kind", () => {
       update: ($) => $.model,
       head: ({ reads }) => {
         expect(reads).type.toBe<{}>()
-        expect(reads).type.not.toHaveProperty("missing")
         return []
       },
       view: (h) => h.text("")

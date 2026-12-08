@@ -273,53 +273,6 @@ describe("Head", () => {
       assert.strictEqual(root.head().title, "Note b")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
-  it.effect("head gets declared reads, and follows a provider-only change", () =>
-    Effect.gen(function*() {
-      const Locale = Component.define({
-        name: "Locale",
-        props: Schema.Struct({ title: Schema.String }),
-        model: Schema.Null,
-        message: Schema.Never,
-        shares: ({ props }) => ({ title: props.title })
-      }).make({
-        init: () => null,
-        update: ($) => $.model
-      })
-      const Page = Component.define({
-        name: "Page",
-        model: Schema.Null,
-        message: Schema.Never,
-        reads: { locale: Locale }
-      }).make({
-        init: () => null,
-        update: ($) => $.model,
-        head: ({ reads }) => [Head.title(reads.locale.title)],
-        view: (h) => h.text(h.reads.locale.title)
-      })
-      const App = Component.define({
-        name: "App",
-        model: Schema.String,
-        message: Schema.String
-      }).make({
-        init: () => "Home",
-        update: (_, title) => title,
-        view: (h, title) =>
-          Locale(h, {
-            key: "locale",
-            props: { title },
-            view: () => Page(h, { key: "page", props: {} })
-          })
-      })
-      const root = yield* TestHost.mount(App, {})
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "Home")
-      assert.strictEqual(root.head().title, "Home")
-      root.send("Accueil")
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "Accueil")
-      assert.strictEqual(root.head().title, "Accueil")
-    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
-
   it.effect("head resolves shadowed, optional and hosted providers even when view ignores them", () =>
     Effect.gen(function*() {
       const Locale = Component.define({

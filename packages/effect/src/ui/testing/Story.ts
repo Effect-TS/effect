@@ -899,8 +899,8 @@ export const parts = <Props, Events, Parts, R, Rcv>(
  * **Details**
  *
  * Given a component, every query result is empty and declared `reads`
- * resolve lazily to their providers' defaults: each query opens at the
- * args it returns for the Model, props and reads, as on a first render. The props
+ * resolve lazily to their providers' defaults: each query opens at the args
+ * it returns for the Model, props and reads, as on a first render. The props
  * may be left out when the component takes none.
  *
  * **Example** (A page's title)

@@ -3,10 +3,10 @@
  * and the fold that turns a tree of entries into one value.
  *
  * Any component can contribute head entries through a pure `head` option,
- * a function of its Model, props, queries and declared `reads`. On every flush that changed a
- * view, the runtime folds the entries of the placed tree, fallback content
- * included, into one value with the root vocabulary's merge, and a mount that
- * owns the document hands it to its host. A component on a host-neutral
+ * a function of its Model, props, queries and declared `reads`. On every
+ * flush that changed a view, the runtime folds the entries of the placed
+ * tree, fallback content included, into one value with the root vocabulary's
+ * merge, and a mount that owns the document hands it to its host. A component on a host-neutral
  * vocabulary may contribute only `title` and `titleTemplate`. The HTML
  * vocabulary adds `meta`, `link`, JSON-LD and the `<html>` and `<body>`
  * attributes in `HtmlHead`.

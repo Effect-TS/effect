@@ -1436,7 +1436,7 @@ export declare namespace Mountable {
       | undefined
     /** The message for changed props, from the new and previous props: the `onPropsChange` of `make`. */
     readonly onPropsChange: ((props: Props, previous: Props) => unknown) | undefined
-    /** The instance's head entries, a pure function of its Model, props and queries. */
+    /** The instance's head entries, a pure function of its Model, props, queries and reads. */
     readonly head:
       | ((
         model: any,
@@ -3700,8 +3700,7 @@ export type ChildRequirements<Ch> = {
 /**
  * What `subscriptions`, `head` and a query's `args` are asked with: the
  * current Model, props and query results of the instance. A query's `args`
- * gets the results of the other queries, and `head` and `args` also get
- * `reads`.
+ * gets the results of the other queries.
  *
  * @stability experimental
  * @category models
@@ -4112,11 +4111,10 @@ export interface Define<V extends View.Elements> {
  * is the function's and doesn't carry it.
  *
  * `props` and `events` are optional. `subscriptions` gets
- * `{ model, props, queries }`, and `head` and a query's `args` also get
- * `reads`. `subscriptions`
- * returns keyed Streams run while their key is listed, and falsy entries are
- * skipped. Two entries with one key fail the instance. `elements` supplies
- * an element vocabulary for this component; without it, `h` is host-neutral
+ * `{ model, props, queries }`; `head` and a query's `args` also get `reads`.
+ * `subscriptions` returns keyed Streams run while their key is listed, and
+ * falsy entries are skipped. Two entries with one key fail the instance.
+ * `elements` supplies an element vocabulary for this component; without it, `h` is host-neutral
  * (`el` and `text`). For HTML or OpenTUI components, prefer `Html.component`
  * or `OpenTui.component`.
  *
@@ -4167,13 +4165,12 @@ export interface Define<V extends View.Elements> {
  * `head` returns the instance's head entries, typed by the component's
  * vocabulary: `Head.title`, `Head.titleTemplate` and `Head.reduce` on any
  * vocabulary, and `HtmlHead`'s on `Html`. It's a pure function of the
- * Model, the props, the queries' results and the component's declared `reads`,
- * like a view. On every flush that
- * changed a view, the runtime folds the head of the placed tree, a child's
- * `fallback` content included, with the root vocabulary's merge (see
- * `Head`). A `Head.reduce` or `HtmlHead.reduce` entry maps the folded
- * head of the instance and everything its view placed: a layout derives an
- * `og:title` from the title that won, say. The root's result is final.
+ * Model, the props, the queries' results and the declared `reads`, like a
+ * view. On every flush that changed a view, the runtime folds the head of the
+ * placed tree, a child's `fallback` content included, with the root
+ * vocabulary's merge (see `Head`). A `Head.reduce` or `HtmlHead.reduce`
+ * entry maps the folded head of the instance and everything its view placed:
+ * a layout derives an `og:title` from the title that won, say. The root's result is final.
  *
  * `update` is a function over the whole message type, or a record with a
  * function for every `_tag` of the message, which gets a `$` for that tag's
