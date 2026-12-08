@@ -223,14 +223,17 @@ export const Class = <
 export const exitSchema = <A extends Schema.Constraint, E extends Schema.Constraint>(
   self: Persistable<A, E>
 ): Schema.Exit<A, E, Schema.Defect> => {
-  let schema = exitSchemaCache.get(self)
+  // Key by the shared schemas, not the request instance, so every request of a
+  // class reuses one Exit schema and its derived codecs.
+  const schemas = self[symbol]
+  let schema = exitSchemaCache.get(schemas)
   if (schema) return schema as Schema.Exit<A, E, Schema.Defect>
-  schema = Schema.Exit(self[symbol].success, self[symbol].error, Schema.Defect())
-  exitSchemaCache.set(self, schema)
+  schema = Schema.Exit(schemas.success, schemas.error, Schema.Defect())
+  exitSchemaCache.set(schemas, schema)
   return schema as Schema.Exit<A, E, Schema.Defect>
 }
 
-const exitSchemaCache = new WeakMap<Persistable<any, any>, Schema.Exit<any, any, Schema.Defect>>()
+const exitSchemaCache = new WeakMap<object, Schema.Exit<any, any, Schema.Defect>>()
 
 /**
  * Encodes an `Exit` for a persistable request using its success and error
