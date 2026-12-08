@@ -85,7 +85,9 @@ export interface ResizePayload {
  *
  * `focus` and `blur` don't bubble, so a listener in the bubble phase hears
  * only the window's own: the window gaining and losing focus, not an element
- * in it.
+ * in it. `blur`'s `within` is `document.hasFocus()` as the event fires, so a
+ * listener can tell focus leaving the window (`false`) from focus moving into
+ * an embedded `<iframe>` (`true`).
  *
  * Page `scroll` events bubble from the document to the window; element scroll
  * events don't bubble. With `capture: true`, the listener also receives element
@@ -98,7 +100,7 @@ export interface ResizePayload {
  */
 export interface WindowEvents {
   readonly focus: {}
-  readonly blur: {}
+  readonly blur: Html.FocusWithinPayload
   readonly scroll: Html.ScrollPayload
   readonly resize: ResizePayload
 }

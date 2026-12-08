@@ -782,10 +782,11 @@ const TrackViewport = Mount.makeStream(
     )
 )
 
-// The timers pause while the window is blurred or the page is hidden.
+// The timers pause while the window is blurred or the page is hidden. Focus
+// moving into an iframe blurs the window while staying within the document.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
-  HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
+  HtmlSubscription.onWindow("blur", ({ within }) => (within ? undefined : ToastProviderMessage.BlurredWindow())),
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 

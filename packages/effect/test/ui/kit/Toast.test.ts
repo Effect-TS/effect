@@ -243,16 +243,12 @@ describe("ToastProvider", { concurrent: false }, () => {
           Effect.andThen(TestHost.settle)
         )
 
-      const page = yield* pageState
-
       fire("post")
       fire("complete")
       yield* wait(500)
-      page.focused = false
       yield* TestGlobalEvents.fire("window", "blur")
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
-      page.focused = true
       yield* TestGlobalEvents.fire("window", "focus")
       yield* wait(999)
       assert.strictEqual(dismissed(), "")
@@ -281,7 +277,11 @@ describe("ToastProvider", { concurrent: false }, () => {
       const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
       const page = yield* pageState
       const iframe = yield* Effect.acquireRelease(
-        Effect.sync(() => document.body.appendChild(document.createElement("iframe"))),
+        Effect.sync(() => {
+          const frame = document.createElement("iframe")
+          frame.srcdoc = ""
+          return document.body.appendChild(frame)
+        }),
         (iframe) => Effect.sync(() => iframe.remove())
       )
 
