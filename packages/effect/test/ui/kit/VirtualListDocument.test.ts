@@ -1156,10 +1156,10 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   it.effect("keeps the first visible row in place as an offscreen row grows under whole-pixel scroll rounding", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
-
-      // Upward drift case: ~0.57px per-frame padding shift rounded to whole pixels (+1px).
-      yield* Effect.scoped(
-        Effect.gen(function*() {
+      // Growing row 15 by 4px shifts the padding ~0.57px per frame, which rounds up
+      // to 1px; by 2px it shifts ~0.29px, which scrollBy skips.
+      for (const [grow, frames] of [[4, 19], [2, 10]]) {
+        yield* Effect.scoped(Effect.gen(function*() {
           const tall = { index: 15, size: itemSize }
           const { events, item, scrollTo, scrollTop } = yield* Steps([
             {
@@ -1168,27 +1168,28 @@ describe("VirtualList in a document", { concurrent: false }, () => {
               scrollTo: { target: VirtualListScrollTarget.End() }
             }
           ], { roundScroll: true, tall })
-          // Scroll up past the followEnd threshold while keeping the last row in overscan
-          // and two unmeasured rows (0..1) above the rendered window (2..15).
+          // Scroll past the followEnd threshold, keeping row 15 in overscan
+          // and rows 0..1 unmeasured above the rendered window.
           scrollTo(160)
           yield* tick
           const initialTop = item(8).getBoundingClientRect().top
-          for (let frame = 0; frame < 19; frame++) {
-            tall.size += 4
+          for (let frame = 0; frame < frames; frame++) {
+            tall.size += grow
             notify(item(15))
             yield* tick
-            assert.isAtMost(Math.abs(item(8).getBoundingClientRect().top - initialTop), 1)
+            assert.closeTo(item(8).getBoundingClientRect().top, initialTop, 1)
           }
           assert.strictEqual(events.at(-1)?.atEnd, false)
+          if (grow === 2) return
 
-          // Manual scroll afterwards still moves and anchors cleanly.
+          // A manual scroll afterwards still anchors.
           scrollTo(scrollTop() - 20)
           yield* tick
           const movedTop = item(7).getBoundingClientRect().top
           tall.size += 4
           notify(item(15))
           yield* tick
-          assert.isAtMost(Math.abs(item(7).getBoundingClientRect().top - movedTop), 1)
+          assert.closeTo(item(7).getBoundingClientRect().top, movedTop, 1)
 
           // Scrolling back within the threshold re-engages followEnd.
           const viewport = document.querySelector<HTMLElement>(".viewport")!
@@ -1197,54 +1198,28 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           tall.size += 40
           notify(item(15))
           yield* tick
-          assert.isAtMost(Math.abs(viewport.scrollHeight - viewport.clientHeight - scrollTop()), 1)
+          assert.closeTo(scrollTop(), viewport.scrollHeight - viewport.clientHeight, 1)
           assert.strictEqual(events.at(-1)?.atEnd, true)
-        })
-      )
+        }))
+      }
+    }))
 
-      // Downward drift case: ~0.29px per-frame padding shift (<0.5px, skipped by scrollBy).
-      yield* Effect.scoped(
-        Effect.gen(function*() {
-          const tall = { index: 15, size: itemSize }
-          const { item, scrollTo } = yield* Steps([
-            {
-              count: 16,
-              followEnd: { threshold: 48 },
-              scrollTo: { target: VirtualListScrollTarget.End() }
-            }
-          ], { roundScroll: true, tall })
-          scrollTo(160)
-          yield* tick
-          const initialTop = item(8).getBoundingClientRect().top
-          for (let frame = 0; frame < 10; frame++) {
-            tall.size += 2
-            notify(item(15))
-            yield* tick
-            assert.isAtMost(Math.abs(item(8).getBoundingClientRect().top - initialTop), 1)
-          }
-        })
-      )
-
-      // Recapture when a partially scrolled anchored row shrinks completely above the viewport.
-      yield* Effect.scoped(
-        Effect.gen(function*() {
-          const tall = { index: 5, size: 100 }
-          const { item, scrollTo } = yield* Steps([
-            { count: 20, followEnd: { threshold: 48 } }
-          ], { tall })
-          scrollTo(5 * itemSize + 40)
-          yield* tick
-          // Row 5 is partially scrolled (-40..+60). Shrinking it to 20px leaves it above the viewport (-40..-20).
-          tall.size = 20
-          notify(item(5))
-          yield* tick
-          const visibleTop = item(7).getBoundingClientRect().top
-          // Subsequent growth of offscreen row 5 must not push the now-visible row 7 down.
-          tall.size = 30
-          notify(item(5))
-          yield* tick
-          assert.isAtMost(Math.abs(item(7).getBoundingClientRect().top - visibleTop), 1)
-        })
-      )
+  it.effect("recaptures the anchor when the anchored row shrinks above the viewport", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const tall = { index: 5, size: 100 }
+      const { item, scrollTo } = yield* Steps([{ count: 20, followEnd: { threshold: 48 } }], { tall })
+      // Row 5 spans -40..60; shrinking it to 20px leaves it above the viewport.
+      scrollTo(5 * itemSize + 40)
+      yield* tick
+      tall.size = 20
+      notify(item(5))
+      yield* tick
+      const visibleTop = item(7).getBoundingClientRect().top
+      // Growing the offscreen row again must not push the visible row down.
+      tall.size = 30
+      notify(item(5))
+      yield* tick
+      assert.closeTo(item(7).getBoundingClientRect().top, visibleTop, 1)
     }))
 })

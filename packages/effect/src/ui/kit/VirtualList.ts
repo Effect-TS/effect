@@ -547,7 +547,7 @@ const TrackVirtualList = Mount.makeStream(
             : viewport.scrollTop
         const origin = () => listTop() + args.inset
         const scrollBy = (delta: number) => {
-          if (Math.abs(delta) < 0.5) return false
+          if (Math.abs(delta) < 0.5) return
           const to = scrollTop() + delta
           ;(viewport ?? window).scrollTo(
             args.horizontal
@@ -555,7 +555,6 @@ const TrackVirtualList = Mount.makeStream(
               : { top: to, behavior: "instant" }
           )
           look()
-          return Math.abs(scrollTop() - to) > 1
         }
         const scroller = () => viewport ?? document.scrollingElement ?? document.documentElement
         const extent = () => scrollRoom(scroller())
@@ -614,14 +613,20 @@ const TrackVirtualList = Mount.makeStream(
           const item = itemsOf().find((item) => identity(item) === id)
           if (item === undefined) return false
           const view = box().top
-          const pushed = placed < -0.5 ? 0 : placement(view) - placed
-          const target = top + pushed
+          const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
           const rect = placedAt(item)
-          if (scrollBy(rect.top - view - target)) return false
-          if (target + rect.height <= 0.5) return false
-          const nextPlaced = placement(box().top)
-          if (viewport === null && nextPlaced > 0.5) anchor = null
-          else anchor = { id, top: target, placed: nextPlaced }
+          const delta = rect.top - view - target
+          const to = scrollTop() + delta
+          scrollBy(delta)
+          const nextPlaced = placement(view)
+          // Recapture when clamped at an edge, when the row now ends above the
+          // view, or when the list starts below the top of the page.
+          if (
+            Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
+            (viewport === null && nextPlaced > 0.5)
+          ) return false
+          // Keep the fractional target so whole-pixel rounding can't accumulate.
+          anchor = { id, top: target, placed: nextPlaced }
           return true
         }
 
@@ -909,14 +914,10 @@ const TrackVirtualList = Mount.makeStream(
             delta * (1 - Math.exp((glided - now) / glideTime))
           )
           glided = now
-          if (delta - by < 1) {
-            scrollBy(delta)
-            capture()
-            return
-          }
-          scrollBy(by)
+          const last = delta - by < 1
+          scrollBy(last ? delta : by)
           capture()
-          glide = window.requestAnimationFrame(step)
+          if (!last) glide = window.requestAnimationFrame(step)
         }
 
         // A glide starts no further back than the first rendered row, so it
@@ -928,8 +929,7 @@ const TrackVirtualList = Mount.makeStream(
           }
           if (!smooth || args.epoch !== epoch || reduced?.matches) {
             halt()
-            scrollBy(toEnd())
-            return
+            return scrollBy(toEnd())
           }
           keepAnchor()
           const delta = toEnd()
@@ -1037,22 +1037,21 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
-            if (pinned !== null) {
-              go(pinned, follow)
-              capture()
-            } else if (
-              // Preserve a small scroll away from the end until the end moves away.
+            let kept = false
+            if (pinned !== null) go(pinned, follow)
+            // Preserve a small scroll away from the end until the end moves away.
+            else if (
               args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
               gap = Infinity
-              capture()
             } else {
               halt()
-              if (!keepAnchor()) capture()
+              kept = keepAnchor()
             }
+            if (!kept) capture()
             report(null)
           }
           epoch = args.epoch
@@ -1061,9 +1060,7 @@ const TrackVirtualList = Mount.makeStream(
 
         const go = (
           { index, offset, scrollTo }: Virtualizer.ScrollRequest,
-          end: () => void = () => {
-            scrollBy(toEnd())
-          }
+          end = () => scrollBy(toEnd())
         ) => {
           const view = box()
           if (index !== null) {
