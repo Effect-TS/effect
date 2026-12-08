@@ -728,29 +728,15 @@ const TrackViewport = Mount.makeStream(
           if (closing !== null) passOn(closing)
           else if (node.querySelector(focusable) === null) leave()
         }
+        // Hiding from inside an iframe sends the window no blur, and returning
+        // straight to one sends it no focus, with Chromium updating
+        // `document.hasFocus()` only on the next frame. So each visibility
+        // change checks focus now and again on the next frame.
         const frame = frameOf(document.defaultView)
-        let live = true
-        let focusCheck = 0
-        // Reconcile document focus across `visibilitychange`, since hiding from
-        // an iframe sends no parent blur and returning straight to one sends no
-        // window focus (with Chromium flipping `document.hasFocus()` on the
-        // following frame).
+        const checkFocus = () => Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
         const onVisibilityChange = () => {
-          const id = ++focusCheck
-          if (document.visibilityState === "hidden") {
-            if (!document.hasFocus()) Queue.offerUnsafe(queue, "BlurredWindow")
-            return
-          }
-          if (document.hasFocus()) {
-            Queue.offerUnsafe(queue, "FocusedWindow")
-            return
-          }
-          Queue.offerUnsafe(queue, "BlurredWindow")
-          frame(() => {
-            if (live && id === focusCheck && document.visibilityState !== "hidden") {
-              Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
-            }
-          })
+          checkFocus()
+          frame(checkFocus)
         }
         yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -787,7 +773,6 @@ const TrackViewport = Mount.makeStream(
             node.addEventListener("focusout", onFocusOut, { signal })
             document.addEventListener("visibilitychange", onVisibilityChange, { signal })
             return () => {
-              live = false
               unkeep()
               observer.disconnect()
               controller.abort()
