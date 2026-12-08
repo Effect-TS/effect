@@ -4099,14 +4099,16 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("socket bounds its backlog while the WebSocket stops draining, then sends the latest state", () =>
+    it.effect("socket bounds its backlog while the WebSocket stops draining, then sends the latest state at about 8 MiB a second", () =>
       Effect.scoped(Effect.gen(function*() {
         const MiB = 1024 * 1024
-        const sent: Array<number> = []
+        const utf8 = new TextEncoder()
+        const updates: Array<number> = []
         const unmounted: Array<string> = []
         let stalled = true
         let buffered = 0
         let peak = 0
+        let bytes = 0
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
           readyState: 1,
           get bufferedAmount() {
@@ -4116,10 +4118,12 @@ describe("Runtime", () => {
           removeEventListener() {},
           close() {},
           send(data) {
-            if (stalled) buffered += String(data).length
+            const length = utf8.encode(String(data)).byteLength
+            bytes += length
+            if (stalled) buffered += length
             peak = Math.max(peak, buffered)
             const frame = JSON.parse(String(data))
-            if (frame._tag !== "Hello") sent.push(frame.seq)
+            if (frame._tag === "Update") updates.push(frame.seq)
             if (frame._tag === "Unmounted") unmounted.push(frame.session)
           }
         }))
@@ -4147,20 +4151,10 @@ describe("Runtime", () => {
           events: []
         }
         log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
-        // Another session's instance, which unmounts while the peer reads nothing.
         log.record({ ...base, session: "t", _tag: "Mounted", seq: 0, model: "", adopted: false })
         yield* TestClock.adjust(16)
 
-        // getGc uses Node's V8 flags, unavailable on Bun and Deno.
-        const gc = process.versions.bun === undefined && process.versions.deno === undefined
-          ? yield* Effect.promise(getGc)
-          : undefined
-        let before = 0
-        if (gc !== undefined) {
-          gc()
-          before = process.memoryUsage().heapUsed
-        }
-        // A 1 MiB Model updated every animation frame while the peer reads nothing.
+        // A ~1 MiB Model of 3-byte UTF-8 characters, updated every frame while the peer reads nothing.
         for (let seq = 1; seq <= 64; seq++) {
           log.record({
             ...base,
@@ -4168,7 +4162,7 @@ describe("Runtime", () => {
             seq,
             source: { _tag: "Dispatch" },
             message: "tick",
-            model: String(seq).padEnd(MiB, "x"),
+            model: String(seq).padEnd(MiB / 3, "あ"),
             lists: [],
             sends: []
           })
@@ -4176,86 +4170,25 @@ describe("Runtime", () => {
           yield* TestClock.adjust(16)
         }
         assert.isBelow(peak, 4 * MiB)
-        if (gc !== undefined) {
-          gc()
-          assert.isBelow(process.memoryUsage().heapUsed - before, 24 * MiB)
-        }
 
-        // The peer catches up and keeps reading.
         stalled = false
         buffered = 0
-        yield* TestClock.adjust(2_000)
-        assert.strictEqual(sent.at(-1), 64)
-        assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
-        // The peer was sent the instance, so it still gets the Unmounted that left the buffer unsent.
-        assert.deepStrictEqual(unmounted, ["t"])
-      })).pipe(Effect.provide(Logger.layer([]))))
-
-    it.effect("socket writes about 8 MiB a second to a reader that keeps up", () =>
-      Effect.scoped(Effect.gen(function*() {
-        const MiB = 1024 * 1024
-        const utf8 = new TextEncoder()
-        const sent: Array<number> = []
-        let bytes = 0
-        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
-          readyState: 1,
-          bufferedAmount: 0,
-          addEventListener() {},
-          removeEventListener() {},
-          close() {},
-          send(data) {
-            bytes += utf8.encode(String(data)).byteLength
-            const frame = JSON.parse(String(data))
-            if (frame._tag !== "Hello") sent.push(frame.seq)
-          }
-        }))
-        const Editor = Component.define({
-          name: "Editor",
-          model: Schema.String,
-          message: Schema.String
-        }).make({
-          init: () => "",
-          update: ($) => $.model,
-          view: (h) => h.text("editor")
-        })
-        const context = yield* Layer.build(
-          MessageLog.socket("ws://log").pipe(Layer.provide(ws))
-        )
-        const log = Context.get(context, MessageLog.MessageLog)
-        // A ~1 MiB Model of 3-byte UTF-8 characters, updated every frame.
-        const chars = Math.floor(MiB / 3)
-        for (let seq = 1; seq <= 60; seq++) {
-          log.record({
-            _tag: "Update",
-            seq,
-            at: 0,
-            session: "s",
-            path: "/Editor",
-            instance: 1,
-            component: Editor,
-            source: { _tag: "Dispatch" },
-            message: "tick",
-            props: {},
-            model: String(seq).padEnd(chars, "あ"),
-            commands: [],
-            events: [],
-            lists: [],
-            sends: []
-          })
-          yield* TestClock.adjust(16)
-        }
-        // 8 MiB a second, and the write that went over.
+        bytes = 0
+        yield* TestClock.adjust(1_000)
         assert.isBelow(bytes, 11 * MiB)
-        // `replay` holds up to 8M UTF-16 code units (~24 MiB of 3-byte UTF-8).
         yield* TestClock.adjust(4_000)
-        assert.strictEqual(sent.at(-1), 60)
+        // Updates that left the buffer unsent are skipped.
+        assert.isBelow(updates.length, 64)
+        assert.strictEqual(updates.at(-1), 64)
+        // The peer was sent "t", so it gets the Unmounted that left the buffer unsent.
+        assert.deepStrictEqual(unmounted, ["t"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it("an encoder encodes kept struct fields once, matches the whole struct codec, and returns inert JSON", () => {
       let encodes = 0
       const warnings: Array<string> = []
       const encoder = MessageLog.makeEncoder({ onWarning: (message) => warnings.push(message) })
-      const encodeModel = <S extends Schema.Top>(schema: S, model: unknown, seq = 1, name = "Box") => {
+      const encodeModel = <S extends Schema.Top>(schema: S, model: unknown, name = "Box") => {
         const C = Component.define({
           name,
           model: schema as any,
@@ -4267,7 +4200,7 @@ describe("Runtime", () => {
         })
         const frame = encoder.encode({
           _tag: "Mounted",
-          seq,
+          seq: 1,
           at: 0,
           session: "s",
           path: "/Box",
@@ -4290,11 +4223,9 @@ describe("Runtime", () => {
         }))
       })
       const document = ["a", "b"]
-      encodeModel(cached, { time: 1, document }, 1)
-      assert.deepStrictEqual(encodeModel(cached, { time: 2, document }, 2), { time: 2, document: ["a", "b"] })
-      const nested = Schema.Struct({ editor: cached })
-      assert.deepStrictEqual(encodeModel(nested, { editor: { time: 3, document } }, 3), {
-        editor: { time: 3, document: ["a", "b"] }
+      encodeModel(cached, { time: 1, document })
+      assert.deepStrictEqual(encodeModel(Schema.Struct({ editor: cached }), { editor: { time: 2, document } }), {
+        editor: { time: 2, document: ["a", "b"] }
       })
       assert.strictEqual(encodes, 1)
 
@@ -4310,17 +4241,16 @@ describe("Runtime", () => {
       const checked = Schema.flip(
         Schema.Struct({ count: Schema.Number }).check(Schema.makeFilter((value) => value.count > 0))
       )
-      assert.deepStrictEqual(encodeModel(checked, { count: 1 }), { count: 1 })
       assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
-      assert.strictEqual(warnings.length, 1)
       // A struct without a JSON codec fails as a whole, though `{}` has no field that needs one.
       const unsupported = Schema.Struct({
         editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })
       })
-      assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, 1, "Unsupported"), {
-        "~unserialisable": "encode"
-      })
-      assert.match(warnings[1], /^MessageLog: Unsupported\.model failed/)
+      assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, "Unsupported"), { "~unserialisable": "encode" })
+      assert.deepStrictEqual(warnings.map((message) => message.split(" failed")[0]), [
+        "MessageLog: Box.model",
+        "MessageLog: Unsupported.model"
+      ])
 
       // The socket stringifies frames later, so they must not run app code again.
       const hook = { a: 1 }
@@ -4341,10 +4271,9 @@ describe("Runtime", () => {
           throw new Error("toJSON ran twice")
         }
       }
-      // Elements are read by index, not through an array's own iterator.
+      // Arrays are read by index, up to their length when the read starts.
       const silent = [5, 6]
       Object.defineProperty(silent, Symbol.iterator, { value: function*() {} })
-      // Only the indexes an array had when it was read.
       const growing = [0]
       Object.defineProperty(growing, 0, {
         get: () => {

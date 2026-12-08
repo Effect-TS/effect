@@ -1440,11 +1440,9 @@ export interface Encoder {
  *
  * **Details**
  *
- * A struct Model's fields, and those of the structs it nests, are encoded one
- * by one, and a field that holds an object is encoded once per object, as
- * Models are immutable. A frame shares
- * the encoded fields an update kept with earlier frames, so treat frames as
- * read-only.
+ * A struct Model is encoded field by field, nested structs included, and each
+ * object a field holds is encoded once, as Models are immutable. Frames share
+ * these encoded fields, so treat them as read-only.
  *
  * @stability experimental
  * @category Wire
@@ -1899,11 +1897,7 @@ export const encodeSend = (
   message: encodeArgs(send.owner.receives, send.message)
 })
 
-/**
- * The fields of a struct whose codec encodes each field on its own, or
- * `null` for any other Schema. A struct without a codec fails as a whole,
- * even when the fields a value holds could be encoded.
- */
+/** The fields of a struct whose codec builds and encodes each field on its own, or `null`. */
 const fieldsOf = memoize(
   (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
     SchemaAST.isObjects(ast) && ast.encoding === undefined &&
@@ -2396,9 +2390,8 @@ interface Sent {
 const replayBudget = 8 * 1024 * 1024
 // Wait to write while the WebSocket has at least this many bytes queued.
 const writeHighWaterMark = 1024 * 1024
-// Each write stringifies on the app's thread, so even a fast reader is paced.
-// The sender sleeps once per `writeBurst` bytes, as shorter sleeps fall below
-// the timer resolution.
+// Each write stringifies on the app's thread, so even a fast reader is paced,
+// once per `writeBurst` bytes as shorter sleeps fall below the timer resolution.
 const writeRate = 8 * 1024 * 1024
 const writeBurst = 64 * 1024
 
@@ -2640,11 +2633,9 @@ export const socket = (url: string, options?: {
         const reader = yield* ws.reader
         cursor = 0
         backlog = undefined
-        // A new connection never sees the instances these close.
         seen.clear()
         closing.clear()
         yield* writer.write(hello)
-        // Bytes written since the sender last slept.
         let written = 0
         // Frames that pile up while the socket is congested are coalesced by `keep`.
         const send = Effect.suspend(() => {
