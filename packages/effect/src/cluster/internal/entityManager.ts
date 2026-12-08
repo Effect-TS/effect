@@ -453,8 +453,7 @@ export const make = Effect.fnUntraced(function*<
                     )
                   }
                 }
-                // Retry only outside the transaction: a failed in-transaction save can
-                // abort it, and retrying would store a success without the handler's writes.
+                // Save once here: retrying an aborted transaction could store a reply without handler writes.
                 let fenced = false
                 const save = (exit: Exit.Exit<unknown, unknown>) =>
                   Effect.flatMap(
@@ -469,8 +468,7 @@ export const make = Effect.fnUntraced(function*<
                   const saveOnce = Effect.as(save(exit), false)
                   // Only recovery races retirement: a draining entity still saves its replies.
                   return Effect.catchTag(saveOnce, "PersistenceError", () => {
-                    // A failed save may still have committed (e.g. lost COMMIT ack),
-                    // so look for a stored reply before saving again.
+                    // A failed save may still have committed (e.g. lost COMMIT ack).
                     const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect
                       .flatMap(
                         readStoredExit(requestId),
@@ -479,8 +477,7 @@ export const make = Effect.fnUntraced(function*<
                             ? Effect.succeed(true)
                             : Effect.andThen(
                               restartDelay,
-                              // Shutdown or shard release can start during the delay while the
-                              // shard lock is still held, so check local ownership before saving.
+                              // Shutdown or shard release can begin during the delay while the lock is held.
                               Effect.suspend(() =>
                                 isOwner() ? Effect.catchTag(saveOnce, "PersistenceError", () => recover) : notAssigned
                               )
@@ -506,8 +503,7 @@ export const make = Effect.fnUntraced(function*<
                       hasStoredExit(requestId),
                       (committed) => {
                         if (committed) return completeFromStorage(requestId)
-                        // Unlike a failed BEGIN, the handler ran, and its in-memory
-                        // changes outlive the rollback, so rebuild the entity by default.
+                        // Unlike BEGIN, handler in-memory state outlives rollback, so rebuild by default.
                         if (!options.disableFatalDefects) return restartFrom(outcome.cause)
                         if (isTransient(outcome.cause)) return rerun(request)
                         // Writes were rolled back, so do not reply with the handler's success.
@@ -528,7 +524,6 @@ export const make = Effect.fnUntraced(function*<
                       !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
                     )
                   ) return restartFrom(outcome.cause)
-                  // Rerun only if the transaction failed solely with transient defects.
                   return Exit.isFailure(outcome) &&
                       isTransient(exit.cause) &&
                       (outcome.cause === exit.cause || isTransient(outcome.cause))
@@ -603,9 +598,8 @@ export const make = Effect.fnUntraced(function*<
             )
           })
 
-        // Retry failed reads: only a successful empty read proves no reply was stored.
-        // An interrupt returned by storage is retried too; interrupting this fiber
-        // (e.g. on retirement) stops the loop before the handler runs.
+        // Only a successful empty read proves no reply was stored; catchCause retries
+        // storage-returned interrupts too, while fiber interruption still exits the loop.
         const readStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean, EntityNotAssignedToRunner> => {
           const ids = [requestId]
           return Effect.suspend(function read(): Effect.Effect<boolean, EntityNotAssignedToRunner> {

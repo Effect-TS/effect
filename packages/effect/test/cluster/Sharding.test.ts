@@ -2636,7 +2636,6 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
           ++saves < 10
             ? Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))
             : storage.saveReply(reply),
-        // Storage interrupts the first lookup after a failed save.
         repliesForUnfiltered: (ids) =>
           saves === 1 && !interrupted && (interrupted = true)
             ? Effect.interrupt
@@ -2660,7 +2659,6 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         Effect.provide(TransactionSharding(entityLayer, (storage) => ({
           saveReply: () =>
             Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))),
-          // Park the post-failure lookup forever.
           repliesForUnfiltered: (ids) => failed.isOpen() ? Effect.never : storage.repliesForUnfiltered(ids)
         }))),
         Effect.forkChild
@@ -2687,7 +2685,7 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
             }
           }),
           undefined,
-          // Hold shutdown open while this runner still holds its shard locks.
+          // Keep shard locks held during shutdown.
           (storage) => ({ unregister: (address) => Effect.andThen(unregistered.await, storage.unregister(address)) })
         ),
         scope

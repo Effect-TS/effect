@@ -69,11 +69,11 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  * Handlers must tolerate retries.
  *
  * Retryable `SqlError` defects (such as deadlocks or lost connections) retry
- * only the request after `defectRetryPolicy` — allowing queued requests to run
- * first — for begin failures and, with `disableFatalDefects`, for handler
- * defects and failed commits. With `disableFatalDefects`, other transaction
- * failures settle as a defect (or the handler's own failure when only rollback
- * fails) instead of restarting the entity.
+ * only the request after `defectRetryPolicy`, letting queued requests run
+ * first. This applies to begin failures and, with `disableFatalDefects`, to
+ * handler defects and failed commits. With `disableFatalDefects`, other
+ * transaction failures settle as a defect (or the handler's own failure when
+ * only rollback fails) instead of restarting the entity.
  *
  * **Gotchas**
  *
