@@ -310,6 +310,34 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
+
+      // After a genuine blur and hide from the parent, becoming visible while
+      // still unfocused keeps the timer paused; returning straight to the
+      // iframe sends visibilitychange with no window focus event, and Chromium
+      // flips document.hasFocus() on the frame after visibilitychange.
+      byId("post")!.click()
+      yield* wait(500)
+      page.focused = false
+      window.dispatchEvent(new FocusEvent("blur"))
+      page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t2")
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t2")
+      page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* tick
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      page.focused = true
+      yield* tick
+      yield* wait(999)
+      assert.strictEqual(dismissed(), "t2")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t3")
     }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>

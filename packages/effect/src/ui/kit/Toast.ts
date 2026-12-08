@@ -552,6 +552,7 @@ type ViewportFact =
   | "LeftViewport"
   | "TappedViewport"
   | "PressedOutside"
+  | "FocusedWindow"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -726,6 +727,25 @@ const TrackViewport = Mount.makeStream(
           if (closing !== null) passOn(closing)
           else if (node.querySelector(focusable) === null) leave()
         }
+        const frame = frameOf(document.defaultView)
+        let live = true
+        let focusCheck = 0
+        // Returning straight to an iframe after a genuine blur sends no window
+        // focus event; Chromium flips `document.hasFocus()` on the frame after
+        // `visibilitychange`.
+        const onVisibilityChange = () => {
+          const id = ++focusCheck
+          if (document.visibilityState === "hidden") return
+          if (document.hasFocus()) {
+            Queue.offerUnsafe(queue, "FocusedWindow")
+            return
+          }
+          frame(() => {
+            if (live && id === focusCheck && document.visibilityState !== "hidden" && document.hasFocus()) {
+              Queue.offerUnsafe(queue, "FocusedWindow")
+            }
+          })
+        }
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             unkeep = topLayer ? keepOnTop(node) : () => {}
@@ -759,7 +779,9 @@ const TrackViewport = Mount.makeStream(
             node.addEventListener("click", onClick, { capture: true, signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
+            document.addEventListener("visibilitychange", onVisibilityChange, { signal })
             return () => {
+              live = false
               unkeep()
               observer.disconnect()
               controller.abort()
@@ -786,7 +808,10 @@ const TrackViewport = Mount.makeStream(
 // moving into an iframe blurs the window while staying within the document.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
-  HtmlSubscription.onWindow("blur", ({ within }) => (within ? undefined : ToastProviderMessage.BlurredWindow())),
+  HtmlSubscription.onWindow(
+    "blur",
+    ({ within }) => (within ? ToastProviderMessage.FocusedWindow() : ToastProviderMessage.BlurredWindow())
+  ),
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
