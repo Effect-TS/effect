@@ -592,9 +592,10 @@ const TrackVirtualList = Mount.makeStream(
         const placement = (top: number) => list === viewport ? 0 : listTop() - top
 
         const capture = () => {
+          anchor = null
+          if (hidden()) return
           const top = box().top
           const placed = placement(top)
-          anchor = null
           // Above the list on the page, keep the scroll offset rather than follow a row.
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
@@ -607,13 +608,24 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const keepAnchor = () => {
-          if (anchor === null) return
+          if (anchor === null || hidden()) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
-          if (item === undefined) return
+          if (item === undefined) return false
           const view = box().top
-          const moved = placedAt(item).top - view - top
-          scrollBy(placed < -0.5 ? moved : moved - (placement(view) - placed))
+          const target = top + (placed < -0.5 ? 0 : placement(view) - placed)
+          const rect = placedAt(item)
+          const delta = rect.top - view - target
+          const to = scrollTop() + delta
+          scrollBy(delta)
+          const nextPlaced = placement(view)
+          if (
+            Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
+            (viewport === null && nextPlaced > 0.5)
+          ) return false
+          // Keep the fractional target so whole-pixel rounding can't accumulate.
+          anchor = { id, top: target, placed: nextPlaced }
+          return true
         }
 
         const anchorAt = (start: number): Virtualizer.Position | null => {
@@ -900,9 +912,10 @@ const TrackVirtualList = Mount.makeStream(
             delta * (1 - Math.exp((glided - now) / glideTime))
           )
           glided = now
-          if (delta - by < 1) return scrollBy(delta)
-          scrollBy(by)
-          glide = window.requestAnimationFrame(step)
+          const last = delta - by < 1
+          scrollBy(last ? delta : by)
+          capture()
+          if (!last) glide = window.requestAnimationFrame(step)
         }
 
         // A glide starts no further back than the first rendered row, so it
@@ -930,27 +943,31 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
+          const changed = scrollTop() !== seen
           if (movedByUser()) {
             halt()
             pinned = null
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
           }
           startScroll()
-          capture()
+          if (changed || anchor === null) capture()
           gap = Infinity
           report(null)
         }
 
         const bind = () => {
+          const prevFlip = flip
           flip = args.horizontal &&
               window.getComputedStyle(list).direction === "rtl"
             ? -1
             : 1
+          if (flip !== prevFlip) anchor = null
           const prevOwn = ownViewport
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
             viewport = next
+            anchor = null
             look()
             listening = new AbortController()
             const options = { signal: listening.signal, passive: true }
@@ -1017,7 +1034,9 @@ const TrackVirtualList = Mount.makeStream(
             report(request.scrollTo)
           } else {
             // Preserve scrolls whose events have not fired yet.
+            const shifted = scrollTop() !== seen
             if (moved()) onScroll()
+            let kept = false
             if (pinned !== null) go(pinned, follow)
             // Preserve a small scroll away from the end until the end moves away.
             else if (
@@ -1029,9 +1048,9 @@ const TrackVirtualList = Mount.makeStream(
               gap = Infinity
             } else {
               halt()
-              keepAnchor()
+              kept = !shifted && keepAnchor()
             }
-            capture()
+            if (!kept) capture()
             report(null)
           }
           epoch = args.epoch
