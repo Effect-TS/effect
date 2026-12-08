@@ -31,7 +31,7 @@ import type { SqlError } from "../sql/SqlError.ts"
 import type * as Statement from "../sql/Statement.ts"
 import { PersistenceError } from "./ClusterError.ts"
 import { ResourceRef } from "./internal/resourceRef.ts"
-import { effectiveInterval } from "./internal/shardLock.ts"
+import { effectiveInterval, usesCallerConnection } from "./internal/shardLock.ts"
 import * as RunnerStorage from "./RunnerStorage.ts"
 import * as ShardId from "./ShardId.ts"
 import * as ShardingConfig from "./ShardingConfig.ts"
@@ -659,7 +659,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     orElse: () => (address: string) => sql`DELETE FROM ${locksTableSql} WHERE address = ${address}`
   })
 
-  return RunnerStorage.makeEncoded({
+  const storage = RunnerStorage.makeEncoded({
     getRunners: sql`SELECT runner, healthy FROM ${runnersTableSql} WHERE last_heartbeat > ${lockExpiresAt}`.values.pipe(
       PersistenceError.refail,
       Effect.map(Arr.map(([runner, healthy]) => [String(runner), Boolean(healthy)] as const)),
@@ -735,6 +735,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       )
   })
+  // Without a reserved lock connection, lock statements run on the caller's
+  // connection, inside its transaction.
+  return lockConn ? storage : Object.assign(storage, { [usesCallerConnection]: true })
 }, withTracerDisabled)
 
 /**

@@ -60,7 +60,7 @@ import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
 import * as ActiveTeardown from "./internal/interruptors.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
-import { effectiveInterval } from "./internal/shardLock.ts"
+import { effectiveInterval, usesCallerConnection } from "./internal/shardLock.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -812,7 +812,9 @@ const make = Effect.gen(function*() {
         nextRefresh = undefined
         return refreshShardLocks
       })).pipe(
-        // outlives an interrupted caller
+        // Outlives an interrupted caller, and runs in this service's context,
+        // never in the transaction of the caller that started it.
+        Effect.provideContext(services),
         Effect.forkIn(shardingScope, { startImmediately: true }),
         Effect.map((fiber) =>
           fiber.addObserver((exit) => {
@@ -831,12 +833,29 @@ const make = Effect.gen(function*() {
     // that failed, timed out, or never started because shutdown closed the
     // scope, leaves the reply for the shard's next owner. Entities draining
     // from a released shard still hold its lock.
+    //
+    // Lock storage without a connection of its own, such as SqlRunnerStorage
+    // on PGlite, runs lock statements on the caller's connection. A
+    // transactional reply holds that connection until it commits, so it
+    // cannot wait for a shared refresh, which needs the same connection. It
+    // refreshes its shard's lock itself instead, inside its transaction.
+    const onCallerConnection = usesCallerConnection in runnerStorage
     confirmShardLock = (shardId) =>
       Effect.suspend(() => {
         if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
           return Effect.succeed(false)
         }
-        return Effect.map(awaitNextRefresh, (acquired) => acquired !== undefined && acquired.includes(shardId))
+        if (!onCallerConnection) {
+          return Effect.map(awaitNextRefresh, (acquired) => acquired !== undefined && acquired.includes(shardId))
+        }
+        return runnerStorage.refresh(selfAddress, [shardId]).pipe(
+          Effect.map((acquired) => {
+            releaseLostShards([shardId], acquired)
+            return acquired.includes(shardId)
+          }),
+          Effect.timeout(shardLockInterval),
+          Effect.orElseSucceed(() => false)
+        )
       })
 
     // Refresh shard locks at the lease-safe interval.

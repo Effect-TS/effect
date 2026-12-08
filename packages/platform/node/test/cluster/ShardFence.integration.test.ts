@@ -1,6 +1,6 @@
 import { NodeCrypto } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Clock, Context, Deferred, Effect, Fiber, Latch, Layer, Option, Schema } from "effect"
+import { Clock, Context, Deferred, Duration, Effect, Equal, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   ClusterError,
   ClusterSchema,
@@ -11,6 +11,7 @@ import {
   RunnerHealth,
   Runners,
   RunnerStorage,
+  type ShardId,
   Sharding,
   ShardingConfig,
   type Snowflake,
@@ -55,7 +56,9 @@ const HoldLayer = (probe: RunnerProbe) =>
 
 // A clock whose timers stop firing while frozen, as in a paused process: the
 // runner's lock refreshes, heartbeats and storage polls stall, while work that
-// does not wait on a timer, such as a running handler, carries on.
+// does not wait on a timer, such as a running handler, carries on. Timers
+// shorter than any of those intervals still fire, so the backoff between
+// attempts of a lock refresh already under way does not stall it.
 const makeFreezableClock = () => {
   const live = Clock.Clock.defaultValue()
   const thawed = Latch.makeUnsafe(true)
@@ -66,7 +69,10 @@ const makeFreezableClock = () => {
     currentTimeNanos: live.currentTimeNanos,
     monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
     monotonicTimeNanos: live.monotonicTimeNanos,
-    sleep: (duration) => Effect.andThen(live.sleep(duration), thawed.await)
+    sleep: (duration) =>
+      Duration.isLessThan(duration, Duration.millis(100))
+        ? live.sleep(duration)
+        : Effect.andThen(live.sleep(duration), thawed.await)
   }
   return {
     clock,
@@ -117,8 +123,30 @@ const staleOwnerTest = Effect.fnUntraced(
     const pauseA = makeFreezableClock()
     const probeA = makeProbe(1234)
     const probeB = makeProbe(5678)
+    // Once A's handler returns, its first lock refresh fails. Later ones go
+    // through to storage.
+    let failNextRefresh = true
+    const refreshedA: Array<ReadonlyArray<ShardId.ShardId>> = []
+    const runnerStorageA = Layer.effect(
+      RunnerStorage.RunnerStorage,
+      RunnerStorage.RunnerStorage.useSync((storage) => ({
+        ...storage,
+        refresh: (address, shards) =>
+          Effect.suspend(() => {
+            if (!Deferred.isDoneUnsafe(probeA.returned)) return storage.refresh(address, shards)
+            if (failNextRefresh) {
+              failNextRefresh = false
+              return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
+            }
+            return Effect.tap(storage.refresh(address, shards), (acquired) =>
+              Effect.sync(() => {
+                refreshedA.push(acquired)
+              }))
+          })
+      }))
+    ).pipe(Layer.provide(SqlRunnerStorage.layer))
 
-    const contextA = yield* Layer.build(RunnerLayer(probeA, config)).pipe(
+    const contextA = yield* Layer.build(RunnerLayer(probeA, config, runnerStorageA)).pipe(
       Effect.provideService(Clock.Clock, pauseA.clock)
     )
     const storage = Context.get(contextA, MessageStorage.MessageStorage)
@@ -148,14 +176,21 @@ const staleOwnerTest = Effect.fnUntraced(
       Effect.timeoutOrElse({ duration: 15_000, orElse: () => Effect.die("runner B never started the request") })
     )
 
-    // A's handler finishes before A's lock refresh has run again.
+    // A's handler finishes before A's lock refresh has run again. The refresh
+    // that checks its reply fails once, and its retry finds the shard held by
+    // B.
     yield* probeA.gate.open
     yield* Deferred.await(probeA.returned)
+    const retried = yield* waitFor(Effect.sync(() => refreshedA[0])).pipe(
+      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never retried its lock refresh") })
+    )
+    assert.isFalse(failNextRefresh)
+    assert.isFalse(retried.some((shard) => Equal.equals(shard, shardId)))
 
     const storedExit = storage.repliesForUnfiltered([requestId]).pipe(
       Effect.map((replies) => replies.find((reply) => reply._tag === "WithExit"))
     )
-    // An unfenced write lands within milliseconds of the handler returning.
+    // An unfenced write lands within milliseconds of the refresh.
     const stale = yield* waitFor(storedExit).pipe(Effect.timeoutOption(2000))
     assert.isTrue(Option.isNone(stale), "the stale owner stored its reply")
 

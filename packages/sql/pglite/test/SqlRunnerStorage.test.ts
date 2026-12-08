@@ -1,7 +1,22 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
-import { Runner, RunnerAddress, RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
+import { Effect, Latch, Layer, Logger, Option, Schema } from "effect"
+import {
+  ClusterSchema,
+  Entity,
+  Runner,
+  RunnerAddress,
+  RunnerHealth,
+  Runners,
+  RunnerStorage,
+  ShardId,
+  Sharding,
+  ShardingConfig,
+  SqlMessageStorage,
+  SqlRunnerStorage
+} from "effect/cluster"
+import { Digest } from "effect/crypto"
+import { Rpc } from "effect/rpc"
 import { SqlClient } from "effect/sql"
 
 describe("SqlRunnerStorage", () => {
@@ -32,4 +47,60 @@ describe("SqlRunnerStorage", () => {
       { timeout: 30_000 }
     )
   }
+
+  it.live("confirms a transactional reply while a lock refresh waits for the connection", () =>
+    Effect.gen(function*() {
+      // The handler's transaction holds PGlite's only connection, so a lock
+      // refresh that starts meanwhile waits for it to commit.
+      let handlerEntered = false
+      const refreshWaiting = Latch.makeUnsafe()
+      const runnerStorage = Layer.effect(
+        RunnerStorage.RunnerStorage,
+        RunnerStorage.RunnerStorage.useSync((storage) => ({
+          ...storage,
+          refresh: (address, shardIds) =>
+            Effect.suspend(() => {
+              if (handlerEntered) refreshWaiting.openUnsafe()
+              return storage.refresh(address, shardIds)
+            })
+        }))
+      ).pipe(Layer.provide(SqlRunnerStorage.layer))
+      const TxEntity = Entity.make("TxEntity", [
+        Rpc.make("Run", { success: Schema.String })
+          .annotate(ClusterSchema.Persisted, true)
+          .annotate(ClusterSchema.WithTransaction, true)
+      ])
+      const entity = TxEntity.toLayer({
+        Run: () =>
+          Effect.suspend(() => {
+            handlerEntered = true
+            return Effect.as(refreshWaiting.await, "done")
+          })
+      })
+      const errors: Array<unknown> = []
+      const logger = Logger.make<unknown, void>((options) => {
+        if (options.logLevel === "Error") errors.push(options.message)
+      })
+      const layer = entity.pipe(
+        Layer.provideMerge(Sharding.layer),
+        Layer.provide([runnerStorage, RunnerHealth.layerNoop, Runners.layerNoop]),
+        Layer.provide(SqlMessageStorage.layer),
+        Layer.provide([PgliteClient.layer(), Digest.layerWebCrypto]),
+        Layer.provide(ShardingConfig.layer({
+          runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+          shardsPerGroup: 1,
+          shardLockRefreshInterval: 1000,
+          entityMessagePollInterval: 100,
+          entityTerminationTimeout: 0
+        })),
+        Layer.provide(Logger.layer([logger]))
+      )
+
+      yield* Effect.gen(function*() {
+        const makeClient = yield* TxEntity.client
+        assert.strictEqual(yield* makeClient("1").Run(), "done")
+        // the refresh was not left to time out
+        assert.deepStrictEqual(errors, [])
+      }).pipe(Effect.provide(layer))
+    }), { timeout: 30_000 })
 })

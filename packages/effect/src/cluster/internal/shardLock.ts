@@ -9,3 +9,11 @@ export const effectiveInterval = (config: ShardingConfig["Service"]): Duration.D
     Duration.fromInputUnsafe(config.shardLockRefreshInterval),
     Duration.divideUnsafe(Duration.fromInputUnsafe(config.shardLockExpiration), 3)
   )
+
+/**
+ * Marks a `RunnerStorage` whose lock operations run on the caller's
+ * connection, inside any transaction the caller has open.
+ *
+ * @internal
+ */
+export const usesCallerConnection: unique symbol = Symbol.for("effect/cluster/RunnerStorage/usesCallerConnection")
