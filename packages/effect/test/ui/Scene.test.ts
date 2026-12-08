@@ -870,9 +870,7 @@ describe("Scene", () => {
         message: Schema.Never
       }).make({ init: () => initialGrid, update: ($) => $.model, view })
 
-    it.effect(
-      "passes on stable reuse with defaulted shared reads and shared first arguments, and throws when h.lazy is never called",
-      () =>
+    it.effect("passes on stable reuse with defaulted reads and shared first args, and throws without h.lazy", () =>
       Effect.gen(function*() {
         const ThemeDef = Component.define({
           name: "Theme",
@@ -1000,6 +998,7 @@ describe("Scene", () => {
       )
       assert.match(arity, /optCell.*argument 1\b/i)
 
+      const deepPrefix = Array.from({ length: 12_000 }, (_, i) => i)
       const cases: ReadonlyArray<
         readonly [
           (
@@ -1027,6 +1026,19 @@ describe("Scene", () => {
             return h.ul(model.rows.map((row) => h.lazy(rowView, row)))
           },
           /rowView.*function changed/i
+        ],
+        [
+          (h) => {
+            const deep = (
+              h: Html.H<never>,
+              ...args: ReadonlyArray<string | number>
+            ) => h.span(String(args[args.length - 1]))
+            return h.div(
+              h.lazy(deep, ...deepPrefix, "a"),
+              h.lazy(deep, ...deepPrefix, "b")
+            )
+          },
+          /deep.*function changed/i
         ],
         [
           (h, model) =>

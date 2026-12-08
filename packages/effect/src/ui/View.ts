@@ -2271,40 +2271,55 @@ const insertLazy = (
   }
 }
 
-const sweepBranch = (
-  branch: LazyBranch,
-  round: number,
-  collapse: boolean
-): LazyLeaf | LazyBranch | undefined => {
-  if (branch.leaf !== undefined && branch.leaf.round !== round) {
-    branch.leaf = undefined
-  }
-  const children = branch.children
-  const prevSize = children.size
-  for (const [key, slot] of children) {
-    if (slot instanceof LazyBranch) {
-      const next = sweepBranch(slot, round, true)
-      if (next === undefined) children.delete(key)
-      else if (next !== slot) children.set(key, next)
-    } else if (slot.round !== round) {
-      children.delete(key)
+const sweepRoot = (root: LazyBranch, round: number): boolean => {
+  const parents: Array<LazyBranch | undefined> = [undefined]
+  const keys: Array<unknown> = [undefined]
+  const branches: Array<LazyBranch> = [root]
+  const prevSizes: Array<number> = [root.children.size]
+  for (let i = 0; i < branches.length; i++) {
+    const branch = branches[i]!
+    if (branch.leaf !== undefined && branch.leaf.round !== round) {
+      branch.leaf = undefined
+    }
+    const children = branch.children
+    for (const [key, slot] of children) {
+      if (slot instanceof LazyBranch) {
+        parents.push(branch)
+        keys.push(key)
+        branches.push(slot)
+        prevSizes.push(slot.children.size)
+      } else if (slot.round !== round) {
+        children.delete(key)
+      }
     }
   }
-  if (children.size === 0) {
-    if (collapse) return branch.leaf
-    if (branch.leaf === undefined) return undefined
-    if (prevSize > 0) branch.children = new Map()
-    return branch
+  for (let i = branches.length - 1; i > 0; i--) {
+    const branch = branches[i]!
+    const parent = parents[i]!
+    const key = keys[i]
+    const children = branch.children
+    if (children.size === 0) {
+      if (branch.leaf === undefined) parent.children.delete(key)
+      else parent.children.set(key, branch.leaf)
+    } else if (branch.leaf === undefined && children.size === 1) {
+      const only = children.values().next().value!
+      if (!(only instanceof LazyBranch)) parent.children.set(key, only)
+      else if (children.size * 4 <= prevSizes[i]!) branch.children = new Map(children)
+    } else if (children.size * 4 <= prevSizes[i]!) {
+      branch.children = new Map(children)
+    }
   }
-  if (collapse && branch.leaf === undefined && children.size === 1) {
-    const only = children.values().next().value!
-    if (!(only instanceof LazyBranch)) return only
+  const children = root.children
+  if (children.size === 0) {
+    if (root.leaf === undefined) return false
+    if (prevSizes[0]! > 0) root.children = new Map()
+    return true
   }
   // When most go, the rest move to a new Map: a Map keeps its size after deletes.
-  if (children.size * 4 <= prevSize) {
-    branch.children = new Map(children)
+  if (children.size * 4 <= prevSizes[0]!) {
+    root.children = new Map(children)
   }
-  return branch
+  return true
 }
 
 /**
@@ -2346,7 +2361,7 @@ export class Lazies {
     const roots = this.roots
     const prevSize = roots.size
     for (const [fn, root] of roots) {
-      if (sweepBranch(root, round, false) === undefined) {
+      if (!sweepRoot(root, round)) {
         roots.delete(fn)
         if (fn === this.lastFn) {
           this.lastFn = undefined

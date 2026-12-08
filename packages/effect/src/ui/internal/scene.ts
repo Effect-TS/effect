@@ -818,10 +818,15 @@ const hasUnusedLeaf = (
   slot: View.LazyLeaf | View.LazyBranch,
   round: number
 ): boolean => {
-  if (!("children" in slot)) return slot.round !== round
-  if (slot.leaf !== undefined && slot.leaf.round !== round) return true
-  for (const child of slot.children.values()) {
-    if (hasUnusedLeaf(child, round)) return true
+  const stack: Array<View.LazyLeaf | View.LazyBranch> = [slot]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (!("children" in current)) {
+      if (current.round !== round) return true
+      continue
+    }
+    if (current.leaf !== undefined && current.leaf.round !== round) return true
+    for (const child of current.children.values()) stack.push(child)
   }
   return false
 }
