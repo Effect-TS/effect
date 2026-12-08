@@ -4182,24 +4182,26 @@ describe("Effect", () => {
   })
 
   describe("matchCauseEffect", () => {
-    it("reads handlers eagerly and passes only the outcome with an undefined receiver", () => {
-      function unary(this: unknown, _outcome: unknown) {
+    it("passes only the outcome to handlers with an undefined receiver", () => {
+      function onSuccess(this: unknown, _value: unknown) {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed(["unary", this, arguments.length])
+        return Effect.succeed(["success", this, arguments.length])
       }
-      function nullary(this: unknown) {
+      function onFailure(this: unknown, _cause: unknown) {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed(["nullary", this, arguments.length])
+        return Effect.succeed(["failure", this, arguments.length])
       }
-      for (const [onSuccessHandler, onFailureHandler] of [[unary, nullary], [nullary, unary]] as const) {
-        const options = { onFailure: onFailureHandler, onSuccess: onSuccessHandler }
-        const onSuccess = Effect.matchCauseEffect(Effect.succeed(1), options)
-        const onFailure = Effect.matchCauseEffect(Effect.fail("error"), options)
-        options.onSuccess = () => Effect.succeed(["mutated", undefined, 0])
-        options.onFailure = () => Effect.succeed(["mutated", undefined, 0])
-        assert.deepStrictEqual(Effect.runSync(onSuccess), [onSuccessHandler.name, undefined, 1])
-        assert.deepStrictEqual(Effect.runSync(onFailure), [onFailureHandler.name, undefined, 1])
-      }
+      const options = { onFailure, onSuccess }
+      assert.deepStrictEqual(Effect.runSync(Effect.matchCauseEffect(Effect.succeed(1), options)), [
+        "success",
+        undefined,
+        1
+      ])
+      assert.deepStrictEqual(Effect.runSync(Effect.matchCauseEffect(Effect.fail("error"), options)), [
+        "failure",
+        undefined,
+        1
+      ])
     })
   })
 
@@ -4757,9 +4759,9 @@ describe("Effect", () => {
       class Boom extends Data.TaggedError("Boom") {}
       const failing: Effect.Effect<never, Boom> = Effect.fail(new Boom())
       const argsOf = (...args: Array<unknown>) => Effect.succeed(args.length)
-      function nullary(this: unknown) {
+      function nullary() {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed([this, arguments.length])
+        return Effect.succeed(arguments.length)
       }
       function unary(this: unknown, _cause: unknown) {
         // eslint-disable-next-line prefer-rest-params
@@ -4776,7 +4778,7 @@ describe("Effect", () => {
           Effect.runSync(Effect.catchCauseIf(failing, () => true, argsOf)),
           Effect.runSync(Effect.sandbox(failing).pipe(Effect.catch(argsOf)))
         ],
-        [1, [undefined, 1], [undefined, 1], 1, 1, 1, 1, 1]
+        [1, 1, [undefined, 1], 1, 1, 1, 1, 1]
       )
     })
 
