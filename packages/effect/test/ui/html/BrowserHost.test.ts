@@ -1737,41 +1737,6 @@ describe("BrowserHost", { concurrent: false }, () => {
           )
         }).pipe(Effect.scoped)
     )
-
-    it("evicts entries with long shared argument prefixes without overflowing the stack", () => {
-      const prefix = Array.from({ length: 12_000 }, (_, i) => i)
-      const calls: Array<string> = []
-      const DeepDef = Html.component({
-        name: "DeepLazy",
-        model: Schema.Boolean,
-        message: Schema.Never
-      })
-      const item = (
-        h: Component.Helper<typeof DeepDef>,
-        ...args: ReadonlyArray<string | number>
-      ) => {
-        const label = String(args[args.length - 1])
-        calls.push(label)
-        return h.span(label)
-      }
-      const Deep = DeepDef.make({
-        init: () => true,
-        update: ($) => $.model,
-        view: (h, both) =>
-          h.div(
-            h.lazy(item, ...prefix, "a"),
-            both ? h.lazy(item, ...prefix, "b") : undefined
-          )
-      })
-      const store: View.LazyStore = { lazy: undefined }
-      Deep.view(true, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, ["a", "b"])
-      calls.length = 0
-      Deep.view(false, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, [])
-      Deep.view(false, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, [])
-    })
   })
 
   describe("events", () => {

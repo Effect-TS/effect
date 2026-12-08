@@ -793,8 +793,8 @@ export class SceneCursor extends Cursor {
       throw new Error(`${step}: the view didn't call h.lazy`)
     }
     const counts = new Map<string, number>()
-    lazies.missed = (fn, args, prior, depth) => {
-      const reason = classifyLazyMiss(lazies, fn, args, prior, depth)
+    lazies.missed = (entry, fn, args) => {
+      const reason = classifyLazyMiss(entry, lazies.round, fn, args)
       counts.set(reason, (counts.get(reason) ?? 0) + 1)
     }
     engine.viewOfFields(this.state, shared, store, collected)
@@ -812,67 +812,35 @@ export class SceneCursor extends Cursor {
 
 const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
-const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
-
-const hasUnusedLeaf = (
-  slot: View.LazyLeaf | View.LazyBranch,
-  round: number
-): boolean => {
-  const stack: Array<View.LazyLeaf | View.LazyBranch> = [slot]
-  while (stack.length > 0) {
-    const current = stack.pop()!
-    if (!("children" in current)) {
-      if (current.round !== round) return true
-      continue
-    }
-    if (current.leaf !== undefined && current.leaf.round !== round) return true
-    for (const child of current.children.values()) stack.push(child)
-  }
-  return false
-}
-
-const hasOtherRootWithUnused = (
-  lazies: View.Lazies,
-  fn: Function,
-  args: ReadonlyArray<unknown>,
-  round: number
-): boolean => {
-  for (const [otherFn, root] of lazies.roots) {
-    if (otherFn === fn) continue
-    if (args.length === 0) {
-      if (root.leaf !== undefined && root.leaf.round !== round) return true
-    } else {
-      const slot = root.children.get(args[0])
-      if (slot !== undefined && hasUnusedLeaf(slot, round)) return true
-    }
-  }
-  return false
-}
-
 const classifyLazyMiss = (
-  lazies: View.Lazies,
+  head: View.LazyEntry | undefined,
+  round: number,
   fn: Function,
-  args: ReadonlyArray<unknown>,
-  prior: View.LazyLeaf | undefined,
-  depth: number
+  args: ReadonlyArray<unknown>
 ): string => {
   const name = fnName(fn)
-  if (prior === undefined) {
-    if (depth > 0) return `${name}: argument ${depth} changed`
-    if (hasOtherRootWithUnused(lazies, fn, args, lazies.round)) {
-      return `${name}: function changed`
-    }
+  if (head === undefined) {
     return args.length === 0
       ? `${name}: no entry (function identity changed or not called on first render)`
       : `${name}: no entry for first argument`
   }
+  // Compare with an entry of the first argument this render hasn't used, preferring one of `fn`.
+  let entry: View.LazyEntry | undefined
+  for (let next: View.LazyEntry | undefined = head; next !== undefined; next = next.next) {
+    if (next.round === round) continue
+    entry ??= next
+    if (next.fn === fn) {
+      entry = next
+      break
+    }
+  }
+  if (entry === undefined) return `${name}: no entry for these arguments`
+  if (entry.fn !== fn) return `${name}: function changed`
   const changed: Array<number> = []
-  const length = Math.max(prior.args.length, args.length)
+  const length = Math.max(entry.args.length, args.length)
   for (let i = 0; i < length; i++) {
     if (
-      i >= prior.args.length ||
-      i >= args.length ||
-      !sameValueZero(args[i], prior.args[i])
+      i >= entry.args.length || i >= args.length || args[i] !== entry.args[i]
     ) {
       changed.push(i)
     }

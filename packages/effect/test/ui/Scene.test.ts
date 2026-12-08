@@ -998,7 +998,6 @@ describe("Scene", () => {
       )
       assert.match(arity, /optCell.*argument 1\b/i)
 
-      const deepPrefix = Array.from({ length: 12_000 }, (_, i) => i)
       const cases: ReadonlyArray<
         readonly [
           (
@@ -1026,19 +1025,6 @@ describe("Scene", () => {
             return h.ul(model.rows.map((row) => h.lazy(rowView, row)))
           },
           /rowView.*function changed/i
-        ],
-        [
-          (h) => {
-            const deep = (
-              h: Html.H<never>,
-              ...args: ReadonlyArray<string | number>
-            ) => h.span(String(args[args.length - 1]))
-            return h.div(
-              h.lazy(deep, ...deepPrefix, "a"),
-              h.lazy(deep, ...deepPrefix, "b")
-            )
-          },
-          /deep.*function changed/i
         ],
         [
           (h, model) =>
