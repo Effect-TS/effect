@@ -509,6 +509,18 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(throwing, new Array(1)))
       assert.strictEqual(Hash.hash(throwing), Hash.hash(new Array(1)))
 
+      class Items<A> extends Array<A> {}
+      const hidden = Object.defineProperty(new Items(1), 0, { value: 7, enumerable: false })
+      Object.defineProperty(hidden, "metadata", {
+        enumerable: true,
+        get() {
+          throw new Error("read")
+        }
+      })
+      assert.isFalse(Equal.equals(hidden, new Items(1)))
+      assert.isTrue(Equal.equals(hidden, Items.from([7])))
+      assert.strictEqual(Hash.hash(hidden), Hash.hash(Items.from([7])))
+
       const readOnce = () => {
         let reads = 0
         return Object.defineProperty([0], 0, {
@@ -1869,6 +1881,30 @@ describe("Equal.equals", () => {
 
     assert.isTrue(Equal.equals(new URLSearchParams("a=1&a=2"), new URLSearchParams("a=1&a=2")))
     assert.isFalse(Equal.equals(new URLSearchParams("a=1&b=2"), new URLSearchParams("b=2&a=1")))
+    class Params extends URLSearchParams {
+      override entries() {
+        return super.entries()
+      }
+    }
+    Object.defineProperty(Params.prototype, "constructor", {
+      get() {
+        throw new Error("read")
+      }
+    })
+    assert.isTrue(Equal.equals(new Params("a=1"), new Params("a=1")))
+    assert.isFalse(Equal.equals(new Params("a=1"), new Params("b=2")))
+    const named = (name: string) => {
+      const C = class {
+        constructor(readonly value: number) {}
+        slice() {}
+      }
+      Object.defineProperty(C, "name", { value: name })
+      return C
+    }
+    for (const C of [named("Headers"), named("AbstractRange")]) {
+      assert.isTrue(Equal.equals(new C(1), new C(1)))
+      assert.isFalse(Equal.equals(new C(1), new C(2)))
+    }
     assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
     assert.isFalse(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=2")))
 
