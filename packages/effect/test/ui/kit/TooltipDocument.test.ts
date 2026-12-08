@@ -174,18 +174,24 @@ const Page = Html.component({
     sideOffset: Schema.Number,
     disableAnchorTracking: Schema.Boolean,
     anchor: Schema.optional(Schema.String),
-    closeOnClick: Schema.optional(Schema.Boolean)
+    closeOnClick: Schema.optional(Schema.Boolean),
+    keepOpen: Schema.optional(Schema.Boolean)
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
+    closes: Schema.Number,
     tinted: Schema.Boolean,
     rowClicks: Schema.Number
   }),
   message: Message
 }).make({
-  init: () => ({ open: true, tinted: false, rowClicks: 0 }),
+  init: () => ({ open: true, closes: 0, tinted: false, rowClicks: 0 }),
   update: {
-    Closed: ($) => ({ ...$.model, open: false }),
+    Closed: ($) => ({
+      ...$.model,
+      open: $.props.keepOpen === true ? $.model.open : false,
+      closes: $.model.closes + 1
+    }),
     RequestedOpen: ($) => ({ ...$.model, open: true }),
     Restyled: ($) => ({ ...$.model, tinted: !$.model.tinted }),
     ClickedRow: ($) => ({ ...$.model, rowClicks: $.model.rowClicks + 1 })
@@ -320,12 +326,29 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       }
 
       // Consumer-opened tooltip: exiting elsewhere into an iframe keeps it open,
-      // while a first exit directly from the popup into an outside iframe closes it.
+      // while a first exit directly from the popup into an outside iframe closes it
+      // once even when pointerover follows pointerout.
       leaveTo(document.body, outside)
       enterShadowIframe(document.body)
       yield* tick
       assert.isTrue(open())
+      root.setProps({ sideOffset: 8, disableAnchorTracking: false, keepOpen: true })
+      yield* tick
+      const before = root.model()!.closes
       leaveTo(popup, outside)
+      yield* tick
+      outside.dispatchEvent(
+        new PointerEvent("pointerover", {
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse",
+          relatedTarget: popup
+        })
+      )
+      yield* tick
+      assert.strictEqual(root.model()!.closes, before + 1)
+      root.setProps({ sideOffset: 8, disableAnchorTracking: false })
+      root.send(Message.Closed())
       yield* tick
       assert.isFalse(open())
 

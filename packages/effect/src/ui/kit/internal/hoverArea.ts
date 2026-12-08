@@ -74,7 +74,6 @@ export const watchHoverArea = (
     if (!isHover(event)) return
     const path = event.composedPath()
     if (!isIframe(path[0] ?? event.target)) return
-    if (inside(event.relatedTarget)) change(false)
     if (inside(event.target) || path.some(inside)) return change(false)
     from = null
     change(true)
