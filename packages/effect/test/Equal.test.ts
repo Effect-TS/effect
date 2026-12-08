@@ -1920,7 +1920,7 @@ describe("Equal.equals", () => {
     assert.isTrue(Equal.equals(custom(1), custom(1)))
     assert.isFalse(Equal.equals(custom(1), custom(2)))
 
-    const map = HashMap.make<unknown, number>(
+    const map = HashMap.make(
       [uspA1, 1],
       [headersA1, 2],
       [fdA1, 3]
