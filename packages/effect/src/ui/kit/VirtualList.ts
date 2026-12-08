@@ -547,7 +547,7 @@ const TrackVirtualList = Mount.makeStream(
             : viewport.scrollTop
         const origin = () => listTop() + args.inset
         const scrollBy = (delta: number) => {
-          if (Math.abs(delta) < 0.5) return
+          if (Math.abs(delta) < 0.5) return false
           const to = scrollTop() + delta
           ;(viewport ?? window).scrollTo(
             args.horizontal
@@ -555,6 +555,7 @@ const TrackVirtualList = Mount.makeStream(
               : { top: to, behavior: "instant" }
           )
           look()
+          return Math.abs(scrollTop() - to) > 1
         }
         const scroller = () => viewport ?? document.scrollingElement ?? document.documentElement
         const extent = () => scrollRoom(scroller())
@@ -592,9 +593,10 @@ const TrackVirtualList = Mount.makeStream(
         const placement = (top: number) => list === viewport ? 0 : listTop() - top
 
         const capture = () => {
+          anchor = null
+          if (hidden()) return
           const top = box().top
           const placed = placement(top)
-          anchor = null
           // Above the list on the page, keep the scroll offset rather than follow a row.
           if (viewport === null && placed > 0.5) return
           for (const item of itemsOf()) {
@@ -607,13 +609,18 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const keepAnchor = () => {
-          if (anchor === null) return
+          if (anchor === null || hidden()) return false
           const { id, placed, top } = anchor
           const item = itemsOf().find((item) => identity(item) === id)
-          if (item === undefined) return
+          if (item === undefined) return false
           const view = box().top
-          const moved = placedAt(item).top - view - top
-          scrollBy(placed < -0.5 ? moved : moved - (placement(view) - placed))
+          const pushed = placed < -0.5 ? 0 : placement(view) - placed
+          const target = top + pushed
+          if (scrollBy(placedAt(item).top - view - target)) return false
+          const nextPlaced = placement(box().top)
+          if (viewport === null && nextPlaced > 0.5) anchor = null
+          else anchor = { id, top: target, placed: nextPlaced }
+          return true
         }
 
         const anchorAt = (start: number): Virtualizer.Position | null => {
@@ -900,8 +907,13 @@ const TrackVirtualList = Mount.makeStream(
             delta * (1 - Math.exp((glided - now) / glideTime))
           )
           glided = now
-          if (delta - by < 1) return scrollBy(delta)
+          if (delta - by < 1) {
+            scrollBy(delta)
+            capture()
+            return
+          }
           scrollBy(by)
+          capture()
           glide = window.requestAnimationFrame(step)
         }
 
@@ -914,7 +926,8 @@ const TrackVirtualList = Mount.makeStream(
           }
           if (!smooth || args.epoch !== epoch || reduced?.matches) {
             halt()
-            return scrollBy(toEnd())
+            scrollBy(toEnd())
+            return
           }
           keepAnchor()
           const delta = toEnd()
@@ -930,27 +943,31 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
+          const changed = scrollTop() !== seen
           if (movedByUser()) {
             halt()
             pinned = null
             if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
           }
           startScroll()
-          capture()
+          if (changed || anchor === null) capture()
           gap = Infinity
           report(null)
         }
 
         const bind = () => {
+          const prevFlip = flip
           flip = args.horizontal &&
               window.getComputedStyle(list).direction === "rtl"
             ? -1
             : 1
+          if (flip !== prevFlip) anchor = null
           const prevOwn = ownViewport
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
             viewport = next
+            anchor = null
             look()
             listening = new AbortController()
             const options = { signal: listening.signal, passive: true }
@@ -1018,20 +1035,22 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
-            if (pinned !== null) go(pinned, follow)
-            // Preserve a small scroll away from the end until the end moves away.
-            else if (
+            if (pinned !== null) {
+              go(pinned, follow)
+              capture()
+            } else if (
+              // Preserve a small scroll away from the end until the end moves away.
               args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
             ) {
               follow()
               gap = Infinity
+              capture()
             } else {
               halt()
-              keepAnchor()
+              if (!keepAnchor()) capture()
             }
-            capture()
             report(null)
           }
           epoch = args.epoch
@@ -1040,7 +1059,9 @@ const TrackVirtualList = Mount.makeStream(
 
         const go = (
           { index, offset, scrollTo }: Virtualizer.ScrollRequest,
-          end = () => scrollBy(toEnd())
+          end: () => void = () => {
+            scrollBy(toEnd())
+          }
         ) => {
           const view = box()
           if (index !== null) {

@@ -31,7 +31,8 @@ const layout = (
   page = false,
   listTop = 0,
   trailing = 0,
-  tall?: { readonly index: number; readonly size: number }
+  tall?: { readonly index: number; readonly size: number },
+  roundScroll = false
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -97,7 +98,7 @@ const layout = (
           get: top,
           set: (value: number) => {
             if (hidden) return
-            stored = value
+            stored = roundScroll ? Math.round(value) : value
             top()
           }
         })
@@ -229,7 +230,7 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { footer = false, inline, listTop = 0, ownViewport = false, page = false, tall, trailing }: {
+  { footer = false, inline, listTop = 0, ownViewport = false, page = false, roundScroll = false, tall, trailing }: {
     readonly footer?: boolean
     readonly listTop?: number
     readonly trailing?: number
@@ -237,12 +238,14 @@ const Steps = Effect.fnUntraced(function*(
     readonly tall?: { readonly index: number; readonly size: number }
     readonly ownViewport?: boolean
     readonly page?: boolean
+    /** Rounds scrollTop to whole pixels, as Chromium does at DPR 1. */
+    readonly roundScroll?: boolean
     /** Lays the list out sideways, in this direction. */
     readonly inline?: "ltr" | "rtl"
   } = {}
 ) {
   const geometry = yield* (inline === undefined
-    ? layout(page, listTop, trailing, tall)
+    ? layout(page, listTop, trailing, tall, roundScroll)
     : sideways(inline === "rtl"))
   const events: Array<VirtualListEvents> = []
   const Message = UiSchema.TaggedEnum({ Advanced: {} })
@@ -1148,5 +1151,78 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.isBelow(scrollTop(), end(1008))
       yield* settle
       assert.strictEqual(scrollTop(), end(1008))
+    }))
+
+  it.effect("keeps the first visible row in place as an offscreen row grows under whole-pixel scroll rounding", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+
+      // Upward drift case: ~0.57px per-frame padding shift rounded to whole pixels (+1px).
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const tall = { index: 15, size: itemSize }
+          const { events, item, scrollTo, scrollTop } = yield* Steps([
+            {
+              count: 16,
+              followEnd: { threshold: 48 },
+              scrollTo: { target: VirtualListScrollTarget.End() }
+            }
+          ], { roundScroll: true, tall })
+          // Scroll up past the followEnd threshold while keeping the last row in overscan
+          // and two unmeasured rows (0..1) above the rendered window (2..15).
+          scrollTo(160)
+          yield* tick
+          const initialTop = item(8).getBoundingClientRect().top
+          for (let frame = 0; frame < 19; frame++) {
+            tall.size += 4
+            notify(item(15))
+            yield* tick
+            assert.isAtMost(Math.abs(item(8).getBoundingClientRect().top - initialTop), 1)
+          }
+          assert.strictEqual(events.at(-1)?.atEnd, false)
+
+          // Manual scroll afterwards still moves and anchors cleanly.
+          scrollTo(scrollTop() - 20)
+          yield* tick
+          const movedTop = item(7).getBoundingClientRect().top
+          tall.size += 4
+          notify(item(15))
+          yield* tick
+          assert.isAtMost(Math.abs(item(7).getBoundingClientRect().top - movedTop), 1)
+
+          // Scrolling back within the threshold re-engages followEnd.
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(viewport.scrollHeight - viewport.clientHeight - 20)
+          yield* tick
+          tall.size += 40
+          notify(item(15))
+          yield* tick
+          assert.isAtMost(Math.abs(viewport.scrollHeight - viewport.clientHeight - scrollTop()), 1)
+          assert.strictEqual(events.at(-1)?.atEnd, true)
+        })
+      )
+
+      // Downward drift case: ~0.29px per-frame padding shift (<0.5px, skipped by scrollBy).
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const tall = { index: 15, size: itemSize }
+          const { item, scrollTo } = yield* Steps([
+            {
+              count: 16,
+              followEnd: { threshold: 48 },
+              scrollTo: { target: VirtualListScrollTarget.End() }
+            }
+          ], { roundScroll: true, tall })
+          scrollTo(160)
+          yield* tick
+          const initialTop = item(8).getBoundingClientRect().top
+          for (let frame = 0; frame < 10; frame++) {
+            tall.size += 2
+            notify(item(15))
+            yield* tick
+            assert.isAtMost(Math.abs(item(8).getBoundingClientRect().top - initialTop), 1)
+          }
+        })
+      )
     }))
 })
