@@ -6412,14 +6412,14 @@ export const withSpan: {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
   const fnArg = !dataFirst && typeof arguments[1] === "function" ? arguments[1] : undefined
-  const traceOptions = dataFirst
-    ? arguments[2]
-    : arguments[2]?.captureStackTrace !== undefined
-    ? arguments[2]
-    : fnArg
+  const captureStackTrace = dataFirst
+    ? arguments[2]?.captureStackTrace
+    : arguments[2]?.captureStackTrace ?? (fnArg ? undefined : arguments[1]?.captureStackTrace)
+  const captured = captureStackTrace === false
     ? undefined
-    : arguments[1]
-  const captured = addSpanStackTrace(traceOptions).captureStackTrace
+    : typeof captureStackTrace === "function"
+    ? captureStackTrace
+    : addSpanStackTrace(captureStackTrace !== undefined ? { captureStackTrace } : undefined).captureStackTrace
   const stack = typeof captured === "function" ? captured : constUndefined
   const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {

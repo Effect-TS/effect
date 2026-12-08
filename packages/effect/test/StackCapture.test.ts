@@ -187,6 +187,18 @@ describe("stack capture", { concurrent: false }, () => {
       0
     )
     assert.isUndefined(fromCallback?.stack())
+
+    let attributeReads = 0
+    const wrap = Effect.withSpan("lazy", {
+      get attributes() {
+        attributeReads++
+        return { key: "value" }
+      }
+    })
+    assert.strictEqual(attributeReads, 0)
+    const lazyFrame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
+    assert.isTrue(attributeReads > 0)
+    assert.match(lazyFrame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
   it("atom labels format the location once, on first read", () => {
