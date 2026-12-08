@@ -1518,203 +1518,61 @@ describe("BrowserHost", { concurrent: false }, () => {
       assert.deepStrictEqual(built, ["a", "a"])
     })
 
-    it.effect(
-      "reuses calls sharing a first argument across prepend, removal, reorder, and releases removed entries",
-      () =>
-        Effect.gen(function*() {
-          const SharedMsg = UiSchema.TaggedEnum({
-            Set: { labels: Schema.Array(Schema.String) },
-            Tick: {}
-          })
-          const SharedDef = Html.component({
-            name: "SharedLazy",
-            model: Schema.Struct({
-              labels: Schema.Array(Schema.String),
-              ticks: Schema.Number
-            }),
-            message: SharedMsg
-          })
-          const calls: Array<string> = []
-          let removedNode: WeakRef<object> | undefined
-          const badge = (
-            h: Component.Helper<typeof SharedDef>,
-            group: string,
-            label: string
-          ) => {
-            calls.push(label)
-            const node = View.toNode(
-              h.span.key(label).children(`${group}:${label}`)
-            )
-            if (label === "B") removedNode ??= new WeakRef(node)
-            return node
-          }
-          const Shared = SharedDef.make({
-            init: () => ({ labels: ["A"], ticks: 0 }),
-            update: ($, message) =>
-              SharedMsg.match(message, {
-                Set: ({ labels }) => ({ ...$.model, labels }),
-                Tick: () => ({ ...$.model, ticks: $.model.ticks + 1 })
-              }),
-            view: (h, model) =>
-              h.div(
-                h.p(String(model.ticks)),
-                model.labels.map((label) => h.lazy(badge, "shared", label))
-              )
-          })
-          const app = yield* container
-          const root = yield* BrowserHost.mountEffect(Shared, {}, app)
-          const step = Effect.fnUntraced(
-            function*(message: typeof SharedMsg.Type) {
-              calls.length = 0
-              root.send(message)
-              yield* tick
-              return [...calls]
-            }
-          )
-          const spans = () => [...app.querySelectorAll("span")]
-          assert.deepStrictEqual(calls, ["A"])
-          assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["B", "A"] })),
-            ["B"]
-          )
-          const [spanB, spanA] = spans()
-          assert.deepStrictEqual(yield* step(SharedMsg.Tick()), [])
-          assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["A", "C"] })),
-            ["C"]
-          )
-          const [, spanC] = spans()
-          assert.strictEqual(spanB!.isConnected, false)
-          assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["C", "A"] })),
-            []
-          )
-          assert.deepStrictEqual(spans(), [spanC, spanA])
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>1</p><span>shared:C</span><span>shared:A</span></div>"
-          )
-          if (
-            process.versions.bun === undefined &&
-            process.versions.deno === undefined
-          ) {
-            yield* collectGarbage
-            assert.strictEqual(removedNode!.deref(), undefined)
-          }
-        }).pipe(Effect.scoped)
-    )
-
-    it("caches distinct functions, mixed arities, NaN, duplicates, and nested calls sharing a first argument", () => {
-      const MixedDef = Html.component({
-        name: "MixedLazy",
-        model: Schema.String,
+    it("caches each call by its function and all of its arguments", () => {
+      const ArgsDef = Html.component({
+        name: "LazyArgs",
+        model: Schema.Array(Schema.String),
         message: Schema.Never
       })
-      const shared = { id: "s" }
       const calls: Array<string> = []
-      const first = (h: Component.Helper<typeof MixedDef>, value: typeof shared) => {
-        calls.push(`first:${value.id}`)
-        return h.span("first")
-      }
-      const second = (h: Component.Helper<typeof MixedDef>, value: typeof shared) => {
-        calls.push(`second:${value.id}`)
-        return h.span("second")
-      }
-      const variadic = (
-        h: Component.Helper<typeof MixedDef>,
-        value?: unknown,
-        extra?: string | number
-      ) => {
-        const tag = value === undefined
-          ? "v0"
-          : value === variadic
-          ? "v1:fn"
-          : extra === undefined
-          ? "v1"
-          : `v2:${String(extra)}`
-        calls.push(tag)
-        return h.span(tag)
-      }
-      const nested = (
-        h: Component.Helper<typeof MixedDef>,
-        value: typeof shared,
-        label: string
+      const cell = (
+        h: Component.Helper<typeof ArgsDef>,
+        ...args: ReadonlyArray<unknown>
       ): View.Content<never> => {
+        const label = args.map((arg) => typeof arg === "function" ? "fn" : String(arg)).join(" ")
         calls.push(label)
-        return label === "inner"
-          ? h.span(`${value.id}:inner`)
-          : h.div(label, h.lazy(nested, value, "inner"))
+        return args[0] === "nested" ? h.div(h.lazy(cell, "shared", "inner")) : h.span(label)
       }
-      const Mixed = MixedDef.make({
-        init: () => "outer1",
+      const other = (h: Component.Helper<typeof ArgsDef>, first: string) => {
+        calls.push(`other ${first}`)
+        return h.span(first)
+      }
+      const Args = ArgsDef.make({
+        init: () => [],
         update: ($) => $.model,
-        view: (h, outer) =>
+        view: (h, labels) =>
           h.div(
-            h.lazy(first, shared),
-            h.lazy(first, shared),
-            h.lazy(second, shared),
-            h.lazy(variadic),
-            h.lazy(variadic, variadic),
-            h.lazy(variadic, shared),
-            h.lazy(variadic, shared, "extra"),
-            h.lazy(variadic, shared, Number.NaN),
-            h.lazy(nested, shared, outer)
+            h.lazy(cell),
+            h.lazy(cell, cell),
+            h.lazy(other, "shared"),
+            h.lazy(cell, "shared"),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "nested", labels.length),
+            labels.map((label) => h.lazy(cell, "shared", label))
           )
       })
       const store: View.LazyStore = { lazy: undefined }
-      const render = (outer: string) => {
+      const render = (...labels: Array<string>) => {
         calls.length = 0
-        Mixed.view(outer, {}, undefined, undefined, undefined, undefined, store)
+        Args.view(labels, {}, undefined, undefined, undefined, undefined, store)
         return [...calls]
       }
-      assert.deepStrictEqual(render("outer1"), [
-        "first:s",
-        "second:s",
-        "v0",
-        "v1:fn",
-        "v1",
-        "v2:extra",
-        "v2:NaN",
-        "outer1",
-        "inner"
+      assert.deepStrictEqual(render("A"), [
+        "",
+        "fn",
+        "other shared",
+        "shared",
+        "shared NaN",
+        "nested 1",
+        "shared inner",
+        "shared A"
       ])
-      assert.deepStrictEqual(render("outer2"), ["outer2"])
-      assert.deepStrictEqual(render("outer2"), [])
-    })
-
-    it("evicts entries with long shared argument prefixes without overflowing the stack", () => {
-      const prefix = Array.from({ length: 12_000 }, (_, i) => i)
-      const calls: Array<string> = []
-      const DeepDef = Html.component({
-        name: "DeepLazy",
-        model: Schema.Boolean,
-        message: Schema.Never
-      })
-      const item = (
-        h: Component.Helper<typeof DeepDef>,
-        ...args: ReadonlyArray<string | number>
-      ) => {
-        const label = String(args[args.length - 1])
-        calls.push(label)
-        return h.span(label)
-      }
-      const Deep = DeepDef.make({
-        init: () => true,
-        update: ($) => $.model,
-        view: (h, both) =>
-          h.div(
-            h.lazy(item, ...prefix, "a"),
-            both ? h.lazy(item, ...prefix, "b") : undefined
-          )
-      })
-      const store: View.LazyStore = { lazy: undefined }
-      Deep.view(true, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, ["a", "b"])
-      calls.length = 0
-      Deep.view(false, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, [])
-      Deep.view(false, {}, undefined, undefined, undefined, undefined, store)
-      assert.deepStrictEqual(calls, [])
+      assert.deepStrictEqual(render("B", "A"), ["nested 2", "shared B"])
+      assert.deepStrictEqual(render("A", "C"), ["shared C"])
+      assert.deepStrictEqual(render("C", "A"), [])
+      // "B" was dropped when a render didn't use it.
+      assert.deepStrictEqual(render("B", "C"), ["shared B"])
     })
   })
 

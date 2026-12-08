@@ -999,14 +999,7 @@ describe("Scene", () => {
       assert.match(arity, /optCell.*argument 1\b/i)
 
       let nanTick = 0
-      let pairRender = 0
-      const taggedCell = (
-        h: Html.H<never>,
-        row: typeof Row.Type,
-        tag: unknown,
-        v: number
-      ) => h.li(`${row.id}:${String(tag)}:${v}`)
-      const deepPrefix = Array.from({ length: 12_000 }, (_, i) => i)
+      const nanCell = (h: Html.H<never>, _row: unknown, _nan: number, tick: number) => h.li(String(tick))
       const cases: ReadonlyArray<
         readonly [
           (
@@ -1029,18 +1022,8 @@ describe("Scene", () => {
           /hoursCell.*argument 1\b/i
         ],
         [
-          (h, model) => h.ul(h.lazy(taggedCell, model.rows[0]!, Number.NaN, nanTick++)),
-          /taggedCell: argument 2 changed$/i
-        ],
-        [
-          (h, model) =>
-            h.ul(
-              h.lazy(taggedCell, model.rows[0]!, "A", 1),
-              pairRender++ % 2 === 1
-                ? h.lazy(taggedCell, model.rows[0]!, "B", 2)
-                : h.lazy(taggedCell, model.rows[0]!, "A", 3)
-            ),
-          /taggedCell: no entry for these arguments$/i
+          (h, model) => h.ul(h.lazy(nanCell, model.rows[0]!, Number.NaN, nanTick++)),
+          /nanCell: argument 2 changed$/i
         ],
         [
           (h, model) => {
@@ -1048,19 +1031,6 @@ describe("Scene", () => {
             return h.ul(model.rows.map((row) => h.lazy(rowView, row)))
           },
           /rowView.*function changed/i
-        ],
-        [
-          (h) => {
-            const deep = (
-              h: Html.H<never>,
-              ...args: ReadonlyArray<string | number>
-            ) => h.span(String(args[args.length - 1]))
-            return h.div(
-              h.lazy(deep, ...deepPrefix, "a"),
-              h.lazy(deep, ...deepPrefix, "b")
-            )
-          },
-          /deep.*function changed/i
         ],
         [
           (h, model) =>

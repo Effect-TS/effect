@@ -793,8 +793,9 @@ export class SceneCursor extends Cursor {
       throw new Error(`${step}: the view didn't call h.lazy`)
     }
     const counts = new Map<string, number>()
-    lazies.missed = (rootSlot, slot, fn, args, depth) => {
-      const reason = classifyLazyMiss(rootSlot, slot, lazies.round, fn, args, depth)
+    const previous = [...lazies.used]
+    lazies.missed = (fn, args) => {
+      const reason = classifyLazyMiss(previous, lazies.round, fn, args)
       counts.set(reason, (counts.get(reason) ?? 0) + 1)
     }
     engine.viewOfFields(this.state, shared, store, collected)
@@ -812,70 +813,45 @@ export class SceneCursor extends Cursor {
 
 const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
-const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+const firstKey = (fn: Function, args: ReadonlyArray<unknown>): unknown => args.length === 0 ? fn : args[0]
 
-const hasUnusedEntry = (
-  slot: View.LazySlot | undefined,
-  round: number,
-  excludeFn?: Function
-): boolean => {
-  if (slot === undefined) return false
-  const stack: Array<View.LazySlot> = [slot]
-  while (stack.length > 0) {
-    const current = stack.pop()!
-    if (!(current instanceof Map)) {
-      if (current.round !== round && (excludeFn === undefined || current.fn !== excludeFn)) {
-        return true
-      }
-      continue
-    }
-    for (const child of current.values()) stack.push(child)
-  }
-  return false
-}
-
+// Compares the call with the closest of the last render's calls, unused so far, sharing its first argument.
 const classifyLazyMiss = (
-  rootSlot: View.LazySlot | undefined,
-  slot: View.LazySlot | undefined,
+  previous: ReadonlyArray<View.LazyEntry>,
   round: number,
   fn: Function,
-  args: ReadonlyArray<unknown>,
-  depth: number
+  args: ReadonlyArray<unknown>
 ): string => {
   const name = fnName(fn)
-  if (slot === undefined) {
-    return args.length === 0
-      ? `${name}: no entry (function identity changed or not called on first render)`
-      : `${name}: no entry for first argument`
-  }
-  if (!(slot instanceof Map)) {
-    if (slot.round !== round) {
-      if (slot.fn !== fn) return `${name}: function changed`
-      const changed: Array<number> = []
-      const length = Math.max(slot.args.length, args.length)
-      for (let i = 0; i < length; i++) {
-        if (
-          i >= slot.args.length ||
-          i >= args.length ||
-          !sameValueZero(args[i], slot.args[i])
-        ) {
-          changed.push(i)
-        }
-      }
-      return changed.length === 1
-        ? `${name}: argument ${changed[0]} changed`
-        : `${name}: arguments ${changed.join(", ")} changed`
+  const key = firstKey(fn, args)
+  let functionChanged = false
+  let closest: Array<number> | undefined
+  for (const entry of previous) {
+    if (entry.round === round || firstKey(entry.fn, entry.args) !== key) continue
+    if (entry.fn !== fn) {
+      functionChanged = true
+      continue
     }
-    return hasUnusedEntry(rootSlot, round, fn)
-      ? `${name}: function changed`
-      : `${name}: no entry for these arguments`
+    const changed: Array<number> = []
+    const length = Math.max(entry.args.length, args.length)
+    for (let i = 0; i < length; i++) {
+      const a = args[i]
+      const b = entry.args[i]
+      if (i >= entry.args.length || i >= args.length || (a !== b && (a === a || b === b))) {
+        changed.push(i)
+      }
+    }
+    if (closest === undefined || changed.length < closest.length) closest = changed
   }
-  if (depth >= 2 && hasUnusedEntry(slot, round)) {
-    return `${name}: argument ${depth - 1} changed`
+  if (closest !== undefined) {
+    return closest.length === 1
+      ? `${name}: argument ${closest[0]} changed`
+      : `${name}: arguments ${closest.join(", ")} changed`
   }
-  return hasUnusedEntry(rootSlot, round, fn)
-    ? `${name}: function changed`
-    : `${name}: no entry for these arguments`
+  if (functionChanged) return `${name}: function changed`
+  return args.length === 0
+    ? `${name}: no entry (function identity changed or not called on first render)`
+    : `${name}: no entry for first argument`
 }
 
 const describeInteraction = (state: engine.State<any, any, any, any>): string =>
