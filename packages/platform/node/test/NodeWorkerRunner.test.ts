@@ -70,15 +70,18 @@ describe("NodeWorkerRunner", () => {
     Effect.gen(function*() {
       const child = ChildProcess.fork(runMainFixture, { execArgv: [] })
       yield* Effect.addFinalizer(() => Effect.sync(() => child.kill("SIGKILL")))
-      const exited = Deferred.makeUnsafe<void>()
-      child.once("exit", () => Deferred.doneUnsafe(exited, Exit.void))
+      const exited = Deferred.makeUnsafe<readonly [number | null, NodeJS.Signals | null]>()
+      child.once("exit", (code, signal) => Deferred.doneUnsafe(exited, Exit.succeed([code, signal] as const)))
       yield* Effect.callback<void>((resume) => {
         child.once("message", () => resume(Effect.void))
       })
 
+      child.send([0, undefined])
       child.disconnect()
 
-      yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10)))
+      const [code, signal] = yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10)))
+      assert.strictEqual(code, 0)
+      assert.isNull(signal)
     }), { timeout: 20_000 })
 
   it.live("fails a worker that cannot be spawned before CloseTimeout", () =>

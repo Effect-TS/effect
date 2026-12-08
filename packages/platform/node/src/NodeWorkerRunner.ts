@@ -23,6 +23,11 @@ import { WorkerError, WorkerReceiveError, WorkerSpawnError } from "effect/worker
 import * as WorkerRunner from "effect/workers/WorkerRunner"
 import * as WorkerThreads from "node:worker_threads"
 
+const isChannelClosedError = (error: NodeJS.ErrnoException): boolean =>
+  error.code === "ERR_IPC_CHANNEL_CLOSED" ||
+  error.code === "EPIPE" ||
+  error.code === "ECONNRESET"
+
 /**
  * Provides the `WorkerRunnerPlatform` for code running inside a Node worker
  * thread or child process, routing parent messages to the registered handler
@@ -46,7 +51,11 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
         ? (_portId: number, message: any, transfers?: any) => parentPort.postMessage(message, transfers)
         : (_portId: number, message: any, _transfers?: any) => {
           if (process.connected) {
-            process.send!(message)
+            process.send!(message, (error) => {
+              if (error && !isChannelClosedError(error)) {
+                process.emit("error", error)
+              }
+            })
           }
         }
       const sendUnsafe = (_portId: number, message: O, transfers?: ReadonlyArray<unknown>) =>

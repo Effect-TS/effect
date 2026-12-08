@@ -6,5 +6,5 @@ import * as WorkerRunner from "effect/workers/WorkerRunner"
 Effect.gen(function*() {
   const platform = yield* WorkerRunner.WorkerRunnerPlatform
   const runner = yield* platform.start()
-  yield* runner.run(() => Effect.void)
+  yield* runner.run((portId) => runner.send(portId, undefined))
 }).pipe(Effect.provide(NodeWorkerRunner.layer), NodeRuntime.runMain)
