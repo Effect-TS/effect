@@ -1,20 +1,33 @@
 import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect, Option, Result, SchemaGetter, SchemaIssue } from "effect"
-import { assertEquals, assertSome, deepStrictEqual } from "../utils/assert.ts"
+import { assertSome, deepStrictEqual } from "../utils/assert.ts"
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
 
-// Pass `assertEquals` for FormData / URLSearchParams: Node's `deepStrictEqual`
-// cannot see their entries.
-function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>, equals: typeof deepStrictEqual = deepStrictEqual) {
+function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
   return async (input: E, expected: T) => {
-    const r = await Effect.runPromise(
-      SchemaGetter.run(getter, Option.some(input), {}).pipe(
-        Effect.mapError(formatIssue),
-        Effect.result
-      )
+    deepStrictEqual(await run(getter, input), Result.succeed(Option.some(expected)))
+  }
+}
+
+function run<T, E>(getter: SchemaGetter.Getter<T, E>, input: E) {
+  return Effect.runPromise(
+    SchemaGetter.run(getter, Option.some(input), {}).pipe(
+      Effect.mapError(formatIssue),
+      Effect.result
     )
-    equals(r, Result.succeed(Option.some(expected)))
+  )
+}
+
+// Node's `deepStrictEqual` cannot see FormData / URLSearchParams entries, so
+// compare them explicitly, keeping order and repeated keys.
+function makeEntriesAsserts<T extends FormData | URLSearchParams, E>(getter: SchemaGetter.Getter<T, E>) {
+  return async (input: E, expected: T) => {
+    const r = await run(getter, input)
+    assert(Result.isSuccess(r) && Option.isSome(r.success))
+    const actual = r.success.value
+    assert.strictEqual(actual.constructor, expected.constructor)
+    deepStrictEqual(Array.from(actual.entries()), Array.from(expected.entries()))
   }
 }
 
@@ -318,7 +331,7 @@ describe("SchemaGetter", () => {
 
   describe("decodeFormData / encodeFormData", () => {
     const decoding = makeAsserts(SchemaGetter.decodeFormData())
-    const encoding = makeAsserts(SchemaGetter.encodeFormData(), assertEquals)
+    const encoding = makeEntriesAsserts(SchemaGetter.encodeFormData())
 
     it("should support multiple values for the same key", async () => {
       const formData = new FormData()
@@ -531,7 +544,7 @@ describe("SchemaGetter", () => {
 
   describe("decodeURLSearchParams / encodeURLSearchParams", () => {
     const decoding = makeAsserts(SchemaGetter.decodeURLSearchParams())
-    const encoding = makeAsserts(SchemaGetter.encodeURLSearchParams(), assertEquals)
+    const encoding = makeEntriesAsserts(SchemaGetter.encodeURLSearchParams())
 
     it("should support multiple values for the same key", async () => {
       const urlSearchParams = new URLSearchParams("a=1&a=2")

@@ -528,9 +528,14 @@ const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
   const ownOnly = mayInheritIndices(arr)
   for (let i = 0; i < arr.length; i++) {
-    // With `ownOnly`, presence is checked first so a hole never reads an
-    // inherited value or getter.
-    h = combineDataFirst(h, (ownOnly || arr[i] === undefined) && !Object.hasOwn(arr, i) ? holeHash : hash(arr[i]))
+    // Each index is read at most once; with `ownOnly`, presence is checked
+    // first so a hole never reads an inherited value or getter.
+    if (ownOnly) {
+      h = combineDataFirst(h, Object.hasOwn(arr, i) ? hash(arr[i]) : holeHash)
+    } else {
+      const element = arr[i]
+      h = combineDataFirst(h, element === undefined && !Object.hasOwn(arr, i) ? holeHash : hash(element))
+    }
   }
   return optimize(h)
 }

@@ -515,6 +515,18 @@ describe("Equal.equals", () => {
       const throwing = Object.setPrototypeOf(new Array(1), throwingProto)
       assert.isTrue(Equal.equals(throwing, new Array(1)))
       assert.strictEqual(Hash.hash(throwing), Hash.hash(new Array(1)))
+      // An own index getter is read once.
+      const readOnce = () => {
+        let reads = 0
+        return Object.defineProperty([0], 0, {
+          get() {
+            if (reads++ > 0) throw new Error("read twice")
+            return 7
+          }
+        })
+      }
+      assert.isTrue(Equal.equals(readOnce(), [7]))
+      assert.strictEqual(Hash.hash(readOnce()), Hash.hash([7]))
     })
   })
 
