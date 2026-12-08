@@ -45,9 +45,27 @@ const jsonResponse = (
 describe("WeatherService", () => {
   it.effect("fetches geocoding and forecast data for a zip code", () =>
     Effect.gen(function*() {
+      let geocodeParams: Record<string, unknown> | undefined
       const weather = yield* WeatherService.use((service) =>
         service.fetchByZipCode(" 90210 ")
+      ).pipe(
+        Effect.provide(
+          layerWithHttp((request) =>
+            Effect.sync(() => {
+              if (request.url.includes("geocoding")) {
+                geocodeParams = Object.fromEntries(request.urlParams)
+                return jsonResponse(request, mockGeocodingResponse)
+              }
+              if (request.url.includes("forecast")) {
+                return jsonResponse(request, mockWeatherResponse)
+              }
+              throw new Error(`Unexpected request URL: ${request.url}`)
+            })
+          )
+        )
       )
+      assert.strictEqual(geocodeParams?.name, "90210")
+      assert.strictEqual(geocodeParams?.countryCode, "US")
       assert.deepStrictEqual(weather, {
         zipCode: "90210",
         temperature: 72,
@@ -57,21 +75,7 @@ describe("WeatherService", () => {
         locationName: "Beverly Hills",
         region: "California"
       })
-    }).pipe(
-      Effect.provide(
-        layerWithHttp((request) =>
-          Effect.sync(() => {
-            if (request.url.includes("geocoding")) {
-              return jsonResponse(request, mockGeocodingResponse)
-            }
-            if (request.url.includes("forecast")) {
-              return jsonResponse(request, mockWeatherResponse)
-            }
-            throw new Error(`Unexpected request URL: ${request.url}`)
-          })
-        )
-      )
-    ))
+    }))
 
   it.effect("rejects a blank zip code without issuing HTTP requests", () =>
     Effect.gen(function*() {
@@ -103,6 +107,25 @@ describe("WeatherService", () => {
       Effect.provide(
         layerWithHttp((request) =>
           Effect.succeed(jsonResponse(request, { results: [] }))
+        )
+      )
+    ))
+
+  it.effect("reports Failed to fetch weather data on geocoder HTTP error", () =>
+    Effect.gen(function*() {
+      const error = yield* WeatherService.use((service) =>
+        service.fetchByZipCode("90210")
+      ).pipe(Effect.flip)
+      assert.strictEqual(error.message, "Failed to fetch weather data")
+    }).pipe(
+      Effect.provide(
+        layerWithHttp((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(null, { status: 429 })
+            )
+          )
         )
       )
     ))

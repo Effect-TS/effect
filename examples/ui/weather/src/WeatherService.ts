@@ -44,9 +44,11 @@ const weatherCodeToDescription = (code: number): string => {
     case 0:
       return "Clear sky"
     case 1:
+      return "Mainly clear"
     case 2:
-    case 3:
       return "Partly cloudy"
+    case 3:
+      return "Overcast"
     case 45:
     case 48:
       return "Foggy"
@@ -54,6 +56,9 @@ const weatherCodeToDescription = (code: number): string => {
     case 53:
     case 55:
       return "Drizzle"
+    case 56:
+    case 57:
+      return "Freezing drizzle"
     case 61:
     case 63:
     case 65:
@@ -108,13 +113,16 @@ export class WeatherService extends Context.Service<WeatherService, {
               name: trimmed,
               count: "1",
               language: "en",
+              countryCode: "US",
               format: "json"
             })
           )
           const geocodeResponse = yield* client.execute(geocodeRequest)
 
           if (geocodeResponse.status !== 200) {
-            return yield* new WeatherError({ message: "Location not found" })
+            return yield* new WeatherError({
+              message: "Failed to fetch weather data"
+            })
           }
 
           const geocodeData = yield* decodeGeocoding(geocodeResponse)
