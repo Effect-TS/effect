@@ -467,24 +467,27 @@ export const make = Effect.fnUntraced(function*<
                   )
                 const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> => {
                   const saveOnce = Effect.as(save(exit), false)
-                  // A failed save may still have committed (e.g. lost COMMIT ack),
-                  // so look for a stored reply before saving again.
-                  const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect.flatMap(
-                    readStoredExit(requestId),
-                    (stored) =>
-                      stored
-                        ? Effect.succeed(true)
-                        : Effect.andThen(
-                          restartDelay,
-                          // Shutdown or shard release can start during the delay while the
-                          // shard lock is still held, so check local ownership before saving.
-                          Effect.suspend(() =>
-                            isOwner() ? Effect.catchTag(saveOnce, "PersistenceError", () => recover) : notAssigned
-                          )
-                        )
-                  )
                   // Only recovery races retirement: a draining entity still saves its replies.
-                  return Effect.catchTag(saveOnce, "PersistenceError", () => untilRetired(recover)).pipe(
+                  return Effect.catchTag(saveOnce, "PersistenceError", () => {
+                    // A failed save may still have committed (e.g. lost COMMIT ack),
+                    // so look for a stored reply before saving again.
+                    const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect
+                      .flatMap(
+                        readStoredExit(requestId),
+                        (stored) =>
+                          stored
+                            ? Effect.succeed(true)
+                            : Effect.andThen(
+                              restartDelay,
+                              // Shutdown or shard release can start during the delay while the
+                              // shard lock is still held, so check local ownership before saving.
+                              Effect.suspend(() =>
+                                isOwner() ? Effect.catchTag(saveOnce, "PersistenceError", () => recover) : notAssigned
+                              )
+                            )
+                      )
+                    return untilRetired(recover)
+                  }).pipe(
                     Effect.matchEffect({
                       onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
                       onFailure: (error) =>

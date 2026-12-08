@@ -2669,28 +2669,20 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       let saves = 0
       const scope = yield* Scope.make()
       const context = yield* Layer.buildWithScope(
-        TransactionEntity.toLayer(
-          TransactionEntity.of({ run: ({ payload }) => runOrFail([], payload.id) }),
-          { disableFatalDefects: true, defectRetryPolicy: Schedule.spaced(1000) }
-        ).pipe(
-          Layer.provideMerge(Sharding.layer),
-          // Hold shutdown open while this runner still holds its shard locks.
-          Layer.updateService(RunnerStorage.RunnerStorage, (storage) => ({
-            ...storage,
-            unregister: (address) => Effect.andThen(unregistered.await, storage.unregister(address))
-          })),
-          Layer.provide(RunnerStorage.layerMemory),
-          Layer.provide(RunnerHealth.layerNoop),
-          Layer.provide(Runners.layerNoop),
-          Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
-            ...storage,
+        TransactionSharding(
+          TransactionEntity.toLayer(
+            TransactionEntity.of({ run: ({ payload }) => runOrFail([], payload.id) }),
+            { disableFatalDefects: true, defectRetryPolicy: Schedule.spaced(1000) }
+          ),
+          () => ({
             saveReply: () => {
               saves++
               return Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" })))
             }
-          })),
-          Layer.provideMerge(MessageStorage.layerMemory),
-          Layer.provide(TestShardingConfig)
+          }),
+          undefined,
+          // Hold shutdown open while this runner still holds its shard locks.
+          (storage) => ({ unregister: (address) => Effect.andThen(unregistered.await, storage.unregister(address)) })
         ),
         scope
       )
@@ -2743,10 +2735,12 @@ const recordAttempt = (calls: Array<string>, id: string, failures: number): Effe
 const TransactionSharding = <R>(
   entityLayer: Layer.Layer<never, never, R>,
   override?: (storage: MessageStorage.MessageStorage["Service"]) => Partial<MessageStorage.MessageStorage["Service"]>,
-  wrap: RollbackWrap = (transaction) => transaction
+  wrap: RollbackWrap = (transaction) => transaction,
+  runnerOverride?: (storage: RunnerStorage.RunnerStorage["Service"]) => Partial<RunnerStorage.RunnerStorage["Service"]>
 ) =>
   entityLayer.pipe(
     Layer.provideMerge(Sharding.layer),
+    Layer.updateService(RunnerStorage.RunnerStorage, (storage) => ({ ...storage, ...runnerOverride?.(storage) })),
     Layer.provide(RunnerStorage.layerMemory),
     Layer.provide(RunnerHealth.layerNoop),
     Layer.provide(Runners.layerNoop),
