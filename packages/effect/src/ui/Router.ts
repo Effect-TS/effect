@@ -89,7 +89,9 @@ import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
+import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -891,26 +893,49 @@ export const awaitPrefetch = <U extends Routes>(
 export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
-): Subscription.Subscription<Msg, Router> =>
-  Subscription.make(
-    "effect/ui/Router/blocked",
-    key,
-    (key) =>
-      // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
-      Stream.map(
-        Stream.callback<Attempt, never, Router>((queue) =>
-          Router.use((router) =>
-            router.block(
-              key,
-              f && ((attempt) => {
-                Queue.offerUnsafe(queue, attempt)
-              })
+): Subscription.Subscription<Msg, Router> => {
+  const subscription: Subscription.Subscription<Msg, Router> & services.Direct = {
+    ...Subscription.make(
+      "effect/ui/Router/blocked",
+      key,
+      (key) =>
+        // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
+        Stream.map(
+          Stream.callback<Attempt, never, Router>((queue) =>
+            Router.use((router) =>
+              router.block(
+                key,
+                f && ((attempt) => {
+                  Queue.offerUnsafe(queue, attempt)
+                })
+              )
             )
-          )
-        ),
-        (attempt) => f!(attempt)
-      )
-  )
+          ),
+          (attempt) => f!(attempt)
+        )
+    ),
+    // Built-in Routers implement `block` synchronously; release in `close` so a same-update `Router.Retry` succeeds.
+    [services.direct]: (context, emit, fail) => {
+      const router = Context.get(context as Context.Context<Router>, Router)
+      if (!engines.has(router)) return undefined
+      const onAttempt = f && ((attempt: Attempt) => {
+        let message: Msg
+        try {
+          message = f(attempt)
+        } catch (error) {
+          // A throwing `f` fails the Subscription, not the navigation.
+          return fail(Cause.die(error))
+        }
+        emit(message, constVoid)
+      })
+      const scope = Scope.makeUnsafe()
+      // Match the Stream on `onBlocked` throws: fail on acquire, ignore on release.
+      const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
+      return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
+    }
+  }
+  return subscription
+}
 
 /**
  * Everything a Router Layer provides.
