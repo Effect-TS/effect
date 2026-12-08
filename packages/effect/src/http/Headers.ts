@@ -1040,9 +1040,9 @@ const formatLinkParam = (name: string, value: string): string => {
  *
  * **Gotchas**
  *
- * String targets and parameter names are written as given. They must not
- * contain `>`, line breaks or other characters that are invalid in a header
- * value.
+ * The serialized `target` (including a `URL`'s `href`) and parameter names are
+ * written as given. They must not contain `>`, line breaks or other characters
+ * that are invalid in a header value.
  *
  * **Example** (Writing canonical and alternate links)
  *
@@ -1063,7 +1063,8 @@ const formatLinkParam = (name: string, value: string): string => {
  */
 export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
-    let out = `<${typeof link.target === "string" ? link.target : link.target.href}>`
+    const target = link.target
+    let out = `<${typeof target === "string" ? target : target.href}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
     for (const [name, value] of Object.entries(link.params ?? {})) {
       if (name.toLowerCase() !== "rel") out += `; ${formatLinkParam(name, value)}`
