@@ -474,7 +474,14 @@ export const make = Effect.fnUntraced(function*<
                     (stored) =>
                       stored
                         ? Effect.succeed(true)
-                        : Effect.andThen(restartDelay, Effect.catchTag(saveOnce, "PersistenceError", () => recover))
+                        : Effect.andThen(
+                          restartDelay,
+                          // Shutdown or shard release can start during the delay while the
+                          // shard lock is still held, so check local ownership before saving.
+                          Effect.suspend(() =>
+                            isOwner() ? Effect.catchTag(saveOnce, "PersistenceError", () => recover) : notAssigned
+                          )
+                        )
                   )
                   // Only recovery races retirement: a draining entity still saves its replies.
                   return Effect.catchTag(saveOnce, "PersistenceError", () => untilRetired(recover)).pipe(

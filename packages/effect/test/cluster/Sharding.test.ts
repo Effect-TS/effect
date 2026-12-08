@@ -2661,6 +2661,49 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       )
       yield* advanceUntil(Fiber.join(shutdown))
     }))
+
+  it.effect("stops saving a reply when shutdown starts during the retry delay", () =>
+    Effect.gen(function*() {
+      const unregistered = Latch.makeUnsafe()
+      const failed = Latch.makeUnsafe()
+      let saves = 0
+      const scope = yield* Scope.make()
+      const context = yield* Layer.buildWithScope(
+        TransactionEntity.toLayer(
+          TransactionEntity.of({ run: ({ payload }) => runOrFail([], payload.id) }),
+          { disableFatalDefects: true, defectRetryPolicy: Schedule.spaced(1000) }
+        ).pipe(
+          Layer.provideMerge(Sharding.layer),
+          // Hold shutdown open while this runner still holds its shard locks.
+          Layer.updateService(RunnerStorage.RunnerStorage, (storage) => ({
+            ...storage,
+            unregister: (address) => Effect.andThen(unregistered.await, storage.unregister(address))
+          })),
+          Layer.provide(RunnerStorage.layerMemory),
+          Layer.provide(RunnerHealth.layerNoop),
+          Layer.provide(Runners.layerNoop),
+          Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
+            ...storage,
+            saveReply: () => {
+              saves++
+              return Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" })))
+            }
+          })),
+          Layer.provideMerge(MessageStorage.layerMemory),
+          Layer.provide(TestShardingConfig)
+        ),
+        scope
+      )
+      const client = (yield* TransactionEntity.client.pipe(Effect.provide(context)))("1")
+      yield* Effect.forkChild(Effect.provide(client.run({ id: "typed" }), context))
+      yield* advanceUntil(failed.await)
+
+      const shutdown = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
+      yield* TestClock.adjust(2000)
+      assert.strictEqual(saves, 1)
+      yield* unregistered.open
+      yield* advanceUntil(Fiber.join(shutdown))
+    }))
 })
 
 // Marked retryable, but not a `SqlError`.
