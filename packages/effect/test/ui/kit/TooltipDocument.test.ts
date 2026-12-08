@@ -294,21 +294,27 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       const inside = iframeIn(popup)
       const outside = iframeIn(yield* container)
       const shadowed = iframeIn((yield* container).attachShadow({ mode: "open" }))
-      // Chromium keeps routing moves inside the frame to its own document, so
-      // the parent hears only `pointerover` on the iframe.
-      const enter = (frame: Element, from: Element) => {
-        const event = new PointerEvent("pointerover", {
+      const hostOf = (node: Element) => (node.getRootNode() as Partial<ShadowRoot>).host ?? node
+      const enter = (frame: Element, from: Element, leave?: () => void) => {
+        const out = new PointerEvent("pointerout", {
           bubbles: true,
           composed: true,
           pointerType: "mouse",
-          relatedTarget: from
+          relatedTarget: hostOf(frame)
         })
-        retarget(event, frame)
-        frame.dispatchEvent(event)
+        retarget(out, from)
+        from.dispatchEvent(out)
+        leave?.()
+        const over = new PointerEvent("pointerover", {
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse",
+          relatedTarget: hostOf(from)
+        })
+        retarget(over, frame)
+        frame.dispatchEvent(over)
       }
 
-      // The consumer opened it: entering an iframe from elsewhere keeps it
-      // open, while a first exit straight from the popup closes it.
       enter(outside, document.body)
       yield* tick
       assert.isTrue(open())
@@ -316,7 +322,6 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(open())
 
-      // Popup -> inside iframe keeps it open; -> iframe in a sibling shadow root closes it.
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(popup, "mousemove", 480, 360)
@@ -327,7 +332,6 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(open())
 
-      // Safe triangle -> outside iframe closes it.
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(trigger, "mouseenter", 430, 310)
@@ -339,30 +343,16 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(open())
 
-      // Trigger -> outside iframe closes it.
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(trigger, "mouseenter", 430, 310)
-      mouse(trigger, "mouseleave", 430, 310)
-      enter(outside, trigger)
+      enter(outside, trigger, () => mouse(trigger, "mouseleave", 430, 310))
       yield* tick
       assert.isFalse(open())
 
-      // Shadow-root popup -> outer iframe on a first exit: Chromium retargets
-      // `pointerover.relatedTarget` to the shadow host.
-      const host = yield* container
-      const shadow = host.attachShadow({ mode: "open" })
+      const shadow = (yield* container).attachShadow({ mode: "open" })
       const shadowRoot = yield* mountPage(8, false, undefined, shadow)
-      const shadowPopup = shadow.getElementById("popup")!
-      const out = new PointerEvent("pointerout", {
-        bubbles: true,
-        composed: true,
-        pointerType: "mouse",
-        relatedTarget: outside
-      })
-      retarget(out, shadowPopup)
-      shadowPopup.dispatchEvent(out)
-      enter(outside, host)
+      enter(outside, shadow.getElementById("popup")!)
       yield* tick
       assert.isFalse(shadowRoot.model()!.open)
     }).pipe(Effect.scoped))
