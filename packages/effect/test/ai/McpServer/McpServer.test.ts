@@ -4118,6 +4118,10 @@ describe("McpServer", () => {
         const missingHeader = yield* harness.post(callTool("Inspect"))
         strictEqual(missingHeader.status, 400)
         strictEqual(yield* errorCode(missingHeader), McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE)
+        strictEqual(
+          yield* errorCode(yield* harness.post([{ jsonrpc: "2.0", id: 1, method: "ping" }])),
+          McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE
+        )
       }))
 
     it.effect("rejects session-bound methods and sends no log or list-change notifications", () =>

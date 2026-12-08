@@ -537,12 +537,14 @@ export const make = Effect.fnUntraced(function*(
             if (admission._tag === "Rejected") {
               return reject(admission.status, admission.error)
             }
-            if (
-              isStatelessVersion(headers) ||
+            const unbatchable = isStatelessVersion(headers) ||
               input.some(hasRequestProtocolVersion) ||
-              input.some((message) => Predicate.hasProperty(message, "method") && message.method === "initialize") ||
-              admission.binding?.protocol.runtime.transport.jsonRpc.acceptsBatches !== true
-            ) {
+              input.some((message) => Predicate.hasProperty(message, "method") && message.method === "initialize")
+            if (!unbatchable && statelessHttp && admission.binding === undefined) {
+              // No header and no configured 2025-03-26 adapter, as for a single message.
+              return reject(400, unsupportedProtocolVersion(DEFAULT_HTTP_PROTOCOL_VERSION))
+            }
+            if (unbatchable || admission.binding?.protocol.runtime.transport.jsonRpc.acceptsBatches !== true) {
               return reject(
                 400,
                 new PublicMcpSchema.InvalidRequest({
@@ -752,7 +754,8 @@ export const make = Effect.fnUntraced(function*(
           subscribe: stateful.subscribe,
           unsubscribe: stateful.unsubscribe,
           clientNotification: Effect.fnUntraced(function*(notification, clientId) {
-            if (notification._tag === "Initialized") {
+            // HTTP delivery reads clientStates; stateless HTTP keeps no record of the client.
+            if (notification._tag === "Initialized" && !statelessHttp) {
               stateful.markInitialized(clientId)
             }
           })
