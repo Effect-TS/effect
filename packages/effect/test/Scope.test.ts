@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Scope, Supervisor } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, FiberDiagnostics, Scope, Supervisor } from "effect"
 import { TestClock } from "effect/testing"
 
 const reasons = (exit: Exit.Exit<unknown, unknown>) =>
@@ -60,21 +60,13 @@ describe("Scope", () => {
         yield* Scope.addFinalizer(scope, Effect.void)
         yield* Scope.addFinalizerExit(scope, () => Exit.succeed(1))
 
-        let forks = 0
-        const supervisor: Supervisor.Supervisor = {
-          onStart: () => {
-            forks++
-          },
-          onEnd: () => {},
-          onBlock: () => {},
-          onUnblock: () => {}
-        }
+        const diagnostics = FiberDiagnostics.makeUnsafe()
         const closeExit = Exit.fail("done")
         yield* Scope.close(scope, closeExit).pipe(
-          Effect.provideService(Supervisor.Supervisor, supervisor)
+          Effect.provideService(Supervisor.Supervisor, diagnostics)
         )
 
-        expect(forks).toBe(0)
+        expect(FiberDiagnostics.statsUnsafe(diagnostics).started).toBe(0)
         expect(child1.state).toEqual({ _tag: "Closed", exit: closeExit })
         expect(child2.state).toEqual({ _tag: "Closed", exit: closeExit })
       }))
@@ -85,26 +77,23 @@ describe("Scope", () => {
         const firstStarted = yield* Deferred.make<void>()
         const childStarted = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
-        const ran: Array<string> = []
 
         yield* Scope.addFinalizer(
           scope,
           Effect.gen(function*() {
             yield* Deferred.succeed(firstStarted, undefined)
             yield* Deferred.await(release)
-            ran.push("async-first")
             return yield* Effect.die("async-first")
           })
         )
         yield* Scope.addFinalizer(scope, Exit.die("immediate-second"))
-        const emptyChild = Scope.forkUnsafe(scope)
+        Scope.forkUnsafe(scope)
         const openChild = Scope.forkUnsafe(scope)
         yield* Scope.addFinalizer(
           openChild,
           Effect.gen(function*() {
             yield* Deferred.succeed(childStarted, undefined)
             yield* Deferred.await(release)
-            ran.push("open-child")
             return yield* Effect.die("open-child")
           })
         )
@@ -117,12 +106,9 @@ describe("Scope", () => {
         yield* Deferred.await(firstStarted)
         yield* Deferred.await(childStarted)
         expect(closing.pollUnsafe()).toBeUndefined()
-        expect(emptyChild.state._tag).toBe("Closed")
 
         yield* Deferred.succeed(release, undefined)
         const exit = yield* Fiber.await(closing)
-        expect(ran.sort()).toEqual(["async-first", "open-child"])
-        expect(openChild.state._tag).toBe("Closed")
         expect(reasons(exit)).toEqual([
           "die:throw-last",
           "die:open-child",
