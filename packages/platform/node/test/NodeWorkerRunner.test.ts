@@ -11,11 +11,10 @@ import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import { WorkerError } from "effect/workers/WorkerError"
 import * as ChildProcess from "node:child_process"
-import { fileURLToPath } from "node:url"
 import { Worker as NativeWorker } from "node:worker_threads"
 
 const fixture = new URL("./fixtures/worker-runner.ts", import.meta.url)
-const hostFixture = new URL("./fixtures/worker-host.ts", import.meta.url)
+const runMainFixture = new URL("./fixtures/worker-runner-main.ts", import.meta.url)
 const unresponsive = `require("node:worker_threads").parentPort.postMessage([0]); setInterval(() => {}, 1000)`
 
 describe("NodeWorkerRunner", () => {
@@ -67,32 +66,19 @@ describe("NodeWorkerRunner", () => {
       assert.strictEqual(terminated, 1)
     }))
 
-  it.live("a child process worker ends when its host is killed", () =>
+  it.live("a child process worker ends when its parent is gone", () =>
     Effect.gen(function*() {
-      const host = ChildProcess.spawn(process.execPath, [fileURLToPath(hostFixture)], {
-        stdio: ["ignore", "pipe", "inherit"]
+      const child = ChildProcess.fork(runMainFixture, { execArgv: [] })
+      yield* Effect.addFinalizer(() => Effect.sync(() => child.kill("SIGKILL")))
+      const exited = Deferred.makeUnsafe<void>()
+      child.once("exit", () => Deferred.doneUnsafe(exited, Exit.void))
+      yield* Effect.callback<void>((resume) => {
+        child.once("message", () => resume(Effect.void))
       })
-      yield* Effect.addFinalizer(() => Effect.sync(() => host.kill("SIGKILL")))
-      // The worker shares the host's stdout, so `close` fires on the host only
-      // once the worker has exited too
-      const closed = Deferred.makeUnsafe<void>()
-      host.once("close", () => Deferred.doneUnsafe(closed, Exit.void))
-      const workerPid = yield* Effect.callback<number>((resume) => {
-        host.stdout.once("data", (chunk) => resume(Effect.succeed(Number(String(chunk).trim()))))
-      })
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          try {
-            process.kill(workerPid, "SIGKILL")
-          } catch {
-            // already gone
-          }
-        })
-      )
 
-      host.kill("SIGKILL")
+      child.disconnect()
 
-      yield* Deferred.await(closed).pipe(Effect.timeout(Duration.seconds(10)))
+      yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10)))
     }), { timeout: 20_000 })
 
   it.live("fails a worker that cannot be spawned before CloseTimeout", () =>
