@@ -19,6 +19,7 @@ import {
   getAllObjectKeys,
   hashCache,
   objectKind,
+  ownElements,
   toBytes,
   webEntries
 } from "./internal/equal.ts"
@@ -293,7 +294,7 @@ function compareStructure(self: object, that: object): boolean {
     const thatBytes = toBytes(that as ArrayBufferLike | DataView, kind)
     return selfBytes !== undefined && thatBytes !== undefined && compareTypedArrays(selfBytes, thatBytes)
   } else if (kind === 5) {
-    return compareArrays(self as Array<unknown>, that as Array<unknown>)
+    return compareArrays(ownElements(self as Array<unknown>), ownElements(that as Array<unknown>))
   } else if (kind === 6) {
     return (self as ArrayBufferView).byteLength === (that as ArrayBufferView).byteLength &&
       compareTypedArrays(self as Uint8Array, that as Uint8Array)

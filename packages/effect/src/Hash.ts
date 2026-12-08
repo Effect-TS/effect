@@ -20,6 +20,7 @@ import {
   hashCache,
   mix,
   objectKind,
+  ownElements,
   toBytes,
   webEntries
 } from "./internal/equal.ts"
@@ -163,7 +164,7 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
             const bytes = toBytes(self as any, kind)
             h = bytes === undefined ? random(self) : hashIndexed(bytes)
           } else if (kind >= 5) {
-            h = hashIndexed(self as any)
+            h = hashIndexed(ownElements(self as any))
           } else if (kind === 3) {
             h = hashUnordered(mapSeed, self as any as Map<unknown, unknown>, hashMapEntry)
           } else if (kind === 4) {

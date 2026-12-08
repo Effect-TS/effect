@@ -67,6 +67,17 @@ export const webEntries = (u: any): Array<unknown> | null | undefined => {
   }
 }
 
+/**
+ * Copies an array whose prototype is not `Array.prototype` into a plain array
+ * of its own elements, so holes are never filled by (or read through) an
+ * inherited index. Indexed properties on `Array.prototype` itself are not
+ * supported.
+ *
+ * @internal
+ */
+export const ownElements = <A>(u: A): A =>
+  Array.isArray(u) && Object.getPrototypeOf(u) !== Array.prototype ? Object.assign(Array(u.length), u) : u
+
 /** @internal */
 export const objectKind = (u: object): number =>
   Array.isArray(u) ?

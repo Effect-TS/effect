@@ -494,6 +494,21 @@ describe("Equal.equals", () => {
       assert.strictEqual(Hash.hash(sparse), Hash.hash(makeSparse()))
       assert.notStrictEqual(Hash.hash(sparse), Hash.hash(dense))
 
+      const inherited = Object.setPrototypeOf(new Array(1), Object.assign(Object.create(Array.prototype), { 0: 7 }))
+      assert.isFalse(Equal.equals(inherited, [7]))
+      assert.isFalse(Equal.equals([7], inherited))
+      assert.notStrictEqual(Hash.hash(inherited), Hash.hash([7]))
+
+      const throwingProto = Object.create(Array.prototype)
+      Object.defineProperty(throwingProto, 0, {
+        get() {
+          throw new Error("read")
+        }
+      })
+      const throwing = Object.setPrototypeOf(new Array(1), throwingProto)
+      assert.isTrue(Equal.equals(throwing, new Array(1)))
+      assert.strictEqual(Hash.hash(throwing), Hash.hash(new Array(1)))
+
       const readOnce = () => {
         let reads = 0
         return Object.defineProperty([0], 0, {
