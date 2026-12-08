@@ -2293,14 +2293,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
                       if (session === undefined) {
                         return
                       }
-                      // Each HTTP POST has its own transport ID, but cancellation belongs to the session.
-                      const owner = Array.from(activeRequests).find(([, requests]) =>
-                        requests.get(key)?.prepared.binding === session
-                      )
-                      if (owner === undefined) {
-                        return
+                      // Each HTTP POST has its own transport ID, but cancellation belongs to the
+                      // session. Without sessions it only reaches requests in its own POST.
+                      if (runtime.httpSessions) {
+                        const owner = Array.from(activeRequests).find(([, requests]) =>
+                          requests.get(key)?.prepared.binding === session
+                        )
+                        if (owner === undefined) {
+                          return
+                        }
+                        ownerClientId = owner[0]
                       }
-                      ownerClientId = owner[0]
                     }
                     if (!cancelRequest(ownerClientId, cancellation.requestId)) {
                       return
@@ -2389,7 +2392,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
             const requestId = request._tag === "Exit"
               ? requestKey(request.requestId)
               : undefined
-            const session = isHttp
+            // Only a session ties an HTTP reply to a reverse request sent from another POST.
+            const session = isHttp && runtime.httpSessions
               ? runtime.resolveRequest(
                 clientId,
                 Context.getUnsafe(Fiber.getCurrent()!.context, HttpServerRequest.HttpServerRequest).headers
@@ -2887,16 +2891,17 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
- * Set `sessionMode: "stateless"` to serve legacy Streamable HTTP without
- * session IDs, so consecutive POSTs may reach different processes. Initialize
- * returns no `Mcp-Session-Id`, and every later POST is served with a
- * conservative client profile: the protocol version named by
- * `MCP-Protocol-Version` (`2025-03-26` when absent, which must then be
- * configured), empty client capabilities, and unknown client info. Logging,
- * list-change notifications, resource subscriptions, and cancellation of
- * requests from other POSTs are unavailable, DELETE returns `405`, and a
- * request carrying an `Mcp-Session-Id` returns `404`. The default `"stateful"`
- * mode and `v2026_07_28` are unaffected.
+ * Set `sessionMode: "stateless"` to serve legacy protocols without sessions,
+ * so consecutive POSTs may reach different processes. `initialize` returns no
+ * `Mcp-Session-Id` and advertises neither `logging` nor list changes. Later
+ * POSTs use the version in `MCP-Protocol-Version`, or `2025-03-26` when the
+ * header is absent (a `400` if that version is not configured, which affects
+ * `v2024_11_05` clients). Handlers see empty client capabilities and unknown
+ * client info, so legacy reverse requests fail as unsupported. Log and
+ * list-change notifications are not sent, `logging/setLevel` and resource
+ * subscriptions return Method not found, a cancellation only reaches requests
+ * in its own POST, requests carrying `Mcp-Session-Id` get `404`, and DELETE
+ * returns `405`. `v2026_07_28` is unaffected.
  *
  * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
  * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
@@ -2969,10 +2974,7 @@ export const layerHttp = <
   | RegistrationServices<RR>
   | HttpRouter.Request.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols, true>>>
 > => {
-  const runtime = McpRuntime.layer(options.protocols, {
-    maxSessions: options.maxSessions,
-    sessionMode: options.sessionMode
-  })
+  const runtime = McpRuntime.layer(options.protocols, options)
   return layerWithRuntime(options, "http").pipe(
     Layer.provide(layerMcpProtocolHttp(options)),
     Layer.provide(runtime),
@@ -2993,18 +2995,11 @@ export const layerHttp = <
  * Each POST runs its own server in the request scope, with no background
  * fiber, timer, or queue consumer left after the response body completes.
  * Tools, resources, prompts, completions, multi round-trip input requests, and
- * the request's own progress and (`v2026_07_28`) log notifications are
- * supported. Legacy reverse requests through `McpServer.elicit` are not
- * available.
- *
- * Legacy protocols are served stateless, as with `layerHttp` and
- * `sessionMode: "stateless"`. Initialize returns no `Mcp-Session-Id`, and
- * every later POST is served with a conservative client profile: the protocol
- * version named by `MCP-Protocol-Version` (`2025-03-26` when absent, which
- * must then be configured), empty client capabilities, and unknown client
- * info. Logging, log notifications, and resource subscriptions are
- * unavailable to legacy clients, and a request carrying an `Mcp-Session-Id`
- * returns `404`.
+ * the request's own progress notifications are supported, as are its log
+ * notifications for `v2026_07_28`. Legacy protocols are served as with
+ * `layerHttp` and `sessionMode: "stateless"`. Legacy reverse requests through
+ * `McpServer.elicit` typecheck but fail as unsupported, because the client's
+ * capabilities are unknown.
  *
  * Discovery advertises `listChanged: false`, `subscriptions/listen` returns
  * Method not found, and DELETE returns `405`. Request-scoped clients receive
@@ -3094,7 +3089,7 @@ export const layerHttpRequestScoped = <
   })).pipe(
     Layer.provide(options.registrations ?? Layer.empty),
     Layer.provideMerge(McpServer.layer),
-    // Nothing outlives the request, so legacy protocols can only be served stateless.
+    // Nothing outlives the request, so legacy protocols are served without sessions.
     Layer.provide(McpRuntime.layer(options.protocols, { sessionMode: "stateless" }))
   ) as any
 
@@ -3102,7 +3097,6 @@ const layerMcpProtocolHttp = (options: {
   readonly path: HttpRouter.PathInput
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
-  readonly sessionMode?: "stateful" | "stateless" | undefined
 }): Layer.Layer<
   RpcServer.Protocol,
   never,
@@ -3121,7 +3115,6 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
     readonly path: HttpRouter.PathInput
     readonly allowedOrigins?: ReadonlyArray<string> | undefined
     readonly allowSessionTermination?: boolean | undefined
-    readonly sessionMode?: "stateful" | "stateless" | undefined
   },
   httpEffect: Effect.Effect<
     HttpServerResponse.HttpServerResponse,
@@ -3131,8 +3124,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
 ) {
   const runtime = yield* McpRuntime.ServerRuntime
   const router = yield* HttpRouter.HttpRouter
-  const allowSessionTermination = options.sessionMode !== "stateless" && options.allowSessionTermination === true &&
-    runtime.protocols.some((protocol) => protocol.runtime._tag === "Stateful")
+  const allowSessionTermination = options.allowSessionTermination === true && runtime.httpSessions
   const unsupportedContentType = Effect.succeed(mcpTransportRejection(415, "Content-Type must be application/json"))
   const notAcceptable = Effect.succeed(
     mcpTransportRejection(406, "Accept header must include both application/json and text/event-stream")
