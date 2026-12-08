@@ -2368,7 +2368,7 @@ export const makeEncoded = (
   })
 
 interface Sent {
-  /** Arrival order across sessions. A connection has sent every id up to its cursor. */
+  /** Arrival order across sessions. */
   readonly id: number
   readonly owner: string
   /**
@@ -2376,7 +2376,7 @@ interface Sent {
    * use their sequence number so queued commands can keep older frames alive.
    */
   readonly slot: string
-  /** Stringified only when written, as most frames of a slow reader never are. */
+  /** Stringified only when written. */
   readonly frame: WireEntry
   /** The length of the frame as JSON. */
   readonly length: number
@@ -2386,8 +2386,7 @@ interface Sent {
 const replayBudget = 8 * 1024 * 1024
 // Wait to write while the WebSocket has at least this many bytes queued.
 const writeHighWaterMark = 1024 * 1024
-// Writing a frame stringifies and copies it on the app's thread, so a reader
-// that keeps up still gets at most this many bytes a second, after a burst.
+// Each write stringifies on the app's thread, so even a fast reader is paced.
 const writeRate = 8 * 1024 * 1024
 const writeBurst = 1024 * 1024
 
@@ -2455,12 +2454,10 @@ const slotOf = (entry: WireEntry): string => {
  * commands. Retained command outcomes prevent completed commands from
  * appearing as waiting. Older history may be missing.
  *
- * Frames are sent as the WebSocket drains, waiting while 1 MiB or more is
- * buffered, and at about 8 MiB a second at most, as each write takes the
- * app's thread. A frame that leaves the buffer before it is sent is skipped,
- * and never stringified, so a slow reader gets the latest state with gaps in
- * its history. A connection still gets the `Unmounted` of each instance it
- * was sent.
+ * Frames are written as the WebSocket drains, at about 8 MiB a second at
+ * most. A slow reader skips frames that leave the buffer before they are
+ * sent, so it gets the latest state with gaps in its history, and still gets
+ * the `Unmounted` of each instance it was sent.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2616,7 +2613,7 @@ export const socket = (url: string, options?: {
                 length
               })
               replayLength += length
-              // `size` is at least 1, and the newest frame stays whatever its size.
+              // The newest frame stays whatever its size.
               while (
                 replay.length > 1 &&
                 (replay.length > size || replayLength > replayBudget)
@@ -2646,8 +2643,7 @@ export const socket = (url: string, options?: {
         seen.clear()
         closing.clear()
         yield* writer.write(hello)
-        // Writes wait while the socket is congested, so frames that pile up
-        // meanwhile are coalesced by `keep` rather than queued.
+        // Frames that pile up while the socket is congested are coalesced by `keep`.
         const send = Effect.suspend(() => {
           if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
             return Effect.sleep(16)
@@ -2659,8 +2655,7 @@ export const socket = (url: string, options?: {
           }
           cursor = sent.id
           const tag = sent.frame._tag
-          // Registered by the frames logged only before an instance's
-          // `Unmounted`, as a command or mount can end after it.
+          // Commands and mounts can end after `Unmounted`, so only these register.
           if (tag === "Waiting" || tag === "Mounted" || tag === "Failed") seen.add(sent.owner)
           else if (tag === "Unmounted") {
             seen.delete(sent.owner)

@@ -4186,7 +4186,7 @@ describe("Runtime", () => {
         yield* TestClock.adjust(2_000)
         assert.strictEqual(sent.at(-1), 64)
         assert.deepStrictEqual(sent, [...sent].sort((a, b) => a - b))
-        // The peer knew the instance, so it learns it unmounted, though the frame left the buffer unsent.
+        // The peer was sent the instance, so it still gets the Unmounted that left the buffer unsent.
         assert.deepStrictEqual(unmounted, ["t"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
@@ -4221,7 +4221,7 @@ describe("Runtime", () => {
           MessageLog.socket("ws://log").pipe(Layer.provide(ws))
         )
         const log = Context.get(context, MessageLog.MessageLog)
-        // A ~1 MiB UTF-8 Model (BMP CJK: 3 UTF-8 bytes per UTF-16 code unit) updated every frame.
+        // A ~1 MiB Model of 3-byte UTF-8 characters, updated every frame.
         const chars = Math.floor(MiB / 3)
         for (let seq = 1; seq <= 60; seq++) {
           log.record({
@@ -4293,18 +4293,14 @@ describe("Runtime", () => {
       assert.deepStrictEqual(encodeModel(cached, { time: 2, document }, 2), { time: 2, document: ["a", "b"] })
       assert.strictEqual(encodes, 1)
 
-      const empty = Schema.Struct({})
-      assert.deepStrictEqual(
-        encodeModel(empty, { count: 1 }),
-        Schema.encodeUnknownSync(Schema.toCodecJson(empty))({ count: 1 })
-      )
-
-      const inherited = Schema.Struct({ count: Schema.optionalKey(Schema.Number) })
-      const protoValue = Object.create({ count: 1 })
-      assert.deepStrictEqual(
-        encodeModel(inherited, protoValue),
-        Schema.encodeUnknownSync(Schema.toCodecJson(inherited))(protoValue)
-      )
+      for (
+        const [schema, value] of [
+          [Schema.Struct({}), { count: 1 }],
+          [Schema.Struct({ count: Schema.optionalKey(Schema.Number) }), Object.create({ count: 1 })]
+        ] as const
+      ) {
+        assert.deepStrictEqual(encodeModel(schema, value), Schema.encodeUnknownSync(Schema.toCodecJson(schema))(value))
+      }
 
       const checked = Schema.flip(
         Schema.Struct({ count: Schema.Number }).check(Schema.makeFilter((value) => value.count > 0))
