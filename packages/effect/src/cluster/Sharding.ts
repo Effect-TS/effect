@@ -60,7 +60,7 @@ import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
 import * as ActiveTeardown from "./internal/interruptors.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
-import { effectiveInterval, usesCallerConnection } from "./internal/shardLock.ts"
+import { effectiveInterval, refreshUsesPool } from "./internal/shardLock.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -408,7 +408,7 @@ const make = Effect.gen(function*() {
   const forceReleasingShards = MutableHashSet.empty<ShardId>()
   // Answers whether lock storage still attributes the shard to this runner,
   // replaced once this is a runner.
-  let confirmShardLock = (_shardId: ShardId): Effect.Effect<boolean> => Effect.succeed(false)
+  let confirmShardLock = (_shardId: ShardId, _transactional: boolean): Effect.Effect<boolean> => Effect.succeed(false)
   const initialRunnerAddress = getRunnerAddress()
   if (initialRunnerAddress) {
     const selfAddress = initialRunnerAddress
@@ -807,11 +807,9 @@ const make = Effect.gen(function*() {
         nextRefresh = undefined
         return refreshShardLocks
       })).pipe(
-        // Outlives an interrupted caller, and runs in this service's context,
-        // never in the transaction of the caller that started it, which a
-        // statement off the lock connection, like the MySQL advisory lock
-        // heartbeat, would otherwise join.
-        Effect.provideContext(services),
+        // Outlives an interrupted caller, and runs in this service's context
+        // alone, never in the transaction of the caller that started it.
+        Effect.setContext(services),
         Effect.forkIn(shardingScope, { startImmediately: true }),
         Effect.map((fiber) =>
           fiber.addObserver((exit) => {
@@ -831,18 +829,18 @@ const make = Effect.gen(function*() {
     // scope, leaves the reply for the shard's next owner. Entities draining
     // from a released shard still hold its lock.
     //
-    // Lock storage without a connection of its own, such as SqlRunnerStorage
-    // on PGlite, runs lock statements on the caller's connection. A
-    // transactional reply holds that connection until it commits, so it
-    // cannot wait for a shared refresh, which needs the same connection. It
-    // refreshes its shard's lock itself instead, inside its transaction.
-    const onCallerConnection = usesCallerConnection in runnerStorage
-    confirmShardLock = (shardId) =>
+    // Some lock storage refreshes on the SQL client's ordinary connections,
+    // such as SqlRunnerStorage on PGlite, or its runner heartbeat on MySQL. A
+    // transactional reply holds one of them until it commits, which a shared
+    // refresh may be waiting for. So it refreshes its shard's lock itself
+    // instead, inside its transaction.
+    const refreshOnPool = refreshUsesPool in runnerStorage
+    confirmShardLock = (shardId, transactional) =>
       Effect.suspend(() => {
         if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
           return Effect.succeed(false)
         }
-        if (!onCallerConnection) {
+        if (!transactional || !refreshOnPool) {
           return Effect.map(awaitNextRefresh, (acquired) => acquired !== undefined && acquired.includes(shardId))
         }
         return refreshLocks([shardId]).pipe(
@@ -2103,7 +2101,7 @@ const make = Effect.gen(function*() {
         residency,
         sharding,
         abandonUndelivered,
-        isShardOwned: (shardId) => confirmShardLock(shardId)
+        isShardOwned: confirmShardLock
       }).pipe(
         Effect.provideContext(services.pipe(
           // Registration overrides construction fallbacks, except for runner-owned services.

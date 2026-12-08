@@ -11,9 +11,10 @@ export const effectiveInterval = (config: ShardingConfig["Service"]): Duration.D
   )
 
 /**
- * Marks a `RunnerStorage` whose lock operations run on the caller's
- * connection, inside any transaction the caller has open.
+ * Marks a `RunnerStorage` whose lock refresh runs statements on the SQL
+ * client's ordinary connections rather than one reserved for locks. Run by a
+ * caller with an open transaction, they run inside it.
  *
  * @internal
  */
-export const usesCallerConnection: unique symbol = Symbol.for("effect/cluster/RunnerStorage/usesCallerConnection")
+export const refreshUsesPool: unique symbol = Symbol.for("effect/cluster/RunnerStorage/refreshUsesPool")

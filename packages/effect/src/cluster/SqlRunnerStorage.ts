@@ -31,7 +31,7 @@ import type { SqlError } from "../sql/SqlError.ts"
 import type * as Statement from "../sql/Statement.ts"
 import { PersistenceError } from "./ClusterError.ts"
 import { ResourceRef } from "./internal/resourceRef.ts"
-import { effectiveInterval, usesCallerConnection } from "./internal/shardLock.ts"
+import { effectiveInterval, refreshUsesPool } from "./internal/shardLock.ts"
 import * as RunnerStorage from "./RunnerStorage.ts"
 import * as ShardId from "./ShardId.ts"
 import * as ShardingConfig from "./ShardingConfig.ts"
@@ -292,6 +292,13 @@ const makeStorage = Effect.fnUntraced(function*(options: {
           healthy = excluded.healthy
         RETURNING machine_id;
       `.values
+  })
+
+  // Ordinary queries can start vtgate's asynchronous lock heartbeat, so keep
+  // the runner heartbeat off the MySQL advisory-lock session.
+  const heartbeatOnPool = sql.onDialectOrElse({
+    mysql: () => !disableAdvisoryLocks,
+    orElse: () => false
   })
 
   const execWithLockConn = <A>(effect: Statement.Statement<A>): Effect.Effect<unknown, SqlError> => {
@@ -706,15 +713,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     refresh: (address, shardIds) => {
       const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
       return withLockOperationDeadline(
-        heartbeat.pipe(
-          // Ordinary queries can start vtgate's asynchronous lock heartbeat.
-          // Keep them off the MySQL advisory-lock session as well.
-          sql.onDialectOrElse({
-            mysql: () => disableAdvisoryLocks ? execWithLockConn : (effect: typeof heartbeat) => effect,
-            orElse: () => execWithLockConn
-          }),
-          Effect.andThen(refreshShards(address, shardIds))
-        )
+        Effect.andThen(heartbeatOnPool ? heartbeat : execWithLockConn(heartbeat), refreshShards(address, shardIds))
       ).pipe(
         PersistenceError.refail,
         withTracerDisabled
@@ -735,9 +734,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       )
   })
-  // Without a reserved lock connection, lock statements run on the caller's
-  // connection, inside its transaction.
-  return lockConn ? storage : Object.assign(storage, { [usesCallerConnection]: true })
+  return lockConn && !heartbeatOnPool ? storage : Object.assign(storage, { [refreshUsesPool]: true })
 }, withTracerDisabled)
 
 /**

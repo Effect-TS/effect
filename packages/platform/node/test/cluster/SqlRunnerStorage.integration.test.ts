@@ -1,4 +1,5 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
+import { MysqlClient } from "@effect/sql-mysql2"
 import { PgClient } from "@effect/sql-pg"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
@@ -13,22 +14,30 @@ import {
   Latch,
   Layer,
   Logger,
+  Option,
   Redacted,
   Result,
-  Schedule
+  Schedule,
+  Schema
 } from "effect"
 import {
   ClusterError,
+  ClusterSchema,
+  Entity,
   MessageStorage,
   Runner,
   RunnerAddress,
+  RunnerHealth,
+  Runners,
   RunnerStorage,
   ShardId,
+  Sharding,
   ShardingConfig,
   Snowflake,
   SqlMessageStorage,
   SqlRunnerStorage
 } from "effect/cluster"
+import { Rpc } from "effect/rpc"
 import { Migrator, SqlClient, type SqlConnection, SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -1226,3 +1235,72 @@ const SqliteLayer = Effect.gen(function*() {
     filename: dir + "/test.db"
   })
 }).pipe(Layer.unwrap, Layer.provide(NodeFileSystem.layer))
+
+describe("Sharding on SqlRunnerStorage", () => {
+  it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
+    it.effect(
+      "confirms a transactional reply while a lock refresh waits for a pooled connection",
+      () =>
+        Effect.gen(function*() {
+          const container = yield* MysqlContainer
+          // One of the two connections is reserved for advisory locks, so the
+          // handler's transaction holds the only one left, and a lock refresh
+          // that starts meanwhile waits for it to commit.
+          let handlerEntered = false
+          const refreshWaiting = Latch.makeUnsafe()
+          const runnerStorage = Layer.effect(
+            RunnerStorage.RunnerStorage,
+            RunnerStorage.RunnerStorage.useSync((storage) => ({
+              ...storage,
+              refresh: (address, shardIds) =>
+                Effect.suspend(() => {
+                  if (handlerEntered) refreshWaiting.openUnsafe()
+                  return storage.refresh(address, shardIds)
+                })
+            }))
+          ).pipe(Layer.provide(SqlRunnerStorage.layer))
+          const TxEntity = Entity.make("TxEntity", [
+            Rpc.make("Run", { success: Schema.String })
+              .annotate(ClusterSchema.Persisted, true)
+              .annotate(ClusterSchema.WithTransaction, true)
+          ])
+          const entity = TxEntity.toLayer({
+            Run: () =>
+              Effect.suspend(() => {
+                handlerEntered = true
+                return Effect.as(refreshWaiting.await, "done")
+              })
+          })
+          const errors: Array<unknown> = []
+          const logger = Logger.make<unknown, void>((options) => {
+            if (options.logLevel === "Error") errors.push(options.message)
+          })
+          const layer = entity.pipe(
+            Layer.provideMerge(Sharding.layer),
+            Layer.provide([runnerStorage, RunnerHealth.layerNoop, Runners.layerNoop]),
+            Layer.provide(SqlMessageStorage.layer),
+            Layer.provide([
+              MysqlClient.layer({ url: Redacted.make(container.getConnectionUri()), maxConnections: 2 }),
+              NodeCrypto.layerDigest
+            ]),
+            Layer.provide(ShardingConfig.layer({
+              runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+              shardsPerGroup: 1,
+              shardLockRefreshInterval: 2000,
+              entityMessagePollInterval: 100,
+              entityTerminationTimeout: 0
+            })),
+            Layer.provide(Logger.layer([logger]))
+          )
+
+          yield* Effect.gen(function*() {
+            const makeClient = yield* TxEntity.client
+            assert.strictEqual(yield* makeClient("1").Run(), "done")
+            // the refresh was not left to time out
+            assert.deepStrictEqual(errors, [])
+          }).pipe(Effect.provide(layer))
+        }).pipe(TestClock.withLive),
+      { timeout: 60_000 }
+    )
+  })
+})

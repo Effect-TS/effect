@@ -4552,6 +4552,30 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       assert.isUndefined(result.pollUnsafe())
     })))
 
+  it.effect("refreshes shard locks outside the transaction of a reply", () => {
+    const inTransaction: Array<boolean> = []
+    return withFencedEntity(
+      Effect.fnUntraced(function*({ client, driver, probe }) {
+        yield* client.Transaction().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        assert.strictEqual(yield* Queue.take(probe.entered), "Transaction")
+        inTransaction.length = 0
+
+        yield* probe.release.open
+        yield* TestClock.adjust(1)
+        assert.strictEqual(driver.replyIds.size, 1)
+        assert.deepStrictEqual(inTransaction, [false])
+      }),
+      (storage) => ({
+        ...storage,
+        refresh: Effect.fnUntraced(function*(address, shardIds) {
+          inTransaction.push(yield* MessageStorage.MemoryTransaction)
+          return yield* storage.refresh(address, shardIds)
+        })
+      })
+    )
+  })
+
   it.effect("shares one lock refresh between replies on several shards", () => {
     const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
     const refreshGate = Latch.makeUnsafe(true)
