@@ -22,7 +22,6 @@ import {
   mix,
   objectKind,
   toBytes,
-  webEntryTags,
   webKind
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
@@ -172,10 +171,10 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
             const web = webKind(self)
-            h = web < 0 ?
+            h = web === null ?
               random(self) :
-              web > 0 ?
-              hashEntries(mix(string(webEntryTags[web - 1])), (self as any).entries()) :
+              web ?
+              hashEntries(string(web), (self as any).entries()) :
               structure(self)
           }
         } finally {
@@ -529,21 +528,17 @@ const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
   const ownOnly = mayInheritIndices(arr)
   for (let i = 0; i < arr.length; i++) {
-    // Check presence before reading when a prototype may supply indices.
-    if (ownOnly) {
-      h = combineDataFirst(h, Object.hasOwn(arr, i) ? hash(arr[i]) : holeHash)
-    } else {
-      const element = arr[i]
-      h = combineDataFirst(h, element === undefined && !Object.hasOwn(arr, i) ? holeHash : hash(element))
-    }
+    // With `ownOnly`, presence is checked first so a hole never reads an
+    // inherited value or getter.
+    h = combineDataFirst(h, (ownOnly || arr[i] === undefined) && !Object.hasOwn(arr, i) ? holeHash : hash(arr[i]))
   }
   return optimize(h)
 }
 
 const hashEntries = (seed: number, entries: Iterable<[string, unknown]>): number => {
   let h = seed
-  for (const [key, value] of entries) {
-    h = combineDataFirst(combineDataFirst(h, string(key)), hash(value))
+  for (const entry of entries) {
+    h = combineDataFirst(h, hashMapEntry(entry))
   }
   return optimize(h)
 }

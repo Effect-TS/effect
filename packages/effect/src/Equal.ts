@@ -307,10 +307,10 @@ function compareStructure(self: object, that: object): boolean {
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
   const web = webKind(self)
-  if (web < 0 || web !== webKind(that)) {
+  if (web === null || web !== webKind(that)) {
     return false
   }
-  return web > 0 ?
+  return web ?
     compareEntries((self as WebEntries).entries(), (that as WebEntries).entries()) :
     compareRecords(self as any, that as any)
 }
@@ -324,7 +324,7 @@ function compareEntries(self: Iterator<[string, unknown]>, that: Iterator<[strin
     const a = self.next()
     const b = that.next()
     if (a.done || b.done) return a.done === b.done
-    if (a.value[0] !== b.value[0] || !compareBoth(a.value[1], b.value[1])) return false
+    if (!equalEntries(a.value, b.value)) return false
   }
 }
 
@@ -334,28 +334,14 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
   }
   const ownOnly = mayInheritIndices(self) || mayInheritIndices(that)
   for (let i = 0; i < self.length; i++) {
-    // A hole differs from an own element, even one holding `undefined`. When a
-    // prototype may supply indices, check presence first so a hole never reads
-    // an inherited value or getter.
-    if (ownOnly) {
+    // A hole differs from an own `undefined`. With `ownOnly`, presence is
+    // checked first so a hole never reads an inherited value or getter.
+    if (ownOnly || (self[i] === undefined && that[i] === undefined)) {
       const own = Object.hasOwn(self, i)
-      if (own !== Object.hasOwn(that, i)) {
-        return false
-      }
-      if (own && !compareBoth(self[i], that[i])) {
-        return false
-      }
-    } else {
-      const a = self[i]
-      const b = that[i]
-      if (a === undefined && b === undefined) {
-        if (Object.hasOwn(self, i) !== Object.hasOwn(that, i)) {
-          return false
-        }
-      } else if (!compareBoth(a, b)) {
-        return false
-      }
+      if (own !== Object.hasOwn(that, i)) return false
+      if (!own) continue
     }
+    if (!compareBoth(self[i], that[i])) return false
   }
 
   return true

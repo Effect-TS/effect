@@ -40,29 +40,18 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-/**
- * Tags of the web types that compare and hash by their `entries()`. A
- * `webKind` above `0` indexes this array from `1`.
- *
- * @internal
- */
-export const webEntryTags = ["URLSearchParams", "Headers", "FormData"]
-
 const ownValue = (o: unknown, key: PropertyKey): unknown =>
   o == null ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value
-
-// happy-dom leaves these prototypes untagged.
-const untaggedNames: ReadonlyArray<unknown> = ["Blob", "Headers", "FormData"]
 
 /**
  * Classifies objects whose state is not visible through their properties.
  *
- * - `1`, `2`, `3`: `URLSearchParams`, `Headers`, `FormData` (see
- *   {@link webEntryTags}), which keep their entries in internal slots.
- * - `-1`: values compared and hashed by reference. Walking the properties of
- *   DOM nodes and ranges traverses the document and can throw, and `Blob`
+ * - `"URLSearchParams"`, `"Headers"`, `"FormData"`: compared and hashed by
+ *   their `entries()`, which live in internal slots.
+ * - `null`: compared and hashed by reference. Walking the properties of DOM
+ *   nodes and ranges traverses the document and can throw, and `Blob`
  *   (including `File`) contents can only be read asynchronously.
- * - `0`: everything else.
+ * - `undefined`: everything else.
  *
  * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every realm. Browsers
  * tag `AbstractRange.prototype` (the base of `Range` and `StaticRange`);
@@ -74,26 +63,33 @@ const untaggedNames: ReadonlyArray<unknown> = ["Blob", "Headers", "FormData"]
  *
  * @internal
  */
-export const webKind = (u: object): number => {
+export const webKind = (u: object): "URLSearchParams" | "Headers" | "FormData" | null | undefined => {
   for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    const tag = ownValue(p, Symbol.toStringTag)
     if (
-      tag === "AbstractRange" ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
-    ) return -1
-    let name = tag
-    if (name === undefined) {
-      name = ownValue(ownValue(p, "constructor"), "name")
-      if (!untaggedNames.includes(name)) continue
-    }
-    if (name === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return -1
-    if (Object.hasOwn(p, "append") && typeof ownValue(p, "entries") === "function") {
-      const index = webEntryTags.indexOf(name as string)
-      if (index >= 0) return index + 1
+    ) return null
+    const tagged = Object.hasOwn(p, Symbol.toStringTag)
+    // Ordinary prototypes skip the descriptor reads below.
+    if (!tagged && !Object.hasOwn(p, "append") && !Object.hasOwn(p, "slice")) continue
+    const name = tagged ? ownValue(p, Symbol.toStringTag) : ownValue(ownValue(p, "constructor"), "name")
+    switch (name) {
+      case "AbstractRange":
+        if (tagged) return null
+        break
+      case "Blob":
+        if (Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return null
+        break
+      case "URLSearchParams":
+      case "Headers":
+      case "FormData":
+        if (
+          (tagged || name !== "URLSearchParams") &&
+          Object.hasOwn(p, "append") && typeof ownValue(p, "entries") === "function"
+        ) return name
     }
   }
-  return 0
+  return undefined
 }
 
 /**

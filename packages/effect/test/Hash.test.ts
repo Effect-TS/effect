@@ -133,8 +133,8 @@ describe("Hash", () => {
         return arr
       }
       assert.strictEqual(Hash.hash(makeSparse()), Hash.hash(makeSparse()))
-      assert.notStrictEqual(Hash.hash(makeSparse()), Hash.hash([1, undefined, 3]))
-      assert.notStrictEqual(Hash.hash(new Array(2)), Hash.hash([undefined, undefined]))
+      assertNoHashCollisions([makeSparse(), [1, undefined, 3]])
+      assertNoHashCollisions([new Array(2), [undefined, undefined]])
     })
 
     it("does not hash null, undefined, booleans and symbols like their names", () => {
@@ -317,29 +317,32 @@ describe("Hash", () => {
     }
 
     assert.strictEqual(Hash.hash(new URLSearchParams("a=1&a=2")), Hash.hash(new URLSearchParams("a=1&a=2")))
-    assert.notStrictEqual(Hash.hash(new URLSearchParams("a=1")), Hash.hash(new URLSearchParams("b=2")))
-    assert.notStrictEqual(Hash.hash(new URLSearchParams("a=1&b=2")), Hash.hash(new URLSearchParams("b=2&a=1")))
-
     assert.strictEqual(
       Hash.hash(new Headers([["X-A", "1"], ["X-B", "2"]])),
       Hash.hash(new Headers([["x-b", "2"], ["x-a", "1"]]))
     )
-    assert.notStrictEqual(Hash.hash(new Headers({ a: "1" })), Hash.hash(new Headers({ b: "2" })))
-    assert.notStrictEqual(
-      Hash.hash(new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]])),
-      Hash.hash(new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]]))
-    )
-
     assert.strictEqual(
       Hash.hash(makeFormData([["a", "1"], ["a", "2"]])),
       Hash.hash(makeFormData([["a", "1"], ["a", "2"]]))
     )
-    assert.notStrictEqual(Hash.hash(makeFormData([["a", "1"]])), Hash.hash(makeFormData([["b", "2"]])))
-    assert.notStrictEqual(
-      Hash.hash(makeFormData([["a", "1"], ["b", "2"]])),
-      Hash.hash(makeFormData([["b", "2"], ["a", "1"]]))
-    )
-
+    assertNoHashCollisions([
+      new URLSearchParams("a=1"),
+      new URLSearchParams("b=2"),
+      new URLSearchParams("a=1&b=2"),
+      new URLSearchParams("b=2&a=1")
+    ])
+    assertNoHashCollisions([
+      new Headers({ a: "1" }),
+      new Headers({ b: "2" }),
+      new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]]),
+      new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]])
+    ])
+    assertNoHashCollisions([
+      makeFormData([["a", "1"]]),
+      makeFormData([["b", "2"]]),
+      makeFormData([["a", "1"], ["b", "2"]]),
+      makeFormData([["b", "2"], ["a", "1"]])
+    ])
     assertNoHashCollisions([new FormData(), new URLSearchParams(), new Headers(), {}])
 
     const blob = new Blob(["hello"], { type: "text/plain" })
