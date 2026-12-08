@@ -2140,18 +2140,18 @@ export interface HelperBase<Msg, Props> {
    *
    * **Details**
    *
-   * The arguments are compared with `===` to the ones of the last render's
-   * call with the same `fn` and first argument. When they're the same, `fn`
-   * isn't called and the last node is used again. When that node holds only
+   * Cached by `(fn, ...args)` using `SameValueZero` equality (like `Map`
+   * keys: `===` with `NaN` equal to `NaN`). When a call matches one from the
+   * previous render (or an earlier call in the same render), `fn` isn't
+   * called and the previous node is used again. When that node holds only
    * elements and text, the runtime skips its patch and only sets its
    * controlled properties again, such as an input's `value`.
    *
    * `fn` must depend only on its arguments: what it reads from the helper,
    * such as `h.isRunning`, may be out of date. Declare it outside the view,
-   * since a new function each render never matches. The first argument tells
-   * calls apart, so give each call its own, such as the row it shows. A call
-   * whose first argument an earlier call of the same render used is built
-   * every render.
+   * since a new function each render never matches. Calls sharing a function
+   * or leading arguments are cached independently as long as their full
+   * argument lists differ, and entries unused by a render are dropped.
    *
    * **Example** (Rows built again only when they change)
    *
@@ -2174,22 +2174,159 @@ export interface HelperBase<Msg, Props> {
   ): Node<Msg, Requirements<C>>
 }
 
+/** @internal */
+export interface LazyLeaf {
+  args: ReadonlyArray<unknown>
+  node: Node<any, any>
+  round: number
+}
+
+/** @internal */
+export class LazyBranch {
+  leaf: LazyLeaf | undefined = undefined
+  children = new Map<unknown, LazyLeaf | LazyBranch>()
+}
+
+const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
+const sameArgs = (
+  a: ReadonlyArray<unknown>,
+  b: ReadonlyArray<unknown>,
+  from: number
+): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = from; i < a.length; i++) {
+    if (!sameValueZero(a[i], b[i])) return false
+  }
+  return true
+}
+
+const insertLazy = (
+  lazies: Lazies,
+  root: LazyBranch,
+  args: ReadonlyArray<unknown>,
+  node: Node<any, any>,
+  round: number
+): void => {
+  let branch = root
+  let depth = 0
+  while (depth < args.length) {
+    const key = args[depth]
+    const slot = branch.children.get(key)
+    if (slot === undefined) {
+      branch.children.set(key, { args, node, round })
+      lazies.size++
+      lazies.used++
+      return
+    }
+    if (slot instanceof LazyBranch) {
+      branch = slot
+      depth++
+      continue
+    }
+    if (sameArgs(slot.args, args, depth + 1)) {
+      slot.node = node
+      if (slot.round !== round) {
+        slot.round = round
+        lazies.used++
+      }
+      return
+    }
+    // Split down to the first differing index (or arity boundary), keeping the old leaf until `end()`.
+    let next = new LazyBranch()
+    branch.children.set(key, next)
+    depth++
+    const oldArgs = slot.args
+    while (
+      depth < args.length &&
+      depth < oldArgs.length &&
+      sameValueZero(oldArgs[depth], args[depth])
+    ) {
+      const child = new LazyBranch()
+      next.children.set(args[depth], child)
+      next = child
+      depth++
+    }
+    if (depth === oldArgs.length) next.leaf = slot
+    else next.children.set(oldArgs[depth], slot)
+    const fresh: LazyLeaf = { args, node, round }
+    if (depth === args.length) next.leaf = fresh
+    else next.children.set(args[depth], fresh)
+    lazies.size++
+    lazies.used++
+    return
+  }
+  const prev = branch.leaf
+  if (prev === undefined) {
+    branch.leaf = { args, node, round }
+    lazies.size++
+    lazies.used++
+  } else {
+    prev.args = args
+    prev.node = node
+    if (prev.round !== round) {
+      prev.round = round
+      lazies.used++
+    }
+  }
+}
+
+const sweepBranch = (
+  branch: LazyBranch,
+  round: number,
+  collapse: boolean
+): LazyLeaf | LazyBranch | undefined => {
+  if (branch.leaf !== undefined && branch.leaf.round !== round) {
+    branch.leaf = undefined
+  }
+  const children = branch.children
+  const prevSize = children.size
+  for (const [key, slot] of children) {
+    if (slot instanceof LazyBranch) {
+      const next = sweepBranch(slot, round, true)
+      if (next === undefined) children.delete(key)
+      else if (next !== slot) children.set(key, next)
+    } else if (slot.round !== round) {
+      children.delete(key)
+    }
+  }
+  if (children.size === 0) {
+    if (collapse) return branch.leaf
+    if (branch.leaf === undefined) return undefined
+    if (prevSize > 0) branch.children = new Map()
+    return branch
+  }
+  if (collapse && branch.leaf === undefined && children.size === 1) {
+    const only = children.values().next().value!
+    if (!(only instanceof LazyBranch)) return only
+  }
+  // When most go, the rest move to a new Map: a Map keeps its size after deletes.
+  if (children.size * 4 <= prevSize) {
+    branch.children = new Map(children)
+  }
+  return branch
+}
+
 /**
- * What `h.lazy` keeps between one instance's renders: for each first
- * argument, the last call's function, arguments and node.
+ * What `h.lazy` keeps between one instance's renders: a path-compressed
+ * argument trie keyed by `(fn, ...args)`.
  *
  * @internal
  */
 export class Lazies {
-  entries = new Map<unknown, LazyEntry>()
-  /** The render the entries were last used in, and how many were. */
+  roots = new Map<Function, LazyBranch>()
+  lastFn: Function | undefined = undefined
+  lastRoot: LazyBranch | undefined = undefined
+  /** The render the entries were last used in, how many live leaves exist, and how many were used this render. */
   round = 1
+  size = 0
   used = 0
-  /** Dev-only hook called on a miss before `fn` runs and `entry` is updated. */
+  /** Dev-only hook called on a miss before `fn` runs. */
   declare missed?: (
-    entry: LazyEntry | undefined,
     fn: Function,
-    args: ReadonlyArray<unknown>
+    args: ReadonlyArray<unknown>,
+    prior: LazyLeaf | undefined,
+    depth: number
   ) => void
   begin(): void {
     this.round++
@@ -2197,30 +2334,31 @@ export class Lazies {
   }
   /** Drops the entries this render didn't use, such as a removed row's. */
   end(): void {
-    const entries = this.entries
+    if (this.used === this.size) return
     const round = this.round
-    if (this.used === entries.size) return
-    // When most go, the rest move to a new Map: a Map keeps its size after deletes.
-    if (this.used * 4 <= entries.size) {
-      const kept = new Map<unknown, LazyEntry>()
-      for (const [key, entry] of entries) {
-        if (entry.round === round) kept.set(key, entry)
-      }
-      this.entries = kept
+    if (this.used === 0) {
+      this.roots = new Map()
+      this.lastFn = undefined
+      this.lastRoot = undefined
+      this.size = 0
       return
     }
-    for (const [key, entry] of entries) {
-      if (entry.round !== round) entries.delete(key)
+    const roots = this.roots
+    const prevSize = roots.size
+    for (const [fn, root] of roots) {
+      if (sweepBranch(root, round, false) === undefined) {
+        roots.delete(fn)
+        if (fn === this.lastFn) {
+          this.lastFn = undefined
+          this.lastRoot = undefined
+        }
+      }
     }
+    if (roots.size * 4 <= prevSize) {
+      this.roots = new Map(roots)
+    }
+    this.size = this.used
   }
-}
-
-/** @internal */
-export interface LazyEntry {
-  fn: Function
-  args: ReadonlyArray<unknown>
-  node: Node<any, any>
-  round: number
 }
 
 /**
@@ -2233,17 +2371,6 @@ export interface LazyEntry {
  */
 export interface LazyStore {
   lazy: unknown
-}
-
-const sameArgs = (
-  a: ReadonlyArray<unknown>,
-  b: ReadonlyArray<unknown>
-): boolean => {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
 }
 
 /**
@@ -2284,28 +2411,56 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     const store = this.store
     if (store === undefined) return toNode(fn(this, ...args))
     const lazies = (store.lazy ??= new Lazies()) as Lazies
-    const key = args.length === 0 ? fn : args[0]
-    const entry = lazies.entries.get(key)
     const round = lazies.round
-    if (entry !== undefined && entry.fn === fn && sameArgs(entry.args, args)) {
-      if (entry.round !== round) {
-        entry.round = round
-        lazies.used++
+    let root = lazies.lastFn === fn ? lazies.lastRoot : lazies.roots.get(fn)
+    if (root !== undefined) {
+      lazies.lastFn = fn
+      lazies.lastRoot = root
+      let branch = root
+      let depth = 0
+      let prior: LazyLeaf | undefined = undefined
+      while (depth < args.length) {
+        const slot = branch.children.get(args[depth])
+        if (slot === undefined) break
+        if (slot instanceof LazyBranch) {
+          branch = slot
+          depth++
+          continue
+        }
+        if (sameArgs(slot.args, args, depth + 1)) {
+          if (slot.round !== round) {
+            slot.round = round
+            lazies.used++
+          }
+          return slot.node
+        }
+        prior = slot
+        break
       }
-      return entry.node
+      if (depth === args.length) {
+        const leaf = branch.leaf
+        if (leaf !== undefined) {
+          if (leaf.round !== round) {
+            leaf.round = round
+            lazies.used++
+          }
+          return leaf.node
+        }
+      }
+      if (dev) lazies.missed?.(fn, args, prior, depth)
+    } else if (dev) {
+      lazies.missed?.(fn, args, undefined, 0)
     }
-    if (dev) lazies.missed?.(entry, fn, args)
     const node = toNode(fn(this, ...args))
-    // A key an earlier call of this render took stays theirs.
-    if (entry !== undefined && entry.round === round) return node
-    if (entry === undefined) lazies.entries.set(key, { fn, args, node, round })
-    else {
-      entry.fn = fn
-      entry.args = args
-      entry.node = node
-      entry.round = round
+    // Re-fetch root after `fn` returns in case a nested `h.lazy` call populated it.
+    root = lazies.lastFn === fn ? lazies.lastRoot : lazies.roots.get(fn)
+    if (root === undefined) {
+      root = new LazyBranch()
+      lazies.roots.set(fn, root)
     }
-    lazies.used++
+    lazies.lastFn = fn
+    lazies.lastRoot = root
+    insertLazy(lazies, root, args, node, round)
     return node
   }
   isRunning(command: Command.Definition.Any, group?: unknown): boolean {

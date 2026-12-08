@@ -1010,6 +1010,18 @@ describe("Scene", () => {
         ]
       > = [
         [
+          (h, model) =>
+            h.div(
+              model.rows.map((row) =>
+                h.div(
+                  h.lazy(hoursCell, row, model.shifts, model.weekStart),
+                  h.lazy(hoursCell, row, [...model.shifts], "alt")
+                )
+              )
+            ),
+          /hoursCell.*argument 1\b/i
+        ],
+        [
           (h, model) => {
             const rowView = (h: Html.H<never>, row: typeof Row.Type) => h.li(row.id)
             return h.ul(model.rows.map((row) => h.lazy(rowView, row)))
