@@ -48,6 +48,9 @@ export const byReferenceInstances = new WeakSet<object>()
  */
 export const webEntryTags = ["URLSearchParams", "Headers", "FormData"]
 
+const ownValue = (o: unknown, key: PropertyKey): unknown =>
+  o == null ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value
+
 /**
  * Classifies objects whose state is not visible through their properties.
  *
@@ -61,27 +64,41 @@ export const webEntryTags = ["URLSearchParams", "Headers", "FormData"]
  * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every realm. Browsers
  * tag `AbstractRange.prototype` (the base of `Range` and `StaticRange`);
  * happy-dom's `Range.prototype` instead owns `compareBoundaryPoints` and
- * `startOffset`. Only own descriptors are read, so no getter runs and the
- * checks work across realms without resolving any global.
+ * `startOffset`. happy-dom's `Blob`, `Headers`, and `FormData` prototypes have
+ * no `Symbol.toStringTag`, so an untagged prototype falls back to its
+ * constructor's name. Only own data descriptors are read, so no getter runs and
+ * the checks work across realms without resolving any global.
  *
  * @internal
  */
 export const webKind = (u: object): number => {
   for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
+    const tag = ownValue(p, Symbol.toStringTag) ?? ownValue(ownValue(p, "constructor"), "name")
     if (
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       tag === "AbstractRange" ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
       (tag === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice"))
     ) return -1
-    if (Object.hasOwn(p, "append") && typeof Object.getOwnPropertyDescriptor(p, "entries")?.value === "function") {
-      const index = webEntryTags.indexOf(tag)
+    if (Object.hasOwn(p, "append") && typeof ownValue(p, "entries") === "function") {
+      const index = webEntryTags.indexOf(tag as string)
       if (index >= 0) return index + 1
     }
   }
   return 0
 }
+
+/**
+ * Whether index reads on an array may return values its prototype supplies for
+ * holes. Arrays inheriting directly from this realm's `Array.prototype` are
+ * read by value and checked with `Object.hasOwn` only for `undefined`; other
+ * arrays (custom prototypes, subclasses, other realms) check own presence at
+ * every index. Index keys on `Array.prototype` itself are not supported.
+ *
+ * @internal
+ */
+export const mayInheritIndices = (u: ArrayLike<unknown>): boolean =>
+  Array.isArray(u) && Object.getPrototypeOf(u) !== Array.prototype
 
 /** @internal */
 export const objectKind = (u: object): number =>

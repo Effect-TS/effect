@@ -18,6 +18,7 @@ import {
   combine as combineDataFirst,
   getAllObjectKeys,
   hashCache,
+  mayInheritIndices,
   mix,
   objectKind,
   toBytes,
@@ -526,9 +527,10 @@ export const array = <A>(arr: Iterable<A>): number => {
 
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
+  const ownOnly = mayInheritIndices(arr)
   for (let i = 0; i < arr.length; i++) {
     const element = arr[i]
-    h = combineDataFirst(h, element === undefined && !Object.hasOwn(arr, i) ? holeHash : hash(element))
+    h = combineDataFirst(h, (ownOnly || element === undefined) && !Object.hasOwn(arr, i) ? holeHash : hash(element))
   }
   return optimize(h)
 }

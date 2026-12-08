@@ -18,6 +18,7 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
+  mayInheritIndices,
   objectKind,
   toBytes,
   webKind
@@ -331,15 +332,20 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
   if (self.length !== that.length) {
     return false
   }
+  const ownOnly = mayInheritIndices(self) || mayInheritIndices(that)
   for (let i = 0; i < self.length; i++) {
     const a = self[i]
     const b = that[i]
-    if (a === undefined && b === undefined) {
-      // A hole differs from an own element holding `undefined`.
-      if (Object.hasOwn(self, i) !== Object.hasOwn(that, i)) {
+    // A hole differs from an own element, even one holding `undefined` or
+    // shadowing an inherited value.
+    if (ownOnly || (a === undefined && b === undefined)) {
+      const own = Object.hasOwn(self, i)
+      if (own !== Object.hasOwn(that, i)) {
         return false
       }
-    } else if (!compareBoth(a, b)) {
+      if (!own) continue
+    }
+    if (!compareBoth(a, b)) {
       return false
     }
   }

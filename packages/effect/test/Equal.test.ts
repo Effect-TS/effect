@@ -499,6 +499,12 @@ describe("Equal.equals", () => {
       assert.isFalse(Equal.equals(deleted, dense))
       assert.isFalse(Equal.equals(new Array(2), [undefined, undefined]))
       assert.isTrue(Equal.equals(new Array(2), new Array(2)))
+
+      // A hole whose prototype supplies a value is still a hole.
+      const inherited = Object.setPrototypeOf(new Array(1), Object.assign(Object.create(Array.prototype), { 0: 7 }))
+      assert.isFalse(Equal.equals(inherited, [7]))
+      assert.isFalse(Equal.equals([7], inherited))
+      assert.notStrictEqual(Hash.hash(inherited), Hash.hash([7]))
     })
   })
 
@@ -1780,6 +1786,26 @@ describe("Equal.equals", () => {
         })
       assert.isTrue(Equal.equals(custom(1), custom(1)))
       assert.isFalse(Equal.equals(custom(1), custom(2)))
+
+      // happy-dom's Blob, File, Headers, and FormData prototypes are untagged.
+      const blob = new window.Blob(["x"])
+      assert.isTrue(Equal.equals(blob, blob))
+      assert.isFalse(Equal.equals(blob, new window.Blob(["x"])))
+      assert.isFalse(Equal.equals(new window.File(["x"], "a.txt"), new window.File(["x"], "a.txt")))
+      const happyForm = new window.FormData()
+      happyForm.append("a", "1")
+      const nativeForm = new FormData()
+      nativeForm.append("a", "1")
+      assert.isTrue(Equal.equals(happyForm, nativeForm))
+      assert.strictEqual(Hash.hash(happyForm), Hash.hash(nativeForm))
+      const otherForm = new FormData()
+      otherForm.append("a", "2")
+      assert.isFalse(Equal.equals(happyForm, otherForm))
+      const happyHeaders = new window.Headers({ a: "1" })
+      assert.isTrue(Equal.equals(happyHeaders, new Headers({ a: "1" })))
+      assert.strictEqual(Hash.hash(happyHeaders), Hash.hash(new Headers({ a: "1" })))
+      assert.isFalse(Equal.equals(happyHeaders, new window.Headers({ b: "2" })))
+      assert.isFalse(Equal.equals(happyHeaders, happyForm))
     } finally {
       await window.happyDOM.close()
       await other.happyDOM.close()
@@ -1809,8 +1835,12 @@ describe("Equal.equals", () => {
     assert.isFalse(Equal.equals(blob1, blob2))
     assert.isTrue(Equal.equals(file1, file1))
     assert.isFalse(Equal.equals(file1, file2))
-    assert.isTrue(Equal.equals(makeFormData([["f", file1]]), makeFormData([["f", file1]])))
     assert.isFalse(Equal.equals(makeFormData([["f", file1]]), makeFormData([["f", file2]])))
+    // Entry values compare by the identity the runtime exposes: Node returns
+    // the appended `File`, Bun a fresh wrapper on every `entries()` call.
+    const sameFileA = makeFormData([["f", file1]])
+    const sameFileB = makeFormData([["f", file1]])
+    assert.strictEqual(Equal.equals(sameFileA, sameFileB), sameFileA.get("f") === sameFileB.get("f"))
 
     const uspA1 = new URLSearchParams("a=1")
     const uspB2 = new URLSearchParams("b=2")

@@ -348,9 +348,16 @@ describe("Hash", () => {
     try {
       assert.strictEqual(Hash.hash(blob), Hash.random(blob))
       assert.strictEqual(Hash.hash(file), Hash.random(file))
-      assert.strictEqual(Hash.hash(makeFormData([["f", file]])), Hash.hash(makeFormData([["f", file]])))
     } finally {
       random.mockRestore()
+    }
+    const otherFile = new File(["hello"], "a.txt", { type: "text/plain" })
+    assert.notStrictEqual(Hash.hash(makeFormData([["f", file]])), Hash.hash(makeFormData([["f", otherFile]])))
+    // Bun returns a fresh `File` wrapper on every `entries()` call.
+    const sameFileA = makeFormData([["f", file]])
+    const sameFileB = makeFormData([["f", file]])
+    if (sameFileA.get("f") === sameFileB.get("f")) {
+      assert.strictEqual(Hash.hash(sameFileA), Hash.hash(sameFileB))
     }
 
     const custom = Object.assign(new URLSearchParams("a=1"), { [Hash.symbol]: () => 42 })
