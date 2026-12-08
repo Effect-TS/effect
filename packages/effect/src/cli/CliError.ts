@@ -774,7 +774,7 @@ export type NonShowHelpErrors = typeof NonShowHelpErrors.Type
  *
  * It is used for explicit help requests and for parse or validation failures
  * that should be shown with help text. When `errors` is non-empty, the runtime
- * exit code is `1`; otherwise it is `0`.
+ * exit code is `2` (usage error); otherwise it is `0`.
  *
  * @stability unstable
  * @category errors
@@ -788,7 +788,7 @@ export class ShowHelp extends Schema.TaggedError<ShowHelp>(
 }) {
   readonly [TypeId] = TypeId
 
-  override readonly [Runtime.errorExitCode] = this.errors.length ? 1 : 0
+  override readonly [Runtime.errorExitCode] = this.errors.length ? 2 : 0
   override readonly [Runtime.errorReported] = false
 
   override get message() {
