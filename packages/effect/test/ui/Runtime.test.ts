@@ -4292,6 +4292,10 @@ describe("Runtime", () => {
       const document = ["a", "b"]
       encodeModel(cached, { time: 1, document }, 1)
       assert.deepStrictEqual(encodeModel(cached, { time: 2, document }, 2), { time: 2, document: ["a", "b"] })
+      const nested = Schema.Struct({ editor: cached })
+      assert.deepStrictEqual(encodeModel(nested, { editor: { time: 3, document } }, 3), {
+        editor: { time: 3, document: ["a", "b"] }
+      })
       assert.strictEqual(encodes, 1)
 
       for (

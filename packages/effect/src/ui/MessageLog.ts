@@ -1440,8 +1440,9 @@ export interface Encoder {
  *
  * **Details**
  *
- * A struct Model's fields are encoded one by one, and a field that holds an
- * object is encoded once per object, as Models are immutable. A frame shares
+ * A struct Model's fields, and those of the structs it nests, are encoded one
+ * by one, and a field that holds an object is encoded once per object, as
+ * Models are immutable. A frame shares
  * the encoded fields an update kept with earlier frames, so treat frames as
  * read-only.
  *
@@ -1911,8 +1912,8 @@ const fieldsOf = memoize(
       ? ast.propertySignatures
       : null
 )
-/** `codecOf`, cached by the encoded object. */
-const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => codecOf(ast)(value)))
+/** `encodeModel`, cached by the encoded object. */
+const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeModel(ast, value)))
 /** The redacting JSON codec of `ast`, which throws when it has none. */
 const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
   try {
@@ -2139,8 +2140,7 @@ const encodeArray = (
 ): Schema.Json => {
   const [rest, ...tail] = ast.rest
   const tailStart = Math.max(ast.elements.length, value.length - tail.length)
-  // Indexes rather than `map`, which keeps an Array subclass and its `toJSON`.
-  return Array.from({ length: value.length }, (_, i) => {
+  return mapPlain(value, (item, i) => {
     const element = i < ast.elements.length
       ? ast.elements[i]
       : rest === undefined
@@ -2149,8 +2149,8 @@ const encodeArray = (
       ? tail[i - tailStart]
       : rest
     return element === undefined
-      ? walk.leaf(ast, value[i])
-      : encodeAt(element, value[i], walk)
+      ? walk.leaf(ast, item)
+      : encodeAt(element, item, walk)
   })
 }
 const fallback = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
@@ -2250,9 +2250,7 @@ export const structural = (
         message: guarded(() => structural(value.message, visited))
       }
     }
-    if (Array.isArray(value)) {
-      return Array.from({ length: value.length }, (_, index) => structural(value[index], visited))
-    }
+    if (Array.isArray(value)) return mapPlain(value, (item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
@@ -2274,6 +2272,13 @@ export const structural = (
   } finally {
     visited.delete(value)
   }
+}
+
+/** `array.map(f)` into a plain array, as `map` keeps an Array subclass and its `toJSON`. */
+const mapPlain = <A>(array: ReadonlyArray<unknown>, f: (item: unknown, index: number) => A): Array<A> => {
+  const out: Array<A> = []
+  for (let index = 0; index < array.length; index++) out.push(f(array[index], index))
+  return out
 }
 
 const utf8Length = (text: string): number => {
@@ -2394,7 +2399,7 @@ const writeBurst = 64 * 1024
 const jsonLengths = new WeakMap<object, number>()
 /**
  * The length of `JSON.stringify(value)`. Frames share what the encoder
- * kept from earlier frames, so the length of each object is kept too.
+ * kept from earlier frames, so the length of each large object is kept too.
  */
 const jsonLength = (value: Schema.Json): number => {
   if (typeof value !== "object" || value === null) {
@@ -2415,7 +2420,7 @@ const jsonLength = (value: Schema.Json): number => {
       length += key.length + 3 + jsonLength((value as Schema.JsonObject)[key])
     }
   }
-  jsonLengths.set(value, length)
+  if (length >= 1024) jsonLengths.set(value, length)
   return length
 }
 
