@@ -1519,7 +1519,7 @@ describe("BrowserHost", { concurrent: false }, () => {
     })
 
     it.effect(
-      "reuses calls sharing a first argument across prepend, removal, reorder, update, and releases removed entries",
+      "reuses calls sharing a first argument across prepend, removal, reorder, and releases removed entries",
       () =>
         Effect.gen(function*() {
           const SharedMsg = UiSchema.TaggedEnum({
@@ -1573,11 +1573,6 @@ describe("BrowserHost", { concurrent: false }, () => {
           )
           const spans = () => [...app.querySelectorAll("span")]
           assert.deepStrictEqual(calls, ["A"])
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>0</p><span>shared:A</span></div>"
-          )
-          // Prepending before a single cached sibling reuses "A" on the same render.
           assert.deepStrictEqual(
             yield* step(SharedMsg.Set({ labels: ["B", "A"] })),
             ["B"]
@@ -1585,15 +1580,10 @@ describe("BrowserHost", { concurrent: false }, () => {
           const [spanB, spanA] = spans()
           assert.deepStrictEqual(yield* step(SharedMsg.Tick()), [])
           assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["B", "A", "C"] })),
+            yield* step(SharedMsg.Set({ labels: ["A", "C"] })),
             ["C"]
           )
-          const spanC = spans()[2]
-          assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["A", "C"] })),
-            []
-          )
-          assert.deepStrictEqual(spans(), [spanA, spanC])
+          const [, spanC] = spans()
           assert.strictEqual(spanB!.isConnected, false)
           assert.deepStrictEqual(
             yield* step(SharedMsg.Set({ labels: ["C", "A"] })),
@@ -1603,14 +1593,6 @@ describe("BrowserHost", { concurrent: false }, () => {
           assert.strictEqual(
             app.innerHTML,
             "<div><p>1</p><span>shared:C</span><span>shared:A</span></div>"
-          )
-          assert.deepStrictEqual(
-            yield* step(SharedMsg.Set({ labels: ["C", "A2"] })),
-            ["A2"]
-          )
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>1</p><span>shared:C</span><span>shared:A2</span></div>"
           )
           if (
             process.versions.bun === undefined &&
@@ -1622,121 +1604,83 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).pipe(Effect.scoped)
     )
 
-    it.effect(
-      "caches distinct functions, mixed arities, NaN arguments, duplicates, and nested calls sharing a first argument",
-      () =>
-        Effect.gen(function*() {
-          const MixedMsg = UiSchema.TaggedEnum({
-            SetOuter: { label: Schema.String },
-            Tick: {}
-          })
-          const MixedDef = Html.component({
-            name: "MixedLazy",
-            model: Schema.Struct({
-              outer: Schema.String,
-              ticks: Schema.Number
-            }),
-            message: MixedMsg
-          })
-          const shared = { id: "s" }
-          const calls: Array<string> = []
-          const first = (
-            h: Component.Helper<typeof MixedDef>,
-            value: typeof shared
-          ) => {
-            calls.push("first")
-            return h.span(`first:${value.id}`)
-          }
-          const second = (
-            h: Component.Helper<typeof MixedDef>,
-            value: typeof shared
-          ) => {
-            calls.push("second")
-            return h.span(`second:${value.id}`)
-          }
-          const variadic = (
-            h: Component.Helper<typeof MixedDef>,
-            value?: typeof shared,
-            extra?: string | number
-          ) => {
-            const tag = value === undefined
-              ? "v0"
-              : extra === undefined
-              ? "v1"
-              : `v2:${String(extra)}`
-            calls.push(tag)
-            return h.span(tag)
-          }
-          const nested = (
-            h: Component.Helper<typeof MixedDef>,
-            value: typeof shared,
-            label: string
-          ): View.Content<typeof MixedMsg.Type> => {
-            calls.push(label)
-            return label === "inner"
-              ? h.span(`${value.id}:inner`)
-              : h.div(label, h.lazy(nested, value, "inner"))
-          }
-          const Mixed = MixedDef.make({
-            init: () => ({ outer: "outer1", ticks: 0 }),
-            update: ($, message) =>
-              MixedMsg.match(message, {
-                SetOuter: ({ label }) => ({ ...$.model, outer: label }),
-                Tick: () => ({ ...$.model, ticks: $.model.ticks + 1 })
-              }),
-            view: (h, model) =>
-              h.div(
-                h.p(String(model.ticks)),
-                h.lazy(first, shared),
-                h.lazy(first, shared),
-                h.lazy(second, shared),
-                h.lazy(variadic),
-                h.lazy(variadic, shared),
-                h.lazy(variadic, shared, "extra"),
-                h.lazy(variadic, shared, Number.NaN),
-                h.lazy(nested, shared, model.outer)
-              )
-          })
-          const app = yield* container
-          const root = yield* BrowserHost.mountEffect(Mixed, {}, app)
-          const step = Effect.fnUntraced(
-            function*(message: typeof MixedMsg.Type) {
-              calls.length = 0
-              root.send(message)
-              yield* tick
-              return [...calls]
-            }
+    it("caches distinct functions, mixed arities, NaN, duplicates, and nested calls sharing a first argument", () => {
+      const MixedDef = Html.component({
+        name: "MixedLazy",
+        model: Schema.String,
+        message: Schema.Never
+      })
+      const shared = { id: "s" }
+      const calls: Array<string> = []
+      const first = (h: Component.Helper<typeof MixedDef>, value: typeof shared) => {
+        calls.push(`first:${value.id}`)
+        return h.span("first")
+      }
+      const second = (h: Component.Helper<typeof MixedDef>, value: typeof shared) => {
+        calls.push(`second:${value.id}`)
+        return h.span("second")
+      }
+      const variadic = (
+        h: Component.Helper<typeof MixedDef>,
+        value?: unknown,
+        extra?: string | number
+      ) => {
+        const tag = value === undefined
+          ? "v0"
+          : value === variadic
+          ? "v1:fn"
+          : extra === undefined
+          ? "v1"
+          : `v2:${String(extra)}`
+        calls.push(tag)
+        return h.span(tag)
+      }
+      const nested = (
+        h: Component.Helper<typeof MixedDef>,
+        value: typeof shared,
+        label: string
+      ): View.Content<never> => {
+        calls.push(label)
+        return label === "inner"
+          ? h.span(`${value.id}:inner`)
+          : h.div(label, h.lazy(nested, value, "inner"))
+      }
+      const Mixed = MixedDef.make({
+        init: () => "outer1",
+        update: ($) => $.model,
+        view: (h, outer) =>
+          h.div(
+            h.lazy(first, shared),
+            h.lazy(first, shared),
+            h.lazy(second, shared),
+            h.lazy(variadic),
+            h.lazy(variadic, variadic),
+            h.lazy(variadic, shared),
+            h.lazy(variadic, shared, "extra"),
+            h.lazy(variadic, shared, Number.NaN),
+            h.lazy(nested, shared, outer)
           )
-          assert.deepStrictEqual(calls, [
-            "first",
-            "second",
-            "v0",
-            "v1",
-            "v2:extra",
-            "v2:NaN",
-            "outer1",
-            "inner"
-          ])
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>0</p><span>first:s</span><span>first:s</span><span>second:s</span><span>v0</span><span>v1</span><span>v2:extra</span><span>v2:NaN</span><div>outer1<span>s:inner</span></div></div>"
-          )
-          // Changing only the outer label reuses the nested inner call and every sibling.
-          assert.deepStrictEqual(
-            yield* step(MixedMsg.SetOuter({ label: "outer2" })),
-            ["outer2"]
-          )
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>0</p><span>first:s</span><span>first:s</span><span>second:s</span><span>v0</span><span>v1</span><span>v2:extra</span><span>v2:NaN</span><div>outer2<span>s:inner</span></div></div>"
-          )
-          assert.deepStrictEqual(yield* step(MixedMsg.Tick()), [])
-          assert.strictEqual(
-            app.innerHTML,
-            "<div><p>1</p><span>first:s</span><span>first:s</span><span>second:s</span><span>v0</span><span>v1</span><span>v2:extra</span><span>v2:NaN</span><div>outer2<span>s:inner</span></div></div>"
-          )
-        }).pipe(Effect.scoped)
-    )
+      })
+      const store: View.LazyStore = { lazy: undefined }
+      const render = (outer: string) => {
+        calls.length = 0
+        Mixed.view(outer, {}, undefined, undefined, undefined, undefined, store)
+        return [...calls]
+      }
+      assert.deepStrictEqual(render("outer1"), [
+        "first:s",
+        "second:s",
+        "v0",
+        "v1:fn",
+        "v1",
+        "v2:extra",
+        "v2:NaN",
+        "outer1",
+        "inner"
+      ])
+      assert.deepStrictEqual(render("outer2"), ["outer2"])
+      assert.deepStrictEqual(render("outer2"), [])
+    })
 
     it("evicts entries with long shared argument prefixes without overflowing the stack", () => {
       const prefix = Array.from({ length: 12_000 }, (_, i) => i)

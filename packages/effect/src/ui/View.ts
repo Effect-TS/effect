@@ -2140,18 +2140,15 @@ export interface HelperBase<Msg, Props> {
    *
    * **Details**
    *
-   * Cached by `(fn, ...args)` using `SameValueZero` equality (`===`, with
-   * `NaN` equal to `NaN`). When a call matches one from the previous render
-   * (or an earlier call in the same render), `fn` isn't called and its last
-   * node is used again. When that node holds only elements and text, the
-   * runtime skips its patch and only sets its controlled properties again,
-   * such as an input's `value`.
+   * Cached by `(fn, ...args)` with `SameValueZero` equality (`===`, with
+   * `NaN` equal to `NaN`). A matching call from the previous render, or
+   * earlier in the same render, reuses its node without calling `fn`. When
+   * that node holds only elements and text, the runtime skips its patch and
+   * only restores controlled properties, such as an input's `value`.
    *
-   * `fn` must depend only on its arguments: what it reads from the helper,
-   * such as `h.isRunning`, may be out of date. Declare it outside the view,
-   * since a new function each render never matches. Calls sharing a function
-   * or leading arguments are cached independently, and entries unused by a
-   * render are dropped.
+   * `fn` must depend only on its arguments: helper reads like `h.isRunning`
+   * may be stale. Declare `fn` outside the view, since a new function each
+   * render never matches. Entries unused by a render are dropped.
    *
    * **Example** (Rows built again only when they change)
    *
@@ -2189,7 +2186,7 @@ export type LazySlot = LazyEntry | Map<unknown, LazySlot>
 
 const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
 
-// Virtual key tuple: `[fn]` for 0-arg calls, `[args[0], fn, args[1], ...]` otherwise.
+// Key order: `[fn]` for 0-arg calls, `[args[0], fn, ...args.slice(1)]` otherwise.
 const lazyKeyAt = (fn: Function, args: ReadonlyArray<unknown>, depth: number): unknown =>
   depth === 0 ? (args.length === 0 ? fn : args[0]) : depth === 1 ? fn : args[depth - 1]
 
@@ -2240,7 +2237,7 @@ const insertLazy = (
       }
       return
     }
-    // Split down to the first differing key, keeping the old leaf until `end()`.
+    // Keep the old leaf until `end()` so a prepended sibling doesn't evict it.
     let next = new Map<unknown, LazySlot>()
     map.set(key, next)
     depth++
@@ -2279,14 +2276,14 @@ const insertLazy = (
 }
 
 /**
- * What `h.lazy` keeps between one instance's renders: a path-compressed trie
- * keyed by `(args[0], fn, ...args.slice(1))` (or `fn` for zero-arg calls).
+ * Per-instance `h.lazy` cache: a path-compressed trie keyed by
+ * `(args[0], fn, ...args.slice(1))` (or `fn` for zero-arg calls).
  *
  * @internal
  */
 export class Lazies {
   entries = new Map<unknown, LazySlot>()
-  /** The render the entries were last used in, how many there are, and how many were used. */
+  /** Current render round, total cached leaves, and leaves used this render. */
   round = 1
   size = 0
   used = 0
@@ -2343,7 +2340,7 @@ export class Lazies {
           continue
         }
       }
-      // When most go, the rest move to a new Map: a Map keeps its size after deletes.
+      // Compact sparse Maps after deletes.
       if (map.size * 4 <= prevSizes[i]!) parent.set(key, new Map(map))
     }
     if (this.entries.size * 4 <= prevSizes[0]!) this.entries = new Map(this.entries)
