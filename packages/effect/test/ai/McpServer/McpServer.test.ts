@@ -4016,6 +4016,157 @@ describe("McpServer", () => {
       }))
   })
 
+  describe("layerHttp sessionMode stateless", () => {
+    const Inspect = Toolkit.make(Tool.make("Inspect", {
+      success: Schema.String,
+      dependencies: [McpSchema.McpRequestContext]
+    }))
+    const registrations = (blocked: Deferred.Deferred<void>, release: Deferred.Deferred<void>) =>
+      Layer.mergeAll(
+        McpServer.toolkit(Inspect),
+        McpServer.resource({ uri: "test://stateless", name: "stateless", content: Effect.succeed("stateless") }),
+        Layer.effectDiscard(McpServer.McpServer.use((server) =>
+          server.addTool({
+            tool: new McpSchema.Tool({ name: "Block", inputSchema: { type: "object" } }),
+            annotations: Context.empty(),
+            handle: () =>
+              Effect.gen(function*() {
+                yield* server.notifications["notifications/tools/list_changed"]({})
+                yield* server.notifications["notifications/message"]({ level: "error", data: "request-log" })
+                yield* Deferred.succeed(blocked, undefined)
+                yield* Deferred.await(release)
+                return new McpSchema.CallToolResult({ content: [{ type: "text", text: "released" }] })
+              })
+          })
+        ))
+      ).pipe(Layer.provide(Inspect.toLayer({
+        Inspect: () =>
+          Effect.map(McpSchema.McpRequestContext, (context) =>
+            [
+              context.protocolVersion,
+              context.clientInfo?.name,
+              context.clientCapabilities.sampling === undefined ? "no-sampling" : "sampling"
+            ].join(" "))
+      })))
+    const makeStatelessHarness = Effect.fnUntraced(function*(
+      protocols: readonly [McpProtocol.ProtocolAdapter, ...Array<McpProtocol.ProtocolAdapter>]
+    ) {
+      const blocked = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const server = yield* Deferred.make<McpServer.McpServer["Service"]>()
+      const harness = yield* makeHttpHarness(
+        Layer.mergeAll(
+          registrations(blocked, release),
+          Layer.effectDiscard(Effect.flatMap(McpServer.McpServer, (service) => Deferred.succeed(server, service)))
+        ).pipe(Layer.provideMerge(makeServerLayer({
+          name: "Stateless",
+          protocols,
+          sessionMode: "stateless",
+          allowSessionTermination: true
+        })))
+      )
+      return { ...harness, blocked, release, server }
+    })
+    const callTool = (name: string, id: number = 2) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name } })
+    const errorCode = (response: Response) =>
+      Effect.map(readMcpHttpResponse(response), (message: any) => message.error.code)
+
+    it.effect("serves each legacy POST without a session from its protocol header", () =>
+      Effect.gen(function*() {
+        const protocols = [McpProtocol.v2025_11_25, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05] as const
+        const original = yield* makeStatelessHarness(protocols)
+        const initialized = yield* original.post({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: { sampling: {} },
+            clientInfo: { name: "client", version: "1.0.0" }
+          }
+        })
+        assert.isNull(initialized.headers.get("Mcp-Session-Id"))
+        strictEqual(initialized.headers.get("Mcp-Protocol-Version"), "2024-11-05")
+        const capabilities = ((yield* readMcpHttpResponse(initialized)) as any).result.capabilities
+        assert.notProperty(capabilities, "logging")
+        assert.deepStrictEqual(capabilities.tools, { listChanged: false })
+        assert.deepStrictEqual(capabilities.resources, { listChanged: false, subscribe: false })
+
+        // Later POSTs may reach a process that never saw initialize. Without a
+        // header they use 2025-03-26, including those from 2024-11-05 clients.
+        const replacement = yield* makeStatelessHarness(protocols)
+        strictEqual((yield* replacement.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202)
+        const inspect = (headers?: Record<string, string>) =>
+          replacement.post(callTool("Inspect"), headers).pipe(
+            Effect.flatMap(readMcpHttpResponse),
+            Effect.map((message: any) => message.result.content[0].text)
+          )
+        strictEqual(yield* inspect(), "2025-03-26 unknown no-sampling")
+        strictEqual(yield* inspect({ "Mcp-Protocol-Version": "2025-11-25" }), "2025-11-25 unknown no-sampling")
+        strictEqual((yield* replacement.post(callTool("Inspect"), { "Mcp-Session-Id": "retired" })).status, 404)
+        strictEqual((yield* replacement.delete({ "Mcp-Session-Id": "retired" })).status, 405)
+      }))
+
+    it.effect("rejects a POST without a protocol header after JSON-RPC errors when 2025-03-26 is not configured", () =>
+      Effect.gen(function*() {
+        const harness = yield* makeStatelessHarness([McpProtocol.v2025_11_25])
+        strictEqual(yield* errorCode(yield* harness.postText("{not-json")), McpSchema.PARSE_ERROR_CODE)
+        strictEqual(
+          yield* errorCode(yield* harness.post({ jsonrpc: "2.0", id: 1 })),
+          McpSchema.INVALID_REQUEST_ERROR_CODE
+        )
+        const missingHeader = yield* harness.post(callTool("Inspect"))
+        strictEqual(missingHeader.status, 400)
+        strictEqual(yield* errorCode(missingHeader), McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE)
+      }))
+
+    it.effect("rejects session-bound methods and sends no log or list-change notifications", () =>
+      Effect.gen(function*() {
+        const harness = yield* makeStatelessHarness([McpProtocol.v2025_11_25])
+        const headers = { "Mcp-Protocol-Version": "2025-11-25" }
+        for (
+          const [method, params] of [
+            ["logging/setLevel", { level: "debug" }],
+            ["resources/subscribe", { uri: "test://stateless" }],
+            ["resources/unsubscribe", { uri: "test://stateless" }]
+          ] as const
+        ) {
+          const response = yield* harness.post({ jsonrpc: "2.0", id: 1, method, params }, headers)
+          strictEqual(yield* errorCode(response), McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+        }
+        const pending = yield* harness.post(callTool("Block"), headers).pipe(Effect.forkScoped)
+        yield* Deferred.await(harness.blocked)
+        // A server-wide log outside any request must not reach the in-flight POST either.
+        const server = yield* Deferred.await(harness.server)
+        yield* server.notifications["notifications/message"]({ level: "error", data: "broadcast-log" })
+        yield* Deferred.succeed(harness.release, undefined)
+        const response = yield* Fiber.join(pending)
+        const body = yield* Effect.promise(() => response.text())
+        assert.notInclude(body, "notifications/")
+        assert.include(body, "released")
+      }))
+
+    it.effect("ignores cancellation of a request in another POST", () =>
+      Effect.gen(function*() {
+        const harness = yield* makeStatelessHarness([McpProtocol.v2025_11_25])
+        const headers = { "Mcp-Protocol-Version": "2025-11-25" }
+        const pending = yield* harness.post(callTool("Block", 1), headers).pipe(Effect.forkScoped)
+        yield* Deferred.await(harness.blocked)
+        const cancelled = yield* harness.post({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 1 }
+        }, headers)
+        strictEqual(cancelled.status, 202)
+        yield* Deferred.succeed(harness.release, undefined)
+        assert.nestedPropertyVal(
+          yield* readMcpHttpResponse(yield* Fiber.join(pending)),
+          "result.content[0].text",
+          "released"
+        )
+      }))
+  })
+
   describe("stdio", () => {
     it.effect("should exit successfully when stdin closes after initialization", () =>
       Effect.gen(function*() {
