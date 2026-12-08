@@ -1670,19 +1670,18 @@ const returnPayload = function(this: { readonly payload: any }) {
 const succeedPayload = function(this: { readonly payload: any }, _value: unknown, fiber: FiberImpl) {
   return fiber.succeedWith(this.payload)
 }
-// Continuations with computed method names mark their own stack frame on V8
-// and JavaScriptCore. Other engines fall back to `internalCall`.
+// Computed method names mark continuation frames on V8 and JavaScriptCore;
+// other engines fall back to `internalCall`.
 const continuationMarksStack = (() => {
   const limit = getStackTraceLimit()
   if (limit === 0) return false
   const probe = {
     [contA]() {
-      // Read `stack` before returning so JavaScriptCore cannot tail-call
-      // eliminate the probe frame after Bun rewrites `new Error()` to `Error()`.
+      // Read `stack` before returning so JSC cannot tail-call eliminate this
+      // frame after Bun rewrites `new Error()` to `Error()`.
       return new Error().stack
     }
   }
-  // Only the probe frame is needed to detect the continuation frame name.
   setStackTraceLimit(1)
   try {
     return probe[contA]()?.includes(contA) === true
