@@ -424,7 +424,7 @@ const make = Effect.gen(function*() {
     const lockOperations = Semaphore.makeUnsafe(1)
     const lockMutations = Semaphore.makeUnsafe(1)
     const withLockMutation = <A, E>(operation: Effect.Effect<A, E>) =>
-      lockMutations.withPermits(1)(lockOperations.withPermits(1)(Effect.timeout(operation, shardLockInterval)))
+      lockMutations.withPermit(lockOperations.withPermit(Effect.timeout(operation, shardLockInterval)))
 
     yield* Scope.addFinalizerExit(shardingScope, () => {
       // the locks expire over time, so if this fails we ignore it
@@ -686,18 +686,17 @@ const make = Effect.gen(function*() {
         // without running anything on them. While lock storage is unhealthy or
         // a forced release is pending, they join the bulk release, instead of
         // each being released on its own.
-        const releaseAll = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
+        const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
         const joinsPending = MutableHashSet.size(pendingRunners) > 0
         for (const shardId of acquired) {
-          if (releaseAll) {
-            MutableHashSet.add(releasingShards, shardId)
-            MutableHashSet.add(forceReleasingShards, shardId)
-          } else if (
+          if (
+            bulkRelease ||
             joinsPending ||
             MutableHashSet.has(releasingShards, shardId) ||
             !MutableHashSet.has(selfShards, shardId)
           ) {
             MutableHashSet.add(releasingShards, shardId)
+            if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
           } else {
             MutableHashSet.add(acquiredShards, shardId)
           }
@@ -751,6 +750,7 @@ const make = Effect.gen(function*() {
       })
 
     const markShardLocksHealthy = Effect.suspend(() => {
+      shardLocksFailingSince = undefined
       if (!shardLocksHealthyLatch.openUnsafe()) return Effect.void
 
       MutableHashSet.clear(selfShards)
@@ -763,26 +763,21 @@ const make = Effect.gen(function*() {
       return Effect.logInfo("Shard lock storage has recovered")
     })
 
+    const refreshLocks = (shardIds: ReadonlyArray<ShardId>) =>
+      Effect.map(runnerStorage.refresh(selfAddress, shardIds), (acquired) => {
+        releaseLostShards(shardIds, acquired)
+        return acquired
+      })
+
     // Refreshes every held shard, resolving with the shards storage still
     // attributes to this runner, or `undefined` if the refresh failed. The
     // shards are read once it holds the lock permit, so nothing is acquired or
     // released before its result is applied. Its deadline includes waiting
     // for the permit, so a runner that cannot refresh within the interval
     // stops treating its shards as locked well before their leases expire.
-    //
-    // A refresh that succeeds proves that lock operations work, so it also
-    // marks unhealthy lock storage as recovered. While unhealthy, this runner
-    // holds no acquired shards, and the refresh may be empty, so storage must
-    // run an empty refresh the same way as one with shards.
-    const refreshShardLocks: Effect.Effect<ReadonlyArray<ShardId> | undefined> = lockOperations.withPermits(1)(
-      Effect.suspend(() => {
-        const refreshed = [...acquiredShards, ...releasingShards]
-        return Effect.map(runnerStorage.refresh(selfAddress, refreshed), (acquired) => {
-          shardLocksFailingSince = undefined
-          releaseLostShards(refreshed, acquired)
-          return acquired
-        })
-      })
+    // A refresh that succeeds, even an empty one, marks lock storage healthy.
+    const refreshShardLocks: Effect.Effect<ReadonlyArray<ShardId> | undefined> = lockOperations.withPermit(
+      Effect.suspend(() => refreshLocks([...acquiredShards, ...releasingShards]))
     ).pipe(
       Effect.retry({
         times: 5,
@@ -808,12 +803,14 @@ const make = Effect.gen(function*() {
     const awaitNextRefresh = Effect.suspend(() => {
       if (nextRefresh) return Deferred.await(nextRefresh)
       const refresh = nextRefresh = Deferred.makeUnsafe<ReadonlyArray<ShardId> | undefined>()
-      return refreshes.withPermits(1)(Effect.suspend(() => {
+      return refreshes.withPermit(Effect.suspend(() => {
         nextRefresh = undefined
         return refreshShardLocks
       })).pipe(
         // Outlives an interrupted caller, and runs in this service's context,
-        // never in the transaction of the caller that started it.
+        // never in the transaction of the caller that started it, which a
+        // statement off the lock connection, like the MySQL advisory lock
+        // heartbeat, would otherwise join.
         Effect.provideContext(services),
         Effect.forkIn(shardingScope, { startImmediately: true }),
         Effect.map((fiber) =>
@@ -848,11 +845,8 @@ const make = Effect.gen(function*() {
         if (!onCallerConnection) {
           return Effect.map(awaitNextRefresh, (acquired) => acquired !== undefined && acquired.includes(shardId))
         }
-        return runnerStorage.refresh(selfAddress, [shardId]).pipe(
-          Effect.map((acquired) => {
-            releaseLostShards([shardId], acquired)
-            return acquired.includes(shardId)
-          }),
+        return refreshLocks([shardId]).pipe(
+          Effect.map((acquired) => acquired.includes(shardId)),
           Effect.timeout(shardLockInterval),
           Effect.orElseSucceed(() => false)
         )

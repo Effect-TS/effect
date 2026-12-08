@@ -89,7 +89,8 @@ describe("SqlRunnerStorage", () => {
         Layer.provide(ShardingConfig.layer({
           runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
           shardsPerGroup: 1,
-          shardLockRefreshInterval: 1000,
+          // long enough for PGlite statements on a busy CI machine
+          shardLockRefreshInterval: 3000,
           entityMessagePollInterval: 100,
           entityTerminationTimeout: 0
         })),

@@ -4552,54 +4552,23 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       assert.isUndefined(result.pollUnsafe())
     })))
 
-  it.effect("shares one lock refresh between replies on several shards", () =>
-    Effect.gen(function*() {
-      const probe: FencedProbe = {
-        entered: yield* Queue.make<string>(),
-        release: Latch.makeUnsafe(false)
-      }
-      const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
-      const refreshGate = Latch.makeUnsafe(true)
-      let active = 0
-      let maxActive = 0
-      const track = <A, E>(operation: Effect.Effect<A, E>) =>
-        Effect.suspend(() => {
-          maxActive = Math.max(maxActive, ++active)
-          return Effect.ensuring(
-            operation,
-            Effect.sync(() => {
-              active--
-            })
-          )
-        })
-      const runnerStorage = Layer.effect(
-        RunnerStorage.RunnerStorage,
-        Effect.map(RunnerStorage.makeMemory, (storage) =>
-          RunnerStorage.RunnerStorage.of({
-            ...storage,
-            acquire: (address, shardIds) => track(storage.acquire(address, shardIds)),
-            refresh: (address, shardIds) =>
-              track(Effect.suspend(() => {
-                const shards = globalThis.Array.from(shardIds)
-                refreshes.push(shards)
-                return Effect.andThen(refreshGate.await, storage.refresh(address, shards))
-              })),
-            release: (address, shardId) => track(storage.release(address, shardId)),
-            releaseAll: (address) => track(storage.releaseAll(address))
-          }))
-      )
-      const layer = FencedEntityLayer(probe).pipe(
-        Layer.provideMerge(Sharding.layer),
-        Layer.provide([runnerStorage, RunnerHealth.layerNoop, Runners.layerNoop]),
-        Layer.provideMerge(MessageStorage.layerMemory),
-        Layer.provide(TestShardingConfig)
-      )
-
-      yield* Effect.gen(function*() {
-        const driver = yield* MessageStorage.MemoryDriver
-        const makeClient = yield* FencedEntity.client
-        yield* TestClock.adjust(1)
-        const sharding = yield* Sharding.Sharding
+  it.effect("shares one lock refresh between replies on several shards", () => {
+    const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
+    const refreshGate = Latch.makeUnsafe(true)
+    let active = 0
+    let maxActive = 0
+    const track = <A, E>(operation: Effect.Effect<A, E>) =>
+      Effect.suspend(() => {
+        maxActive = Math.max(maxActive, ++active)
+        return Effect.ensuring(
+          operation,
+          Effect.sync(() => {
+            active--
+          })
+        )
+      })
+    return withFencedEntity(
+      Effect.fnUntraced(function*({ driver, makeClient, probe, sharding }) {
         const entityIds = ["1", "2", "3"]
         const shardIds = new Set(entityIds.map((id) => sharding.getShardId(EntityId.make(id), "default").toString()))
         assert.strictEqual(shardIds.size, entityIds.length)
@@ -4624,8 +4593,21 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
         assert.strictEqual(refreshes.length, before + 2)
         assert.strictEqual(driver.replyIds.size, entityIds.length)
         assert.strictEqual(maxActive, 1)
-      }).pipe(Effect.provide(layer))
-    }))
+      }),
+      (storage) => ({
+        ...storage,
+        acquire: (address, shardIds) => track(storage.acquire(address, shardIds)),
+        refresh: (address, shardIds) =>
+          track(Effect.suspend(() => {
+            const shards = globalThis.Array.from(shardIds)
+            refreshes.push(shards)
+            return Effect.andThen(refreshGate.await, storage.refresh(address, shards))
+          })),
+        release: (address, shardId) => track(storage.release(address, shardId)),
+        releaseAll: (address) => track(storage.releaseAll(address))
+      })
+    )
+  })
 })
 
 const FencedEntity = Entity.make("FencedEntity", [
@@ -4661,11 +4643,15 @@ interface ShardFence {
 const withFencedEntity = Effect.fnUntraced(function*<E>(
   body: (options: {
     readonly client: ReturnType<Effect.Success<typeof FencedEntity.client>>
+    readonly makeClient: Effect.Success<typeof FencedEntity.client>
     readonly driver: MessageStorage.MemoryDriver["Service"]
     readonly fence: ShardFence
     readonly probe: FencedProbe
     readonly sharding: Sharding.Sharding["Service"]
-  }) => Effect.Effect<void, E>
+  }) => Effect.Effect<void, E>,
+  wrapStorage: (storage: RunnerStorage.RunnerStorage["Service"]) => RunnerStorage.RunnerStorage["Service"] = (
+    storage
+  ) => storage
 ) {
   const restarts: Array<unknown> = []
   const logger = Logger.make<unknown, void>(({ message }) => {
@@ -4681,7 +4667,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
   const runnerStorage = Layer.effect(
     RunnerStorage.RunnerStorage,
     Effect.map(RunnerStorage.makeMemory, (storage) =>
-      RunnerStorage.RunnerStorage.of({
+      wrapStorage({
         ...storage,
         refresh: (address, shardIds) => {
           const shards = globalThis.Array.from(shardIds)
@@ -4707,7 +4693,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     const makeClient = yield* FencedEntity.client
     yield* TestClock.adjust(1)
     const sharding = yield* Sharding.Sharding
-    yield* body({ client: makeClient("1"), driver, fence, probe, sharding })
+    yield* body({ client: makeClient("1"), makeClient, driver, fence, probe, sharding })
     assert.deepStrictEqual(restarts, [])
   }).pipe(Effect.provide(layer), Effect.withLogger(logger))
 })

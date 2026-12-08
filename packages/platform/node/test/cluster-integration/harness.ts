@@ -601,7 +601,7 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
   // Hangs the runner's next lock refresh that covers this shard once `armed`
   // returns true. A persisted reply confirms its lock with the next refresh,
   // which covers every shard the runner holds.
-  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId, armed: () => boolean = () => true) =>
+  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId, armed: () => boolean) =>
     entryFor(runner).controller.holdShardLockCheck(shardId, armed)
 
   const assignmentMap = () => {
