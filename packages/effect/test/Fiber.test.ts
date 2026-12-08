@@ -89,7 +89,7 @@ describe("Fiber", () => {
         assert.strictEqual(cache.logLevel, "Debug")
       }
       assert.strictEqual(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
-      // Effect.fn puts its definition frame between the two span frames
+      // Definition frame sits between the two span frames
       assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
       assert.strictEqual(after, before)
     })

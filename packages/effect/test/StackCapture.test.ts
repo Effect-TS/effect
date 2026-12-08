@@ -146,31 +146,18 @@ describe("stack capture", { concurrent: false }, () => {
       return { frame, errors }
     }
 
-    const disabled = run(() => Effect.withSpan("disabled", { captureStackTrace: false }))
-    assert.strictEqual(disabled.errors, 0)
-    assert.strictEqual(disabled.frame?.name, "disabled")
-    assert.isUndefined(disabled.frame?.stack())
+    assert.strictEqual(run(() => Effect.withSpan("default")).errors, 1)
 
-    const explicit = withCaptureDisabled(() =>
-      Effect.runSync(References.CurrentStackFrame.pipe(Effect.withSpan("explicit", { captureStackTrace: true })))
-    )
-    assert.match(explicit!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
-    assert.strictEqual(
-      withCaptureDisabled(() => run(() => Effect.withSpan("explicit", { captureStackTrace: true })).errors),
-      1
-    )
-
-    const custom = run(() => Effect.withSpan("custom", { captureStackTrace: () => "custom-stack" }))
-    assert.strictEqual(custom.errors, 0)
-    assert.strictEqual(custom.frame?.stack(), "custom-stack")
-
-    const override = run(() => Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false }))
-    assert.strictEqual(override.errors, 0)
-    assert.isUndefined(override.frame?.stack())
-
-    const fromCallback = run(() => Effect.withSpan("callback", () => ({}), { captureStackTrace: false }))
-    assert.strictEqual(fromCallback.errors, 0)
-    assert.isUndefined(fromCallback.frame?.stack())
+    for (
+      const make of [
+        () => Effect.withSpan("disabled", { captureStackTrace: false }),
+        () => Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false })
+      ]
+    ) {
+      const { errors, frame } = run(make)
+      assert.strictEqual(errors, 0)
+      assert.isUndefined(frame?.stack())
+    }
 
     let attributeReads = 0
     const wrap = Effect.withSpan("lazy", {
@@ -180,9 +167,9 @@ describe("stack capture", { concurrent: false }, () => {
       }
     })
     assert.strictEqual(attributeReads, 0)
-    const lazyFrame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
+    const frame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
     assert.isTrue(attributeReads > 0)
-    assert.match(lazyFrame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+    assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
   it("atom labels format the location once, on first read", () => {

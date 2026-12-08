@@ -824,8 +824,6 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   pipe() {
     return pipeArguments(this, arguments)
   }
-  // `knownCache` lets callers that know exactly which cached keys changed skip
-  // deriving the cache for a fresh cacheRoot.
   setContext(context: Context.Context<never>, knownCache?: Fiber.Fiber.Cache): void {
     const previous = this.context
     this.context = context
@@ -6415,7 +6413,7 @@ export const withSpan: {
   const name = dataFirst ? arguments[1] : arguments[0]
   const fnArg = !dataFirst && typeof arguments[1] === "function" ? arguments[1] : undefined
   const options = dataFirst || fnArg ? undefined : arguments[1]
-  // Read only `captureStackTrace` so option getters run when the span starts
+  // Avoid spreading options so getters run when the span starts
   const captured = addSpanStackTrace({
     captureStackTrace: arguments[2]?.captureStackTrace ?? options?.captureStackTrace
   }).captureStackTrace
