@@ -315,6 +315,7 @@ describe("HtmlScene", () => {
         .expect(log).toHaveText("agree:true|agree:false")
         .expect(HtmlLocator.label("Off")).toBeDisabled()
         .expect(HtmlLocator.label("Agree")).toBeDisabled(false)
+        .expect(HtmlLocator.label("Agree")).toBeEnabled()
         .expect(HtmlLocator.label("Off")).toHaveAttribute("disabled", "")
         .expect(HtmlLocator.label("Zip code")).toHaveAccessibleName("Zip code")
       const started = HtmlScene.start(Settings, {})
@@ -325,6 +326,10 @@ describe("HtmlScene", () => {
       assert.throws(
         () => started.expect(HtmlLocator.label("Agree")).toBeDisabled(),
         /toBeDisabled\(\): it is enabled/
+      )
+      assert.throws(
+        () => started.expect(HtmlLocator.label("Off")).toBeEnabled(),
+        /toBeEnabled\(\): it is disabled/
       )
       assert.throws(
         () => started.expect(HtmlLocator.label("Zip code")).toHaveValue("1"),
@@ -542,8 +547,14 @@ describe("HtmlScene", () => {
       }))
 
     it("the first legend of a disabled fieldset stays clickable, and the rest of it doesn't", () => {
-      const scene = HtmlScene.start(Checkout, {}).click("In legend").expect(log)
-        .toHaveText("legend")
+      const scene = HtmlScene.start(Checkout, {})
+        .expect(Locator.text("In legend")).toBeEnabled()
+        .click("In legend")
+        .expect(log).toHaveText("legend")
+      assert.throws(
+        () => scene.expect(Locator.text("In body")).toBeEnabled(),
+        /toBeEnabled\(\): it is disabled/
+      )
       assert.throws(
         () => scene.click("In body"),
         /^HtmlScene\.click: text "In body" is disabled/
