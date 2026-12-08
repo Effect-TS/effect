@@ -1352,13 +1352,11 @@ export const merge: {
     let depth = impl.depth
     for (const [key, value] of right) {
       if (fiberCachedKeys.has(key)) cacheRoot = undefined
-      // Copy instead when replacing a base service.
       if (impl.base.has(key)) {
         overlay = undefined
         break
       }
-      // Replace overlay nodes rather than shadowing them, so replaced services
-      // are not retained and `mapUnsafe` order is preserved.
+      // Replace overlay nodes so replaced services are not retained.
       const replaced = replaceOverlay(overlay, key, value)
       if (replaced) {
         overlay = replaced
@@ -1366,7 +1364,6 @@ export const merge: {
         overlay = { key, value, parent: overlay }
         depth++
       } else {
-        // Copy instead when exceeding `maxDepth`.
         overlay = undefined
         break
       }
