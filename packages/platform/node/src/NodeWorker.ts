@@ -53,6 +53,15 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
       worker.on("exit", () => {
         Deferred.doneUnsafe(exitDeferred, Exit.void)
       })
+      if (!("postMessage" in worker)) {
+        // A child process that could not be spawned emits `error` and never
+        // `exit`; it has no pid.
+        worker.on("error", () => {
+          if (worker.pid === undefined) {
+            Deferred.doneUnsafe(exitDeferred, Exit.void)
+          }
+        })
+      }
       return Effect.flatMap(Worker.CloseTimeout, (closeTimeout) =>
         Effect.as(
           Scope.addFinalizer(

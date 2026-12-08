@@ -9,6 +9,7 @@ import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
+import { WorkerError } from "effect/workers/WorkerError"
 import * as ChildProcess from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { Worker as NativeWorker } from "node:worker_threads"
@@ -93,4 +94,19 @@ describe("NodeWorkerRunner", () => {
 
       yield* closed.pipe(Effect.timeout(Duration.seconds(10)))
     }), { timeout: 20_000 })
+
+  it.live("fails a worker that cannot be spawned before CloseTimeout", () =>
+    Effect.gen(function*() {
+      const error = yield* Worker.WorkerPlatform.use((platform) => platform.spawn(0)).pipe(
+        Effect.flatMap((worker) => worker.run(() => Effect.void)),
+        Effect.provide(NodeWorker.layer(() => ChildProcess.fork(fixture, { execPath: "/nonexistent/node" }))),
+        Effect.provideService(Worker.CloseTimeout, Duration.seconds(20)),
+        Effect.scoped,
+        Effect.timeout(Duration.seconds(5)),
+        Effect.flip
+      )
+      assert.instanceOf(error, WorkerError)
+      assert.strictEqual(error.reason._tag, "WorkerReceiveError")
+      assert.strictEqual((error.reason.cause as NodeJS.ErrnoException).code, "ENOENT")
+    }), { timeout: 30_000 })
 })
