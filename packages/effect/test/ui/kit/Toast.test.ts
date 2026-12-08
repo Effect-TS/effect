@@ -296,14 +296,22 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
 
       // Switching tabs from inside the frame hides the page and blurs nothing
-      // more. Coming back, focus returns to the frame and the window hears no
-      // focus.
+      // more. Becoming visible behind another window (still unfocused) must
+      // keep the timer paused; returning with focus in the frame resumes it
+      // even though the window hears no focus.
       byId("post")!.click()
       yield* wait(500)
       page.focused = page.visible = false
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(2000)
       assert.strictEqual(dismissed(), "t1")
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+      page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* tick
       page.focused = page.visible = true
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(999)
@@ -311,10 +319,9 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
 
-      // After a genuine blur and hide from the parent, becoming visible while
-      // still unfocused keeps the timer paused; returning straight to the
-      // iframe sends visibilitychange with no window focus event, and Chromium
-      // flips document.hasFocus() on the frame after visibilitychange.
+      // After a genuine blur and hide from the parent, returning straight to
+      // the iframe sends visibilitychange with no window focus event, and
+      // Chromium flips document.hasFocus() on the frame after visibilitychange.
       byId("post")!.click()
       yield* wait(500)
       page.focused = false
@@ -323,13 +330,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(2000)
       assert.strictEqual(dismissed(), "t2")
-      page.visible = true
-      document.dispatchEvent(new Event("visibilitychange"))
-      yield* wait(2000)
-      assert.strictEqual(dismissed(), "t2")
-      page.visible = false
-      document.dispatchEvent(new Event("visibilitychange"))
-      yield* tick
       page.visible = true
       document.dispatchEvent(new Event("visibilitychange"))
       page.focused = true

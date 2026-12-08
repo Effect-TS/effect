@@ -553,6 +553,7 @@ type ViewportFact =
   | "TappedViewport"
   | "PressedOutside"
   | "FocusedWindow"
+  | "BlurredWindow"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -730,19 +731,24 @@ const TrackViewport = Mount.makeStream(
         const frame = frameOf(document.defaultView)
         let live = true
         let focusCheck = 0
-        // Returning straight to an iframe after a genuine blur sends no window
-        // focus event; Chromium flips `document.hasFocus()` on the frame after
-        // `visibilitychange`.
+        // Reconcile document focus across `visibilitychange`, since hiding from
+        // an iframe sends no parent blur and returning straight to one sends no
+        // window focus (with Chromium flipping `document.hasFocus()` on the
+        // following frame).
         const onVisibilityChange = () => {
           const id = ++focusCheck
-          if (document.visibilityState === "hidden") return
+          if (document.visibilityState === "hidden") {
+            if (!document.hasFocus()) Queue.offerUnsafe(queue, "BlurredWindow")
+            return
+          }
           if (document.hasFocus()) {
             Queue.offerUnsafe(queue, "FocusedWindow")
             return
           }
+          Queue.offerUnsafe(queue, "BlurredWindow")
           frame(() => {
-            if (live && id === focusCheck && document.visibilityState !== "hidden" && document.hasFocus()) {
-              Queue.offerUnsafe(queue, "FocusedWindow")
+            if (live && id === focusCheck && document.visibilityState !== "hidden") {
+              Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
             }
           })
         }
