@@ -53,8 +53,7 @@ export const layerPlatform: Layer.Layer<Worker.WorkerPlatform> = Layer.succeed(W
       worker.on("exit", () => {
         Deferred.doneUnsafe(exitDeferred, Exit.void)
       })
-      // A child process that could not be spawned has no pid and never emits
-      // `exit`
+      // Unspawned child processes have no pid and never emit `exit`.
       if (!("postMessage" in worker) && worker.pid === undefined) {
         Deferred.doneUnsafe(exitDeferred, Exit.void)
       }

@@ -79,9 +79,7 @@ describe("NodeWorkerRunner", () => {
       child.send([0, undefined])
       child.disconnect()
 
-      const [code, signal] = yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10)))
-      assert.strictEqual(code, 0)
-      assert.isNull(signal)
+      assert.deepStrictEqual(yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10))), [0, null])
     }), { timeout: 20_000 })
 
   it.live("fails a worker that cannot be spawned before CloseTimeout", () =>

@@ -121,7 +121,6 @@ export const layer: Layer.Layer<WorkerRunner.WorkerRunnerPlatform> = Layer.succe
               })
             )
           }
-          // A child process is disconnected when its parent is gone
           function onDisconnect() {
             Deferred.doneUnsafe(closeLatch, Exit.void)
           }
