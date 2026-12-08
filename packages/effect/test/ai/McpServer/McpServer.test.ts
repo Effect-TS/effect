@@ -4029,14 +4029,13 @@ describe("McpServer", () => {
           server.addTool({
             tool: new McpSchema.Tool({ name: "Block", inputSchema: { type: "object" } }),
             annotations: Context.empty(),
-            handle: () =>
-              Effect.gen(function*() {
-                yield* server.notifications["notifications/tools/list_changed"]({})
-                yield* server.notifications["notifications/message"]({ level: "error", data: "request-log" })
-                yield* Deferred.succeed(blocked, undefined)
-                yield* Deferred.await(release)
-                return new McpSchema.CallToolResult({ content: [{ type: "text", text: "released" }] })
-              })
+            handle: Effect.fnUntraced(function*() {
+              yield* server.notifications["notifications/tools/list_changed"]({})
+              yield* server.notifications["notifications/message"]({ level: "error", data: "request-log" })
+              yield* Deferred.succeed(blocked, undefined)
+              yield* Deferred.await(release)
+              return new McpSchema.CallToolResult({ content: [{ type: "text", text: "released" }] })
+            })
           })
         ))
       ).pipe(Layer.provide(Inspect.toLayer({
