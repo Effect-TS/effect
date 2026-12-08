@@ -619,8 +619,6 @@ const TrackVirtualList = Mount.makeStream(
           const to = scrollTop() + delta
           scrollBy(delta)
           const nextPlaced = placement(view)
-          // Recapture when clamped at an edge, when the row now ends above the
-          // view, or when the list starts below the top of the page.
           if (
             Math.abs(scrollTop() - to) > 1 || target + rect.height <= 0.5 ||
             (viewport === null && nextPlaced > 0.5)

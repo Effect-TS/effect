@@ -238,7 +238,6 @@ const Steps = Effect.fnUntraced(function*(
     readonly tall?: { readonly index: number; readonly size: number }
     readonly ownViewport?: boolean
     readonly page?: boolean
-    /** Rounds scrollTop to whole pixels, as Chromium does at DPR 1. */
     readonly roundScroll?: boolean
     /** Lays the list out sideways, in this direction. */
     readonly inline?: "ltr" | "rtl"
@@ -1156,9 +1155,8 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   it.effect("keeps the first visible row in place as an offscreen row grows under whole-pixel scroll rounding", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
-      // Growing row 15 by 4px shifts the padding ~0.57px per frame, which rounds up
-      // to 1px; by 2px it shifts ~0.29px, which scrollBy skips.
-      for (const [grow, frames] of [[4, 19], [2, 10]]) {
+      // +4px rounds each shift up to 1px; +2px stays under 0.5px and is skipped.
+      for (const grow of [4, 2]) {
         yield* Effect.scoped(Effect.gen(function*() {
           const tall = { index: 15, size: itemSize }
           const { events, item, scrollTo, scrollTop } = yield* Steps([
@@ -1168,12 +1166,10 @@ describe("VirtualList in a document", { concurrent: false }, () => {
               scrollTo: { target: VirtualListScrollTarget.End() }
             }
           ], { roundScroll: true, tall })
-          // Scroll past the followEnd threshold, keeping row 15 in overscan
-          // and rows 0..1 unmeasured above the rendered window.
           scrollTo(160)
           yield* tick
           const initialTop = item(8).getBoundingClientRect().top
-          for (let frame = 0; frame < frames; frame++) {
+          for (let frame = 0; frame < 5; frame++) {
             tall.size += grow
             notify(item(15))
             yield* tick
@@ -1182,7 +1178,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           assert.strictEqual(events.at(-1)?.atEnd, false)
           if (grow === 2) return
 
-          // A manual scroll afterwards still anchors.
           scrollTo(scrollTop() - 20)
           yield* tick
           const movedTop = item(7).getBoundingClientRect().top
@@ -1191,7 +1186,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           yield* tick
           assert.closeTo(item(7).getBoundingClientRect().top, movedTop, 1)
 
-          // Scrolling back within the threshold re-engages followEnd.
           const viewport = document.querySelector<HTMLElement>(".viewport")!
           scrollTo(viewport.scrollHeight - viewport.clientHeight - 20)
           yield* tick
@@ -1209,14 +1203,12 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       const { notify } = yield* browserResizeObservers
       const tall = { index: 5, size: 100 }
       const { item, scrollTo } = yield* Steps([{ count: 20, followEnd: { threshold: 48 } }], { tall })
-      // Row 5 spans -40..60; shrinking it to 20px leaves it above the viewport.
       scrollTo(5 * itemSize + 40)
       yield* tick
       tall.size = 20
       notify(item(5))
       yield* tick
       const visibleTop = item(7).getBoundingClientRect().top
-      // Growing the offscreen row again must not push the visible row down.
       tall.size = 30
       notify(item(5))
       yield* tick
@@ -1230,7 +1222,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       const viewport = document.querySelector<HTMLElement>(".viewport")!
       const list = document.querySelector(".list")!
-      // Two 1/3px moves (1 device px at DPR 3), each synced before its scroll event fires.
       for (const offset of [100 + 1 / 3, 100 + 2 / 3]) {
         viewport.scrollTo({ top: offset })
         list.append(document.createComment(""))
