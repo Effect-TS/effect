@@ -289,7 +289,8 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       const trigger = byId("trigger")
       const popup = byId("popup")
-      const iframeIn = (parent: ParentNode) => parent.appendChild(document.createElement("iframe"))
+      const iframeIn = (parent: ParentNode) =>
+        parent.appendChild(Object.assign(document.createElement("iframe"), { srcdoc: "" }))
       const inside = iframeIn(popup)
       const outside = iframeIn(yield* container)
       const shadowed = iframeIn((yield* container).attachShadow({ mode: "open" }))
@@ -346,6 +347,24 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       enter(outside, trigger)
       yield* tick
       assert.isFalse(open())
+
+      // Shadow-root popup -> outer iframe on a first exit: Chromium retargets
+      // `pointerover.relatedTarget` to the shadow host.
+      const host = yield* container
+      const shadow = host.attachShadow({ mode: "open" })
+      const shadowRoot = yield* mountPage(8, false, undefined, shadow)
+      const shadowPopup = shadow.getElementById("popup")!
+      const out = new PointerEvent("pointerout", {
+        bubbles: true,
+        composed: true,
+        pointerType: "mouse",
+        relatedTarget: outside
+      })
+      retarget(out, shadowPopup)
+      shadowPopup.dispatchEvent(out)
+      enter(outside, host)
+      yield* tick
+      assert.isFalse(shadowRoot.model()!.open)
     }).pipe(Effect.scoped))
 
   it.effect("a tooltip the consumer opened stays open as the pointer moves elsewhere, until a press, whatever an earlier visit's pointer did", () =>

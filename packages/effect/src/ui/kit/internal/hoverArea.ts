@@ -59,7 +59,9 @@ export const watchHoverArea = (
     change(true)
   }, options)
   listenTrees(node, "pointerout", (event) => {
-    if (!isHover(event) || event.relatedTarget !== null) return
+    if (!isHover(event)) return
+    if (inside(event.target)) change(false)
+    if (event.relatedTarget !== null) return
     from = null
     change(true)
   }, options)
