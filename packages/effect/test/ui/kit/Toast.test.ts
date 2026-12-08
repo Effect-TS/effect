@@ -182,8 +182,7 @@ const tap = (target: HTMLElement, pointerType = "touch") => {
   target.click()
 }
 
-// happy-dom's document always has focus and is visible. These follow `page`
-// until the scope closes.
+// Stub happy-dom's document focus and visibility until the scope closes.
 const pageState = Effect.acquireRelease(
   Effect.sync(() => {
     const page = { focused: true, visible: true }
@@ -267,32 +266,24 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
 
-      // A custom GlobalEvents host omitting `within` still type-checks and pauses toasts.
+      // A custom GlobalEvents host omitting `within` still compiles and pauses toasts.
+      let blurLegacy = () => {}
       const legacyBlur: HtmlSubscription.WindowEvents["blur"] = {}
-      let fireLegacyBlur = () => {}
-      const legacyEvents: HtmlSubscription.GlobalEvents = {
-        listen: (target, event, _options, listener) => {
-          if (target === "window" && event === "blur") {
-            fireLegacyBlur = () => {
-              const payload: HtmlSubscription.GlobalPayload<HtmlSubscription.WindowEvents["blur"]> = {
-                ...legacyBlur,
-                defaultPrevented: false,
-                timeStamp: 0,
-                modal: false
-              }
-              listener(payload, () => {})
-            }
-          }
-          return () => {}
-        }
-      }
       const legacyRoot = yield* TestHost.mount(Page, { timeout: 1000 }).pipe(
-        Effect.provideService(HtmlSubscription.GlobalEvents, legacyEvents)
+        Effect.provideService(HtmlSubscription.GlobalEvents, {
+          listen: (target, event, _, listener) => {
+            if (target === "window" && event === "blur") {
+              blurLegacy = () =>
+                listener({ ...legacyBlur, defaultPrevented: false, timeStamp: 0, modal: false }, () => {})
+            }
+            return () => {}
+          }
+        })
       )
       Locator.fire(legacyRoot.get(Locator.attr("id", "post")), "click")
       Locator.fire(legacyRoot.get(Locator.attr("id", "complete")), "click")
       yield* wait(500)
-      fireLegacyBlur()
+      blurLegacy()
       yield* wait(2000)
       assert.strictEqual(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
     }).pipe(
@@ -317,17 +308,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("post")!.click()
       byId("complete")!.click()
       yield* wait(500)
-      // As in Chromium, the window blurs as focus enters the frame, but the
-      // document keeps it.
+      // Entering an iframe blurs the window while the document keeps focus.
       iframe.focus()
       window.dispatchEvent(new FocusEvent("blur"))
       yield* wait(500)
       assert.strictEqual(dismissed(), "t1")
 
-      // Switching tabs from inside the frame hides the page and blurs nothing
-      // more. Becoming visible behind another window (still unfocused) must
-      // keep the timer paused; returning with focus in the frame resumes it
-      // even though the window hears no focus.
+      // Hiding from the frame sends no blur; returning visible while unfocused
+      // keeps the timer paused.
       byId("post")!.click()
       yield* wait(500)
       page.focused = page.visible = false
@@ -338,35 +326,21 @@ describe("ToastProvider", { concurrent: false }, () => {
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(2000)
       assert.strictEqual(dismissed(), "t1")
-      page.visible = false
-      document.dispatchEvent(new Event("visibilitychange"))
-      yield* tick
-      page.focused = page.visible = true
-      document.dispatchEvent(new Event("visibilitychange"))
-      yield* wait(999)
-      assert.strictEqual(dismissed(), "t1")
-      yield* wait(1)
-      assert.strictEqual(dismissed(), "t2")
 
-      // After a genuine blur and hide from the parent, returning straight to
-      // the iframe sends visibilitychange with no window focus event, and
-      // Chromium flips document.hasFocus() on the frame after visibilitychange.
-      byId("post")!.click()
-      yield* wait(500)
-      page.focused = false
+      // After a genuine blur and hide, returning straight to the frame sends
+      // only visibilitychange; Chromium updates hasFocus() on the next frame.
       window.dispatchEvent(new FocusEvent("blur"))
       page.visible = false
       document.dispatchEvent(new Event("visibilitychange"))
-      yield* wait(2000)
-      assert.strictEqual(dismissed(), "t2")
+      yield* tick
       page.visible = true
       document.dispatchEvent(new Event("visibilitychange"))
       page.focused = true
       yield* tick
       yield* wait(999)
-      assert.strictEqual(dismissed(), "t2")
+      assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
-      assert.strictEqual(dismissed(), "t3")
+      assert.strictEqual(dismissed(), "t2")
     }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>

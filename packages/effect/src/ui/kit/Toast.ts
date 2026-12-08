@@ -728,10 +728,8 @@ const TrackViewport = Mount.makeStream(
           if (closing !== null) passOn(closing)
           else if (node.querySelector(focusable) === null) leave()
         }
-        // Hiding from inside an iframe sends the window no blur, and returning
-        // straight to one sends it no focus, with Chromium updating
-        // `document.hasFocus()` only on the next frame. So each visibility
-        // change checks focus now and again on the next frame.
+        // Hiding from an iframe sends no blur, and returning to one sends no
+        // focus (with Chromium updating `hasFocus()` on the next frame).
         const frame = frameOf(document.defaultView)
         const checkFocus = () => Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
         const onVisibilityChange = () => {
@@ -795,8 +793,7 @@ const TrackViewport = Mount.makeStream(
     )
 )
 
-// The timers pause while the window is blurred or the page is hidden. Focus
-// moving into an iframe blurs the window while staying within the document.
+// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
   HtmlSubscription.onWindow(
