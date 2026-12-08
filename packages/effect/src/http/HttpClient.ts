@@ -988,10 +988,12 @@ export const retry: {
  *
  * In the default `errors-and-responses` mode the `times` budget is shared by
  * transient responses and transient errors, so alternating between the two
- * still makes at most `times + 1` requests. A custom `schedule` receives either
- * the response or an `HttpClientError`; for a retried transient response the
- * error wraps that response on its `response` field, so schedules inspecting
- * the status should handle both input shapes.
+ * still makes at most `times + 1` requests. In that mode every retry reaches the
+ * schedule as an `HttpClientError`: a retried transient response is wrapped in a
+ * signal whose `response` field holds the original response, while a transient
+ * error is passed through directly. In `response-only` mode the schedule instead
+ * receives the response itself. Schedules inspecting the status should handle
+ * both shapes across the modes.
  *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
