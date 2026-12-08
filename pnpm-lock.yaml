@@ -596,6 +596,25 @@ importers:
         specifier: ^8.4.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
 
+  examples/ui/weather:
+    dependencies:
+      effect:
+        specifier: workspace:*
+        version: link:../../../packages/effect
+    devDependencies:
+      '@effect/vitest':
+        specifier: workspace:*
+        version: link:../../../packages/vitest
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
+      vite:
+        specifier: ^8.4.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
   examples/ui/web-components:
     dependencies:
       '@shoelace-style/shoelace':
