@@ -116,6 +116,33 @@ describe("Scope", () => {
           "die:async-first"
         ])
       }))
+
+    it.effect("continues finalizing when a finalizer returns undefined", () =>
+      Effect.gen(function*() {
+        const scope = Scope.makeUnsafe("parallel")
+        const release = yield* Deferred.make<void>()
+        const ran: Array<string> = []
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            ran.push("older")
+          })
+        )
+        yield* Scope.addFinalizerExit(scope, () => undefined as any)
+        yield* Scope.addFinalizer(
+          scope,
+          Deferred.await(release).pipe(Effect.andThen(Effect.sync(() => {
+            ran.push("newer")
+          })))
+        )
+
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
+        expect(closing.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(release, undefined)
+        const exit = yield* Fiber.await(closing)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(ran).toEqual(["older", "newer"])
+      }))
   })
 
   describe("interrupted close", () => {

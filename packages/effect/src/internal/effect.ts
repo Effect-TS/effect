@@ -4124,7 +4124,7 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
       // Skip the closing fiber's own `forkIn` / `Fiber.runIn` finalizer, as
       // running it in another fiber would wait for the closing fiber to exit.
       const eff = runFinalizer(finalizer, exit_)
-      if (effectIsExit(eff)) {
+      if (eff != null && effectIsExit(eff)) {
         exits.push(eff)
       } else {
         const fiber = forkUnsafe(parent, eff, true, true, "inherit")
