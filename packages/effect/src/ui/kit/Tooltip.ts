@@ -737,7 +737,7 @@ export const Tooltip = Html.component({
   }),
   update: {
     EnteredTrigger: ($) => {
-      const entered = $.evolve({ onTrigger: true, inArea: true })
+      const entered = $.evolve({ onTrigger: true })
       if ($.props.disabled === true) return entered
       if (shownBy($.props)) {
         return entered.run(Command.interrupt(WaitBeforeClosing))
@@ -753,13 +753,12 @@ export const Tooltip = Html.component({
       )
     },
     // While a hoverable tooltip shows, the pointer that leaves the trigger
-    // stays in the hover area until the positioner's mount says it has left.
-    // If `pointerout` already reported an exit before `pointerleave`, `inArea`
-    // is already false and closing starts here.
+    // is in the hover area, on its way to the popup, until the positioner's
+    // mount says it has left.
     LeftTrigger: ($) =>
-      hoverableBy($.props) && ($.model.inArea || !$.model.onTrigger)
+      hoverableBy($.props)
         ? $.evolve({ onTrigger: false, inArea: true })
-        : left($, { onTrigger: false, inArea: false }),
+        : left($, { onTrigger: false }),
     // Only a pointer that was in the area leaves it: the mount's first
     // report that the pointer is elsewhere doesn't close a tooltip the
     // consumer opened.
@@ -767,7 +766,7 @@ export const Tooltip = Html.component({
       hoverableBy($.props) && $.model.inArea
         ? left($, { inArea: false })
         : $.model,
-    ShowedPositioner: ($) => $.evolve({ inArea: $.model.onTrigger }),
+    ShowedPositioner: ($) => $.evolve({ inArea: false }),
     ReturnedToHoverArea: ($) =>
       hoverableBy($.props)
         ? $.evolve({ inArea: true }).run(Command.interrupt(WaitBeforeClosing))

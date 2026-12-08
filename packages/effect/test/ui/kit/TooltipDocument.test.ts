@@ -174,24 +174,18 @@ const Page = Html.component({
     sideOffset: Schema.Number,
     disableAnchorTracking: Schema.Boolean,
     anchor: Schema.optional(Schema.String),
-    closeOnClick: Schema.optional(Schema.Boolean),
-    keepOpen: Schema.optional(Schema.Boolean)
+    closeOnClick: Schema.optional(Schema.Boolean)
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
-    closes: Schema.Number,
     tinted: Schema.Boolean,
     rowClicks: Schema.Number
   }),
   message: Message
 }).make({
-  init: () => ({ open: true, closes: 0, tinted: false, rowClicks: 0 }),
+  init: () => ({ open: true, tinted: false, rowClicks: 0 }),
   update: {
-    Closed: ($) => ({
-      ...$.model,
-      open: $.props.keepOpen === true ? $.model.open : false,
-      closes: $.model.closes + 1
-    }),
+    Closed: ($) => ({ ...$.model, open: false }),
     RequestedOpen: ($) => ({ ...$.model, open: true }),
     Restyled: ($) => ({ ...$.model, tinted: !$.model.tinted }),
     ClickedRow: ($) => ({ ...$.model, rowClicks: $.model.rowClicks + 1 })
@@ -295,71 +289,40 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       const trigger = byId("trigger")
       const popup = byId("popup")
-      const makeIframe = (parent: ParentNode) => {
-        const frame = document.createElement("iframe")
-        frame.srcdoc = ""
-        return parent.appendChild(frame)
-      }
-      const inside = makeIframe(popup)
-      const outside = makeIframe(yield* container)
-      const siblingHost = yield* container
-      const siblingShadow = siblingHost.attachShadow({ mode: "open" })
-      const shadowOutside = makeIframe(siblingShadow)
-      const leaveTo = (target: Element, relatedTarget: Element) =>
-        target.dispatchEvent(
-          new PointerEvent("pointerout", {
-            bubbles: true,
-            pointerType: "mouse",
-            relatedTarget
-          })
-        )
-      const enterShadowIframe = (from: Element) => {
-        leaveTo(from, siblingHost)
-        const over = new PointerEvent("pointerover", {
+      const iframeIn = (parent: ParentNode) => parent.appendChild(document.createElement("iframe"))
+      const inside = iframeIn(popup)
+      const outside = iframeIn(yield* container)
+      const shadowed = iframeIn((yield* container).attachShadow({ mode: "open" }))
+      // Chromium keeps routing moves inside the frame to its own document, so
+      // the parent hears only `pointerover` on the iframe.
+      const enter = (frame: Element, from: Element) => {
+        const event = new PointerEvent("pointerover", {
           bubbles: true,
           composed: true,
           pointerType: "mouse",
           relatedTarget: from
         })
-        retarget(over, shadowOutside)
-        shadowOutside.dispatchEvent(over)
+        retarget(event, frame)
+        frame.dispatchEvent(event)
       }
 
-      // Consumer-opened tooltip: exiting elsewhere into an iframe keeps it open,
-      // while a first exit directly from the popup into an outside iframe closes it
-      // once even when pointerover follows pointerout.
-      leaveTo(document.body, outside)
-      enterShadowIframe(document.body)
+      // The consumer opened it: entering an iframe from elsewhere keeps it
+      // open, while a first exit straight from the popup closes it.
+      enter(outside, document.body)
       yield* tick
       assert.isTrue(open())
-      root.setProps({ sideOffset: 8, disableAnchorTracking: false, keepOpen: true })
-      yield* tick
-      const before = root.model()!.closes
-      leaveTo(popup, outside)
-      yield* tick
-      outside.dispatchEvent(
-        new PointerEvent("pointerover", {
-          bubbles: true,
-          composed: true,
-          pointerType: "mouse",
-          relatedTarget: popup
-        })
-      )
-      yield* tick
-      assert.strictEqual(root.model()!.closes, before + 1)
-      root.setProps({ sideOffset: 8, disableAnchorTracking: false })
-      root.send(Message.Closed())
+      enter(outside, popup)
       yield* tick
       assert.isFalse(open())
 
-      // Popup -> inside iframe keeps it open; popup -> sibling shadow-root iframe closes it.
+      // Popup -> inside iframe keeps it open; -> iframe in a sibling shadow root closes it.
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(popup, "mousemove", 480, 360)
-      leaveTo(popup, inside)
+      enter(inside, popup)
       yield* tick
       assert.isTrue(open())
-      enterShadowIframe(popup)
+      enter(shadowed, inside)
       yield* tick
       assert.isFalse(open())
 
@@ -371,24 +334,16 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       mouse(document.body, "mousemove", 450, 318)
       yield* tick
       assert.isTrue(open())
-      leaveTo(document.body, outside)
+      enter(outside, document.body)
       yield* tick
       assert.isFalse(open())
 
-      // Trigger -> outside iframe closes it even when pointerout settles before pointerleave.
+      // Trigger -> outside iframe closes it.
       root.send(Message.RequestedOpen())
       yield* tick
       mouse(trigger, "mouseenter", 430, 310)
-      leaveTo(trigger, outside)
-      yield* Effect.yieldNow
-      trigger.dispatchEvent(
-        new PointerEvent("pointerleave", {
-          clientX: 430,
-          clientY: 310,
-          pointerType: "mouse",
-          relatedTarget: outside
-        })
-      )
+      mouse(trigger, "mouseleave", 430, 310)
+      enter(outside, trigger)
       yield* tick
       assert.isFalse(open())
     }).pipe(Effect.scoped))
