@@ -4185,20 +4185,20 @@ describe("Effect", () => {
     it("reads handlers eagerly and passes only the outcome with an undefined receiver", () => {
       function unary(this: unknown, _outcome: unknown) {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed([this, arguments.length])
+        return Effect.succeed(["unary", this, arguments.length])
       }
       function nullary(this: unknown) {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed([this, arguments.length])
+        return Effect.succeed(["nullary", this, arguments.length])
       }
-      for (const handler of [unary, nullary]) {
-        const options = { onFailure: handler, onSuccess: handler }
+      for (const [onSuccessHandler, onFailureHandler] of [[unary, nullary], [nullary, unary]] as const) {
+        const options = { onFailure: onFailureHandler, onSuccess: onSuccessHandler }
         const onSuccess = Effect.matchCauseEffect(Effect.succeed(1), options)
         const onFailure = Effect.matchCauseEffect(Effect.fail("error"), options)
-        options.onSuccess = () => Effect.succeed(["mutated", 0])
-        options.onFailure = () => Effect.succeed(["mutated", 0])
-        assert.deepStrictEqual(Effect.runSync(onSuccess), [undefined, 1])
-        assert.deepStrictEqual(Effect.runSync(onFailure), [undefined, 1])
+        options.onSuccess = () => Effect.succeed(["mutated", undefined, 0])
+        options.onFailure = () => Effect.succeed(["mutated", undefined, 0])
+        assert.deepStrictEqual(Effect.runSync(onSuccess), [onSuccessHandler.name, undefined, 1])
+        assert.deepStrictEqual(Effect.runSync(onFailure), [onFailureHandler.name, undefined, 1])
       }
     })
   })
