@@ -527,9 +527,8 @@ export const array = <A>(arr: Iterable<A>): number => {
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
   const ownOnly = mayInheritIndices(arr)
+  // Check presence before reading under ownOnly; read each own index at most once.
   for (let i = 0; i < arr.length; i++) {
-    // Each index is read at most once; with `ownOnly`, presence is checked
-    // first so a hole never reads an inherited value or getter.
     if (ownOnly) {
       h = combineDataFirst(h, Object.hasOwn(arr, i) ? hash(arr[i]) : holeHash)
     } else {

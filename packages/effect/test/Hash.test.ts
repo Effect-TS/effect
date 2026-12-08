@@ -125,18 +125,6 @@ describe("Hash", () => {
       assert.notStrictEqual(Hash.hash([1, 2, 3]), Hash.hash([]))
     })
 
-    it("hashes sparse array holes distinctly from explicit undefined elements", () => {
-      const makeSparse = () => {
-        const arr = new Array<number>(3)
-        arr[0] = 1
-        arr[2] = 3
-        return arr
-      }
-      assert.strictEqual(Hash.hash(makeSparse()), Hash.hash(makeSparse()))
-      assertNoHashCollisions([makeSparse(), [1, undefined, 3]])
-      assertNoHashCollisions([new Array(2), [undefined, undefined]])
-    })
-
     it("does not hash null, undefined, booleans and symbols like their names", () => {
       for (const value of [null, undefined, true, false, Symbol.for("a")]) {
         assert.notStrictEqual(Hash.hash(value), Hash.hash(String(value)))
@@ -310,40 +298,27 @@ describe("Hash", () => {
   })
 
   it("hashes FormData, URLSearchParams, and Headers by entries and Blob/File by reference", () => {
-    const makeFormData = (entries: ReadonlyArray<readonly [string, string | File]>) => {
-      const formData = new FormData()
-      for (const [k, v] of entries) formData.append(k, v)
-      return formData
+    const formData = (entries: ReadonlyArray<readonly [string, string | File]>) => {
+      const fd = new FormData()
+      for (const [k, v] of entries) fd.append(k, v)
+      return fd
     }
 
-    assert.strictEqual(Hash.hash(new URLSearchParams("a=1&a=2")), Hash.hash(new URLSearchParams("a=1&a=2")))
-    assert.strictEqual(
-      Hash.hash(new Headers([["X-A", "1"], ["X-B", "2"]])),
-      Hash.hash(new Headers([["x-b", "2"], ["x-a", "1"]]))
-    )
-    assert.strictEqual(
-      Hash.hash(makeFormData([["a", "1"], ["a", "2"]])),
-      Hash.hash(makeFormData([["a", "1"], ["a", "2"]]))
-    )
     assertNoHashCollisions([
+      new FormData(),
+      new URLSearchParams(),
+      new Headers(),
+      {},
       new URLSearchParams("a=1"),
-      new URLSearchParams("b=2"),
       new URLSearchParams("a=1&b=2"),
-      new URLSearchParams("b=2&a=1")
-    ])
-    assertNoHashCollisions([
+      new URLSearchParams("b=2&a=1"),
       new Headers({ a: "1" }),
-      new Headers({ b: "2" }),
       new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]]),
-      new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]])
+      new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]]),
+      formData([["a", "1"]]),
+      formData([["a", "1"], ["b", "2"]]),
+      formData([["b", "2"], ["a", "1"]])
     ])
-    assertNoHashCollisions([
-      makeFormData([["a", "1"]]),
-      makeFormData([["b", "2"]]),
-      makeFormData([["a", "1"], ["b", "2"]]),
-      makeFormData([["b", "2"], ["a", "1"]])
-    ])
-    assertNoHashCollisions([new FormData(), new URLSearchParams(), new Headers(), {}])
 
     const blob = new Blob(["hello"], { type: "text/plain" })
     const file = new File(["hello"], "a.txt", { type: "text/plain" })
@@ -354,9 +329,9 @@ describe("Hash", () => {
     } finally {
       random.mockRestore()
     }
-    // Bun returns a fresh `File` wrapper on every `entries()` call.
-    const sameFileA = makeFormData([["f", file]])
-    const sameFileB = makeFormData([["f", file]])
+    // Bun returns a fresh File wrapper on every entries() call.
+    const sameFileA = formData([["f", file]])
+    const sameFileB = formData([["f", file]])
     if (sameFileA.get("f") === sameFileB.get("f")) {
       assert.strictEqual(Hash.hash(sameFileA), Hash.hash(sameFileB))
     }

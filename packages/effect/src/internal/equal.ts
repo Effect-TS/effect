@@ -44,22 +44,14 @@ const ownValue = (o: unknown, key: PropertyKey): unknown =>
   o == null ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value
 
 /**
- * Classifies objects whose state is not visible through their properties.
+ * Classifies built-in web objects whose state lives outside own properties:
+ * - `"URLSearchParams" | "Headers" | "FormData"`: compare/hash by `entries()`.
+ * - `null`: compare/hash by reference (DOM nodes/ranges, `Blob`/`File`).
+ * - `undefined`: ordinary objects.
  *
- * - `"URLSearchParams"`, `"Headers"`, `"FormData"`: compared and hashed by
- *   their `entries()`, which live in internal slots.
- * - `null`: compared and hashed by reference. Walking the properties of DOM
- *   nodes and ranges traverses the document and can throw, and `Blob`
- *   (including `File`) contents can only be read asynchronously.
- * - `undefined`: everything else.
- *
- * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every realm. Browsers
- * tag `AbstractRange.prototype` (the base of `Range` and `StaticRange`);
- * happy-dom's `Range.prototype` instead owns `compareBoundaryPoints` and
- * `startOffset`. happy-dom's `Blob`, `Headers`, and `FormData` prototypes have
- * no `Symbol.toStringTag`, so for those names only, an untagged prototype falls
- * back to its constructor's name. Only own data descriptors are read, so no
- * getter runs and the checks work across realms without resolving any global.
+ * Reads only own data descriptors so no getters run and globals (`FormData`,
+ * `Headers`) are never resolved. Falls back to `constructor.name` only for
+ * happy-dom's untagged `Blob`, `Headers`, and `FormData` prototypes.
  *
  * @internal
  */
@@ -70,7 +62,6 @@ export const webKind = (u: object): "URLSearchParams" | "Headers" | "FormData" |
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
     ) return null
     const tagged = Object.hasOwn(p, Symbol.toStringTag)
-    // Ordinary prototypes skip the descriptor reads below.
     if (!tagged && !Object.hasOwn(p, "append") && !Object.hasOwn(p, "slice")) continue
     const name = tagged ? ownValue(p, Symbol.toStringTag) : ownValue(ownValue(p, "constructor"), "name")
     switch (name) {
@@ -93,11 +84,9 @@ export const webKind = (u: object): "URLSearchParams" | "Headers" | "FormData" |
 }
 
 /**
- * Whether index reads on an array may return values its prototype supplies for
- * holes. Arrays inheriting directly from this realm's `Array.prototype` are
- * read by value and checked with `Object.hasOwn` only for `undefined`; other
- * arrays (custom prototypes, subclasses, other realms) check own presence at
- * every index. Index keys on `Array.prototype` itself are not supported.
+ * True when an array's prototype may supply values for holes (subclasses,
+ * custom prototypes, or cross-realm arrays). Indexed properties on
+ * `Array.prototype` itself are not supported.
  *
  * @internal
  */

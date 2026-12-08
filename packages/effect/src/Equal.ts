@@ -137,13 +137,12 @@ export interface Equal extends Hash.Hash {
  * `[Equal.symbol]` method; if only one operand implements `Equal`, the result
  * is `false`.
  *
- * Dates compare by ISO string, RegExps compare by string representation,
- * arrays compare element-by-element (a hole differs from `undefined`), Maps
- * and Sets compare entries order-independently, and plain objects compare
- * enumerable keys recursively. `URLSearchParams`, `Headers`, and `FormData`
- * compare their `entries()` in order, so duplicate keys and order matter;
- * `Headers` normalizes name casing and order itself. Functions, `Blob`s
- * (including `File`s), DOM nodes, and DOM ranges without an `Equal`
+ * Dates compare by ISO string, RegExps by string representation, arrays
+ * element-by-element (holes differ from `undefined`), Maps and Sets
+ * order-independently, and plain objects recursively by key.
+ * `URLSearchParams`, `Headers`, and `FormData` compare their `entries()` in
+ * order (`Headers` normalizes header names and order itself). Functions,
+ * `Blob`s (including `File`s), DOM nodes, and DOM ranges without an `Equal`
  * implementation compare by reference. Circular structures use coinductive
  * equality.
  *
@@ -333,10 +332,8 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
     return false
   }
   const ownOnly = mayInheritIndices(self) || mayInheritIndices(that)
+  // Check presence before reading under ownOnly; read each own index at most once.
   for (let i = 0; i < self.length; i++) {
-    // A hole differs from an own `undefined`. Each index is read at most once;
-    // with `ownOnly`, presence is checked first so a hole never reads an
-    // inherited value or getter.
     if (ownOnly) {
       const own = Object.hasOwn(self, i)
       if (own !== Object.hasOwn(that, i)) return false

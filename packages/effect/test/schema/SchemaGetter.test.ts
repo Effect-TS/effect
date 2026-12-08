@@ -19,8 +19,7 @@ function run<T, E>(getter: SchemaGetter.Getter<T, E>, input: E) {
   )
 }
 
-// Node's `deepStrictEqual` cannot see FormData / URLSearchParams entries, so
-// compare them explicitly, keeping order and repeated keys.
+// Node's deepStrictEqual ignores FormData / URLSearchParams entries.
 function makeEntriesAsserts<T extends FormData | URLSearchParams, E>(getter: SchemaGetter.Getter<T, E>) {
   return async (input: E, expected: T) => {
     const r = await run(getter, input)

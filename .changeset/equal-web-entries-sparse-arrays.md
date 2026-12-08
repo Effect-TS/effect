@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Equal.equals` and `Hash.hash` for web types and sparse arrays. `URLSearchParams`, `Headers`, and `FormData` now compare and hash by their entries in order, `Blob` and `File` compare and hash by reference, and a sparse array hole no longer equals an explicit `undefined` element.
+`Equal.equals` and `Hash.hash` now compare and hash `URLSearchParams`, `Headers`, and `FormData` by ordered entries and `Blob`/`File` by reference, instead of treating distinct instances as equal. Sparse array holes no longer equal explicit `undefined` elements.
