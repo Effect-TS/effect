@@ -167,18 +167,15 @@ describe("stack capture", { concurrent: false }, () => {
 
   it("continuations mark stack frames directly without internalCall", () => {
     const capture = () => new Error().stack ?? ""
+    const handlers = { onSuccess: capture, onFailure: capture }
+    const success = /~effect\/Effect\/successCont/
+    const failure = /~effect\/Effect\/failureCont/
     for (
       const [effect, marker] of [
-        [Effect.map(Effect.succeed(1), capture), /~effect\/Effect\/successCont/],
-        [Effect.match(Effect.succeed(1), { onSuccess: capture, onFailure: capture }), /~effect\/Effect\/successCont/],
-        [
-          Effect.match(Effect.fail("error"), { onSuccess: capture, onFailure: capture }),
-          /~effect\/Effect\/failureCont/
-        ],
-        [
-          Effect.matchCause(Effect.fail("error"), { onSuccess: capture, onFailure: capture }),
-          /~effect\/Effect\/failureCont/
-        ]
+        [Effect.map(Effect.succeed(1), capture), success],
+        [Effect.match(Effect.succeed(1), handlers), success],
+        [Effect.match(Effect.fail("error"), handlers), failure],
+        [Effect.matchCause(Effect.fail("error"), handlers), failure]
       ] as const
     ) {
       const stack = Effect.runSync(effect)

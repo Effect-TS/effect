@@ -1675,9 +1675,8 @@ const succeedPayload = function(this: { readonly payload: any }, _value: unknown
 const continuationMarksStack = (() => {
   const limit = getStackTraceLimit()
   if (limit === 0) return false
-  const marker = "~effect/Effect/stackProbe"
   const probe = {
-    [marker]() {
+    [contA]() {
       // Read `stack` before returning so JavaScriptCore cannot tail-call
       // eliminate the probe frame after Bun rewrites `new Error()` to `Error()`.
       return new Error().stack
@@ -1686,7 +1685,7 @@ const continuationMarksStack = (() => {
   // Only the probe frame is needed to detect the continuation frame name.
   setStackTraceLimit(1)
   try {
-    return probe[marker]()?.includes(marker) === true
+    return probe[contA]()?.includes(contA) === true
   } finally {
     setStackTraceLimit(limit)
   }
