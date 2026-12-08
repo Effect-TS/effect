@@ -604,17 +604,15 @@ export const make = Effect.fnUntraced(function*<
           })
 
         // Retry failed reads: only a successful empty read proves no reply was stored.
+        // An interrupt returned by storage is retried too; interrupting this fiber
+        // (e.g. on retirement) stops the loop before the handler runs.
         const readStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean, EntityNotAssignedToRunner> => {
           const ids = [requestId]
           return Effect.suspend(function read(): Effect.Effect<boolean, EntityNotAssignedToRunner> {
             if (!isOwner()) return notAssigned
             return options.storage.repliesForUnfiltered(ids).pipe(
               Effect.map(hasExitReply),
-              Effect.catchCause((cause) =>
-                Cause.hasInterrupts(cause)
-                  ? Effect.interrupt
-                  : Effect.andThen(restartDelay, Effect.suspend(read))
-              )
+              Effect.catchCause(() => Effect.andThen(restartDelay, Effect.suspend(read)))
             )
           })
         }

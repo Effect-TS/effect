@@ -2620,6 +2620,7 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
     Effect.gen(function*() {
       const handled: Array<string> = []
       let saves = 0
+      let interrupted = false
       const entityLayer = TransactionEntity.toLayer(
         TransactionEntity.of({ run: ({ payload }) => runOrFail(handled, payload.id) }),
         { disableFatalDefects: true, defectRetryPolicy }
@@ -2634,7 +2635,12 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         saveReply: (reply) =>
           ++saves < 10
             ? Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))
-            : storage.saveReply(reply)
+            : storage.saveReply(reply),
+        // Storage interrupts the first lookup after a failed save.
+        repliesForUnfiltered: (ids) =>
+          saves === 1 && !interrupted && (interrupted = true)
+            ? Effect.interrupt
+            : storage.repliesForUnfiltered(ids)
       }))))
     }))
 
