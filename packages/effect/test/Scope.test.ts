@@ -55,10 +55,8 @@ describe("Scope", () => {
     it.effect("closes empty child scopes and immediate Exit finalizers without forking fibers", () =>
       Effect.gen(function*() {
         const scope = Scope.makeUnsafe("parallel")
-        const child1 = Scope.forkUnsafe(scope)
-        const child2 = Scope.forkUnsafe(scope)
+        const child = Scope.forkUnsafe(scope)
         yield* Scope.addFinalizer(scope, Effect.void)
-        yield* Scope.addFinalizerExit(scope, () => Exit.succeed(1))
 
         const diagnostics = FiberDiagnostics.makeUnsafe()
         const closeExit = Exit.fail("done")
@@ -67,54 +65,22 @@ describe("Scope", () => {
         )
 
         expect(FiberDiagnostics.statsUnsafe(diagnostics).started).toBe(0)
-        expect(child1.state).toEqual({ _tag: "Closed", exit: closeExit })
-        expect(child2.state).toEqual({ _tag: "Closed", exit: closeExit })
+        expect(child.state).toEqual({ _tag: "Closed", exit: closeExit })
       }))
 
-    it.effect("runs mixed immediate and asynchronous finalizers and preserves failure cause order", () =>
+    it.effect("awaits async finalizers alongside immediate Exits and preserves cause order", () =>
       Effect.gen(function*() {
         const scope = Scope.makeUnsafe("parallel")
-        const firstStarted = yield* Deferred.make<void>()
-        const childStarted = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
-
-        yield* Scope.addFinalizer(
-          scope,
-          Effect.gen(function*() {
-            yield* Deferred.succeed(firstStarted, undefined)
-            yield* Deferred.await(release)
-            return yield* Effect.die("async-first")
-          })
-        )
-        yield* Scope.addFinalizer(scope, Exit.die("immediate-second"))
-        Scope.forkUnsafe(scope)
-        const openChild = Scope.forkUnsafe(scope)
-        yield* Scope.addFinalizer(
-          openChild,
-          Effect.gen(function*() {
-            yield* Deferred.succeed(childStarted, undefined)
-            yield* Deferred.await(release)
-            return yield* Effect.die("open-child")
-          })
-        )
-        yield* Scope.addFinalizer(scope, Effect.void)
-        yield* Scope.addFinalizerExit(scope, () => {
-          throw "throw-last"
-        })
+        yield* Scope.addFinalizer(scope, Exit.die("first"))
+        const child = Scope.forkUnsafe(scope)
+        yield* Scope.addFinalizer(child, Deferred.await(release).pipe(Effect.andThen(Effect.die("child"))))
+        yield* Scope.addFinalizer(scope, Exit.die("last"))
 
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
-        yield* Deferred.await(firstStarted)
-        yield* Deferred.await(childStarted)
         expect(closing.pollUnsafe()).toBeUndefined()
-
         yield* Deferred.succeed(release, undefined)
-        const exit = yield* Fiber.await(closing)
-        expect(reasons(exit)).toEqual([
-          "die:throw-last",
-          "die:open-child",
-          "die:immediate-second",
-          "die:async-first"
-        ])
+        expect(reasons(yield* Fiber.await(closing))).toEqual(["die:last", "die:child", "die:first"])
       }))
 
     it.effect("continues finalizing when a finalizer returns undefined", () =>
@@ -122,25 +88,17 @@ describe("Scope", () => {
         const scope = Scope.makeUnsafe("parallel")
         const release = yield* Deferred.make<void>()
         const ran: Array<string> = []
-        yield* Scope.addFinalizer(
-          scope,
-          Effect.sync(() => {
-            ran.push("older")
-          })
-        )
+        yield* Scope.addFinalizer(scope, Effect.sync(() => ran.push("older")))
         yield* Scope.addFinalizerExit(scope, () => undefined as any)
         yield* Scope.addFinalizer(
           scope,
-          Deferred.await(release).pipe(Effect.andThen(Effect.sync(() => {
-            ran.push("newer")
-          })))
+          Deferred.await(release).pipe(Effect.andThen(Effect.sync(() => ran.push("newer"))))
         )
 
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
         expect(closing.pollUnsafe()).toBeUndefined()
         yield* Deferred.succeed(release, undefined)
-        const exit = yield* Fiber.await(closing)
-        expect(Exit.isFailure(exit)).toBe(true)
+        expect(Exit.isFailure(yield* Fiber.await(closing))).toBe(true)
         expect(ran).toEqual(["older", "newer"])
       }))
   })

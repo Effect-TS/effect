@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Avoid forking fibers for empty child scopes and immediate `Exit` finalizers during parallel scope teardown.
+Closing a parallel `Scope` no longer forks fibers for empty child scopes or finalizers that return an immediate `Exit`.

@@ -4111,7 +4111,6 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
   finalizers: NonNullable<Scope.State.Open["finalizers"]>,
   exit_: Exit.Exit<A, E>
 ) {
-  // Forked fibers hold their slot so causes keep reverse registration order
   const exits: Array<Exit.Exit<any, never> | FiberImpl<any, never>> = []
   const fibers: Array<FiberImpl<any, never>> = []
   const arr = Array.from(finalizers)
