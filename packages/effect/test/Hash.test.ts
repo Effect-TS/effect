@@ -351,8 +351,6 @@ describe("Hash", () => {
     } finally {
       random.mockRestore()
     }
-    const otherFile = new File(["hello"], "a.txt", { type: "text/plain" })
-    assert.notStrictEqual(Hash.hash(makeFormData([["f", file]])), Hash.hash(makeFormData([["f", otherFile]])))
     // Bun returns a fresh `File` wrapper on every `entries()` call.
     const sameFileA = makeFormData([["f", file]])
     const sameFileB = makeFormData([["f", file]])

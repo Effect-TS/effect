@@ -505,6 +505,16 @@ describe("Equal.equals", () => {
       assert.isFalse(Equal.equals(inherited, [7]))
       assert.isFalse(Equal.equals([7], inherited))
       assert.notStrictEqual(Hash.hash(inherited), Hash.hash([7]))
+      // A hole never reads an inherited getter.
+      const throwingProto = Object.create(Array.prototype)
+      Object.defineProperty(throwingProto, 0, {
+        get() {
+          throw new Error("read")
+        }
+      })
+      const throwing = Object.setPrototypeOf(new Array(1), throwingProto)
+      assert.isTrue(Equal.equals(throwing, new Array(1)))
+      assert.strictEqual(Hash.hash(throwing), Hash.hash(new Array(1)))
     })
   })
 
@@ -1773,6 +1783,10 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
       assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
       assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
+      class AbstractRange {
+        constructor(readonly start: number) {}
+      }
+      assert.isTrue(Equal.equals(new AbstractRange(0), new AbstractRange(0)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {

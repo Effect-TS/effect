@@ -51,6 +51,9 @@ export const webEntryTags = ["URLSearchParams", "Headers", "FormData"]
 const ownValue = (o: unknown, key: PropertyKey): unknown =>
   o == null ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value
 
+// happy-dom leaves these prototypes untagged.
+const untaggedNames: ReadonlyArray<unknown> = ["Blob", "Headers", "FormData"]
+
 /**
  * Classifies objects whose state is not visible through their properties.
  *
@@ -65,23 +68,28 @@ const ownValue = (o: unknown, key: PropertyKey): unknown =>
  * tag `AbstractRange.prototype` (the base of `Range` and `StaticRange`);
  * happy-dom's `Range.prototype` instead owns `compareBoundaryPoints` and
  * `startOffset`. happy-dom's `Blob`, `Headers`, and `FormData` prototypes have
- * no `Symbol.toStringTag`, so an untagged prototype falls back to its
- * constructor's name. Only own data descriptors are read, so no getter runs and
- * the checks work across realms without resolving any global.
+ * no `Symbol.toStringTag`, so for those names only, an untagged prototype falls
+ * back to its constructor's name. Only own data descriptors are read, so no
+ * getter runs and the checks work across realms without resolving any global.
  *
  * @internal
  */
 export const webKind = (u: object): number => {
   for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    const tag = ownValue(p, Symbol.toStringTag) ?? ownValue(ownValue(p, "constructor"), "name")
+    const tag = ownValue(p, Symbol.toStringTag)
     if (
-      (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       tag === "AbstractRange" ||
-      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
-      (tag === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice"))
+      (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
+      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
     ) return -1
+    let name = tag
+    if (name === undefined) {
+      name = ownValue(ownValue(p, "constructor"), "name")
+      if (!untaggedNames.includes(name)) continue
+    }
+    if (name === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return -1
     if (Object.hasOwn(p, "append") && typeof ownValue(p, "entries") === "function") {
-      const index = webEntryTags.indexOf(tag as string)
+      const index = webEntryTags.indexOf(name as string)
       if (index >= 0) return index + 1
     }
   }

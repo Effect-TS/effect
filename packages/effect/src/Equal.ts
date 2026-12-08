@@ -334,19 +334,27 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
   }
   const ownOnly = mayInheritIndices(self) || mayInheritIndices(that)
   for (let i = 0; i < self.length; i++) {
-    const a = self[i]
-    const b = that[i]
-    // A hole differs from an own element, even one holding `undefined` or
-    // shadowing an inherited value.
-    if (ownOnly || (a === undefined && b === undefined)) {
+    // A hole differs from an own element, even one holding `undefined`. When a
+    // prototype may supply indices, check presence first so a hole never reads
+    // an inherited value or getter.
+    if (ownOnly) {
       const own = Object.hasOwn(self, i)
       if (own !== Object.hasOwn(that, i)) {
         return false
       }
-      if (!own) continue
-    }
-    if (!compareBoth(a, b)) {
-      return false
+      if (own && !compareBoth(self[i], that[i])) {
+        return false
+      }
+    } else {
+      const a = self[i]
+      const b = that[i]
+      if (a === undefined && b === undefined) {
+        if (Object.hasOwn(self, i) !== Object.hasOwn(that, i)) {
+          return false
+        }
+      } else if (!compareBoth(a, b)) {
+        return false
+      }
     }
   }
 
