@@ -326,8 +326,10 @@ describe("Link", () => {
   })
 
   it("formatLink accepts URL targets", () => {
+    const target = new URL("https://example.com/page")
+    target.toString = () => target.pathname
     strictEqual(
-      Headers.formatLink([{ target: new URL("https://example.com/page"), rel: ["canonical"] }]),
+      Headers.formatLink([{ target, rel: ["canonical"] }]),
       "<https://example.com/page>; rel=\"canonical\""
     )
   })

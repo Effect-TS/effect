@@ -1062,7 +1062,8 @@ const formatLinkParam = (name: string, value: string): string => {
  */
 export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
-    let out = `<${link.target}>`
+    const target = link.target
+    let out = `<${typeof target === "string" ? target : target.href}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
     for (const [name, value] of Object.entries(link.params ?? {})) {
       if (name.toLowerCase() !== "rel") out += `; ${formatLinkParam(name, value)}`
