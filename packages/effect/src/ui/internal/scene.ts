@@ -814,13 +814,19 @@ const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
 const sameValueZero = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
 
-const hasUnusedEntry = (slot: View.LazySlot | undefined, round: number): boolean => {
+const hasUnusedEntry = (
+  slot: View.LazySlot | undefined,
+  round: number,
+  excludeFn?: Function
+): boolean => {
   if (slot === undefined) return false
   const stack: Array<View.LazySlot> = [slot]
   while (stack.length > 0) {
     const current = stack.pop()!
     if (!(current instanceof Map)) {
-      if (current.round !== round) return true
+      if (current.round !== round && (excludeFn === undefined || current.fn !== excludeFn)) {
+        return true
+      }
       continue
     }
     for (const child of current.values()) stack.push(child)
@@ -860,14 +866,14 @@ const classifyLazyMiss = (
         ? `${name}: argument ${changed[0]} changed`
         : `${name}: arguments ${changed.join(", ")} changed`
     }
-    return hasUnusedEntry(rootSlot, round)
+    return hasUnusedEntry(rootSlot, round, fn)
       ? `${name}: function changed`
       : `${name}: no entry for these arguments`
   }
   if (depth >= 2 && hasUnusedEntry(slot, round)) {
     return `${name}: argument ${depth - 1} changed`
   }
-  return hasUnusedEntry(rootSlot, round)
+  return hasUnusedEntry(rootSlot, round, fn)
     ? `${name}: function changed`
     : `${name}: no entry for these arguments`
 }
