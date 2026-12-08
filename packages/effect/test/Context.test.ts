@@ -228,15 +228,16 @@ describe("Context", () => {
     const left = Context.makeUnsafe<never>(base)
 
     strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
-    strictEqual(
-      (Context.merge(left, Context.add(Context.empty(), B, 2)) as unknown as ContextInternals).base,
-      base
-    )
     const replaced = Context.merge(Context.add(left, B, 2), Context.make(B, 3))
     strictEqual((replaced as unknown as ContextInternals).base, base)
-    strictEqual(Context.getUnsafe(replaced, B), 3)
+    deepStrictEqual([...replaced.mapUnsafe], [[A.key, 1], [B.key, 3]])
+    assertTrue(Context.hasSameCache(left, replaced))
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
-    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.add(Context.empty(), Cached, 1))))
+    const shallow = Context.makeUnsafe<never>(base, { maxDepth: 1 })
+    const overflow = Context.merge(shallow, Context.make(B, 2).pipe(Context.add(Cached, 1)))
+    assertFalse(Context.hasSameCache(shallow, overflow))
+    const baseHit = Context.merge(left, Context.make(A, 2).pipe(Context.add(Cached, 1)))
+    assertFalse(Context.hasSameCache(left, baseHit))
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(

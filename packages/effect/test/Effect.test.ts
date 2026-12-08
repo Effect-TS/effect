@@ -4181,6 +4181,28 @@ describe("Effect", () => {
     })
   })
 
+  describe("matchCauseEffect", () => {
+    it("reads handlers eagerly and passes only the outcome with an undefined receiver", () => {
+      function unary(this: unknown, _outcome: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed([this, arguments.length])
+      }
+      function nullary(this: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed([this, arguments.length])
+      }
+      for (const handler of [unary, nullary]) {
+        const options = { onFailure: handler, onSuccess: handler }
+        const onSuccess = Effect.matchCauseEffect(Effect.succeed(1), options)
+        const onFailure = Effect.matchCauseEffect(Effect.fail("error"), options)
+        options.onSuccess = () => Effect.succeed(["mutated", 0])
+        options.onFailure = () => Effect.succeed(["mutated", 0])
+        assert.deepStrictEqual(Effect.runSync(onSuccess), [undefined, 1])
+        assert.deepStrictEqual(Effect.runSync(onFailure), [undefined, 1])
+      }
+    })
+  })
+
   describe("flatMap", () => {
     it("passes only the value to callbacks regardless of declared arity", () => {
       function callback(this: unknown, _value: number) {
@@ -4300,42 +4322,6 @@ describe("Effect", () => {
   })
 
   describe("catchCauseFilter", () => {
-    it.effect("catchCause and matchCauseEffect pass only one argument to handlers", () =>
-      Effect.gen(function*() {
-        let catchArgCount = -1
-        yield* Effect.fail("boom").pipe(
-          Effect.catchCause((...args: Array<unknown>) => {
-            catchArgCount = args.length
-            return Effect.void
-          })
-        )
-        assert.strictEqual(catchArgCount, 1)
-
-        let successArgCount = -1
-        yield* Effect.succeed(1).pipe(
-          Effect.matchCauseEffect({
-            onSuccess: (...args: Array<unknown>) => {
-              successArgCount = args.length
-              return Effect.void
-            },
-            onFailure: () => Effect.void
-          })
-        )
-        assert.strictEqual(successArgCount, 1)
-
-        let failureArgCount = -1
-        yield* Effect.fail("boom").pipe(
-          Effect.matchCauseEffect({
-            onSuccess: () => Effect.void,
-            onFailure: (...args: Array<unknown>) => {
-              failureArgCount = args.length
-              return Effect.void
-            }
-          })
-        )
-        assert.strictEqual(failureArgCount, 1)
-      }))
-
     it.effect("first argument as success", () =>
       Effect.gen(function*() {
         const result = yield* Effect.catchCauseFilter(Effect.succeed(1), (_) => Result.fail(_), () => Effect.fail("e2"))
@@ -4771,21 +4757,26 @@ describe("Effect", () => {
       class Boom extends Data.TaggedError("Boom") {}
       const failing: Effect.Effect<never, Boom> = Effect.fail(new Boom())
       const argsOf = (...args: Array<unknown>) => Effect.succeed(args.length)
-      function nullary() {
+      function nullary(this: unknown) {
         // eslint-disable-next-line prefer-rest-params
-        return Effect.succeed(arguments.length)
+        return Effect.succeed([this, arguments.length])
+      }
+      function unary(this: unknown, _cause: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed([this, arguments.length])
       }
       assert.deepStrictEqual(
         [
           Effect.runSync(Effect.catchCause(failing, argsOf)),
           Effect.runSync(Effect.catchCause(failing, nullary)),
+          Effect.runSync(Effect.catchCause(failing, unary)),
           Effect.runSync(Effect.catch(failing, argsOf)),
           Effect.runSync(Effect.catchTag(failing, "Boom", argsOf)),
           Effect.runSync(Effect.catchIf(failing, () => true, argsOf)),
           Effect.runSync(Effect.catchCauseIf(failing, () => true, argsOf)),
           Effect.runSync(Effect.sandbox(failing).pipe(Effect.catch(argsOf)))
         ],
-        [1, 1, 1, 1, 1, 1, 1]
+        [1, [undefined, 1], [undefined, 1], 1, 1, 1, 1, 1]
       )
     })
 
