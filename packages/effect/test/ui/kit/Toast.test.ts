@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -266,6 +266,35 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
+
+      // A custom GlobalEvents host omitting `within` still type-checks and pauses toasts.
+      const legacyBlur: HtmlSubscription.WindowEvents["blur"] = {}
+      let fireLegacyBlur = () => {}
+      const legacyEvents: HtmlSubscription.GlobalEvents = {
+        listen: (target, event, _options, listener) => {
+          if (target === "window" && event === "blur") {
+            fireLegacyBlur = () => {
+              const payload: HtmlSubscription.GlobalPayload<HtmlSubscription.WindowEvents["blur"]> = {
+                ...legacyBlur,
+                defaultPrevented: false,
+                timeStamp: 0,
+                modal: false
+              }
+              listener(payload, () => {})
+            }
+          }
+          return () => {}
+        }
+      }
+      const legacyRoot = yield* TestHost.mount(Page, { timeout: 1000 }).pipe(
+        Effect.provideService(HtmlSubscription.GlobalEvents, legacyEvents)
+      )
+      Locator.fire(legacyRoot.get(Locator.attr("id", "post")), "click")
+      Locator.fire(legacyRoot.get(Locator.attr("id", "complete")), "click")
+      yield* wait(500)
+      fireLegacyBlur()
+      yield* wait(2000)
+      assert.strictEqual(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))

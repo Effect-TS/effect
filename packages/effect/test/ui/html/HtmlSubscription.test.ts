@@ -406,7 +406,7 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
         subscriptions: () => [
           HtmlSubscription.onWindow(
             "blur",
-            ({ within }: Html.FocusWithinPayload) => ViewportMessage.Blurred({ within })
+            ({ within }: HtmlSubscription.WindowBlurPayload) => ViewportMessage.Blurred({ within: within === true })
           ),
           HtmlSubscription.onWindow(
             "scroll",

@@ -79,6 +79,20 @@ export interface ResizePayload {
 }
 
 /**
+ * The payload of a window `blur`: whether the document still has focus
+ * (`document.hasFocus()`), such as when focus moved into an embedded
+ * `<iframe>`. Optional so custom `GlobalEvents` sources can omit it; omitting
+ * `within` (`undefined`) means an ordinary window blur (`false`).
+ *
+ * @stability experimental
+ * @category events
+ * @since 4.2.0
+ */
+export interface WindowBlurPayload {
+  readonly within?: boolean | undefined
+}
+
+/**
  * The events `onWindow` listens for, with their payloads.
  *
  * **Details**
@@ -87,7 +101,8 @@ export interface ResizePayload {
  * only the window's own: the window gaining and losing focus, not an element
  * in it. `blur`'s `within` is `document.hasFocus()` as the event fires, so a
  * listener can tell focus leaving the window (`false`) from focus moving into
- * an embedded `<iframe>` (`true`).
+ * an embedded `<iframe>` (`true`). Custom `GlobalEvents` sources may omit
+ * `within`, in which case omission means an ordinary window blur.
  *
  * Page `scroll` events bubble from the document to the window; element scroll
  * events don't bubble. With `capture: true`, the listener also receives element
@@ -100,7 +115,7 @@ export interface ResizePayload {
  */
 export interface WindowEvents {
   readonly focus: {}
-  readonly blur: Html.FocusWithinPayload
+  readonly blur: WindowBlurPayload
   readonly scroll: Html.ScrollPayload
   readonly resize: ResizePayload
 }
