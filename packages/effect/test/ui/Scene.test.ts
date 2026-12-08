@@ -998,8 +998,8 @@ describe("Scene", () => {
       )
       assert.match(arity, /optCell.*argument 1\b/i)
 
-      let nanTick = 0
-      const nanCell = (h: Html.H<never>, _row: unknown, _nan: number, tick: number) => h.li(String(tick))
+      let tick = 0
+      const cell = (h: Html.H<never>, _key: unknown, a: number, b: number) => h.li(`${a}:${b}`)
       const cases: ReadonlyArray<
         readonly [
           (
@@ -1022,9 +1022,22 @@ describe("Scene", () => {
           /hoursCell.*argument 1\b/i
         ],
         [
-          (h, model) => h.ul(h.lazy(nanCell, model.rows[0]!, Number.NaN, nanTick++)),
-          /nanCell: argument 2 changed$/i
+          (h) => h.ul(h.lazy(cell, Number.NaN, Number.NaN, tick++)),
+          /cell: argument 2 changed$/i
         ],
+        // Either earlier call is one argument away, so neither is named, in either order.
+        ...[[0, 1], [1, 0]].map(([a, b]) => {
+          let render = 0
+          return [
+            (h: Html.H<never>) =>
+              h.ul(
+                render++ % 2 === 1
+                  ? [h.lazy(cell, "g", a!, b!), h.lazy(cell, "g", b!, a!)]
+                  : h.lazy(cell, "g", 0, 0)
+              ),
+            /cell: no entry for these arguments$/i
+          ] as const
+        }),
         [
           (h, model) => {
             const rowView = (h: Html.H<never>, row: typeof Row.Type) => h.li(row.id)

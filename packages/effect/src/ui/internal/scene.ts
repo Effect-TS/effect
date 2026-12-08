@@ -815,7 +815,11 @@ const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
 const firstKey = (fn: Function, args: ReadonlyArray<unknown>): unknown => args.length === 0 ? fn : args[0]
 
+// The cache's equality: `===`, except that `NaN` matches `NaN`.
+const same = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
 // Compares the call with the closest of the last render's calls, unused so far, sharing its first argument.
+// When equally close calls differ at different arguments, none of them is named.
 const classifyLazyMiss = (
   previous: ReadonlyArray<View.LazyEntry>,
   round: number,
@@ -825,9 +829,11 @@ const classifyLazyMiss = (
   const name = fnName(fn)
   const key = firstKey(fn, args)
   let functionChanged = false
-  let closest: Array<number> | undefined
+  let closest: string | undefined
+  let count = 0
+  let tied = false
   for (const entry of previous) {
-    if (entry.round === round || firstKey(entry.fn, entry.args) !== key) continue
+    if (entry.round === round || !same(firstKey(entry.fn, entry.args), key)) continue
     if (entry.fn !== fn) {
       functionChanged = true
       continue
@@ -835,19 +841,20 @@ const classifyLazyMiss = (
     const changed: Array<number> = []
     const length = Math.max(entry.args.length, args.length)
     for (let i = 0; i < length; i++) {
-      const a = args[i]
-      const b = entry.args[i]
-      if (i >= entry.args.length || i >= args.length || (a !== b && (a === a || b === b))) {
-        changed.push(i)
-      }
+      if (i >= entry.args.length || i >= args.length || !same(args[i], entry.args[i])) changed.push(i)
     }
-    if (closest === undefined || changed.length < closest.length) closest = changed
+    const reason = changed.length === 1
+      ? `${name}: argument ${changed[0]} changed`
+      : `${name}: arguments ${changed.join(", ")} changed`
+    if (closest === undefined || changed.length < count) {
+      closest = reason
+      count = changed.length
+      tied = false
+    } else if (changed.length === count && reason !== closest) {
+      tied = true
+    }
   }
-  if (closest !== undefined) {
-    return closest.length === 1
-      ? `${name}: argument ${closest[0]} changed`
-      : `${name}: arguments ${closest.join(", ")} changed`
-  }
+  if (closest !== undefined) return tied ? `${name}: no entry for these arguments` : closest
   if (functionChanged) return `${name}: function changed`
   return args.length === 0
     ? `${name}: no entry (function identity changed or not called on first render)`
