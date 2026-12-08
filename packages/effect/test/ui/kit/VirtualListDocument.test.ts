@@ -1224,5 +1224,27 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           }
         })
       )
+
+      // Recapture when a partially scrolled anchored row shrinks completely above the viewport.
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const tall = { index: 5, size: 100 }
+          const { item, scrollTo } = yield* Steps([
+            { count: 20, followEnd: { threshold: 48 } }
+          ], { tall })
+          scrollTo(5 * itemSize + 40)
+          yield* tick
+          // Row 5 is partially scrolled (-40..+60). Shrinking it to 20px leaves it above the viewport (-40..-20).
+          tall.size = 20
+          notify(item(5))
+          yield* tick
+          const visibleTop = item(7).getBoundingClientRect().top
+          // Subsequent growth of offscreen row 5 must not push the now-visible row 7 down.
+          tall.size = 30
+          notify(item(5))
+          yield* tick
+          assert.isAtMost(Math.abs(item(7).getBoundingClientRect().top - visibleTop), 1)
+        })
+      )
     }))
 })

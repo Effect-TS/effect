@@ -616,7 +616,9 @@ const TrackVirtualList = Mount.makeStream(
           const view = box().top
           const pushed = placed < -0.5 ? 0 : placement(view) - placed
           const target = top + pushed
-          if (scrollBy(placedAt(item).top - view - target)) return false
+          const rect = placedAt(item)
+          if (scrollBy(rect.top - view - target)) return false
+          if (target + rect.height <= 0.5) return false
           const nextPlaced = placement(box().top)
           if (viewport === null && nextPlaced > 0.5) anchor = null
           else anchor = { id, top: target, placed: nextPlaced }
