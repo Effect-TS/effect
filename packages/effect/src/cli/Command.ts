@@ -764,16 +764,15 @@ export const withHandler: {
  * added and stop at the first failure. Adding a handler later with
  * `withHandler` keeps them.
  *
- * A `CliError` failure is shown with the command help, like a parse error.
+ * A `CliError` failure is shown with the command help and exits with code
+ * `2`, like a parse error.
  * Fail with `CliError.ValidationError` to supply the message. Any other
  * failure is reported like a handler failure: `runWith` fails with the
  * original error and does not show help, an error with
  * `CliError.userMessage` is rendered unless `renderErrors` is `false`, and
  * the error type is added to the command's error type. Use your own tagged
  * errors when callers need to tell the failures apart, for example to map
- * them to exit codes or JSON output. Such failures exit with `1` by default;
- * an error class that represents a usage mistake can set
- * `[Runtime.errorExitCode] = 2` to match parse errors.
+ * them to exit codes or JSON output.
  *
  * A validation sees only the input that exists where it is applied. Add it
  * after `withSharedFlags` to see the shared flags. Added after

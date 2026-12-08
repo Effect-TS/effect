@@ -774,9 +774,7 @@ export type NonShowHelpErrors = typeof NonShowHelpErrors.Type
  *
  * It is used for explicit help requests and for parse or validation failures
  * that should be shown with help text. When `errors` is non-empty, the runtime
- * exit code is `2`; otherwise it is `0`. `2` is the usage-error code, distinct
- * from a handler failure, which exits with `1` unless the error sets
- * `Runtime.errorExitCode`.
+ * exit code is `2` (usage error); otherwise it is `0`.
  *
  * @stability unstable
  * @category errors

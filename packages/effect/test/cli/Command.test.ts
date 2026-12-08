@@ -1127,7 +1127,9 @@ describe("Command", () => {
 
         assert.strictEqual(handlerFailure, userError)
         assert.isTrue(Runtime.getErrorReported(handlerFailure))
+        assert.strictEqual(Runtime.getErrorExitCode(handlerFailure), 1)
         assert.instanceOf(parseFailure, CliError.ShowHelp)
+        assert.strictEqual(Runtime.getErrorExitCode(parseFailure), 2)
         assert.isEmpty(yield* TestConsole.errorLines)
         assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
       }).pipe(Effect.provide(TestLayer)))
@@ -1143,27 +1145,9 @@ describe("Command", () => {
 
         assert.instanceOf(error, CliError.ShowHelp)
         assert.isEmpty(error.errors)
+        assert.strictEqual(Runtime.getErrorExitCode(error), 0)
         assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
         assert.isEmpty(yield* TestConsole.errorLines)
-      }).pipe(Effect.provide(TestLayer)))
-
-    it.effect("should exit with 2 on parse errors, 0 for help and 1 for handler failures", () =>
-      Effect.gen(function*() {
-        const deploy = Command.make("deploy", {}, () => new CliError.UserError({ cause: "Deployment failed" }))
-        const app = Command.make("app").pipe(Command.withSubcommands([deploy]))
-        const run = Command.runWith(app, { version: "1.0.0", renderErrors: false })
-        const exitCode = (exit: Exit.Exit<void, unknown>) => {
-          let code = -1
-          Runtime.defaultTeardown(exit, (c) => {
-            code = c
-          })
-          return code
-        }
-
-        assert.strictEqual(exitCode(yield* Effect.exit(run(["deploy", "--unknown"]))), 2)
-        assert.strictEqual(exitCode(yield* Effect.exit(run(["--help"]))), 0)
-        assert.strictEqual(exitCode(yield* Effect.exit(run([]))), 0)
-        assert.strictEqual(exitCode(yield* Effect.exit(run(["deploy"]))), 1)
       }).pipe(Effect.provide(TestLayer)))
   })
 
