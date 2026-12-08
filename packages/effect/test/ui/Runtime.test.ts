@@ -4255,9 +4255,9 @@ describe("Runtime", () => {
       let encodes = 0
       const warnings: Array<string> = []
       const encoder = MessageLog.makeEncoder({ onWarning: (message) => warnings.push(message) })
-      const encodeModel = <S extends Schema.Top>(schema: S, model: unknown, seq = 1) => {
+      const encodeModel = <S extends Schema.Top>(schema: S, model: unknown, seq = 1, name = "Box") => {
         const C = Component.define({
-          name: "Box",
+          name,
           model: schema as any,
           message: Schema.Never
         }).make({
@@ -4313,6 +4313,14 @@ describe("Runtime", () => {
       assert.deepStrictEqual(encodeModel(checked, { count: 1 }), { count: 1 })
       assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
       assert.strictEqual(warnings.length, 1)
+      // A struct without a JSON codec fails as a whole, though `{}` has no field that needs one.
+      const unsupported = Schema.Struct({
+        editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })
+      })
+      assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, 1, "Unsupported"), {
+        "~unserialisable": "encode"
+      })
+      assert.match(warnings[1], /^MessageLog: Unsupported\.model failed/)
 
       // The socket stringifies frames later, so they must not run app code again.
       const hook = { a: 1 }
@@ -4336,13 +4344,28 @@ describe("Runtime", () => {
       // Elements are read by index, not through an array's own iterator.
       const silent = [5, 6]
       Object.defineProperty(silent, Symbol.iterator, { value: function*() {} })
-      const any = Schema.Struct({ hook: Schema.Any, accessor: Schema.Any, rows: Schema.Any, silent: Schema.Any })
-      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4), silent })
+      // Only the indexes an array had when it was read.
+      const growing = [0]
+      Object.defineProperty(growing, 0, {
+        get: () => {
+          growing.push(2)
+          return 1
+        }
+      })
+      const any = Schema.Struct({
+        hook: Schema.Any,
+        accessor: Schema.Any,
+        rows: Schema.Any,
+        silent: Schema.Any,
+        growing: Schema.Any
+      })
+      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4), silent, growing })
       assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), {
         hook: { a: 1 },
         accessor: { a: 2 },
         rows: [4],
-        silent: [5, 6]
+        silent: [5, 6],
+        growing: [1]
       })
       assert.strictEqual(getterReads, 1)
 

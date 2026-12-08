@@ -1901,19 +1901,23 @@ export const encodeSend = (
 
 /**
  * The fields of a struct whose codec encodes each field on its own, or
- * `null` for any other Schema.
+ * `null` for any other Schema. A struct without a codec fails as a whole,
+ * even when the fields a value holds could be encoded.
  */
 const fieldsOf = memoize(
   (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
     SchemaAST.isObjects(ast) && ast.encoding === undefined &&
       ast.checks === undefined && ast.encodingChecks === undefined &&
       ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
-      ast.propertySignatures.every((property) => typeof property.name === "string")
+      ast.propertySignatures.every((property) => typeof property.name === "string") &&
+      !unbuilt.has(codecOf(ast))
       ? ast.propertySignatures
       : null
 )
 /** `encodeModel`, cached by the encoded object. */
 const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeModel(ast, value)))
+/** Codecs that throw the error their Schema failed to build with. */
+const unbuilt = new WeakSet<Function>()
 /** The redacting JSON codec of `ast`, which throws when it has none. */
 const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
   try {
@@ -1925,9 +1929,11 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
     // `Schema.Any` can pass through values that JSON cannot serialize.
     return (value) => structural(encode(value))
   } catch (error) {
-    return () => {
+    const fail = () => {
       throw error
     }
+    unbuilt.add(fail)
+    return fail
   }
 })
 /** `codecOf(ast)(value)` for a Model, reusing the encoded object fields of a struct. */
@@ -2277,7 +2283,7 @@ export const structural = (
 /** `array.map(f)` into a plain array, as `map` keeps an Array subclass and its `toJSON`. */
 const mapPlain = <A>(array: ReadonlyArray<unknown>, f: (item: unknown, index: number) => A): Array<A> => {
   const out: Array<A> = []
-  for (let index = 0; index < array.length; index++) out.push(f(array[index], index))
+  for (let index = 0, length = array.length; index < length; index++) out.push(f(array[index], index))
   return out
 }
 
