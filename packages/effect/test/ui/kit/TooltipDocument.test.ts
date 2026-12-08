@@ -289,13 +289,16 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
       const trigger = byId("trigger")
       const popup = byId("popup")
-      const makeIframe = (parent: Element) => {
+      const makeIframe = (parent: ParentNode) => {
         const frame = document.createElement("iframe")
         frame.srcdoc = ""
         return parent.appendChild(frame)
       }
       const inside = makeIframe(popup)
       const outside = makeIframe(yield* container)
+      const siblingHost = yield* container
+      const siblingShadow = siblingHost.attachShadow({ mode: "open" })
+      const shadowOutside = makeIframe(siblingShadow)
       const leaveTo = (target: Element, relatedTarget: Element) =>
         target.dispatchEvent(
           new PointerEvent("pointerout", {
@@ -304,13 +307,36 @@ describe("Tooltip in a document", { concurrent: false }, () => {
             relatedTarget
           })
         )
+      const enterShadowIframe = (from: Element) => {
+        leaveTo(from, siblingHost)
+        const over = new PointerEvent("pointerover", {
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse",
+          relatedTarget: from
+        })
+        retarget(over, shadowOutside)
+        shadowOutside.dispatchEvent(over)
+      }
 
-      // Popup -> inside iframe keeps it open; popup -> outside iframe closes it.
+      // Consumer-opened tooltip: exiting elsewhere into an iframe keeps it open,
+      // while a first exit directly from the popup into an outside iframe closes it.
+      leaveTo(document.body, outside)
+      enterShadowIframe(document.body)
+      yield* tick
+      assert.isTrue(open())
+      leaveTo(popup, outside)
+      yield* tick
+      assert.isFalse(open())
+
+      // Popup -> inside iframe keeps it open; popup -> sibling shadow-root iframe closes it.
+      root.send(Message.RequestedOpen())
+      yield* tick
       mouse(popup, "mousemove", 480, 360)
       leaveTo(popup, inside)
       yield* tick
       assert.isTrue(open())
-      leaveTo(popup, outside)
+      enterShadowIframe(popup)
       yield* tick
       assert.isFalse(open())
 

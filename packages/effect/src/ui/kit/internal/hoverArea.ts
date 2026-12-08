@@ -12,7 +12,10 @@ import { inSafeArea, type Point } from "./safeArea.ts"
 // its ancestor trees: `pointerleave` does not cross shadow boundaries, and
 // outer listeners see the shadow host as the target of `pointermove`.
 // Entering an iframe outside the hover area stops `pointermove` in this
-// document, so `pointerout` treats that destination as leaving the area.
+// document, so `pointerout` and `pointerover` treat that destination as
+// leaving the area (`pointerover`'s composed path sees iframes inside open
+// shadow roots). A `pointerout` from inside the area also records that the
+// pointer was inside before reporting an exit.
 // The listeners stay until `signal` aborts.
 export const watchHoverArea = (
   node: HTMLElement,
@@ -60,9 +63,19 @@ export const watchHoverArea = (
   }, options)
   listenTrees(node, "pointerout", (event) => {
     if (!isHover(event)) return
+    if (inside(event.target)) change(false)
     const to = event.relatedTarget
     if (to !== null && !isIframe(to)) return
     if (to !== null && inside(to)) return change(false)
+    from = null
+    change(true)
+  }, options)
+  listenTrees(node, "pointerover", (event) => {
+    if (!isHover(event)) return
+    const path = event.composedPath()
+    if (!isIframe(path[0] ?? event.target)) return
+    if (inside(event.relatedTarget)) change(false)
+    if (inside(event.target) || path.some(inside)) return change(false)
     from = null
     change(true)
   }, options)
