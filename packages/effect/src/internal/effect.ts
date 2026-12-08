@@ -4111,7 +4111,7 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
   finalizers: NonNullable<Scope.State.Open["finalizers"]>,
   exit_: Exit.Exit<A, E>
 ) {
-  let exits: Array<Exit.Exit<any, never>> = []
+  const exits: Array<Exit.Exit<any, never> | undefined> = []
   const fibers: Array<Fiber.Fiber<any, never>> = []
   const arr = Array.from(finalizers)
   const parent = getCurrentFiber()!
@@ -4122,13 +4122,22 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
     } else if (key !== parent) {
       // Skip the closing fiber's own `forkIn` / `Fiber.runIn` finalizer, as
       // running it in another fiber would wait for the closing fiber to exit.
-      fibers.push(forkUnsafe(parent, runFinalizer(finalizer, exit_), true, true, "inherit"))
+      const eff = runFinalizer(finalizer, exit_)
+      if (effectIsExit(eff)) {
+        if (eff._tag === "Failure") exits.push(eff)
+      } else {
+        fibers.push(forkUnsafe(parent, eff, true, true, "inherit"))
+        exits.push(undefined)
+      }
     }
   }
   if (fibers.length > 0) {
-    exits = yield* fiberAwaitAll(fibers)
+    const fiberExits = yield* fiberAwaitAll(fibers)
+    for (let i = 0, j = 0; i < exits.length; i++) {
+      if (exits[i] === undefined) exits[i] = fiberExits[j++]
+    }
   }
-  return yield* exitAsVoidAll(exits)
+  return yield* exitAsVoidAll(exits as Array<Exit.Exit<any, never>>)
 })
 
 /** @internal */
@@ -4142,7 +4151,11 @@ export const scopeForkUnsafe = (scope: Scope.Scope, finalizerStrategy?: "sequent
     child.state = scope.state
     return child
   }
-  scopeAddFinalizerUnsafe(scope, child, (exit) => scopeClose(child, exit))
+  scopeAddFinalizerUnsafe(scope, child, (exit) => {
+    if (child.state._tag === "Open") return scopeClose(child, exit)
+    scopeCloseUnsafe(child, exit)
+    return void_
+  })
   return child
 }
 
