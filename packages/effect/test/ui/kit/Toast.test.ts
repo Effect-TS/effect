@@ -182,6 +182,24 @@ const tap = (target: HTMLElement, pointerType = "touch") => {
   target.click()
 }
 
+// happy-dom's document always has focus and is visible. These follow `page`
+// until the scope closes.
+const pageState = Effect.acquireRelease(
+  Effect.sync(() => {
+    const page = { focused: true, visible: true }
+    Object.defineProperties(document, {
+      hasFocus: { value: () => page.focused, configurable: true },
+      visibilityState: { get: () => (page.visible ? "visible" : "hidden"), configurable: true }
+    })
+    return page
+  }),
+  () =>
+    Effect.sync(() => {
+      delete (document as any).hasFocus
+      delete (document as any).visibilityState
+    })
+)
+
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
     Effect.gen(function*() {
@@ -225,12 +243,16 @@ describe("ToastProvider", { concurrent: false }, () => {
           Effect.andThen(TestHost.settle)
         )
 
+      const page = yield* pageState
+
       fire("post")
       fire("complete")
       yield* wait(500)
+      page.focused = false
       yield* TestGlobalEvents.fire("window", "blur")
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
+      page.focused = true
       yield* TestGlobalEvents.fire("window", "focus")
       yield* wait(999)
       assert.strictEqual(dismissed(), "")
@@ -251,6 +273,44 @@ describe("ToastProvider", { concurrent: false }, () => {
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))
+
+  it.effect("focus in an iframe on the page leaves the timers running, and a return straight to it after switching away resumes them", () =>
+    Effect.gen(function*() {
+      const { byId, host } = yield* mountPage(1000)
+      const dismissed = () => host.querySelector("output")!.textContent
+      const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
+      const page = yield* pageState
+      const iframe = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("iframe"))),
+        (iframe) => Effect.sync(() => iframe.remove())
+      )
+
+      byId("post")!.click()
+      byId("complete")!.click()
+      yield* wait(500)
+      // As in Chromium, the window blurs as focus enters the frame, but the
+      // document keeps it.
+      iframe.focus()
+      window.dispatchEvent(new FocusEvent("blur"))
+      yield* wait(500)
+      assert.strictEqual(dismissed(), "t1")
+
+      // Switching tabs from inside the frame hides the page and blurs nothing
+      // more. Coming back, focus returns to the frame and the window hears no
+      // focus.
+      byId("post")!.click()
+      yield* wait(500)
+      page.focused = page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+      page.focused = page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(999)
+      assert.strictEqual(dismissed(), "t1")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t2")
+    }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>
     Effect.gen(function*() {
