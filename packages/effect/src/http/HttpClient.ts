@@ -986,6 +986,13 @@ export const retry: {
  * Specifying a `while` predicate allows you to consider other errors as
  * transient, and is ignored in "response-only" mode.
  *
+ * In the default `errors-and-responses` mode the `times` budget is shared by
+ * transient responses and transient errors, so alternating between the two
+ * still makes at most `times + 1` requests. A custom `schedule` receives either
+ * the response or an `HttpClientError`; for a retried transient response the
+ * error wraps that response on its `response` field, so schedules inspecting
+ * the status should handle both input shapes.
+ *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
