@@ -182,6 +182,22 @@ const tap = (target: HTMLElement, pointerType = "touch") => {
   target.click()
 }
 
+// What `document.hasFocus()` answers for the scope: false while the window is
+// blurred, true while focus is in the page or one of its frames (happy-dom
+// always says true).
+const pageFocus = (focused: () => boolean) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const saved = document.hasFocus
+      document.hasFocus = focused
+      return saved
+    }),
+    (saved) =>
+      Effect.sync(() => {
+        document.hasFocus = saved
+      })
+  )
+
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
     Effect.gen(function*() {
@@ -216,6 +232,7 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   it.effect("the timers pause while the window doesn't have focus or the page is hidden, and restart in full when it's back", () =>
     Effect.gen(function*() {
+      yield* pageFocus(() => false)
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
@@ -249,6 +266,63 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
     }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
+    ))
+
+  it.effect("a blur that leaves focus in a frame of the page, as a click into an iframe does, keeps the timers running", () =>
+    Effect.gen(function*() {
+      yield* pageFocus(() => true)
+      const root = yield* TestHost.mount(Page, { timeout: 1000 })
+      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
+      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
+        )
+
+      fire("post")
+      fire("complete")
+      yield* wait(500)
+      yield* TestGlobalEvents.fire("window", "blur")
+      yield* wait(499)
+      assert.strictEqual(dismissed(), "")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t1")
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
+    ))
+
+  it.effect("after a blur, focus that comes back straight into a frame of the page, with no focus event, restarts the timers", () =>
+    Effect.gen(function*() {
+      let focused = false
+      yield* pageFocus(() => focused)
+      const root = yield* TestHost.mount(Page, { timeout: 1000 })
+      const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
+      const dismissed = () => Locator.textOf(root.get(Locator.tag("output")))
+      const wait = (millis: number) =>
+        TestHost.settle.pipe(
+          Effect.andThen(TestClock.adjust(`${millis} millis`)),
+          Effect.andThen(TestHost.settle)
+        )
+
+      fire("post")
+      fire("complete")
+      yield* wait(500)
+      yield* TestGlobalEvents.fire("window", "blur")
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "")
+      focused = true
+      // Noticed at the next half-second check, then the full timeout.
+      yield* wait(500)
+      yield* wait(999)
+      assert.strictEqual(dismissed(), "")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t1")
+    }).pipe(
+      Effect.scoped,
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))
 
