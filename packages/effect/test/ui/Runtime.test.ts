@@ -4085,7 +4085,8 @@ describe("Runtime", () => {
         reconnecting = true
         yield* TestClock.adjust(200)
         record(81, "after")
-        yield* TestClock.adjust(10)
+        // Replay is paced.
+        yield* TestClock.adjust(1_000)
         // 80 pushed 78 out of the buffer before it was sent, replacing the retained 77.
         assert.deepStrictEqual(sent, ["Hello", 78, 79, 80, 81])
       })).pipe(
@@ -4243,7 +4244,7 @@ describe("Runtime", () => {
           })
           yield* TestClock.adjust(16)
         }
-        // 8 MiB a second after a 1 MiB burst, and the write that went over.
+        // 8 MiB a second, and the write that went over.
         assert.isBelow(bytes, 11 * MiB)
         // `replay` holds up to 8M UTF-16 code units (~24 MiB of 3-byte UTF-8).
         yield* TestClock.adjust(4_000)

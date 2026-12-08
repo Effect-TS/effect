@@ -26,7 +26,6 @@
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
-import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { memoize } from "../Function.ts"
@@ -2387,8 +2386,10 @@ const replayBudget = 8 * 1024 * 1024
 // Wait to write while the WebSocket has at least this many bytes queued.
 const writeHighWaterMark = 1024 * 1024
 // Each write stringifies on the app's thread, so even a fast reader is paced.
+// The sender sleeps once per `writeBurst` bytes, as shorter sleeps fall below
+// the timer resolution.
 const writeRate = 8 * 1024 * 1024
-const writeBurst = 1024 * 1024
+const writeBurst = 64 * 1024
 
 const jsonLengths = new WeakMap<object, number>()
 /**
@@ -2504,17 +2505,6 @@ export const socket = (url: string, options?: {
       // `undefined` when a frame left `replay` unsent, so it must be rebuilt.
       let backlog: Array<Sent> | undefined
       const wake = Latch.makeUnsafe(false)
-      // Bytes written beyond `writeRate`, as of `paidAt`.
-      let owed = 0
-      let paidAt = 0
-      const pace = (bytes: number) =>
-        Effect.flatMap(Clock.currentTimeMillis, (now) => {
-          owed = Math.max(0, owed - (now - paidAt) * writeRate / 1000) + bytes
-          paidAt = now
-          return owed > writeBurst
-            ? Effect.sleep((owed - writeBurst) * 1000 / writeRate)
-            : Effect.void
-        })
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
       const issues = (owner: string, slot: string) => {
@@ -2643,6 +2633,8 @@ export const socket = (url: string, options?: {
         seen.clear()
         closing.clear()
         yield* writer.write(hello)
+        // Bytes written since the sender last slept.
+        let written = 0
         // Frames that pile up while the socket is congested are coalesced by `keep`.
         const send = Effect.suspend(() => {
           if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
@@ -2662,7 +2654,11 @@ export const socket = (url: string, options?: {
             closing.delete(sent.owner)
           }
           const frame = JSON.stringify(sent.frame)
-          return Effect.andThen(writer.write(frame), pace(utf8Length(frame)))
+          written += utf8Length(frame)
+          if (written < writeBurst) return writer.write(frame)
+          const pause = Effect.sleep(written * 1000 / writeRate)
+          written = 0
+          return Effect.andThen(writer.write(frame), pause)
         })
         return yield* Effect.raceFirst(
           // The runtime still yields once a fiber has run for a while.
