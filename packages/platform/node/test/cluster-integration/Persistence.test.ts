@@ -275,7 +275,6 @@ describe("cluster message persistence integration", () => {
         yield* cluster.waitForStableAssignments()
         const client = yield* cluster.getClient(PersistenceEntity)
         const id = `${backend}-fenced`
-        // hold the refresh that confirms the reply, not one before the handler runs
         yield* cluster.holdShardLockCheck(
           runner,
           yield* cluster.shardOfEntity(PersistenceEntity, "fence"),

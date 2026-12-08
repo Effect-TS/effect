@@ -61,12 +61,9 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
 
   /**
-   * Refresh the locks owned by the given runner.
-   *
-   * Sharding treats a successful refresh as proof that lock operations work,
-   * including an empty one, which it runs while it holds no shards. So an
-   * empty refresh must take the same path, with the same cost, as one with
-   * shards.
+   * Refresh the locks owned by the given runner. Empty refreshes must take the
+   * same path and cost as non-empty ones, since `Sharding` uses their success
+   * to detect lock recovery.
    */
   readonly refresh: (
     address: RunnerAddress,
@@ -126,12 +123,9 @@ export interface Encoded {
   ) => Effect.Effect<Array<string>, PersistenceError>
 
   /**
-   * Refresh the lock on the given shards, returning the shards that were
-   * successfully locked.
-   *
-   * An empty refresh must take the same path, with the same cost, as one with
-   * shards, since Sharding treats its success as proof that lock operations
-   * work.
+   * Refresh the lock on the given shards, returning the shards still locked.
+   * Empty refreshes must take the same path and cost as non-empty ones, since
+   * `Sharding` uses their success to detect lock recovery.
    */
   readonly refresh: (
     address: string,

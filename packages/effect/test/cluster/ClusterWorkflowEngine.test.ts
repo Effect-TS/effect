@@ -89,8 +89,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         Effect.gen(function*() {
           let calls = 0
           let failed = false
-          // The first lock refresh after the activity runs fails once; its retry
-          // confirms the reply's shard.
+          // Fail the first lock refresh after the activity runs; its retry confirms the shard.
           const runnerStorage = Layer.effect(
             RunnerStorage.RunnerStorage,
             Effect.map(RunnerStorage.makeMemory, (storage) => ({

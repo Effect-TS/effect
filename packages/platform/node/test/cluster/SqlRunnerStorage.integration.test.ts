@@ -251,19 +251,15 @@ describe("SqlRunnerStorage", () => {
         const wedged = partitioned.reservedConnections
         partitioned.wedgedConnection = wedged
 
-        // Sharding takes a successful empty refresh as proof that lock
-        // operations work, so it must not bypass the wedged connection.
         const exit = yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)
         assert(Exit.isFailure(exit))
 
-        // the failure replaces the connection, and the replacement works
         expect(
           yield* storage.refresh(runnerAddress1, []).pipe(
             Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
           )
         ).toEqual([])
         assert.isAbove(partitioned.reservedConnections, wedged)
-        // the replacement session does not hold the wedged session's lock
         expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
       }).pipe(
         Effect.provide(layer),
@@ -294,9 +290,6 @@ describe("SqlRunnerStorage", () => {
           storage.refresh(runnerAddress1, held),
           storage.acquire(runnerAddress1, [ShardId.make("default", 2)])
         ]
-        // Runs the operation with each lock connection statement delayed by a
-        // share of the deadline, once a failed operation's replacement
-        // connection is ready.
         const withDelay = Effect.fnUntraced(function*(operation: Effect.Effect<unknown, unknown>, share: number) {
           partitioned.queryDelay = 0
           yield* storage.refresh(runnerAddress1, []).pipe(
@@ -306,7 +299,6 @@ describe("SqlRunnerStorage", () => {
           return yield* Effect.exit(operation)
         })
 
-        // two statements in a row miss the deadline
         for (const operation of operations) {
           assert(Exit.isFailure(yield* withDelay(operation, 0.6)))
         }
@@ -1243,9 +1235,7 @@ describe("Sharding on SqlRunnerStorage", () => {
       () =>
         Effect.gen(function*() {
           const container = yield* MysqlContainer
-          // One of the two connections is reserved for advisory locks, so the
-          // handler's transaction holds the only one left, and a lock refresh
-          // that starts meanwhile waits for it to commit.
+          // 1 connection is reserved for advisory locks, 1 is held by the transaction.
           let handlerEntered = false
           const refreshWaiting = Latch.makeUnsafe()
           const runnerStorage = Layer.effect(
@@ -1296,7 +1286,6 @@ describe("Sharding on SqlRunnerStorage", () => {
           yield* Effect.gen(function*() {
             const makeClient = yield* TxEntity.client
             assert.strictEqual(yield* makeClient("1").Run(), "done")
-            // the refresh was not left to time out
             assert.deepStrictEqual(errors, [])
           }).pipe(Effect.provide(layer))
         }).pipe(TestClock.withLive),

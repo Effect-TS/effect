@@ -289,8 +289,7 @@ const make = Effect.gen(function*() {
   const selfShards = MutableHashSet.empty<ShardId>()
   // open while shard lock storage is healthy
   const shardLocksHealthyLatch = Latch.makeUnsafe(true)
-  // Set by the first failed shard lock refresh and cleared by the next
-  // successful one.
+  // Set on the first failed refresh and cleared on the next successful one.
   let shardLocksFailingSince: number | undefined
   const shardLockExpirationMillis = Duration.toMillis(config.shardLockExpiration)
   const shardLocksExpired = () =>
@@ -406,21 +405,14 @@ const make = Effect.gen(function*() {
   // Shards whose entities must be force interrupted and locks fully released
   // before normal reacquisition.
   const forceReleasingShards = MutableHashSet.empty<ShardId>()
-  // Answers whether lock storage still attributes the shard to this runner,
-  // replaced once this is a runner.
   let confirmShardLock = (_shardId: ShardId, _transactional: boolean): Effect.Effect<boolean> => Effect.succeed(false)
   const initialRunnerAddress = getRunnerAddress()
   if (initialRunnerAddress) {
     const selfAddress = initialRunnerAddress
     updateReleasingShardsGauge()
 
-    // Lock storage may run one lock operation at a time, as SqlRunnerStorage
-    // does on its reserved connection, where an operation that misses its
-    // deadline replaces the connection and drops every lock. So one operation
-    // runs at a time, and its deadline starts once it holds the permit, never
-    // while it is queued. `acquire`, `release` and `releaseAll` first take
-    // `lockMutations`, so a refresh waits behind at most one of them however
-    // many shards are being released.
+    // Serialize lock operations so queued work doesn't burn the per-operation
+    // deadline; `lockMutations` bounds a refresh to wait behind at most one mutation.
     const lockOperations = Semaphore.makeUnsafe(1)
     const lockMutations = Semaphore.makeUnsafe(1)
     const withLockMutation = <A, E>(operation: Effect.Effect<A, E>) =>
@@ -681,11 +673,8 @@ const make = Effect.gen(function*() {
           Effect.ignore,
           Effect.timeoutOption(shardLockInterval)
         )
-        // A forced release or a pending join can begin while `acquire` is in
-        // flight, so re-check both. Shards locked meanwhile are released
-        // without running anything on them. While lock storage is unhealthy or
-        // a forced release is pending, they join the bulk release, instead of
-        // each being released on its own.
+        // Re-check health and joins after `acquire`; shards acquired during
+        // unhealthy/forced-release join the bulk release.
         const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
         const joinsPending = MutableHashSet.size(pendingRunners) > 0
         for (const shardId of acquired) {
@@ -769,13 +758,8 @@ const make = Effect.gen(function*() {
         return acquired
       })
 
-    // Refreshes every held shard, resolving with the shards storage still
-    // attributes to this runner, or `undefined` if the refresh failed. The
-    // shards are read once it holds the lock permit, so nothing is acquired or
-    // released before its result is applied. Its deadline includes waiting
-    // for the permit, so a runner that cannot refresh within the interval
-    // stops treating its shards as locked well before their leases expire.
-    // A refresh that succeeds, even an empty one, marks lock storage healthy.
+    // Snapshot held shards under `lockOperations` so mutations can't race it;
+    // timeout stays outside the permit so leases can't outlive an interval.
     const refreshShardLocks: Effect.Effect<ReadonlyArray<ShardId> | undefined> = lockOperations.withPermit(
       Effect.suspend(() => refreshLocks([...acquiredShards, ...releasingShards]))
     ).pipe(
@@ -795,9 +779,7 @@ const make = Effect.gen(function*() {
       })
     )
 
-    // One refresh runs at a time and at most one waits to run next. Callers
-    // share the waiting refresh, so it answers every caller that arrived before
-    // it started, and the deadline of each starts only once it runs.
+    // At most one refresh runs and one waits; callers share the waiting refresh.
     const refreshes = Semaphore.makeUnsafe(1)
     let nextRefresh: Deferred.Deferred<ReadonlyArray<ShardId> | undefined> | undefined
     const awaitNextRefresh = Effect.suspend(() => {
@@ -807,8 +789,7 @@ const make = Effect.gen(function*() {
         nextRefresh = undefined
         return refreshShardLocks
       })).pipe(
-        // Outlives an interrupted caller, and runs in this service's context
-        // alone, never in the transaction of the caller that started it.
+        // Outlives an interrupted caller and stays out of any caller transaction.
         Effect.setContext(services),
         Effect.forkIn(shardingScope, { startImmediately: true }),
         Effect.map((fiber) =>
@@ -821,19 +802,10 @@ const make = Effect.gen(function*() {
       )
     })
 
-    // This runner's view of its shards lags lock storage by up to one refresh,
-    // or longer while the process is paused. So the final reply of a persisted
-    // request is stored only once a refresh that started after the reply
-    // confirms its shard's lock. Anything short of that, including a refresh
-    // that failed, timed out, or never started because shutdown closed the
-    // scope, leaves the reply for the shard's next owner. Entities draining
-    // from a released shard still hold its lock.
-    //
-    // Some lock storage refreshes on the SQL client's ordinary connections,
-    // such as SqlRunnerStorage on PGlite, or its runner heartbeat on MySQL. A
-    // transactional reply holds one of them until it commits, which a shared
-    // refresh may be waiting for. So it refreshes its shard's lock itself
-    // instead, inside its transaction.
+    // Confirm persisted replies with a fresh lock refresh before saving.
+    // On pool-backed lock storage, transactional replies refresh inline inside
+    // their transaction so they don't deadlock with a refresh waiting for their
+    // pooled connection.
     const refreshOnPool = refreshUsesPool in runnerStorage
     confirmShardLock = (shardId, transactional) =>
       Effect.suspend(() => {

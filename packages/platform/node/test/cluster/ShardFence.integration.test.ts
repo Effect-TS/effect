@@ -54,11 +54,7 @@ const HoldLayer = (probe: RunnerProbe) =>
     })
   }))
 
-// A clock whose timers stop firing while frozen, as in a paused process: the
-// runner's lock refreshes, heartbeats and storage polls stall, while work that
-// does not wait on a timer, such as a running handler, carries on. Timers
-// shorter than any of those intervals still fire, so the backoff between
-// attempts of a lock refresh already under way does not stall it.
+// Freezes timers >= 100ms to stall heartbeats/polls while letting refresh retry backoff fire.
 const makeFreezableClock = () => {
   const live = Clock.Clock.defaultValue()
   const thawed = Latch.makeUnsafe(true)
@@ -123,8 +119,7 @@ const staleOwnerTest = Effect.fnUntraced(
     const pauseA = makeFreezableClock()
     const probeA = makeProbe(1234)
     const probeB = makeProbe(5678)
-    // Once A's handler returns, its first lock refresh fails. Later ones go
-    // through to storage.
+    // Fail A's first refresh after its handler returns, then record the retry.
     let failNextRefresh = true
     const refreshedA: Array<ReadonlyArray<ShardId.ShardId>> = []
     const runnerStorageA = Layer.effect(
@@ -176,9 +171,7 @@ const staleOwnerTest = Effect.fnUntraced(
       Effect.timeoutOrElse({ duration: 15_000, orElse: () => Effect.die("runner B never started the request") })
     )
 
-    // A's handler finishes before A's lock refresh has run again. The refresh
-    // that checks its reply fails once, and its retry finds the shard held by
-    // B.
+    // A's first confirmation refresh fails; its retry sees B now holds the shard.
     yield* probeA.gate.open
     yield* Deferred.await(probeA.returned)
     const retried = yield* waitFor(Effect.sync(() => refreshedA[0])).pipe(
@@ -214,8 +207,7 @@ const staleOwnerTest = Effect.fnUntraced(
 const resetOverlap = Effect.fnUntraced(
   function*() {
     const probe = makeProbe(1234)
-    // Every attempt of the lock refresh that checks the reply's shard fails,
-    // including its retries.
+    // Fail the initial refresh attempt plus all 5 retries.
     let denials = 6
     const denying = () => denials > 0
     const ownership = Layer.effect(

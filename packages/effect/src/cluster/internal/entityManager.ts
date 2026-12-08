@@ -421,9 +421,8 @@ export const make = Effect.fnUntraced(function*<
                     )
                   )
                 )
-                // A runner that lost the shard must not decide the stored
-                // result. A rejection is not retried. A failed transactional
-                // reply is saved after its rollback, outside the transaction.
+                // Fence replies if this runner lost the shard; read
+                // `request.transaction` lazily since rollback clears it before save.
                 let fenced = false
                 const save = !persisted ? write : Effect.flatMap(
                   Effect.suspend(() => options.isShardOwned(address.shardId, request.transaction !== undefined)),

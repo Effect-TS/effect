@@ -294,8 +294,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       `.values
   })
 
-  // Ordinary queries can start vtgate's asynchronous lock heartbeat, so keep
-  // the runner heartbeat off the MySQL advisory-lock session.
+  // Keep runner heartbeats off the MySQL advisory session (vtgate async heartbeat).
   const heartbeatOnPool = sql.onDialectOrElse({
     mysql: () => !disableAdvisoryLocks,
     orElse: () => false
@@ -527,8 +526,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     orElse: () => (s: string) => `'${s}'`
   })
   const stringLiteral = (s: string) => sql.literal(wrapString(s))
-  // An empty refresh still runs its lock queries, and `IN ()` is invalid SQL,
-  // so an empty list matches nothing instead.
+  // Avoid invalid `IN ()` SQL on empty refreshes.
   const stringLiteralArr = (arr: ReadonlyArray<string>) =>
     sql.literal(arr.length === 0 ? "(NULL)" : `(${arr.map(wrapString).join(",")})`)
 
@@ -708,8 +706,6 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       ),
 
-    // An empty refresh runs the same queries on the lock connection, as
-    // Sharding treats its success as proof that lock operations work.
     refresh: (address, shardIds) => {
       const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
       return withLockOperationDeadline(
