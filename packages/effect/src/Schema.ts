@@ -95,6 +95,14 @@ import * as Struct_ from "./Struct.ts"
 import type { IsUnion, RequiredKeys } from "./Types.ts"
 import type { Unify } from "./Unify.ts"
 
+// Bundlers such as esbuild and Bun treat `globalThis.X` reads as possible side effects,
+// which keeps unused `/*#__PURE__*/` schema constants that take them as arguments.
+const globalRegExp = globalThis.RegExp
+const globalURL = globalThis.URL
+const globalFile = globalThis.File
+const globalURLSearchParams = globalThis.URLSearchParams
+const globalUint8Array = globalThis.Uint8Array
+
 const TypeId = InternalMake.TypeId
 /**
  * Whether a schema field is required or optional within a struct.
@@ -9555,7 +9563,7 @@ export interface RegExp extends instanceOf<globalThis.RegExp> {
  * @since 4.0.0
  */
 export const RegExp: RegExp = instanceOf(
-  globalThis.RegExp,
+  globalRegExp,
   {
     representation: {
       id: "effect/schema/RegExp",
@@ -9614,7 +9622,7 @@ const URLString = String.annotate({ expected: "a string that will be decoded as 
  * @since 4.0.0
  */
 export const URL: URL = instanceOf(
-  globalThis.URL,
+  globalURL,
   {
     representation: {
       id: "effect/schema/URL",
@@ -9867,7 +9875,7 @@ export interface File extends instanceOf<globalThis.File> {
  * @category schemas
  * @since 4.0.0
  */
-export const File: File = instanceOf(globalThis.File, {
+export const File: File = instanceOf(globalFile, {
   representation: {
     id: "effect/schema/File",
     payload: null
@@ -10100,7 +10108,7 @@ export interface URLSearchParams extends instanceOf<globalThis.URLSearchParams> 
  * @category schemas
  * @since 4.0.0
  */
-export const URLSearchParams: URLSearchParams = instanceOf(globalThis.URLSearchParams, {
+export const URLSearchParams: URLSearchParams = instanceOf(globalURLSearchParams, {
   representation: {
     id: "effect/schema/URLSearchParams",
     payload: null
@@ -10609,7 +10617,7 @@ const Base64String = String.annotate({
  * @category schemas
  * @since 4.0.0
  */
-export const Uint8Array: Uint8Array = instanceOf(globalThis.Uint8Array<ArrayBufferLike>, {
+export const Uint8Array: Uint8Array = instanceOf(globalUint8Array<ArrayBufferLike>, {
   representation: {
     id: "effect/schema/Uint8Array",
     payload: null
