@@ -281,6 +281,69 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isFalse(open())
     }).pipe(Effect.scoped))
 
+  it.effect("entering an iframe closes the tooltip only when the iframe is outside the hover area", () =>
+    Effect.gen(function*() {
+      rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
+      const trigger = byId("trigger")
+      const popup = byId("popup")
+      const makeIframe = (parent: Element) => {
+        const frame = document.createElement("iframe")
+        frame.srcdoc = ""
+        return parent.appendChild(frame)
+      }
+      const inside = makeIframe(popup)
+      const outside = makeIframe(yield* container)
+      const leaveTo = (target: Element, relatedTarget: Element) =>
+        target.dispatchEvent(
+          new PointerEvent("pointerout", {
+            bubbles: true,
+            pointerType: "mouse",
+            relatedTarget
+          })
+        )
+
+      // Popup -> inside iframe keeps it open; popup -> outside iframe closes it.
+      mouse(popup, "mousemove", 480, 360)
+      leaveTo(popup, inside)
+      yield* tick
+      assert.isTrue(open())
+      leaveTo(popup, outside)
+      yield* tick
+      assert.isFalse(open())
+
+      // Safe triangle -> outside iframe closes it.
+      root.send(Message.RequestedOpen())
+      yield* tick
+      mouse(trigger, "mouseenter", 430, 310)
+      mouse(trigger, "mouseleave", 440.5, 315)
+      mouse(document.body, "mousemove", 450, 318)
+      yield* tick
+      assert.isTrue(open())
+      leaveTo(document.body, outside)
+      yield* tick
+      assert.isFalse(open())
+
+      // Trigger -> outside iframe closes it even when pointerout settles before pointerleave.
+      root.send(Message.RequestedOpen())
+      yield* tick
+      mouse(trigger, "mouseenter", 430, 310)
+      leaveTo(trigger, outside)
+      yield* Effect.yieldNow
+      trigger.dispatchEvent(
+        new PointerEvent("pointerleave", {
+          clientX: 430,
+          clientY: 310,
+          pointerType: "mouse",
+          relatedTarget: outside
+        })
+      )
+      yield* tick
+      assert.isFalse(open())
+    }).pipe(Effect.scoped))
+
   it.effect("a tooltip the consumer opened stays open as the pointer moves elsewhere, until a press, whatever an earlier visit's pointer did", () =>
     Effect.gen(function*() {
       rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })

@@ -11,6 +11,8 @@ import { inSafeArea, type Point } from "./safeArea.ts"
 // Touch is skipped, since a tap doesn't hover. Listen in `node`'s tree and
 // its ancestor trees: `pointerleave` does not cross shadow boundaries, and
 // outer listeners see the shadow host as the target of `pointermove`.
+// Entering an iframe outside the hover area stops `pointermove` in this
+// document, so `pointerout` treats that destination as leaving the area.
 // The listeners stay until `signal` aborts.
 export const watchHoverArea = (
   node: HTMLElement,
@@ -25,6 +27,7 @@ export const watchHoverArea = (
     return element !== null &&
       (node.contains(element) || element.closest(triggers()) !== null)
   }
+  const isIframe = (target: EventTarget | null) => elementOf(target)?.localName === "iframe"
   const change = (next: boolean) => {
     if (away === next) return
     away = next
@@ -33,6 +36,8 @@ export const watchHoverArea = (
   const options = { capture: true, passive: true, signal }
   listenTrees(node, "pointerleave", (event) => {
     if (!isHover(event)) return
+    const to = event.relatedTarget
+    if (isIframe(to) && !inside(to)) return
     const trigger = elementOf(event.target)
     if (trigger?.matches(triggers()) !== true) return
     const box = trigger.getBoundingClientRect()
@@ -54,7 +59,10 @@ export const watchHoverArea = (
     change(true)
   }, options)
   listenTrees(node, "pointerout", (event) => {
-    if (!isHover(event) || event.relatedTarget !== null) return
+    if (!isHover(event)) return
+    const to = event.relatedTarget
+    if (to !== null && !isIframe(to)) return
+    if (to !== null && inside(to)) return change(false)
     from = null
     change(true)
   }, options)

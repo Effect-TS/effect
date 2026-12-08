@@ -1000,16 +1000,17 @@ export const PreviewCard = Html.component({
           "trigger-hover"
         )
     },
-    LeftTrigger: ($, { at, triggerId }) =>
-      cancelled(
-        UiStruct.evolve($.model, {
-          onTrigger: false,
-          hoverTrigger: null,
-          rest: at === null ? null : { triggerId, ...at }
-        }),
-        $,
-        "trigger-hover"
-      ),
+    LeftTrigger: ($, { at, triggerId }) => {
+      const next = UiStruct.evolve($.model, {
+        onTrigger: false,
+        hoverTrigger: null,
+        rest: at === null ? null : { triggerId, ...at }
+      })
+      if ($.props.open && $.model.onTrigger && next.away && !held(next)) {
+        return $.set(next).run(WaitBeforeClosing.make({ delay: next.closeDelay }))
+      }
+      return cancelled(next, $, "trigger-hover")
+    },
     MovedToLine: ($, { at, line, triggerId }) =>
       $.model.hoverTrigger === triggerId && !$.props.open
         ? $.evolve({ point: { ...at, line } })
