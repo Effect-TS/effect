@@ -3691,27 +3691,28 @@ export const matchCauseEffect: {
       readonly onFailure: (cause: Cause.Cause<E>) => Effect.Effect<A2, E2, R2>
       readonly onSuccess: (a: A) => Effect.Effect<A3, E3, R3>
     }
-  ): Effect.Effect<A2 | A3, E2 | E3, R2 | R3 | R> => new OnSuccessAndFailureImpl(self, options)
+  ): Effect.Effect<A2 | A3, E2 | E3, R2 | R3 | R> =>
+    new OnSuccessAndFailureImpl(self, options.onSuccess, options.onFailure)
 )
-// Like `match` / `matchCause`, keep the caller's handlers object as the
-// payload. Handlers are read into a local first so they are called with no
-// receiver and only the outcome.
 const OnSuccessAndFailureProto = makePrimitiveProto({
   op: "OnSuccessAndFailure",
   [evaluate]: evaluateCont,
-  [contA](this: any, value) {
-    const f = this.payload.onSuccess
-    return f(value)
-  },
+  [contA]: andThenCont,
   [contE](this: any, cause) {
-    const f = this.payload.onFailure
+    const f = this.onFailure
     return f(cause)
   }
 })
-const OnSuccessAndFailureImpl = function(this: any, self: Effect.Effect<any, any, any>, handlers: any) {
+const OnSuccessAndFailureImpl = function(
+  this: any,
+  self: Effect.Effect<any, any, any>,
+  onSuccess: any,
+  onFailure: any
+) {
   this[args] = self
-  this.payload = handlers
-} as unknown as PrimitiveCtor<[self: Effect.Effect<any, any, any>, handlers: any]>
+  this.payload = onSuccess
+  this.onFailure = onFailure
+} as unknown as PrimitiveCtor<[self: Effect.Effect<any, any, any>, onSuccess: any, onFailure: any]>
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto
 
 // `match` and `matchCause` keep the caller's handlers object as the frame's

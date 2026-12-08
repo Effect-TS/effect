@@ -1347,13 +1347,11 @@ export const merge: {
   // Older copies of Effect use the context itself as the root, which would
   // retain replaced services.
   let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
-  right.forEach((_, key) => {
-    if (fiberCachedKeys.has(key)) cacheRoot = undefined
-  })
   if (right.size <= impl.maxDepth) {
     let overlay = impl.overlay
     let depth = impl.depth
     for (const [key, value] of right) {
+      if (fiberCachedKeys.has(key)) cacheRoot = undefined
       // Copy instead when replacing a base service.
       if (impl.base.has(key)) {
         overlay = undefined
@@ -1376,7 +1374,10 @@ export const merge: {
     if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, depth, impl.maxDepth)
   }
   const map = copyMap(impl)
-  right.forEach((value, key) => map.set(key, value))
+  right.forEach((value, key) => {
+    if (fiberCachedKeys.has(key)) cacheRoot = undefined
+    map.set(key, value)
+  })
   return makeFlat(cacheRoot, map, impl.maxDepth)
 })
 
