@@ -137,32 +137,38 @@ describe("stack capture", { concurrent: false }, () => {
 
   it("data-last withSpan honors captureStackTrace options", () => {
     const run = (
-      wrap: (self: typeof References.CurrentStackFrame) => Effect.Effect<References.StackFrame | undefined>
+      make: () => (self: typeof References.CurrentStackFrame) => Effect.Effect<References.StackFrame | undefined>
     ) => {
       let frame: References.StackFrame | undefined
       const errors = countErrors(() => {
-        frame = Effect.runSync(wrap(References.CurrentStackFrame))
+        frame = Effect.runSync(make()(References.CurrentStackFrame))
       })
       return { frame, errors }
     }
 
-    const disabled = run(Effect.withSpan("disabled", { captureStackTrace: false }))
+    const disabled = run(() => Effect.withSpan("disabled", { captureStackTrace: false }))
     assert.strictEqual(disabled.errors, 0)
     assert.strictEqual(disabled.frame?.name, "disabled")
     assert.isUndefined(disabled.frame?.stack())
 
-    const explicit = withCaptureDisabled(() => run(Effect.withSpan("explicit", { captureStackTrace: true })))
-    assert.match(explicit.frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+    const explicit = withCaptureDisabled(() =>
+      Effect.runSync(References.CurrentStackFrame.pipe(Effect.withSpan("explicit", { captureStackTrace: true })))
+    )
+    assert.match(explicit!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+    assert.strictEqual(
+      withCaptureDisabled(() => run(() => Effect.withSpan("explicit", { captureStackTrace: true })).errors),
+      1
+    )
 
-    const custom = run(Effect.withSpan("custom", { captureStackTrace: () => "custom-stack" }))
+    const custom = run(() => Effect.withSpan("custom", { captureStackTrace: () => "custom-stack" }))
     assert.strictEqual(custom.errors, 0)
     assert.strictEqual(custom.frame?.stack(), "custom-stack")
 
-    const overridden = run(Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false }))
-    assert.strictEqual(overridden.errors, 0)
-    assert.isUndefined(overridden.frame?.stack())
+    const override = run(() => Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false }))
+    assert.strictEqual(override.errors, 0)
+    assert.isUndefined(override.frame?.stack())
 
-    const fromCallback = run(Effect.withSpan("callback", () => ({}), { captureStackTrace: false }))
+    const fromCallback = run(() => Effect.withSpan("callback", () => ({}), { captureStackTrace: false }))
     assert.strictEqual(fromCallback.errors, 0)
     assert.isUndefined(fromCallback.frame?.stack())
 
