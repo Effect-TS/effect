@@ -1,8 +1,19 @@
 import { Effect, Schema } from "effect"
+import { HttpClient, HttpClientResponse, type UrlParams } from "effect/http"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Input } from "effect/ui/kit"
-import { WeatherData, WeatherService } from "./WeatherService.ts"
+import * as OpenMeteo from "./OpenMeteo.ts"
+
+export const WeatherData = Schema.Struct({
+  zipCode: Schema.String,
+  location: Schema.String,
+  temperature: Schema.Number,
+  description: Schema.String,
+  humidity: Schema.Number,
+  windSpeed: Schema.Number
+})
+export type WeatherData = typeof WeatherData.Type
 
 export const WeatherState = UiSchema.TaggedEnum({
   Idle: {},
@@ -33,20 +44,69 @@ export class FetchWeather extends Command.Service<FetchWeather>()(
     success: WeatherMessage
   }
 ) {
-  static readonly layer = this.toLayer(
-    WeatherService.useSync((service) =>
-      Effect.fn("weather/FetchWeather")(function*({ zipCode }) {
-        return yield* service.fetchByZipCode(zipCode).pipe(
-          Effect.match({
-            onSuccess: (weather) =>
-              WeatherMessage.SucceededFetchWeather({ weather }),
-            onFailure: (error) =>
-              WeatherMessage.FailedFetchWeather({ error: error.message })
-          })
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
+    const getJson = <A>(
+      schema: Schema.Codec<A, unknown>,
+      url: string,
+      urlParams: UrlParams.Input
+    ) =>
+      client.get(url, { urlParams }).pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema))
+      )
+
+    return Effect.fnUntraced(
+      function*({ zipCode }: { readonly zipCode: string }) {
+        const { results } = yield* getJson(
+          OpenMeteo.GeocodingResponse,
+          OpenMeteo.GEOCODING_API,
+          {
+            name: zipCode,
+            count: 1,
+            language: "en",
+            countryCode: "US",
+            format: "json"
+          }
         )
-      })
+        const place = results?.[0]
+        if (place === undefined) {
+          return WeatherMessage.FailedFetchWeather({
+            error: "Location not found"
+          })
+        }
+
+        const { current } = yield* getJson(
+          OpenMeteo.WeatherResponse,
+          OpenMeteo.WEATHER_API,
+          {
+            latitude: place.latitude,
+            longitude: place.longitude,
+            current:
+              "temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code",
+            temperature_unit: "fahrenheit",
+            wind_speed_unit: "mph"
+          }
+        )
+        return WeatherMessage.SucceededFetchWeather({
+          weather: {
+            zipCode,
+            location: place.admin1 === undefined
+              ? place.name
+              : `${place.name}, ${place.admin1}`,
+            temperature: Math.round(current.temperature_2m),
+            description: OpenMeteo.describeWeatherCode(current.weather_code),
+            humidity: current.relative_humidity_2m,
+            windSpeed: Math.round(current.wind_speed_10m)
+          }
+        })
+      },
+      Effect.orElseSucceed(() =>
+        WeatherMessage.FailedFetchWeather({
+          error: "Failed to fetch weather data"
+        })
+      )
     )
-  )
+  }))
 }
 
 export const WeatherNoDeps = Html.component({
@@ -64,8 +124,14 @@ export const WeatherNoDeps = Html.component({
 
     SubmittedWeatherForm: ($) => {
       if ($.model.weather._tag === "Loading") return $.model
+      const zipCode = $.model.zipCodeInput.trim()
+      if (zipCode === "") {
+        return $.evolve({
+          weather: WeatherState.Failure({ error: "Zip code required" })
+        })
+      }
       return $.evolve({ weather: WeatherState.Loading() }).run(
-        FetchWeather.make({ zipCode: $.model.zipCodeInput })
+        FetchWeather.make({ zipCode })
       )
     },
 
@@ -97,7 +163,6 @@ export const WeatherNoDeps = Html.component({
               onUpdate: ({ value }) => WeatherMessage.ChangedZipCode({ value })
             })
               .attrs({
-                id: "location",
                 placeholder: "Enter a zip code",
                 autocomplete: "off",
                 "data-1p-ignore": "",
@@ -127,58 +192,41 @@ export const WeatherNoDeps = Html.component({
               )
               .children(error),
           Success: ({ data }) =>
-            h.div
-              .class("w-full max-w-md")
+            h.article
+              .class(
+                "w-full max-w-md bg-white rounded-xl shadow-lg p-8 text-center"
+              )
               .children(
-                h.article
-                  .class("bg-white rounded-xl shadow-lg p-8 w-full")
+                h.h2
+                  .class("text-2xl font-bold text-gray-800 mb-3")
+                  .children(data.zipCode),
+                h.p
+                  .class("text-gray-600 mb-6")
+                  .children(data.location),
+                h.div
+                  .class("text-6xl font-bold text-blue-600")
+                  .children(`${data.temperature}°F`),
+                h.div
+                  .class("text-xl text-gray-600 mt-2 mb-6")
+                  .children(data.description),
+                h.div
+                  .class("grid grid-cols-2 gap-4")
                   .children(
-                    h.h2
-                      .class(
-                        "text-2xl font-bold text-gray-800 mb-3 text-center"
-                      )
-                      .children(data.zipCode),
-                    h.p
-                      .class("text-center text-gray-600 mb-6")
-                      .children(
-                        data.region !== ""
-                          ? `${data.locationName}, ${data.region}`
-                          : data.locationName
-                      ),
-                    h.div
-                      .class("text-center mb-6")
-                      .children(
-                        h.div
-                          .class("text-6xl font-bold text-blue-600")
-                          .children(`${data.temperature}°F`),
-                        h.div
-                          .class("text-xl text-gray-600 mt-2")
-                          .children(data.description)
-                      ),
-                    h.div
-                      .class("grid grid-cols-2 gap-4 text-center")
-                      .children(
-                        h.div
-                          .class("bg-blue-50 p-4 rounded-lg")
-                          .children(
-                            h.div
-                              .class("text-sm text-gray-600")
-                              .children("Humidity"),
-                            h.div
-                              .class("text-lg font-semibold")
-                              .children(`${data.humidity}%`)
-                          ),
-                        h.div
-                          .class("bg-blue-50 p-4 rounded-lg")
-                          .children(
-                            h.div
-                              .class("text-sm text-gray-600")
-                              .children("Wind Speed"),
-                            h.div
-                              .class("text-lg font-semibold")
-                              .children(`${data.windSpeed} mph`)
-                          )
-                      )
+                    [
+                      ["Humidity", `${data.humidity}%`],
+                      ["Wind Speed", `${data.windSpeed} mph`]
+                    ].map(([label, value]) =>
+                      h.div
+                        .class("bg-blue-50 p-4 rounded-lg")
+                        .children(
+                          h.div
+                            .class("text-sm text-gray-600")
+                            .children(label),
+                          h.div
+                            .class("text-lg font-semibold")
+                            .children(value)
+                        )
+                    )
                   )
               )
         })
