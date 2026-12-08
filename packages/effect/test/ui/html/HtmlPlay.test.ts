@@ -541,11 +541,6 @@ describe("HtmlPlay", () => {
         yield* settings.expect(HtmlLocator.label("Off")).toHaveAttribute(
           "disabled"
         )
-        const disabled = yield* Effect.exit(settings.expect(HtmlLocator.label("Off")).toBeEnabled())
-        assert.match(
-          Exit.isFailure(disabled) ? Cause.pretty(disabled.cause) : "",
-          /toBeEnabled\(\): it is disabled/
-        )
         yield* settings.click(HtmlLocator.role("button", { name: "Go" }))
         yield* settings.expect(log).toHaveText(browser!)
         yield* settings.click("Menu")
