@@ -894,10 +894,7 @@ export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
 ): Subscription.Subscription<Msg, Router> => {
-  // For a Router with an engine, the runtime calls `router.block` in a Scope of its own instead of running
-  // the Stream, and closes that Scope as the Subscription stops. The block is released synchronously, so a
-  // `Router.Retry` from the same update isn't blocked by it. Other Routers, such as `Router.static`, run
-  // the Stream.
+  // Built-in Routers implement `block` synchronously; release in `close` so a same-update `Router.Retry` succeeds.
   const direct: NonNullable<services.Direct[typeof services.direct]> = (context, emit, fail) => {
     const router = Context.get(context as Context.Context<Router>, Router)
     if (!engines.has(router)) return undefined
@@ -912,7 +909,7 @@ export const blocked = <Msg = never>(
       emit(message, constVoid)
     })
     const scope = Scope.makeUnsafe()
-    // A throwing `onBlocked` fails the Subscription on block and is dropped on release, as with the Stream.
+    // Match the Stream on `onBlocked` throws: fail on acquire, ignore on release.
     const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
     return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
   }
