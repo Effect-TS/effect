@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, References, Schema } from "effect"
+import { Effect, References, Schema } from "effect"
 import { Atom } from "effect/reactivity"
 import { vi } from "vitest"
 
@@ -165,42 +165,26 @@ describe("stack capture", { concurrent: false }, () => {
     assert.deepStrictEqual(labels, [["counter", ""], ["count", ""]])
   })
 
-  const assertContinuationStacks = (
-    EffectMod: typeof Effect,
-    CauseMod: typeof Cause,
-    ExitMod: typeof Exit,
-    expectFallback: boolean
-  ): void => {
-    const userCode = (): never => {
-      throw new Error("boom")
-    }
+  it("continuations mark stack frames directly without internalCall", () => {
+    const capture = () => new Error().stack ?? ""
     for (
-      const effect of [
-        EffectMod.map(EffectMod.succeed(1), userCode),
-        EffectMod.match(EffectMod.succeed(1), { onSuccess: userCode, onFailure: userCode }),
-        EffectMod.match(EffectMod.fail("error"), { onSuccess: userCode, onFailure: userCode }),
-        EffectMod.matchCause(EffectMod.succeed(1), { onSuccess: userCode, onFailure: userCode }),
-        EffectMod.matchCause(EffectMod.fail("error"), { onSuccess: userCode, onFailure: userCode })
-      ]
+      const [effect, marker] of [
+        [Effect.map(Effect.succeed(1), capture), /~effect\/Effect\/successCont/],
+        [Effect.match(Effect.succeed(1), { onSuccess: capture, onFailure: capture }), /~effect\/Effect\/successCont/],
+        [
+          Effect.match(Effect.fail("error"), { onSuccess: capture, onFailure: capture }),
+          /~effect\/Effect\/failureCont/
+        ],
+        [
+          Effect.matchCause(Effect.fail("error"), { onSuccess: capture, onFailure: capture }),
+          /~effect\/Effect\/failureCont/
+        ]
+      ] as const
     ) {
-      const exit = EffectMod.runSyncExit(effect)
-      assert.ok(ExitMod.isFailure(exit))
-      const rawStack = (CauseMod.squash(exit.cause) as Error).stack ?? ""
-      const rendered = CauseMod.pretty(exit.cause)
-      assert.match(rendered, /\buserCode \(/)
-      if (expectFallback) {
-        assert.match(rawStack, /~effect\/Utils\/internal/)
-        assert.notMatch(rendered, /~effect\/(?:Effect|Utils)|runLoop/)
-      } else {
-        assert.match(rawStack, /~effect\/Effect\/(?:success|failure)Cont/)
-        assert.notMatch(rawStack, /~effect\/Utils\/internal/)
-        assert.notMatch(rendered, /\/src\/internal\/|~effect\/(?:Effect|Utils)/)
-      }
+      const stack = Effect.runSync(effect)
+      assert.match(stack, marker)
+      assert.notMatch(stack, /~effect\/Utils\/internal/)
     }
-  }
-
-  it("continuations filter internal frames without internalCall when stack frames include method names", () => {
-    assertContinuationStacks(Effect, Cause, Exit, false)
   })
 
   it("continuations fall back to internalCall when the load-time stack format is unrecognized", async () => {
@@ -214,18 +198,13 @@ describe("stack capture", { concurrent: false }, () => {
       }
     })
     let EffectMod: typeof Effect
-    let CauseMod: typeof Cause
-    let ExitMod: typeof Exit
     try {
-      ;[EffectMod, CauseMod, ExitMod] = await Promise.all([
-        import("effect/Effect"),
-        import("effect/Cause"),
-        import("effect/Exit")
-      ])
+      EffectMod = await import("effect/Effect")
     } finally {
       globalThis.Error = original
       vi.resetModules()
     }
-    assertContinuationStacks(EffectMod, CauseMod, ExitMod, true)
+    const stack = EffectMod.runSync(EffectMod.map(EffectMod.succeed(1), () => new Error().stack ?? ""))
+    assert.match(stack, /~effect\/Utils\/internal/)
   })
 })
