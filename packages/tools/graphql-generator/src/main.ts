@@ -86,12 +86,10 @@ const check = Flag.Boolean("check").pipe(
 )
 
 const root = Command.make("graphqlgen", { config, watch, check }).pipe(
-  Command.validate((flags) =>
-    flags.watch && flags.check
-      ? Effect.fail(new CliError.ValidationError({ message: "--watch and --check cannot be used together." }))
-      : Effect.void
-  ),
   Command.withHandler(Effect.fnUntraced(function*(flags) {
+    if (flags.watch && flags.check) {
+      return yield* new CliError.UserError({ cause: "--watch and --check cannot be used together." })
+    }
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const configPath = path.resolve(Option.getOrElse(flags.config, () => "graphql.config.ts"))
@@ -126,6 +124,11 @@ export const run: Effect.Effect<
   CliError.CliError | ConfigLoadError | GenerateError | CheckError,
   Command.Environment
 > = Command.run(root, { version: "0.0.0" }).pipe(
+  Effect.mapError((error) =>
+    CliError.isCliError(error) && Runtime.getErrorExitCode(error) !== 0
+      ? Object.assign(error, { [Runtime.errorExitCode]: 2 })
+      : error
+  ),
   // Command.run has already printed CLI errors.
   Effect.tapError((error) => CliError.isCliError(error) ? Effect.void : Console.error(error.message))
 )
