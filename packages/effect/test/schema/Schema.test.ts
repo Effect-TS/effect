@@ -6474,6 +6474,61 @@ Expected a value between -2147483648 and 2147483647`
     }
   })
 
+  it("form encoders reject cycles with a SchemaError containing the field path", async () => {
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+
+    for (
+      const [schema, path] of [
+        [Schema.fromFormData(Schema.Struct({})), "self"],
+        [Schema.fromURLSearchParams(Schema.Struct({})), "self"],
+        [Schema.fromFormData(Schema.Record(Schema.String, Schema.Any)), "self[self]"]
+      ] as const
+    ) {
+      await new TestSchema.Asserts(schema).encoding().fail(cycle, `TypeError: Circular reference at ${path}`)
+    }
+
+    const array: Array<unknown> = ["a"]
+    array.push(array)
+    const child: Record<string, unknown> = {}
+    const parent = { child }
+    child.parent = parent
+
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      await encoding.fail(array, "TypeError: Circular reference at 1")
+      await encoding.fail({ items: array }, "TypeError: Circular reference at items[1]")
+      await encoding.fail(parent, "TypeError: Circular reference at child[parent]")
+    }
+  })
+
+  it.effect("form encoders allow shared objects and arrays across branches", () =>
+    Effect.gen(function*() {
+      const shared = { name: "Alice" }
+      const array = [shared]
+      const input = { a: shared, b: shared, c: array, d: array }
+      for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+        const encoded = yield* Schema.encodeUnknownEffect(schema)(input)
+        deepStrictEqual(Array.from(encoded.entries()), [
+          ["a[name]", "Alice"],
+          ["b[name]", "Alice"],
+          ["c[0][name]", "Alice"],
+          ["d[0][name]", "Alice"]
+        ])
+      }
+    }))
+
+  it("form encoders turn property access exceptions into SchemaErrors", async () => {
+    const input = {
+      get name(): string {
+        throw new Error("Cannot read name")
+      }
+    }
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      await new TestSchema.Asserts(schema).encoding().fail(input, "Error: Cannot read name")
+    }
+  })
+
   it("Trim", async () => {
     const schema = Schema.Trim
     const asserts = new TestSchema.Asserts(schema)
