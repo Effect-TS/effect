@@ -1042,10 +1042,10 @@ const TrackVirtualList = Mount.makeStream(
           } else {
             // Preserve scrolls whose events have not fired yet. One may be a
             // clamp that the content has since outgrown, so only the offset
-            // counts against the gap, not the growth.
-            const from = seen
-            const shifted = scrollTop() !== from
-            if (interrupted()) gap += Math.max(0, from - seen)
+            // moved back counts against the gap, not the growth.
+            const back = seen - scrollTop()
+            const shifted = back !== 0
+            if (interrupted()) gap += Math.max(0, back)
             let kept = false
             if (pinned !== null) go(pinned, follow)
             // Preserve a small scroll away from the end until the end moves away.
