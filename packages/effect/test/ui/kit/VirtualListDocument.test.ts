@@ -1229,4 +1229,144 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
       assert.closeTo(scrollTop(), 100 + 2 / 3, 0.01)
     }))
+
+  it.effect("keeps following the end across delayed follow events and clamps in either callback order", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      for (const order of ["resize", "scroll"] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { events, next, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps([
+            { followEnd: { threshold: 48 } },
+            {
+              followEnd: { threshold: 48 },
+              scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) }
+            }
+          ], { trailing: 48, footer: true })
+          const footer = document.querySelector(".footer")!
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(limit(48))
+          yield* tick
+          events.length = 0
+
+          if (order === "resize") {
+            setTrailing(68)
+            notify(footer)
+            setTrailing(268)
+            yield* tick
+            notify(footer)
+            yield* tick
+            assert.strictEqual(scrollTop(), limit(268))
+            assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
+            setTrailing(48)
+            scrollTo(limit(48))
+            yield* tick
+            events.length = 0
+          }
+
+          setTrailing(8)
+          scrollTop()
+          setTrailing(208)
+          if (order === "scroll") {
+            relayout()
+            notify(footer)
+          } else {
+            notify(footer)
+            relayout()
+          }
+          yield* tick
+          assert.strictEqual(scrollTop(), limit(208))
+          assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
+
+          if (order === "scroll") return
+          yield* next
+          assert.strictEqual(scrollTop(), 500 * itemSize)
+          viewport.dispatchEvent(new Event("pointerdown"))
+          setTrailing(268)
+          notify(footer)
+          yield* tick
+          assert.strictEqual(scrollTop(), 500 * itemSize)
+        }))
+      }
+    }))
+
+  it.effect("disengages on user scroll during growth and rechecks deferred growth when a gesture ends", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const waitIdle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)))
+      for (const nativeScrollEnd of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const descriptor = Object.getOwnPropertyDescriptor(window, "onscrollend")
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              if (nativeScrollEnd) {
+                Object.defineProperty(window, "onscrollend", { configurable: true, value: null })
+              } else {
+                delete (window as { onscrollend?: unknown }).onscrollend
+              }
+            }),
+            () =>
+              Effect.sync(() => {
+                if (descriptor === undefined) delete (window as { onscrollend?: unknown }).onscrollend
+                else Object.defineProperty(window, "onscrollend", descriptor)
+              })
+          )
+          const { events, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
+            [{ followEnd: { threshold: 48 } }],
+            { trailing: 48, footer: true }
+          )
+          const footer = document.querySelector(".footer")!
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          const finish = Effect.gen(function*() {
+            if (nativeScrollEnd) viewport.dispatchEvent(new Event("scrollend"))
+            else yield* waitIdle
+            yield* tick
+          })
+
+          scrollTo(limit(48))
+          yield* tick
+          viewport.dispatchEvent(new Event("wheel"))
+          scrollTo(limit(48) - 20)
+          yield* finish
+          assert.strictEqual(scrollTop(), limit(48) - 20)
+
+          scrollTo(limit(48))
+          yield* tick
+          viewport.dispatchEvent(new Event("wheel"))
+          scrollTo(limit(48) - 20)
+          setTrailing(68)
+          notify(footer)
+          assert.strictEqual(scrollTop(), limit(48) - 20)
+          yield* finish
+          assert.strictEqual(scrollTop(), limit(68))
+
+          viewport.dispatchEvent(new Event("wheel"))
+          setTrailing(108)
+          viewport.scrollTop = limit(68) - 20
+          if (nativeScrollEnd) {
+            relayout()
+            notify(footer)
+          } else {
+            notify(footer)
+            relayout()
+          }
+          yield* tick
+          assert.strictEqual(scrollTop(), limit(68) - 20)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
+
+          if (!nativeScrollEnd) return
+          scrollTo(limit(108))
+          yield* finish
+          viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }))
+          setTrailing(148)
+          viewport.scrollTop = limit(108) - 20
+          notify(footer)
+          relayout()
+          yield* tick
+          assert.strictEqual(scrollTop(), limit(108) - 20)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
+        }))
+      }
+    }))
 })

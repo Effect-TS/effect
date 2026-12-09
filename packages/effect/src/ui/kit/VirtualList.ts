@@ -229,6 +229,17 @@ const scrollEndDelay = 100
 // Milliseconds for a glide to cover all but 1/e of the way left.
 const glideTime = 100
 const layoutAttributes = ["class", "style", "hidden", "open"]
+const scrollKeys = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " "
+])
 
 /**
  * Where `scrollTo` goes: an item by index or by key, a distance in pixels
@@ -473,6 +484,8 @@ const TrackVirtualList = Mount.makeStream(
         let tracked: Tracked = { offset: 0, height: 0, length: 0 }
         let scrolling = false
         let endTimer: ReturnType<typeof setTimeout> | undefined
+        let input = false
+        let inputTimer: ReturnType<typeof setTimeout> | undefined
         // The glide's frame request, and the time of its last step.
         let glide = 0
         let glided = 0
@@ -578,9 +591,14 @@ const TrackVirtualList = Mount.makeStream(
           if (!user) look()
           return user
         }
-        const movedByUser = () => {
+        const interrupted = () => {
           const user = moved()
           look()
+          if (user) {
+            halt()
+            pinned = null
+            if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
+          }
           return user
         }
         const toEnd = () => {
@@ -714,9 +732,16 @@ const TrackVirtualList = Mount.makeStream(
           )
         }
 
+        const endInput = () => {
+          if (!input) return
+          input = false
+          sync()
+        }
+
         const onScrollEnd = () => {
           clearTimeout(endTimer)
           endTimer = setTimeout(() => {
+            endInput()
             if (!scrolling) return
             scrolling = false
             sendMetrics(hidden() ? tracked : metrics())
@@ -887,8 +912,27 @@ const TrackVirtualList = Mount.makeStream(
           glide = 0
         }
 
+        const isScrollInput = (event: Event) => {
+          if (event.type === "wheel" || event.type === "touchmove") return true
+          if (event.type === "keydown") {
+            const key = (event as Partial<KeyboardEvent>).key
+            return key === undefined || scrollKeys.has(key)
+          }
+          return event.type === "pointerdown" &&
+            event.target === (viewport ?? document.documentElement)
+        }
+
+        const markInput = () => {
+          input = true
+          clearTimeout(inputTimer)
+          inputTimer = setTimeout(() => {
+            if (!scrolling) endInput()
+          }, scrollEndDelay)
+        }
+
         const unpin = (event: Event) => {
           pinned = null
+          if (isScrollInput(event)) markInput()
           // A wheel or touch scrolls after its event, so stop the glide now
           // rather than overwrite that scroll.
           if (
@@ -943,14 +987,17 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          const changed = scrollTop() !== seen
-          if (movedByUser()) {
-            halt()
-            pinned = null
-            if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
+          // Already-seen scrolls and input-free shifts (e.g. a regrown clamp) go through sync.
+          if (
+            scrollTop() === seen ||
+            (!input && args.threshold !== null && gap <= args.threshold)
+          ) {
+            sync()
+            return startScroll()
           }
+          interrupted()
           startScroll()
-          if (changed || anchor === null) capture()
+          capture()
           gap = Infinity
           report(null)
         }
@@ -979,7 +1026,10 @@ const TrackVirtualList = Mount.makeStream(
             }
             ;(viewport ?? document).addEventListener(
               "scrollend",
-              onScrollEnd,
+              () => {
+                endInput()
+                onScrollEnd()
+              },
               options
             )
             if (viewport === null) {
@@ -1022,6 +1072,7 @@ const TrackVirtualList = Mount.makeStream(
             !hidden()
           ) {
             halt()
+            input = false
             applied = request.scrollTo
             pinned = request
             // A fresh request takes precedence over a pending scroll event.
@@ -1033,13 +1084,17 @@ const TrackVirtualList = Mount.makeStream(
             capture()
             report(request.scrollTo)
           } else {
-            // Preserve scrolls whose events have not fired yet.
-            const shifted = scrollTop() !== seen
-            if (moved()) onScroll()
+            // Without input, count only the offset moved back so a regrown clamp stays within threshold.
+            const back = seen - scrollTop()
+            const shifted = back !== 0
+            if (interrupted()) {
+              gap = input ? Infinity : gap + Math.max(0, back)
+            }
             let kept = false
             if (pinned !== null) go(pinned, follow)
             // Preserve a small scroll away from the end until the end moves away.
             else if (
+              !(input && gap >= 0.5) &&
               args.threshold !== null &&
               (glide !== 0 || gap <= args.threshold) &&
               toEnd() > (glide === 0 && gap >= 0.5 ? gap + 0.5 : -0.5)
@@ -1062,6 +1117,7 @@ const TrackVirtualList = Mount.makeStream(
           end = () => scrollBy(toEnd())
         ) => {
           const view = box()
+          gap = Infinity
           if (index !== null) {
             const target = scrollTo.target
             const item = itemsOf().find((item) =>
@@ -1163,6 +1219,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             clearTimeout(focusTimer)
             clearTimeout(endTimer)
+            clearTimeout(inputTimer)
             clearTimeout(rebind)
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
