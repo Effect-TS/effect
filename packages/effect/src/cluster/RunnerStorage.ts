@@ -58,7 +58,9 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
    * Sharding stops waiting for an acquisition that runs longer than
    * `shardLockExpiration` and interrupts it. Once the call has ended, Sharding
    * releases the shards it reported, or every shard it asked for if it failed
-   * or was interrupted. A storage that lets a lock operation outlive the call,
+   * or was interrupted. If too many abandoned acquisitions fail to end,
+   * Sharding stops starting new ones and unregisters the runner so peers can
+   * take its shards. A storage that lets a lock operation outlive the call,
    * as `SqlRunnerStorage` does, must apply a `release` made after the call ended
    * after any lock the call takes. A lock taken by a call that never ends is
    * not released until it expires or the runner shuts down.

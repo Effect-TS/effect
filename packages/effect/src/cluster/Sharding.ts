@@ -294,6 +294,11 @@ const make = Effect.gen(function*() {
   const shardLocksExpired = () =>
     shardLocksFailingSince !== undefined &&
     clock.currentTimeMillisUnsafe() - shardLocksFailingSince >= shardLockExpirationMillis
+  // Bound nonsettling abandoned acquisitions so a storage whose acquire ignores
+  // interruption cannot accumulate fibers or keep peers from its shards.
+  const maxAbandonedAcquisitions = 2
+  let acquisitionsExhausted = false
+  const shardLocksUnavailable = () => shardLocksExpired() || acquisitionsExhausted
 
   // the active shards are the ones that we have acquired the lock for
   const acquiredShards = MutableHashSet.empty<ShardId>()
@@ -470,8 +475,8 @@ const make = Effect.gen(function*() {
           interrupt: MutableRef.get(isShutdown)
         })
       }
-      // let the acquisition loop check whether the handoff has finished
-      if (handoffLatch.isOpen()) activeShardsLatch.openUnsafe()
+      // let the acquisition loop check whether the handoff or abandoned cleanup can proceed
+      if (handoffLatch.isOpen() || abandonedAcquisitions.size > 0) activeShardsLatch.openUnsafe()
     })
     const retryShardRelease =
       (annotations: { readonly fiber: string; readonly shardId?: ShardId }) =>
@@ -660,6 +665,7 @@ const make = Effect.gen(function*() {
           released = true
         }
       }
+      acquisitionsExhausted = abandonedAcquisitions.size >= maxAbandonedAcquisitions
       updateShardGauges()
       return released
     }
@@ -723,13 +729,24 @@ const make = Effect.gen(function*() {
           const { fiber, shardIds } = pendingAcquisition
           pendingAcquisition = undefined
           abandonedAcquisitions.set(fiber, shardIds)
-          // A storage may ignore the interruption, so do not wait for it.
-          yield* Effect.forkIn(Fiber.interrupt(fiber), shardingScope)
+          // A storage may ignore the interruption, so request it without waiting.
+          fiber.interruptUnsafe()
         }
 
         // Shards released here are skipped below and released on the next pass.
-        if (abandonedAcquisitions.size > 0 && releaseAbandonedAcquisitions()) {
-          activeShardsLatch.openUnsafe()
+        if (abandonedAcquisitions.size > 0) {
+          const wasExhausted = acquisitionsExhausted
+          if (releaseAbandonedAcquisitions()) {
+            activeShardsLatch.openUnsafe()
+          }
+          if (acquisitionsExhausted) {
+            if (!wasExhausted) {
+              yield* Effect.logError(
+                "Too many shard acquisitions did not settle; withdrawing runner from shard assignments"
+              )
+            }
+            continue
+          }
         }
 
         // if a shard has been assigned to this runner, we acquire it
@@ -1552,7 +1569,7 @@ const make = Effect.gen(function*() {
 
     while (true) {
       // Ensure the current runner is registered
-      if (selfRunner && shardLocksExpired()) {
+      if (selfRunner && shardLocksUnavailable()) {
         if (MutableHashMap.has(allRunners, selfRunner)) {
           yield* withRegistrationLock(withTimeout(runnerStorage.unregister(selfRunner.address)))
         }
@@ -1634,7 +1651,12 @@ const make = Effect.gen(function*() {
       healthyRunnerCount = MutableHashSet.size(healthyRunners)
 
       // Ensure the current runner is registered
-      if (selfRunner && !isShutdown.current && !shardLocksExpired() && !MutableHashMap.has(allRunners, selfRunner)) {
+      if (
+        selfRunner &&
+        !isShutdown.current &&
+        !shardLocksUnavailable() &&
+        !MutableHashMap.has(allRunners, selfRunner)
+      ) {
         continue
       }
 
@@ -1671,7 +1693,7 @@ const make = Effect.gen(function*() {
         }
       }
 
-      if (selfRunner && MutableHashSet.size(healthyRunners) === 0) {
+      if (selfRunner && !shardLocksUnavailable() && MutableHashSet.size(healthyRunners) === 0) {
         yield* Effect.logWarning("No healthy runners available")
         // to prevent a deadlock, we will mark the current node as healthy to
         // start the health check singleton again

@@ -4490,9 +4490,9 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       const releases = yield* servesShardWith((acquire) => (address, shardIds) =>
         calls++ === 0 ? Effect.never : acquire(address, shardIds)
       )
-      // The retry holds the shard the abandoned acquisition asked for, so it is
-      // not released.
-      assert.deepStrictEqual(releases, [])
+      // The abandoned acquisition exits on interruption, so its shard is
+      // released before it is acquired again.
+      assert.deepStrictEqual(releases, [ShardId.make("default", 1)])
     })
   })
 
@@ -4612,6 +4612,81 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         assert.deepStrictEqual(reply.pollUnsafe(), Exit.succeed(new User({ id: 1, name: "User 1" })))
         assert.deepStrictEqual(runnerA.releases, [])
       }).pipe(Effect.provide(oneShardRunner(runnerA.runnerStorage, messageStorage)), Effect.scoped)
+    }))
+
+  it.effect("bounds nonsettling acquisitions and withdraws so a peer can serve the shard", () =>
+    Effect.gen(function*() {
+      const cluster = makeSharedCluster()
+      const shardId = ShardId.make("default", 1)
+      const gate = Latch.makeUnsafe(false)
+      let acquisitions = 0
+      const acquisitionCount = () => acquisitions
+      const storageA = makeSharedClusterStorage(cluster, 1234)
+      const runnerStorageA = Layer.succeed(
+        RunnerStorage.RunnerStorage,
+        RunnerStorage.RunnerStorage.of({
+          ...storageA,
+          acquire: (address, shardIds) => {
+            acquisitions++
+            return Effect.uninterruptible(Effect.andThen(gate.await, storageA.acquire(address, shardIds)))
+          }
+        })
+      )
+      const runnerStorageB = Layer.succeed(
+        RunnerStorage.RunnerStorage,
+        makeSharedClusterStorage(cluster, 5678)
+      )
+      const peerLayer = TestEntityNoState.pipe(
+        Layer.provideMerge(Sharding.layer),
+        Layer.provide(runnerStorageB),
+        Layer.provide(RunnerHealth.layerNoop),
+        Layer.provideMerge(TestEntityState.layer),
+        Layer.provide(Runners.layerNoop),
+        Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
+        Layer.provide(ShardingConfig.layer({
+          runnerAddress: Option.some(otherRunner.address),
+          shardsPerGroup: 1,
+          shardLockExpiration: 300,
+          shardLockRefreshInterval: 1000,
+          entityTerminationTimeout: 0,
+          entityMessagePollInterval: 10,
+          refreshAssignmentsInterval: 10,
+          sendRetryInterval: 10
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        const ctxA = yield* Layer.build(oneShardRunner(runnerStorageA))
+        const shardingA = Context.get(ctxA, Sharding.Sharding)
+        // Start A first so A is assigned the shard and begins its first hung acquisition.
+        while (acquisitionCount() === 0) {
+          yield* TestClock.adjust(10)
+        }
+        const ctxB = yield* Layer.build(peerLayer)
+        const shardingB = Context.get(ctxB, Sharding.Sharding)
+
+        // Advance across 6 full lock expirations (1800 ms) while every acquisition stays gated.
+        for (let i = 0; i < 180; i++) {
+          yield* TestClock.adjust(10)
+        }
+
+        // Attempts stay bounded instead of accumulating per expiry.
+        assert.isAtMost(acquisitions, 2)
+        // Runner A withdrew from assignment eligibility so peer B owns and serves the shard.
+        assert.isFalse(shardingA.hasShardId(shardId))
+        assert.isFalse(cluster.membership.some(([runner]) => runner.address.port === 1234))
+        assert.isTrue(shardingB.hasShardId(shardId))
+
+        const makeClient = yield* TestEntity.client.pipe(Effect.provide(ctxB))
+        const reply = yield* makeClient("1").GetUserVolatile({ id: 1 }).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(reply.pollUnsafe(), Exit.succeed(new User({ id: 1, name: "User 1" })))
+      }).pipe(
+        Effect.ensuring(gate.open),
+        Effect.scoped
+      )
     }))
 
   it.effect("refreshes a runner's only shard with a heartbeat and checks a reply's lock without one", () =>

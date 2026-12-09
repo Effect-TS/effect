@@ -1,6 +1,6 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Latch, Layer, Logger, Option, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema } from "effect"
 import {
   ClusterSchema,
   Entity,
@@ -138,6 +138,104 @@ describe("SqlRunnerStorage", () => {
           assert.strictEqual(yield* makeClient("1").Run(), "done")
           assert.deepStrictEqual(errors, [])
         }).pipe(Effect.provide(layer))
+      }),
+    { timeout: 30_000 }
+  )
+
+  it.live(
+    "orders pool-only release after a delayed acquire whose lease write is gated inside storage",
+    () =>
+      Effect.gen(function*() {
+        const writeStarted = Deferred.makeUnsafe<void>()
+        const writeGate = Latch.makeUnsafe(false)
+        let gatedOnce = false
+        let writesExecuted = 0
+
+        const gatedClient = Layer.effect(
+          SqlClient.SqlClient,
+          Effect.gen(function*() {
+            const sql = yield* SqlClient.SqlClient
+            const wrap = (base: SqlClient.SqlClient): SqlClient.SqlClient => {
+              let proxy: SqlClient.SqlClient
+              proxy = new Proxy(base, {
+                apply(target, thisArg, args) {
+                  const statement = Reflect.apply(target, thisArg, args)
+                  if (statement && typeof statement.compile === "function") {
+                    const [query] = statement.compile()
+                    if (!gatedOnce && query.includes("INSERT INTO") && query.includes("locks")) {
+                      gatedOnce = true
+                      return Effect.uninterruptible(
+                        Deferred.succeed(writeStarted, void 0).pipe(
+                          Effect.andThen(writeGate.await),
+                          Effect.andThen(Effect.sync(() => {
+                            writesExecuted++
+                          })),
+                          Effect.andThen(statement)
+                        )
+                      )
+                    }
+                  }
+                  return statement
+                },
+                get(target, property, receiver) {
+                  if (property === "withoutTransforms") {
+                    return () => wrap(target.withoutTransforms())
+                  }
+                  return Reflect.get(target, property, receiver)
+                }
+              })
+              return proxy
+            }
+            return wrap(sql)
+          })
+        ).pipe(Layer.provide(PgliteClient.layer()))
+
+        const addressA = RunnerAddress.make("localhost", 1234)
+        const addressB = RunnerAddress.make("localhost", 5678)
+        const shard = ShardId.make("default", 1)
+
+        yield* Effect.gen(function*() {
+          const storage = yield* RunnerStorage.RunnerStorage
+          yield* storage.register(Runner.make({ address: addressA, groups: ["default"], weight: 1 }), true)
+          yield* storage.register(Runner.make({ address: addressB, groups: ["default"], weight: 1 }), true)
+
+          // Start acquire; its lease INSERT blocks uninterruptibly on writeGate
+          // before acquiring PGlite's connection, so a concurrent release can
+          // reach the database immediately if storage does not order them.
+          const acquireFiber = yield* storage.acquire(addressA, [shard]).pipe(
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Deferred.await(writeStarted)
+
+          // Acquire hits its 200 ms deadline and exits while the lease write is still gated.
+          const acquireExit = yield* Fiber.await(acquireFiber)
+          assert.isTrue(Exit.isFailure(acquireExit))
+
+          // Start release while the delayed lease write is still gated; it must
+          // not complete before the delayed write has run and been undone.
+          const releaseFiber = yield* storage.release(addressA, shard).pipe(
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Effect.sleep(50)
+          assert.strictEqual(releaseFiber.pollUnsafe(), undefined)
+
+          // Unblock the delayed write so it commits the lease row, then verify
+          // release completes after it and a peer can acquire the shard immediately.
+          yield* writeGate.open
+          yield* Fiber.join(releaseFiber)
+          assert.strictEqual(writesExecuted, 1)
+          assert.deepStrictEqual(yield* storage.acquire(addressB, [shard]), [shard])
+        }).pipe(
+          Effect.ensuring(writeGate.open),
+          Effect.timeout("10 seconds"),
+          Effect.provide(SqlRunnerStorage.layer.pipe(
+            Layer.provide(gatedClient),
+            Layer.provide(ShardingConfig.layer({
+              shardLockExpiration: 3000,
+              shardLockRefreshInterval: 200
+            }))
+          ))
+        )
       }),
     { timeout: 30_000 }
   )

@@ -177,18 +177,23 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // releasing an unresponsive connection) can outlive its deadline. Fork the
   // operation and timeout the join instead, leaving stalled cleanup to finish
   // detached in the layer scope.
-  const withDeadline = Effect.fnUntraced(function*<A, E, R>(operation: Effect.Effect<A, E, R>) {
-    const fiber = yield* Effect.forkIn(operation, layerScope, { startImmediately: true })
-    return yield* Fiber.join(fiber).pipe(
-      Effect.timeout(lockOperationInterval),
-      Effect.ensuring(Effect.suspend(() =>
-        fiber.pollUnsafe() !== undefined ? Effect.void : Fiber.interrupt(fiber).pipe(
-          Effect.forkIn(layerScope, { startImmediately: true }),
-          Effect.asVoid
-        )
-      ))
+  const withDeadline = <A, E, R>(
+    operation: Effect.Effect<A, E, R>,
+    onFork?: (fiber: Fiber.Fiber<A, E>) => void
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(
+        Effect.forkIn(restore(operation), layerScope, { startImmediately: true }),
+        (fiber) => {
+          onFork?.(fiber)
+          return restore(Fiber.join(fiber).pipe(Effect.timeout(lockOperationInterval))).pipe(
+            Effect.ensuring(Effect.sync(() => {
+              if (fiber.pollUnsafe() === undefined) fiber.interruptUnsafe()
+            }))
+          )
+        }
+      )
     )
-  })
 
   const rebuildLockConn = (from?: readonly [Connection, LockSession]) => {
     const rebuild = lockConn?.rebuildUnsafe({ from })
@@ -599,15 +604,55 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   const lockConnPermit = Semaphore.makeUnsafe(1)
   const lockMutationPermit = Semaphore.makeUnsafe(1)
 
+  // Acquisitions whose SQL fiber is still running after a deadline or caller
+  // interruption. Later lock mutations for the same runner and shard wait for
+  // them to exit first, so a delayed lease write cannot take a shard after
+  // release completes.
+  interface PendingAcquire {
+    readonly address: string
+    readonly shardIds: ReadonlySet<string>
+    readonly fiber: Fiber.Fiber<unknown, unknown>
+  }
+  const pendingAcquires = new Set<PendingAcquire>()
+  const trackAcquire = (address: string, shardIds: ReadonlyArray<string>) =>
+    (fiber: Fiber.Fiber<unknown, unknown>) => {
+      if (fiber.pollUnsafe() !== undefined) return
+      const entry: PendingAcquire = { address, shardIds: new Set(shardIds), fiber }
+      pendingAcquires.add(entry)
+      fiber.addObserver(() => {
+        pendingAcquires.delete(entry)
+      })
+    }
+  const awaitPendingAcquires = (address: string, shardIds?: ReadonlyArray<string>) => {
+    const wait: Effect.Effect<void> = Effect.suspend(() => {
+      const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+      for (const entry of pendingAcquires) {
+        if (
+          entry.address === address &&
+          (shardIds === undefined || shardIds.some((shardId) => entry.shardIds.has(shardId)))
+        ) {
+          fibers.push(entry.fiber)
+        }
+      }
+      if (fibers.length === 0) return Effect.void
+      return Effect.andThen(Effect.forEach(fibers, Fiber.await, { discard: true }), wait)
+    })
+    return Effect.timeout(wait, lockOperationInterval)
+  }
+
   // On failure, replace the connection ready at entry. If none was ready,
   // retry only a failed rebuild, leaving pending or newly ready connections alone.
   // A caller that gives up while queued skips the operation. Once it has the
   // connection, the operation runs to completion or its deadline detached from
   // the caller, so the next one never shares the session with it.
-  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>, mutation = false) => {
+  const withLockOperationDeadline = <A, E, R>(
+    operation: Effect.Effect<A, E, R>,
+    mutation = false,
+    onFork?: (fiber: Fiber.Fiber<A, E>) => void
+  ) => {
     const run = Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
-      return Effect.onError(withDeadline(operation), () => {
+      return Effect.onError(withDeadline(operation, onFork), () => {
         if (ready !== undefined) return rebuildLockConn(ready)
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
@@ -773,11 +818,15 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     // on it fails and replaces it. Acquiring does not depend on the previous
     // session, so retry once on the replacement.
     acquire: (address, shardIds) =>
-      withLockOperationDeadline(
-        lockConn
-          ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
-          : acquireLock(address, shardIds),
-        true
+      Effect.andThen(
+        awaitPendingAcquires(address, shardIds),
+        withLockOperationDeadline(
+          lockConn
+            ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
+            : acquireLock(address, shardIds),
+          true,
+          trackAcquire(address, shardIds)
+        )
       ).pipe(
         PersistenceError.refail,
         withTracerDisabled
@@ -796,14 +845,20 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     },
 
     release: (address, shardId) =>
-      withLockOperationDeadline(releaseShard(address, shardId), true).pipe(
+      Effect.andThen(
+        awaitPendingAcquires(address, [shardId]),
+        withLockOperationDeadline(releaseShard(address, shardId), true)
+      ).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
       ),
 
     releaseAll: (address) =>
-      withLockOperationDeadline(releaseAllShards(address), true).pipe(
+      Effect.andThen(
+        awaitPendingAcquires(address),
+        withLockOperationDeadline(releaseAllShards(address), true)
+      ).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
