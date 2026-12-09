@@ -224,9 +224,13 @@ export const generate = (
   generateFunction(descriptor, [executableName], lines)
 
   lines.push(`# Handle both direct invocation and autoload`)
-  lines.push(`compdef _${safeName} ${executableName}`)
   lines.push(`if [[ "\${zsh_eval_context[-1]}" == "loadautofunc" ]]; then`)
+  lines.push(`  if [[ "\${funcstack[0]:-\${funcstack[1]}}" != "_${safeName}" ]]; then`)
+  lines.push(`    function -- "\${funcstack[0]:-\${funcstack[1]}}" { _${safeName} "$@"; }`)
+  lines.push(`  fi`)
   lines.push(`  _${safeName} "$@"`)
+  lines.push(`else`)
+  lines.push(`  compdef _${safeName} ${executableName}`)
   lines.push(`fi`)
   lines.push(`###-end-${executableName}-completions-###`)
 

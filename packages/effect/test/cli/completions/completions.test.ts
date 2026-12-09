@@ -971,42 +971,6 @@ describe("Completions", () => {
     assert.include(script, "#compdef greet")
   })
 
-  it.each(
-    [
-      ["bash", "complete -F _company_greet company-greet"],
-      ["zsh", "compdef _company_greet company-greet"]
-    ] as const
-  )("defines the executable's completion function in %s", (shell, registration) => {
-    const descriptor = Completions.fromCommand(simpleCmd)
-    const script = Completions.generate("company-greet", shell, descriptor)
-    assert.include(script.split("\n").map((line) => line.trim()), registration)
-    assert.match(script, /^_company_greet\(\)\s+\{$/m)
-  })
-
-  it.skipIf(spawnSync("zsh", ["--version"]).status !== 0)("runs consecutive Zsh completions after autoload", () => {
-    const directory = mkdtempSync(join(tmpdir(), "effect-cli-zsh-"))
-    try {
-      const descriptor = Completions.fromCommand(Command.make("server", { port: Flag.Int("port") }))
-      writeFileSync(join(directory, "_company-server"), Completions.generate("company-server", "zsh", descriptor))
-      const output = execFileSync("zsh", [
-        "-fc",
-        [
-          "fpath=(\"$1\" $fpath)",
-          "autoload -Uz compinit",
-          "compinit -D -i",
-          "_arguments() { printf \"%s\\n\" \"$@\" }",
-          "\"${_comps[company-server]}\"",
-          "\"${_comps[company-server]}\""
-        ].join("\n"),
-        "zsh",
-        directory
-      ], { encoding: "utf8" })
-      assert.lengthOf(output.match(/--port:integer:/g) ?? [], 2)
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
   it("dispatches to fish generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "fish", desc)
@@ -1359,6 +1323,105 @@ describe("Built-in global flags", () => {
       const script = Completions.generate("release", shell, releaseDesc)
       assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
       assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+    }
+  })
+})
+
+const hasBash = spawnSync("bash", ["--noprofile", "--norc", "-c", "complete -F _x x && compgen -W x"]).status === 0
+const hasZsh = spawnSync("zsh", ["--version"]).status === 0
+
+describe("Renamed executables", () => {
+  const descriptor = Completions.fromCommand(
+    Command.make("app", {
+      rootOnly: Flag.Boolean("root-only")
+    }).pipe(
+      Command.withSubcommands([
+        Command.make("sub", {
+          childOnly: Flag.Boolean("child-only")
+        }).pipe(
+          Command.withSubcommands([
+            Command.make("leaf", {
+              leafOnly: Flag.Boolean("leaf-only")
+            })
+          ])
+        )
+      ])
+    )
+  )
+
+  it.skipIf(!hasBash)("Bash offers root and nested subcommand candidates under the executable name", () => {
+    const script = Completions.generate("company-app", "bash", descriptor)
+    const output = execFileSync("bash", [
+      "--noprofile",
+      "--norc",
+      "-c",
+      [
+        `eval "$1"`,
+        `spec=($(complete -p company-app))`,
+        `handler=""`,
+        `for ((i = 0; i < \${#spec[@]}; i++)); do`,
+        `  if [[ "\${spec[i]}" == "-F" ]]; then handler="\${spec[i+1]}"; break; fi`,
+        `done`,
+        `[[ -n "$handler" ]] || exit 1`,
+        `for line in "company-app --" "company-app sub --" "company-app sub leaf --"; do`,
+        `  read -ra COMP_WORDS <<< "$line"`,
+        `  COMP_CWORD=$(( \${#COMP_WORDS[@]} - 1 ))`,
+        `  COMP_LINE="$line"`,
+        `  COMPREPLY=()`,
+        `  "$handler" "\${COMP_WORDS[0]}" "\${COMP_WORDS[COMP_CWORD]}" "\${COMP_WORDS[COMP_CWORD-1]}" || exit $?`,
+        `  printf '%s\\n' "---" "\${COMPREPLY[@]}"`,
+        `done`
+      ].join("\n"),
+      "bash",
+      script
+    ], { encoding: "utf8" })
+
+    const sections = output.split("---\n").slice(1)
+    assert.strictEqual(sections.length, 3)
+    assert.include(sections[0], "--root-only")
+    assert.notInclude(sections[0], "--child-only")
+    assert.include(sections[1], "--child-only")
+    assert.notInclude(sections[1], "--root-only")
+    assert.include(sections[2], "--leaf-only")
+    assert.notInclude(sections[2], "--child-only")
+  })
+
+  it.skipIf(!hasZsh)("Zsh offers root and nested subcommand candidates across repeated autoloaded requests", () => {
+    const directory = mkdtempSync(join(tmpdir(), "effect-cli-zsh-"))
+    try {
+      writeFileSync(join(directory, "_company-app"), Completions.generate("company-app", "zsh", descriptor))
+      const output = execFileSync("zsh", [
+        "-fc",
+        [
+          `fpath=("$1" $fpath)`,
+          `autoload -Uz compinit`,
+          `compinit -D -i`,
+          `_arguments() {`,
+          `  if [[ "$1" == "-C" && \${#words} -gt 2 ]]; then`,
+          `    state=args`,
+          `    words=("\${words[@]:1}")`,
+          `    return`,
+          `  fi`,
+          `  print -rl -- "$@"`,
+          `}`,
+          `for line in "company-app --" "company-app --" "company-app sub --" "company-app sub leaf --"; do`,
+          `  words=(\${=line})`,
+          `  print -r -- "---"`,
+          `  "\${_comps[company-app]}" || exit $?`,
+          `done`
+        ].join("\n"),
+        "zsh",
+        directory
+      ], { encoding: "utf8" })
+
+      const sections = output.split("---\n").slice(1)
+      assert.strictEqual(sections.length, 4)
+      assert.include(sections[0], "--root-only")
+      assert.include(sections[1], "--root-only")
+      assert.include(sections[2], "--child-only")
+      assert.include(sections[3], "--leaf-only")
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 })
