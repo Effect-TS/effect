@@ -337,14 +337,24 @@ export type SharedTypeId = typeof SharedTypeId
  *
  * A provider is a headless component with `shares`. A component that lists it
  * in `reads` to read its value, or that calls `$.send(Provider, message)`,
- * carries `Shared.Of<typeof Provider>`. Declaring the reader inside the provider's
- * `view` closure removes it, so a reader with no provider above it doesn't
- * compile. Hosting the provider with `provide` removes it; a Layer
- * never does.
+ * carries `Shared.Of<typeof Provider>`, and so does every component that
+ * renders it. Declaring the reader inside the provider's `view` closure
+ * removes it. Hosting the provider with `provide` removes it; a Layer never
+ * does.
  *
  * Names are the type-level key. At runtime a reader still needs the exact
  * provider, or the `SharedKey` it adopts, not just a component with the same
  * name.
+ *
+ * **Gotchas**
+ *
+ * Mounting a tree that still carries `Shared<"Name">` compiles. The error is
+ * reported where the mount is run, such as `Effect.runFork`, and reads like a
+ * missing service: `Type 'Shared<"Name">' is not assignable to type 'never'`.
+ * It means a component in the tree reads or sends to the provider named
+ * `Name` and has none above it. Find the components that list that provider
+ * in `reads` or pass it to `$.send`, then render the provider around them or
+ * host it on an ancestor with `provide`.
  *
  * @stability experimental
  * @category utility types

@@ -492,6 +492,13 @@ export interface MountOptions<
  * For repeated mounts of the same component, also pass distinct `key` options
  * to avoid generated element id collisions.
  *
+ * **Gotchas**
+ *
+ * A `Component.Shared<"Name">` left in the Layer's requirements is not a
+ * service, and no Layer supplies it. A component in the tree reads or sends
+ * to the provider named `Name` and has none above it: render the provider
+ * around those components, or host it on the root with `Component.provide`.
+ *
  * **Example** (Launching an app)
  *
  * ```ts

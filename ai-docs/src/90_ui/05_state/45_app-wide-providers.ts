@@ -80,8 +80,8 @@ const Shell = Html.component({
 
 // Providers start after the host's `init`, in list order, before the host
 // binds its reads. A provider can read the ones listed before it.
-// Hosting Sidebar satisfies Shell's shared-state requirement; without it,
-// mounting Shell fails to type-check.
+// Hosting Sidebar satisfies Shell's shared-state requirement; without it, the
+// mount of Shell fails to type-check where it is run.
 // Duplicate names and components without `shares` are type errors.
 //
 // Layers can appear anywhere in the list and supply services to all its providers.
