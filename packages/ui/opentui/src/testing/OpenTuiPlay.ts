@@ -699,7 +699,7 @@ export const make = <
  * @since 4.2.0
  */
 export const fromCase = <C extends Case.AnyComponent, R>(
-  c: Case.Case<C, R> & Component.Rooted<R>
+  c: Case.Case<C, R>
 ): Effect.Effect<
   OpenTuiPlay<
     Component.Model<C>,

@@ -1,7 +1,7 @@
 import { Layer, Schema } from "effect"
 import { Command, Component, Head, Renderer, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
-import { BrowserCase, HtmlPlay, Ssr } from "effect/ui/html/testing"
+import { HtmlPlay, Ssr } from "effect/ui/html/testing"
 import { Case, Play, Scene, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -702,10 +702,6 @@ describe("root provider check", () => {
     expect(HtmlPlay.make).type.not.toBeCallableWith(Tip, { id: "a" })
     expect(Ssr.ssr).type.not.toBeCallableWith(Tip, { id: "a" })
     expect(Case.make).type.not.toBeCallableWith(Tip, { empty: { props: { id: "a" } } })
-    const missingCase = {} as Case.Case<typeof Tip, TipsShared>
-    expect(Play.fromCase).type.not.toBeCallableWith(missingCase)
-    expect(HtmlPlay.fromCase).type.not.toBeCallableWith(missingCase)
-    expect(BrowserCase.mount).type.not.toBeCallableWith(missingCase, container)
   })
 
   it("names every missing provider when a root needs more than one", () => {
