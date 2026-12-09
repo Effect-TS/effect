@@ -524,6 +524,10 @@ describe("Combobox in a document", { concurrent: false }, () => {
       keydown(input(), "ArrowLeft")
       yield* tick
       assert.strictEqual(document.activeElement, item("chip-grape"))
+      assert.isFalse(
+        keydown(item("chip-grape"), "ArrowLeft", { altKey: true })
+          .defaultPrevented
+      )
       keydown(item("chip-grape"), "ArrowLeft")
       assert.strictEqual(document.activeElement, item("chip-banana"))
       // A stylesheet alone turning the chips right-to-left applies at once.

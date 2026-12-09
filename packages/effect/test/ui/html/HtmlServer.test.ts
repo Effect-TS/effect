@@ -1256,6 +1256,62 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     })))
 
+  it.effect("keeps a server: false query off the server render, and the client fetches it once", () =>
+    hosted(Effect.gen(function*() {
+      class GetTitle extends Query.Service<GetTitle>()("GetTitle", {
+        success: Schema.String,
+        staleTime: "1 minute"
+      }) {}
+      class GetPresence extends Query.Service<GetPresence>()("GetPresence", {
+        success: Schema.String,
+        staleTime: "1 minute",
+        server: false
+      }) {}
+      class GetSeen extends Query.StreamService<GetSeen>()("GetSeen", {
+        success: Schema.String
+      }) {}
+      let joins = 0
+      const Deck = Html.component({
+        name: "Deck",
+        model: Schema.Null,
+        message: Schema.Never,
+        queries: {
+          title: { query: GetTitle, args: () => ({}) },
+          presence: { query: GetPresence, args: () => ({}) },
+          seen: { query: GetSeen, args: () => ({}) }
+        }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.p(
+            AsyncResult.isSuccess(h.queries.title) ? h.queries.title.value : "Loading",
+            " · ",
+            AsyncResult.isSuccess(h.queries.presence) ? h.queries.presence.value : h.queries.presence._tag,
+            " · ",
+            AsyncResult.isSuccess(h.queries.seen) ? h.queries.seen.value : h.queries.seen._tag
+          )
+      })
+      // Under the TestClock, a render waiting out its budget would never end.
+      const result = yield* ssr(Deck, {}, { budget: "1 hour" }).pipe(
+        Effect.provide([
+          GetTitle.toLayer(() => Effect.succeed("Roadmap")),
+          GetSeen.toLayer(() =>
+            GetPresence.changes({}).pipe(
+              Stream.filter(AsyncResult.isSuccess),
+              Stream.map((result) => "seen " + result.value)
+            )
+          ).pipe(Layer.provideMerge(GetPresence.toLayer(() => Effect.sync(() => ++joins + " present"))))
+        ])
+      )
+      assert.include(result.html, "<p>Roadmap · Initial · Initial</p>")
+      assert.deepStrictEqual(Object.keys(result.state["~query"]!), ["GetTitle"])
+      assert.deepStrictEqual(result.misses, [])
+      yield* TestHost.settle
+      assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present · seen 1 present")
+      assert.strictEqual(joins, 1)
+    })))
+
   it.effect("runs no Command on the server, applies events, and defers failures and opted-out Layers", () =>
     Effect.gen(function*() {
       class GetText extends Query.Service<GetText>()("GetText", {
@@ -1375,14 +1431,9 @@ describe("HtmlServer", { concurrent: false }, () => {
         expect.objectContaining({ path: "/Parent/Broken[b]", in: "view" })
       ])
       expect(builds).toBe(0)
-      // Only update's Commands are logged and reported, its interrupt included. init's was dropped silently.
+      // Only update's Command is logged and reported. Its interrupt is ignored, and init's was dropped silently.
       const dropped = log.entries().filter((entry) => entry._tag === "CommandDropped")
       expect(dropped).toEqual([
-        expect.objectContaining({
-          path: "/Parent/Child[a]",
-          name: "Track",
-          reason: "server"
-        }),
         expect.objectContaining({
           path: "/Parent/Child[a]",
           name: "Track",
@@ -1390,11 +1441,6 @@ describe("HtmlServer", { concurrent: false }, () => {
         })
       ])
       expect(problems).toEqual([
-        expect.objectContaining({
-          _tag: "ServerCommandIssued",
-          path: "/Parent/Child[a]",
-          command: "Track"
-        }),
         expect.objectContaining({
           _tag: "ServerCommandIssued",
           path: "/Parent/Child[a]",
@@ -1468,6 +1514,66 @@ describe("HtmlServer", { concurrent: false }, () => {
           name: "Log",
           index: 0
         }])
+      }))
+    }))
+
+  it.effect("drops a props update's interrupt and skipOnServer Command silently, and the browser runs it", () =>
+    Effect.gen(function*() {
+      const started: Array<string> = []
+      // Never succeeds, so it also type-checks the markers against a never-succeeding Command.
+      const Track = Command.make(
+        "Track",
+        { args: { order: Schema.String } },
+        ({ order }) => Effect.andThen(Effect.sync(() => started.push(order)), Effect.never)
+      )
+      const Load = Command.make("Load", { args: {} }, () => Effect.never)
+      const ReaderMessage = UiSchema.TaggedEnum({ Switched: { order: Schema.String } })
+      const Reader = Html.component({
+        name: "Reader",
+        props: Schema.Struct({ order: Schema.String }),
+        model: Schema.String,
+        message: ReaderMessage,
+        events: Schema.Literal("ready")
+      }).make({
+        init: ($) => $.set($.props.order).emit("ready"),
+        onPropsChange: ({ order }) => ReaderMessage.Switched({ order }),
+        update: ($, { order }) =>
+          $.set(order)
+            .run(Command.interrupt(Track))
+            .run(Track.make({ order }).pipe(Command.skipOnServer))
+            .run(Load.make()),
+        view: (h, order) => h.p(order)
+      })
+      // The reader's event switches the order, so its props change during the render.
+      const Message = UiSchema.TaggedEnum({ Switch: {} })
+      const Parent = Html.component({
+        name: "Parent",
+        model: Schema.String,
+        message: Message
+      }).make({
+        init: () => "order-1",
+        update: () => "order-2",
+        view: (h, order) => h.div(Reader(h, { key: "r", props: { order }, onEmit: () => Message.Switch() }))
+      })
+
+      const log = MessageLog.makeMemory({ size: 100 })
+      const problems: Array<Query.Problem.Any> = []
+      yield* HtmlServer.renderToHtml(Parent, {}).pipe(
+        Effect.provideService(MessageLog.MessageLog, log),
+        Effect.provideService(Query.Problems, (problem) => problems.push(problem))
+      )
+      expect(started).toEqual([])
+      expect(problems).toEqual([
+        expect.objectContaining({ _tag: "ServerCommandIssued", command: "Load" })
+      ])
+      expect(
+        log.entries().flatMap((entry) => entry._tag === "CommandDropped" ? [entry.name] : [])
+      ).toEqual(["Track", "Load"])
+
+      yield* hosted(Effect.gen(function*() {
+        yield* TestHost.mount(Parent, {})
+        yield* TestHost.settle
+        expect(started).toEqual(["order-2"])
       }))
     }))
 

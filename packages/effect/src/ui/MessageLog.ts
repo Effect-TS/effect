@@ -35,7 +35,7 @@ import * as Queue from "../Queue.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
-import type * as SchemaAST from "../SchemaAST.ts"
+import * as SchemaAST from "../SchemaAST.ts"
 import type * as Scope from "../Scope.ts"
 import * as Socket from "../socket/Socket.ts"
 import type * as Command from "./Command.ts"
@@ -44,7 +44,6 @@ import * as messageLog from "./internal/messageLog.ts"
 import type * as componentQueries from "./internal/queries.ts"
 import { canonical } from "./internal/queryCore.ts"
 import * as Recorder from "./internal/recorder.ts"
-import { getIndexSignatureKeys } from "./internal/schemaAST.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
 import * as services from "./internal/services.ts"
 import * as sharedReads from "./internal/shared.ts"
@@ -790,7 +789,8 @@ export interface CommandAwaiting extends InstanceBase {
 /**
  * A Command that never ran: dropped by the server, where no Command runs.
  * Only a Command from `update` is logged; `init`'s are dropped silently,
- * since the client runs them when it adopts.
+ * since the client runs them when it adopts. `Command.interrupt` is not
+ * logged.
  *
  * @stability experimental
  * @category models
@@ -2068,7 +2068,7 @@ const encodeObject = (
   }
   const properties = new Set(applies.keys())
   for (const index of ast.indexSignatures) {
-    for (const key of getIndexSignatureKeys(value, index.parameter)) {
+    for (const key of SchemaAST.getIndexSignatureKeys(value, index.parameter)) {
       if (typeof key !== "string") continue
       const types = applies.get(key)
       if (types === undefined) applies.set(key, [index.type])

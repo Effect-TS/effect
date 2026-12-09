@@ -1342,10 +1342,24 @@ export class VoidElement<
    * layer or light dismiss: `open` sets a `dialog`'s `open` attribute or
    * clears another element's `hidden`.
    *
+   * `source` is the id of the element the popover shows from, such as the
+   * button that opens it, looked up in the popover's document or shadow root
+   * each time it shows. The browser then puts the popover just after that
+   * element in Tab order and anchors it there. Tab order stays document
+   * order when no element has that id, in a browser without
+   * `showPopover({ source })`, or without the Popover API. When `source`
+   * changes or is removed while the popover shows, the host shows it again,
+   * keeping focus, once no layer it showed above the popover still shows.
+   *
    * @since 4.2.0
    */
-  popover(mode: PopoverMode, open: boolean): this {
-    return this.attr("popover", mode).prop("popoverOpen", open)
+  popover(
+    mode: PopoverMode,
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
+  ): this {
+    const popover = this.attr("popover", mode).prop("popoverOpen", open)
+    return options?.source === undefined ? popover : popover.prop("popoverSource", options.source)
   }
   /**
    * Makes this element a drag source carrying `data`, strings by type such
@@ -2371,7 +2385,8 @@ export interface CustomElementBuilder<
   popover(
     this: Undeclared<P, "popover">,
     mode: PopoverMode,
-    open: boolean
+    open: boolean,
+    options?: { readonly source?: string | undefined } | undefined
   ): this
   draggable(
     this: Undeclared<P, "draggable">,
@@ -2481,6 +2496,10 @@ export interface CustomElementBinding<Tag extends string, P, E> {
  * `null` `detail` that the Schema rejects is decoded again as `{}`, so
  * `Schema.Struct({})` declares an event without a payload. An event that
  * doesn't bubble reaches the element's own handler only.
+ *
+ * For a widget that sends a cancelable event before it changes its own
+ * state, `{ preventDefault: "always" }` keeps the Model the only writer:
+ * the widget never commits on its own.
  *
  * `prop` accepts declared properties, including names without a method
  * (see `CustomElementReserved`). For a single tag registered in

@@ -66,7 +66,8 @@ export interface Host<N = any> {
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
-  readonly clear?: ((parent: N) => void) | undefined
+  /** Empty `parent` and return `true` if the `count` nodes the renderer placed there are all it holds. */
+  readonly clear?: ((parent: N, count: number) => boolean) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
   readonly commit?: (() => void) | undefined
@@ -89,7 +90,8 @@ export interface Server {
   readonly drop: (
     inst: Instance,
     name: string,
-    issued: Issued | undefined
+    issued: Issued | undefined,
+    expected?: boolean | undefined
   ) => void
   readonly defer: (inst: Instance) => void
   readonly report: (problem: any) => void
@@ -107,7 +109,8 @@ export interface Transitions {
 
 /** @internal */
 export interface Attachable {
-  readonly "~attach": (rec: Rec) => void
+  /** `was` is the mount the element had before, if this replaces it. */
+  readonly "~attach": (rec: Rec, was?: Attachable) => void
   readonly "~detach": (rec: Rec) => void
 }
 
@@ -131,14 +134,7 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
-  /**
-   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
-   * saved none. With `history`, skips a provider with `restore: false`.
-   */
-  readonly "~decode"?:
-    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
-    | undefined
-  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  /** Set with `hosts`: before the host mounts as a root, restores what history saved of its providers. */
   readonly "~restore"?:
     | (<A, E, R>(
       path: string,
@@ -1451,20 +1447,18 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A bound child's old placement may hold only a placeholder while its nodes await a move.
-// Clearing the container would detach those nodes and lose keyboard focus.
+// A bound child's old placement may hold only a placeholder while its nodes await a move,
+// and the container may hold nodes the renderer did not place. Clearing it would detach them.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
+  const nodes: Array<unknown> = []
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
+    nodesOf(olds[index]!, nodes)
   }
-  if (host.clear !== undefined && boundReleases === from) {
-    host.clear(parent)
-  } else {
-    for (let index = 0; index < olds.length; index++) {
-      unplace(host, parent, olds[index]!)
-    }
+  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, nodes.length)) {
+    for (const node of nodes) host.remove(parent, node)
   }
 }
 
@@ -2057,7 +2051,7 @@ const patchElement = (
       was!["~detach"](rec)
     } else {
       if (was === undefined) inst.live++
-      mount["~attach"](rec)
+      mount["~attach"](rec, was)
     }
   }
 }

@@ -89,7 +89,9 @@ import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
+import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -104,6 +106,7 @@ import * as prefetchWalk from "./internal/prefetch.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import * as routeRun from "./internal/routeRun.ts"
 import * as services from "./internal/services.ts"
+import { decodeHosted } from "./internal/stateCodec.ts"
 import { canonical, pairsWithout, withPairs } from "./internal/url.ts"
 import type * as Query from "./Query.ts"
 import type * as Route from "./Route.ts"
@@ -335,6 +338,8 @@ const RouteValue = Schema.declare(
   (u: unknown): u is { readonly _tag: string } => Predicate.hasProperty(u, "_tag") && typeof u._tag === "string"
 )
 
+const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route }) => router.push(route)
+
 /**
  * The Command behind `push`. Use `push`, which types the route value; the
  * class is what a Layer fake or a story's `resolve` step names.
@@ -350,10 +355,10 @@ export class Push extends Command.Service<Push>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => ({ route }) => router.push(route))
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, pushHandler))
 }
+
+const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route }) => router.replace(route)
 
 /**
  * The Command behind `replace`. Use `replace`, which types the route value;
@@ -370,9 +375,7 @@ export class Replace extends Command.Service<Replace>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => ({ route }) => router.replace(route))
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, replaceHandler))
 }
 
 /**
@@ -517,6 +520,10 @@ const SearchPatchValue = Schema.declare(
   (u: unknown): u is Readonly<Record<string, unknown>> => typeof u === "object" && u !== null && !Array.isArray(u)
 )
 
+const patchSearchHandler =
+  (router: Router): Context.Service.Shape<typeof PatchSearch> => ({ history, patch, route, scroll }) =>
+    router.patchSearch(route, patch, { history, scroll })
+
 /**
  * The Command behind `patchSearch`. Use `patchSearch`, which types the patch;
  * the class is what a Layer fake or a story's `resolve` step names.
@@ -537,12 +544,7 @@ export class PatchSearch extends Command.Service<PatchSearch>()(
     success: PatchOutcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Router,
-      (router) => ({ history, patch, route, scroll }) => router.patchSearch(route, patch, { history, scroll })
-    )
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, patchSearchHandler))
 }
 
 /**
@@ -616,6 +618,8 @@ export const patchSearch = <U extends Routes, R extends U["Type"]>(
     scroll: options?.scroll === true
   })
 
+const backHandler = (router: Router): Context.Service.Shape<typeof Back> => () => router.back
+
 /**
  * Goes back one history entry.
  *
@@ -630,10 +634,10 @@ export class Back extends Command.Service<Back>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => () => router.back)
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, backHandler))
 }
+
+const forwardHandler = (router: Router): Context.Service.Shape<typeof Forward> => () => router.forward
 
 /**
  * Goes forward one history entry.
@@ -649,10 +653,10 @@ export class Forward extends Command.Service<Forward>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => () => router.forward)
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, forwardHandler))
 }
+
+const loadHandler = (router: Router): Context.Service.Shape<typeof Load> => ({ href }) => router.load(href)
 
 /**
  * Loads an href with a full page load, such as an external URL.
@@ -669,9 +673,7 @@ export class Load extends Command.Service<Load>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => ({ href }) => router.load(href))
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, loadHandler))
 }
 
 /**
@@ -701,6 +703,8 @@ export const Attempt = Schema.Union([
  */
 export type Attempt = typeof Attempt.Type
 
+const retryHandler = (router: Router): Context.Service.Shape<typeof Retry> => ({ attempt }) => router.retry(attempt)
+
 /**
  * Runs a navigation a block stopped, as reported to `Router.blocked`.
  *
@@ -721,9 +725,15 @@ export class Retry extends Command.Service<Retry>()(
     success: Outcome
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => ({ attempt }) => router.retry(attempt))
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, retryHandler))
+}
+
+const awaitPrefetchHandler = (router: Router): Context.Service.Shape<typeof AwaitPrefetch> => ({ route, timeout }) => {
+  const ready = Effect.as(router.awaitPrefetch(route), "ready" as const)
+  return timeout === undefined ? ready : Effect.timeoutOrElse(ready, {
+    duration: Duration.millis(timeout),
+    orElse: () => Effect.succeed("timedOut" as const)
+  })
 }
 
 /**
@@ -747,15 +757,7 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
     mode: "switch"
   }
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => ({ route, timeout }) => {
-      const ready = Effect.as(router.awaitPrefetch(route), "ready" as const)
-      return timeout === undefined ? ready : Effect.timeoutOrElse(ready, {
-        duration: Duration.millis(timeout),
-        orElse: () => Effect.succeed("timedOut" as const)
-      })
-    })
-  )
+  static readonly layer = this.toLayer(Effect.map(Router, awaitPrefetchHandler))
 }
 
 /**
@@ -891,26 +893,49 @@ export const awaitPrefetch = <U extends Routes>(
 export const blocked = <Msg = never>(
   key: string,
   f?: (attempt: Attempt) => Msg
-): Subscription.Subscription<Msg, Router> =>
-  Subscription.make(
-    "effect/ui/Router/blocked",
-    key,
-    (key) =>
-      // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
-      Stream.map(
-        Stream.callback<Attempt, never, Router>((queue) =>
-          Router.use((router) =>
-            router.block(
-              key,
-              f && ((attempt) => {
-                Queue.offerUnsafe(queue, attempt)
-              })
+): Subscription.Subscription<Msg, Router> => {
+  const subscription: Subscription.Subscription<Msg, Router> & services.Direct = {
+    ...Subscription.make(
+      "effect/ui/Router/blocked",
+      key,
+      (key) =>
+        // Mapped in the Stream, so a throwing `f` fails the Subscription, not the navigation.
+        Stream.map(
+          Stream.callback<Attempt, never, Router>((queue) =>
+            Router.use((router) =>
+              router.block(
+                key,
+                f && ((attempt) => {
+                  Queue.offerUnsafe(queue, attempt)
+                })
+              )
             )
-          )
-        ),
-        (attempt) => f!(attempt)
-      )
-  )
+          ),
+          (attempt) => f!(attempt)
+        )
+    ),
+    // Built-in Routers implement `block` synchronously; release in `close` so a same-update `Router.Retry` succeeds.
+    [services.direct]: (context, emit, fail) => {
+      const router = Context.get(context as Context.Context<Router>, Router)
+      if (!engines.has(router)) return undefined
+      const onAttempt = f && ((attempt: Attempt) => {
+        let message: Msg
+        try {
+          message = f(attempt)
+        } catch (error) {
+          // A throwing `f` fails the Subscription, not the navigation.
+          return fail(Cause.die(error))
+        }
+        emit(message, constVoid)
+      })
+      const scope = Scope.makeUnsafe()
+      // Match the Stream on `onBlocked` throws: fail on acquire, ignore on release.
+      const exit = Effect.runSyncExit(Scope.provide(router.block(key, onAttempt), scope))
+      return { initial: exit, close: () => void Effect.runSyncExit(Scope.close(scope, Exit.void)) }
+    }
+  }
+  return subscription
+}
 
 /**
  * Everything a Router Layer provides.
@@ -1902,16 +1927,18 @@ const prefetchProblems: prefetchWalk.Problems = {
   PrefetchEntryNotWatched
 }
 
-const commandLayers = Layer.mergeAll(
-  Push.layer,
-  Replace.layer,
-  PatchSearch.layer,
-  Back.layer,
-  Forward.layer,
-  Load.layer,
-  Retry.layer,
-  AwaitPrefetch.layer
-)
+/** `router` and the navigation Commands bound to it. */
+const routerContext = (router: Router): Context.Context<Services> =>
+  Context.make(Router, router).pipe(
+    Context.add(Push, pushHandler(router)),
+    Context.add(Replace, replaceHandler(router)),
+    Context.add(PatchSearch, patchSearchHandler(router)),
+    Context.add(Back, backHandler(router)),
+    Context.add(Forward, forwardHandler(router)),
+    Context.add(Load, loadHandler(router)),
+    Context.add(Retry, retryHandler(router)),
+    Context.add(AwaitPrefetch, awaitPrefetchHandler(router))
+  )
 
 /**
  * Builds a Router Layer on a `History`, for hosts that bring their own.
@@ -1996,14 +2023,11 @@ const commandLayers = Layer.mergeAll(
  * @since 4.2.0
  */
 export const make = (options: Options): Layer.Layer<Services> =>
-  Layer.provideMerge(
-    commandLayers,
-    Layer.effectContext(Effect.suspend(() => build(options)))
-  )
+  Layer.effectContext(Effect.suspend(() => build(options)))
 
 const build = (
   options: Options
-): Effect.Effect<Context.Context<Router>, never, Scope.Scope> =>
+): Effect.Effect<Context.Context<Services>, never, Scope.Scope> =>
   Effect.gen(function*() {
     const { history, routes } = options
     const restore = options.restore !== false
@@ -2680,6 +2704,7 @@ const build = (
           declared
         ),
       kernel: routeRun.make,
+      restoreHosted: (host, path) => restoring && decodeHosted(host, path, restoring, true),
       afterFlush: (root, info) => {
         if (unsettled > 0) return
         if (info.buildsPendingSince(0) === 0) {
@@ -2845,9 +2870,7 @@ const build = (
         }
       }
     })
-    return Context.make(Router, router).pipe(
-      Context.add(services.RootHooks, hooks)
-    ) as Context.Context<Router>
+    return Context.add(routerContext(router), services.RootHooks, hooks)
   })
 
 /**
@@ -2941,48 +2964,45 @@ export const memory = (options: {
 const static_ = (
   options: { readonly routes: Route.AnyUnion; readonly url: string }
 ): Layer.Layer<Services> =>
-  Layer.provideMerge(
-    commandLayers,
-    Layer.effect(
-      Router,
-      Effect.suspend(() => {
-        const [url, hash] = splitHash(options.url)
-        const found = options.routes.parse(url)
-        if (Option.isNone(found)) {
-          return Effect.die(
-            new Error(`The Router's routes don't parse "${options.url}"`)
-          )
-        }
-        const location: Location = {
-          route: found.value,
-          url: options.routes.print(found.value),
-          hash,
-          action: "initial",
-          seq: 0,
-          index: 0
-        }
-        const blocked = Effect.succeed<Outcome>("blocked")
-        return Effect.succeed<Router>({
-          routes: options.routes,
-          location: () => location,
-          changes: Stream.succeed(location),
-          settled: Stream.empty,
-          navigate: () => blocked,
-          push: () => blocked,
-          replace: () => blocked,
-          patchSearch: () => blocked,
-          back: blocked,
-          forward: blocked,
-          load: () => blocked,
-          retry: () => blocked,
-          block: () => Effect.void,
-          blocked: () => false,
-          reporting: () => false,
-          intent: () => Effect.void,
-          awaitPrefetch: () => Effect.void
-        })
-      })
-    )
+  Layer.effectContext(
+    Effect.suspend(() => {
+      const [url, hash] = splitHash(options.url)
+      const found = options.routes.parse(url)
+      if (Option.isNone(found)) {
+        return Effect.die(
+          new Error(`The Router's routes don't parse "${options.url}"`)
+        )
+      }
+      const location: Location = {
+        route: found.value,
+        url: options.routes.print(found.value),
+        hash,
+        action: "initial",
+        seq: 0,
+        index: 0
+      }
+      const blocked = Effect.succeed<Outcome>("blocked")
+      const router: Router = {
+        routes: options.routes,
+        location: () => location,
+        changes: Stream.succeed(location),
+        settled: Stream.empty,
+        navigate: () => blocked,
+        push: () => blocked,
+        replace: () => blocked,
+        patchSearch: () => blocked,
+        back: blocked,
+        forward: blocked,
+        load: () => blocked,
+        retry: () => blocked,
+        block: () => Effect.void,
+        blocked: () => false,
+        reporting: () => false,
+        intent: () => Effect.void,
+        awaitPrefetch: () => Effect.void
+      }
+      return Effect.succeed(routerContext(router))
+    })
   )
 
 export {

@@ -20,6 +20,7 @@ import * as Schedule from "../../Schedule.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
+import { isSqlError } from "../../sql/SqlError.ts"
 import type { PersistenceError } from "../ClusterError.ts"
 import { AlreadyProcessingMessage, EntityNotAssignedToRunner, MailboxFull, MalformedMessage } from "../ClusterError.ts"
 import * as ClusterMetrics from "../ClusterMetrics.ts"
@@ -499,14 +500,22 @@ export const make = Effect.fnUntraced(function*<
                   }
                   return Effect.orDie(save)
                 }
-                transaction.settle = (outcome) =>
+                transaction.settle = (outcome) => {
                   // Transaction wrappers can add defects, but not typed errors; interrupts may be repeated.
-                  Exit.isSuccess(outcome) || !outcome.cause.reasons.some((reason) =>
+                  if (
+                    Exit.isFailure(outcome) && outcome.cause.reasons.some((reason) =>
                       Cause.isDieReason(reason) &&
                       !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
                     )
-                    ? respond
-                    : restartFrom(outcome.cause)
+                  ) return restartFrom(outcome.cause)
+                  // A transient storage failure is not the request's result.
+                  // Run the request again only when the transaction failed
+                  // with nothing else, so its writes were rolled back and no
+                  // interrupt is dropped.
+                  return Exit.isFailure(outcome) && isTransient(exit.cause) && isTransient(outcome.cause)
+                    ? rerun(request)
+                    : respond
+                }
                 return Effect.void
               }
               case "Chunk": {
@@ -550,6 +559,33 @@ export const make = Effect.fnUntraced(function*<
             Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
             Effect.catchCause(() => Effect.succeed(false))
           )
+
+        // Runs a request again after a backoff, once its fiber has exited. A
+        // rebuild replays the request itself, and an interrupt arriving during
+        // the backoff answers it; a retired entity, or one whose shard is
+        // gone, leaves it for the next owner.
+        const rerun = (request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>) => {
+          const requestId = request.message.envelope.requestId
+          const isOwner = () => isActive() && options.sharding.hasShardId(address.shardId)
+          request.sentExit = false
+          request.sentReply = Option.isSome(request.lastSentChunk)
+          return Effect.ignore(restartDelay).pipe(
+            Effect.andThen(Effect.suspend(() =>
+              activeRequests.get(requestId) !== request || request.sentExit
+                ? Effect.void
+                : isOwner()
+                ? server.write(0, requestEnvelope(request), requestWriteOptions(request))
+                : Effect.interrupt
+            )),
+            Effect.onInterrupt(() => {
+              if (activeRequests.get(requestId) !== request || request.sentExit || isOwner()) return Effect.void
+              removeActiveRequest(requestId)
+              return options.storage.unregisterReplyHandler(requestId)
+            }),
+            Effect.setContext(handlerContext),
+            Effect.forkIn(handlerScope)
+          )
+        }
 
         // Do not inherit the failed handler's transaction context.
         const restartFrom = (cause: Cause.Cause<unknown>): Effect.Effect<void> => {
@@ -1099,6 +1135,12 @@ const interruptEnvelope = (entry: {
   requestId: entry.message.envelope.requestId as any,
   interruptors: []
 })
+
+// Whether a cause holds only retryable `SqlError` defects, such as a deadlock
+// or a lost connection.
+const isTransient = (cause: Cause.Cause<unknown>): boolean =>
+  cause.reasons.length > 0 &&
+  cause.reasons.every((reason) => Cause.isDieReason(reason) && isSqlError(reason.defect) && reason.defect.isRetryable)
 
 const retryRespond = <A, E, R>(times: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   times === 0 ?

@@ -793,8 +793,9 @@ export class SceneCursor extends Cursor {
       throw new Error(`${step}: the view didn't call h.lazy`)
     }
     const counts = new Map<string, number>()
-    lazies.missed = (entry, fn, args) => {
-      const reason = classifyLazyMiss(entry, lazies.round, fn, args)
+    const previous = [...lazies.used]
+    lazies.missed = (fn, args) => {
+      const reason = classifyLazyMiss(previous, lazies.round, fn, args)
       counts.set(reason, (counts.get(reason) ?? 0) + 1)
     }
     engine.viewOfFields(this.state, shared, store, collected)
@@ -812,34 +813,52 @@ export class SceneCursor extends Cursor {
 
 const fnName = (fn: Function): string => fn.name || "<anonymous>"
 
+const firstKey = (fn: Function, args: ReadonlyArray<unknown>): unknown => args.length === 0 ? fn : args[0]
+
+// The cache's equality: `===`, except that `NaN` matches `NaN`.
+const same = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
+// Compares the call with the closest of the last render's calls, unused so far, sharing its first argument.
+// When equally close calls differ at different arguments, none of them is named.
 const classifyLazyMiss = (
-  entry: View.LazyEntry | undefined,
+  previous: ReadonlyArray<View.LazyEntry>,
   round: number,
   fn: Function,
   args: ReadonlyArray<unknown>
 ): string => {
   const name = fnName(fn)
-  if (entry === undefined) {
-    return args.length === 0
-      ? `${name}: no entry (function identity changed or not called on first render)`
-      : `${name}: no entry for first argument`
-  }
-  if (entry.round === round) {
-    return `${name}: first argument shared with an earlier call (${fnName(entry.fn)})`
-  }
-  if (entry.fn !== fn) return `${name}: function changed`
-  const changed: Array<number> = []
-  const length = Math.max(entry.args.length, args.length)
-  for (let i = 0; i < length; i++) {
-    if (
-      i >= entry.args.length || i >= args.length || args[i] !== entry.args[i]
-    ) {
-      changed.push(i)
+  const key = firstKey(fn, args)
+  let functionChanged = false
+  let closest: string | undefined
+  let count = 0
+  let tied = false
+  for (const entry of previous) {
+    if (entry.round === round || !same(firstKey(entry.fn, entry.args), key)) continue
+    if (entry.fn !== fn) {
+      functionChanged = true
+      continue
+    }
+    const changed: Array<number> = []
+    const length = Math.max(entry.args.length, args.length)
+    for (let i = 0; i < length; i++) {
+      if (i >= entry.args.length || i >= args.length || !same(args[i], entry.args[i])) changed.push(i)
+    }
+    const reason = changed.length === 1
+      ? `${name}: argument ${changed[0]} changed`
+      : `${name}: arguments ${changed.join(", ")} changed`
+    if (closest === undefined || changed.length < count) {
+      closest = reason
+      count = changed.length
+      tied = false
+    } else if (changed.length === count && reason !== closest) {
+      tied = true
     }
   }
-  return changed.length === 1
-    ? `${name}: argument ${changed[0]} changed`
-    : `${name}: arguments ${changed.join(", ")} changed`
+  if (closest !== undefined) return tied ? `${name}: no entry for these arguments` : closest
+  if (functionChanged) return `${name}: function changed`
+  return args.length === 0
+    ? `${name}: no entry (function identity changed or not called on first render)`
+    : `${name}: no entry for first argument`
 }
 
 const describeInteraction = (state: engine.State<any, any, any, any>): string =>

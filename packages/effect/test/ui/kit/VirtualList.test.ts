@@ -44,6 +44,7 @@ const scrolled = (
     offset: 0,
     height: 100,
     length: 0,
+    firstOffset: (fields.offset ?? 0) - first * base.itemSize,
     scrolling: false,
     ...fields
   })
@@ -200,6 +201,15 @@ describe("VirtualList", () => {
 
       scene.mounted(tracked(scene), moved(1010, 90))
       assert.deepStrictEqual(scene.current.emitted, [])
+
+      // The host's anchor holds through a scroll event that doesn't move.
+      const anchor = { index: 51, key: null, offset: 7 }
+      scene.mounted(tracked(scene), moved(1030, 90, { anchor }))
+        .emitted(scrolled(51, 55, { offset: 1030, height: 90, firstOffset: 7 }))
+      scene.mounted(
+        tracked(scene),
+        sent("ScrolledViewport", { offset: 1030, height: 90, length: 0, anchor, scrolling: true })
+      ).emitted(scrolled(51, 55, { offset: 1030, height: 90, firstOffset: 7, scrolling: true }))
     }))
 
   it.effect("renders ahead as far as the last scroll moved, and not after a jump", () =>
@@ -366,7 +376,7 @@ describe("VirtualList", () => {
         makeStandIn()
       )
       scene.mounted(tracked(scene), moved(60, 60)).emitted(
-        scrolled(1, 3, { offset: 60, height: 60 })
+        scrolled(1, 3, { offset: 60, height: 60, firstOffset: 10 })
       )
       assert.include(
         scene.get(listLoc).attrs?.style ?? "",
@@ -523,6 +533,7 @@ describe("VirtualList", () => {
           offset,
           height: 100,
           length: 20000,
+          anchor: null,
           scrolling
         })
       let latest!: Parts
@@ -536,13 +547,13 @@ describe("VirtualList", () => {
       )
       quiet.mounted(tracked(quiet), at(1005, true))
         .emitted(
-          scrolled(50, 54, { offset: 1005, length: 20000, scrolling: true })
+          scrolled(50, 55, { offset: 1005, length: 20000, scrolling: true })
         )
       assert.strictEqual(latest.scrolling, true)
       quiet.mounted(tracked(quiet), at(1010, true))
       assert.deepStrictEqual(quiet.current.emitted, [])
       quiet.mounted(tracked(quiet), at(1015, false)).emitted(
-        scrolled(50, 54, { offset: 1015, length: 20000 })
+        scrolled(50, 55, { offset: 1015, length: 20000 })
       )
       assert.strictEqual(latest.scrolling, false)
 
@@ -555,10 +566,10 @@ describe("VirtualList", () => {
         scrolled(50, 54, { offset: 1000 })
       )
       scene.mounted(tracked(scene), at(1005, true)).emitted(
-        scrolled(50, 54, { offset: 1005, length: 20000, scrolling: true })
+        scrolled(50, 55, { offset: 1005, length: 20000, scrolling: true })
       )
       scene.mounted(tracked(scene), at(1010, true)).emitted(
-        scrolled(50, 54, { offset: 1010, length: 20000, scrolling: true })
+        scrolled(50, 55, { offset: 1010, length: 20000, scrolling: true })
       )
       scene.mounted(tracked(scene), at(1010, true))
       assert.deepStrictEqual(scene.current.emitted, [])

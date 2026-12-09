@@ -493,7 +493,9 @@ describe("Route", () => {
     assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
 
     assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
-    assert.strictEqual(routes.PersonBySlug.href({ params: { slug: ".." } }), "/people")
+    for (const slug of ["", ".", ".."]) {
+      assert.throws(() => routes.PersonBySlug.href({ params: { slug } }), /can't print/)
+    }
     for (const base of ["/en/../admin", "/\t/evil.com"]) {
       routes.setBase(base)
       assert.strictEqual(routes.base(), "")

@@ -160,8 +160,9 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * it, or that `Component.provide(..., { server: false })` keeps off the
  * server, renders its feature children's `fallback`, and the client builds
  * that instance fresh. A fetch that misses it isn't shipped, and the client
- * fetches it after hydration. A child view defect is listed in `failures`,
- * renders the child's `fallback`, and causes the client to rebuild the child.
+ * fetches it after hydration, as it does a `server: false` query. A child
+ * view defect is listed in `failures`, renders the child's `fallback`, and
+ * causes the client to rebuild the child.
  *
  * `props` may be an Effect, such as `Router.props(AppRoute)` under
  * `Router.static`, run once before `init`. Its requirements are added to the

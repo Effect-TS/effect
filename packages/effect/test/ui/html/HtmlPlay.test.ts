@@ -537,6 +537,7 @@ describe("HtmlPlay", () => {
         })
         yield* settings.click(HtmlLocator.role("checkbox", { name: "Agree" }))
         yield* settings.expect(HtmlLocator.label("Agree")).toBeChecked()
+        yield* settings.expect(HtmlLocator.label("Agree")).toBeEnabled()
         yield* settings.expect(HtmlLocator.label("Off")).toHaveAttribute(
           "disabled"
         )

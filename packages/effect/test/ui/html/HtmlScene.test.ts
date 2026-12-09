@@ -542,8 +542,14 @@ describe("HtmlScene", () => {
       }))
 
     it("the first legend of a disabled fieldset stays clickable, and the rest of it doesn't", () => {
-      const scene = HtmlScene.start(Checkout, {}).click("In legend").expect(log)
-        .toHaveText("legend")
+      const scene = HtmlScene.start(Checkout, {})
+        .expect(Locator.text("In legend")).toBeEnabled()
+        .click("In legend")
+        .expect(log).toHaveText("legend")
+      assert.throws(
+        () => scene.expect(Locator.text("In body")).toBeEnabled(),
+        /toBeEnabled\(\): it is disabled/
+      )
       assert.throws(
         () => scene.click("In body"),
         /^HtmlScene\.click: text "In body" is disabled/

@@ -146,8 +146,7 @@ export const CacheCellTypeId = "~effect/ui/Query/CacheCell"
  *
  * @internal
  */
-export interface CacheCell {
-  readonly [CacheTypeId]: typeof CacheTypeId
+export type CacheCell = Query.Cache["Service"] & {
   readonly [CacheCellTypeId]: () => Cache
 }
 

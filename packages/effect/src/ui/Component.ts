@@ -86,6 +86,7 @@ import * as queryCore from "./internal/queryCore.ts"
 import * as sharedReads from "./internal/shared.ts"
 import * as sharedRun from "./internal/sharedRun.ts"
 import * as subscriptionCore from "./internal/subscriptions.ts"
+import { mergeTypes } from "./internal/viewTransition.ts"
 import type * as Query from "./Query.ts"
 import type * as Subscription from "./Subscription.ts"
 import * as UiStruct from "./UiStruct.ts"
@@ -1168,11 +1169,6 @@ const StepProto = {
   }
 }
 
-const mergeTypes = (
-  a: ReadonlyArray<string> | undefined,
-  b: ReadonlyArray<string> | undefined
-): ReadonlyArray<string> | undefined => a === undefined ? b : b === undefined ? a : [...new Set([...a, ...b])]
-
 const makeStep = (
   model: unknown,
   commands: ReadonlyArray<Command.Command<any, any>>,
@@ -1440,7 +1436,7 @@ export declare namespace Mountable {
       | undefined
     /** The message for changed props, from the new and previous props: the `onPropsChange` of `make`. */
     readonly onPropsChange: ((props: Props, previous: Props) => unknown) | undefined
-    /** The instance's head entries, a pure function of its Model, props and queries. */
+    /** The instance's head entries, a pure function of its Model, props, queries and reads. */
     readonly head:
       | ((
         model: any,
@@ -3020,7 +3016,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<never>>)
           | undefined
       }
@@ -3091,7 +3087,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3156,7 +3152,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3219,7 +3215,7 @@ export interface Definition<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -3338,7 +3334,7 @@ export interface Hosted<
           | undefined
         readonly head?:
           | ((
-            $: Current<Model, Props, QueryResults<L>>
+            $: Current<Model, Props, QueryResults<L>> & { readonly reads: SharedValues<SR> }
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
@@ -4114,11 +4110,11 @@ export interface Define<V extends View.Elements> {
  * and the message log use it. A component is a function, so its own `name`
  * is the function's and doesn't carry it.
  *
- * `props` and `events` are optional. `subscriptions`, `head` and a query's
- * `args` each get one object: `{ model, props, queries }`. `subscriptions`
- * returns keyed Streams run while their key is listed, and falsy entries are
- * skipped. Two entries with one key fail the instance. `elements` supplies
- * an element vocabulary for this component; without it, `h` is host-neutral
+ * `props` and `events` are optional. `subscriptions` gets
+ * `{ model, props, queries }`; `head` and a query's `args` also get `reads`.
+ * `subscriptions` returns keyed Streams run while their key is listed, and
+ * falsy entries are skipped. Two entries with one key fail the instance.
+ * `elements` supplies an element vocabulary for this component; without it, `h` is host-neutral
  * (`el` and `text`). For HTML or OpenTUI components, prefer `Html.component`
  * or `OpenTui.component`.
  *
@@ -4169,12 +4165,12 @@ export interface Define<V extends View.Elements> {
  * `head` returns the instance's head entries, typed by the component's
  * vocabulary: `Head.title`, `Head.titleTemplate` and `Head.reduce` on any
  * vocabulary, and `HtmlHead`'s on `Html`. It's a pure function of the
- * Model, the props and the queries' results, like a view. On every flush that
- * changed a view, the runtime folds the head of the placed tree, a child's
- * `fallback` content included, with the root vocabulary's merge (see
- * `Head`). A `Head.reduce` or `HtmlHead.reduce` entry maps the folded
- * head of the instance and everything its view placed: a layout derives an
- * `og:title` from the title that won, say. The root's result is final.
+ * Model, the props, the queries' results and the declared `reads`, like a
+ * view. On every flush that changed a view, the runtime folds the head of the
+ * placed tree, a child's `fallback` content included, with the root
+ * vocabulary's merge (see `Head`). A `Head.reduce` or `HtmlHead.reduce`
+ * entry maps the folded head of the instance and everything its view placed:
+ * a layout derives an `og:title` from the title that won, say. The root's result is final.
  *
  * `update` is a function over the whole message type, or a record with a
  * function for every `_tag` of the message, which gets a `$` for that tag's
@@ -4698,7 +4694,7 @@ const finish = (
       >)
       | undefined
     readonly head?:
-      | (($: Current<any, any, any>) => ReadonlyArray<unknown>)
+      | (($: Current<any, any, any> & { readonly reads: any }) => ReadonlyArray<unknown>)
       | undefined
   }
 ): Any => {
@@ -4876,8 +4872,10 @@ const finish = (
             .filter((entry) => !!entry),
       head: head === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
-          head({ model, props, queries: open(model, props, results, shared) }),
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) => {
+          const record = readsOf(shared)
+          return head({ model, props, queries: open(model, props, results, record), reads: record })
+        },
       elements,
       layer: undefined,
       layerKeys: undefined,
@@ -4946,14 +4944,15 @@ export interface LocalOption {
 
 /**
  * `C` with `ROut` provided and `RIn` required instead. Name, Model and message
- * are kept, so paths and story tests don't change.
+ * are kept, so paths and story tests don't change. `Query.Cache` is left out
+ * of `RIn`: the runtime supplies it wherever a provided Layer is built.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type Provided<C, ROut, RIn> = C extends unknown
-  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | Exclude<RIn, Query.Cache>>
   : never
 
 // `C` requiring `R` instead, with everything else kept. Callers distribute over `C` first, so each member of a
@@ -4974,8 +4973,8 @@ type Requiring<C, R> = C extends Component<
 /**
  * Services that a Layer given to `provide` cannot remove from a component's
  * requirements because the runtime owns them or reads them once at mount.
- * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
- * component subtree.
+ * `Query.Cache` is one of them through `Command.FrameworkService`, though
+ * `Query.layer()` still supplies a cache to a component subtree at runtime.
  *
  * @stability experimental
  * @category utility types
@@ -5187,7 +5186,6 @@ const hostProviders = (component: Any & Kernel.Runnable, entries: ReadonlyArray<
     ...component,
     hosts,
     "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
-    "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
     "~first": hostedRun.first
   })
@@ -5679,8 +5677,9 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
 /**
  * The result of `provide(C, list)`. Removes shared-state requirements satisfied by
  * listed providers and service requirements guaranteed by listed Layers, except
- * `RuntimeService`. Retains unmet requirements of the host, providers and Layers;
- * providers can read earlier entries in the list.
+ * `RuntimeService`. Retains unmet requirements of the host, providers and Layers,
+ * except `Query.Cache`, which the runtime supplies; providers can read earlier
+ * entries in the list.
  *
  * @stability experimental
  * @category utility types
@@ -5694,7 +5693,7 @@ type ListRequirements<R, L> = L extends unknown ?
       Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
       Exclude<LayersProvide<L>, RuntimeService>
     >
-    | ProvideInput.Services<L>
+    | Exclude<ProvideInput.Services<L>, Query.Cache>
   : never
 
 // Count only guaranteed services: spreads may be empty, and union entries supply only common outputs.

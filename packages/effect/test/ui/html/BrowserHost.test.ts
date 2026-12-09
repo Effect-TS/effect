@@ -1517,6 +1517,63 @@ describe("BrowserHost", { concurrent: false }, () => {
       Failing.view(model, {}, undefined, undefined, undefined, undefined, store)
       assert.deepStrictEqual(built, ["a", "a"])
     })
+
+    it("caches each call by its function and all of its arguments", () => {
+      const ArgsDef = Html.component({
+        name: "LazyArgs",
+        model: Schema.Array(Schema.String),
+        message: Schema.Never
+      })
+      const calls: Array<string> = []
+      const cell = (
+        h: Component.Helper<typeof ArgsDef>,
+        ...args: ReadonlyArray<unknown>
+      ): View.Content<never> => {
+        const label = args.map((arg) => typeof arg === "function" ? "fn" : String(arg)).join(" ")
+        calls.push(label)
+        return args[0] === "nested" ? h.div(h.lazy(cell, "shared", "inner")) : h.span(label)
+      }
+      const other = (h: Component.Helper<typeof ArgsDef>, first: string) => {
+        calls.push(`other ${first}`)
+        return h.span(first)
+      }
+      const Args = ArgsDef.make({
+        init: () => [],
+        update: ($) => $.model,
+        view: (h, labels) =>
+          h.div(
+            h.lazy(cell),
+            h.lazy(cell, cell),
+            h.lazy(other, "shared"),
+            h.lazy(cell, "shared"),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "nested", labels.length),
+            labels.map((label) => h.lazy(cell, "shared", label))
+          )
+      })
+      const store: View.LazyStore = { lazy: undefined }
+      const render = (...labels: Array<string>) => {
+        calls.length = 0
+        Args.view(labels, {}, undefined, undefined, undefined, undefined, store)
+        return [...calls]
+      }
+      assert.deepStrictEqual(render("A"), [
+        "",
+        "fn",
+        "other shared",
+        "shared",
+        "shared NaN",
+        "nested 1",
+        "shared inner",
+        "shared A"
+      ])
+      assert.deepStrictEqual(render("B", "A"), ["nested 2", "shared B"])
+      assert.deepStrictEqual(render("A", "C"), ["shared C"])
+      assert.deepStrictEqual(render("C", "A"), [])
+      // "B" was dropped when a render didn't use it.
+      assert.deepStrictEqual(render("B", "C"), ["shared B"])
+    })
   })
 
   describe("events", () => {
@@ -4294,6 +4351,82 @@ describe("BrowserHost", { concurrent: false }, () => {
         root.send({ _tag: "Add" })
         yield* tick
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
+      }).pipe(Effect.scoped))
+
+    it.effect("preserves Mount-owned DOM children when replacing or clearing rendered children", () =>
+      Effect.gen(function*() {
+        const mounted = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              host.appendChild(mounted)
+              return Component.noop
+            })
+        )
+        const Mode = Schema.Literals(["initial", "replaced", "empty"])
+        const Box = Html.component({
+          name: "Box",
+          model: Mode,
+          message: Mode
+        }).make({
+          init: () => "initial" as const,
+          update: (_, next) => next,
+          view: (h, mode) =>
+            h.div.onMount(Attach()).children(
+              mode === "initial"
+                ? [h.span("a"), h.span("b")]
+                : mode === "replaced"
+                ? [h.p("c"), h.p("d")]
+                : []
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.strictEqual(mounted.parentNode, host)
+
+        root.send("replaced")
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.children, (el) => el.localName), ["aside", "p", "p"])
+
+        root.send("empty")
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.childNodes), [mounted])
+      }).pipe(Effect.scoped))
+
+    it.effect("preserves a node a Mount adds while clearing closes a rendered dialog", () =>
+      Effect.gen(function*() {
+        const added = document.createElement("aside")
+        const Attach = Mount.make(
+          "Attach",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.sync(() => {
+              host.querySelector("dialog")!.addEventListener("close", () => host.appendChild(added))
+              return Component.noop
+            })
+        )
+        const Box = Html.component({
+          name: "Box",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, next) => next,
+          view: (h, open) => h.div.onMount(Attach()).children(open ? [h.dialog.modal(true).children("Hi")] : [])
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.isTrue(host.querySelector("dialog")!.open)
+
+        root.send(false)
+        yield* tick
+        assert.deepStrictEqual(Array.from(host.childNodes), [added])
       }).pipe(Effect.scoped))
 
     const Field = Html.ref("Field", "input")

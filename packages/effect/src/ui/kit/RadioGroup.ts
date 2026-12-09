@@ -29,6 +29,11 @@
  * checked item is disabled, `root` appends a hidden `<input>` after any
  * children already on the div and before children chained afterward.
  *
+ * A required group also puts a visually hidden native checkbox in `root`, which
+ * the browser validates: while nothing is picked it blocks the form's
+ * submission and matches `:invalid`, and the focus the browser gives it on
+ * submit goes to the group's tab stop. A disabled group blocks nothing.
+ *
  * Name the group with `aria-label`, `aria-labelledby`, or a `Field`'s
  * `field.group` and `field.legend`. Name each radio with a wrapping
  * `<label>`, a sibling `<label for>`, `aria-label`, or text inside the
@@ -123,7 +128,8 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag } from "./internal/attributes.ts"
 import { rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
-import { field } from "./internal/field.ts"
+import { field, validator } from "./internal/field.ts"
+import { input } from "./internal/formInputs.ts"
 import { keyed } from "./internal/list.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 import * as ListNavigation from "./ListNavigation.ts"
@@ -189,7 +195,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `readOnly`: keeps radios focusable and navigable with arrow keys while
  *   preventing any pick from emitting `Picked`.
  * - `required`: sets `aria-required` on the root and `data-required` on
- *   every part.
+ *   every part, and blocks the form's submission while nothing is picked.
  * - `invalid`: sets `aria-invalid` on the root.
  * - `name` and `form`: the hidden form input's attributes when a non-disabled
  *   radio is picked.
@@ -249,6 +255,7 @@ const RadioGroupMessage = UiSchema.TaggedEnum({
   FocusedRadio: { value: Schema.String },
   PressedArrow: { value: Schema.String, direction: Schema.Literals([1, -1]) },
   PressedEnter: {},
+  FocusedInput: { value: Schema.String },
   SyncedValue: { value: Schema.NullOr(Schema.String) },
   MountedIndicator: { value: Schema.String },
   UnmountedIndicator: { value: Schema.String },
@@ -540,6 +547,7 @@ export const makeRadioGroup = <V extends string>(
           : moved
       },
       PressedEnter: ($) => $.model,
+      FocusedInput: ($, { value }) => $.run(focusRadio(value)),
       SyncedValue: ($, { value }) => {
         if ($.model.current === value) return $.evolve({ highlighted: null })
         const prev = $.model.current
@@ -622,6 +630,16 @@ export const makeRadioGroup = <V extends string>(
         form: props.form
       })
 
+      // A nameless native checkbox the browser validates (it skips a nameless
+      // radio): with nothing picked it blocks the form's submission, and the
+      // focus the browser moves to it goes on to the group's tab stop. A group
+      // with no tab stop, every radio disabled, validates nothing.
+      const validation = p.part("input", (b, tabStop: string) =>
+        b
+          .attrs({ type: "checkbox", form: props.form, ...validator })
+          .checked(checkedItem !== undefined)
+          .on("focus", RadioGroupMessage.FocusedInput({ value: tabStop })))
+
       const radioPart = keyed(p.part("button", (b, value: V) => {
         const state = stateOf(value)
         return itemState(b, state, required)
@@ -691,7 +709,7 @@ export const makeRadioGroup = <V extends string>(
               "data-readonly": flag(readOnly),
               "data-required": flag(required)
             })
-            .children(hidden)
+            .children(hidden, required && tabStop !== null ? validation(input(), tabStop) : undefined)
             .onMount(TrackGroup({ css: p.reads.direction === undefined }))),
         radio: View.wrapPart(
           radioPart,
