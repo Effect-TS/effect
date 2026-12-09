@@ -1,18 +1,12 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import type { StartedMySqlContainer } from "@testcontainers/mysql"
 import { MySqlContainer } from "@testcontainers/mysql"
-import { Clock, Console, Context, Data, Effect, Layer, Redacted, String } from "effect"
+import { Clock, Context, Data, Effect, Layer, Redacted, String } from "effect"
 import { SqlClient } from "effect/sql"
 
 export class ContainerError extends Data.TaggedError("ContainerError")<{
   cause: unknown
 }> {}
-
-const withLiveServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-    Effect.provideService(Console.Console, Console.Console.defaultValue())
-  )
 
 let databases = 0
 
@@ -22,8 +16,17 @@ const runAdmin = (container: StartedMySqlContainer, statements: ReadonlyArray<st
       Effect.provide(MysqlClient.layer({ url: Redacted.make(container.getConnectionUri(true)) })),
       Effect.timeout("10 seconds"),
       Effect.orDie,
-      withLiveServices
+      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue())
     )
+
+const clientLayer = (container: StartedMySqlContainer, database: string) =>
+  MysqlClient.layer({
+    host: container.getHost(),
+    port: container.getPort(),
+    database,
+    username: container.getUsername(),
+    password: Redacted.make(container.getUserPassword())
+  })
 
 const makeMysqlContainer = () =>
   new MySqlContainer("mysql:lts")
@@ -70,13 +73,7 @@ export class MysqlContainer extends Context.Service<
     Layer.unwrap(
       Effect.gen(function*() {
         const container = yield* MysqlContainer
-        return MysqlClient.layer({
-          host: container.getHost(),
-          port: container.getPort(),
-          database,
-          username: container.getUsername(),
-          password: Redacted.make(container.getUserPassword())
-        })
+        return clientLayer(container, database)
       })
     )
 
@@ -98,13 +95,7 @@ export class MysqlContainer extends Context.Service<
         ]),
         () => runAdmin(container, [`DROP DATABASE IF EXISTS ${database}`])
       )
-      return MysqlClient.layer({
-        host: container.getHost(),
-        port: container.getPort(),
-        database,
-        username: container.getUsername(),
-        password: Redacted.make(container.getUserPassword())
-      })
+      return clientLayer(container, database)
     })
   )
 
