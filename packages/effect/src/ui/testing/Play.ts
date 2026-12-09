@@ -423,7 +423,7 @@ export type StartRequirements<S> = S extends Case.Case<any, infer R> ? R
       | (P extends Effect.Effect<any, any, infer RP> ? RP : never)
   : never
 
-type CheckStart<S> = S extends Case.Case<any, any> ? unknown
+type CheckStart<S> = S extends Case.Case<infer C, infer R> ? Case.Case<C, R>
   : S extends { readonly component: infer C extends Case.AnyComponent } ? {
       readonly component: C & Component.Rooted<Component.Requirements<C>>
       readonly props: Component.PropsInput<Component.Props<C>, never, any>

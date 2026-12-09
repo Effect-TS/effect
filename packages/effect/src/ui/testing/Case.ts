@@ -98,7 +98,7 @@ export interface Case<C extends AnyComponent, R = never> {
   readonly [TypeId]: { readonly _R: Types.Covariant<R> }
   readonly name: string
   /** The component passed to `make`, never a copy. */
-  readonly component: C
+  readonly component: C & Component.Rooted<Component.Requirements<C>>
   readonly props: PropsOf<C>
   readonly model?: Component.Model<C> | undefined
   readonly messages?: ReadonlyArray<Component.Message<C>> | undefined

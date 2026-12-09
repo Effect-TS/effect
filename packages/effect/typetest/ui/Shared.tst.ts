@@ -1,7 +1,7 @@
 import { Layer, Schema } from "effect"
 import { Command, Component, Head, Renderer, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
-import { HtmlPlay, Ssr } from "effect/ui/html/testing"
+import { BrowserCase, HtmlPlay, Ssr } from "effect/ui/html/testing"
 import { Case, Play, Scene, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -702,6 +702,25 @@ describe("root provider check", () => {
     expect(HtmlPlay.make).type.not.toBeCallableWith(Tip, { id: "a" })
     expect(Ssr.ssr).type.not.toBeCallableWith(Tip, { id: "a" })
     expect(Case.make).type.not.toBeCallableWith(Tip, { empty: { props: { id: "a" } } })
+
+    const Hosted = Component.provide(Tip, [TipsProvider])
+    const { example } = Case.make(Hosted, { example: { props: { id: "a" } } })
+    const copied = { ...example, component: Tip }
+    expect(Play.fromCase).type.not.toBeCallableWith(copied)
+    expect(HtmlPlay.fromCase).type.not.toBeCallableWith(copied)
+    expect(BrowserCase.mount).type.not.toBeCallableWith(copied, container)
+
+    const pad = { module: "Pad", caller: Play.custom, steps: () => ({}) }
+    const flag = Math.random() > 0.5
+    expect(Play.custom).type.not.toBeCallableWith({ ...pad, start: copied })
+    expect(Play.custom).type.not.toBeCallableWith({
+      ...pad,
+      start: flag ? example : { component: Tip, props: { id: "a" } }
+    })
+    expect(Play.custom).type.toBeCallableWith({
+      ...pad,
+      start: flag ? example : { component: Hosted, props: { id: "a" } }
+    })
   })
 
   it("names every missing provider when a root needs more than one", () => {
