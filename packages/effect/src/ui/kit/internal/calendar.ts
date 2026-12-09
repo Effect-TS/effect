@@ -44,6 +44,7 @@ export const CalendarGridPropsFields = {
   today: CalendarDate,
   min: Schema.optional(CalendarDate),
   max: Schema.optional(CalendarDate),
+  unavailable: Schema.optional(Schema.Array(CalendarDate)),
   months: Schema.optional(Schema.Number),
   firstDayOfWeek: Schema.optional(CalendarWeekdayNumber),
   locale: Schema.optional(CalendarLocale),
@@ -314,6 +315,22 @@ export const moveDate = (
   return isOutOfRange(clamped, min, max) ? date : clamped
 }
 
+const neverUnavailable = () => false
+
+export const makeUnavailable = (
+  dates: ReadonlyArray<DateTime.DateTime> | undefined
+): (date: DateTime.Utc) => boolean => {
+  if (dates === undefined || dates.length === 0) return neverUnavailable
+  let set: Set<number> | undefined
+  return (date) => {
+    if (set === undefined) {
+      set = new Set<number>()
+      for (const d of dates) set.add(toDay(d).epochMilliseconds)
+    }
+    return set.has(date.epochMilliseconds)
+  }
+}
+
 interface FocusContext extends CalendarWindow {
   readonly lastMonth: DateTime.Utc
   readonly weekStartsOn: CalendarWeekdayNumber
@@ -321,6 +338,7 @@ interface FocusContext extends CalendarWindow {
   readonly today: DateTime.Utc
   readonly min: DateTime.Utc | null
   readonly max: DateTime.Utc | null
+  readonly unavailable: (date: DateTime.Utc) => boolean
 }
 
 const withDayInMonth = (
@@ -431,12 +449,41 @@ export const syncMonthPhase = (
   }
 }
 
+const nearestAvailable = (
+  context: FocusContext,
+  from: DateTime.Utc
+): DateTime.Utc | null => {
+  const first = context.min === null
+    ? context.monthStart
+    : DateTime.max(context.monthStart, context.min)
+  const last = context.max === null
+    ? endOfMonth(context.lastMonth)
+    : DateTime.min(endOfMonth(context.lastMonth), context.max)
+  if (DateTime.isGreaterThan(first, last)) return null
+  for (
+    let day = DateTime.max(DateTime.add(from, { days: 1 }), first);
+    DateTime.isLessThanOrEqualTo(day, last);
+    day = DateTime.add(day, { days: 1 })
+  ) {
+    if (!context.unavailable(day)) return day
+  }
+  for (
+    let day = DateTime.min(DateTime.add(from, { days: -1 }), last);
+    DateTime.isGreaterThanOrEqualTo(day, first);
+    day = DateTime.add(day, { days: -1 })
+  ) {
+    if (!context.unavailable(day)) return day
+  }
+  return null
+}
+
 export const tabStopOf = (
   focusedDay: DateTime.Utc | null,
   picked: DateTime.Utc | null,
+  focused: boolean,
   context: FocusContext
-): DateTime.Utc | null =>
-  rendered(
+): DateTime.Utc | null => {
+  const stop = rendered(
     context,
     picked !== null &&
       context.preferred !== null &&
@@ -444,3 +491,13 @@ export const tabStopOf = (
       ? picked
       : focusedDay
   ) ?? focusInGrid(context, focusedDay)
+  if (
+    stop === null ||
+    focused ||
+    !context.unavailable(stop) ||
+    (context.preferred !== null && sameDay(stop, context.preferred))
+  ) {
+    return stop
+  }
+  return nearestAvailable(context, stop) ?? stop
+}

@@ -37,7 +37,7 @@ const ownedDay = {
   "data-focused": "x"
 }
 
-const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
+const standIn = {
   elements: Html,
   view: (calendar: Parts, h: H) => {
     const [month] = calendar.months
@@ -112,8 +112,7 @@ const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
                       h.button.class("day-" + key).attr("data-custom", key),
                       ownedDay
                     ),
-                    date,
-                    unavailable: unavailable.has(key)
+                    date
                   }).children(String(DateTime.getPartUtc(date, "day")))
                 )
               })
@@ -123,7 +122,7 @@ const makeStandIn = (unavailable: ReadonlySet<string> = new Set()) => ({
       )
     )
   }
-})
+}
 
 const loc = (name: string) => Locator.attr("class", name)
 const dayLoc = (date: string) => loc("day-" + date)
@@ -144,11 +143,8 @@ const mountOf = (scene: Rendered, locator: Locator.Locator): Issued =>
     layer
   ) => layer.mount !== undefined)?.mount as unknown as Issued
 
-const makeScene = (
-  initial: CalendarProps = baseProps(),
-  unavailable: ReadonlySet<string> = new Set()
-) =>
-  HtmlScene.make(Calendar, initial, makeStandIn(unavailable)).pipe(
+const makeScene = (initial: CalendarProps = baseProps()) =>
+  HtmlScene.make(Calendar, initial, standIn).pipe(
     Effect.map((scene) => {
       scene.expectMount(mountOf(scene, loc("root")))
       return scene
@@ -199,9 +195,9 @@ describe("Calendar", () => {
         baseProps({
           min: utc("2026-11-05"),
           max: utc("2026-11-28"),
+          unavailable: [utc("2026-11-18")],
           firstDayOfWeek: 1
-        }),
-        new Set(["2026-11-18"])
+        })
       )
 
       scene.parts((calendar) => {
@@ -583,8 +579,11 @@ describe("Calendar", () => {
   it.effect("unavailable days stay focusable and reachable by arrow keys, and never emit Picked", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene(
-        baseProps({ value: null, today: utc("2026-11-15") }),
-        new Set(["2026-11-16"])
+        baseProps({
+          value: null,
+          today: utc("2026-11-15"),
+          unavailable: [utc("2026-11-16")]
+        })
       )
 
       scene.focus(dayLoc("2026-11-15"))
@@ -599,28 +598,31 @@ describe("Calendar", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
-  it.effect("initial grid tab stop skips an unavailable day to the first selectable day", () =>
+  it.effect("initial grid tab stop skips unavailable days unless selected or all unavailable", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene(
+      const weekends = [
+        "2025-06-01",
+        "2025-06-07",
+        "2025-06-08",
+        "2025-06-14",
+        "2025-06-15",
+        "2025-06-21",
+        "2025-06-22",
+        "2025-06-28",
+        "2025-06-29",
+        "2025-07-05"
+      ].map(utc)
+      const juneProps = (extra: Partial<CalendarProps> = {}) =>
         baseProps({
           value: null,
           month: utc("2025-06-01"),
           min: utc("2025-06-01"),
-          today: utc("2025-05-15")
-        }),
-        new Set([
-          "2025-06-01",
-          "2025-06-07",
-          "2025-06-08",
-          "2025-06-14",
-          "2025-06-15",
-          "2025-06-21",
-          "2025-06-22",
-          "2025-06-28",
-          "2025-06-29",
-          "2025-07-05"
-        ])
-      )
+          today: utc("2025-05-15"),
+          unavailable: weekends,
+          ...extra
+        })
+
+      const scene = yield* makeScene(juneProps())
 
       owns(scene, dayLoc("2025-06-02"), {
         tabindex: "0",
@@ -634,6 +636,30 @@ describe("Calendar", () => {
       scene.focus(dayLoc("2025-06-02"))
       scene.fire(dayLoc("2025-06-02"), "click", { pointerType: "" })
         .emitted(CalendarEvents.Picked({ date: utc("2025-06-02") }))
+
+      // When no available day follows, fall back to the nearest earlier shown day
+      const tail = yield* makeScene(
+        juneProps({
+          today: utc("2025-06-29"),
+          unavailable: [...weekends, utc("2025-06-30")]
+        })
+      )
+      owns(tail, dayLoc("2025-06-27"), { tabindex: "0" })
+
+      // Selected `value` stays the tab stop even when unavailable
+      const selected = yield* makeScene(juneProps({ value: utc("2025-06-01") }))
+      owns(selected, dayLoc("2025-06-01"), {
+        tabindex: "0",
+        "aria-disabled": "true"
+      })
+
+      // If every shown day is unavailable, the fallback day keeps the tab stop
+      const allUnavailable = Array.from({ length: 30 }, (_, i) => utc(`2025-06-${String(i + 1).padStart(2, "0")}`))
+      const blocked = yield* makeScene(juneProps({ unavailable: allUnavailable }))
+      owns(blocked, dayLoc("2025-06-01"), {
+        tabindex: "0",
+        "aria-disabled": "true"
+      })
     }))
 
   it.effect("disabled suppresses all interactions, disables buttons natively, and clears focus state", () =>
