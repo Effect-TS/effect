@@ -1996,41 +1996,27 @@ const make = Effect.gen(function*() {
 
   // This runner's view of its shards lags lock storage by up to one refresh,
   // or longer while the process is paused. So the final reply of a persisted
-  // request is stored only once lock storage confirms its shard's lock.
-  // Anything short of that, including a check that failed, timed out, was
-  // interrupted, or never started because shutdown closed the scope, leaves
-  // the reply for the shard's next owner. Concurrent writers on a shard share
-  // one check, which outlives an interrupted writer. Entities draining from
-  // a released shard still hold its lock.
-  const confirmLock = runnerStorage.confirm ??
-    ((address: RunnerAddress, shardId: ShardId) =>
-      Effect.map(runnerStorage.refresh(address, [shardId]), (acquired) => acquired.includes(shardId)))
-  const pendingLockChecks = new Map<ShardId, Fiber.Fiber<boolean>>()
+  // request is stored only once lock storage confirms its shard's lock, with a
+  // check of its own, made in the writer's context after it asks. Anything
+  // short of that, including a check that failed, timed out, or was
+  // interrupted, leaves the reply for the shard's next owner. Entities
+  // draining from a released shard still hold its lock.
   const confirmShardLock = (runnerAddress: RunnerAddress, shardId: ShardId): Effect.Effect<boolean> =>
     Effect.suspend(() => {
       if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
         return Effect.succeed(false)
       }
-      const pending = pendingLockChecks.get(shardId)
-      const check = pending ? Effect.succeed(pending) : confirmLock(runnerAddress, shardId).pipe(
-        Effect.map((held) => {
-          releaseLostShards([shardId], held ? [shardId] : [])
-          return held
-        }),
-        Effect.timeoutOption(shardLockInterval),
-        Effect.map(Option.getOrElse(() => false)),
-        Effect.catch(() => Effect.succeed(false)),
-        Effect.forkIn(shardingScope, { startImmediately: true }),
-        Effect.map((fiber) => {
-          pendingLockChecks.set(shardId, fiber)
-          fiber.addObserver(() => pendingLockChecks.delete(shardId))
-          return fiber
-        })
-      )
-      return Effect.flatMap(
-        check,
-        (fiber) => Effect.map(Fiber.await(fiber), (exit) => exit._tag === "Success" && exit.value)
-      )
+      return (runnerStorage.confirm
+        ? runnerStorage.confirm(runnerAddress, shardId)
+        : Effect.map(runnerStorage.refresh(runnerAddress, [shardId]), (acquired) => acquired.includes(shardId))).pipe(
+          Effect.map((held) => {
+            releaseLostShards([shardId], held ? [shardId] : [])
+            return held
+          }),
+          Effect.timeoutOption(shardLockInterval),
+          Effect.map(Option.getOrElse(() => false)),
+          Effect.catch(() => Effect.succeed(false))
+        )
     })
 
   const registerEntity: Sharding["Service"]["registerEntity"] = Effect.fnUntraced(

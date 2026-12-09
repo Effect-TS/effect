@@ -350,6 +350,55 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
+    it.effect("replaces the lock session only for operations that started before their caller gave up", () => {
+      const partitioned = makePartitionState()
+      const layer = StorageLayer.pipe(
+        Layer.provideMerge(blackholeReservedConnection(partitioned, false)),
+        Layer.provide(ShardingConfig.layer(partitionConfig))
+      )
+
+      return Effect.gen(function*() {
+        const storage = yield* RunnerStorage.RunnerStorage
+        const shards = [ShardId.make("default", 1)]
+        expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
+        const reserved = partitioned.reservedConnections
+        const giveUp = Effect.timeout(lockOperationInterval / 10)
+
+        // A caller that gives up while queued leaves the session alone.
+        partitioned.queryDelay = lockOperationInterval / 5
+        const running = yield* storage.refresh(runnerAddress1, shards).pipe(Effect.forkChild)
+        yield* Effect.sleep(1)
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, shards).pipe(giveUp, Effect.exit)))
+        expect(yield* Fiber.join(running)).toEqual(shards)
+        expect(partitioned.reservedConnections).toEqual(reserved)
+        partitioned.queryDelay = 0
+
+        // Callers that give up while their operation runs on a wedged session
+        // never see its deadline, which still replaces the session.
+        partitioned.wedgedConnection = reserved
+        yield* storage.refresh(runnerAddress1, shards).pipe(
+          giveUp,
+          Effect.exit,
+          Effect.repeat({ until: () => partitioned.reservedConnections > reserved }),
+          Effect.timeoutOrElse({
+            duration: lockOperationInterval * 10,
+            orElse: () => Effect.die(`the wedged session was kept (${partitionDiagnostics(partitioned)})`)
+          })
+        )
+        expect(
+          yield* storage.acquire(runnerAddress1, shards).pipe(
+            Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
+          )
+        ).toEqual(shards)
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          partitioned.queryDelay = 0
+        })),
+        Effect.provide(layer),
+        TestClock.withLive
+      )
+    }, 60_000)
+
     it.effect("recovers when a blackholed query cannot resume after the partition clears", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(

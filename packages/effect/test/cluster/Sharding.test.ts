@@ -4455,7 +4455,18 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     })))
 
   it.effect("confirms a reply with the storage's confirm instead of a refresh", () => {
-    const confirms: Array<ShardId.ShardId> = []
+    // A class-backed storage, whose confirm reads its receiver.
+    class ConfirmingStorage {
+      readonly confirms: Array<ShardId.ShardId> = []
+      confirm(_address: RunnerAddress.RunnerAddress, shardId: ShardId.ShardId) {
+        return Effect.sync(() => {
+          this.confirms.push(shardId)
+          return false
+        })
+      }
+    }
+    const storage = new ConfirmingStorage()
+    const confirms = storage.confirms
     return withFencedEntity(
       Effect.fnUntraced(function*({ client, driver, fence, probe, sharding }) {
         const result = yield* client.Request().pipe(Effect.forkChild({ startImmediately: true }))
@@ -4473,12 +4484,44 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
         assert.deepStrictEqual(confirms, confirms.map(() => shardId))
         assert.isUndefined(result.pollUnsafe())
       }),
+      (memory) => Object.assign(storage, memory)
+    )
+  })
+
+  it.effect("confirms each reply on a shard with a check made after it asks", () => {
+    const stalled = Deferred.makeUnsafe<void>()
+    const confirms: Array<boolean> = []
+    let transferred = false
+    return withFencedEntity(
+      Effect.fnUntraced(function*({ makeClient, probe, sharding }) {
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        const sameShard = globalThis.Array.from({ length: 10_000 }, (_, i) => `${i + 2}`).find((id) =>
+          sharding.getShardId(EntityId.make(id), "default").toString() === shardId.toString()
+        )!
+        yield* probe.release.open
+
+        // The first reply's check reads the lock, then stalls before answering.
+        yield* makeClient("1").Request().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(confirms, [true])
+
+        // The shard moves to another runner before the second reply asks.
+        transferred = true
+        const second = yield* makeClient(sameShard).Request().pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust(1)
+        yield* Deferred.succeed(stalled, undefined)
+        yield* TestClock.adjust(1)
+
+        assert.deepStrictEqual(confirms, [true, false])
+        assert.isUndefined(second.pollUnsafe())
+      }),
       (storage) => ({
         ...storage,
-        confirm: (_address, shardId) =>
-          Effect.sync(() => {
-            confirms.push(shardId)
-            return false
+        confirm: () =>
+          Effect.suspend(() => {
+            const held = !transferred
+            confirms.push(held)
+            return confirms.length === 1 ? Effect.as(Deferred.await(stalled), held) : Effect.succeed(held)
           })
       })
     )
@@ -4515,6 +4558,7 @@ interface ShardFence {
 const withFencedEntity = Effect.fnUntraced(function*<E>(
   body: (options: {
     readonly client: ReturnType<Effect.Success<typeof FencedEntity.client>>
+    readonly makeClient: Effect.Success<typeof FencedEntity.client>
     readonly driver: MessageStorage.MemoryDriver["Service"]
     readonly fence: ShardFence
     readonly probe: FencedProbe
@@ -4560,7 +4604,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     const makeClient = yield* FencedEntity.client
     yield* TestClock.adjust(1)
     const sharding = yield* Sharding.Sharding
-    yield* body({ client: makeClient("1"), driver, fence, probe, sharding })
+    yield* body({ client: makeClient("1"), makeClient, driver, fence, probe, sharding })
     assert.deepStrictEqual(restarts, [])
   }).pipe(Effect.provide(layer), Effect.withLogger(logger))
 })

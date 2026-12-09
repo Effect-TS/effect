@@ -74,8 +74,9 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
    * Check whether the given runner still holds the lock on a shard, without
    * the runner heartbeat that `refresh` writes. `Sharding` calls it before
    * storing the final reply of a persisted request, possibly inside that
-   * request's transaction. When absent, `Sharding` uses `refresh` with the
-   * one shard instead.
+   * request's transaction. The answer must come from a read that started
+   * after the call. When absent, `Sharding` uses `refresh` with the one
+   * shard instead.
    */
   readonly confirm?: (
     address: RunnerAddress,
@@ -176,9 +177,8 @@ export interface Encoded {
  * @category layers
  * @since 4.0.0
  */
-export const makeEncoded = (encoded: Encoded) => {
-  const confirm = encoded.confirm
-  return RunnerStorage.of({
+export const makeEncoded = (encoded: Encoded) =>
+  RunnerStorage.of({
     getRunners: Effect.gen(function*() {
       const runners = yield* encoded.getRunners
       const results: Array<[Runner, boolean]> = []
@@ -217,11 +217,10 @@ export const makeEncoded = (encoded: Encoded) => {
     releaseAll(address) {
       return encoded.releaseAll(encodeRunnerAddress(address))
     },
-    ...(confirm && {
-      confirm: (address, shardId) => confirm(encodeRunnerAddress(address), shardId.toString())
+    ...(encoded.confirm && {
+      confirm: (address, shardId) => encoded.confirm!(encodeRunnerAddress(address), shardId.toString())
     })
   })
-}
 
 /**
  * Creates an in-memory `RunnerStorage` implementation for tests and local use.

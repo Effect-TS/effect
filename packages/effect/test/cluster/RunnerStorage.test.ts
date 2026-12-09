@@ -28,4 +28,30 @@ describe("RunnerStorage", () => {
       assert.deepStrictEqual(acquired, shards)
       assert.deepStrictEqual(yield* storage.refresh(address, []), shards)
     }))
+
+  it.effect("makeEncoded calls confirm on the encoded storage", () =>
+    Effect.gen(function*() {
+      // A class-backed storage, whose confirm reads its receiver.
+      class ConfirmingStorage {
+        readonly held = ShardId.make("default", 1).toString()
+        confirm(_address: string, shardId: string) {
+          return Effect.sync(() => shardId === this.held)
+        }
+      }
+      const unused = () => Effect.die("unused")
+      const storage = RunnerStorage.makeEncoded(Object.assign(new ConfirmingStorage(), {
+        getRunners: unused(),
+        register: unused,
+        unregister: unused,
+        setRunnerHealth: unused,
+        acquire: unused,
+        refresh: unused,
+        release: unused,
+        releaseAll: unused
+      }))
+      const address = RunnerAddress.make("localhost", 1234)
+
+      assert.isTrue(yield* storage.confirm!(address, ShardId.make("default", 1)))
+      assert.isFalse(yield* storage.confirm!(address, ShardId.make("default", 2)))
+    }))
 })

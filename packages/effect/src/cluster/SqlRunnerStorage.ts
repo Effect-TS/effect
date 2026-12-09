@@ -601,22 +601,33 @@ const makeStorage = Effect.fnUntraced(function*(options: {
 
   // On failure, replace the connection ready at entry. If none was ready,
   // retry only a failed rebuild, leaving pending or newly ready connections alone.
-  // A caller giving up is not a connection failure, so interruption replaces nothing.
-  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) => {
+  // A caller that gives up while queued skips the operation. Once it has the
+  // connection, the operation runs to completion or its deadline detached from
+  // the caller, so the next one never shares the session with it.
+  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>, mutation = false) => {
     const run = Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
-      return Effect.onError(withDeadline(operation), (cause) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void
+      return Effect.onError(withDeadline(operation), () => {
         if (ready !== undefined) return rebuildLockConn(ready)
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
     })
-    return lockConn ? lockConnPermit.withPermit(run) : run
+    if (!lockConn) return run
+    return Effect.suspend(() => {
+      let abandoned = false
+      const admitted = lockConnPermit.withPermit(Effect.suspend(() => abandoned ? Effect.interrupt : run))
+      return Effect.forkIn(mutation ? lockMutationPermit.withPermit(admitted) : admitted, layerScope, {
+        startImmediately: true
+      }).pipe(
+        Effect.flatMap((fiber) =>
+          Effect.onInterrupt(Fiber.join(fiber), () =>
+            Effect.sync(() => {
+              abandoned = true
+            }))
+        )
+      )
+    })
   }
-  const withLockMutationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
-    lockConn
-      ? lockMutationPermit.withPermit(withLockOperationDeadline(operation))
-      : withLockOperationDeadline(operation)
 
   // A confirm joins the check still waiting for the lock connection, if any,
   // so at most one check runs and one waits, whatever the number of shards.
@@ -759,10 +770,11 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     // on it fails and replaces it. Acquiring does not depend on the previous
     // session, so retry once on the replacement.
     acquire: (address, shardIds) =>
-      withLockMutationDeadline(
+      withLockOperationDeadline(
         lockConn
           ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
-          : acquireLock(address, shardIds)
+          : acquireLock(address, shardIds),
+        true
       ).pipe(
         PersistenceError.refail,
         withTracerDisabled
@@ -782,14 +794,14 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     confirm: (address, shardId) => confirmShard(address, shardId).pipe(withTracerDisabled),
 
     release: (address, shardId) =>
-      withLockMutationDeadline(releaseShard(address, shardId)).pipe(
+      withLockOperationDeadline(releaseShard(address, shardId), true).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
       ),
 
     releaseAll: (address) =>
-      withLockMutationDeadline(releaseAllShards(address)).pipe(
+      withLockOperationDeadline(releaseAllShards(address), true).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
