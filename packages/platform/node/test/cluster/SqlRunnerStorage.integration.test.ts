@@ -18,7 +18,8 @@ import {
   Redacted,
   Result,
   Schedule,
-  Schema
+  Schema,
+  Scope
 } from "effect"
 import {
   ClusterError,
@@ -290,21 +291,32 @@ describe("SqlRunnerStorage", () => {
           storage.refresh(runnerAddress1, held),
           storage.acquire(runnerAddress1, [ShardId.make("default", 2)])
         ]
-        const withDelay = Effect.fnUntraced(function*(operation: Effect.Effect<unknown, unknown>, share: number) {
+        // Wait out the connection replacement left by a failed operation.
+        const settle = Effect.suspend(() => {
           partitioned.queryDelay = 0
-          yield* storage.refresh(runnerAddress1, []).pipe(
+          return storage.refresh(runnerAddress1, []).pipe(
             Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
           )
-          partitioned.queryDelay = lockOperationInterval * share
-          return yield* Effect.exit(operation)
         })
 
+        // Two round trips at 60% of the deadline exceed it.
         for (const operation of operations) {
-          assert(Exit.isFailure(yield* withDelay(operation, 0.6)))
+          yield* settle
+          partitioned.queryDelay = lockOperationInterval * 0.6
+          assert(Exit.isFailure(yield* Effect.exit(operation)))
         }
+        // Count the round trips on a fast connection rather than time them,
+        // since a loaded host can slow real queries past the deadline.
+        const roundTrips: Array<number> = []
         for (const operation of operations) {
-          assert(Exit.isSuccess(yield* withDelay(operation, 0.2)))
+          yield* settle
+          const started = partitioned.startedQueries
+          assert(Exit.isSuccess(yield* Effect.exit(operation)))
+          roundTrips.push(partitioned.startedQueries - started)
         }
+        const acquiring = roundTrips[2]
+        expect(acquiring).toBeGreaterThan(0)
+        expect(roundTrips).toEqual([acquiring, acquiring, acquiring])
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           partitioned.queryDelay = 0
@@ -398,6 +410,66 @@ describe("SqlRunnerStorage", () => {
         TestClock.withLive
       )
     }, 60_000)
+
+    it.effect("releases shards that an acquisition took after its caller gave up", () => {
+      const partitioned = makePartitionState()
+      return Effect.gen(function*() {
+        const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" })
+        const peer = yield* SqlRunnerStorage.make({ prefix: "cluster" })
+        const shard = ShardId.make("default", 1)
+        const reserved = partitioned.reservedConnections
+
+        // The acquisition has the connection at once, and finishes after its caller gave up.
+        partitioned.queryDelay = lockOperationInterval / 5
+        const gaveUp = yield* storage.acquire(runnerAddress1, [shard]).pipe(
+          Effect.timeout(lockOperationInterval / 10),
+          Effect.exit
+        )
+        assert(Exit.isFailure(gaveUp))
+        partitioned.queryDelay = 0
+        yield* Effect.sleep(lockOperationInterval)
+
+        // The peer takes the shard while the first runner's lock session stays open.
+        expect(yield* peer.acquire(runnerAddress2, [shard])).toEqual([shard])
+        expect(partitioned.reservedConnections).toEqual(reserved)
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          partitioned.queryDelay = 0
+        })),
+        // Release the advisory-lock connections before the PostgreSQL layer.
+        Effect.scoped,
+        Effect.provide(blackholeReservedConnection(partitioned, false)),
+        Effect.provide(ShardingConfig.layer(partitionConfig)),
+        TestClock.withLive
+      )
+    }, 60_000)
+
+    it.effect("fails confirms made after the storage closed", () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" }).pipe(Scope.provide(scope))
+        const shard = ShardId.make("default", 1)
+        expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
+        yield* Scope.close(scope, Exit.void)
+
+        const confirm = storage.confirm!(runnerAddress1, shard).pipe(Effect.exit)
+        const exits = yield* Effect.all([confirm, confirm], { concurrency: "unbounded" }).pipe(
+          Effect.andThen((exits) => Effect.map(confirm, (exit) => [...exits, exit])),
+          Effect.timeoutOrElse({
+            duration: lockOperationInterval * 5,
+            orElse: () => Effect.die("a confirm on the closed storage never finished")
+          })
+        )
+        assert.strictEqual(exits.length, 3)
+        for (const exit of exits) {
+          assert(Exit.isFailure(exit))
+          assert(Cause.squash(exit.cause) instanceof ClusterError.PersistenceError)
+        }
+      }).pipe(
+        Effect.provide(PgContainer.layerClientDatabase),
+        Effect.provide(ShardingConfig.layer()),
+        TestClock.withLive
+      ), 60_000)
 
     it.effect("recovers when a blackholed query cannot resume after the partition clears", () => {
       const partitioned = makePartitionState()
@@ -1095,6 +1167,8 @@ interface PartitionState {
   // milliseconds added to each statement on a reserved connection
   queryDelay: number
   blockRelease: boolean
+  // statements sent to a reserved connection
+  startedQueries: number
   activeQueries: number
   maxActiveQueries: number
   interruptedQueries: number
@@ -1151,6 +1225,7 @@ const makePartitionState = (): PartitionState => ({
   wedgedConnection: undefined,
   queryDelay: 0,
   blockRelease: false,
+  startedQueries: 0,
   activeQueries: 0,
   maxActiveQueries: 0,
   interruptedQueries: 0,
@@ -1234,6 +1309,7 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
                 })
               )
             }
+            partitioned.startedQueries++
             partitioned.activeQueries++
             partitioned.maxActiveQueries = Math.max(partitioned.maxActiveQueries, partitioned.activeQueries)
             const delayed = partitioned.queryDelay > 0 ? Effect.delay(effect, partitioned.queryDelay) : effect

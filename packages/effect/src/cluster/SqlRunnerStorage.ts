@@ -601,22 +601,38 @@ const makeStorage = Effect.fnUntraced(function*(options: {
 
   // On failure, replace the connection ready at entry. If none was ready,
   // retry only a failed rebuild, leaving pending or newly ready connections alone.
-  // A caller that gives up while queued skips the operation. Once it has the
-  // connection, the operation runs to completion or its deadline detached from
-  // the caller, so the next one never shares the session with it.
-  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>, mutation = false) => {
-    const run = Effect.suspend(() => {
+  const runWithDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
       return Effect.onError(withDeadline(operation), () => {
         if (ready !== undefined) return rebuildLockConn(ready)
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
     })
-    if (!lockConn) return run
+
+  // A caller that gives up while queued skips the operation. Once it has the
+  // connection, the operation runs to completion or its deadline detached from
+  // the caller, so the next one never shares the session with it. If the
+  // caller gave up by then, `undo` reverts its result before the next one runs.
+  const withLockOperationDeadline = <A, E, R>(
+    operation: Effect.Effect<A, E, R>,
+    options?: {
+      readonly mutation?: boolean | undefined
+      readonly undo?: ((value: A) => Effect.Effect<unknown, unknown, R>) | undefined
+    }
+  ) => {
+    if (!lockConn) return runWithDeadline(operation)
+    const undo = options?.undo
     return Effect.suspend(() => {
       let abandoned = false
-      const admitted = lockConnPermit.withPermit(Effect.suspend(() => abandoned ? Effect.interrupt : run))
-      return Effect.forkIn(mutation ? lockMutationPermit.withPermit(admitted) : admitted, layerScope, {
+      const admitted = lockConnPermit.withPermit(Effect.suspend(() => {
+        if (abandoned) return Effect.interrupt
+        const run = runWithDeadline(operation)
+        return undo
+          ? Effect.tap(run, (value) => abandoned ? Effect.ignore(runWithDeadline(undo(value))) : Effect.void)
+          : run
+      }))
+      return Effect.forkIn(options?.mutation ? lockMutationPermit.withPermit(admitted) : admitted, layerScope, {
         startImmediately: true
       }).pipe(
         Effect.flatMap((fiber) =>
@@ -645,6 +661,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       }
       const batch: ConfirmBatch = { shardIds: new Set([shardId]), held: Deferred.makeUnsafe() }
       confirmBatches.set(address, batch)
+      // Close the batch to new shards once its check starts reading.
       const leave = Effect.sync(() => {
         if (confirmBatches.get(address) === batch) confirmBatches.delete(address)
       })
@@ -652,11 +669,16 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         Effect.andThen(leave, Effect.suspend(() => refreshShards(address, Array.from(batch.shardIds))))
       ).pipe(
         PersistenceError.refail,
-        Effect.ensuring(leave),
-        Effect.exit,
-        Effect.flatMap((exit) => Deferred.done(batch.held, exit)),
         Effect.forkIn(layerScope, { startImmediately: true }),
-        Effect.as(batch.held)
+        // Settled from the check's exit, which also covers a check that never
+        // started because the layer scope had closed.
+        Effect.map((fiber) => {
+          fiber.addObserver((exit) => {
+            if (confirmBatches.get(address) === batch) confirmBatches.delete(address)
+            Deferred.doneUnsafe(batch.held, PersistenceError.refail(exit))
+          })
+          return batch.held
+        })
       )
     }).pipe(Effect.uninterruptible)
 
@@ -774,7 +796,12 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         lockConn
           ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
           : acquireLock(address, shardIds),
-        true
+        {
+          mutation: true,
+          // The caller no longer learns of these locks, so nothing would ever
+          // release them.
+          undo: (acquired) => Effect.forEach(acquired, (shardId) => releaseShard(address, shardId), { discard: true })
+        }
       ).pipe(
         PersistenceError.refail,
         withTracerDisabled
@@ -794,14 +821,14 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     confirm: (address, shardId) => confirmShard(address, shardId).pipe(withTracerDisabled),
 
     release: (address, shardId) =>
-      withLockOperationDeadline(releaseShard(address, shardId), true).pipe(
+      withLockOperationDeadline(releaseShard(address, shardId), { mutation: true }).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
       ),
 
     releaseAll: (address) =>
-      withLockOperationDeadline(releaseAllShards(address), true).pipe(
+      withLockOperationDeadline(releaseAllShards(address), { mutation: true }).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
