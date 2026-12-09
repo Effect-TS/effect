@@ -28,7 +28,6 @@ import * as Data from "../../Data.ts"
 import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import * as Schema from "../../Schema.ts"
-import * as SchemaAST from "../../SchemaAST.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
 import { parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
@@ -58,19 +57,13 @@ export interface Problem {
 export class ParseError extends Data.TaggedError("ParseError")<Problem> {}
 
 /**
- * The frontmatter schema: a struct over string fields, including schemas
- * derived from one with `Schema.brand`, `Schema.refine`, `Schema.decodeTo`,
- * or `Schema.Class`.
+ * The frontmatter schema: a struct over string fields.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export type FrontmatterDefinition =
-  | Markdown.IslandDefinition
-  | (Schema.ConstraintDecoder<unknown> & {
-    readonly Encoded: Readonly<Record<string, string | undefined>>
-  })
+export type FrontmatterDefinition = Markdown.IslandDefinition
 
 type FrontmatterType<F extends FrontmatterDefinition | undefined> = [Exclude<F, undefined>] extends [never] ? never
   : Exclude<F, undefined>["Type"]
@@ -112,7 +105,7 @@ export interface Options<
  * @category models
  * @since 4.2.0
  */
-export interface Parsed<A = Readonly<Record<string, string>>> {
+export interface Parsed<A = unknown> {
   readonly document: Markdown.Document
   readonly frontmatter: Option.Option<A>
 }
@@ -125,26 +118,15 @@ export interface Parsed<A = Readonly<Record<string, string>>> {
  * @category models
  * @since 4.2.0
  */
-export interface LenientParsed<A = Readonly<Record<string, string>>> extends Parsed<A> {
+export interface LenientParsed<A = unknown> extends Parsed<A> {
   readonly problems: ReadonlyArray<Problem>
 }
 
-const structFields = (value: unknown): ReadonlyArray<string> | undefined => {
-  if (!Schema.isSchema(value)) {
-    return undefined
-  }
-  const encoded = SchemaAST.toEncoded(value.ast)
-  if (!SchemaAST.isObjects(encoded) || encoded.indexSignatures.length > 0) {
-    return undefined
-  }
-  return encoded.propertySignatures
-    .map((signature) => signature.name)
-    .filter((name): name is string => typeof name === "string")
-}
+const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
 
 const checkIslands = (islands: Markdown.IslandDefinitions | undefined, noun: string) => {
   for (const [name, schema] of Object.entries(islands ?? {})) {
-    if (structFields(schema) === undefined) {
+    if (!isStruct(schema)) {
       throw new Error(
         `${noun} "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
       )
@@ -157,7 +139,7 @@ const checkOptions = <F extends FrontmatterDefinition | undefined>(
 ): Options<F> => {
   checkIslands(options.islands, "Island")
   checkIslands(options.inlineIslands, "Inline island")
-  if (options.frontmatter !== undefined && structFields(options.frontmatter) === undefined) {
+  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
     throw new Error(
       "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
     )
@@ -166,12 +148,9 @@ const checkOptions = <F extends FrontmatterDefinition | undefined>(
 }
 
 const fieldName = (issue: SchemaIssue.Issue): string | undefined => {
-  let current: SchemaIssue.Issue = issue
-  while (current._tag === "Encoding" || current._tag === "Composite") {
-    current = current._tag === "Encoding" ? current.issue : current.issues[0]
-  }
-  return current._tag === "Pointer" && typeof current.path[0] === "string"
-    ? current.path[0]
+  const first = issue._tag === "Composite" ? issue.issues[0] : issue
+  return first._tag === "Pointer" && typeof first.path[0] === "string"
+    ? first.path[0]
     : undefined
 }
 
@@ -191,7 +170,7 @@ const decodeFields = <S extends FrontmatterDefinition>(
   schema: S,
   values: Readonly<Record<string, string>>
 ): Result.Result<S["Type"], FieldProblem> => {
-  const allowed = structFields(schema) ?? []
+  const allowed = Object.keys(schema.fields)
   const unknown = Object.keys(values).find((name) => !allowed.includes(name))
   if (unknown !== undefined) {
     return Result.fail({ _tag: "Unknown", name: unknown, allowed })
@@ -447,7 +426,7 @@ export const parseMarkdownWithFrontmatter = <
 export const parseMarkdownWithRawFrontmatter = (
   input: string,
   options?: Options
-): Parsed => {
+): Parsed<Readonly<Record<string, string>>> => {
   const { document, problems, rawFrontmatter } = parseLenientInternal(input, options)
   if (problems.length > 0) {
     throw new ParseError(problems[0])
