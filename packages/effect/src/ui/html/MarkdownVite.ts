@@ -35,9 +35,8 @@
  */
 import * as path from "node:path"
 import { constant } from "../../Function.ts"
-import * as Option from "../../Option.ts"
 import * as PathFilter from "../../PathFilter.ts"
-import { splitFrontmatter } from "./internal/markdown.ts"
+import { parseFrontmatterLines, splitFrontmatter } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
 
@@ -159,18 +158,17 @@ export const markdown = (options: Options = {}): Plugin => {
       if (!id.endsWith(".md")) {
         return undefined
       }
-      const parsed = MarkdownParser.parseMarkdownWithRawFrontmatter(source, {
+      const split = splitFrontmatter(source.replace(/^\uFEFF/, ""))
+      const document = MarkdownParser.parseMarkdown(source, {
         islands,
         inlineIslands,
-        frontmatter: schemaFor(root, source, id)
+        frontmatter: schemaFor(root, split !== undefined, id)
       })
-      const fields = Option.match(parsed.frontmatter, {
-        onNone: () => "undefined",
-        onSome: (fields) => JSON.stringify(fields)
-      })
+      const raw = split === undefined ? undefined : parseFrontmatterLines(split.lines)
+      const fields = raw?.ok ? JSON.stringify(raw.values) : "undefined"
       return {
         code: `export default ${
-          JSON.stringify(Markdown.encodeDocument(parsed.document))
+          JSON.stringify(Markdown.encodeDocument(document))
         }\nexport const frontmatter = ${fields}\n`,
         map: null
       }
@@ -198,13 +196,13 @@ const selectByPath = (rules: ReadonlyArray<FrontmatterRule>) => {
     }
     return { filter: PathFilter.fromInput(rule.files), schema: checked(rule.schema) }
   })
-  return (root: string, source: string, id: string): MarkdownParser.FrontmatterDefinition | undefined => {
+  return (root: string, hasFrontmatter: boolean, id: string): MarkdownParser.FrontmatterDefinition | undefined => {
     const relative = path.relative(root, id).split(path.sep).join("/")
     const inside = !relative.startsWith("../") && !path.isAbsolute(relative)
     const schema = inside
       ? compiled.find((rule) => !PathFilter.excludes(rule.filter, relative))?.schema
       : undefined
-    if (schema === undefined && splitFrontmatter(source.replace(/^\uFEFF/, "")) !== undefined) {
+    if (schema === undefined && hasFrontmatter) {
       throw new MarkdownParser.ParseError({
         line: 1,
         message: inside

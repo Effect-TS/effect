@@ -29,7 +29,7 @@ import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import * as Schema from "../../Schema.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
-import { parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
+import { parse, parseFrontmatterLines, splitFrontmatter, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
@@ -64,9 +64,6 @@ export class ParseError extends Data.TaggedError("ParseError")<Problem> {}
  * @since 4.2.0
  */
 export type FrontmatterDefinition = Markdown.IslandDefinition
-
-type FrontmatterType<F extends FrontmatterDefinition | undefined> = [Exclude<F, undefined>] extends [never] ? never
-  : Exclude<F, undefined>["Type"]
 
 /**
  * Options for `parseMarkdown`, `parseMarkdownWithFrontmatter`,
@@ -134,9 +131,7 @@ const checkIslands = (islands: Markdown.IslandDefinitions | undefined, noun: str
   }
 }
 
-const checkOptions = <F extends FrontmatterDefinition | undefined>(
-  options: Options<F>
-): Options<F> => {
+const checkOptions = (options: Options): Options => {
   checkIslands(options.islands, "Island")
   checkIslands(options.inlineIslands, "Inline island")
   if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
@@ -166,23 +161,20 @@ type FieldProblem =
     readonly detail: string
   }
 
-const decodeFields = <S extends FrontmatterDefinition>(
-  schema: S,
+const decodeFields = (
+  schema: FrontmatterDefinition,
   values: Readonly<Record<string, string>>
-): Result.Result<S["Type"], FieldProblem> => {
+): Result.Result<unknown, FieldProblem> => {
   const allowed = Object.keys(schema.fields)
   const unknown = Object.keys(values).find((name) => !allowed.includes(name))
   if (unknown !== undefined) {
     return Result.fail({ _tag: "Unknown", name: unknown, allowed })
   }
-  const decoded = Schema.decodeUnknownResult(schema)(values)
-  return Result.isFailure(decoded)
-    ? Result.fail({
-      _tag: "Invalid",
-      name: fieldName(decoded.failure.issue),
-      detail: decoded.failure.message
-    })
-    : Result.succeed(decoded.success)
+  return Result.mapError(Schema.decodeUnknownResult(schema)(values), (failure) => ({
+    _tag: "Invalid",
+    name: fieldName(failure.issue),
+    detail: failure.message
+  }))
 }
 
 const allowedText = (allowed: ReadonlyArray<string>, noun: string): string =>
@@ -223,107 +215,23 @@ const islandCheck = (
     : `Invalid attributes for ${noun} "${name}" (line ${line}). ${problem.detail}`
 }
 
-const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
-
-const unquote = (value: string): string =>
-  value.length >= 2 && (value[0] === "\"" || value[0] === "'") &&
-    value.endsWith(value[0])
-    ? value.slice(1, -1)
-    : value
-
-const parseFrontmatter = <S extends FrontmatterDefinition>(
+const parseFrontmatter = (
   lines: ReadonlyArray<string>,
-  schema: S
-): Result.Result<
-  {
-    readonly decoded: S["Type"]
-    readonly raw: Readonly<Record<string, string>>
-  },
-  Problem
-> => {
-  const fields = new Map<string, string>()
-  const fieldLines = new Map<string, number>()
-  for (const [index, text] of lines.entries()) {
-    if (text.trim() === "") {
-      continue
-    }
-    const line = index + 2
-    const entry = frontmatterEntry.exec(text)
-    if (entry === null) {
-      return Result.fail({
-        line,
-        message:
-          `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
-      })
-    }
-    if (fields.has(entry[1])) {
-      return Result.fail({
-        line,
-        message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
-      })
-    }
-    fields.set(entry[1], unquote(entry[2].trim()))
-    fieldLines.set(entry[1], line)
+  schema: FrontmatterDefinition
+): Result.Result<unknown, Problem> => {
+  const parsed = parseFrontmatterLines(lines)
+  if (!parsed.ok) {
+    return Result.fail(parsed.problem)
   }
-  const values = Object.fromEntries(fields)
-  const decoded = decodeFields(schema, values)
-  if (Result.isSuccess(decoded)) {
-    return Result.succeed({ decoded: decoded.success, raw: values })
-  }
-  const problem = decoded.failure
-  const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
-  return Result.fail({
-    line,
-    message: problem._tag === "Unknown"
-      ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
-      : `Invalid frontmatter (line ${line}). ${problem.detail}`
+  return Result.mapError(decodeFields(schema, parsed.values), (problem) => {
+    const line = (problem.name === undefined ? undefined : parsed.fieldLines.get(problem.name)) ?? 1
+    return {
+      line,
+      message: problem._tag === "Unknown"
+        ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
+        : `Invalid frontmatter (line ${line}). ${problem.detail}`
+    }
   })
-}
-
-const parseLenientInternal = <F extends FrontmatterDefinition | undefined>(
-  input: string,
-  options: Options<F> = {}
-): {
-  readonly document: Markdown.Document
-  readonly frontmatter: Option.Option<FrontmatterType<F>>
-  readonly rawFrontmatter: Option.Option<Readonly<Record<string, string>>>
-  readonly problems: ReadonlyArray<Problem>
-} => {
-  const { frontmatter, inlineIslands, islands } = checkOptions(options)
-  const source = input.replace(/^\uFEFF/, "")
-  const split = splitFrontmatter(source)
-  const problems: Array<Problem> = []
-  let decodedFrontmatter: Option.Option<FrontmatterType<F>> = Option.none()
-  let rawFrontmatter: Option.Option<Readonly<Record<string, string>>> = Option.none()
-  let body = source
-  if (split !== undefined) {
-    if (frontmatter === undefined) {
-      problems.push({ line: 1, message: unsupported("yaml", 1) })
-    } else {
-      body = split.body
-      const result = parseFrontmatter(split.lines, frontmatter)
-      if (Result.isSuccess(result)) {
-        decodedFrontmatter = Option.some(result.success.decoded as FrontmatterType<F>)
-        rawFrontmatter = Option.some(result.success.raw)
-      } else {
-        problems.push(result.failure)
-      }
-    }
-  }
-  const parsed = parse(body, {
-    island: islands === undefined && inlineIslands === undefined
-      ? undefined
-      : islandCheck(islands ?? {}, inlineIslands ?? {})
-  })
-  for (const { line, message } of parsed.problems) {
-    problems.push({ line, message })
-  }
-  return {
-    document: parsed.document,
-    frontmatter: decodedFrontmatter,
-    rawFrontmatter,
-    problems
-  }
 }
 
 /**
@@ -389,10 +297,36 @@ export const parseMarkdownLenient = <
   F extends FrontmatterDefinition | undefined = undefined
 >(
   input: string,
-  options?: Options<F>
-): LenientParsed<FrontmatterType<F>> => {
-  const { document, frontmatter, problems } = parseLenientInternal(input, options)
-  return { document, frontmatter, problems }
+  options: Options<F> = {}
+): LenientParsed<Schema.Schema.Type<F>> => {
+  const { frontmatter, inlineIslands, islands } = checkOptions(options)
+  const source = input.replace(/^\uFEFF/, "")
+  const split = splitFrontmatter(source)
+  const problems: Array<Problem> = []
+  let fields: Option.Option<Schema.Schema.Type<F>> = Option.none()
+  let body = source
+  if (split !== undefined) {
+    if (frontmatter === undefined) {
+      problems.push({ line: 1, message: unsupported("yaml", 1) })
+    } else {
+      body = split.body
+      const result = parseFrontmatter(split.lines, frontmatter)
+      if (Result.isSuccess(result)) {
+        fields = Option.some(result.success as Schema.Schema.Type<F>)
+      } else {
+        problems.push(result.failure)
+      }
+    }
+  }
+  const parsed = parse(body, {
+    island: islands === undefined && inlineIslands === undefined
+      ? undefined
+      : islandCheck(islands ?? {}, inlineIslands ?? {})
+  })
+  for (const { line, message } of parsed.problems) {
+    problems.push({ line, message })
+  }
+  return { document: parsed.document, frontmatter: fields, problems }
 }
 
 /**
@@ -414,24 +348,12 @@ export const parseMarkdownWithFrontmatter = <
 >(
   input: string,
   options?: Options<F>
-): Parsed<FrontmatterType<F>> => {
-  const { document, frontmatter, problems } = parseLenientInternal(input, options)
+): Parsed<Schema.Schema.Type<F>> => {
+  const { document, frontmatter, problems } = parseMarkdownLenient(input, options)
   if (problems.length > 0) {
     throw new ParseError(problems[0])
   }
   return { document, frontmatter }
-}
-
-/** @internal */
-export const parseMarkdownWithRawFrontmatter = (
-  input: string,
-  options?: Options
-): Parsed<Readonly<Record<string, string>>> => {
-  const { document, problems, rawFrontmatter } = parseLenientInternal(input, options)
-  if (problems.length > 0) {
-    throw new ParseError(problems[0])
-  }
-  return { document, frontmatter: rawFrontmatter }
 }
 
 /**

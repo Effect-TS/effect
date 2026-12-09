@@ -49,6 +49,63 @@ export const splitFrontmatter = (
   }
 }
 
+const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
+
+const unquote = (value: string): string =>
+  value.length >= 2 && (value[0] === "\"" || value[0] === "'") &&
+    value.endsWith(value[0])
+    ? value.slice(1, -1)
+    : value
+
+/** @internal */
+export type FrontmatterLines =
+  | {
+    readonly ok: true
+    readonly values: Readonly<Record<string, string>>
+    readonly fieldLines: ReadonlyMap<string, number>
+  }
+  | {
+    readonly ok: false
+    readonly problem: { readonly line: number; readonly message: string }
+  }
+
+/** @internal */
+export const parseFrontmatterLines = (
+  lines: ReadonlyArray<string>
+): FrontmatterLines => {
+  const fields = new Map<string, string>()
+  const fieldLines = new Map<string, number>()
+  for (const [index, text] of lines.entries()) {
+    if (text.trim() === "") {
+      continue
+    }
+    const line = index + 2
+    const entry = frontmatterEntry.exec(text)
+    if (entry === null) {
+      return {
+        ok: false,
+        problem: {
+          line,
+          message:
+            `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
+        }
+      }
+    }
+    if (fields.has(entry[1])) {
+      return {
+        ok: false,
+        problem: {
+          line,
+          message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
+        }
+      }
+    }
+    fields.set(entry[1], unquote(entry[2].trim()))
+    fieldLines.set(entry[1], line)
+  }
+  return { ok: true, values: Object.fromEntries(fields), fieldLines }
+}
+
 const guidance = {
   yaml:
     "Frontmatter is not supported without a `frontmatter` schema in the Markdown options. Pass one to enable it, or keep document metadata in application code.",
