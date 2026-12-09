@@ -594,23 +594,68 @@ const make = Effect.gen(function*() {
       }
     })
 
-    // An acquisition that outlived its timeout. Its locks are still this
-    // runner's to release, so no other acquisition starts until it ends.
-    let lateAcquisition: Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError> | undefined
-    const releaseLateAcquisition = (exit: Exit.Exit<ReadonlyArray<ShardId>, PersistenceError>) => {
-      lateAcquisition = undefined
-      if (Exit.isSuccess(exit)) {
-        // The assignments may have moved on, so release rather than keep them.
-        const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
-        for (const shardId of exit.value) {
-          if (MutableHashSet.has(acquiredShards, shardId)) continue
+    // Records the shards an acquisition took. Shards acquired while lock
+    // storage is unhealthy or a forced release is pending join the bulk release,
+    // and shards no longer assigned here are released.
+    const recordAcquired = Effect.fnUntraced(function*(acquired: ReadonlyArray<ShardId>) {
+      yield* storage.resetShards(acquired).pipe(
+        Effect.ignore,
+        Effect.timeoutOption(shardLockInterval)
+      )
+      const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
+      const joinsPending = MutableHashSet.size(pendingRunners) > 0
+      for (const shardId of acquired) {
+        if (
+          bulkRelease ||
+          joinsPending ||
+          MutableHashSet.has(releasingShards, shardId) ||
+          !MutableHashSet.has(selfShards, shardId)
+        ) {
           MutableHashSet.add(releasingShards, shardId)
           if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
+        } else {
+          MutableHashSet.add(acquiredShards, shardId)
         }
-        updateShardGauges()
       }
+      updateShardGauges()
+      if (acquired.length > 0) {
+        yield* notifyShardLockWaiters
+        yield* storageReadLatch.open
+        yield* Effect.forkIn(syncSingletons, shardingScope)
+      }
+    })
+
+    // Releases shards this runner may hold without having recorded them
+    const releaseUnrecorded = (shardIds: Iterable<ShardId>) => {
+      const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
+      for (const shardId of shardIds) {
+        if (MutableHashSet.has(acquiredShards, shardId)) continue
+        MutableHashSet.add(releasingShards, shardId)
+        if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
+      }
+      updateShardGauges()
       activeShardsLatch.openUnsafe()
     }
+
+    // An acquisition that outlived the wait for it. It is recorded when it
+    // ends, and no other acquisition starts before then. One still running
+    // after shardLockExpiration is interrupted and the shards it asked for are
+    // released, so a hung acquire cannot keep this runner from its shards.
+    let pendingAcquisition: {
+      readonly fiber: Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError>
+      readonly shardIds: ReadonlyArray<ShardId>
+      readonly startedAt: number
+    } | undefined
+    const abandonPendingAcquisition = Effect.suspend(() => {
+      const { fiber, shardIds } = pendingAcquisition!
+      pendingAcquisition = undefined
+      releaseUnrecorded(shardIds)
+      // A storage that ignores the interruption may still take locks.
+      fiber.addObserver((exit) => {
+        if (Exit.isSuccess(exit)) releaseUnrecorded(exit.value)
+      })
+      return Effect.asVoid(Effect.forkIn(Fiber.interrupt(fiber), shardingScope))
+    })
 
     yield* Effect.gen(function*() {
       yield* singletonsReady.await
@@ -619,6 +664,12 @@ const make = Effect.gen(function*() {
       while (true) {
         yield* activeShardsLatch.await
         activeShardsLatch.closeUnsafe()
+
+        const finished = pendingAcquisition?.fiber.pollUnsafe()
+        if (finished) {
+          pendingAcquisition = undefined
+          if (Exit.isSuccess(finished)) yield* recordAcquired(finished.value)
+        }
 
         // if a shard is no longer assigned to this runner, or the runner is
         // handing every shard off, we release it
@@ -658,7 +709,10 @@ const make = Effect.gen(function*() {
           continue
         }
 
-        if (lateAcquisition) {
+        if (pendingAcquisition) {
+          if (clock.currentTimeMillisUnsafe() - pendingAcquisition.startedAt >= shardLockExpirationMillis) {
+            yield* abandonPendingAcquisition
+          }
           continue
         }
 
@@ -674,46 +728,23 @@ const make = Effect.gen(function*() {
         }
 
         // Time out the wait, not the acquisition, so a lock taken after the
-        // timeout is still released.
+        // timeout is still recorded.
         const acquisition = yield* Effect.forkIn(runnerStorage.acquire(selfAddress, unacquiredShards), shardingScope, {
           startImmediately: true
         })
         const oacquired = yield* Fiber.join(acquisition).pipe(Effect.timeoutOption(shardLockInterval))
         if (Option.isNone(oacquired)) {
-          lateAcquisition = acquisition
-          acquisition.addObserver(releaseLateAcquisition)
+          pendingAcquisition = {
+            fiber: acquisition,
+            shardIds: Array.from(unacquiredShards),
+            startedAt: clock.currentTimeMillisUnsafe()
+          }
+          acquisition.addObserver(() => activeShardsLatch.openUnsafe())
           activeShardsLatch.openUnsafe()
           continue
         }
 
-        const acquired = oacquired.value
-        yield* storage.resetShards(acquired).pipe(
-          Effect.ignore,
-          Effect.timeoutOption(shardLockInterval)
-        )
-        // Re-check health and joins after `acquire`; shards acquired during
-        // unhealthy/forced-release join the bulk release.
-        const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
-        const joinsPending = MutableHashSet.size(pendingRunners) > 0
-        for (const shardId of acquired) {
-          if (
-            bulkRelease ||
-            joinsPending ||
-            MutableHashSet.has(releasingShards, shardId) ||
-            !MutableHashSet.has(selfShards, shardId)
-          ) {
-            MutableHashSet.add(releasingShards, shardId)
-            if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
-          } else {
-            MutableHashSet.add(acquiredShards, shardId)
-          }
-        }
-        updateShardGauges()
-        if (acquired.length > 0) {
-          yield* notifyShardLockWaiters
-          yield* storageReadLatch.open
-          yield* Effect.forkIn(syncSingletons, shardingScope)
-        }
+        yield* recordAcquired(oacquired.value)
         // the shutdown handoff releases the shards acquired here without waiting
         yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
         activeShardsLatch.openUnsafe()

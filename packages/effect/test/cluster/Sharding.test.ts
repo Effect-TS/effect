@@ -4415,6 +4415,80 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         assert.strictEqual(storageState.releaseAllCalls.length, 1)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
+
+  // Wraps the failover storage's acquire, and checks the runner serves its only
+  // shard within a bounded number of lock intervals.
+  const servesShardWith = Effect.fnUntraced(function*(
+    wrapAcquire: (
+      acquire: RunnerStorage.RunnerStorage["Service"]["acquire"]
+    ) => RunnerStorage.RunnerStorage["Service"]["acquire"]
+  ) {
+    const storageState = makeFailoverStorageState()
+    const runnerStorage = Layer.effect(
+      RunnerStorage.RunnerStorage,
+      Effect.map(Clock.Clock, (clock) => {
+        const storage = makeFailoverStorage(storageState, clock)
+        return RunnerStorage.RunnerStorage.of({ ...storage, acquire: wrapAcquire(storage.acquire) })
+      })
+    )
+    const layer = TestEntityNoState.pipe(
+      Layer.provideMerge(Sharding.layer),
+      Layer.provide(runnerStorage),
+      Layer.provide(RunnerHealth.layerNoop),
+      Layer.provideMerge(TestEntityState.layer),
+      Layer.provide(Runners.layerNoop),
+      Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
+      Layer.provide(ShardingConfig.layer({
+        runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+        shardsPerGroup: 1,
+        shardLockExpiration: 300,
+        shardLockRefreshInterval: 1000,
+        entityTerminationTimeout: 0,
+        entityMessagePollInterval: 10,
+        refreshAssignmentsInterval: 10,
+        sendRetryInterval: 10
+      }))
+    )
+
+    // Returns the releases made before shutdown.
+    return yield* Effect.gen(function*() {
+      const sharding = yield* Sharding.Sharding
+      const shardId = ShardId.make("default", 1)
+      // 20 lock intervals of 100 ms
+      for (let i = 0; i < 200 && !sharding.hasShardId(shardId); i++) {
+        yield* TestClock.adjust(10)
+      }
+      assert.isTrue(sharding.hasShardId(shardId), "the runner never acquired its shard")
+      const reply = yield* (yield* TestEntity.client)("1").GetUserVolatile({ id: 1 }).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* TestClock.adjust(10)
+      assert.deepStrictEqual(reply.pollUnsafe(), Exit.succeed(new User({ id: 1, name: "User 1" })))
+      assert.isTrue(sharding.hasShardId(shardId))
+      return storageState.releaseCalls.slice()
+    }).pipe(Effect.provide(layer), Effect.scoped)
+  })
+
+  it.effect("serves a shard whose first acquisition never returns", () => {
+    let calls = 0
+    return Effect.gen(function*() {
+      const releases = yield* servesShardWith((acquire) => (address, shardIds) =>
+        calls++ === 0 ? Effect.never : acquire(address, shardIds)
+      )
+      // The abandoned acquisition's shard is released before it is acquired again.
+      assert.deepStrictEqual(releases, [ShardId.make("default", 1)])
+    })
+  })
+
+  it.effect("serves a shard whose acquisitions finish just after the lock interval", () =>
+    // The lock interval is 100 ms, a third of the expiration.
+    Effect.gen(function*() {
+      const releases = yield* servesShardWith((acquire) => (address, shardIds) =>
+        Effect.delay(acquire(address, shardIds), 120)
+      )
+      // The late result is kept, not released and acquired again.
+      assert.deepStrictEqual(releases, [])
+    }))
 })
 
 describe("Sharding shard fencing", { concurrent: false }, () => {
