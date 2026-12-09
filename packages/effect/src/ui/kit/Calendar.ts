@@ -67,14 +67,13 @@
  * - Enter and Space activate the focused day natively
  *
  * Unavailable days stay focusable with `aria-disabled="true"`, are not
- * skipped by arrow keys, and emit nothing when pressed. While focus is
- * outside the grid, the tab stop avoids unavailable days (moving to the
- * nearest available shown, in-range day after it, or before it) unless the
- * day is `value` or every shown day is unavailable. Days outside `min` and
- * `max` are natively `disabled`, and keyboard navigation clamps to the
- * range. Moves between shown months stay in the calendar. Moves that leave
- * them emit `RequestedMonth` with the first month shifted the least that
- * shows the target; if the consumer leaves `month` unchanged, focus stays
+ * skipped by arrow keys, and emit nothing when pressed. When unfocused, the
+ * tab stop skips unavailable days to the nearest available shown day after it
+ * (or before it), unless the day is `value` or none are available. Days
+ * outside `min` and `max` are natively `disabled`, and keyboard navigation
+ * clamps to the range. Moves between shown months stay in the calendar. Moves
+ * that leave them emit `RequestedMonth` with the first month shifted the least
+ * that shows the target; if the consumer leaves `month` unchanged, focus stays
  * where it was. When `month` or `months` changes while a day has focus,
  * focus moves through `root` to the new tab stop without leaving the
  * calendar, unless the focused day is still shown in the same grid. Keep the
@@ -255,9 +254,8 @@ export type CalendarWeekday = CalendarWeekdayName
  *   another zoned `DateTime`.
  * - `min` and `max`: optional inclusive date bounds. Days outside the range
  *   are natively `disabled` and keyboard focus clamps to the bounds.
- * - `unavailable`: optional list of unavailable dates, normalized with
- *   `DateTime.removeTime`. Unavailable days render with
- *   `aria-disabled="true"` and `data-unavailable` and emit nothing when
+ * - `unavailable`: optional list of unavailable dates. Unavailable days
+ *   carry `aria-disabled="true"` and `data-unavailable` and emit nothing when
  *   pressed.
  * - `firstDayOfWeek`: `0` (Sunday) to `6` (Saturday). Defaults to the
  *   locale's first day via `Intl.Locale#getWeekInfo` (including a `-u-fw-`

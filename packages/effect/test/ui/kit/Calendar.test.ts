@@ -600,18 +600,11 @@ describe("Calendar", () => {
 
   it.effect("initial grid tab stop skips unavailable days unless selected or all unavailable", () =>
     Effect.gen(function*() {
-      const weekends = [
-        "2025-06-01",
-        "2025-06-07",
-        "2025-06-08",
-        "2025-06-14",
-        "2025-06-15",
-        "2025-06-21",
-        "2025-06-22",
-        "2025-06-28",
-        "2025-06-29",
-        "2025-07-05"
-      ].map(utc)
+      const june = Array.from({ length: 30 }, (_, i) => utc(`2025-06-${String(i + 1).padStart(2, "0")}`))
+      const weekends = june.filter((date) => {
+        const day = DateTime.getPartUtc(date, "weekDay")
+        return day === 0 || day === 6
+      })
       const juneProps = (extra: Partial<CalendarProps> = {}) =>
         baseProps({
           value: null,
@@ -623,43 +616,25 @@ describe("Calendar", () => {
         })
 
       const scene = yield* makeScene(juneProps())
-
-      owns(scene, dayLoc("2025-06-02"), {
-        tabindex: "0",
-        "aria-disabled": undefined
-      })
-      owns(scene, dayLoc("2025-06-01"), {
-        tabindex: "-1",
-        "aria-disabled": "true"
-      })
-
+      owns(scene, dayLoc("2025-06-02"), { tabindex: "0", "aria-disabled": undefined })
+      owns(scene, dayLoc("2025-06-01"), { tabindex: "-1", "aria-disabled": "true" })
       scene.focus(dayLoc("2025-06-02"))
       scene.fire(dayLoc("2025-06-02"), "click", { pointerType: "" })
         .emitted(CalendarEvents.Picked({ date: utc("2025-06-02") }))
 
-      // When no available day follows, fall back to the nearest earlier shown day
+      // Nearest earlier day when no available day follows
       const tail = yield* makeScene(
-        juneProps({
-          today: utc("2025-06-29"),
-          unavailable: [...weekends, utc("2025-06-30")]
-        })
+        juneProps({ today: utc("2025-06-29"), unavailable: [...weekends, utc("2025-06-30")] })
       )
       owns(tail, dayLoc("2025-06-27"), { tabindex: "0" })
 
-      // Selected `value` stays the tab stop even when unavailable
+      // Selected value stays the tab stop
       const selected = yield* makeScene(juneProps({ value: utc("2025-06-01") }))
-      owns(selected, dayLoc("2025-06-01"), {
-        tabindex: "0",
-        "aria-disabled": "true"
-      })
+      owns(selected, dayLoc("2025-06-01"), { tabindex: "0", "aria-disabled": "true" })
 
-      // If every shown day is unavailable, the fallback day keeps the tab stop
-      const allUnavailable = Array.from({ length: 30 }, (_, i) => utc(`2025-06-${String(i + 1).padStart(2, "0")}`))
-      const blocked = yield* makeScene(juneProps({ unavailable: allUnavailable }))
-      owns(blocked, dayLoc("2025-06-01"), {
-        tabindex: "0",
-        "aria-disabled": "true"
-      })
+      // All-unavailable month keeps the fallback tab stop
+      const blocked = yield* makeScene(juneProps({ unavailable: june }))
+      owns(blocked, dayLoc("2025-06-01"), { tabindex: "0", "aria-disabled": "true" })
     }))
 
   it.effect("disabled suppresses all interactions, disables buttons natively, and clears focus state", () =>

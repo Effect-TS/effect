@@ -195,8 +195,8 @@ import * as Positioning from "./Positioning.ts"
  * - `open`: whether the popup shows. Required: the consumer owns it.
  * - `month`, `months`, `today`, `min`, `max`, `unavailable`,
  *   `firstDayOfWeek`: as `Calendar` takes them. A typed date outside `min`
- *   or `max` emits nothing, and the input reverts to `value`; `unavailable`
- *   applies to the calendar grid.
+ *   or `max` emits nothing and reverts to `value`; `unavailable` applies only
+ *   to the calendar grid.
  * - `locale`: the locale of both the input and the calendar.
  * - `name`, `form`, `required`: as `DateField` takes them.
  * - `disabled`: disables the input, the trigger and the calendar, and
