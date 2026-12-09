@@ -2032,10 +2032,9 @@ export function encodeFormData(): Getter<FormData, unknown> {
       try: () => {
         const out = new FormData()
         if (typeof input === "object" && input !== null) {
-          const entries = collectFormDataEntries(input)
-          entries.forEach(([key, value]) => {
+          for (const [key, value] of collectFormDataEntries(input)) {
             out.append(key, value)
-          })
+          }
         }
         return out
       },
@@ -2119,12 +2118,10 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
 export function encodeURLSearchParams(): Getter<URLSearchParams, unknown> {
   return transformEffect((input, options) =>
     Effect.try({
-      try: () => {
-        if (typeof input === "object" && input !== null) {
-          return new URLSearchParams(collectURLSearchParamsEntries(input))
-        }
-        return new URLSearchParams()
-      },
+      try: () =>
+        new URLSearchParams(
+          typeof input === "object" && input !== null ? collectURLSearchParamsEntries(input) : undefined
+        ),
       catch: (error) => new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options)
     })
   )
@@ -2320,29 +2317,29 @@ export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value i
     function append(key: string, value: unknown): void {
       if (isLeaf(value)) {
         bracketPathEntries.push([key, value])
-      } else if (typeof value === "object" && value !== null) {
-        if (ancestors.has(value)) {
-          throw new TypeError(`Circular reference at ${key}`)
-        }
-        ancestors.add(value)
-        if (Array.isArray(value)) {
-          // If all values are leaves, encode as multiple entries with the same key
-          if (value.every(isLeaf)) {
-            value.forEach((v) => {
-              bracketPathEntries.push([key, v])
-            })
-          } else {
-            value.forEach((v, i) => {
-              append(`${key}[${i}]`, v)
-            })
-          }
-        } else {
-          for (const [k, v] of Object.entries(value)) {
-            append(`${key}[${k}]`, v)
-          }
-        }
-        ancestors.delete(value)
+        return
       }
+      if (typeof value !== "object" || value === null) return
+      if (ancestors.has(value)) {
+        throw new TypeError(`Circular reference at ${key}`)
+      }
+      ancestors.add(value)
+      if (Array.isArray(value)) {
+        // If all values are leaves, encode as multiple entries with the same key
+        const allLeaves = value.every(isLeaf)
+        value.forEach((v, i) => {
+          if (allLeaves) {
+            bracketPathEntries.push([key, v])
+          } else {
+            append(`${key}[${i}]`, v)
+          }
+        })
+      } else {
+        for (const [k, v] of Object.entries(value)) {
+          append(`${key}[${k}]`, v)
+        }
+      }
+      ancestors.delete(value)
     }
 
     for (const [key, value] of Object.entries(input)) {

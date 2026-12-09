@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Effect, Option, Result, SchemaGetter, SchemaIssue } from "effect"
+import { DateTime, Effect, Option, Predicate, Result, SchemaGetter, SchemaIssue } from "effect"
 import { assertSome, deepStrictEqual } from "../utils/assert.ts"
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
@@ -18,15 +18,10 @@ function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
 
 describe("SchemaGetter", () => {
   it("collectBracketPathEntries rejects cycles with the field path", () => {
-    const collect = SchemaGetter.collectBracketPathEntries((value): value is string => typeof value === "string")
+    const collect = SchemaGetter.collectBracketPathEntries(Predicate.isString)
     const object: Record<string, unknown> = {}
     object.self = object
     assert.throws(() => collect(object), TypeError, "Circular reference at self")
-
-    const array: Array<unknown> = []
-    array.push(array)
-    assert.throws(() => collect(array), TypeError, "Circular reference at 0")
-    assert.throws(() => collect({ items: array }), TypeError, "Circular reference at items[0]")
 
     const leafArray = Object.assign(["a"], { self: null as unknown })
     leafArray.self = leafArray

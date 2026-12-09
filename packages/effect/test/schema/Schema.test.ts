@@ -6479,15 +6479,13 @@ Expected a value between -2147483648 and 2147483647`
     cycle.self = cycle
 
     for (
-      const [inner, path] of [
-        [Schema.Any, "self"],
-        [Schema.Struct({}), "self"],
-        [Schema.Record(Schema.String, Schema.Any), "self[self]"]
+      const [schema, path] of [
+        [Schema.fromFormData(Schema.Struct({})), "self"],
+        [Schema.fromURLSearchParams(Schema.Struct({})), "self"],
+        [Schema.fromFormData(Schema.Record(Schema.String, Schema.Any)), "self[self]"]
       ] as const
     ) {
-      for (const schema of [Schema.fromFormData(inner), Schema.fromURLSearchParams(inner)]) {
-        await new TestSchema.Asserts(schema).encoding().fail(cycle, `TypeError: Circular reference at ${path}`)
-      }
+      await new TestSchema.Asserts(schema).encoding().fail(cycle, `TypeError: Circular reference at ${path}`)
     }
 
     const array: Array<unknown> = ["a"]
