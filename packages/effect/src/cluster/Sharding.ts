@@ -665,7 +665,7 @@ const make = Effect.gen(function*() {
       shardIds: ReadonlyArray<ShardId>
     ) {
       if (Exit.isSuccess(exit)) {
-        for (const shardId of shardIds) MutableHashSet.remove(uncertainShards, shardId)
+        for (const shardId of exit.value) MutableHashSet.remove(uncertainShards, shardId)
         acquireFailure = undefined
         yield* recordAcquired(exit.value)
       } else {

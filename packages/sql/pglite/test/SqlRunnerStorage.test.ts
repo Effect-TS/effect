@@ -33,7 +33,9 @@ import { Digest } from "effect/crypto"
 import { Rpc } from "effect/rpc"
 import { SqlClient, SqlError } from "effect/sql"
 
-describe("SqlRunnerStorage", () => {
+// Each test boots an in-process PGlite WASM instance against live lock
+// deadlines, so keep them from blocking each other on the event loop.
+describe("SqlRunnerStorage", { concurrent: false }, () => {
   for (const shardLockDisableAdvisory of [false, true]) {
     it.live(
       `writes the heartbeat on a one-shard refresh but not on a transactional lock check (shardLockDisableAdvisory: ${shardLockDisableAdvisory})`,
@@ -537,11 +539,19 @@ describe("SqlRunnerStorage", () => {
           assert.isTrue(Exit.isFailure(yield* Fiber.await(blockedY)))
 
           const batchFailed = Deferred.makeUnsafe<ReadonlyArray<ShardId.ShardId>>()
+          let recordProbes = false
+          const probes: Array<ReadonlyArray<ShardId.ShardId>> = []
           const observedStorageA = RunnerStorage.RunnerStorage.of({
             ...storageA,
             acquire: (address, shardIds) => {
               const requested = Array.from(shardIds)
+              const isProbe = recordProbes
+              if (isProbe) probes.push(requested)
               return storageA.acquire(address, requested).pipe(
+                Effect.tap(() => {
+                  if (isProbe) recordProbes = false
+                  return Effect.void
+                }),
                 Effect.tapError(() => {
                   const xIdx = requested.findIndex((s) => Equal.equals(s, shardX))
                   const yIdx = requested.findIndex((s) => Equal.equals(s, shardY))
@@ -598,6 +608,7 @@ describe("SqlRunnerStorage", () => {
           }
           assert.isTrue(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY), "peer B did not take both shards")
           assert.isFalse(yield* isRegistered("localhost:1234"), "runner A did not withdraw")
+          recordProbes = true
 
           // Stay withdrawn across multiple probe intervals while Y remains gated
           // (probing X alone must not re-admit A).
@@ -617,6 +628,13 @@ describe("SqlRunnerStorage", () => {
             yield* Effect.sleep(50)
           }
           assert.isTrue(yield* isRegistered("localhost:1234"), "runner A did not re-register after shard Y recovered")
+          assert.isAbove(probes.length, 0, "runner A never ran a recovery probe")
+          for (const probe of probes) {
+            assert.isTrue(
+              probe.some((s) => Equal.equals(s, shardX)) && probe.some((s) => Equal.equals(s, shardY)),
+              `expected recovery probe to request both ${shardX} and ${shardY}`
+            )
+          }
 
           yield* Scope.close(scopeB, Exit.void)
           const recoverDeadline = Date.now() + 5000

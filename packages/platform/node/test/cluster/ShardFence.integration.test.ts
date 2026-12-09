@@ -359,10 +359,10 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
     )
 
     const tookReassigned = yield* Deferred.make<number>()
+    const partialRetryDone = yield* Deferred.make<void>()
     const peerObserved = yield* Deferred.make<void>()
-    const deliver = yield* Latch.make()
     let includePeer = false
-    let failedOnce = false
+    let step: "fail" | "partial" | "done" = "fail"
     const lockSessions = sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
     let sessions: ReadonlyArray<{ readonly pid: number }> = []
 
@@ -380,22 +380,37 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
         }),
         acquire: (address, shardIds) => {
           const requested = Array.from(shardIds)
-          // First acquire only the non-reassigned shards so A holds retainedShard
-          // on its open advisory session before attempting reassignedShard.
-          if (!failedOnce && requested.length > 1 && requested.some((s) => Equal.equals(s, reassignedShard))) {
-            return storage.acquire(address, requested.filter((s) => !Equal.equals(s, reassignedShard)))
-          }
-          if (!failedOnce && requested.some((s) => Equal.equals(s, reassignedShard))) {
-            failedOnce = true
-            return storage.acquire(address, requested).pipe(
+          // 1. First batch includes both X (retainedShard) and Y (reassignedShard):
+          //    take Y's real advisory lock, then fail before returning the result.
+          if (
+            step === "fail" &&
+            requested.some((s) => Equal.equals(s, retainedShard)) &&
+            requested.some((s) => Equal.equals(s, reassignedShard))
+          ) {
+            step = "partial"
+            return storage.acquire(address, [reassignedShard]).pipe(
               Effect.tap(() =>
                 Effect.map(Effect.orDie(lockSessions), (rows) => {
                   sessions = rows
                 })
               ),
               Effect.tap(() => Deferred.succeed(tookReassigned, Date.now())),
-              Effect.andThen(deliver.await),
               Effect.andThen(Effect.fail(new ClusterError.PersistenceError({ cause: "post-lock failure" })))
+            )
+          }
+          // 2. Partial retry while both X and Y are still assigned to A:
+          //    forward only non-Y shards (including X) and omit Y from the result.
+          if (
+            step === "partial" &&
+            requested.some((s) => Equal.equals(s, retainedShard)) &&
+            requested.some((s) => Equal.equals(s, reassignedShard))
+          ) {
+            step = "done"
+            return storage.acquire(
+              address,
+              requested.filter((s) => !Equal.equals(s, reassignedShard))
+            ).pipe(
+              Effect.tap(() => Deferred.succeed(partialRetryDone, void 0))
             )
           }
           return storage.acquire(address, requested)
@@ -408,15 +423,18 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
     const tookAt = yield* Deferred.await(tookReassigned).pipe(
       Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took reassigned shard") })
     )
-    assert.isTrue(shardingA.hasShardId(retainedShard))
+    yield* Deferred.await(partialRetryDone).pipe(
+      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never completed partial retry") })
+    )
+    yield* waitFor(Effect.sync(() => shardingA.hasShardId(retainedShard) || undefined)).pipe(
+      Effect.timeoutOrElse({ duration: 5_000, orElse: () => Effect.die("runner A never recorded retained shard") })
+    )
+    assert.isFalse(shardingA.hasShardId(reassignedShard))
     assert.isAbove(sessions.length, 0)
 
-    // Reassign reassignedShard to peer B while A's acquire is gated, then fail
-    // the acquire before abandonment (within the normal completion window).
+    // 3. Reassign Y to peer B after the partial retry succeeded without Y.
     includePeer = true
     yield* Deferred.await(peerObserved)
-    yield* Effect.sleep(250)
-    yield* deliver.open
 
     const peer = yield* SqlRunnerStorage.make({}).pipe(
       Effect.provide(ShardingConfig.layer({ shardsPerGroup, shardLockExpiration, shardLockRefreshInterval: 1000 }))
