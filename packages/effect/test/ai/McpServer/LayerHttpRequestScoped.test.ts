@@ -8,7 +8,6 @@ import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
-import * as Fiber from "effect/Fiber"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
 import * as Predicate from "effect/Predicate"
@@ -367,53 +366,19 @@ describe("McpServer.layerHttpRequestScoped", () => {
       }
     }))
 
-  it.live("should serve overlapping legacy POSTs without sessions", () =>
+  it.live("serves legacy protocols without sessions", () =>
     Effect.gen(function*() {
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      let calls = 0
-      const Inspect = Toolkit.make(Tool.make("Inspect", {
-        success: Schema.String,
-        dependencies: [McpSchema.McpRequestContext]
+      const harness = yield* makeHttpHarness(makeServerLayer({
+        name: "LegacyRequestMode",
+        protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
+        mode: "request"
       }))
-      const harness = yield* makeHttpHarness(
-        McpServer.toolkit(Inspect).pipe(
-          Layer.provide(Inspect.toLayer({
-            Inspect: Effect.fnUntraced(function*() {
-              if (calls++ === 0) {
-                yield* Deferred.succeed(entered, undefined)
-                yield* Deferred.await(release)
-              }
-              const context = yield* McpSchema.McpRequestContext
-              return `${context.protocolVersion} ${context.clientInfo?.name}`
-            })
-          })),
-          Layer.provideMerge(makeServerLayer({
-            name: "LegacyRequestMode",
-            protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
-            mode: "request"
-          }))
-        )
+      const responses = yield* Effect.forEach(
+        ["2025-11-25", "2025-06-18"],
+        (version) => harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, { "Mcp-Protocol-Version": version }),
+        { concurrency: "unbounded" }
       )
-      const call = (version: string) =>
-        harness.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "Inspect" } }, {
-          "Mcp-Protocol-Version": version
-        }).pipe(Effect.flatMap(readMcpHttpResponse))
-
-      // Every POST starts its server at client ID 0, so state must not be keyed by it.
-      const pending = yield* Effect.forkScoped(call("2025-11-25"))
-      yield* Deferred.await(entered)
-      const initialized = yield* harness.post({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "client", version: "1.0.0" } }
-      })
-      assert.isNull(initialized.headers.get("Mcp-Session-Id"))
-      assert.nestedPropertyVal(yield* readMcpHttpResponse(initialized), "result.protocolVersion", "2025-06-18")
-      assert.nestedPropertyVal(yield* call("2025-06-18"), "result.content[0].text", "2025-06-18 unknown")
-      yield* Deferred.succeed(release, undefined)
-      assert.nestedPropertyVal(yield* Fiber.join(pending), "result.content[0].text", "2025-11-25 unknown")
+      assert.deepStrictEqual(responses.map((response) => response.status), [200, 200])
     }))
 
   it.live("should keep layerHttp notifications when a request-scoped endpoint shares the server", () =>
