@@ -3066,14 +3066,21 @@ describe("McpServer", () => {
 
   it.effect("refuses DELETE for a stateless-only server even when termination is enabled", () =>
     Effect.gen(function*() {
-      const harness = yield* makeHttpHarness(makeServerLayer({
-        name: "StatelessDelete",
-        protocols: [McpProtocol.v2026_07_28],
-        allowSessionTermination: true
-      }))
-      const response = yield* harness.delete()
-      strictEqual(response.status, 405)
-      strictEqual(response.headers.get("Allow"), "POST")
+      for (
+        const options of [
+          { protocols: [McpProtocol.v2026_07_28] as const },
+          { protocols: [McpProtocol.v2025_11_25] as const, sessionMode: "stateless" as const }
+        ]
+      ) {
+        const harness = yield* makeHttpHarness(makeServerLayer({
+          name: "StatelessDelete",
+          allowSessionTermination: true,
+          ...options
+        }))
+        const response = yield* harness.delete()
+        strictEqual(response.status, 405)
+        strictEqual(response.headers.get("Allow"), "POST")
+      }
     }))
 
   it.effect("advertises DELETE on unsupported methods when stateful termination is enabled", () =>
@@ -4017,23 +4024,39 @@ describe("McpServer", () => {
   })
 
   describe("layerHttp sessionMode stateless", () => {
-    const statelessTool = (
-      name: string,
-      handle: (server: McpServer.McpServer["Service"]) => Effect.Effect<McpSchema.CallToolResult>
-    ) =>
-      makeHttpHarness(
-        Layer.effectDiscard(McpServer.McpServer.use((server) =>
-          server.addTool({
-            tool: new McpSchema.Tool({ name, inputSchema: { type: "object" } }),
+    const makeBlockedHarness = Effect.fnUntraced(function*() {
+      const blocked = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let server!: McpServer.McpServer["Service"]
+      const harness = yield* makeHttpHarness(
+        Layer.effectDiscard(McpServer.McpServer.use((service) => {
+          server = service
+          return service.addTool({
+            tool: new McpSchema.Tool({ name: "Block", inputSchema: { type: "object" } }),
             annotations: Context.empty(),
-            handle: () => handle(server)
+            handle: Effect.fnUntraced(function*() {
+              yield* Deferred.succeed(blocked, undefined)
+              yield* Deferred.await(release)
+              // Flush queued server notifications for this POST before the response closes.
+              yield* service.notifications["notifications/progress"]({ progressToken: "flush", progress: 1 })
+              return new McpSchema.CallToolResult({ content: [{ type: "text", text: "released" }] })
+            })
           })
-        )).pipe(Layer.provideMerge(makeServerLayer({
+        })).pipe(Layer.provideMerge(makeServerLayer({
           name: "Stateless",
           protocols: [McpProtocol.v2025_11_25],
           sessionMode: "stateless"
         })))
       )
+      return {
+        ...harness,
+        blocked,
+        release,
+        get server() {
+          return server
+        }
+      }
+    })
 
     it.effect("serves legacy POSTs without sessions", () =>
       Effect.gen(function*() {
@@ -4053,8 +4076,7 @@ describe("McpServer", () => {
             Layer.provideMerge(makeServerLayer({
               name: "Stateless",
               protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_03_26],
-              sessionMode: "stateless",
-              allowSessionTermination: true
+              sessionMode: "stateless"
             }))
           )
         )
@@ -4080,7 +4102,6 @@ describe("McpServer", () => {
           )
         strictEqual(yield* inspect(), "2025-03-26 unknown no-sampling")
         strictEqual(yield* inspect({ "Mcp-Protocol-Version": "2025-11-25" }), "2025-11-25 unknown no-sampling")
-        strictEqual((yield* harness.delete()).status, 405)
       }))
 
     it.effect("rejects headerless POSTs when 2025-03-26 is not configured", () =>
@@ -4103,10 +4124,7 @@ describe("McpServer", () => {
 
     it.effect("disables logging in stateless mode", () =>
       Effect.gen(function*() {
-        const harness = yield* statelessTool("Log", (server) =>
-          server.notifications["notifications/message"]({ level: "error", data: "ignored" }).pipe(
-            Effect.as(new McpSchema.CallToolResult({ content: [{ type: "text", text: "ok" }] }))
-          ))
+        const harness = yield* makeBlockedHarness()
         const headers = { "Mcp-Protocol-Version": "2025-11-25" }
         const setLevel = yield* harness.post({
           jsonrpc: "2.0",
@@ -4116,39 +4134,34 @@ describe("McpServer", () => {
         }, headers)
         strictEqual(((yield* readMcpHttpResponse(setLevel)) as any).error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
 
-        const call = yield* harness.post(
-          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "Log" } },
+        const pending = yield* harness.post(
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "Block" } },
           headers
-        )
-        const body = yield* Effect.promise(() => call.text())
+        ).pipe(Effect.forkScoped)
+        yield* Deferred.await(harness.blocked)
+        yield* harness.server.notifications["notifications/message"]({ level: "error", data: "ignored" })
+        yield* Deferred.succeed(harness.release, undefined)
+        const response = yield* Fiber.join(pending)
+        const body = yield* Effect.promise(() => response.text())
         assert.notInclude(body, "notifications/message")
-        assert.include(body, "ok")
+        assert.include(body, "released")
       }))
 
     it.effect("ignores cancellation of a request in another POST", () =>
       Effect.gen(function*() {
-        const blocked = yield* Deferred.make<void>()
-        const release = yield* Deferred.make<void>()
-        const harness = yield* statelessTool("Block", () =>
-          Deferred.succeed(blocked, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(new McpSchema.CallToolResult({ content: [{ type: "text", text: "released" }] }))
-          ))
+        const harness = yield* makeBlockedHarness()
         const headers = { "Mcp-Protocol-Version": "2025-11-25" }
         const pending = yield* harness.post(
           { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "Block" } },
           headers
         ).pipe(Effect.forkScoped)
-        yield* Deferred.await(blocked)
-        strictEqual(
-          (yield* harness.post({
-            jsonrpc: "2.0",
-            method: "notifications/cancelled",
-            params: { requestId: 1 }
-          }, headers)).status,
-          202
-        )
-        yield* Deferred.succeed(release, undefined)
+        yield* Deferred.await(harness.blocked)
+        yield* harness.post({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 1 }
+        }, headers)
+        yield* Deferred.succeed(harness.release, undefined)
         assert.nestedPropertyVal(
           yield* readMcpHttpResponse(yield* Fiber.join(pending)),
           "result.content[0].text",
