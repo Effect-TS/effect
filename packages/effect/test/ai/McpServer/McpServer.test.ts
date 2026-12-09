@@ -4098,7 +4098,9 @@ describe("McpServer", () => {
         const inspect = (headers?: Record<string, string>) =>
           harness.post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "Inspect" } }, headers).pipe(
             Effect.flatMap(readMcpHttpResponse),
-            Effect.map((message: any) => message.result.content[0].text)
+            Effect.map((message: any) =>
+              message.result.content[0].text
+            )
           )
         strictEqual(yield* inspect(), "2025-03-26 unknown no-sampling")
         strictEqual(yield* inspect({ "Mcp-Protocol-Version": "2025-11-25" }), "2025-11-25 unknown no-sampling")
