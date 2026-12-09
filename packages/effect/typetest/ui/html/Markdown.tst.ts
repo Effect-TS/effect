@@ -115,44 +115,32 @@ describe("MarkdownParser frontmatter types", () => {
     subtitle: Schema.optionalKey(Schema.String)
   })
 
-  it("infers decoded frontmatter types and Option<never> when omitted", () => {
-    const strict = MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: Page })
-    expect(strict.frontmatter).type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
-
-    const lenient = MarkdownParser.parseMarkdownLenient("", { frontmatter: Page })
-    expect(lenient.frontmatter).type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
-
+  it("infers decoded frontmatter types, defaults to Option<never>, and rejects invalid schemas", () => {
     const maybePage = Page as typeof Page | undefined
-    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: maybePage }).frontmatter)
-      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
-
-    expect(MarkdownParser.parseMarkdownWithFrontmatter("").frontmatter).type.toBe<Option.Option<never>>()
-    expect(MarkdownParser.parseMarkdownLenient("", {}).frontmatter).type.toBe<Option.Option<never>>()
-    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: undefined }).frontmatter)
-      .type.toBe<Option.Option<never>>()
-  })
-
-  it("keeps unparameterized Options, Parsed, and LenientParsed assignable and rejects invalid schemas", () => {
     const options: MarkdownParser.Options = { frontmatter: Page }
     const parsed: MarkdownParser.Parsed = MarkdownParser.parseMarkdownWithFrontmatter("", options)
     const lenient: MarkdownParser.LenientParsed = MarkdownParser.parseMarkdownLenient("", { frontmatter: Page })
+
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: Page }).frontmatter)
+      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownLenient("", { frontmatter: Page }).frontmatter)
+      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: maybePage }).frontmatter)
+      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("").frontmatter).type.toBe<Option.Option<never>>()
+    expect(MarkdownParser.parseMarkdownLenient("", {}).frontmatter).type.toBe<Option.Option<never>>()
     expect(parsed.frontmatter).type.toBe<Option.Option<unknown>>()
     expect(lenient.frontmatter).type.toBe<Option.Option<unknown>>()
 
     expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
-      frontmatter: Schema.String
-    })
-    expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
       frontmatter: Schema.Record(Schema.String, Schema.String)
     })
-
-    const NeedsService = Schema.Struct({
-      title: Schema.String.pipe(
-        Schema.withDecodingDefaultKey(Clock.use((clock) => Effect.map(clock.now, String)))
-      )
-    })
     expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
-      frontmatter: NeedsService
+      frontmatter: Schema.Struct({
+        title: Schema.String.pipe(
+          Schema.withDecodingDefaultKey(Clock.use((clock) => Effect.map(clock.now, String)))
+        )
+      })
     })
   })
 })

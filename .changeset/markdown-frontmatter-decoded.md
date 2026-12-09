@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Return schema-decoded frontmatter values and inferred types from `MarkdownParser.parseMarkdownWithFrontmatter` and `MarkdownParser.parseMarkdownLenient`, while keeping `MarkdownVite` exporting validated raw string fields.
+`MarkdownParser.parseMarkdownWithFrontmatter` and `MarkdownParser.parseMarkdownLenient` now return the frontmatter value decoded by `options.frontmatter` with its inferred schema type. `MarkdownVite` continues to export the validated raw string fields for JSON-safe `.md` modules.

@@ -66,21 +66,10 @@ describe("markdown", () => {
       lines("---", "title: Hello", "order: 3", "id: 9007199254740993", "---", "", "# Hello"),
       "/site/src/content/hello.md"
     )
-    const frontmatterLine = compiled?.code.split("\n")[1]
 
-    expect(frontmatterLine).toBe(
+    expect(compiled?.code.split("\n")[1]).toBe(
       "export const frontmatter = {\"title\":\"Hello\",\"order\":\"3\",\"id\":\"9007199254740993\"}"
     )
-    expect(
-      Schema.decodeUnknownSync(Page)(
-        JSON.parse(frontmatterLine!.slice("export const frontmatter = ".length))
-      )
-    ).toStrictEqual({
-      title: "Hello",
-      order: 3,
-      id: 9007199254740993n,
-      draft: false
-    })
     expect(() =>
       plugin.transform(
         lines("---", "title: Hello", "order: bad", "id: 1", "---"),

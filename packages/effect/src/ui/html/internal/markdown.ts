@@ -25,7 +25,6 @@ interface Options {
 
 const frontmatterFence = /^---[ \t]*$/
 
-// The caller must strip any leading BOM before splitting frontmatter.
 const splitFrontmatter = (
   source: string
 ): { readonly lines: Array<string>; readonly body: string } | undefined => {
