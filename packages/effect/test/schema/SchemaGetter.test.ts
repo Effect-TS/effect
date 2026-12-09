@@ -17,6 +17,38 @@ function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
 }
 
 describe("SchemaGetter", () => {
+  it("collectBracketPathEntries rejects cycles with the field path", () => {
+    const collect = SchemaGetter.collectBracketPathEntries((value): value is string => typeof value === "string")
+    const object: Record<string, unknown> = {}
+    object.self = object
+    assert.throws(() => collect(object), TypeError, "Circular reference at self")
+
+    const array: Array<unknown> = []
+    array.push(array)
+    assert.throws(() => collect(array), TypeError, "Circular reference at 0")
+    assert.throws(() => collect({ items: array }), TypeError, "Circular reference at items[0]")
+
+    const leafArray = Object.assign(["a"], { self: null as unknown })
+    leafArray.self = leafArray
+    assert.throws(() => collect(leafArray), TypeError, "Circular reference at self")
+  })
+
+  it.effect("form encoding errors respect reportInput", () =>
+    Effect.gen(function*() {
+      const input: Record<string, unknown> = {}
+      input.self = input
+      for (const reportInput of [false, true]) {
+        const issue = yield* SchemaGetter.run(SchemaGetter.encodeFormData(), Option.some(input), {
+          reportInput
+        }).pipe(Effect.flip)
+        assert.instanceOf(issue, SchemaIssue.InvalidValue)
+        assert.strictEqual(SchemaIssue.hasInput(issue), reportInput)
+        if (SchemaIssue.hasInput(issue)) {
+          assert.strictEqual(issue.input, input)
+        }
+      }
+    }))
+
   it.effect("BigInt rejects invalid strings and numbers with InvalidValue", () =>
     Effect.gen(function*() {
       const getter = SchemaGetter.BigInt()

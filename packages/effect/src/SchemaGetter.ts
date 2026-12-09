@@ -2003,9 +2003,10 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
  *
  * **Details**
  *
- * The getter is pure and never fails. It flattens nested objects or arrays into
- * bracket-path keys such as `user[name]` and `items[0]`. Non-object inputs
- * produce an empty `FormData`.
+ * Flattens nested objects or arrays into bracket-path keys such as `user[name]`
+ * and `items[0]`. Non-object inputs produce an empty `FormData`. Encoding
+ * exceptions fail with `SchemaIssue.InvalidValue`; circular-reference errors
+ * include the bracket path in their message.
  *
  * **Example** (Encoding to FormData)
  *
@@ -2026,16 +2027,21 @@ const collectFormDataEntries = collectBracketPathEntries((value): value is strin
  * @since 4.0.0
  */
 export function encodeFormData(): Getter<FormData, unknown> {
-  return transform((input) => {
-    const out = new FormData()
-    if (typeof input === "object" && input !== null) {
-      const entries = collectFormDataEntries(input)
-      entries.forEach(([key, value]) => {
-        out.append(key, value)
-      })
-    }
-    return out
-  })
+  return transformEffect((input, options) =>
+    Effect.try({
+      try: () => {
+        const out = new FormData()
+        if (typeof input === "object" && input !== null) {
+          const entries = collectFormDataEntries(input)
+          entries.forEach(([key, value]) => {
+            out.append(key, value)
+          })
+        }
+        return out
+      },
+      catch: (error) => new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options)
+    })
+  )
 }
 
 /**
@@ -2087,8 +2093,10 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  *
  * **Details**
  *
- * The getter is pure and never fails. It flattens nested objects or arrays into
- * bracket-path keys. Non-object inputs produce an empty `URLSearchParams`.
+ * Flattens nested objects or arrays into bracket-path keys. Non-object inputs
+ * produce an empty `URLSearchParams`. Encoding exceptions fail with
+ * `SchemaIssue.InvalidValue`; circular-reference errors include the bracket
+ * path in their message.
  *
  * **Example** (Encoding to URLSearchParams)
  *
@@ -2109,12 +2117,17 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  * @since 4.0.0
  */
 export function encodeURLSearchParams(): Getter<URLSearchParams, unknown> {
-  return transform((input) => {
-    if (typeof input === "object" && input !== null) {
-      return new URLSearchParams(collectURLSearchParamsEntries(input))
-    }
-    return new URLSearchParams()
-  })
+  return transformEffect((input, options) =>
+    Effect.try({
+      try: () => {
+        if (typeof input === "object" && input !== null) {
+          return new URLSearchParams(collectURLSearchParamsEntries(input))
+        }
+        return new URLSearchParams()
+      },
+      catch: (error) => new SchemaIssue.InvalidValue({ message: globalThis.String(error) }, input, options)
+    })
+  )
 }
 
 function bracketPathToTokens(bracketPath: string): Array<string | number> {
@@ -2277,6 +2290,8 @@ export function makeTreeRecord<A>(
  * - Non-leaf values that aren't objects or arrays are silently skipped.
  * - Empty arrays and objects produce no entries, and path delimiters in property
  *   names are not escaped. The resulting format is therefore lossy.
+ * - Throws a `TypeError` with the bracket path when traversal encounters a
+ *   circular reference. Shared references across separate branches are allowed.
  *
  * **Example** (Flattening an object to bracket paths)
  *
@@ -2300,26 +2315,33 @@ export function makeTreeRecord<A>(
 export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value is A) {
   return (input: object): Array<[bracketPath: string, value: A]> => {
     const bracketPathEntries: Array<[string, A]> = []
+    const ancestors = new Set<object>([input])
 
     function append(key: string, value: unknown): void {
       if (isLeaf(value)) {
         bracketPathEntries.push([key, value])
-      } else if (Array.isArray(value)) {
-        // If all values are leaves, encode as multiple entries with the same key
-        const allLeaves = value.every(isLeaf)
-        if (allLeaves) {
-          value.forEach((v) => {
-            bracketPathEntries.push([key, v])
-          })
-        } else {
-          value.forEach((v, i) => {
-            append(`${key}[${i}]`, v)
-          })
-        }
       } else if (typeof value === "object" && value !== null) {
-        for (const [k, v] of Object.entries(value)) {
-          append(`${key}[${k}]`, v)
+        if (ancestors.has(value)) {
+          throw new TypeError(`Circular reference at ${key}`)
         }
+        ancestors.add(value)
+        if (Array.isArray(value)) {
+          // If all values are leaves, encode as multiple entries with the same key
+          if (value.every(isLeaf)) {
+            value.forEach((v) => {
+              bracketPathEntries.push([key, v])
+            })
+          } else {
+            value.forEach((v, i) => {
+              append(`${key}[${i}]`, v)
+            })
+          }
+        } else {
+          for (const [k, v] of Object.entries(value)) {
+            append(`${key}[${k}]`, v)
+          }
+        }
+        ancestors.delete(value)
       }
     }
 
