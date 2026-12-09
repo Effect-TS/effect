@@ -1,6 +1,6 @@
 import { NodeCrypto } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Clock, Context, Deferred, Duration, Effect, Equal, Fiber, Latch, Layer, Option, Schema } from "effect"
+import { Clock, Context, Deferred, Effect, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   ClusterError,
   ClusterSchema,
@@ -11,7 +11,6 @@ import {
   RunnerHealth,
   Runners,
   RunnerStorage,
-  type ShardId,
   Sharding,
   ShardingConfig,
   type Snowflake,
@@ -54,7 +53,9 @@ const HoldLayer = (probe: RunnerProbe) =>
     })
   }))
 
-// Freezes timers >= 100ms to stall heartbeats/polls while letting refresh retry backoff fire.
+// A clock whose timers stop firing while frozen, as in a paused process: the
+// runner's lock refreshes, heartbeats and storage polls stall, while work that
+// does not wait on a timer, such as a running handler, carries on.
 const makeFreezableClock = () => {
   const live = Clock.Clock.defaultValue()
   const thawed = Latch.makeUnsafe(true)
@@ -65,10 +66,7 @@ const makeFreezableClock = () => {
     currentTimeNanos: live.currentTimeNanos,
     monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
     monotonicTimeNanos: live.monotonicTimeNanos,
-    sleep: (duration) =>
-      Duration.isLessThan(duration, Duration.millis(100))
-        ? live.sleep(duration)
-        : Effect.andThen(live.sleep(duration), thawed.await)
+    sleep: (duration) => Effect.andThen(live.sleep(duration), thawed.await)
   }
   return {
     clock,
@@ -119,29 +117,8 @@ const staleOwnerTest = Effect.fnUntraced(
     const pauseA = makeFreezableClock()
     const probeA = makeProbe(1234)
     const probeB = makeProbe(5678)
-    // Fail A's first refresh after its handler returns, then record the retry.
-    let failNextRefresh = true
-    const refreshedA: Array<ReadonlyArray<ShardId.ShardId>> = []
-    const runnerStorageA = Layer.effect(
-      RunnerStorage.RunnerStorage,
-      RunnerStorage.RunnerStorage.useSync((storage) => ({
-        ...storage,
-        refresh: (address, shards) =>
-          Effect.suspend(() => {
-            if (!Deferred.isDoneUnsafe(probeA.returned)) return storage.refresh(address, shards)
-            if (failNextRefresh) {
-              failNextRefresh = false
-              return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
-            }
-            return Effect.tap(storage.refresh(address, shards), (acquired) =>
-              Effect.sync(() => {
-                refreshedA.push(acquired)
-              }))
-          })
-      }))
-    ).pipe(Layer.provide(SqlRunnerStorage.layer))
 
-    const contextA = yield* Layer.build(RunnerLayer(probeA, config, runnerStorageA)).pipe(
+    const contextA = yield* Layer.build(RunnerLayer(probeA, config)).pipe(
       Effect.provideService(Clock.Clock, pauseA.clock)
     )
     const storage = Context.get(contextA, MessageStorage.MessageStorage)
@@ -171,19 +148,14 @@ const staleOwnerTest = Effect.fnUntraced(
       Effect.timeoutOrElse({ duration: 15_000, orElse: () => Effect.die("runner B never started the request") })
     )
 
-    // A's first confirmation refresh fails; its retry sees B now holds the shard.
+    // A's handler finishes before A's lock refresh has run again.
     yield* probeA.gate.open
     yield* Deferred.await(probeA.returned)
-    const retried = yield* waitFor(Effect.sync(() => refreshedA[0])).pipe(
-      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never retried its lock refresh") })
-    )
-    assert.isFalse(failNextRefresh)
-    assert.isFalse(retried.some((shard) => Equal.equals(shard, shardId)))
 
     const storedExit = storage.repliesForUnfiltered([requestId]).pipe(
       Effect.map((replies) => replies.find((reply) => reply._tag === "WithExit"))
     )
-    // An unfenced write lands within milliseconds of the refresh.
+    // An unfenced write lands within milliseconds of the handler returning.
     const stale = yield* waitFor(storedExit).pipe(Effect.timeoutOption(2000))
     assert.isTrue(Option.isNone(stale), "the stale owner stored its reply")
 
@@ -207,19 +179,17 @@ const staleOwnerTest = Effect.fnUntraced(
 const resetOverlap = Effect.fnUntraced(
   function*() {
     const probe = makeProbe(1234)
-    // Fail the initial refresh attempt plus all 5 retries.
-    let denials = 6
-    const denying = () => denials > 0
+    let denyOnce = true
     const ownership = Layer.effect(
       RunnerStorage.RunnerStorage,
       RunnerStorage.RunnerStorage.useSync((storage) => ({
         ...storage,
-        refresh: (address, shards) => {
-          if (denials > 0 && Deferred.isDoneUnsafe(probe.returned)) {
-            denials--
-            return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
+        confirm: (address, shardId) => {
+          if (denyOnce && Deferred.isDoneUnsafe(probe.returned)) {
+            denyOnce = false
+            return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock check" }))
           }
-          return storage.refresh(address, shards)
+          return storage.confirm!(address, shardId)
         }
       }))
     ).pipe(Layer.provide(SqlRunnerStorage.layer))
@@ -233,7 +203,7 @@ const resetOverlap = Effect.fnUntraced(
         ...storage,
         resetRequests: (ids) =>
           storage.resetRequests(ids).pipe(Effect.andThen(() => {
-            if (denying() || resetId !== undefined || ids.length !== 1) return Effect.void
+            if (denyOnce || resetId !== undefined || ids.length !== 1) return Effect.void
             resetId = ids[0]
             return readerAdvanced.await
           })),

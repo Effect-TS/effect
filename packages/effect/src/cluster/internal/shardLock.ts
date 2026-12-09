@@ -9,10 +9,3 @@ export const effectiveInterval = (config: ShardingConfig["Service"]): Duration.D
     Duration.fromInputUnsafe(config.shardLockRefreshInterval),
     Duration.divideUnsafe(Duration.fromInputUnsafe(config.shardLockExpiration), 3)
   )
-
-/**
- * Marks a `RunnerStorage` whose `refresh` uses pooled SQL connections.
- *
- * @internal
- */
-export const refreshUsesPool: unique symbol = Symbol.for("effect/cluster/RunnerStorage/refreshUsesPool")

@@ -243,7 +243,7 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
   const refreshPaused = Latch.makeUnsafe()
   const syncPaused = Latch.makeUnsafe()
   let mode: "frozen" | "killed" | "running" = "running"
-  let held: { readonly shard: string; readonly armed: () => boolean } | undefined
+  let heldShard: string | undefined
   let lastRunners: Array<readonly [RunnerModel.Runner, boolean]> = []
 
   const waitWhileFrozen = <A, E>(
@@ -270,11 +270,14 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
     ),
     refresh: (address, shardIds) => {
       const shards = Array.from(shardIds)
-      if (held && held.armed() && shards.some((shard) => shard.toString() === held!.shard)) {
-        held = undefined
+      return waitWhileFrozen(refreshPaused, storage.refresh(address, shards), () => shards)
+    },
+    confirm: (address, shardId) => {
+      if (shardId.toString() === heldShard) {
+        heldShard = undefined
         return Effect.never
       }
-      return waitWhileFrozen(refreshPaused, storage.refresh(address, shards), () => shards)
+      return waitWhileFrozen(refreshPaused, storage.confirm!(address, shardId), () => true)
     },
     release: (address, shardId) => mode === "killed" ? Effect.void : storage.release(address, shardId),
     releaseAll: (address) => mode === "killed" ? Effect.void : storage.releaseAll(address),
@@ -287,9 +290,9 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
       mode = "frozen"
       gate.closeUnsafe()
     }).pipe(Effect.andThen(Effect.all([refreshPaused.await, syncPaused.await], { discard: true }))),
-    holdShardLockCheck: (shardId: ShardId.ShardId, armed: () => boolean) =>
+    holdShardLockCheck: (shardId: ShardId.ShardId) =>
       Effect.sync(() => {
-        held = { shard: shardId.toString(), armed }
+        heldShard = shardId.toString()
       }),
     kill: Effect.sync(() => {
       mode = "killed"
@@ -598,9 +601,10 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
     return Object.fromEntries(rows.map((row) => [row.name, row.value]))
   })
 
-  // Hangs the runner's next refresh covering `shardId` once `armed()` is true.
-  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId, armed: () => boolean) =>
-    entryFor(runner).controller.holdShardLockCheck(shardId, armed)
+  // Hangs the runner's next lock check of this shard, which is how a persisted
+  // reply confirms its lock.
+  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId) =>
+    entryFor(runner).controller.holdShardLockCheck(shardId)
 
   const assignmentMap = () => {
     const assignments: Record<string, ReadonlyArray<string>> = {}

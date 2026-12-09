@@ -71,6 +71,18 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
 
   /**
+   * Check whether the given runner still holds the lock on a shard, without
+   * the runner heartbeat that `refresh` writes. `Sharding` calls it before
+   * storing the final reply of a persisted request, possibly inside that
+   * request's transaction. When absent, `Sharding` uses `refresh` with the
+   * one shard instead.
+   */
+  readonly confirm?: (
+    address: RunnerAddress,
+    shardId: ShardId.ShardId
+  ) => Effect.Effect<boolean, PersistenceError>
+
+  /**
    * Release the given shard ids.
    */
   readonly release: (
@@ -133,6 +145,15 @@ export interface Encoded {
   ) => Effect.Effect<ReadonlyArray<string>, PersistenceError>
 
   /**
+   * Check whether the runner still holds the lock on the given shard, without
+   * writing its heartbeat. When absent, `refresh` with the one shard is used.
+   */
+  readonly confirm?: (
+    address: string,
+    shardId: string
+  ) => Effect.Effect<boolean, PersistenceError>
+
+  /**
    * Release the lock on the given shard.
    */
   readonly release: (
@@ -155,8 +176,9 @@ export interface Encoded {
  * @category layers
  * @since 4.0.0
  */
-export const makeEncoded = (encoded: Encoded) =>
-  RunnerStorage.of({
+export const makeEncoded = (encoded: Encoded) => {
+  const confirm = encoded.confirm
+  return RunnerStorage.of({
     getRunners: Effect.gen(function*() {
       const runners = yield* encoded.getRunners
       const results: Array<[Runner, boolean]> = []
@@ -194,8 +216,12 @@ export const makeEncoded = (encoded: Encoded) =>
     },
     releaseAll(address) {
       return encoded.releaseAll(encodeRunnerAddress(address))
-    }
+    },
+    ...(confirm && {
+      confirm: (address, shardId) => confirm(encodeRunnerAddress(address), shardId.toString())
+    })
   })
+}
 
 /**
  * Creates an in-memory `RunnerStorage` implementation for tests and local use.

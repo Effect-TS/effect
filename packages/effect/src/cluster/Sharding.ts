@@ -15,7 +15,6 @@ import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
 import * as Context from "../Context.ts"
-import * as Deferred from "../Deferred.ts"
 import type { Input } from "../Duration.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -60,7 +59,7 @@ import { EntityReaper } from "./internal/entityReaper.ts"
 import { hashString } from "./internal/hash.ts"
 import * as ActiveTeardown from "./internal/interruptors.ts"
 import { ResourceMap } from "./internal/resourceMap.ts"
-import { effectiveInterval, refreshUsesPool } from "./internal/shardLock.ts"
+import { effectiveInterval } from "./internal/shardLock.ts"
 import * as Message from "./Message.ts"
 import * as MessageStorage from "./MessageStorage.ts"
 import * as Reply from "./Reply.ts"
@@ -405,22 +404,13 @@ const make = Effect.gen(function*() {
   // Shards whose entities must be force interrupted and locks fully released
   // before normal reacquisition.
   const forceReleasingShards = MutableHashSet.empty<ShardId>()
-  let confirmShardLock = (_shardId: ShardId, _transactional: boolean): Effect.Effect<boolean> => Effect.succeed(false)
   const initialRunnerAddress = getRunnerAddress()
   if (initialRunnerAddress) {
     const selfAddress = initialRunnerAddress
     updateReleasingShardsGauge()
-
-    // Serialize lock operations so queued work doesn't burn the per-operation
-    // deadline; `lockMutations` bounds a refresh to wait behind at most one mutation.
-    const lockOperations = Semaphore.makeUnsafe(1)
-    const lockMutations = Semaphore.makeUnsafe(1)
-    const withLockMutation = <A, E>(operation: Effect.Effect<A, E>) =>
-      lockMutations.withPermit(lockOperations.withPermit(Effect.timeout(operation, shardLockInterval)))
-
     yield* Scope.addFinalizerExit(shardingScope, () => {
       // the locks expire over time, so if this fails we ignore it
-      return Effect.ignore(withLockMutation(runnerStorage.releaseAll(selfAddress)))
+      return Effect.ignore(runnerStorage.releaseAll(selfAddress))
     })
 
     // Shard releases fork into a child scope that closes after the shutdown
@@ -515,7 +505,7 @@ const make = Effect.gen(function*() {
         yield* runShardRelease(
           [shardId],
           MutableHashSet.has(forceReleasingShards, shardId),
-          withLockMutation(runnerStorage.release(selfAddress, shardId))
+          runnerStorage.release(selfAddress, shardId)
         )
       },
       (effect, shardId) =>
@@ -582,7 +572,7 @@ const make = Effect.gen(function*() {
           Effect.interruptible,
           Effect.forkIn(releaseScope)
         )
-        yield* runShardRelease(shardIds, true, withLockMutation(runnerStorage.releaseAll(selfAddress))).pipe(
+        yield* runShardRelease(shardIds, true, runnerStorage.releaseAll(selfAddress)).pipe(
           retryShardRelease({ fiber: "releaseForcedShards" }),
           Effect.ensuring(Fiber.interrupt(monitor))
         )
@@ -661,14 +651,15 @@ const make = Effect.gen(function*() {
           continue
         }
 
-        const acquired = yield* withLockMutation(runnerStorage.acquire(selfAddress, unacquiredShards)).pipe(
-          Effect.catchTag("TimeoutError", () => Effect.undefined)
+        const oacquired = yield* runnerStorage.acquire(selfAddress, unacquiredShards).pipe(
+          Effect.timeoutOption(shardLockInterval)
         )
-        if (acquired === undefined) {
+        if (Option.isNone(oacquired)) {
           activeShardsLatch.openUnsafe()
           continue
         }
 
+        const acquired = oacquired.value
         yield* storage.resetShards(acquired).pipe(
           Effect.ignore,
           Effect.timeoutOption(shardLockInterval)
@@ -752,78 +743,27 @@ const make = Effect.gen(function*() {
       return Effect.logInfo("Shard lock storage has recovered")
     })
 
-    const refreshLocks = (shardIds: ReadonlyArray<ShardId>) =>
-      Effect.map(runnerStorage.refresh(selfAddress, shardIds), (acquired) => {
-        releaseLostShards(shardIds, acquired)
-        return acquired
-      })
-
-    // Snapshot held shards under `lockOperations` so mutations can't race it;
-    // timeout stays outside the permit so leases can't outlive an interval.
-    const refreshShardLocks: Effect.Effect<ReadonlyArray<ShardId> | undefined> = lockOperations.withPermit(
-      Effect.suspend(() => refreshLocks([...acquiredShards, ...releasingShards]))
-    ).pipe(
+    const refreshShardLocks = Effect.suspend(() => {
+      const refreshed = [...acquiredShards, ...releasingShards]
+      return Effect.map(
+        runnerStorage.refresh(selfAddress, refreshed),
+        (acquired) => releaseLostShards(refreshed, acquired)
+      )
+    }).pipe(
       Effect.retry({
         times: 5,
         schedule: Schedule.spaced(50)
       }),
       Effect.timeout(shardLockInterval),
       Effect.matchCauseEffect({
-        onSuccess: (acquired) => Effect.as(markShardLocksHealthy, acquired),
-        onFailure: (cause) => Effect.as(markShardLocksUnhealthy(cause), undefined)
-      }),
-      Effect.annotateLogs({
-        module: "effect/cluster/Sharding",
-        fiber: "Shard lock refresh",
-        runner: selfAddress
+        onSuccess: () => markShardLocksHealthy,
+        onFailure: markShardLocksUnhealthy
       })
     )
 
-    // At most one refresh runs and one waits; callers share the waiting refresh.
-    const refreshes = Semaphore.makeUnsafe(1)
-    let nextRefresh: Deferred.Deferred<ReadonlyArray<ShardId> | undefined> | undefined
-    const awaitNextRefresh = Effect.suspend(() => {
-      if (nextRefresh) return Deferred.await(nextRefresh)
-      const refresh = nextRefresh = Deferred.makeUnsafe<ReadonlyArray<ShardId> | undefined>()
-      return refreshes.withPermit(Effect.suspend(() => {
-        nextRefresh = undefined
-        return refreshShardLocks
-      })).pipe(
-        // Outlives an interrupted caller and stays out of any caller transaction.
-        Effect.setContext(services),
-        Effect.forkIn(shardingScope, { startImmediately: true }),
-        Effect.map((fiber) =>
-          fiber.addObserver((exit) => {
-            Deferred.doneUnsafe(refresh, Exit.succeed(Exit.isSuccess(exit) ? exit.value : undefined))
-          })
-        ),
-        Effect.uninterruptible,
-        Effect.andThen(Deferred.await(refresh))
-      )
-    })
-
-    // Confirm persisted replies with a fresh lock refresh before saving.
-    // On pool-backed lock storage, transactional replies refresh inline inside
-    // their transaction so they don't deadlock with a refresh waiting for their
-    // pooled connection.
-    const refreshOnPool = refreshUsesPool in runnerStorage
-    confirmShardLock = (shardId, transactional) =>
-      Effect.suspend(() => {
-        if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
-          return Effect.succeed(false)
-        }
-        if (!transactional || !refreshOnPool) {
-          return Effect.map(awaitNextRefresh, (acquired) => acquired !== undefined && acquired.includes(shardId))
-        }
-        return refreshLocks([shardId]).pipe(
-          Effect.map((acquired) => acquired.includes(shardId)),
-          Effect.timeout(shardLockInterval),
-          Effect.orElseSucceed(() => false)
-        )
-      })
-
-    // Refresh shard locks at the lease-safe interval.
-    yield* awaitNextRefresh.pipe(
+    // Refresh shard locks at the lease-safe interval. While lock storage is
+    // unhealthy, the first successful refresh marks it healthy again.
+    yield* refreshShardLocks.pipe(
       Effect.repeat(Schedule.fixed(shardLockInterval)),
       Effect.forever,
       (effect) => Effect.andThen(singletonsReady.await, effect),
@@ -2054,6 +1994,45 @@ const make = Effect.gen(function*() {
   const reaper = yield* EntityReaper
   const entityManagerLatches = new Map<string, Latch.Latch>()
 
+  // This runner's view of its shards lags lock storage by up to one refresh,
+  // or longer while the process is paused. So the final reply of a persisted
+  // request is stored only once lock storage confirms its shard's lock.
+  // Anything short of that, including a check that failed, timed out, was
+  // interrupted, or never started because shutdown closed the scope, leaves
+  // the reply for the shard's next owner. Concurrent writers on a shard share
+  // one check, which outlives an interrupted writer. Entities draining from
+  // a released shard still hold its lock.
+  const confirmLock = runnerStorage.confirm ??
+    ((address: RunnerAddress, shardId: ShardId) =>
+      Effect.map(runnerStorage.refresh(address, [shardId]), (acquired) => acquired.includes(shardId)))
+  const pendingLockChecks = new Map<ShardId, Fiber.Fiber<boolean>>()
+  const confirmShardLock = (runnerAddress: RunnerAddress, shardId: ShardId): Effect.Effect<boolean> =>
+    Effect.suspend(() => {
+      if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
+        return Effect.succeed(false)
+      }
+      const pending = pendingLockChecks.get(shardId)
+      const check = pending ? Effect.succeed(pending) : confirmLock(runnerAddress, shardId).pipe(
+        Effect.map((held) => {
+          releaseLostShards([shardId], held ? [shardId] : [])
+          return held
+        }),
+        Effect.timeoutOption(shardLockInterval),
+        Effect.map(Option.getOrElse(() => false)),
+        Effect.catch(() => Effect.succeed(false)),
+        Effect.forkIn(shardingScope, { startImmediately: true }),
+        Effect.map((fiber) => {
+          pendingLockChecks.set(shardId, fiber)
+          fiber.addObserver(() => pendingLockChecks.delete(shardId))
+          return fiber
+        })
+      )
+      return Effect.flatMap(
+        check,
+        (fiber) => Effect.map(Fiber.await(fiber), (exit) => exit._tag === "Success" && exit.value)
+      )
+    })
+
   const registerEntity: Sharding["Service"]["registerEntity"] = Effect.fnUntraced(
     function*(entity, build, options) {
       const runnerAddress = getRunnerAddress()
@@ -2073,7 +2052,7 @@ const make = Effect.gen(function*() {
         residency,
         sharding,
         abandonUndelivered,
-        isShardOwned: confirmShardLock
+        isShardOwned: (shardId) => confirmShardLock(runnerAddress, shardId)
       }).pipe(
         Effect.provideContext(services.pipe(
           // Registration overrides construction fallbacks, except for runner-owned services.

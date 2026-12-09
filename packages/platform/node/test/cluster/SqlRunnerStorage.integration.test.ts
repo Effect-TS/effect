@@ -314,6 +314,42 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
+    it.effect("confirms shards that reply together with one check", () => {
+      const partitioned = makePartitionState()
+      const layer = StorageLayer.pipe(
+        Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
+        Layer.provide(ShardingConfig.layer(partitionConfig))
+      )
+
+      return Effect.gen(function*() {
+        const storage = yield* RunnerStorage.RunnerStorage
+        const held = Array.from({ length: 8 }, (_, i) => ShardId.make("default", i + 1))
+        const notHeld = ShardId.make("default", 9)
+        expect(yield* storage.acquire(runnerAddress1, held)).toEqual(held)
+
+        // Checked one at a time, these would take 9 round trips. The first
+        // runs alone and the rest share the one queued behind it.
+        const roundTrip = lockOperationInterval * 0.2
+        partitioned.queryDelay = roundTrip
+        const start = yield* Clock.currentTimeMillis
+        const confirmed = yield* Effect.forEach(
+          [...held, notHeld],
+          (shardId) => storage.confirm!(runnerAddress1, shardId),
+          { concurrency: "unbounded" }
+        )
+        const elapsed = (yield* Clock.currentTimeMillis) - start
+
+        expect(confirmed).toEqual([...held.map(() => true), false])
+        assert.isBelow(elapsed, roundTrip * 4)
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          partitioned.queryDelay = 0
+        })),
+        Effect.provide(layer),
+        TestClock.withLive
+      )
+    }, 60_000)
+
     it.effect("recovers when a blackholed query cannot resume after the partition clears", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
@@ -428,30 +464,22 @@ describe("SqlRunnerStorage", () => {
     )
 
     it.effect(
-      "replaces a pending reserved connection once when operations waiting on it fail",
+      "starts an operation's deadline once the operations queued before it finish",
       () =>
         withStalledRelease((storage, shards, partitioned) =>
           Effect.gen(function*() {
             restoreConnection(partitioned)
             const reserved = partitioned.reservedConnections
 
-            // both operations wait on the pending connection and time out together,
-            // but only one of them may replace it
-            const exits = yield* Effect.all([
+            // the first operation times out on the pending connection, while
+            // the one queued behind it runs on the replacement
+            const [first, second] = yield* Effect.all([
               storage.refresh(runnerAddress1, shards).pipe(Effect.exit),
               storage.refresh(runnerAddress1, shards).pipe(Effect.exit)
             ], { concurrency: "unbounded" })
-            assert(exits.every(Exit.isFailure))
-            yield* waitUntil(() => partitioned.reservedConnections > reserved)
-            // count before retrying: a retry that misses its deadline under load
-            // rightly replaces the connection again
-            yield* Effect.sleep(lockOperationInterval / 2)
+            assert(Exit.isFailure(first))
+            expect(second).toEqual(Exit.succeed(shards))
             expect(partitioned.reservedConnections, partitionDiagnostics(partitioned)).toEqual(reserved + 1)
-            expect(
-              yield* storage.refresh(runnerAddress1, shards).pipe(
-                Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-              )
-            ).toEqual(shards)
           })
         ),
       60_000

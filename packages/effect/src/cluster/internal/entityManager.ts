@@ -161,9 +161,9 @@ export const make = Effect.fnUntraced(function*<
     ) => Effect.Effect<void>
     /**
      * Whether this runner still owns the shard, checked before storing the
-     * final reply of a persisted request, inside its transaction if it has one.
+     * final reply of a persisted request.
      */
-    readonly isShardOwned: (shardId: ShardId, transactional: boolean) => Effect.Effect<boolean>
+    readonly isShardOwned: (shardId: ShardId) => Effect.Effect<boolean>
   }
 ) {
   const config = yield* ShardingConfig
@@ -421,11 +421,11 @@ export const make = Effect.fnUntraced(function*<
                     )
                   )
                 )
-                // Fence replies if this runner lost the shard; read
-                // `request.transaction` lazily since rollback clears it before save.
+                // A runner that lost the shard must not decide the stored
+                // result. A rejection is not retried.
                 let fenced = false
                 const save = !persisted ? write : Effect.flatMap(
-                  Effect.suspend(() => options.isShardOwned(address.shardId, request.transaction !== undefined)),
+                  options.isShardOwned(address.shardId),
                   (owned): Effect.Effect<void, MalformedMessage | PersistenceError | EntityNotAssignedToRunner> => {
                     if (owned) return write
                     fenced = true

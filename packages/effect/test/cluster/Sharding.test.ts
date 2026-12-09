@@ -4415,93 +4415,6 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         assert.strictEqual(storageState.releaseAllCalls.length, 1)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
-
-  it.effect("bounds a lock refresh queued behind a slow acquisition by one interval", () =>
-    Effect.gen(function*() {
-      const shardsPerGroup = 4
-      const interval = 100
-      const storageState = makeFailoverStorageState({ otherRunnerHealthy: true })
-      const acquireGate = Latch.makeUnsafe(true)
-      let acquireHangs = false
-      const hangingAcquires: Array<number> = []
-      let refreshFailures = 0
-      const failedRefreshes: Array<number> = []
-      const runnerStorage = Layer.effect(
-        RunnerStorage.RunnerStorage,
-        Effect.map(Clock.Clock, (clock) => {
-          const storage = makeFailoverStorage(storageState, clock)
-          return RunnerStorage.RunnerStorage.of({
-            ...storage,
-            acquire: (address, shardIds) =>
-              Effect.suspend(() => {
-                if (acquireHangs) hangingAcquires.push(clock.currentTimeMillisUnsafe())
-                return Effect.andThen(acquireGate.await, storage.acquire(address, shardIds))
-              }),
-            refresh: (address, shardIds) =>
-              Effect.suspend(() => {
-                if (refreshFailures === 0) return storage.refresh(address, shardIds)
-                refreshFailures--
-                failedRefreshes.push(clock.currentTimeMillisUnsafe())
-                return Effect.fail(new ClusterError.PersistenceError({ cause: "lock refresh failed" }))
-              })
-          })
-        })
-      )
-      const layer = Sharding.layer.pipe(
-        Layer.provide(runnerStorage),
-        Layer.provide(RunnerHealth.layerNoop),
-        Layer.provide(Runners.layerNoop),
-        Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
-        Layer.provide(ShardingConfig.layer({
-          runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
-          shardsPerGroup,
-          shardLockExpiration: interval * 3,
-          shardLockRefreshInterval: 1000,
-          entityTerminationTimeout: 0,
-          entityMessagePollInterval: 10,
-          refreshAssignmentsInterval: 10
-        }))
-      )
-
-      yield* Effect.gen(function*() {
-        const sharding = yield* Sharding.Sharding
-        const allShards = Array.makeBy(shardsPerGroup, (i) => ShardId.make("default", i + 1))
-        const owned = () => allShards.filter((shardId) => sharding.hasShardId(shardId))
-        while (owned().length === 0) {
-          yield* TestClock.adjust(10)
-        }
-        yield* TestClock.adjust(1000)
-        const held = owned()
-        assert.isBelow(held.length, shardsPerGroup)
-
-        // Hang a new acquisition just before the next periodic refresh.
-        const nextRefreshAt = storageState.refreshCalls.at(-1)!.at + interval
-        yield* TestClock.adjust(nextRefreshAt - 20 - (yield* Clock.currentTimeMillis))
-        acquireGate.closeUnsafe()
-        acquireHangs = true
-        storageState.otherRunnerHealthy = false
-        while (hangingAcquires.length === 0) {
-          yield* TestClock.adjust(1)
-        }
-        const acquireStartedAt = hangingAcquires[0]
-        assert.isBelow(acquireStartedAt, nextRefreshAt)
-
-        // Fail the refresh's first attempt after waiting behind the timed-out acquisition.
-        refreshFailures = 1
-        let lostAt: number | undefined
-        while (lostAt === undefined && (yield* Clock.currentTimeMillis) < nextRefreshAt + 3 * interval) {
-          yield* TestClock.adjust(1)
-          if (!held.some((shardId) => sharding.hasShardId(shardId))) lostAt = yield* Clock.currentTimeMillis
-        }
-        yield* acquireGate.open
-        while (owned().length < shardsPerGroup) {
-          yield* TestClock.adjust(10)
-        }
-
-        assert.isAtLeast(failedRefreshes[0], acquireStartedAt + interval)
-        assert.strictEqual(lostAt, nextRefreshAt + interval)
-      }).pipe(Effect.provide(layer), Effect.scoped)
-    }))
 })
 
 describe("Sharding shard fencing", { concurrent: false }, () => {
@@ -4511,16 +4424,18 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       yield* TestClock.adjust(1)
       assert.strictEqual(yield* Queue.take(probe.entered), "Request")
 
-      // Fail the first refresh after reply; retry sees the shard moved.
       fence.fenced = true
-      fence.failures = 1
       yield* probe.release.open
+      // Past every retry of a failed reply write.
       yield* TestClock.adjust(1000)
 
       assert.strictEqual(driver.replyIds.size, 0)
-      assert.strictEqual(fence.refreshes.length, 2 + Queue.sizeUnsafe(probe.entered))
+      // A rejected write is never retried: one lock refresh per handler run,
+      // of the reply's shard only.
+      assert.strictEqual(fence.refreshes.length, 1 + Queue.sizeUnsafe(probe.entered))
       const shardId = sharding.getShardId(EntityId.make("1"), "default")
-      assert.isTrue(fence.refreshes.every((shards) => shards.some((shard) => Equal.equals(shard, shardId))))
+      assert.deepStrictEqual(fence.refreshes, fence.refreshes.map(() => [shardId]))
+      // The caller is not answered with this runner's result.
       assert.isUndefined(result.pollUnsafe())
     })))
 
@@ -4539,62 +4454,32 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       assert.isUndefined(result.pollUnsafe())
     })))
 
-  it.effect("shares one lock refresh outside reply transactions across shards", () => {
-    const refreshes: Array<ReadonlyArray<ShardId.ShardId>> = []
-    const inTransaction: Array<boolean> = []
-    const refreshGate = Latch.makeUnsafe(true)
-    let active = 0
-    let maxActive = 0
-    const track = <A, E>(operation: Effect.Effect<A, E>) =>
-      Effect.suspend(() => {
-        maxActive = Math.max(maxActive, ++active)
-        return Effect.ensuring(
-          operation,
-          Effect.sync(() => {
-            active--
-          })
-        )
-      })
+  it.effect("confirms a reply with the storage's confirm instead of a refresh", () => {
+    const confirms: Array<ShardId.ShardId> = []
     return withFencedEntity(
-      Effect.fnUntraced(function*({ driver, makeClient, probe, sharding }) {
-        const entityIds = ["1", "2", "3"]
-        const shardIds = new Set(entityIds.map((id) => sharding.getShardId(EntityId.make(id), "default").toString()))
-        assert.strictEqual(shardIds.size, entityIds.length)
-        for (const id of entityIds) {
-          yield* makeClient(id).Transaction().pipe(Effect.forkChild({ startImmediately: true }))
-        }
+      Effect.fnUntraced(function*({ client, driver, fence, probe, sharding }) {
+        const result = yield* client.Request().pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust(1)
-        assert.strictEqual(Queue.sizeUnsafe(probe.entered), entityIds.length)
+        assert.strictEqual(yield* Queue.take(probe.entered), "Request")
 
-        refreshGate.closeUnsafe()
-        const before = refreshes.length
-        while (refreshes.length === before) {
-          yield* TestClock.adjust(1000)
-        }
-        inTransaction.length = 0
+        fence.fenced = true
         yield* probe.release.open
-        yield* TestClock.adjust(1)
-        assert.strictEqual(driver.replyIds.size, 0)
+        yield* TestClock.adjust(1000)
 
-        yield* refreshGate.open
-        yield* TestClock.adjust(1)
-        assert.strictEqual(refreshes.length, before + 2)
-        assert.strictEqual(driver.replyIds.size, entityIds.length)
-        assert.strictEqual(maxActive, 1)
-        assert.deepStrictEqual(inTransaction, [false])
+        assert.strictEqual(driver.replyIds.size, 0)
+        assert.deepStrictEqual(fence.refreshes, [])
+        const shardId = sharding.getShardId(EntityId.make("1"), "default")
+        assert.strictEqual(confirms.length, 1 + Queue.sizeUnsafe(probe.entered))
+        assert.deepStrictEqual(confirms, confirms.map(() => shardId))
+        assert.isUndefined(result.pollUnsafe())
       }),
       (storage) => ({
         ...storage,
-        acquire: (address, shardIds) => track(storage.acquire(address, shardIds)),
-        refresh: (address, shardIds) =>
-          track(Effect.gen(function*() {
-            const shards = globalThis.Array.from(shardIds)
-            refreshes.push(shards)
-            inTransaction.push(yield* MessageStorage.MemoryTransaction)
-            return yield* Effect.andThen(refreshGate.await, storage.refresh(address, shards))
-          })),
-        release: (address, shardId) => track(storage.release(address, shardId)),
-        releaseAll: (address) => track(storage.releaseAll(address))
+        confirm: (_address, shardId) =>
+          Effect.sync(() => {
+            confirms.push(shardId)
+            return false
+          })
       })
     )
   })
@@ -4625,14 +4510,11 @@ interface ShardFence {
   fenced: boolean
   // the shards of each lock refresh made while fenced
   readonly refreshes: Array<ReadonlyArray<ShardId.ShardId>>
-  // lock refreshes to fail once fenced, before they stop returning shards
-  failures: number
 }
 
 const withFencedEntity = Effect.fnUntraced(function*<E>(
   body: (options: {
     readonly client: ReturnType<Effect.Success<typeof FencedEntity.client>>
-    readonly makeClient: Effect.Success<typeof FencedEntity.client>
     readonly driver: MessageStorage.MemoryDriver["Service"]
     readonly fence: ShardFence
     readonly probe: FencedProbe
@@ -4648,7 +4530,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
       restarts.push(message)
     }
   })
-  const fence: ShardFence = { fenced: false, refreshes: [], failures: 0 }
+  const fence: ShardFence = { fenced: false, refreshes: [] }
   const probe: FencedProbe = {
     entered: yield* Queue.make<string>(),
     release: Latch.makeUnsafe(false)
@@ -4662,10 +4544,6 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
           const shards = globalThis.Array.from(shardIds)
           if (!fence.fenced) return storage.refresh(address, shards)
           if (shards.length > 0) fence.refreshes.push(shards)
-          if (fence.failures > 0) {
-            fence.failures--
-            return Effect.fail(new ClusterError.PersistenceError({ cause: "lock refresh failed" }))
-          }
           return Effect.succeed([])
         }
       }))
@@ -4682,7 +4560,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     const makeClient = yield* FencedEntity.client
     yield* TestClock.adjust(1)
     const sharding = yield* Sharding.Sharding
-    yield* body({ client: makeClient("1"), makeClient, driver, fence, probe, sharding })
+    yield* body({ client: makeClient("1"), driver, fence, probe, sharding })
     assert.deepStrictEqual(restarts, [])
   }).pipe(Effect.provide(layer), Effect.withLogger(logger))
 })
