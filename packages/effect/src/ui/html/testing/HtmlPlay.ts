@@ -630,7 +630,7 @@ export const make = <
   V extends View.Elements,
   RP = never
 >(
-  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> & Component.Rooted<R>,
   props: Component.PropsInput<Props, never, RP>
 ): Effect.Effect<
   HtmlPlay<Model, Msg, Events, Props>,
@@ -647,7 +647,7 @@ export const make = <
  * @since 4.2.0
  */
 export const fromCase = <C extends Case.AnyComponent, R>(
-  c: Case.Case<C, R>
+  c: Case.Case<C, R> & Component.Rooted<R>
 ): Effect.Effect<
   HtmlPlay<Component.Model<C>, Component.Message<C>, Component.Events<C>>,
   Play.StepError,

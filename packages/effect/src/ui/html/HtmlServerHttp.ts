@@ -136,6 +136,7 @@ export const layerHttp = <
       V,
       any
     >
+    & Component.Rooted<R>
     & BrowserHost.HtmlRoot<V>,
   options: {
     readonly routes: U

@@ -338,9 +338,9 @@ export type SharedTypeId = typeof SharedTypeId
  * A provider is a headless component with `shares`. A component that lists it
  * in `reads` to read its value, or that calls `$.send(Provider, message)`,
  * carries `Shared.Of<typeof Provider>`. Declaring the reader inside the provider's
- * `view` closure removes it, so a reader with no provider above it doesn't
- * compile. Hosting the provider with `provide` removes it; a Layer
- * never does.
+ * `view` closure or hosting the provider with `provide` removes it; a Layer
+ * never does. Mounting a root that still carries a `Shared` requirement is a
+ * type error naming the missing provider.
  *
  * Names are the type-level key. At runtime a reader still needs the exact
  * provider, or the `SharedKey` it adopts, not just a component with the same
@@ -446,6 +446,22 @@ export declare namespace Shared {
    */
   export type Provider = Headless.Any | SharedKey.Any
 }
+
+/**
+ * Passes when a root needs no shared-state provider, and otherwise names the
+ * providers nothing above it can supply.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.2
+ */
+export type Rooted<R> = 0 extends 1 & R ? unknown
+  : [SharedName<R>] extends [never] ? unknown
+  : {
+    readonly "A root has nothing above it. Host or place the provider": SharedName<R>
+  }
+
+type SharedName<R> = R extends Shared<infer Name> ? Name : never
 
 /**
  * A provider identity created by `Component.sharedKey`. Readers use it in

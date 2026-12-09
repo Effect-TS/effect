@@ -916,6 +916,7 @@ export const hydrateEffect = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & BrowserHost.HtmlRoot<V>,
   props: Component.PropsInput<Props, EP, RP>,
   container: globalThis.Element,
@@ -1035,6 +1036,7 @@ export const hydrate = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & BrowserHost.HtmlRoot<V>,
   props: Component.PropsInput<Props, EP, RP>,
   container: globalThis.Element,

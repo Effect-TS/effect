@@ -466,7 +466,8 @@ export interface MountOptions<
  * **Details**
  *
  * The root must render HTML (or be host-neutral): mounting a root of another
- * vocabulary is a type error. Nested components are checked when they mount,
+ * vocabulary is a type error. Mounting a root that still needs a shared-state
+ * provider is also a type error. Nested components are checked when they mount,
  * and one of another vocabulary fails as a child. The tree's requirements
  * are the root's, minus `Html.Host`, which the host provides. When the root
  * itself fails, `fallback` is shown in its place.
@@ -529,6 +530,7 @@ export const mount = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & HtmlRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   container: globalThis.Element,
@@ -568,6 +570,7 @@ export const mountEffect = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & HtmlRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   container: globalThis.Element,
@@ -777,6 +780,7 @@ export const defineElement = <
   tag: string,
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & HtmlRoot<V>,
   options: DefineElementOptions<Props, V, RF>
 ): Layer.Layer<never, never, Exclude<R | RF, Html.Host>> =>

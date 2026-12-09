@@ -191,7 +191,8 @@ const variance = { _R: (_: never) => _ }
  *
  * Every case is checked against the component: its props, Model and
  * messages. A case's name is the component's name and its key, such as
- * `TodoItem/saved`.
+ * `TodoItem/saved`. A case mounts its component as a root, so `component`
+ * must have no unsatisfied shared-state requirement.
  *
  * @stability experimental
  * @category constructors
@@ -201,7 +202,7 @@ export const make = <
   C extends AnyComponent,
   Cases extends Readonly<Record<string, Input<NoInfer<C>>>>
 >(
-  component: C,
+  component: C & Component.Rooted<Component.Requirements<NoInfer<C>>>,
   cases: Cases
 ): { readonly [K in keyof Cases]: Case<C, Requirements<C, Cases[K]>> } => {
   const out: Record<string, Case<C, unknown>> = {}

@@ -39,6 +39,7 @@ import type * as Html from "../Html.ts"
 export const mount = <C extends Case.AnyComponent, R>(
   c:
     & Case.Case<C, R>
+    & Component.Rooted<R>
     & { readonly component: BrowserHost.HtmlRoot<ElementsOf<C>> },
   container: globalThis.Element
 ): Effect.Effect<

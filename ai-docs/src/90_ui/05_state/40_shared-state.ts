@@ -50,7 +50,7 @@ const TooltipMessage = UiSchema.TaggedEnum({
 // into the Model. Reading or sending puts
 // `Component.Shared<"TooltipProvider">` in the requirements: the reader
 // compiles anywhere, and a tree with no provider above it fails to type-check
-// where its mount is run. Give providers distinct names, since the name is the
+// where it is mounted. Give providers distinct names, since the name is the
 // type-level key.
 export const Tooltip = Html.component({
   name: "Tooltip",

@@ -230,7 +230,7 @@ export const make = <
   V extends View.Elements,
   RP = never
 >(
-  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> & Component.Rooted<R>,
   props: Component.PropsInput<Props, never, RP>
 ): Effect.Effect<
   Play<Model, Msg, Events, Props>,
@@ -260,7 +260,7 @@ export const make = <
  * @since 4.2.0
  */
 export const fromCase = <C extends Case.AnyComponent, R>(
-  c: Case.Case<C, R>
+  c: Case.Case<C, R> & Component.Rooted<R>
 ): Effect.Effect<
   Play<Component.Model<C>, Component.Message<C>, Component.Events<C>>,
   StepError,
@@ -423,9 +423,9 @@ export type StartRequirements<S> = S extends Case.Case<any, infer R> ? R
       | (P extends Effect.Effect<any, any, infer RP> ? RP : never)
   : never
 
-type CheckStart<S> = S extends Case.Case<any, any> ? unknown
+type CheckStart<S> = S extends Case.Case<any, infer R> ? Component.Rooted<R>
   : S extends { readonly component: infer C extends Case.AnyComponent } ? {
-      readonly component: C
+      readonly component: C & Component.Rooted<Component.Requirements<C>>
       readonly props: Component.PropsInput<Component.Props<C>, never, any>
       readonly model?: never
       readonly messages?: never

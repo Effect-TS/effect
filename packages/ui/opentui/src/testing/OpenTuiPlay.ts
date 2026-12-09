@@ -681,6 +681,7 @@ export const make = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & OpenTuiHost.OpenTuiRoot<V>,
   props: Component.PropsInput<Props, never, RP>
 ): Effect.Effect<
@@ -698,7 +699,7 @@ export const make = <
  * @since 4.2.0
  */
 export const fromCase = <C extends Case.AnyComponent, R>(
-  c: Case.Case<C, R>
+  c: Case.Case<C, R> & Component.Rooted<R>
 ): Effect.Effect<
   OpenTuiPlay<
     Component.Model<C>,

@@ -220,6 +220,7 @@ export const renderToHtml = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & BrowserHost.HtmlRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   options?: {

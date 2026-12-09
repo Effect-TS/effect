@@ -808,7 +808,7 @@ export interface TestRoot<out Model, in Msg, out Events, in Props = never> exten
  *
  * The first render happens at once. Commands, Subscriptions, fetches and
  * Layer builds wait for `settle`. The test host shows every vocabulary, so
- * any root mounts.
+ * any root mounts, provided it has no unsatisfied shared-state requirement.
  *
  * The mount uses the host's `Query.Visibility`, `Query.Connectivity` and
  * problem collector even if a nearer provide overrides them. Its `Clock`
@@ -835,7 +835,7 @@ export const mount = <
   RF = never,
   RP = never
 >(
-  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> & Component.Rooted<R>,
   props: Component.PropsInput<Props, never, RP>,
   options?: {
     readonly fallback?:

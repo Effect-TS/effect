@@ -1009,6 +1009,7 @@ export const mountEffect = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & OpenTuiRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   options?: MountOptions<V, RF, Events> | undefined
@@ -1048,6 +1049,7 @@ export const mount = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & OpenTuiRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   options?: MountOptions<V, RF, Events> | undefined
@@ -1075,6 +1077,7 @@ export const run = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & OpenTuiRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   options?: MountOptions<V, RF, Events> | undefined

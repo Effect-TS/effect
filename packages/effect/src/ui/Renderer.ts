@@ -1016,6 +1016,9 @@ export type HostOf<V> = [V] extends [never] ? never
  * Use distinct keys when mounting the same root component more than once
  * in one document to avoid generated element id collisions.
  *
+ * A root that still needs a shared-state provider is a type error naming the
+ * missing provider.
+ *
  * **Gotchas**
  *
  * Any Effect passed as `props` is run, so a root's props can't themselves be
@@ -1036,7 +1039,7 @@ export const mount: <
   RF = never,
   RP = never
 >(
-  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> & Component.Rooted<R>,
   props: Component.PropsInput<Props, never, RP>,
   container: unknown,
   options?: {
@@ -1113,6 +1116,7 @@ export interface QueryOptions {
  * `props` may be an Effect, as with `mount`: it is run once, before `init`,
  * and its requirements are added to the render's. The client resolves its
  * own, so with `Router.props` both sides read the route from their Router.
+ * A root that still needs a shared-state provider is a type error.
  *
  * @stability experimental
  * @category constructors
@@ -1128,7 +1132,7 @@ export const prerender: <
   V extends View.Elements,
   RP = never
 >(
-  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> & Component.Rooted<R>,
   props: Component.PropsInput<Props, never, RP>,
   options?: {
     readonly budget?: Duration.Input | undefined

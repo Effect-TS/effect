@@ -1,7 +1,8 @@
 import { Layer, Schema } from "effect"
-import { Component, Head, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { Scene } from "effect/ui/testing"
+import { Command, Component, Head, Renderer, UiSchema } from "effect/ui"
+import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
+import { BrowserCase, HtmlPlay, Ssr } from "effect/ui/html/testing"
+import { Case, Play, Scene, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
 const TipsMessage = UiSchema.TaggedEnum({
@@ -667,5 +668,124 @@ describe("head reads", () => {
       },
       view: (h) => h.text("")
     })
+  })
+})
+
+describe("root provider check", () => {
+  const container = {} as globalThis.Element
+  const state = {} as Renderer.State
+
+  const ThemeProvider = Component.define({
+    name: "ThemeProvider",
+    model: Schema.Null,
+    message: Schema.Never,
+    shares: () => "light"
+  }).make({
+    init: () => null,
+    update: ($) => $.model
+  })
+
+  it("rejects a root that still needs a provider and names it", () => {
+    expect<Component.Rooted<Component.Requirements<typeof Tip>>>().type.toBe<{
+      readonly "A root has nothing above it. Host or place the provider": "TipsProvider"
+    }>()
+    expect(BrowserHost.mount).type.not.toBeCallableWith(Tip, { id: "a" }, container)
+    expect(BrowserHost.mountEffect).type.not.toBeCallableWith(Tip, { id: "a" }, container)
+    expect(BrowserHost.defineElement).type.not.toBeCallableWith("x-tip", Tip, { props: { id: "a" } })
+    expect(HtmlHydrate.hydrate).type.not.toBeCallableWith(Tip, { id: "a" }, container, state)
+    expect(HtmlHydrate.hydrateEffect).type.not.toBeCallableWith(Tip, { id: "a" }, container, state)
+    expect(HtmlServer.renderToHtml).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(Renderer.mount).type.not.toBeCallableWith(Tip, { id: "a" }, container)
+    expect(Renderer.prerender).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(TestHost.mount).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(Play.make).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(HtmlPlay.make).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(Ssr.ssr).type.not.toBeCallableWith(Tip, { id: "a" })
+    expect(Case.make).type.not.toBeCallableWith(Tip, { empty: { props: { id: "a" } } })
+    const missingCase = {} as Case.Case<typeof Tip, TipsShared>
+    expect(Play.fromCase).type.not.toBeCallableWith(missingCase)
+    expect(HtmlPlay.fromCase).type.not.toBeCallableWith(missingCase)
+    expect(BrowserCase.mount).type.not.toBeCallableWith(missingCase, container)
+  })
+
+  it("names every missing provider when a root needs more than one", () => {
+    const NeedsBoth = Html.component({
+      name: "NeedsBoth",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: {
+        tips: TipsProvider,
+        theme: ThemeProvider
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.span(h.reads.theme)
+    })
+    expect<Component.Rooted<Component.Requirements<typeof NeedsBoth>>>().type.toBe<{
+      readonly "A root has nothing above it. Host or place the provider": "TipsProvider" | "ThemeProvider"
+    }>()
+    expect(BrowserHost.mount).type.not.toBeCallableWith(NeedsBoth, {}, container)
+  })
+
+  it("accepts hosted providers, placed providers, optional reads, and Component.Any", () => {
+    const Hosted = Component.provide(Tip, [TipsProvider])
+    expect(BrowserHost.mount).type.toBeCallableWith(Hosted, { id: "a" }, container)
+
+    const Placed = Html.component({
+      name: "Placed",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        TipsProvider(h, {
+          key: "tips",
+          view: () => Tip(h, { key: "a", props: { id: "a" } })
+        })
+    })
+    expect(BrowserHost.mount).type.toBeCallableWith(Placed, {}, container)
+
+    const Optional = Html.component({
+      name: "Optional",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: {
+        tips: { provider: TipsProvider, optional: true }
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.span(h.reads.tips?.open ?? "")
+    })
+    expect(BrowserHost.mount).type.toBeCallableWith(Optional, {}, container)
+
+    const anyMembers = {} as Component.Members<any, any, any, any, any, any, any, any>
+    expect(BrowserHost.mount).type.toBeCallableWith(anyMembers, {}, container)
+    expect<Component.Rooted<Component.Requirements<Component.Any>>>().type.toBe<unknown>()
+  })
+
+  it("keeps ordinary service requirements on the returned Layer", () => {
+    class Ping extends Command.Service<Ping>()("test/Ping", {
+      args: {},
+      success: TipMessage
+    }) {}
+    const UsesBoth = Html.component({
+      name: "UsesBoth",
+      model: Schema.Null,
+      message: TipMessage,
+      reads: { tips: TipsProvider }
+    }).make({
+      init: () => null,
+      update: ($) => $.run(Ping.make({})),
+      view: (h) => h.span(h.reads.tips.open ?? "")
+    })
+    expect<Component.Rooted<Component.Requirements<typeof UsesBoth>>>().type.toBe<{
+      readonly "A root has nothing above it. Host or place the provider": "TipsProvider"
+    }>()
+    expect(BrowserHost.mount).type.not.toBeCallableWith(UsesBoth, {}, container)
+    const Hosted = Component.provide(UsesBoth, [TipsProvider])
+    expect(BrowserHost.mount(Hosted, {}, container)).type.toBe<Layer.Layer<never, never, Ping>>()
   })
 })

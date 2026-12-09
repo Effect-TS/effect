@@ -127,6 +127,7 @@ export const mount = <
 >(
   component:
     & Component.Members<Name, Props, Model, Msg, Events, R, V, any>
+    & Component.Rooted<R>
     & OpenTuiHost.OpenTuiRoot<V>,
   props: Component.PropsInput<Props, never, RP>,
   options?: TestOptions | undefined

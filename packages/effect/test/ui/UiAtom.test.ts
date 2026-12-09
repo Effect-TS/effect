@@ -184,7 +184,11 @@ it.effect("a reader that fails to bind shows its fallback and leaves no subscrip
     })
     const registry = AtomRegistry.make()
     yield* Effect.gen(function*() {
-      const root = yield* TestHost.mount(App, {})
+      // Nothing owns Missing, which the types catch.
+      const root = yield* TestHost.mount(
+        App as unknown as Component.Members<"App", {}, null, never, never, AtomRegistry.AtomRegistry>,
+        {}
+      )
       assert.strictEqual(root.text(), "throws;unowned;")
       assert.strictEqual(listeners(registry), 0)
       assert.strictEqual(
@@ -195,7 +199,7 @@ it.effect("a reader that fails to bind shows its fallback and leaves no subscrip
       Effect.scoped,
       Effect.provide(TestHost.layer()),
       Effect.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry))
-    ) as Effect.Effect<void> // Nothing owns Missing, which the types catch.
+    )
   }))
 
 it.effect("a reader whose own keyed Layer changes registry reads and writes the new one", () =>
