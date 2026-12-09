@@ -17,7 +17,7 @@ import {
 } from "effect/cluster"
 import { Digest } from "effect/crypto"
 import { Rpc } from "effect/rpc"
-import { SqlClient } from "effect/sql"
+import { SqlClient, SqlError } from "effect/sql"
 
 describe("SqlRunnerStorage", () => {
   for (const shardLockDisableAdvisory of [false, true]) {
@@ -248,6 +248,9 @@ describe("SqlRunnerStorage", () => {
         const writeGate = Latch.makeUnsafe(false)
         let gatedOnce = false
         let heartbeatsWhileGated = 0
+        let failRefreshes = false
+        const refreshUnhealthy = Deferred.makeUnsafe<void>()
+        const refreshRecovered = Deferred.makeUnsafe<void>()
 
         const baseCtx = yield* Layer.build(PgliteClient.layer())
         const baseClient = Context.get(baseCtx, SqlClient.SqlClient)
@@ -271,11 +274,25 @@ describe("SqlRunnerStorage", () => {
                     )
                   )
                 }
-                if (gatedOnce && !Latch.isOpen(writeGate) && query.includes("UPDATE") && query.includes("runners")) {
-                  return Effect.tap(statement, () =>
-                    Effect.sync(() => {
-                      heartbeatsWhileGated++
-                    }))
+                if (
+                  gatedOnce &&
+                  !Latch.isOpen(writeGate) &&
+                  query.trimStart().startsWith("UPDATE ") &&
+                  query.includes("runners")
+                ) {
+                  return Effect.suspend(() => {
+                    if (failRefreshes) {
+                      return Effect.fail(
+                        new SqlError.SqlError({
+                          reason: new SqlError.ConnectionError({ cause: new Error("transient refresh failure") })
+                        })
+                      )
+                    }
+                    return Effect.tap(statement, () =>
+                      Effect.sync(() => {
+                        heartbeatsWhileGated++
+                      }))
+                  })
                 }
               }
               return statement
@@ -288,12 +305,21 @@ describe("SqlRunnerStorage", () => {
             }
           })
 
+        const loggerA = Logger.make<unknown, void>((options) => {
+          const message = Array.isArray(options.message) ? options.message[0] : options.message
+          if (message === "Shard lock storage is unhealthy") {
+            Deferred.doneUnsafe(refreshUnhealthy, Exit.void)
+          } else if (message === "Shard lock storage has recovered") {
+            Deferred.doneUnsafe(refreshRecovered, Exit.void)
+          }
+        })
+
         const PingEntity = Entity.make("PingEntity", [
           Rpc.make("Ping", { success: Schema.String })
         ])
         const entityLayer = PingEntity.toLayer({ Ping: () => Effect.succeed("pong") })
-        const makeRunner = (port: number, client: SqlClient.SqlClient) =>
-          entityLayer.pipe(
+        const makeRunner = (port: number, client: SqlClient.SqlClient, extraLogger?: Logger.Logger<unknown, void>) => {
+          const base = entityLayer.pipe(
             Layer.provideMerge(Sharding.layer),
             Layer.provide([
               SqlRunnerStorage.layerStorage({}),
@@ -313,6 +339,8 @@ describe("SqlRunnerStorage", () => {
               sendRetryInterval: 50
             }))
           )
+          return extraLogger ? base.pipe(Layer.provide(Logger.layer([extraLogger]))) : base
+        }
 
         const shard = ShardId.make("default", 1)
         const isRegistered = (address: string) =>
@@ -322,7 +350,7 @@ describe("SqlRunnerStorage", () => {
           )
 
         yield* Effect.gen(function*() {
-          const ctxA = yield* Layer.build(makeRunner(1234, wrapGated(baseClient)))
+          const ctxA = yield* Layer.build(makeRunner(1234, wrapGated(baseClient), loggerA))
           const shardingA = Context.get(ctxA, Sharding.Sharding)
           yield* Deferred.await(writeStarted)
 
@@ -346,11 +374,32 @@ describe("SqlRunnerStorage", () => {
           const makeClientB = yield* PingEntity.client.pipe(Effect.provide(ctxB))
           assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
 
-          // Verify A stays ineligible while the gate remains closed and heartbeats keep running.
-          const heartbeatsBefore = heartbeatsWhileGated
-          yield* Effect.sleep(1000)
-          assert.isAbove(heartbeatsWhileGated, heartbeatsBefore)
-          assert.isFalse(yield* isRegistered("localhost:1234"))
+          // Fail one periodic refresh through all its retries so A's health latch
+          // closes, then let the next refresh succeed while writeGate stays closed.
+          failRefreshes = true
+          yield* Deferred.await(refreshUnhealthy).pipe(
+            Effect.timeoutOrElse({
+              duration: "5 seconds",
+              orElse: () => Effect.die("runner A refresh did not transition to unhealthy")
+            })
+          )
+          failRefreshes = false
+          yield* Deferred.await(refreshRecovered).pipe(
+            Effect.timeoutOrElse({
+              duration: "5 seconds",
+              orElse: () => Effect.die("runner A refresh did not recover")
+            })
+          )
+
+          // A must stay unregistered and B must keep serving while the lease write is still gated.
+          const heartbeatsAfterRecovery = heartbeatsWhileGated
+          yield* Effect.sleep(600)
+          assert.isAbove(heartbeatsWhileGated, heartbeatsAfterRecovery)
+          assert.isFalse(
+            yield* isRegistered("localhost:1234"),
+            "runner A re-registered prematurely after refresh recovery while lease write was still gated"
+          )
+          assert.isTrue(shardingB.hasShardId(shard))
           assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
 
           // Open the gate; A should verify acquisition works and re-register without restarting.

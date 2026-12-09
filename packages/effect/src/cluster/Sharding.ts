@@ -891,7 +891,6 @@ const make = Effect.gen(function*() {
     const markShardLocksHealthy = Effect.suspend(() => {
       shardLocksFailingSince = undefined
       if (!shardLocksHealthyLatch.openUnsafe()) return Effect.void
-      clearAcquireFailure()
 
       MutableHashSet.clear(selfShards)
       MutableHashMap.forEach(shardAssignments, (runner, shardId) => {
