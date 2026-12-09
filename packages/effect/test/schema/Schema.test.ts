@@ -4340,9 +4340,30 @@ Expected a value between -2147483648 and 2147483647`
     })
 
     describe("Literals keys", () => {
-      it("deduplicates repeated literal keys", () => {
-        const schema = Schema.Record(Schema.Literals(["a", "a", "b"]), Schema.Number)
-        deepStrictEqual(schema.ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b"])
+      it("rejects numeric and string names for the same property", () => {
+        for (const keys of [[1, "1"], ["1", 1], [-0, "0"], ["0", -0]] as const) {
+          assert.throws(() => Schema.Record(Schema.Literals(keys), Schema.String), /Duplicate identifier/)
+          assert.throws(
+            () => Schema.Record(Schema.Enum({ first: keys[0], second: keys[1] }), Schema.String),
+            /Duplicate identifier/
+          )
+        }
+      })
+
+      it("deduplicates identical keys while preserving distinct names", () => {
+        const first = Symbol("key")
+        const second = Symbol("key")
+        const schema = Schema.Record(
+          Schema.Union([
+            Schema.Literals(["a", "a", "b", 1, 1, "01", "Symbol(key)"]),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(second)
+          ]),
+          Schema.String
+        )
+        const names = ["a", "b", 1, "01", "Symbol(key)", first, second]
+        deepStrictEqual(schema.ast.propertySignatures.map((property) => property.name), names)
       })
 
       it("Record(Literals, Number)", async () => {
@@ -5193,6 +5214,17 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("StructWithRest", () => {
+    it("rejects numeric and string names shared by independent schemas", () => {
+      for (const keys of [[1, "1"], ["1", 1]] as const) {
+        const first = Schema.Record(Schema.Literal(keys[0]), Schema.String)
+        for (const value of [Schema.String, Schema.FiniteFromString]) {
+          const second = Schema.Record(Schema.Literal(keys[1]), value)
+          assert.throws(() => Schema.StructWithRest(first, [second]), /Duplicate identifier/)
+          assert.throws(() => Schema.StructWithRest(Schema.Struct({}), [first, second]), /Duplicate identifier/)
+        }
+      }
+    })
+
     it("should throw an error if there are duplicate property signatures", () => {
       throws(
         () =>

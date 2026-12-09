@@ -3316,6 +3316,20 @@ export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   return new Union(members.map(getAST), options, undefined, checks)
 }
 
+// Compare JavaScript property keys without changing the stored names.
+function checkDuplicatePropertyNames(properties: ReadonlyArray<PropertySignature>): ReadonlyArray<PropertySignature> {
+  const seen = new Set<string | symbol>()
+  for (const property of properties) {
+    const name = property.name
+    const key = typeof name === "symbol" ? name : globalThis.String(name)
+    if (seen.has(key)) {
+      throw new Error(`Duplicate identifier: ${formatPropertyKey(name)}. ts(2300)`)
+    }
+    seen.add(key)
+  }
+  return properties
+}
+
 /** @internal */
 export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): Objects {
   if (ast.encoding || records.some((r) => r.encoding)) {
@@ -3325,16 +3339,11 @@ export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): O
   let indexSignatures = ast.indexSignatures
   let checks = ast.checks
   for (const record of records) {
-    for (const propertySignature of record.propertySignatures) {
-      if (propertySignatures.some((ps) => ps.name === propertySignature.name)) {
-        throw new Error(`Duplicate identifier: ${JSON.stringify(propertySignature.name)}. ts(2300)`)
-      }
-    }
     propertySignatures = propertySignatures.concat(record.propertySignatures)
     indexSignatures = indexSignatures.concat(record.indexSignatures)
     checks = combineChecks(checks, record.checks)
   }
-  return new Objects(propertySignatures, indexSignatures, undefined, checks)
+  return new Objects(checkDuplicatePropertyNames(propertySignatures), indexSignatures, undefined, checks)
 }
 
 /** @internal */
@@ -4646,7 +4655,7 @@ function parseParameter(ast: AST): {
 export function record(key: AST, value: AST): Objects {
   const { literals, parameters: indexSignatures } = parseParameter(key)
   return new Objects(
-    literals.map((literal) => new PropertySignature(literal, value)),
+    checkDuplicatePropertyNames(literals.map((literal) => new PropertySignature(literal, value))),
     indexSignatures.map((parameter) => new IndexSignature(parameter, value))
   )
 }
