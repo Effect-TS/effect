@@ -55,21 +55,18 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
    *
    * It returns an array of shards it was able to acquire.
    *
-   * Sharding stops waiting for an acquisition that runs longer than
-   * `shardLockExpiration` and interrupts it. Once the call has ended, Sharding
-   * releases the shards it reported, or every shard it asked for if it failed
-   * or was interrupted. If acquisitions keep failing past `shardLockExpiration`
-   * or too many abandoned acquisitions fail to end, Sharding stops starting new
-   * ones and unregisters the runner so peers can take its shards.
+   * `Sharding` interrupts an acquisition still running after
+   * `shardLockExpiration`. Once the call ends, it releases the shards the call
+   * returned, or every requested shard if the call failed or was interrupted.
+   * If acquisitions keep failing past `shardLockExpiration`, or too many
+   * interrupted acquisitions never end, the runner unregisters so peers can
+   * take its shards.
    *
-   * A storage that lets a lock operation outlive the call, as
-   * `SqlRunnerStorage` does, must order a subsequent `release` or `releaseAll`
-   * after the in-flight operation settles. This requires the underlying driver
-   * to keep an interrupted or failed write inside the operation until the
-   * database settles or cancels it; if a driver exits while a remote write or
-   * commit's outcome is unknown, or the operation never settles, a lock taken
-   * by it is not released until `shardLockExpiration` elapses or its session
-   * ends.
+   * A storage whose lock operation can outlive the call, as in
+   * `SqlRunnerStorage`, must run a later `release` or `releaseAll` after that
+   * operation settles. If the driver ends a write while its outcome is still
+   * unknown, or the operation never settles, a lock it took is held until
+   * `shardLockExpiration` elapses or its session ends.
    */
   readonly acquire: (
     address: RunnerAddress,
@@ -149,10 +146,8 @@ export interface Encoded {
 
   /**
    * Refresh the lock on the given shards and write the runner's heartbeat,
-   * returning the shards still locked. Empty refreshes must take the same path
-   * and cost as non-empty ones, since `Sharding` uses their success to detect
-   * lock recovery. With `heartbeat: false`, skip the heartbeat, as described
-   * on `RunnerStorage`.
+   * returning the shards still locked. Empty refreshes and `heartbeat: false`
+   * follow the contract described on `RunnerStorage`.
    */
   readonly refresh: (
     address: string,

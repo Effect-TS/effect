@@ -380,8 +380,8 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
         }),
         acquire: (address, shardIds) => {
           const requested = Array.from(shardIds)
-          // 1. First batch includes both X (retainedShard) and Y (reassignedShard):
-          //    take Y's real advisory lock, then fail before returning the result.
+          // The first batch with both shards takes the reassigned shard's
+          // advisory lock, then fails.
           if (
             step === "fail" &&
             requested.some((s) => Equal.equals(s, retainedShard)) &&
@@ -398,8 +398,7 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
               Effect.andThen(Effect.fail(new ClusterError.PersistenceError({ cause: "post-lock failure" })))
             )
           }
-          // 2. Partial retry while both X and Y are still assigned to A:
-          //    forward only non-Y shards (including X) and omit Y from the result.
+          // The retry acquires every shard but the reassigned one.
           if (
             step === "partial" &&
             requested.some((s) => Equal.equals(s, retainedShard)) &&
@@ -432,7 +431,7 @@ const failedAcquisitionReleaseTest = Effect.fnUntraced(
     assert.isFalse(shardingA.hasShardId(reassignedShard))
     assert.isAbove(sessions.length, 0)
 
-    // 3. Reassign Y to peer B after the partial retry succeeded without Y.
+    // The shard moves to the peer after the retry succeeded without it.
     includePeer = true
     yield* Deferred.await(peerObserved)
 

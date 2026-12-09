@@ -475,7 +475,7 @@ const make = Effect.gen(function*() {
           interrupt: MutableRef.get(isShutdown)
         })
       }
-      // let the acquisition loop check whether the handoff, abandoned cleanup, or probe can proceed
+      // wake the acquisition loop for a handoff, an abandoned acquisition, or a probe
       if (handoffLatch.isOpen() || abandonedAcquisitions.size > 0 || acquireFailure !== undefined) {
         activeShardsLatch.openUnsafe()
       }
@@ -631,14 +631,13 @@ const make = Effect.gen(function*() {
       yield* Effect.forkIn(syncSingletons, shardingScope)
     })
 
-    // Shards whose `acquire` failed without confirming whether storage took a
-    // lock. Released if they leave `selfShards`, during handoff, or on a bulk
-    // release, while preserving already-recorded holds.
+    // Shards whose `acquire` failed, so storage may hold their lock. Released
+    // once they leave `selfShards`, on handoff, or with a bulk release.
     const uncertainShards = MutableHashSet.empty<ShardId>()
-    // Bound nonsettling abandoned acquisitions and persistent acquisition
-    // failures so a broken acquire cannot accumulate fibers or keep peers from
-    // this runner's shards while heartbeats still succeed.
     const shardLockIntervalMillis = Duration.toMillis(shardLockInterval)
+    // A runner whose acquisitions keep failing, or leave this many abandoned
+    // calls running, withdraws so peers can take its shards while its
+    // heartbeats still succeed.
     const maxAbandonedAcquisitions = 2
     let acquireFailure: {
       readonly since: number
@@ -698,11 +697,10 @@ const make = Effect.gen(function*() {
     acquisitionsUnavailable = () =>
       abandonedAcquisitions.size >= maxAbandonedAcquisitions || isExpired(acquireFailure?.since)
     // Once an abandoned acquisition has ended, releases the shards it took, or
-    // every shard it asked for if it failed or was interrupted, unless this
-    // runner recorded them since. Waiting for the end means the release follows
-    // any lock the call took. It runs from the acquisition loop while no other
-    // acquisition is pending, and waits while any of the shards is being
-    // released, so it cannot drop a lock that a newer acquisition recorded.
+    // all it asked for if it failed, except those this runner recorded since.
+    // Waiting for the end orders the release after any lock the call took. It
+    // runs while no other acquisition is pending and none of the shards is
+    // being released, so it cannot drop a lock a newer acquisition recorded.
     const releaseAbandonedAcquisitions = () => {
       let released = false
       for (const [fiber, requested] of abandonedAcquisitions) {
@@ -812,10 +810,9 @@ const make = Effect.gen(function*() {
               "Shard acquisitions stopped making progress; withdrawing runner from shard assignments"
             )
           }
-          // While withdrawn, probe the failed shards together at the lock
-          // interval once abandoned fibers are below the cap and none are still
-          // releasing, so the runner only re-registers after every blocked
-          // shard can be acquired again.
+          // While withdrawn, probe every failed shard together at the lock
+          // interval, so the runner re-registers only once all of them can be
+          // acquired again.
           let probeReleasing = false
           if (expired) {
             for (const shardId of acquireFailure!.probeShards) {

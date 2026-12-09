@@ -162,47 +162,11 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
     "orders pool-only release after a delayed acquire whose lease write is gated inside storage",
     () =>
       Effect.gen(function*() {
-        const writeStarted = Deferred.makeUnsafe<void>()
-        const writeGate = Latch.makeUnsafe(false)
-        let gatedOnce = false
-        let writesExecuted = 0
-
+        const lockWrite = gateFirstLockInsert()
         const gatedClient = Layer.effect(
           SqlClient.SqlClient,
           Effect.gen(function*() {
-            const sql = yield* SqlClient.SqlClient
-            const wrap = (base: SqlClient.SqlClient): SqlClient.SqlClient => {
-              let proxy: SqlClient.SqlClient
-              proxy = new Proxy(base, {
-                apply(target, thisArg, args) {
-                  const statement = Reflect.apply(target, thisArg, args)
-                  if (statement && typeof statement.compile === "function") {
-                    const [query] = statement.compile()
-                    if (!gatedOnce && query.includes("INSERT INTO") && query.includes("locks")) {
-                      gatedOnce = true
-                      return Effect.uninterruptible(
-                        Deferred.succeed(writeStarted, void 0).pipe(
-                          Effect.andThen(writeGate.await),
-                          Effect.andThen(Effect.sync(() => {
-                            writesExecuted++
-                          })),
-                          Effect.andThen(statement)
-                        )
-                      )
-                    }
-                  }
-                  return statement
-                },
-                get(target, property, receiver) {
-                  if (property === "withoutTransforms") {
-                    return () => wrap(target.withoutTransforms())
-                  }
-                  return Reflect.get(target, property, receiver)
-                }
-              })
-              return proxy
-            }
-            return wrap(sql)
+            return interceptStatements(yield* SqlClient.SqlClient, lockWrite.intercept)
           })
         ).pipe(Layer.provide(PgliteClient.layer()))
 
@@ -215,34 +179,28 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
           yield* storage.register(Runner.make({ address: addressA, groups: ["default"], weight: 1 }), true)
           yield* storage.register(Runner.make({ address: addressB, groups: ["default"], weight: 1 }), true)
 
-          // Start acquire; its lease INSERT blocks uninterruptibly on writeGate
-          // before acquiring PGlite's connection, so a concurrent release can
-          // reach the database immediately if storage does not order them.
+          // The lease INSERT blocks before it takes PGlite's connection, so a
+          // release that storage did not order would reach the database first.
           const acquireFiber = yield* storage.acquire(addressA, [shard]).pipe(
             Effect.forkChild({ startImmediately: true })
           )
-          yield* Deferred.await(writeStarted)
+          yield* Deferred.await(lockWrite.started)
+          // The acquire fails at its 500 ms deadline with the write still gated.
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(acquireFiber)))
 
-          // Acquire hits its 500 ms deadline and exits while the lease write is still gated.
-          const acquireExit = yield* Fiber.await(acquireFiber)
-          assert.isTrue(Exit.isFailure(acquireExit))
-
-          // Start release while the delayed lease write is still gated; it must
-          // not complete before the delayed write has run and been undone.
           const releaseFiber = yield* storage.release(addressA, shard).pipe(
             Effect.forkChild({ startImmediately: true })
           )
           yield* Effect.sleep(100)
           assert.strictEqual(releaseFiber.pollUnsafe(), undefined)
 
-          // Unblock the delayed write so it commits the lease row, then verify
-          // release completes after it and a peer can acquire the shard immediately.
-          yield* writeGate.open
+          // The release follows the delayed write, so a peer can take the shard.
+          yield* lockWrite.gate.open
           yield* Fiber.join(releaseFiber)
-          assert.strictEqual(writesExecuted, 1)
+          assert.strictEqual(lockWrite.writes(), 1)
           assert.deepStrictEqual(yield* storage.acquire(addressB, [shard]), [shard])
         }).pipe(
-          Effect.ensuring(writeGate.open),
+          Effect.ensuring(lockWrite.gate.open),
           Effect.timeout("10 seconds"),
           Effect.provide(SqlRunnerStorage.layer.pipe(
             Layer.provide(gatedClient),
@@ -260,66 +218,39 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
     "withdraws a runner whose SQL lease write stays gated past expiration and recovers once it clears",
     () =>
       Effect.gen(function*() {
-        const writeStarted = Deferred.makeUnsafe<void>()
-        const writeGate = Latch.makeUnsafe(false)
-        let gatedOnce = false
+        const lockWrite = gateFirstLockInsert()
         let heartbeatsWhileGated = 0
         let failRefreshes = false
         const refreshUnhealthy = Deferred.makeUnsafe<void>()
         const refreshRecovered = Deferred.makeUnsafe<void>()
 
-        const baseCtx = yield* Layer.build(PgliteClient.layer())
-        const baseClient = Context.get(baseCtx, SqlClient.SqlClient)
-        yield* Layer.build(Layer.mergeAll(
-          SqlRunnerStorage.layerMigrations({}),
-          SqlMessageStorage.layerMigrations({})
-        ).pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, baseClient))))
-
-        const wrapGated = (base: SqlClient.SqlClient): SqlClient.SqlClient =>
-          new Proxy(base, {
-            apply(target, thisArg, args) {
-              const statement = Reflect.apply(target, thisArg, args)
-              if (statement && typeof statement.compile === "function") {
-                const [query] = statement.compile()
-                if (!gatedOnce && query.includes("INSERT INTO") && query.includes("locks")) {
-                  gatedOnce = true
-                  return Effect.uninterruptible(
-                    Deferred.succeed(writeStarted, void 0).pipe(
-                      Effect.andThen(writeGate.await),
-                      Effect.andThen(statement)
-                    )
-                  )
-                }
-                if (
-                  gatedOnce &&
-                  !Latch.isOpen(writeGate) &&
-                  query.trimStart().startsWith("UPDATE ") &&
-                  query.includes("runners")
-                ) {
-                  return Effect.suspend(() => {
-                    if (failRefreshes) {
-                      return Effect.fail(
-                        new SqlError.SqlError({
-                          reason: new SqlError.ConnectionError({ cause: new Error("transient refresh failure") })
-                        })
-                      )
-                    }
-                    return Effect.tap(statement, () =>
-                      Effect.sync(() => {
-                        heartbeatsWhileGated++
-                      }))
-                  })
-                }
-              }
-              return statement
-            },
-            get(target, property, receiver) {
-              if (property === "withoutTransforms") {
-                return () => wrapGated(target.withoutTransforms())
-              }
-              return Reflect.get(target, property, receiver)
-            }
-          })
+        const baseClient = yield* migratedClient
+        // While the lease write is gated, runner A's heartbeats are counted, or
+        // fail on demand.
+        const clientA = interceptStatements(baseClient, (query, statement) => {
+          const gated = lockWrite.intercept(query, statement)
+          if (gated) return gated
+          if (
+            !Deferred.isDoneUnsafe(lockWrite.started) ||
+            Latch.isOpen(lockWrite.gate) ||
+            !query.trimStart().startsWith("UPDATE ") ||
+            !query.includes("runners")
+          ) {
+            return undefined
+          }
+          return Effect.suspend(() =>
+            failRefreshes
+              ? Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.ConnectionError({ cause: new Error("transient refresh failure") })
+                })
+              )
+              : Effect.tap(statement, () =>
+                Effect.sync(() => {
+                  heartbeatsWhileGated++
+                }))
+          )
+        })
 
         const loggerA = Logger.make<unknown, void>((options) => {
           const message = Array.isArray(options.message) ? options.message[0] : options.message
@@ -330,68 +261,34 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
           }
         })
 
-        const PingEntity = Entity.make("PingEntity", [
-          Rpc.make("Ping", { success: Schema.String })
-        ])
-        const entityLayer = PingEntity.toLayer({ Ping: () => Effect.succeed("pong") })
-        const makeRunner = (port: number, client: SqlClient.SqlClient, extraLogger?: Logger.Logger<unknown, void>) => {
-          const base = entityLayer.pipe(
-            Layer.provideMerge(Sharding.layer),
-            Layer.provide([
-              SqlRunnerStorage.layerStorage({}),
-              RunnerHealth.layerNoop,
-              Runners.layerNoop
-            ]),
-            Layer.provide(SqlMessageStorage.layerStorage({})),
-            Layer.provide([Layer.succeed(SqlClient.SqlClient, client), Digest.layerWebCrypto]),
-            Layer.provide(ShardingConfig.layer({
-              runnerAddress: Option.some(RunnerAddress.make("localhost", port)),
-              shardsPerGroup: 1,
-              shardLockExpiration: 1500,
-              shardLockRefreshInterval: 500,
-              refreshAssignmentsInterval: 100,
-              entityMessagePollInterval: 50,
-              entityTerminationTimeout: 0,
-              sendRetryInterval: 50
-            }))
-          )
-          return extraLogger ? base.pipe(Layer.provide(Logger.layer([extraLogger]))) : base
-        }
-
         const shard = ShardId.make("default", 1)
-        const isRegistered = (address: string) =>
-          Effect.map(
-            baseClient<{ readonly address: string }>`SELECT address FROM cluster_runners WHERE address = ${address}`,
-            (rows) => rows.length > 0
-          )
+        const registeredA = isRegistered(baseClient, "localhost:1234")
 
         yield* Effect.gen(function*() {
-          const ctxA = yield* Layer.build(makeRunner(1234, wrapGated(baseClient), loggerA))
+          const ctxA = yield* Layer.build(pingRunner(1234, 1, clientA).pipe(Layer.provide(Logger.layer([loggerA]))))
           const shardingA = Context.get(ctxA, Sharding.Sharding)
-          yield* Deferred.await(writeStarted)
+          yield* Deferred.await(lockWrite.started)
 
           const scopeB = yield* Scope.make()
-          const ctxB = yield* Layer.buildWithScope(makeRunner(5678, baseClient), scopeB).pipe(
-            Effect.onError(() => Scope.close(scopeB, Exit.void))
-          )
           yield* Effect.addFinalizer(() => Scope.close(scopeB, Exit.void))
+          const ctxB = yield* Layer.buildWithScope(pingRunner(5678, 1, baseClient), scopeB)
           const shardingB = Context.get(ctxB, Sharding.Sharding)
 
-          // Keep writeGate closed across multiple expirations while A's heartbeats succeed.
-          const takeoverDeadline = Date.now() + 6000
-          while (!shardingB.hasShardId(shard) && Date.now() < takeoverDeadline) {
-            yield* Effect.sleep(50)
-          }
+          // The gate stays closed across several expirations while A's heartbeats succeed.
+          yield* eventually(
+            Effect.sync(() => shardingB.hasShardId(shard)),
+            "peer B did not take over while A's lease write stayed gated",
+            6000
+          )
           assert.isAbove(heartbeatsWhileGated, 0, "expected runner A heartbeats to keep succeeding")
           assert.isFalse(shardingA.hasShardId(shard))
-          assert.isFalse(yield* isRegistered("localhost:1234"))
-          assert.isTrue(shardingB.hasShardId(shard), "peer B did not take over while A's lease write stayed gated")
+          assert.isFalse(yield* registeredA)
 
           const makeClientB = yield* PingEntity.client.pipe(Effect.provide(ctxB))
           assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
 
-          // Fail one periodic refresh through all its retries so A's health latch
-          // closes, then let the next refresh succeed while writeGate stays closed.
+          // One periodic refresh fails through all its retries, closing A's
+          // health latch, and the next succeeds with the gate still closed.
           failRefreshes = true
           yield* Deferred.await(refreshUnhealthy).pipe(
             Effect.timeoutOrElse({
@@ -407,36 +304,29 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
             })
           )
 
-          // A must stay unregistered and B must keep serving while the lease write is still gated.
+          // A stays unregistered and B keeps serving.
           const heartbeatsAfterRecovery = heartbeatsWhileGated
           yield* Effect.sleep(600)
           assert.isAbove(heartbeatsWhileGated, heartbeatsAfterRecovery)
           assert.isFalse(
-            yield* isRegistered("localhost:1234"),
-            "runner A re-registered prematurely after refresh recovery while lease write was still gated"
+            yield* registeredA,
+            "runner A re-registered after refresh recovery while its lease write was still gated"
           )
           assert.isTrue(shardingB.hasShardId(shard))
           assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
 
-          // Open the gate; A should verify acquisition works and re-register without restarting.
-          yield* writeGate.open
-          const reregisterDeadline = Date.now() + 5000
-          while (!(yield* isRegistered("localhost:1234")) && Date.now() < reregisterDeadline) {
-            yield* Effect.sleep(50)
-          }
-          assert.isTrue(yield* isRegistered("localhost:1234"), "runner A did not re-register after gate opened")
-
-          // Stop B and verify A takes over and serves requests without restarting A.
+          // With the gate open, A re-registers and takes over once B stops.
+          yield* lockWrite.gate.open
+          yield* eventually(registeredA, "runner A did not re-register after gate opened")
           yield* Scope.close(scopeB, Exit.void)
-          const recoverDeadline = Date.now() + 5000
-          while (!shardingA.hasShardId(shard) && Date.now() < recoverDeadline) {
-            yield* Effect.sleep(50)
-          }
-          assert.isTrue(shardingA.hasShardId(shard), "runner A did not acquire shard after peer B stopped")
+          yield* eventually(
+            Effect.sync(() => shardingA.hasShardId(shard)),
+            "runner A did not acquire shard after peer B stopped"
+          )
           const makeClientA = yield* PingEntity.client.pipe(Effect.provide(ctxA))
           assert.strictEqual(yield* makeClientA("1").Ping(), "pong")
         }).pipe(
-          Effect.ensuring(writeGate.open),
+          Effect.ensuring(lockWrite.gate.open),
           Effect.scoped
         )
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
@@ -453,92 +343,39 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
         const ring = HashRing.make<RunnerAddress.RunnerAddress>()
         HashRing.add(ring, addressA, { weight: 1 })
         HashRing.add(ring, addressB, { weight: 1 })
-        const twoRunnerAssignments = HashRing.getShards(ring, shardsPerGroup)!
-        const shardsForA = twoRunnerAssignments.flatMap((addr, i) =>
+        const shardsForA = HashRing.getShards(ring, shardsPerGroup)!.flatMap((addr, i) =>
           Equal.equals(addr, addressA) ? [ShardId.make("default", i + 1)] : []
         )
         assert.isAtLeast(shardsForA.length, 2)
-        const shardX = shardsForA[0]
-        const shardY = shardsForA[1]
+        const [shardX, shardY] = shardsForA
+        const hasBoth = (shards: ReadonlyArray<ShardId.ShardId>) =>
+          shards.some((s) => Equal.equals(s, shardX)) && shards.some((s) => Equal.equals(s, shardY))
+
         const shardYKey = shardY.toString()
-
-        const writeStartedY = Deferred.makeUnsafe<void>()
-        const writeGateY = Latch.makeUnsafe(false)
-        let gatedY = false
-
-        const baseCtx = yield* Layer.build(PgliteClient.layer())
-        const baseClient = Context.get(baseCtx, SqlClient.SqlClient)
-        yield* Layer.build(Layer.mergeAll(
-          SqlRunnerStorage.layerMigrations({}),
-          SqlMessageStorage.layerMigrations({})
-        ).pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, baseClient))))
-
-        const wrapGatedY = (base: SqlClient.SqlClient): SqlClient.SqlClient =>
-          new Proxy(base, {
-            apply(target, thisArg, args) {
-              const statement = Reflect.apply(target, thisArg, args)
-              if (statement && typeof statement.compile === "function") {
-                const [query] = statement.compile()
-                if (!gatedY && query.includes("INSERT INTO") && query.includes("locks") && query.includes(shardYKey)) {
-                  gatedY = true
-                  return Effect.uninterruptible(
-                    Deferred.succeed(writeStartedY, void 0).pipe(
-                      Effect.andThen(writeGateY.await),
-                      Effect.andThen(statement)
-                    )
-                  )
-                }
-              }
-              return statement
-            },
-            get(target, property, receiver) {
-              if (property === "withoutTransforms") {
-                return () => wrapGatedY(target.withoutTransforms())
-              }
-              return Reflect.get(target, property, receiver)
-            }
-          })
-
-        const PingEntity = Entity.make("PingEntity", [
-          Rpc.make("Ping", { success: Schema.String })
-        ])
-        const entityLayer = PingEntity.toLayer({ Ping: () => Effect.succeed("pong") })
-        const configFor = (port: number) =>
-          ShardingConfig.layer({
-            runnerAddress: Option.some(RunnerAddress.make("localhost", port)),
-            shardsPerGroup,
-            shardLockExpiration: 1500,
-            shardLockRefreshInterval: 500,
-            refreshAssignmentsInterval: 100,
-            entityMessagePollInterval: 50,
-            entityTerminationTimeout: 0,
-            sendRetryInterval: 50
-          })
-
-        const isRegistered = (address: string) =>
-          Effect.map(
-            baseClient<{ readonly address: string }>`SELECT address FROM cluster_runners WHERE address = ${address}`,
-            (rows) => rows.length > 0
-          )
+        const lockWriteY = gateFirstLockInsert((query) => query.includes(shardYKey))
+        const baseClient = yield* migratedClient
+        const registeredA = isRegistered(baseClient, "localhost:1234")
 
         yield* Effect.gen(function*() {
-          // Leave an in-flight SQL mutation gated on shard Y only. With both
-          // runners active, A is assigned [X, Y, ...] with X before Y, so the
-          // batch times out on Y while X itself is unblocked.
+          // Leave a lease write for shard Y gated in storage. With both runners
+          // active, A is assigned X before Y, so its batch times out on Y while
+          // X is unblocked.
           const storageACtx = yield* Layer.build(
             SqlRunnerStorage.layerStorage({}).pipe(
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, wrapGatedY(baseClient))),
-              Layer.provide(configFor(1234))
+              Layer.provide(
+                Layer.succeed(SqlClient.SqlClient, interceptStatements(baseClient, lockWriteY.intercept))
+              ),
+              Layer.provide(clusterConfig(1234, shardsPerGroup))
             )
           )
           const storageA = Context.get(storageACtx, RunnerStorage.RunnerStorage)
           const blockedY = yield* storageA.acquire(addressA, [shardY]).pipe(
             Effect.forkChild({ startImmediately: true })
           )
-          yield* Deferred.await(writeStartedY)
+          yield* Deferred.await(lockWriteY.started)
           assert.isTrue(Exit.isFailure(yield* Fiber.await(blockedY)))
 
-          const batchFailed = Deferred.makeUnsafe<ReadonlyArray<ShardId.ShardId>>()
+          const batchFailed = Deferred.makeUnsafe<void>()
           let recordProbes = false
           const probes: Array<ReadonlyArray<ShardId.ShardId>> = []
           const observedStorageA = RunnerStorage.RunnerStorage.of({
@@ -552,103 +389,180 @@ describe("SqlRunnerStorage", { concurrent: false }, () => {
                   if (isProbe) recordProbes = false
                   return Effect.void
                 }),
-                Effect.tapError(() => {
-                  const xIdx = requested.findIndex((s) => Equal.equals(s, shardX))
-                  const yIdx = requested.findIndex((s) => Equal.equals(s, shardY))
-                  return xIdx >= 0 && yIdx > xIdx ? Deferred.succeed(batchFailed, requested) : Effect.void
-                })
+                Effect.tapError(() => hasBoth(requested) ? Deferred.succeed(batchFailed, void 0) : Effect.void)
               )
             }
           })
 
-          const runnerALayer = entityLayer.pipe(
-            Layer.provideMerge(Sharding.layer),
-            Layer.provide([
-              Layer.succeed(RunnerStorage.RunnerStorage, observedStorageA),
-              RunnerHealth.layerNoop,
-              Runners.layerNoop
-            ]),
-            Layer.provide(SqlMessageStorage.layerStorage({})),
-            Layer.provide([Layer.succeed(SqlClient.SqlClient, baseClient), Digest.layerWebCrypto]),
-            Layer.provide(configFor(1234))
+          const ctxA = yield* Layer.build(
+            pingRunner(
+              1234,
+              shardsPerGroup,
+              baseClient,
+              Layer.succeed(RunnerStorage.RunnerStorage, observedStorageA)
+            )
           )
-          const runnerBLayer = entityLayer.pipe(
-            Layer.provideMerge(Sharding.layer),
-            Layer.provide([
-              SqlRunnerStorage.layerStorage({}),
-              RunnerHealth.layerNoop,
-              Runners.layerNoop
-            ]),
-            Layer.provide(SqlMessageStorage.layerStorage({})),
-            Layer.provide([Layer.succeed(SqlClient.SqlClient, baseClient), Digest.layerWebCrypto]),
-            Layer.provide(configFor(5678))
-          )
-
-          const ctxA = yield* Layer.build(runnerALayer)
           const shardingA = Context.get(ctxA, Sharding.Sharding)
           const scopeB = yield* Scope.make()
-          const ctxB = yield* Layer.buildWithScope(runnerBLayer, scopeB).pipe(
-            Effect.onError(() => Scope.close(scopeB, Exit.void))
-          )
           yield* Effect.addFinalizer(() => Scope.close(scopeB, Exit.void))
+          const ctxB = yield* Layer.buildWithScope(pingRunner(5678, shardsPerGroup, baseClient), scopeB)
           const shardingB = Context.get(ctxB, Sharding.Sharding)
 
-          // Verify A failed on a batch containing X before Y.
           yield* Deferred.await(batchFailed).pipe(
             Effect.timeoutOrElse({
               duration: "5 seconds",
-              orElse: () => Effect.die("runner A never failed on a batch with X before Y")
+              orElse: () => Effect.die("runner A never failed on a batch with X and Y")
             })
           )
 
-          // Wait for A to withdraw and B to take both X and Y.
-          const takeoverDeadline = Date.now() + 6000
-          while (!(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY)) && Date.now() < takeoverDeadline) {
-            yield* Effect.sleep(50)
-          }
-          assert.isTrue(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY), "peer B did not take both shards")
-          assert.isFalse(yield* isRegistered("localhost:1234"), "runner A did not withdraw")
+          // A withdraws and B takes both X and Y.
+          yield* eventually(
+            Effect.sync(() => shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY)),
+            "peer B did not take both shards",
+            6000
+          )
+          assert.isFalse(yield* registeredA, "runner A did not withdraw")
           recordProbes = true
 
-          // Stay withdrawn across multiple probe intervals while Y remains gated
-          // (probing X alone must not re-admit A).
+          // A stays withdrawn across several probe intervals while Y is gated.
+          // Probing X alone must not re-admit it.
           for (let i = 0; i < 15; i++) {
             yield* Effect.sleep(100)
-            assert.isFalse(
-              yield* isRegistered("localhost:1234"),
-              "runner A re-registered while shard Y was still blocked"
-            )
+            assert.isFalse(yield* registeredA, "runner A re-registered while shard Y was still blocked")
           }
           assert.isTrue(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY))
 
-          // Open Y's gate; A should now recover, re-register, and serve after B stops.
-          yield* writeGateY.open
-          const reregisterDeadline = Date.now() + 5000
-          while (!(yield* isRegistered("localhost:1234")) && Date.now() < reregisterDeadline) {
-            yield* Effect.sleep(50)
-          }
-          assert.isTrue(yield* isRegistered("localhost:1234"), "runner A did not re-register after shard Y recovered")
+          // With Y's gate open, A re-registers, and serves once B stops.
+          yield* lockWriteY.gate.open
+          yield* eventually(registeredA, "runner A did not re-register after shard Y recovered")
           assert.isAbove(probes.length, 0, "runner A never ran a recovery probe")
           for (const probe of probes) {
-            assert.isTrue(
-              probe.some((s) => Equal.equals(s, shardX)) && probe.some((s) => Equal.equals(s, shardY)),
-              `expected recovery probe to request both ${shardX} and ${shardY}`
-            )
+            assert.isTrue(hasBoth(probe), `expected recovery probe to request both ${shardX} and ${shardY}`)
           }
 
           yield* Scope.close(scopeB, Exit.void)
-          const recoverDeadline = Date.now() + 5000
-          while (!(shardingA.hasShardId(shardX) && shardingA.hasShardId(shardY)) && Date.now() < recoverDeadline) {
-            yield* Effect.sleep(50)
-          }
-          assert.isTrue(shardingA.hasShardId(shardX) && shardingA.hasShardId(shardY))
+          yield* eventually(
+            Effect.sync(() => shardingA.hasShardId(shardX) && shardingA.hasShardId(shardY)),
+            "runner A did not acquire both shards after peer B stopped"
+          )
           const makeClientA = yield* PingEntity.client.pipe(Effect.provide(ctxA))
           assert.strictEqual(yield* makeClientA("1").Ping(), "pong")
         }).pipe(
-          Effect.ensuring(writeGateY.open),
+          Effect.ensuring(lockWriteY.gate.open),
           Effect.scoped
         )
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     { timeout: 45_000 }
   )
 })
+
+// Replaces each statement `intercept` returns an effect for, given its SQL.
+const interceptStatements = (
+  base: SqlClient.SqlClient,
+  intercept: (
+    query: string,
+    statement: Effect.Effect<unknown, SqlError.SqlError>
+  ) => Effect.Effect<unknown, SqlError.SqlError> | undefined
+): SqlClient.SqlClient =>
+  new Proxy(base, {
+    apply(target, thisArg, args) {
+      const statement = Reflect.apply(target, thisArg, args)
+      if (statement && typeof statement.compile === "function") {
+        return intercept(statement.compile()[0], statement) ?? statement
+      }
+      return statement
+    },
+    get(target, property, receiver) {
+      if (property === "withoutTransforms") {
+        return () => interceptStatements(target.withoutTransforms(), intercept)
+      }
+      return Reflect.get(target, property, receiver)
+    }
+  })
+
+// Holds the first lock INSERT that `match` accepts until `gate` opens,
+// ignoring interruption.
+const gateFirstLockInsert = (match: (query: string) => boolean = () => true) => {
+  const started = Deferred.makeUnsafe<void>()
+  const gate = Latch.makeUnsafe(false)
+  let gated = false
+  let writes = 0
+  return {
+    started,
+    gate,
+    // gated writes that went on to run
+    writes: () => writes,
+    intercept: (query: string, statement: Effect.Effect<unknown, SqlError.SqlError>) => {
+      if (gated || !query.includes("INSERT INTO") || !query.includes("locks") || !match(query)) return undefined
+      gated = true
+      return Effect.uninterruptible(
+        Deferred.succeed(started, void 0).pipe(
+          Effect.andThen(gate.await),
+          Effect.andThen(Effect.sync(() => {
+            writes++
+          })),
+          Effect.andThen(statement)
+        )
+      )
+    }
+  }
+}
+
+// A PGlite client with the cluster tables, shared by a test's runners.
+const migratedClient = Effect.gen(function*() {
+  const client = Context.get(yield* Layer.build(PgliteClient.layer()), SqlClient.SqlClient)
+  yield* Layer.build(
+    Layer.mergeAll(SqlRunnerStorage.layerMigrations({}), SqlMessageStorage.layerMigrations({})).pipe(
+      Layer.provide(Layer.succeed(SqlClient.SqlClient, client))
+    )
+  )
+  return client
+})
+
+const isRegistered = (client: SqlClient.SqlClient, address: string) =>
+  Effect.map(
+    client<{ readonly address: string }>`SELECT address FROM cluster_runners WHERE address = ${address}`,
+    (rows) => rows.length > 0
+  )
+
+const eventually = Effect.fnUntraced(function*<E>(
+  condition: Effect.Effect<boolean, E>,
+  message: string,
+  millis = 5000
+) {
+  const deadline = Date.now() + millis
+  while (!(yield* condition) && Date.now() < deadline) {
+    yield* Effect.sleep(50)
+  }
+  assert.isTrue(yield* condition, message)
+})
+
+const PingEntity = Entity.make("PingEntity", [
+  Rpc.make("Ping", { success: Schema.String })
+])
+
+const clusterConfig = (port: number, shardsPerGroup: number) =>
+  ShardingConfig.layer({
+    runnerAddress: Option.some(RunnerAddress.make("localhost", port)),
+    shardsPerGroup,
+    shardLockExpiration: 1500,
+    shardLockRefreshInterval: 500,
+    refreshAssignmentsInterval: 100,
+    entityMessagePollInterval: 50,
+    entityTerminationTimeout: 0,
+    sendRetryInterval: 50
+  })
+
+const pingRunner = (
+  port: number,
+  shardsPerGroup: number,
+  client: SqlClient.SqlClient,
+  runnerStorage: ReturnType<typeof SqlRunnerStorage.layerStorage> = SqlRunnerStorage.layerStorage({})
+) =>
+  PingEntity.toLayer({ Ping: () => Effect.succeed("pong") }).pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide([runnerStorage, RunnerHealth.layerNoop, Runners.layerNoop]),
+    Layer.provide(SqlMessageStorage.layerStorage({})),
+    Layer.provide([Layer.succeed(SqlClient.SqlClient, client), Digest.layerWebCrypto]),
+    Layer.provide(clusterConfig(port, shardsPerGroup))
+  )

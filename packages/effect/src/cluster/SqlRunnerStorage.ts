@@ -296,8 +296,8 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       `.values
   })
 
-  // Keep runner heartbeats off the MySQL advisory session (vtgate async
-  // heartbeat), and so out of the lock connection's queue.
+  // Ordinary queries can start vtgate's asynchronous lock heartbeat, so the
+  // runner heartbeat stays off the MySQL advisory-lock session.
   const heartbeatOnPool = sql.onDialectOrElse({
     mysql: () => !disableAdvisoryLocks,
     orElse: () => false
@@ -599,10 +599,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   const lockConnPermit = Semaphore.makeUnsafe(1)
   const lockMutationPermit = Semaphore.makeUnsafe(1)
 
-  // Lock mutations whose SQL fiber is still running after a deadline or caller
-  // interruption. Conflicting mutations for the same runner and shard wait for
-  // them to exit first, so a delayed write cannot overtake a later release or
-  // acquisition.
+  // Lock mutations still running after their deadline or caller gave up. A
+  // later mutation for the same runner and shard waits for them to exit, so a
+  // delayed write cannot land after it.
   type MutationTarget = string | ReadonlyArray<string> | undefined
   interface InFlightMutation {
     readonly address: string
@@ -763,7 +762,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
             ? Effect.succeed(
               shardIds.length === 1
                 ? (exit.value.has(shardIds[0]) ? shardIds : Arr.empty())
-                : shardIds.filter((shardId) => exit.value.has(shardId))
+                : shardIds.filter((shardId) =>
+                  exit.value.has(shardId)
+                )
             )
             : Effect.fail(new PersistenceError({ cause: Cause.squash(exit.cause) }))))
       : withDeadline(refreshShards(address, shardIds)).pipe(PersistenceError.refail)
