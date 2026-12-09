@@ -321,14 +321,8 @@ export const makeUnavailable = (
   dates: ReadonlyArray<DateTime.DateTime> | undefined
 ): (date: DateTime.Utc) => boolean => {
   if (dates === undefined || dates.length === 0) return neverUnavailable
-  let set: Set<number> | undefined
-  return (date) => {
-    if (set === undefined) {
-      set = new Set<number>()
-      for (const d of dates) set.add(toDay(d).epochMilliseconds)
-    }
-    return set.has(date.epochMilliseconds)
-  }
+  const days = new Set(dates.map((date) => toDay(date).epochMilliseconds))
+  return (date) => days.has(date.epochMilliseconds)
 }
 
 interface FocusContext extends CalendarWindow {
@@ -449,32 +443,23 @@ export const syncMonthPhase = (
   }
 }
 
+// The first available shown day after `from`, else the last one before it.
 const nearestAvailable = (
   context: FocusContext,
   from: DateTime.Utc
 ): DateTime.Utc | null => {
-  const first = context.min === null
-    ? context.monthStart
-    : DateTime.max(context.monthStart, context.min)
-  const last = context.max === null
-    ? endOfMonth(context.lastMonth)
-    : DateTime.min(endOfMonth(context.lastMonth), context.max)
-  if (DateTime.isGreaterThan(first, last)) return null
+  const last = endOfMonth(context.lastMonth)
+  let before: DateTime.Utc | null = null
   for (
-    let day = DateTime.max(DateTime.add(from, { days: 1 }), first);
+    let day = context.monthStart;
     DateTime.isLessThanOrEqualTo(day, last);
     day = DateTime.add(day, { days: 1 })
   ) {
-    if (!context.unavailable(day)) return day
+    if (isOutOfRange(day, context.min, context.max) || context.unavailable(day)) continue
+    if (DateTime.isGreaterThan(day, from)) return day
+    before = day
   }
-  for (
-    let day = DateTime.min(DateTime.add(from, { days: -1 }), last);
-    DateTime.isGreaterThanOrEqualTo(day, first);
-    day = DateTime.add(day, { days: -1 })
-  ) {
-    if (!context.unavailable(day)) return day
-  }
-  return null
+  return before
 }
 
 export const tabStopOf = (
@@ -483,21 +468,12 @@ export const tabStopOf = (
   focused: boolean,
   context: FocusContext
 ): DateTime.Utc | null => {
+  const isPreferred = (day: DateTime.Utc) => context.preferred !== null && sameDay(day, context.preferred)
   const stop = rendered(
     context,
-    picked !== null &&
-      context.preferred !== null &&
-      sameDay(picked, context.preferred)
-      ? picked
-      : focusedDay
+    !focused && picked !== null && isPreferred(picked) ? picked : focusedDay
   ) ?? focusInGrid(context, focusedDay)
-  if (
-    stop === null ||
-    focused ||
-    !context.unavailable(stop) ||
-    (context.preferred !== null && sameDay(stop, context.preferred))
-  ) {
-    return stop
-  }
-  return nearestAvailable(context, stop) ?? stop
+  return stop === null || focused || !context.unavailable(stop) || isPreferred(stop)
+    ? stop
+    : nearestAvailable(context, stop) ?? stop
 }

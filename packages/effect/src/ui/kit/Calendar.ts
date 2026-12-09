@@ -255,10 +255,10 @@ export type CalendarWeekday = CalendarWeekdayName
  *   another zoned `DateTime`.
  * - `min` and `max`: optional inclusive date bounds. Days outside the range
  *   are natively `disabled` and keyboard focus clamps to the bounds.
- * - `unavailable`: optional list of unavailable dates. Normalized with
- *   `DateTime.removeTime`. Unavailable days render with `aria-disabled="true"`
- *   and `data-unavailable`, emit nothing when pressed, and are skipped for
- *   the unfocused tab stop unless selected or no shown day is available.
+ * - `unavailable`: optional list of unavailable dates, normalized with
+ *   `DateTime.removeTime`. Unavailable days render with
+ *   `aria-disabled="true"` and `data-unavailable` and emit nothing when
+ *   pressed.
  * - `firstDayOfWeek`: `0` (Sunday) to `6` (Saturday). Defaults to the
  *   locale's first day via `Intl.Locale#getWeekInfo` (including a `-u-fw-`
  *   extension), or Monday (`1`) when unavailable.
@@ -577,12 +577,7 @@ export const Calendar = Html.component({
     const { max, min, monthStart, preferred: value, today, weekStartsOn } = context
     const weekdays = weekdayNames(props.locale, weekStartsOn)
     const phase = syncMonthPhase(model, context)
-    const tabStop = tabStopOf(
-      phase.focusedDay,
-      phase.focused ? null : model.pickedDay,
-      phase.focused,
-      context
-    )
+    const tabStop = tabStopOf(phase.focusedDay, model.pickedDay, phase.focused, context)
     const fullDate = fullDateFormatter(props.locale)
     const isSelected = (date: DateTime.Utc) => value !== null && sameDay(date, value)
     const state = {
