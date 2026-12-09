@@ -609,11 +609,8 @@ class RegistryImpl implements AtomRegistry {
     let entry = this.timeoutBuckets.get(bucket)
     if (entry === undefined) {
       const handle = setTimeout(() => this.sweepBucket(bucket), bucket - Date.now()) as any
-      ;(handle as { unref?: () => void }).unref?.()
-      entry = [
-        new Set<NodeImpl<any>>(),
-        handle
-      ]
+      handle.unref?.()
+      entry = [new Set<NodeImpl<any>>(), handle]
       this.timeoutBuckets.set(bucket, entry)
     }
     entry[0].add(node)
