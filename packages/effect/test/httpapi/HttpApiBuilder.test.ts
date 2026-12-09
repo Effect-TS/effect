@@ -104,7 +104,9 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
       assert.include(error.message, "lastName")
     }))
 
-  const Create = HttpApiEndpoint.post("create", "/users", { payload: Person })
+  const Create = HttpApiEndpoint.post("create", "/users", {
+    payload: Schema.Struct({ firstName: Schema.Literal("Ada"), lastName: Schema.String })
+  })
   const Api = HttpApi.make("Api").add(HttpApiGroup.make("users").add(Create))
   const payloadError = Effect.fnUntraced(function*(api: typeof Api, payload: unknown = {}) {
     const handler = yield* HttpRouter.toHttpEffect(
@@ -135,9 +137,11 @@ it.layer(TestServices)("HttpApiBuilder ParseOptions", (it) => {
 
   it.effect("POST payload decoding collects all issues from API options", () =>
     Effect.gen(function*() {
-      const message = yield* payloadError(Api.annotate(HttpApi.ParseOptions, { errors: "all" }))
-      assert.include(message, "firstName")
-      assert.include(message, "lastName")
+      const message = yield* payloadError(
+        Api.annotate(HttpApi.ParseOptions, { errors: "all" }),
+        { firstName: "Grace", lastName: 1 }
+      )
+      assert.strictEqual(message, `Expected "Ada"\n  at ["firstName"]\nExpected string\n  at ["lastName"]`)
     }))
 
   it.effect("POST payload decoding defaults to the first issue", () =>
