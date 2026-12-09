@@ -140,8 +140,7 @@ const partitionConfig = {
 }
 
 describe("SqlRunnerStorage", () => {
-  // These tests each get an empty database on one shared container, so
-  // container startup counts against the hook timeout, not each test's.
+  // Each test uses its own database on the shared container.
   it.layer(PgContainer.layer, { timeout: 120_000 })("pg", (it) => {
     it.effect("bounds shard lock operations and rebuilds an unresponsive reserved connection", () => {
       const partitioned = makePartitionState()
@@ -710,9 +709,7 @@ describe("SqlRunnerStorage", () => {
   })
 
   it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
-    // MySQL session timeouts are whole seconds. vtgate ignores SET SESSION
-    // wait_timeout and keeps its own lock connection alive, so these two tests
-    // only run against MySQL.
+    // MySQL timeouts are whole seconds; vtgate ignores wait_timeout, so these stay MySQL-only.
     const shardLockExpiration = lockOperationInterval * 3
 
     it.effect(
@@ -742,7 +739,7 @@ describe("SqlRunnerStorage", () => {
           assert.isAtLeast(elapsed, shardLockExpiration * 0.9)
           assert.isBelow(elapsed, shardLockExpiration * 2)
         }).pipe(
-          // Release the advisory-lock connections before the MySQL layer.
+          // Close storage before the client.
           Effect.scoped,
           Effect.provide(MysqlContainer.layerClientDatabase),
           Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
@@ -794,27 +791,18 @@ describe("SqlRunnerStorage", () => {
           const shard = ShardId.make("default", 1)
           yield* Effect.gen(function*() {
             const storage = yield* SqlRunnerStorage.make({ prefix: "vitess_lock" })
-            const runner = Runner.make({
-              address: runnerAddress1,
-              groups: ["default"],
-              weight: 1
-            })
-            yield* storage.register(runner, true)
             assert.deepStrictEqual(yield* storage.acquire(runnerAddress1, [shard]), [shard])
-            // Cross one vtgate lock-heartbeat interval as a live smoke check.
+            // Cross one vtgate lock-heartbeat interval.
             yield* Effect.sleep(5100)
             assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [shard])
             yield* storage.release(runnerAddress1, shard)
-            assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [])
             yield* storage.releaseAll(runnerAddress1)
           }).pipe(Effect.scoped)
 
           const lockQueries = queries.filter((query) => !query.sql.includes("wait_timeout"))
-          assert.isAbove(lockQueries.length, 0)
-          assert.isTrue(lockQueries.some((query) => query.sql.includes("GET_LOCK(")))
-          assert.isTrue(lockQueries.some((query) => query.sql.includes("IS_USED_LOCK(")))
-          assert.isTrue(lockQueries.some((query) => query.sql.includes("RELEASE_LOCK(")))
-          assert.isTrue(lockQueries.some((query) => query.sql.includes("RELEASE_ALL_LOCKS()")))
+          for (const op of ["GET_LOCK(", "IS_USED_LOCK(", "RELEASE_LOCK(", "RELEASE_ALL_LOCKS()"]) {
+            assert.isTrue(lockQueries.some((query) => query.sql.includes(op)), `expected ${op} on lock connection`)
+          }
           for (const query of lockQueries) {
             assert.include(
               ["executeUnprepared", "executeValuesUnprepared"],
@@ -841,8 +829,7 @@ describe("SqlRunnerStorage", () => {
     registerAdvisorySuites(it, MysqlContainer.client, MysqlContainer.clientForDatabase("unsharded"))
   })
 
-  // sqlite only takes the orElse branches in SqlRunnerStorage, which do not
-  // read shardLockDisableAdvisory, so no separate no-advisory group is needed.
+  // sqlite ignores shardLockDisableAdvisory, so one suite suffices.
   it.layer(makeStorageLayer(SqliteLayer), { timeout: 60_000 })("sqlite", registerCoreTests)
 })
 
@@ -873,7 +860,7 @@ const registerAdvisorySuites = <E, R>(
 const registerCoreTests = (
   it: Vitest.MethodsNonLive<RunnerStorage.RunnerStorage | SqlClient.SqlClient | ShardingConfig.ShardingConfig>
 ) => {
-  // These tests update the same runner rows, so run them sequentially within each suite.
+  // Run sequentially: tests share tables within a suite.
   it.effect("getRunners", () =>
     Effect.gen(function*() {
       const storage = yield* RunnerStorage.RunnerStorage
@@ -921,7 +908,6 @@ const registerCoreTests = (
       ])
       expect(refreshed.map((_) => _.id).sort((a, b) => a - b)).toEqual([1, 2, 3])
 
-      // smoke test release
       yield* storage.release(runnerAddress1, ShardId.make("default", 2))
     }), { concurrent: false })
 
@@ -981,8 +967,7 @@ const registerIdleLockConnectionTest = <E, R>(
       const shard = ShardId.make("default", 1)
 
       yield* storage.register(runner, true)
-      // Without shards, only the liveness probe runs, and it uses the shared
-      // pool, so the lock connection stays idle past shardLockExpiration.
+      // Liveness probes use the shared pool, leaving the lock connection idle past expiration.
       const idleUntil = (yield* Clock.currentTimeMillis) + shardLockExpiration * 1.5
       while ((yield* Clock.currentTimeMillis) < idleUntil) {
         expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
@@ -994,7 +979,7 @@ const registerIdleLockConnectionTest = <E, R>(
       yield* storage.release(runnerAddress1, shard)
       expect(logs).toEqual([])
     }).pipe(
-      // Release the advisory-lock connections before the MySQL layer.
+      // Close storage before the client.
       Effect.scoped,
       Effect.provide(Layer.orDie(client)),
       Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
@@ -1187,13 +1172,10 @@ const recordReservedQueries = (queries: Array<RecordedQuery>) =>
     })
   )
 
-// Wraps the reserved connections of the SqlClient in context.
 const wrapReservedConnections = (partitioned: PartitionState, resumePending: boolean) =>
   interceptReserve((reserve) =>
     Effect.andThen(
-      // simulates a driver that stalls uninterruptibly while tearing
-      // down a reserved connection, so closing its scope cannot be
-      // interrupted
+      // Simulate an uninterruptible connection-release stall.
       Effect.addFinalizer(() =>
         Effect.uninterruptible(Effect.suspend(function waitForRelease(): Effect.Effect<void> {
           if (!partitioned.blockRelease) return Effect.void

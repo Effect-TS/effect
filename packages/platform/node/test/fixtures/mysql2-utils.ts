@@ -77,12 +77,7 @@ export class MysqlContainer extends Context.Service<
       })
     )
 
-  /**
-   * A client for a database of its own on a shared container. Tests that each
-   * need an empty database share one container this way, so container startup
-   * stays out of their time budget. The database is dropped after the client
-   * closes.
-   */
+  /** Client for a fresh database on the shared container, dropped on close. */
   static layerClientDatabase = Layer.unwrap(
     Effect.gen(function*() {
       const container = yield* MysqlContainer
