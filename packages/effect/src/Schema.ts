@@ -52,6 +52,7 @@ import { effectIsExit } from "./internal/effect.ts"
 import * as InternalGraph from "./internal/graph.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
+import { type InlineCheckSpec, registerCheckInlineSpec } from "./internal/schema/checkInlineRegistry.ts"
 import * as InternalMake from "./internal/schema/make.ts"
 import * as InternalStandardSchema from "./internal/schema/standardSchema.ts"
 import * as InternalToCodec from "./internal/schema/toCodec.ts"
@@ -6886,6 +6887,35 @@ export function makeFilterGroup<T>(
   return new SchemaAST.FilterGroup(checks, annotations)
 }
 
+/**
+ * Creates a built-in filter from a predicate that always returns a boolean,
+ * and registers an inline form for compiled parsers. The inline form must
+ * accept exactly the inputs `predicate` accepts, for every input. Without
+ * `spec`, the predicate itself is the inline form. `annotate` keeps `run`, so
+ * annotated copies keep the inline form.
+ */
+function makeInlineFilter<T>(
+  predicate: (input: T) => boolean,
+  annotations: Annotations.Filter,
+  spec: InlineCheckSpec = { _tag: "predicate", fn: predicate }
+): SchemaAST.Filter<T> {
+  const filter = makeFilter(predicate, annotations)
+  registerCheckInlineSpec(filter.run, spec)
+  return filter
+}
+
+/**
+ * `Order.Number`, inlined: `self === that`, then `NaN` below every other
+ * value, then `<`. Like `Order.Number`, it accepts any values at runtime.
+ */
+function compareNumbers(self: unknown, that: unknown): -1 | 0 | 1 {
+  if (self === that) return 0
+  // Only `NaN` is not equal to itself.
+  if (self !== self) return that !== that ? 0 : -1
+  if (that !== that) return 1
+  return (self as number) < (that as number) ? -1 : 1
+}
+
 const TRIMMED_PATTERN = "^\\S[\\s\\S]*\\S$|^\\S$|^$"
 /**
  * Validates that a string has no leading or trailing whitespace.
@@ -6908,7 +6938,7 @@ const TRIMMED_PATTERN = "^\\S[\\s\\S]*\\S$|^\\S$|^$"
  */
 export function isTrimmed(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(TRIMMED_PATTERN)
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.trim() === s,
     {
       expected: "a string with no leading or trailing whitespace",
@@ -6921,7 +6951,8 @@ export function isTrimmed(annotations?: Annotations.Filter) {
         patterns: [{ source: TRIMMED_PATTERN, flags: "" }]
       },
       ...annotations
-    }
+    },
+    { _tag: "trimmed" }
   )
 }
 /**
@@ -7298,7 +7329,7 @@ export function isStartingWith(startsWith: string, annotations?: Annotations.Fil
   const formatted = JSON.stringify(startsWith)
   const regExp = new globalThis.RegExp(`^${RegExp_.escape(startsWith)}`)
   const jsonSchemaLiteral = startsWith.replace(/[\uD800-\uDBFF]$/, "")
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.startsWith(startsWith),
     {
       expected: `a string starting with ${formatted}`,
@@ -7311,7 +7342,8 @@ export function isStartingWith(startsWith: string, annotations?: Annotations.Fil
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
       ...annotations
-    }
+    },
+    { _tag: "startsWith", prefix: startsWith }
   )
 }
 /**
@@ -7331,7 +7363,7 @@ export function isEndingWith(endsWith: string, annotations?: Annotations.Filter)
   const formatted = JSON.stringify(endsWith)
   const regExp = new globalThis.RegExp(`${RegExp_.escape(endsWith)}$`)
   const jsonSchemaLiteral = endsWith.replace(/^[\uDC00-\uDFFF]/, "")
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.endsWith(endsWith),
     {
       expected: `a string ending with ${formatted}`,
@@ -7344,7 +7376,8 @@ export function isEndingWith(endsWith: string, annotations?: Annotations.Filter)
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
       ...annotations
-    }
+    },
+    { _tag: "endsWith", suffix: endsWith }
   )
 }
 /**
@@ -7365,7 +7398,7 @@ export function isIncluding(includes: string, annotations?: Annotations.Filter) 
   const formatted = JSON.stringify(includes)
   const regExp = new globalThis.RegExp(RegExp_.escape(includes))
   const jsonSchemaLiteral = includes.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "")
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.includes(includes),
     {
       expected: `a string including ${formatted}`,
@@ -7378,7 +7411,8 @@ export function isIncluding(includes: string, annotations?: Annotations.Filter) 
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
       ...annotations
-    }
+    },
+    { _tag: "includes", search: includes }
   )
 }
 
@@ -7398,7 +7432,7 @@ const UPPERCASED_PATTERN = "^[^a-z]*$"
  */
 export function isUppercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(UPPERCASED_PATTERN)
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.toUpperCase() === s,
     {
       expected: "a string with all characters in uppercase",
@@ -7411,7 +7445,8 @@ export function isUppercased(annotations?: Annotations.Filter) {
         patterns: [{ source: UPPERCASED_PATTERN, flags: "" }]
       },
       ...annotations
-    }
+    },
+    { _tag: "uppercased" }
   )
 }
 
@@ -7431,7 +7466,7 @@ const LOWERCASED_PATTERN = "^[^A-Z]*$"
  */
 export function isLowercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(LOWERCASED_PATTERN)
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => s.toLowerCase() === s,
     {
       expected: "a string with all characters in lowercase",
@@ -7444,7 +7479,8 @@ export function isLowercased(annotations?: Annotations.Filter) {
         patterns: [{ source: LOWERCASED_PATTERN, flags: "" }]
       },
       ...annotations
-    }
+    },
+    { _tag: "lowercased" }
   )
 }
 
@@ -7463,7 +7499,7 @@ const CAPITALIZED_PATTERN = "^(?:[^a-z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isCapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => {
       const [first = ""] = s
       return first.toUpperCase() === first
@@ -7498,7 +7534,7 @@ const UNCAPITALIZED_PATTERN = "^(?:[^A-Z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isUncapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeInlineFilter(
     (s: string) => {
       const [first = ""] = s
       return first.toLowerCase() === first
@@ -7535,6 +7571,13 @@ export interface Finite extends Number {
  * @since 3.10.0
  */
 export const Finite: Finite = make(SchemaAST.finite)
+
+const finiteSpec: InlineCheckSpec = { _tag: "finite" }
+// `SchemaAST.finite` carries a single `SchemaAST.isFinite()` filter.
+const finiteChecks = SchemaAST.finite.checks
+if (finiteChecks?.length === 1 && finiteChecks[0]._tag === "Filter") {
+  registerCheckInlineSpec(finiteChecks[0].run, finiteSpec)
+}
 /**
  * Validates that a number is finite (not `Infinity`, `-Infinity`, or `NaN`).
  *
@@ -7553,7 +7596,11 @@ export const Finite: Finite = make(SchemaAST.finite)
  * @category validation
  * @since 4.0.0
  */
-export const isFinite: (annotations?: Annotations.Filter) => SchemaAST.Filter<number> = SchemaAST.isFinite
+export function isFinite(annotations?: Annotations.Filter): SchemaAST.Filter<number> {
+  const filter = SchemaAST.isFinite(annotations)
+  registerCheckInlineSpec(filter.run, finiteSpec)
+  return filter
+}
 /**
  * Creates a greater-than (`>`) check for any ordered type from an
  * `Order.Order` instance.
@@ -7755,6 +7802,34 @@ export function makeIsMultipleOf<T>(options: {
   }
 }
 
+type NumericInlineSpec = NonNullable<Extract<InlineCheckSpec, { readonly _tag: "predicate" }>["numeric"]>
+
+/**
+ * Registers `predicate(argument)` as the inline form of each filter that
+ * `make` returns. The predicate must agree with the filter for every input.
+ * `numeric(argument)`, when defined, is the comparison the predicate makes
+ * on numbers.
+ */
+function withInlinePredicate<A, T>(
+  make: (argument: A, annotations?: Annotations.Filter) => SchemaAST.Filter<T>,
+  predicate: (argument: A) => (input: T) => boolean,
+  numeric?: (argument: A) => NumericInlineSpec | undefined
+): (argument: A, annotations?: Annotations.Filter) => SchemaAST.Filter<T> {
+  return (argument, annotations) => {
+    const filter = make(argument, annotations)
+    registerCheckInlineSpec(filter.run, { _tag: "predicate", fn: predicate(argument), numeric: numeric?.(argument) })
+    return filter
+  }
+}
+
+// A bound the native operators can compare numbers with. For every number
+// `v`, `v > b` and `v >= b` agree with `Order.Number`; `v < b` and `v <= b`
+// agree except for `v = NaN`, which `Order.Number` puts below `b`, so they are
+// `!(v >= b)` and `!(v > b)`. No operator agrees with it for `b = NaN`.
+function isOrderedBound(bound: unknown): bound is number {
+  return typeof bound === "number" && !globalThis.Number.isNaN(bound)
+}
+
 function encodeNumberPayload(number: number): number {
   if (!globalThis.Number.isFinite(number)) {
     throw new globalThis.RangeError(`Expected a finite number, got ${format(number)}`)
@@ -7781,16 +7856,20 @@ function encodeNumberPayload(number: number): number {
  * @since 4.0.0
  */
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThan({
-    order: Order.Number,
-    annotate: (exclusiveMinimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThan",
-        payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
-      },
-      toJsonSchema: () => ({ exclusiveMinimum })
-    })
-  })
+  withInlinePredicate(
+    makeIsGreaterThan({
+      order: Order.Number,
+      annotate: (exclusiveMinimum) => ({
+        representation: {
+          id: "effect/schema/isGreaterThan",
+          payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
+        },
+        toJsonSchema: () => ({ exclusiveMinimum })
+      })
+    }),
+    (exclusiveMinimum) => (input) => compareNumbers(input, exclusiveMinimum) === 1,
+    (exclusiveMinimum) => isOrderedBound(exclusiveMinimum) ? { op: "gt", value: exclusiveMinimum } : undefined
+  )
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7811,16 +7890,20 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
  * @since 4.0.0
  */
 export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThanOrEqualTo({
-    order: Order.Number,
-    annotate: (minimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThanOrEqualTo",
-        payload: { minimum: encodeNumberPayload(minimum) }
-      },
-      toJsonSchema: () => ({ minimum })
-    })
-  })
+  withInlinePredicate(
+    makeIsGreaterThanOrEqualTo({
+      order: Order.Number,
+      annotate: (minimum) => ({
+        representation: {
+          id: "effect/schema/isGreaterThanOrEqualTo",
+          payload: { minimum: encodeNumberPayload(minimum) }
+        },
+        toJsonSchema: () => ({ minimum })
+      })
+    }),
+    (minimum) => (input) => compareNumbers(input, minimum) !== -1,
+    (minimum) => isOrderedBound(minimum) ? { op: "gte", value: minimum } : undefined
+  )
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7841,16 +7924,21 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
  * @since 4.0.0
  */
 export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThan({
-    order: Order.Number,
-    annotate: (exclusiveMaximum) => ({
-      representation: {
-        id: "effect/schema/isLessThan",
-        payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
-      },
-      toJsonSchema: () => ({ exclusiveMaximum })
-    })
-  })
+  withInlinePredicate(
+    makeIsLessThan({
+      order: Order.Number,
+      annotate: (exclusiveMaximum) => ({
+        representation: {
+          id: "effect/schema/isLessThan",
+          payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
+        },
+        toJsonSchema: () => ({ exclusiveMaximum })
+      })
+    }),
+    // `Order.Number` puts `NaN` below every number.
+    (exclusiveMaximum) => (input) => compareNumbers(input, exclusiveMaximum) === -1,
+    (exclusiveMaximum) => isOrderedBound(exclusiveMaximum) ? { op: "lt", value: exclusiveMaximum } : undefined
+  )
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7871,16 +7959,21 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
  * @since 4.0.0
  */
 export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThanOrEqualTo({
-    order: Order.Number,
-    annotate: (maximum) => ({
-      representation: {
-        id: "effect/schema/isLessThanOrEqualTo",
-        payload: { maximum: encodeNumberPayload(maximum) }
-      },
-      toJsonSchema: () => ({ maximum })
-    })
-  })
+  withInlinePredicate(
+    makeIsLessThanOrEqualTo({
+      order: Order.Number,
+      annotate: (maximum) => ({
+        representation: {
+          id: "effect/schema/isLessThanOrEqualTo",
+          payload: { maximum: encodeNumberPayload(maximum) }
+        },
+        toJsonSchema: () => ({ maximum })
+      })
+    }),
+    // `Order.Number` puts `NaN` below every number.
+    (maximum) => (input) => compareNumbers(input, maximum) !== 1,
+    (maximum) => isOrderedBound(maximum) ? { op: "lte", value: maximum } : undefined
+  )
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -7908,29 +8001,55 @@ export const isBetween: (options: {
   readonly maximum: number
   readonly exclusiveMinimum?: boolean | undefined
   readonly exclusiveMaximum?: boolean | undefined
-}, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = makeIsBetween({
-  order: Order.Number,
-  annotate: (options) => {
-    const exclusiveMinimum = options.exclusiveMinimum ? true : undefined
-    const exclusiveMaximum = options.exclusiveMaximum ? true : undefined
-    const payload = {
-      minimum: encodeNumberPayload(options.minimum),
-      maximum: encodeNumberPayload(options.maximum),
-      ...(exclusiveMinimum && { exclusiveMinimum }),
-      ...(exclusiveMaximum && { exclusiveMaximum })
+}, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = withInlinePredicate(
+  makeIsBetween({
+    order: Order.Number,
+    annotate: (options) => {
+      const exclusiveMinimum = options.exclusiveMinimum ? true : undefined
+      const exclusiveMaximum = options.exclusiveMaximum ? true : undefined
+      const payload = {
+        minimum: encodeNumberPayload(options.minimum),
+        maximum: encodeNumberPayload(options.maximum),
+        ...(exclusiveMinimum && { exclusiveMinimum }),
+        ...(exclusiveMaximum && { exclusiveMaximum })
+      }
+      return {
+        representation: {
+          id: "effect/schema/isBetween",
+          payload
+        },
+        toJsonSchema: () => ({
+          [exclusiveMinimum ? "exclusiveMinimum" : "minimum"]: options.minimum,
+          [exclusiveMaximum ? "exclusiveMaximum" : "maximum"]: options.maximum
+        })
+      }
     }
-    return {
-      representation: {
-        id: "effect/schema/isBetween",
-        payload
-      },
-      toJsonSchema: () => ({
-        [exclusiveMinimum ? "exclusiveMinimum" : "minimum"]: options.minimum,
-        [exclusiveMaximum ? "exclusiveMaximum" : "maximum"]: options.maximum
-      })
+  }),
+  (options) => {
+    // Like `makeIsBetween`: the exclusivity is fixed, the bounds are read on
+    // each call, and the maximum only when the minimum holds.
+    const exclusiveMinimum = options.exclusiveMinimum
+    const exclusiveMaximum = options.exclusiveMaximum
+    return (input) => {
+      const min = compareNumbers(input, options.minimum)
+      if (exclusiveMinimum ? min !== 1 : min === -1) return false
+      const max = compareNumbers(input, options.maximum)
+      return exclusiveMaximum ? max === -1 : max !== 1
     }
-  }
-})
+  },
+  // Like the representation and the arbitrary constraint, the comparison
+  // reads the bounds once.
+  (options) =>
+    isOrderedBound(options.minimum) && isOrderedBound(options.maximum)
+      ? {
+        op: "between",
+        min: options.minimum,
+        max: options.maximum,
+        exclusiveMin: !!options.exclusiveMinimum,
+        exclusiveMax: !!options.exclusiveMaximum
+      }
+      : undefined
+)
 /**
  * Validates that a number is a multiple of the specified divisor.
  *
@@ -7958,7 +8077,7 @@ export function isMultipleOf(
     throw new globalThis.RangeError(`Expected a finite non-zero number, got ${globalThis.String(divisor)}`)
   }
   divisor = globalThis.Math.abs(divisor)
-  return makeFilter(
+  return makeInlineFilter(
     (input: number) => remainder(input, divisor) === 0,
     {
       expected: `a value that is a multiple of ${divisor}`,
@@ -7991,7 +8110,7 @@ export function isMultipleOf(
  * @since 4.0.0
  */
 export function isInt(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeInlineFilter(
     (n: number) => globalThis.Number.isSafeInteger(n),
     {
       expected: "an integer",
@@ -8008,7 +8127,8 @@ export function isInt(annotations?: Annotations.Filter) {
         number: "integer"
       },
       ...annotations
-    }
+    },
+    { _tag: "int" }
   )
 }
 /**
@@ -8496,7 +8616,7 @@ export function isMinLength(minLength: number, annotations?: Annotations.Filter)
 }
 
 function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
-  return makeFilter<{ readonly length: number }>(
+  return makeInlineFilter<{ readonly length: number }>(
     (input) => input.length >= minLength,
     {
       expected: `a value with a length of at least ${minLength}`,
@@ -8519,7 +8639,8 @@ function makeIsMinLength(minLength: number, minCodePoints: number, annotations?:
         minLength
       },
       ...annotations
-    }
+    },
+    { _tag: "minLength", min: minLength }
   )
 }
 /**
@@ -8570,7 +8691,7 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   maxLength = normalizeCardinality(maxLength)
-  return makeFilter<{ readonly length: number }>(
+  return makeInlineFilter<{ readonly length: number }>(
     (input) => input.length <= maxLength,
     {
       expected: `a value with a length of at most ${maxLength}`,
@@ -8591,7 +8712,8 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
         maxLength
       },
       ...annotations
-    }
+    },
+    { _tag: "maxLength", max: maxLength }
   )
 }
 /**
@@ -8621,7 +8743,7 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
 export function isBetweenLength(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly length: number }>(
+  return makeInlineFilter<{ readonly length: number }>(
     (input) => input.length >= minimum && input.length <= maximum,
     {
       expected: minimum === maximum
@@ -8653,7 +8775,8 @@ export function isBetweenLength(minimum: number, maximum: number, annotations?: 
         maxLength: maximum
       },
       ...annotations
-    }
+    },
+    { _tag: "lengthBetween", min: minimum, max: maximum }
   )
 }
 /**
@@ -8680,7 +8803,7 @@ export function isBetweenLength(minimum: number, maximum: number, annotations?: 
  */
 export function isMinCodePoints(minCodePoints: number, annotations?: Annotations.Filter) {
   minCodePoints = normalizeCardinality(minCodePoints)
-  return makeFilter<string>(
+  return makeInlineFilter<string>(
     (input) => countCodePointsUpTo(input, minCodePoints) >= minCodePoints,
     {
       expected: `a string with at least ${minCodePoints} code points`,
@@ -8718,7 +8841,7 @@ export function isMinCodePoints(minCodePoints: number, annotations?: Annotations
  */
 export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations.Filter) {
   maxCodePoints = normalizeCardinality(maxCodePoints)
-  return makeFilter<string>(
+  return makeInlineFilter<string>(
     (input) => countCodePointsUpTo(input, maxCodePoints + 1) <= maxCodePoints,
     {
       expected: `a string with at most ${maxCodePoints} code points`,
@@ -8757,7 +8880,7 @@ export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations
 export function isBetweenCodePoints(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<string>(
+  return makeInlineFilter<string>(
     (input) => {
       const count = countCodePointsUpTo(input, maximum + 1)
       return count >= minimum && count <= maximum
@@ -8816,7 +8939,7 @@ function normalizeCardinality(value: number): number {
  */
 export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
   minSize = normalizeCardinality(minSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeInlineFilter<{ readonly size: number }>(
     (input) => input.size >= minSize,
     {
       expected: `a value with a size of at least ${minSize}`,
@@ -8856,7 +8979,7 @@ export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
  */
 export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
   maxSize = normalizeCardinality(maxSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeInlineFilter<{ readonly size: number }>(
     (input) => input.size <= maxSize,
     {
       expected: `a value with a size of at most ${maxSize}`,
@@ -8897,7 +9020,7 @@ export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
 export function isBetweenSize(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly size: number }>(
+  return makeInlineFilter<{ readonly size: number }>(
     (input) => input.size >= minimum && input.size <= maximum,
     {
       expected: minimum === maximum
@@ -8943,7 +9066,7 @@ export function isBetweenSize(minimum: number, maximum: number, annotations?: An
  */
 export function isMinProperties(minProperties: number, annotations?: Annotations.Filter) {
   minProperties = normalizeCardinality(minProperties)
-  return makeFilter<object>(
+  return makeInlineFilter<object>(
     (input) => InternalRecord.ownEnumerableKeys(input).length >= minProperties,
     {
       expected: `a value with at least ${minProperties === 1 ? "1 entry" : `${minProperties} entries`}`,
@@ -8985,7 +9108,7 @@ export function isMinProperties(minProperties: number, annotations?: Annotations
  */
 export function isMaxProperties(maxProperties: number, annotations?: Annotations.Filter) {
   maxProperties = normalizeCardinality(maxProperties)
-  return makeFilter<object>(
+  return makeInlineFilter<object>(
     (input) => InternalRecord.ownEnumerableKeys(input).length <= maxProperties,
     {
       expected: `a value with at most ${maxProperties === 1 ? "1 entry" : `${maxProperties} entries`}`,
