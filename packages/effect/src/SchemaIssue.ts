@@ -1305,7 +1305,7 @@ export function makeFormatterStandardSchemaV1(options?: {
   readonly checkHook?: CheckHook | undefined
 }): Formatter<StandardSchemaV1.FailureResult> {
   return (issue) => ({
-    issues: toDefaultIssues(issue, [], options?.leafHook ?? defaultLeafHook, options?.checkHook ?? defaultCheckHook)
+    issues: toDefaultIssues(issue, options?.leafHook ?? defaultLeafHook, options?.checkHook ?? defaultCheckHook)
   })
 }
 
@@ -1338,39 +1338,59 @@ function getFilterMessage(issue: Filter, checkHook: CheckHook): string | undefin
     : getExpectedMessage(expected, issue.issue)
 }
 
-function toDefaultIssues(
+function toDefaultIssues(issue: Issue, leafHook: LeafHook, checkHook: CheckHook): Array<DefaultIssue> {
+  const out: Array<DefaultIssue> = []
+  collectDefaultIssues(issue, [], out, leafHook, checkHook, undefined)
+  return out
+}
+
+// `path` is a shared stack: `Pointer` segments are pushed before descending
+// and popped afterwards, so a path array is only allocated per reported issue.
+function collectDefaultIssues(
   issue: Issue,
-  path: ReadonlyArray<PropertyKey>,
+  path: Array<PropertyKey>,
+  out: Array<DefaultIssue>,
   leafHook: LeafHook,
   checkHook: CheckHook,
-  messageOverride?: string
-): Array<DefaultIssue> {
-  switch (issue._tag) {
-    case "Filter":
-      return toDefaultIssues(
-        issue.issue,
-        path,
-        leafHook,
-        checkHook,
-        messageOverride ?? getFilterMessage(issue, checkHook)
-      )
-    case "Encoding":
-      return toDefaultIssues(issue.issue, path, leafHook, checkHook, messageOverride)
-    case "Pointer":
-      return toDefaultIssues(issue.issue, [...path, ...issue.path], leafHook, checkHook, messageOverride)
-    case "Composite":
-    case "AnyOf": {
-      if (issue._tag === "Composite" || issue.issues.length > 0) {
-        return issue.issues.flatMap((issue) => toDefaultIssues(issue, path, leafHook, checkHook, messageOverride))
+  messageOverride: string | undefined
+): void {
+  while (true) {
+    switch (issue._tag) {
+      case "Filter":
+        messageOverride ??= getFilterMessage(issue, checkHook)
+        issue = issue.issue
+        continue
+      case "Encoding":
+        issue = issue.issue
+        continue
+      case "Pointer": {
+        const length = path.length
+        const segments = issue.path
+        for (let i = 0; i < segments.length; i++) path.push(segments[i])
+        collectDefaultIssues(issue.issue, path, out, leafHook, checkHook, messageOverride)
+        path.length = length
+        return
       }
-      return [{
-        path,
-        message: messageOverride ?? findMessage(issue) ??
-          getExpectedMessage(InternalAnnotations.getExpected(issue.ast), issue)
-      }]
+      case "Composite":
+      case "AnyOf": {
+        const issues = issue.issues
+        if (issue._tag === "Composite" || issues.length > 0) {
+          for (let i = 0; i < issues.length; i++) {
+            collectDefaultIssues(issues[i], path, out, leafHook, checkHook, messageOverride)
+          }
+          return
+        }
+        out.push({
+          path: path.slice(),
+          message: messageOverride ?? findMessage(issue) ??
+            getExpectedMessage(InternalAnnotations.getExpected(issue.ast), issue)
+        })
+        return
+      }
+      default:
+        out.push({ path: path.slice(), message: messageOverride ?? leafHook(issue) })
+        return
     }
-    default:
-      return [{ path, message: messageOverride ?? leafHook(issue) }]
   }
 }
 
@@ -1433,29 +1453,58 @@ export function makeFormatterDefault(): Formatter<string> {
 /** @internal */
 export const defaultFormatter = makeFormatterDefault()
 
-function formatIssue(issue: Issue, path: string, messageOverride?: string): string {
+function formatIssue(issue: Issue, path: string): string {
+  const lines: Array<string> = []
+  collectFormattedLines(issue, path, lines, undefined)
+  return lines.join("\n")
+}
+
+// Equivalent to joining each Composite's formatted children with "\n": nested
+// joins flatten into one join, and an empty Composite contributes one empty line.
+function collectFormattedLines(
+  issue: Issue,
+  path: string,
+  lines: Array<string>,
+  messageOverride: string | undefined
+): void {
   let message: string
-  switch (issue._tag) {
-    case "Filter":
-      return formatIssue(issue.issue, path, messageOverride ?? getFilterMessage(issue, defaultCheckHook))
-    case "Encoding":
-      return formatIssue(issue.issue, path, messageOverride)
-    case "Pointer":
-      return formatIssue(issue.issue, path + formatPath(issue.path), messageOverride)
-    case "Composite":
-    case "AnyOf": {
-      if (issue._tag === "Composite" || issue.issues.length > 0) {
-        return issue.issues.map((issue) => formatIssue(issue, path, messageOverride)).join("\n")
+  while (true) {
+    switch (issue._tag) {
+      case "Filter":
+        messageOverride ??= getFilterMessage(issue, defaultCheckHook)
+        issue = issue.issue
+        continue
+      case "Encoding":
+        issue = issue.issue
+        continue
+      case "Pointer":
+        path = path + formatPath(issue.path)
+        issue = issue.issue
+        continue
+      case "Composite":
+      case "AnyOf": {
+        const issues = issue.issues
+        if (issue._tag === "Composite" || issues.length > 0) {
+          if (issues.length === 0) {
+            lines.push("")
+          } else {
+            for (let i = 0; i < issues.length; i++) {
+              collectFormattedLines(issues[i], path, lines, messageOverride)
+            }
+          }
+          return
+        }
+        message = messageOverride ?? findMessage(issue) ??
+          getExpectedMessage(InternalAnnotations.getExpected(issue.ast), issue)
+        break
       }
-      message = messageOverride ?? findMessage(issue) ??
-        getExpectedMessage(InternalAnnotations.getExpected(issue.ast), issue)
-      break
+      default:
+        message = messageOverride ?? defaultLeafHook(issue)
+        break
     }
-    default:
-      message = messageOverride ?? defaultLeafHook(issue)
-      break
+    lines.push(path ? `${message}\n  at ${path}` : message)
+    return
   }
-  return path ? `${message}\n  at ${path}` : message
 }
 
 function findMessage(issue: Issue): string | undefined {
