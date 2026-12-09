@@ -44,6 +44,7 @@ export const CalendarGridPropsFields = {
   today: CalendarDate,
   min: Schema.optional(CalendarDate),
   max: Schema.optional(CalendarDate),
+  unavailable: Schema.optional(Schema.Array(CalendarDate)),
   months: Schema.optional(Schema.Number),
   firstDayOfWeek: Schema.optional(CalendarWeekdayNumber),
   locale: Schema.optional(CalendarLocale),
@@ -314,6 +315,16 @@ export const moveDate = (
   return isOutOfRange(clamped, min, max) ? date : clamped
 }
 
+const neverUnavailable = () => false
+
+export const makeUnavailable = (
+  dates: ReadonlyArray<DateTime.DateTime> | undefined
+): (date: DateTime.Utc) => boolean => {
+  if (dates === undefined || dates.length === 0) return neverUnavailable
+  const days = new Set(dates.map((date) => toDay(date).epochMilliseconds))
+  return (date) => days.has(date.epochMilliseconds)
+}
+
 interface FocusContext extends CalendarWindow {
   readonly lastMonth: DateTime.Utc
   readonly weekStartsOn: CalendarWeekdayNumber
@@ -321,6 +332,7 @@ interface FocusContext extends CalendarWindow {
   readonly today: DateTime.Utc
   readonly min: DateTime.Utc | null
   readonly max: DateTime.Utc | null
+  readonly unavailable: (date: DateTime.Utc) => boolean
 }
 
 const withDayInMonth = (
@@ -431,16 +443,37 @@ export const syncMonthPhase = (
   }
 }
 
+// The first available shown day after `from`, else the last one before it.
+const nearestAvailable = (
+  context: FocusContext,
+  from: DateTime.Utc
+): DateTime.Utc | null => {
+  const last = endOfMonth(context.lastMonth)
+  let before: DateTime.Utc | null = null
+  for (
+    let day = context.monthStart;
+    DateTime.isLessThanOrEqualTo(day, last);
+    day = DateTime.add(day, { days: 1 })
+  ) {
+    if (isOutOfRange(day, context.min, context.max) || context.unavailable(day)) continue
+    if (DateTime.isGreaterThan(day, from)) return day
+    before = day
+  }
+  return before
+}
+
 export const tabStopOf = (
   focusedDay: DateTime.Utc | null,
   picked: DateTime.Utc | null,
+  focused: boolean,
   context: FocusContext
-): DateTime.Utc | null =>
-  rendered(
+): DateTime.Utc | null => {
+  const isPreferred = (day: DateTime.Utc) => context.preferred !== null && sameDay(day, context.preferred)
+  const stop = rendered(
     context,
-    picked !== null &&
-      context.preferred !== null &&
-      sameDay(picked, context.preferred)
-      ? picked
-      : focusedDay
+    !focused && picked !== null && isPreferred(picked) ? picked : focusedDay
   ) ?? focusInGrid(context, focusedDay)
+  return stop === null || focused || !context.unavailable(stop) || isPreferred(stop)
+    ? stop
+    : nearestAvailable(context, stop) ?? stop
+}

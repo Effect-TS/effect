@@ -161,8 +161,8 @@ import { isHover } from "./internal/interaction.ts"
  * - `value`: the committed range, or `null`. Both ends are normalized with
  *   `DateTime.removeTime`, and a `start` after `end` is read in order.
  * - The rest are `Calendar`'s: `month`, `months`, `today`, `min`, `max`,
- *   `firstDayOfWeek`, `locale`, `disabled` and `readOnly`. A disabled or
- *   read-only range calendar sets no anchor and shows no preview.
+ *   `unavailable`, `firstDayOfWeek`, `locale`, `disabled` and `readOnly`. A
+ *   disabled or read-only range calendar sets no anchor and shows no preview.
  *
  * @stability experimental
  * @category schemas
@@ -361,15 +361,14 @@ export const RangeCalendar = Html.component({
           day: View.wrapPart(
             dayPart,
             <B extends Keyed<"button">>(
-              { date, element, unavailable }: {
+              { date, element }: {
                 readonly element: B
                 readonly date: DateTime.DateTime
-                readonly unavailable?: boolean | undefined
               }
             ): ReturnType<B["attr"]> => {
               const day = toDay(date)
               return dayPart(
-                month.day({ element, date: day, unavailable }),
+                month.day({ element, date: day }),
                 day,
                 isCopy(visible, month.month, day) || isOutOfRange(day, min, max)
               )
