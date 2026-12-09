@@ -578,9 +578,15 @@ const TrackVirtualList = Mount.makeStream(
           if (!user) look()
           return user
         }
-        const movedByUser = () => {
+        // A scroll that isn't this list's own. It ends a glide and a request.
+        const interrupted = () => {
           const user = moved()
           look()
+          if (user) {
+            halt()
+            pinned = null
+            if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
+          }
           return user
         }
         const toEnd = () => {
@@ -943,14 +949,15 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          const changed = scrollTop() !== seen
-          if (movedByUser()) {
-            halt()
-            pinned = null
-            if (args.waiting) send(Virtualizer.Message.ScrolledByUser())
+          // The event of a scroll already seen, such as a follow. The content
+          // may have grown since, which is not the user leaving the end.
+          if (scrollTop() === seen) {
+            startScroll()
+            return sync()
           }
+          interrupted()
           startScroll()
-          if (changed || anchor === null) capture()
+          capture()
           gap = Infinity
           report(null)
         }
@@ -1033,9 +1040,12 @@ const TrackVirtualList = Mount.makeStream(
             capture()
             report(request.scrollTo)
           } else {
-            // Preserve scrolls whose events have not fired yet.
-            const shifted = scrollTop() !== seen
-            if (moved()) onScroll()
+            // Preserve scrolls whose events have not fired yet. One may be a
+            // clamp that the content has since outgrown, so only the offset
+            // counts against the gap, not the growth.
+            const from = seen
+            const shifted = scrollTop() !== from
+            if (interrupted()) gap += Math.max(0, from - seen)
             let kept = false
             if (pinned !== null) go(pinned, follow)
             // Preserve a small scroll away from the end until the end moves away.
@@ -1062,6 +1072,8 @@ const TrackVirtualList = Mount.makeStream(
           end = () => scrollBy(toEnd())
         ) => {
           const view = box()
+          // A request's place replaces the gap, which is measured again.
+          gap = Infinity
           if (index !== null) {
             const target = scrollTo.target
             const item = itemsOf().find((item) =>
