@@ -1229,4 +1229,65 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       }
       assert.closeTo(scrollTop(), 100 + 2 / 3, 0.01)
     }))
+
+  it.effect("keeps following the end when content grows before a follow scroll's event arrives", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps(
+        [{ followEnd: { threshold: 10 } }],
+        { trailing: 48, footer: true }
+      )
+      const footer = document.querySelector(".footer")!
+      scrollTo(limit(48))
+      yield* tick
+      events.length = 0
+
+      setTrailing(68)
+      notify(footer)
+      setTrailing(268)
+      yield* tick
+      notify(footer)
+      yield* tick
+
+      assert.strictEqual(scrollTop(), limit(268))
+      assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
+    }))
+
+  it.effect("keeps following the end across a clamp and regrow, until scrolled away by a request", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const { events, next, scrollTo, scrollTop, setTrailing } = yield* Steps([
+        { followEnd: { threshold: 48 } },
+        {
+          followEnd: { threshold: 48 },
+          scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) }
+        }
+      ], { trailing: 48, footer: true })
+      const footer = document.querySelector(".footer")!
+      const viewport = document.querySelector<HTMLElement>(".viewport")!
+      scrollTo(limit(48))
+      yield* tick
+      events.length = 0
+
+      // Shrink to clamp scrollTop, then regrow before anything observes the shrink.
+      setTrailing(8)
+      scrollTop()
+      setTrailing(208)
+      notify(footer)
+      yield* tick
+
+      assert.strictEqual(scrollTop(), limit(208))
+      assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
+
+      // An explicit scrollTo away from the end disengages following even after unpinning.
+      yield* next
+      assert.strictEqual(scrollTop(), 500 * itemSize)
+      viewport.dispatchEvent(new Event("pointerdown"))
+      setTrailing(268)
+      notify(footer)
+      yield* tick
+      assert.strictEqual(scrollTop(), 500 * itemSize)
+    }))
 })
