@@ -36,7 +36,7 @@
 import * as path from "node:path"
 import { constant } from "../../Function.ts"
 import * as PathFilter from "../../PathFilter.ts"
-import { parseFrontmatterLines, splitFrontmatter } from "./internal/markdown.ts"
+import { parseDocument } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
 
@@ -147,7 +147,9 @@ export interface TransformResult {
 export const markdown = (options: Options = {}): Plugin => {
   const { frontmatter, inlineIslands, islands } = options
   MarkdownParser.parseMarkdown("", { islands, inlineIslands })
-  const schemaFor = isRules(frontmatter) ? selectByPath(frontmatter) : constant(checked(frontmatter))
+  const schemaFor: (root: string, id: string) => SelectedFrontmatter = isRules(frontmatter)
+    ? selectByPath(frontmatter)
+    : constant({ frontmatter: checked(frontmatter) })
   let root = path.resolve()
   return {
     name: "effect-ui-markdown",
@@ -158,14 +160,15 @@ export const markdown = (options: Options = {}): Plugin => {
       if (!id.endsWith(".md")) {
         return undefined
       }
-      const split = splitFrontmatter(source.replace(/^\uFEFF/, ""))
-      const document = MarkdownParser.parseMarkdown(source, {
+      const { document, problems, rawFrontmatter } = parseDocument(source, {
         islands,
         inlineIslands,
-        frontmatter: schemaFor(root, split !== undefined, id)
+        ...schemaFor(root, id)
       })
-      const raw = split === undefined ? undefined : parseFrontmatterLines(split.lines)
-      const fields = raw?.ok ? JSON.stringify(raw.values) : "undefined"
+      if (problems.length > 0) {
+        throw new MarkdownParser.ParseError(problems[0])
+      }
+      const fields = rawFrontmatter === undefined ? "undefined" : JSON.stringify(rawFrontmatter)
       return {
         code: `export default ${
           JSON.stringify(Markdown.encodeDocument(document))
@@ -174,6 +177,11 @@ export const markdown = (options: Options = {}): Plugin => {
       }
     }
   }
+}
+
+interface SelectedFrontmatter {
+  readonly frontmatter: MarkdownParser.FrontmatterDefinition | undefined
+  readonly missingFrontmatterMessage?: string | undefined
 }
 
 const isRules = (
@@ -196,20 +204,20 @@ const selectByPath = (rules: ReadonlyArray<FrontmatterRule>) => {
     }
     return { filter: PathFilter.fromInput(rule.files), schema: checked(rule.schema) }
   })
-  return (root: string, hasFrontmatter: boolean, id: string): MarkdownParser.FrontmatterDefinition | undefined => {
+  return (root: string, id: string): SelectedFrontmatter => {
     const relative = path.relative(root, id).split(path.sep).join("/")
     const inside = !relative.startsWith("../") && !path.isAbsolute(relative)
     const schema = inside
       ? compiled.find((rule) => !PathFilter.excludes(rule.filter, relative))?.schema
       : undefined
-    if (schema === undefined && hasFrontmatter) {
-      throw new MarkdownParser.ParseError({
-        line: 1,
-        message: inside
-          ? `No \`frontmatter\` rule selects "${relative}", so its frontmatter block (line 1) can't be checked. Add a rule for the file or remove the block.`
-          : `"${id}" is outside the Vite root "${root}", and \`frontmatter\` rules only select files under the root, so its frontmatter block (line 1) can't be checked.`
-      })
+    if (schema !== undefined) {
+      return { frontmatter: schema }
     }
-    return schema
+    return {
+      frontmatter: undefined,
+      missingFrontmatterMessage: inside
+        ? `No \`frontmatter\` rule selects "${relative}", so its frontmatter block (line 1) can't be checked. Add a rule for the file or remove the block.`
+        : `"${id}" is outside the Vite root "${root}", and \`frontmatter\` rules only select files under the root, so its frontmatter block (line 1) can't be checked.`
+    }
   }
 }

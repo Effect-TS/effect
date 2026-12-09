@@ -1,17 +1,18 @@
 import * as Option from "../../../Option.ts"
+import * as Result from "../../../Result.ts"
+import * as Schema from "../../../Schema.ts"
+import type * as SchemaIssue from "../../../SchemaIssue.ts"
 import type * as Markdown from "../Markdown.ts"
 import { isAllowedUrl, unsupportedUrl } from "../Markdown.ts"
 import { entities } from "./markdownEntities.ts"
 
-/** @internal */
-export interface Problem {
+interface Problem {
   readonly line: number
   readonly column: number
   readonly message: string
 }
 
-/** @internal */
-export interface Options {
+interface Options {
   readonly island?:
     | ((
       name: string,
@@ -24,12 +25,8 @@ export interface Options {
 
 const frontmatterFence = /^---[ \t]*$/
 
-/**
- * The caller must strip any leading BOM before splitting frontmatter.
- *
- * @internal
- */
-export const splitFrontmatter = (
+// The caller must strip any leading BOM before splitting frontmatter.
+const splitFrontmatter = (
   source: string
 ): { readonly lines: Array<string>; readonly body: string } | undefined => {
   if (!source.startsWith("---")) {
@@ -57,8 +54,7 @@ const unquote = (value: string): string =>
     ? value.slice(1, -1)
     : value
 
-/** @internal */
-export type FrontmatterLines =
+type FrontmatterLines =
   | {
     readonly ok: true
     readonly values: Readonly<Record<string, string>>
@@ -69,8 +65,7 @@ export type FrontmatterLines =
     readonly problem: { readonly line: number; readonly message: string }
   }
 
-/** @internal */
-export const parseFrontmatterLines = (
+const parseFrontmatterLines = (
   lines: ReadonlyArray<string>
 ): FrontmatterLines => {
   const fields = new Map<string, string>()
@@ -121,8 +116,7 @@ const guidance = {
 
 const maxNesting = 100
 
-/** @internal */
-export const unsupported = (
+const unsupported = (
   type: keyof typeof guidance,
   line: number
 ): string => `Unsupported markdown node "${type}" (line ${line}). ${guidance[type]}`
@@ -484,13 +478,7 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 const normalizeLabel = (label: string): string =>
   trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
-/**
- * Parses the whole source, keeping every unsupported construct as text, and
- * returns the document with its problems sorted by position.
- *
- * @internal
- */
-export const parse = (
+const parse = (
   input: string,
   options: Options = {}
 ): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
@@ -2072,4 +2060,155 @@ export const parse = (
       return !seen
     })
   return { document: { blocks }, problems: unique }
+}
+
+const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
+
+const checkIslands = (islands: Markdown.IslandDefinitions | undefined, noun: string) => {
+  for (const [name, schema] of Object.entries(islands ?? {})) {
+    if (!isStruct(schema)) {
+      throw new Error(
+        `${noun} "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
+      )
+    }
+  }
+}
+
+const fieldName = (issue: SchemaIssue.Issue): string | undefined => {
+  const first = issue._tag === "Composite" ? issue.issues[0] : issue
+  return first._tag === "Pointer" && typeof first.path[0] === "string"
+    ? first.path[0]
+    : undefined
+}
+
+type FieldProblem =
+  | {
+    readonly _tag: "Unknown"
+    readonly name: string
+    readonly allowed: ReadonlyArray<string>
+  }
+  | {
+    readonly _tag: "Invalid"
+    readonly name: string | undefined
+    readonly detail: string
+  }
+
+const decodeFields = (
+  schema: Markdown.IslandDefinition,
+  values: Readonly<Record<string, string>>
+): Result.Result<unknown, FieldProblem> => {
+  const allowed = Object.keys(schema.fields)
+  const unknown = Object.keys(values).find((name) => !allowed.includes(name))
+  if (unknown !== undefined) {
+    return Result.fail({ _tag: "Unknown", name: unknown, allowed })
+  }
+  return Result.mapError(Schema.decodeUnknownResult(schema)(values), (failure) => ({
+    _tag: "Invalid",
+    name: fieldName(failure.issue),
+    detail: failure.message
+  }))
+}
+
+const allowedText = (allowed: ReadonlyArray<string>, noun: string): string =>
+  allowed.length === 0
+    ? `It takes no ${noun}.`
+    : `Allowed ${noun}: ${allowed.join(", ")}.`
+
+const islandCheck = (
+  islands: Markdown.IslandDefinitions,
+  inlineIslands: Markdown.IslandDefinitions
+) =>
+(
+  name: string,
+  attributes: Readonly<Record<string, string>>,
+  line: number,
+  inline: boolean
+): string | undefined => {
+  const definitions = inline ? inlineIslands : islands
+  const noun = inline ? "inline island" : "island"
+  if (!Object.hasOwn(definitions, name)) {
+    const allowed = Object.keys(definitions)
+    const hint = inline && Object.hasOwn(islands, name)
+      ? ` "${name}" is a block island: write \`::${name}\` on its own line.`
+      : ""
+    return `Unknown ${noun} "${name}" (line ${line}). ${
+      allowed.length === 0 ? `No ${noun}s are declared.` : `Allowed ${noun}s: ${allowed.join(", ")}.`
+    }${hint}`
+  }
+  const result = decodeFields(definitions[name], attributes)
+  if (Result.isSuccess(result)) {
+    return undefined
+  }
+  const problem = result.failure
+  return problem._tag === "Unknown"
+    ? `Unknown attribute "${problem.name}" for ${noun} "${name}" (line ${line}). ${
+      allowedText(problem.allowed, "attributes")
+    }`
+    : `Invalid attributes for ${noun} "${name}" (line ${line}). ${problem.detail}`
+}
+
+/** @internal */
+export const parseDocument = (
+  input: string,
+  options: {
+    readonly islands?: Markdown.IslandDefinitions | undefined
+    readonly inlineIslands?: Markdown.IslandDefinitions | undefined
+    readonly frontmatter?: Markdown.IslandDefinition | undefined
+    readonly missingFrontmatterMessage?: string | undefined
+  } = {}
+): {
+  readonly document: Markdown.Document
+  readonly frontmatter: Option.Option<unknown>
+  readonly rawFrontmatter: Readonly<Record<string, string>> | undefined
+  readonly problems: ReadonlyArray<{ readonly line: number; readonly message: string }>
+} => {
+  checkIslands(options.islands, "Island")
+  checkIslands(options.inlineIslands, "Inline island")
+  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
+    throw new Error(
+      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+    )
+  }
+  const { frontmatter, inlineIslands, islands } = options
+  const source = input.replace(/^\uFEFF/, "")
+  const split = splitFrontmatter(source)
+  const problems: Array<{ readonly line: number; readonly message: string }> = []
+  let decoded: Option.Option<unknown> = Option.none()
+  let rawFrontmatter: Readonly<Record<string, string>> | undefined
+  let body = source
+  if (split !== undefined) {
+    if (frontmatter === undefined) {
+      problems.push({ line: 1, message: options.missingFrontmatterMessage ?? unsupported("yaml", 1) })
+    } else {
+      body = split.body
+      const parsed = parseFrontmatterLines(split.lines)
+      if (!parsed.ok) {
+        problems.push(parsed.problem)
+      } else {
+        const result = decodeFields(frontmatter, parsed.values)
+        if (Result.isSuccess(result)) {
+          decoded = Option.some(result.success)
+          rawFrontmatter = parsed.values
+        } else {
+          const problem = result.failure
+          const line = (problem.name === undefined ? undefined : parsed.fieldLines.get(problem.name)) ?? 1
+          problems.push({
+            line,
+            message: problem._tag === "Unknown"
+              ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
+              : `Invalid frontmatter (line ${line}). ${problem.detail}`
+          })
+        }
+      }
+    }
+  }
+  const parsed = parse(body, {
+    island: islands === undefined && inlineIslands === undefined
+      ? undefined
+      : islandCheck(islands ?? {}, inlineIslands ?? {})
+  })
+  for (const { line, message } of parsed.problems) {
+    problems.push({ line, message })
+  }
+  return { document: parsed.document, frontmatter: decoded, rawFrontmatter, problems }
 }
