@@ -326,15 +326,15 @@ export type RecordComponent<C extends AnyComponent> = C extends Component.Headle
  *   view: (h, model) => h.el("button").on("click", Message.ClickedIncrement()).children(`+ ${model.count}`)
  * })
  *
- * const quiet = <S extends Steps.Steps.Any>(s: S): S =>
- *   s.expectNone().check((current) => {
+ * const quiet = <S extends Steps.Steps.Any>(steps: S): S =>
+ *   steps.expectNone().check((current) => {
  *     if (current.emitted.length > 0) throw new Error("emitted")
  *   })
  *
  * Effect.gen(function*() {
- *   const s = yield* Story.make(Counter, {})
- *   s.pipe(quiet).send(Message.ClickedIncrement())
- *   console.log(s.model.count) // 1
+ *   const story = yield* Story.make(Counter, {})
+ *   story.pipe(quiet).send(Message.ClickedIncrement())
+ *   console.log(story.model.count) // 1
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *

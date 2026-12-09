@@ -328,8 +328,8 @@ const listenFor = (
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Snake, {})
- *   s.fireDocument("keydown", { key: "ArrowUp" })
+ *   const scene = yield* HtmlScene.make(Snake, {})
+ *   scene.fireDocument("keydown", { key: "ArrowUp" })
  *     .expectDefaultPrevented()
  *     .expect(Locator.text("ArrowUp")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
@@ -393,8 +393,8 @@ export const onDocument = <K extends keyof DocumentEvents, Msg>(
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Shortcuts, {})
- *   s.fireDocument("keydown", { key: "?", editable: true }).expectIgnored()
+ *   const scene = yield* HtmlScene.make(Shortcuts, {})
+ *   scene.fireDocument("keydown", { key: "?", editable: true }).expectIgnored()
  *     .fireDocument("keydown", { key: "?" }).expectDefaultPrevented().expect(Locator.text("help open")).toExist()
  *     .fireDocument("keydown", { key: "Escape", editable: true }).expect(Locator.text("help closed")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
@@ -485,8 +485,8 @@ export interface KeySequenceOptions extends GlobalEventOptions {
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Nav, {})
- *   s.fireDocument("keydown", { key: "g", timeStamp: 0 })
+ *   const scene = yield* HtmlScene.make(Nav, {})
+ *   scene.fireDocument("keydown", { key: "g", timeStamp: 0 })
  *     .fireDocument("keydown", { key: "l", timeStamp: 400 })
  *     .expect(Locator.text("list")).toExist()
  *     // Too late: `b` starts over, and begins no row.
@@ -648,8 +648,8 @@ export const onWindow = <K extends keyof WindowEvents, Msg>(
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Banner, {})
- *   s.fireCustomEvent("app:notice", { detail: "saved" })
+ *   const scene = yield* HtmlScene.make(Banner, {})
+ *   scene.fireCustomEvent("app:notice", { detail: "saved" })
  *     .expect(Locator.text("saved")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
@@ -749,8 +749,8 @@ export const AnimationFrames: Context.Reference<AnimationFrames> = frames.Animat
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Stopwatch, {})
- *   s.frame(16).frame(5000)
+ *   const scene = yield* HtmlScene.make(Stopwatch, {})
+ *   scene.frame(16).frame(5000)
  *     .expect(Locator.text("116 ms")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
@@ -915,8 +915,8 @@ const attachValue = (
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Theme, {})
- *   s.mediaQuery("(prefers-color-scheme: dark)", true)
+ *   const scene = yield* HtmlScene.make(Theme, {})
+ *   scene.mediaQuery("(prefers-color-scheme: dark)", true)
  *     .expect(Locator.text("dark")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
@@ -1023,8 +1023,8 @@ const attachConnectivity = makeAttachSignal(
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Player, {})
- *   s.visibility(false)
+ *   const scene = yield* HtmlScene.make(Player, {})
+ *   scene.visibility(false)
  *     .expect(Locator.text("paused")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
@@ -1091,8 +1091,8 @@ export const onVisibility = <Msg>(
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Banner, {})
- *   s.connectivity(false)
+ *   const scene = yield* HtmlScene.make(Banner, {})
+ *   scene.connectivity(false)
  *     .expect(Locator.text("offline")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```

@@ -90,8 +90,8 @@ const selected = (title: string) => HtmlLocator.role("option", { name: title })
 // fields defaulted, and throws when nothing listens. `timeStamp` drives the
 // sequence timeout (one second by default) without a clock.
 export const movedWithKeys = Effect.gen(function*() {
-  const s = yield* HtmlScene.make(NoteList, { notes })
-  s.fireDocument("keydown", { key: "j" }).expectDefaultPrevented()
+  const scene = yield* HtmlScene.make(NoteList, { notes })
+  scene.fireDocument("keydown", { key: "j" }).expectDefaultPrevented()
     .fireDocument("keydown", { key: "j" })
     .expect(selected("Trip plan")).toHaveAttribute("aria-selected", "true")
     // Typed into a field: ignored.

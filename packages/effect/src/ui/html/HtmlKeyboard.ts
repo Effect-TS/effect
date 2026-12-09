@@ -115,8 +115,8 @@ export interface Sequence<Msg> extends Omit<Shortcut<Msg>, "key"> {
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Rows, {})
- *   s.keydown(Locator.tag("button"), "x").expectIgnored()
+ *   const scene = yield* HtmlScene.make(Rows, {})
+ *   scene.keydown(Locator.tag("button"), "x").expectIgnored()
  *     .keydown(Locator.tag("button"), "j").expectDefaultPrevented()
  *     .expect(Locator.text("row 1")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)

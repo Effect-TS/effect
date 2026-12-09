@@ -80,5 +80,5 @@ export const TransitionApp = Html.component({
 // as typing in a filter field, without a transition so input never lags.
 //
 // Test the types through `update` with a Story:
-// `s.send(msg).expectViewTransition(["forward"])`, or
+// `story.send(msg).expectViewTransition(["forward"])`, or
 // `expectNoViewTransition()` for a step that shouldn't animate.

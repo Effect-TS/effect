@@ -35,8 +35,8 @@
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Row, {})
- *   s.mounted(HtmlMount.OnScreen, true).expect(Locator.text("Live")).toExist()
+ *   const scene = yield* HtmlScene.make(Row, {})
+ *   scene.mounted(HtmlMount.OnScreen, true).expect(Locator.text("Live")).toExist()
  *     .mounted(HtmlMount.OnScreen, false).expect(Locator.text("Paused")).toExist()
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
