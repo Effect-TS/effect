@@ -111,6 +111,7 @@ import * as Schema from "../../Schema.ts"
 import * as Command from "../Command.ts"
 import * as Html from "../html/Html.ts"
 import * as HtmlCommand from "../html/HtmlCommand.ts"
+import { composite } from "../html/internal/controlKey.ts"
 import * as Mount from "../Mount.ts"
 import * as UiSchema from "../UiSchema.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
@@ -442,6 +443,7 @@ export const makeToggleGroup = <V extends string>(
         root: p.part("div", (b) => {
           const root = b.attrs({
             role: "group",
+            [composite]: "",
             "data-orientation": orientation,
             "data-disabled": flag(disabled),
             "data-multiple": flag(multiple)
@@ -475,7 +477,8 @@ export const makeToggleGroup = <V extends string>(
  * The group's own attributes win over the ones the consumer set on the
  * builder before the part, including the ones a state leaves absent:
  *
- * - `root`: `role="group"`, `data-orientation`, `data-disabled` and
+ * - `root`: `role="group"`, `data-composite`, so document shortcuts leave
+ *   its arrow keys alone, `data-orientation`, `data-disabled` and
  *   `data-multiple`
  * - `item`: `type="button"`, `aria-pressed`, `disabled`, `aria-disabled`,
  *   which it never sets, `tabindex`, `data-pressed` and `data-disabled`

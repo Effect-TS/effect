@@ -3,6 +3,7 @@ import * as scene from "../../internal/scene.ts"
 import * as Locator from "../../testing/Locator.ts"
 import type * as Html from "../Html.ts"
 import * as HtmlLocator from "../testing/HtmlLocator.ts"
+import { composite, type Reader, usesKey } from "./controlKey.ts"
 import { cssProperty } from "./cssProperty.ts"
 import { nonTextInputTypes } from "./editable.ts"
 
@@ -543,6 +544,22 @@ export const changePayload = (
       ...edit
     }
     : { value, ...edit }
+}
+
+/**
+ * Whether the focused element, first in `path`, uses `key` itself.
+ *
+ * @internal
+ */
+export const controlKey = (
+  key: string,
+  path: ReadonlyArray<Locator.Node>
+): boolean => usesKey(key, path, nodeReader)
+
+// The marker is an attribute only: a property of that name doesn't set it.
+const nodeReader: Reader<Locator.Node> = {
+  tag: (node) => node.tag,
+  attr: (node, name) => name === composite ? node.attrs?.[name] : reflected(node, name)
 }
 
 /** @internal */

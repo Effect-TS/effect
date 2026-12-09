@@ -11,7 +11,7 @@ import * as defaults from "./defaults.ts"
 /** @internal */
 export type Listener = (payload: unknown, preventDefault: () => void) => void
 
-const key = defaults.keyPayload("", undefined)
+const key = { ...defaults.keyPayload("", undefined), controlKey: false }
 const scroll = { top: 0, left: 0 }
 const resize = { width: 0, height: 0 }
 const pointerEvents: ReadonlySet<string> = new Set([

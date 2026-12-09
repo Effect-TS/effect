@@ -9,13 +9,16 @@ import type * as HtmlKeyboard from "../HtmlKeyboard.ts"
 
 type Row = HtmlKeyboard.Shortcut<unknown> | HtmlKeyboard.Sequence<unknown>
 
-// Only global listener payloads carry `modal`; element payloads omit it.
+// Only document payloads carry `modal` and `controlKey`.
 type Press =
   & Pick<
     Html.KeyPayload,
     "key" | "shift" | "ctrl" | "alt" | "meta" | "repeat" | "editable"
   >
-  & { readonly modal?: boolean | undefined }
+  & {
+    readonly modal?: boolean | undefined
+    readonly controlKey?: boolean | undefined
+  }
 
 /**
  * Whether `payload` presses `key` with `row`'s modifiers and guards.
@@ -36,6 +39,7 @@ export const matches = (
   (row.shift === undefined || payload.shift === row.shift) &&
   (!payload.editable || row.whileTyping === true) &&
   (!payload.modal || row.whileModal === true) &&
+  (!payload.controlKey || row.whileOnControl === true) &&
   (!payload.repeat || row.repeat === true)
 
 /** @internal */
@@ -79,7 +83,7 @@ export const checkSequences = (table: ReadonlyArray<Row>): void =>
     const seen = new Set<string>()
     // Try every modifier and guard combination: overlap alone does not make a row unreachable.
     const fires = (run: ReadonlyArray<Press>): boolean => {
-      for (let i = 0; i < 128; i++) {
+      for (let i = 0; i < 256; i++) {
         const presses = [...run, {
           key: keys[run.length]!,
           ctrl: (i & 1) > 0,
@@ -88,7 +92,8 @@ export const checkSequences = (table: ReadonlyArray<Row>): void =>
           shift: (i & 8) > 0,
           editable: (i & 16) > 0,
           repeat: (i & 32) > 0,
-          modal: (i & 64) > 0
+          modal: (i & 64) > 0,
+          controlKey: (i & 128) > 0
         }]
         if (first([row], presses) === undefined) continue
         const id = presses.length +

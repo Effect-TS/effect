@@ -100,6 +100,7 @@
  */
 import * as Schema from "../../Schema.ts"
 import * as Html from "../html/Html.ts"
+import { composite } from "../html/internal/controlKey.ts"
 import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { provided } from "./internal/direction.ts"
@@ -145,7 +146,8 @@ export type NavigationLinksProps = typeof NavigationLinksProps.Type
  * builder they were given. The consumer chains classes, attributes, handlers
  * and children on the result. No part sets a handler, so every event is the
  * consumer's to handle. The list's arrow keys are a mount on a layer of its
- * own, so the consumer's `onMount` on the list stays.
+ * own, so the consumer's `onMount` on the list stays. The list sets
+ * `data-composite`, so document shortcuts leave its arrow keys alone.
  *
  * The link's own attributes win over the ones the consumer set on the
  * builder before the part: `aria-current`, which is `page` on the active
@@ -185,7 +187,7 @@ export const NavigationLinks = Html.component({
       list: p.part(
         "ul",
         (b) =>
-          b.onMount(
+          b.attr(composite, "").onMount(
             TrackArrowKeys({
               scope,
               vertical: p.props.orientation === "vertical",

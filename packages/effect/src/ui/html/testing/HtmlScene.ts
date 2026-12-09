@@ -285,7 +285,7 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
    * Fires `event` on the document, as the browser host delivers it to the
    * component's `HtmlSubscription.onDocument` listeners. Missing payload
    * fields default as `keydown` and `click` default them,
-   * `defaultPrevented` to `false` and `timeStamp` to `0`.
+   * `defaultPrevented` and `controlKey` to `false`, and `timeStamp` to `0`.
    *
    * **Details**
    *

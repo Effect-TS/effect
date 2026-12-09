@@ -115,7 +115,7 @@ type KeyDetails = Partial<Omit<Html.KeyPayload, "key">>
 
 type PressDetails = Partial<
   Omit<
-    HtmlSubscription.GlobalPayload<Html.KeyPayload>,
+    HtmlSubscription.GlobalPayload<HtmlSubscription.DocumentKeyPayload>,
     "key" | "defaultPrevented"
   >
 >
@@ -196,8 +196,9 @@ export interface HtmlPlay<Model, Msg, Events, Props = never> extends Play.Play<M
    *
    * **Details**
    *
-   * Details default as for `keydown`; `timeStamp` defaults to `0` and
-   * `modal` defaults to whether a modal dialog is open in the tree.
+   * Details default as for `keydown`; `timeStamp` defaults to `0`,
+   * `modal` to whether a modal dialog is open in the tree, and `controlKey`
+   * to whether the focused element uses the key itself.
    * Roots sharing `TestGlobalEvents` receive the document event.
    * Fails when no listener receives the key. Custom event sources cannot
    * report missing document listeners and dispatch after the element.
@@ -412,16 +413,14 @@ const htmlSteps = (
       return driver.step("press", (action) => {
         input(false)
         const node = focus?.active()
-        const { modal, timeStamp, ...rest } = details ?? {}
-        const payload = defaults.keyPayload(
-          key,
-          rest,
-          node === undefined ? [] : internal.ancestors(node)
-        )
+        const { modal, timeStamp, controlKey, ...rest } = details ?? {}
+        const path = node === undefined ? [] : internal.ancestors(node)
+        const payload = defaults.keyPayload(key, rest, path)
         let sent: Play.Sent | undefined
         const handled = keys.down({
           ...payload,
           timeStamp: timeStamp ?? 0,
+          controlKey: controlKey ?? defaults.controlKey(key, path),
           modal: modal ??
             HtmlLocator.isInert([], driver.root.container)
         }, () => {
@@ -545,7 +544,9 @@ interface DocumentKeys {
    * none heard it. A custom source that doesn't report counts as heard.
    */
   readonly down: (
-    payload: Partial<HtmlSubscription.GlobalPayload<Html.KeyPayload>>,
+    payload: Partial<
+      HtmlSubscription.GlobalPayload<HtmlSubscription.DocumentKeyPayload>
+    >,
     atTarget: () => boolean
   ) => boolean | undefined
 }

@@ -57,13 +57,35 @@ import * as signals from "./internal/signals.ts"
  * @since 4.2.0
  */
 export interface DocumentEvents {
-  readonly keydown: Html.KeyPayload
-  readonly keyup: Html.KeyPayload
+  readonly keydown: DocumentKeyPayload
+  readonly keyup: DocumentKeyPayload
   readonly mousedown: Html.PointerPayload
   readonly mouseup: Html.PointerPayload
   readonly click: Html.PointerPayload
   readonly pointerup: Html.PointerPayload
   readonly pointercancel: Html.PointerPayload
+}
+
+/**
+ * The payload of a document `keydown` or `keyup`: `Html.KeyPayload` and
+ * `controlKey`, whether the focused control uses the key itself.
+ *
+ * **Details**
+ *
+ * `controlKey` is true for Space and Enter on a control they activate, such
+ * as a button, link, checkbox, switch, tab or option, and for the arrow keys,
+ * Home, End, PageUp and PageDown inside a composite widget, such as a tab
+ * list, listbox, menu, radio group, slider or the kit's `ToggleGroup`. A
+ * native control keeps its keys whatever its `role`, and only the first
+ * token of `role` counts. While it is true, `HtmlKeyboard.shortcuts` skips
+ * rows without `whileOnControl`.
+ *
+ * @stability experimental
+ * @category events
+ * @since 4.2.0
+ */
+export interface DocumentKeyPayload extends Html.KeyPayload {
+  readonly controlKey: boolean
 }
 
 /**
@@ -365,6 +387,9 @@ export const onDocument = <K extends keyof DocumentEvents, Msg>(
  * `HtmlKeyboard.shortcuts` describes, and the key is that of
  * {@link onDocument}: `effect/ui/html/document:"keydown"`.
  *
+ * A row skips a key the focused control uses, such as Space on a button,
+ * unless it sets `whileOnControl: true`.
+ *
  * **Example** (Document shortcuts from a table)
  *
  * ```ts import.meta.vitest
@@ -448,7 +473,8 @@ export interface KeySequenceOptions extends GlobalEventOptions {
  * A press more than `timeout` (`1 second` by default) after the last matched
  * press starts over. Timing uses the events' `timeStamp`; no timer runs.
  * A press that does not continue a row is retried as a first press.
- * While a modal is open, only rows with `whileModal` match, prefixes included.
+ * While a modal is open, only rows with `whileModal` match, prefixes included,
+ * and on a key the focused control uses, only rows with `whileOnControl`.
  * Unmatched modifier-key presses and auto-repeats preserve an unexpired
  * prefix without extending its timeout. A `composing` or `defaultPrevented`
  * press clears the prefix, as does gating the subscription off.
@@ -509,11 +535,11 @@ export const keySequences = <
 ): Subscription.Subscription<Rows[number]["message"]> => {
   if (dev) keys.checkSequences(table)
   const step: globalEvents.Step = (
-    payload: GlobalPayload<Html.KeyPayload>,
+    payload: GlobalPayload<DocumentKeyPayload>,
     held
   ) => {
     const pending = held.value as
-      | ReadonlyArray<GlobalPayload<Html.KeyPayload>>
+      | ReadonlyArray<GlobalPayload<DocumentKeyPayload>>
       | undefined
     held.value = undefined
     if (payload.composing || payload.defaultPrevented) return

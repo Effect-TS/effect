@@ -3,6 +3,7 @@ import * as queryCore from "../../internal/queryCore.ts"
 import type * as Query from "../../Query.ts"
 import * as Html from "../Html.ts"
 import type * as HtmlSubscription from "../HtmlSubscription.ts"
+import { type Reader, usesKey } from "./controlKey.ts"
 import * as files from "./files.ts"
 import * as frames from "./frames.ts"
 import * as globalEvents from "./globalEvents.ts"
@@ -45,6 +46,15 @@ const isInput = (event: Event, view: Window & typeof globalThis): boolean =>
   (event instanceof view.MouseEvent || event instanceof view.KeyboardEvent ||
     (typeof view.TouchEvent === "function" && event instanceof view.TouchEvent))
 
+// The composed path also holds shadow roots, the document and the window.
+const elementReader: Reader<EventTarget> = {
+  tag: (node) => (node as globalThis.Element).localName,
+  attr: (node, name) => {
+    const element = node as globalThis.Element
+    return typeof element.getAttribute === "function" ? element.getAttribute(name) : null
+  }
+}
+
 const globalEventsOf = (
   document: Document,
   held: () => boolean
@@ -69,6 +79,15 @@ const globalEventsOf = (
               document.documentElement,
               undefined
             ) as object),
+          ...(!custom && (name === "keydown" || name === "keyup")
+            ? {
+              controlKey: usesKey(
+                (event as KeyboardEvent).key ?? "",
+                event.composedPath(),
+                elementReader
+              )
+            }
+            : undefined),
           defaultPrevented: event.defaultPrevented,
           timeStamp: event.timeStamp,
           modal: modals.open(document)
