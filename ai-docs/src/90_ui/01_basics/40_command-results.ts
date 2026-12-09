@@ -99,5 +99,5 @@ export const NoteListNoDeps = Html.component({
 
 // In a `Story` or `Scene`, a Command whose body returns a message resolves
 // with that message. A matched one resolves with its own value
-// (`story.resolve(DuplicateNote, copy)`) or fails with its typed error, and the
-// mapping above runs in the test.
+// (`story.resolve(DuplicateNote, copy)`) or fails with its typed error, and
+// the mapping above runs in the test.
