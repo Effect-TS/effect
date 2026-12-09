@@ -591,7 +591,6 @@ const TrackVirtualList = Mount.makeStream(
           if (!user) look()
           return user
         }
-        // A scroll that isn't this list's own. It ends a glide and a request.
         const interrupted = () => {
           const user = moved()
           look()
@@ -988,8 +987,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         const onScroll = () => {
-          // The event of a scroll already seen, or an input-free shift while
-          // following (such as a clamp that content has since outgrown).
+          // Already-seen scrolls and input-free shifts (e.g. a regrown clamp) go through sync.
           if (
             scrollTop() === seen ||
             (!input && args.threshold !== null && gap <= args.threshold)
@@ -1086,9 +1084,7 @@ const TrackVirtualList = Mount.makeStream(
             capture()
             report(request.scrollTo)
           } else {
-            // Preserve scrolls whose events have not fired yet. Without user
-            // scroll input, an offset shift may be a clamp that content has
-            // since outgrown, so only the offset moved back counts against gap.
+            // Without input, count only the offset moved back so a regrown clamp stays within threshold.
             const back = seen - scrollTop()
             const shifted = back !== 0
             if (interrupted()) {
@@ -1121,7 +1117,6 @@ const TrackVirtualList = Mount.makeStream(
           end = () => scrollBy(toEnd())
         ) => {
           const view = box()
-          // A request's place replaces the gap, which is measured again.
           gap = Infinity
           if (index !== null) {
             const target = scrollTo.target

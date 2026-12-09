@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep `VirtualList` following the end when content grows before a follow scroll event arrives or after a layout clamp.
+Fix `VirtualList` losing `followEnd` when content grows during a follow scroll or shrinks and regrows.
