@@ -174,6 +174,30 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("a move from the card into an iframe closes it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      const frame = (yield* container).appendChild(document.createElement("iframe"))
+      const a = byId("a")
+      box(a, 100, 100, 40, 20)
+      mouse(a, "mouseenter", 130, 110)
+      yield* tick
+      box(part("positioner"), 0, 120, 400, 200)
+      mouse(a, "mouseleave", 141, 118)
+      mouse(part("popup"), "mousemove", 300, 200)
+      yield* tick
+      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      // The iframe's document gets the moves from here on.
+      part("popup").dispatchEvent(
+        new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: frame })
+      )
+      yield* tick
+      assert.deepStrictEqual(log(), [
+        "RequestedOpen a trigger-hover",
+        "RequestedClose trigger-hover"
+      ])
+    }))
+
   it.effect("keyboard focus opens it, moving focus inside holds it, and moving outside or pressing Escape closes it", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage()
