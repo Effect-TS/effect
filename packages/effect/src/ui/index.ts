@@ -91,6 +91,18 @@ export * as UiAtom from "./UiAtom.ts"
 
 /**
  * @stability experimental
+ * @since 4.2.1
+ */
+export * as UiHttpApi from "./UiHttpApi.ts"
+
+/**
+ * @stability experimental
+ * @since 4.2.1
+ */
+export * as UiRpc from "./UiRpc.ts"
+
+/**
+ * @stability experimental
  * @since 4.2.0
  */
 export * as UiSchema from "./UiSchema.ts"

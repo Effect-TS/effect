@@ -62,7 +62,7 @@ const deliver = Effect.fnUntraced(function*(delivery: Delivery) {
     verify: yield* makeVerifier(Redacted.make(secret)).pipe(Effect.provide(NodeCrypto.layerMac)),
     appId,
     teamId: team,
-    botUserId: Effect.succeed(botUserId),
+    identity: Effect.succeed({ botUserId }),
     handle: (event) => Effect.sync(() => void events.push(event)),
     deadline: Duration.seconds(2),
     maxBodySize: ByteSize.mebibytes(1)

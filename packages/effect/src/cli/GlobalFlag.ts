@@ -246,9 +246,9 @@ export const Completions: Action<Option.Option<Completions_.Shell>> = Action({
     Flag.withMetavar("<bash|zsh|fish|powershell|sh|pwsh>"),
     Flag.withDescription("Print shell completion script")
   ),
-  run: Effect.fnUntraced(function*(shell, { command }) {
+  run: Effect.fnUntraced(function*(shell, { builtIns, command }) {
     if (Option.isNone(shell)) return
-    const descriptor = Completions_.fromCommand(command)
+    const descriptor = Completions_.fromCommand(command, { builtIns })
     yield* Console.log(
       Completions_.generate(command.name, shell.value, descriptor)
     )

@@ -7,7 +7,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { negatedName } from "./descriptor.ts"
+import { aliasForm, negatedName, primaryFlagForm } from "./descriptor.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -26,9 +26,9 @@ const sanitize = (s: string): string => s.replace(/[^a-zA-Z0-9_]/g, "_")
  * All forms of a flag (--name, -alias, negation) for the exclusion group.
  */
 const allForms = (flag: Completions.FlagDescriptor): Array<string> => {
-  const forms: Array<string> = [`--${flag.name}`]
+  const forms: Array<string> = [primaryFlagForm(flag)]
   for (const alias of flag.aliases) {
-    forms.push(alias.length === 1 ? `-${alias}` : `--${alias}`)
+    forms.push(aliasForm(alias))
   }
   const negation = negatedName(flag)
   if (negation !== undefined) {
@@ -81,16 +81,12 @@ const flagSpecs = (flag: Completions.FlagDescriptor): Array<string> => {
   const action = optional ? `:${valueAction(flag.type)}` : valueAction(flag.type)
   const excl = flag.repeatable === true ? "*" : `(${allForms(flag).join(" ")})`
 
-  // Primary long name
-  specs.push(`'${excl}--${flag.name}${valueSuffix}${desc}${action}'`)
+  specs.push(`'${excl}${primaryFlagForm(flag)}${valueSuffix}${desc}${action}'`)
 
-  // Aliases
   for (const alias of flag.aliases) {
-    const prefix = alias.length === 1 ? "-" : "--"
-    specs.push(`'${excl}${prefix}${alias}${valueSuffix}${desc}${action}'`)
+    specs.push(`'${excl}${aliasForm(alias)}${valueSuffix}${desc}${action}'`)
   }
 
-  // Boolean negation
   const negation = negatedName(flag)
   if (negation !== undefined) {
     const negDesc = flag.description ? `[${escapeZshExplanation(`Disable ${flag.name}`)}]` : ""

@@ -29,7 +29,13 @@ const drawn = (inst: Kernel.Instance): boolean => {
   return inst.tree.host.visible?.(Kernel.nodeOf(inst.rendered!)) ?? true
 }
 
-const runningOf = new WeakMap<Kernel.Instance, Map<string, Running>>()
+interface State {
+  readonly running: Map<string, Running>
+  // Preserve declaration order when restarting subscriptions after a Layer swap.
+  declared: Map<string, Subscription.Subscription<any, any>>
+}
+
+const stateOf = new WeakMap<Kernel.Instance, State>()
 
 const stop = (running: Running): void => {
   running.attached?.close()
@@ -37,8 +43,14 @@ const stop = (running: Running): void => {
 }
 
 /** @internal */
-export const sync = (inst: Kernel.Instance): void => {
+export const sync = (inst: Kernel.Instance, swapped?: boolean): void => {
   if (inst.closed || inst.tree.host.inert) return
+  let state = stateOf.get(inst)
+  // The update that changed the provided key already evaluated the declaration.
+  if (swapped) {
+    if (state !== undefined) reconcile(inst, state.running, state.declared)
+    return
+  }
   const server = inst.tree.host.server
   if (
     server !== undefined &&
@@ -99,11 +111,10 @@ export const sync = (inst: Kernel.Instance): void => {
     inst as never,
     declaration
   )
-  let subscriptions = runningOf.get(inst)
-  if (subscriptions === undefined) {
+  if (state === undefined) {
     if (byKey.size === 0) return
-    const made = subscriptions = new Map()
-    runningOf.set(inst, made)
+    const made = new Map<string, Running>()
+    stateOf.set(inst, state = { running: made, declared: byKey })
     ;(inst.closers ??= []).push(() => {
       const waits: Array<Fiber.Fiber<unknown, unknown>> = []
       stopAll(made, waits)
@@ -121,7 +132,19 @@ export const sync = (inst: Kernel.Instance): void => {
       stopAll(made, waits)
     })
   }
+  state.declared = byKey
+  reconcile(inst, state.running, byKey)
+}
+
+// Register all entries before starting any. If a start dispatches a message that
+// removes a later entry, that entry's identity check prevents it from starting.
+const reconcile = (
+  inst: Kernel.Instance,
+  subscriptions: Map<string, Running>,
+  byKey: Map<string, Subscription.Subscription<any, any>>
+): void => {
   const log = inst.tree.log
+  let began: Array<Running> | undefined
   for (const [key, running] of subscriptions) {
     if (byKey.has(key)) continue
     subscriptions.delete(key)
@@ -153,8 +176,10 @@ export const sync = (inst: Kernel.Instance): void => {
     }
     subscriptions.set(key, running)
     log?.(inst, { _tag: "SubscriptionStarted", key, name, deps })
-    start(inst, subscriptions, key, running)
+    ;(began ??= []).push(running)
   }
+  if (began === undefined) return
+  for (const running of began) start(inst, subscriptions, running.latest.key, running)
 }
 
 const checked = new WeakSet<Kernel.Tree>()
@@ -179,13 +204,15 @@ const stopAll = (
   made: Map<string, Running>,
   waits: Array<Fiber.Fiber<unknown, unknown>>
 ): void => {
-  for (const running of made.values()) {
+  // Remove entries before cleanup so their identity checks reject cleanup messages.
+  const stopping = [...made.values()]
+  made.clear()
+  for (const running of stopping) {
     stop(running)
     if (running.fiber !== undefined && going(running.fiber)) {
       waits.push(running.fiber)
     }
   }
-  made.clear()
 }
 
 const start = (
@@ -240,6 +267,16 @@ const start = (
     enter,
     () => drawn(inst)
   )
+  // Emitting during `attach` can stop this subscription.
+  if (!current()) {
+    try {
+      attached?.close()
+    } finally {
+      // `close()` may still need the scope's resources.
+      hold(inst, [fork(tree, context, Scope.close(scope, Exit.void))])
+    }
+    return
+  }
   running.attached = attached
   const fiber = fork(
     tree,

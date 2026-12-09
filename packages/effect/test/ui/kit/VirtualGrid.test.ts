@@ -378,4 +378,16 @@ describe("VirtualGrid", { concurrent: false }, () => {
       yield* next
       assert.strictEqual(viewport.scrollTop, 10000)
     }).pipe(Effect.scoped))
+
+  it.effect("shifts a requested row by its offset", () =>
+    Effect.gen(function*() {
+      const { app } = yield* mount([{
+        ...base,
+        rows: {
+          ...base.rows,
+          scrollTo: { target: VirtualListScrollTarget.Index({ index: 500, offset: 10 }), align: "center" }
+        }
+      }])
+      assert.strictEqual(at(app, ".viewport").scrollTop, 10010)
+    }).pipe(Effect.scoped))
 })

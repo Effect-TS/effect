@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
 import { Route } from "effect/ui"
-import { Html, type HtmlServer } from "effect/ui/html"
+import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { App, AppRoute, People } from "./fixtures/routed.ts"
 
@@ -196,5 +196,45 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     assert.strictEqual(other.base(), "/next/")
     await second!.dispose()
     assert.strictEqual(other.base(), "")
+  })
+
+  it("keeps canonical redirects on the same origin", async () => {
+    const collapsed = await request(pages, "//evil.com/")
+    assert.strictEqual(collapsed.status, 301)
+    assert.strictEqual(collapsed.headers.get("location"), "/evil.com")
+    assert.strictEqual((await request(pages, "/%2Fevil.com/")).status, 404)
+  })
+
+  it("applies a per-request HtmlServer.Nonce from middleware to head styles and the state script", async () => {
+    const HomeRoute = Route.union({ Home: Route.make("/") })
+    const Styled = Html.component({
+      name: "Styled",
+      props: Schema.Struct({ route: HomeRoute }),
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      head: () => [HtmlHead.style(".hero{opacity:1}")],
+      view: (h) => h.h1("Home")
+    })
+    const NonceMiddleware = HttpRouter.middleware((httpEffect) =>
+      Effect.provideService(httpEffect, HtmlServer.Nonce, "req-nonce")
+    ).layer
+    const styledPages = layerHttp(Styled, {
+      routes: HomeRoute,
+      document: (page) => HtmlServer.document("<html><head></head><body><!--app-html--></body></html>", page)
+    }).pipe(
+      Layer.provide(NonceMiddleware)
+    )
+    const { dispose, handler } = HttpRouter.toWebHandler(styledPages, { disableLogger: true })
+    try {
+      const response = await handler(new Request("http://localhost/"))
+      const html = await response.text()
+      assert.include(html, "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
+      assert.include(html, "<script type=\"application/json\" id=\"state\" nonce=\"req-nonce\">")
+    } finally {
+      await dispose()
+    }
   })
 })

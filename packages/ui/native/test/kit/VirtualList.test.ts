@@ -169,6 +169,18 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  it("aims a request by its offset into the item, and keeps the item rendered", async () => {
+    const list = await setup({
+      count: 1000,
+      itemSize: 40,
+      scrollTo: { target: Virtualizer.ScrollTarget.Index({ index: 500, offset: 400 }) }
+    })
+    await list.layOut()
+    assert.strictEqual(list.scrolls().at(-1), 20 + 500 * 40 + 400)
+    assert.include(list.children(), " 500 ")
+    await list.close()
+  })
+
   it("scrolls to a waiting key once it arrives, re-aims as sizes move it or native lands elsewhere, and stops on a drag", async () => {
     const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
     const scrollTo = {

@@ -7,9 +7,12 @@
 import * as Option from "../../../Option.ts"
 import type { Command } from "../../Command.ts"
 import type * as Completions from "../../Completions.ts"
+import type * as GlobalFlag from "../../GlobalFlag.ts"
 import * as Param from "../../Param.ts"
 import * as Primitive from "../../Primitive.ts"
 import { toImpl } from "../command.ts"
+import { dedupeGlobalFlags, getGlobalFlagsForCommandTree } from "../help.ts"
+import * as Parser from "../parser.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -101,35 +104,120 @@ const repeatableSingles = (
   }
 }
 
-/**
- * @internal
- */
-export const fromCommand = (
+const buildResolvedFlag = (
+  single: Param.Single<"flag", unknown>,
+  repeatable: boolean,
+  registries: ReadonlyArray<Parser.FlagRegistry>
+): Completions.FlagDescriptor | undefined => {
+  if (single.hidden) return undefined
+
+  // Registries follow parser lookup order; the last declares `single`.
+  // An earlier match suppresses this spelling, even when both scopes reuse
+  // the same flag object, so a reused flag is not offered twice.
+  const owns = (spelling: string, short: boolean, negated: boolean): boolean => {
+    const token: Parser.FlagToken = short
+      ? { _tag: "ShortOption", flag: spelling, raw: `-${spelling}` }
+      : { _tag: "LongOption", name: spelling, raw: `--${spelling}` }
+    for (let i = 0; i < registries.length; i++) {
+      const resolved = Parser.resolveFlag(token, registries[i])
+      if (resolved !== undefined) {
+        return i === registries.length - 1 && resolved.param === single && resolved.negated === negated
+      }
+    }
+    return false
+  }
+
+  const availablePositive = [
+    { spelling: single.name, short: false },
+    ...single.aliases.map((alias) => ({ spelling: alias, short: alias.length === 1 }))
+  ].filter(({ short, spelling }) => owns(spelling, short, false))
+
+  const rawNegation = Parser.negatedName(single)
+  const availableNegation = rawNegation !== undefined && owns(rawNegation, false, true) ? rawNegation : undefined
+
+  if (availablePositive.length === 0) {
+    if (availableNegation === undefined) return undefined
+    return {
+      name: availableNegation,
+      aliases: [],
+      description: Option.isSome(single.description) ? `Disable ${single.name}` : undefined,
+      type: { _tag: "Boolean" },
+      optionalValue: false,
+      repeatable,
+      negation: false
+    }
+  }
+
+  const [primary, ...rest] = availablePositive
+  const negation = availableNegation === undefined
+    ? (rawNegation === undefined ? single.negation : false)
+    : primary.spelling === single.name && !primary.short
+    ? single.negation
+    : availableNegation
+
+  return {
+    name: primary.spelling,
+    aliases: rest.map((alias) => alias.spelling),
+    description: Option.getOrUndefined(single.description),
+    type: toFlagType(single),
+    optionalValue: single.optionalValue !== undefined,
+    repeatable,
+    negation,
+    ...(primary.short ? { short: true } : {})
+  }
+}
+
+type FlagEntries = ReadonlyArray<readonly [Param.Single<"flag", unknown>, boolean]>
+
+interface AncestorScope {
+  readonly entries: FlagEntries
+  readonly registry: Parser.FlagRegistry
+}
+
+interface GlobalScope {
+  // Extracted once per flag: `orElse` alternatives build new params on every
+  // call, and registry resolution matches params by identity.
+  readonly entries: ReadonlyMap<GlobalFlag.GlobalFlag<any>, FlagEntries>
+  readonly registry: Parser.FlagRegistry
+}
+
+const buildDescriptor = (
   cmd: Command.Any,
-  inheritedFlags: ReadonlyArray<Param.AnyFlag> = []
+  ancestorScopes: ReadonlyArray<AncestorScope>,
+  globalFlags: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
+  globalScope: GlobalScope
 ): Completions.CommandDescriptor => {
   const impl = toImpl(cmd)
   const config = impl.config
+  const activeGlobalFlags = dedupeGlobalFlags([...globalFlags, ...impl.globalFlags])
+
+  const localEntries = config.flags.flatMap((flag) => repeatableSingles(flag))
+  const localRegistry = Parser.createFlagRegistry(localEntries.map(([single]) => single))
+  const ancestorRegistries = ancestorScopes.map((scope) => scope.registry)
 
   const flags: Array<Completions.FlagDescriptor> = []
-  const seen = new Set<string>()
-  // Match help's precedence: local flags first, then ancestors root to leaf.
-  for (const [index, flag] of [...config.flags, ...inheritedFlags].entries()) {
-    for (const [single, repeatable] of repeatableSingles(flag)) {
-      // Omit hidden flags from completion scripts so tab-completion in the
-      // shell does not advertise flags that are absent from --help.
-      if (single.hidden) continue
-      if (index >= config.flags.length && seen.has(single.name)) continue
-      seen.add(single.name)
-      flags.push({
-        name: single.name,
-        aliases: single.aliases,
-        description: Option.getOrUndefined(single.description),
-        type: toFlagType(single),
-        optionalValue: single.optionalValue !== undefined,
-        repeatable,
-        negation: single.negation
-      })
+
+  // Match help's display order: local flags first, then ancestors root to leaf,
+  // then active global flags (built-ins ahead of declarations).
+  const localRegistries = [...ancestorRegistries, localRegistry]
+  for (const [single, repeatable] of localEntries) {
+    const descriptor = buildResolvedFlag(single, repeatable, localRegistries)
+    if (descriptor !== undefined) flags.push(descriptor)
+  }
+
+  for (let i = 0; i < ancestorScopes.length; i++) {
+    const scopeRegistries = ancestorRegistries.slice(0, i + 1)
+    for (const [single, repeatable] of ancestorScopes[i].entries) {
+      const descriptor = buildResolvedFlag(single, repeatable, scopeRegistries)
+      if (descriptor !== undefined) flags.push(descriptor)
+    }
+  }
+
+  const globalRegistries = [...ancestorRegistries, localRegistry, globalScope.registry]
+  for (const globalFlag of activeGlobalFlags) {
+    for (const [single, repeatable] of globalScope.entries.get(globalFlag)!) {
+      const descriptor = buildResolvedFlag(single, repeatable, globalRegistries)
+      if (descriptor !== undefined) flags.push(descriptor)
     }
   }
 
@@ -151,13 +239,22 @@ export const fromCommand = (
   }
 
   const subcommands: Array<Completions.CommandDescriptor> = []
-  const sharedFlags = [...inheritedFlags, ...impl.contextConfig.flags]
+  const ownSharedEntries = impl.contextConfig.flags.flatMap((flag) => repeatableSingles(flag))
+  const childAncestorScopes: ReadonlyArray<AncestorScope> = ownSharedEntries.length > 0
+    ? [
+      ...ancestorScopes,
+      {
+        entries: ownSharedEntries,
+        registry: Parser.createFlagRegistry(ownSharedEntries.map(([single]) => single))
+      }
+    ]
+    : ancestorScopes
   for (const group of cmd.subcommands) {
     for (const subcommand of group.commands) {
       // Omit unlisted subcommands from completion scripts so tab-completion in
       // the shell does not advertise commands that are absent from --help.
       if (subcommand.unlisted) continue
-      const descriptor = fromCommand(subcommand, sharedFlags)
+      const descriptor = buildDescriptor(subcommand, childAncestorScopes, activeGlobalFlags, globalScope)
       subcommands.push(descriptor)
       if (subcommand.alias && subcommand.alias !== subcommand.name) {
         subcommands.push({ ...descriptor, name: subcommand.alias })
@@ -175,6 +272,33 @@ export const fromCommand = (
 }
 
 /**
+ * @internal
+ */
+export const fromCommand = (
+  cmd: Command.Any,
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any>> = []
+): Completions.CommandDescriptor => {
+  const entries = new Map(
+    getGlobalFlagsForCommandTree(cmd, builtIns).map((flag) => [flag, repeatableSingles(flag.flag)] as const)
+  )
+  const registry = Parser.createFlagRegistry(
+    [...entries.values()].flatMap((flagEntries) => flagEntries.map(([single]) => single))
+  )
+  return buildDescriptor(cmd, [], builtIns, { entries, registry })
+}
+
+/**
+ * @internal
+ */
+export const primaryFlagForm = (flag: Completions.FlagDescriptor): string =>
+  flag.short === true ? `-${flag.name}` : `--${flag.name}`
+
+/**
+ * @internal
+ */
+export const aliasForm = (alias: string): string => alias.length === 1 ? `-${alias}` : `--${alias}`
+
+/**
  * Whether the flag reads its value from the next word.
  *
  * @internal
@@ -189,4 +313,6 @@ export const takesSeparateValue = (flag: Completions.FlagDescriptor): boolean =>
  * @internal
  */
 export const negatedName = (flag: Completions.FlagDescriptor): string | undefined =>
-  flag.type._tag !== "Boolean" || flag.negation === false ? undefined : flag.negation ?? `no-${flag.name}`
+  flag.type._tag !== "Boolean" || flag.negation === false
+    ? undefined
+    : flag.negation ?? (flag.short === true ? undefined : `no-${flag.name}`)

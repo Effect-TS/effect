@@ -30,6 +30,21 @@ import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
 import * as TestClock from "effect/testing/TestClock"
 
+// NDJSON with a 4 byte limit that cannot encode the `Defect` for a rejected frame.
+const rejectsDefects: RpcSerialization.RpcSerialization["Service"] = {
+  ...RpcSerialization.makeNdjson({ maxBufferSize: 4 }),
+  makeUnsafe: (options) => {
+    const parser = RpcSerialization.makeNdjson({ maxBufferSize: 4 }).makeUnsafe(options)
+    return {
+      ...parser,
+      encode: (response) => {
+        if ((response as RpcMessage.FromServerEncoded)._tag === "Defect") throw new Error("cannot encode")
+        return parser.encode(response)
+      }
+    }
+  }
+}
+
 const exitCode = (exit: Exit.Exit<unknown, unknown>): number => {
   let code = -1
   Runtime.defaultTeardown(exit, (value) => {
@@ -1281,7 +1296,7 @@ describe("RpcServer", () => {
       assert.strictEqual(produced, 100)
     }))
 
-  it.effect("closes a socket when the serialization buffer limit is exceeded", () =>
+  it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>
     Effect.gen(function*() {
       const handledChunks: Array<string> = []
       const writes: Array<Uint8Array | string | Socket.CloseEvent> = []
@@ -1329,15 +1344,17 @@ describe("RpcServer", () => {
       })
       const socketServer = SocketServer.SocketServer.of({
         address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
-        run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
+        run: (handler) =>
+          handler(socket).pipe(
+            Effect.orDie,
+            Effect.andThen(Deferred.succeed(completed, void 0)),
+            Effect.andThen(Effect.never)
+          )
       })
 
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
         Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
-        Effect.provide(Layer.succeed(
-          RpcSerialization.RpcSerialization,
-          RpcSerialization.makeNdjson({ maxBufferSize: 4 })
-        ))
+        Effect.provide(Layer.succeed(RpcSerialization.RpcSerialization, rejectsDefects))
       )
       yield* Effect.forkScoped(protocol.run(() => Effect.void))
       yield* Deferred.await(completed)

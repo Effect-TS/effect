@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { strictEqual } from "@effect/vitest/utils"
-import { Cause, Effect, Exit, Fiber, Redacted, Schema, Stream, Tracer } from "effect"
+import { Cause, Effect, Exit, Fiber, Redacted, Schema, SchemaTransformation, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import {
   HttpApi,
   HttpApiClient,
@@ -1558,6 +1558,68 @@ describe("HttpApiClient", () => {
       strictEqual(transformations, 1)
     }))
 
+  it.effect("sends an optional NoContent payload only when it is supplied", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(
+          HttpApiEndpoint.post("echo", "/echo", {
+            payload: [HttpApiSchema.NoContent, Schema.Struct({ name: Schema.String })]
+          })
+        )
+      )
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
+
+      yield* client.group.echo({ payload: { name: "x" } })
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`{"name":"x"}`, "application/json"))
+      yield* client.group.echo({ payload: undefined })
+      assert.deepStrictEqual(capture.sent.body, HttpBody.empty)
+      const error = yield* Effect.flip(client.group.echo({ payload: { name: 1 } as never }))
+      assert.ok(Schema.isSchemaError(error))
+    }))
+
+  it.effect("encodes a payload codec targeting Void using its wire schema", () =>
+    Effect.gen(function*() {
+      const Ping = Schema.String.pipe(
+        Schema.decodeTo(
+          Schema.Void,
+          SchemaTransformation.transform<void, string>({
+            decode: () => undefined,
+            encode: () => "ping"
+          })
+        )
+      )
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(HttpApiEndpoint.post("ping", "/ping", { payload: Ping }))
+      )
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
+
+      yield* client.group.ping({ payload: undefined })
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`"ping"`, "application/json"))
+    }))
+
+  it.effect("runs checks on NoContent payloads", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("group").add(
+          HttpApiEndpoint.post("echo", "/echo", {
+            payload: [
+              HttpApiSchema.NoContent.check(Schema.makeFilter(() => false)),
+              Schema.Struct({ name: Schema.String })
+            ]
+          })
+        )
+      )
+      const capture = captureRequest()
+      const client = yield* HttpApiClient.makeWith(Api, { baseUrl: "http://test", httpClient: capture.httpClient })
+
+      const error = yield* Effect.flip(client.group.echo({ payload: undefined }))
+      assert.ok(Schema.isSchemaError(error))
+      yield* client.group.echo({ payload: { name: "x" } })
+      assert.deepStrictEqual(capture.sent.body, HttpBody.text(`{"name":"x"}`, "application/json"))
+    }))
+
   it.effect("encodes path parameters when executing requests", () =>
     Effect.gen(function*() {
       const Api = HttpApi.make("Api")
@@ -1853,7 +1915,9 @@ const ErrorContentTypeApi = HttpApi.make("ErrorContentTypeApi").add(
 // Records the client span and the request that reaches the wire.
 const captureRequest = () => {
   let span: Tracer.NativeSpan | undefined
-  let sent: { readonly url: string; readonly headers: Record<string, string> } | undefined
+  let sent:
+    | { readonly url: string; readonly headers: Record<string, string>; readonly body: HttpBody.HttpBody }
+    | undefined
   const tracer = Tracer.make({
     span(options) {
       span = new Tracer.NativeSpan(options)
@@ -1863,7 +1927,7 @@ const captureRequest = () => {
   return {
     httpClient: HttpClient.make((request, url) =>
       Effect.sync(() => {
-        sent = { url: url.toString(), headers: request.headers }
+        sent = { url: url.toString(), headers: request.headers, body: request.body }
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
       })
     ),

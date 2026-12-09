@@ -19,22 +19,22 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }> = []
-    const latch = yield* Latch.make()
+    const latch = Latch.makeUnsafe()
 
     const register = (options: {
       readonly maxIdleTime: number
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }) =>
-      Effect.suspend(() => {
+      Effect.sync(() => {
         currentResolution = Math.max(Math.min(currentResolution, options.maxIdleTime), 5000)
         registered.push(options)
-        return latch.open
       })
 
     const clock = yield* Clock
     yield* Effect.gen(function*() {
       while (true) {
+        yield* latch.await
         yield* Effect.sleep(currentResolution)
         const now = clock.currentTimeMillisUnsafe()
         for (const { entities, maxIdleTime, servers } of registered) {
@@ -49,13 +49,12 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
             )
           }
         }
+        // Check and close without yielding to avoid losing an activation's wakeup.
+        if (registered.every(({ servers }) => servers.size === 0)) latch.closeUnsafe()
       }
-    }).pipe(
-      latch.whenOpen,
-      Effect.forkScoped
-    )
+    }).pipe(Effect.forkScoped)
 
-    return { register } as const
+    return { register, wakeUnsafe: () => latch.openUnsafe() } as const
   })
 }) {
   static readonly layer: Layer.Layer<EntityReaper> = Layer.effect(this)(this.make)

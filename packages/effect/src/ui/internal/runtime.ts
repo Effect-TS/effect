@@ -11,6 +11,7 @@ import type * as Exit from "../../Exit.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import * as Scheduler from "../../Scheduler.ts"
+import type * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
 import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
@@ -233,7 +234,7 @@ const serverHooks = (
 ): Kernel.Server => {
   const report = (problem: unknown) => queryCore.report(ctx, problem)
   return {
-    drop: (inst, name, issued) => {
+    drop: (inst, name, issued, expected) => {
       if (issued !== undefined) {
         record(inst, {
           _tag: "CommandDropped",
@@ -242,6 +243,7 @@ const serverHooks = (
           reason: "server"
         })
       }
+      if (expected) return
       report(
         new Command.ServerCommandIssued({
           path: inst.path,
@@ -336,6 +338,7 @@ const makeCell = (
     readonly cache: queryCore.Cache
     readonly dispose: Effect.Effect<void>
   } | undefined
+  let disposed = false
   const get = () => {
     if (made === undefined) {
       made = queryCore.loaded!.buildCache(ctx, {
@@ -352,13 +355,23 @@ const makeCell = (
   }
   const cell: queryCore.CacheCell = {
     [queryCore.CacheTypeId]: queryCore.CacheTypeId,
-    [queryCore.CacheCellTypeId]: get
+    [queryCore.CacheCellTypeId]: get,
+    // A structural `Tag` can arrive before `Query` loads.
+    invalidate: (...targets) =>
+      Effect.suspend(() =>
+        disposed || targets.length === 0 || queryCore.loaded === undefined
+          ? Effect.void
+          : get().invalidate(...targets)
+      )
   }
   return {
     cell,
     cache: () => queryCore.loaded === undefined ? undefined : get(),
     made: () => made?.cache,
-    dispose: Effect.suspend(() => made?.dispose ?? Effect.void)
+    dispose: Effect.suspend(() => {
+      disposed = true
+      return made?.dispose ?? Effect.void
+    })
   }
 }
 
@@ -1038,6 +1051,7 @@ export const prerender = (
     readonly includeProps?: boolean | undefined
     readonly sink?: services.ServerSink | undefined
     readonly onFinish?: ((cache: queryCore.Cache) => void) | undefined
+    readonly onUnencoded?: ((path: string, cause: Cause.Cause<SchemaIssue.Issue>) => void) | undefined
   }
 ): Effect.Effect<Renderer.Prerendered<any>> =>
   withProps(rootProps, (props) =>
@@ -1091,7 +1105,8 @@ export const prerender = (
           options.key,
           options.includeProps === true
             ? yield* serialize.encodeProps(instance, props, ctx)
-            : undefined
+            : undefined,
+          options.onUnencoded
         )
         return {
           nodes,

@@ -2072,8 +2072,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
   })
 
   const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, rpc }) => {
-    const session = runtime.resolveRequest(client.id, headers)
     const isInitialize = rpc._tag.endsWith("/initialize")
+    const session = isInitialize ? undefined : runtime.resolveRequest(client.id, headers)
     if (!isInitialize && !session) {
       const fiber = Fiber.getCurrent()!
       appendPreResponseHandlerUnsafe(
@@ -2293,14 +2293,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
                       if (session === undefined) {
                         return
                       }
-                      // Each HTTP POST has its own transport ID, but cancellation belongs to the session.
-                      const owner = Array.from(activeRequests).find(([, requests]) =>
-                        requests.get(key)?.prepared.binding === session
-                      )
-                      if (owner === undefined) {
-                        return
+                      // Each HTTP POST has its own transport ID, but cancellation belongs to the
+                      // session. Without sessions it only reaches requests in its own POST.
+                      if (runtime.httpSessions) {
+                        const owner = Array.from(activeRequests).find(([, requests]) =>
+                          requests.get(key)?.prepared.binding === session
+                        )
+                        if (owner === undefined) {
+                          return
+                        }
+                        ownerClientId = owner[0]
                       }
-                      ownerClientId = owner[0]
                     }
                     if (!cancelRequest(ownerClientId, cancellation.requestId)) {
                       return
@@ -2389,7 +2392,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
             const requestId = request._tag === "Exit"
               ? requestKey(request.requestId)
               : undefined
-            const session = isHttp
+            // Only a session ties an HTTP reply to a reverse request sent from another POST.
+            const session = isHttp && runtime.httpSessions
               ? runtime.resolveRequest(
                 clientId,
                 Context.getUnsafe(Fiber.getCurrent()!.context, HttpServerRequest.HttpServerRequest).headers
@@ -2805,6 +2809,7 @@ const mcpStdioSerialization = (
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: (options) => {
       const frames = RpcSerialization.ndjson.makeUnsafe(options)
       const parser = serialization.makeUnsafe(options)
@@ -2886,6 +2891,18 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
+ * Set `sessionMode: "stateless"` to serve legacy protocols without sessions,
+ * so consecutive POSTs may reach different processes. `initialize` returns no
+ * `Mcp-Session-Id` and advertises neither `logging` nor list changes. Later
+ * POSTs use the version in `MCP-Protocol-Version`, or `2025-03-26` when the
+ * header is absent (a `400` if that version is not configured, which affects
+ * `v2024_11_05` clients). Handlers see empty client capabilities and unknown
+ * client info, so legacy reverse requests fail as unsupported. Log and
+ * list-change notifications are not sent, `logging/setLevel` and resource
+ * subscriptions return Method not found, a cancellation only reaches requests
+ * in its own POST, requests carrying `Mcp-Session-Id` get `404`, and DELETE
+ * returns `405`. `v2026_07_28` is unaffected.
+ *
  * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
  * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
  * recently used idle sessions to make room. Requests with evicted ids receive `404`.
@@ -2946,6 +2963,7 @@ export const layerHttp = <
   readonly cacheHints?: CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
+  readonly sessionMode?: "stateful" | "stateless" | undefined
   readonly maxSessions?: number | "unbounded" | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
@@ -2956,7 +2974,7 @@ export const layerHttp = <
   | RegistrationServices<RR>
   | HttpRouter.Request.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols, true>>>
 > => {
-  const runtime = McpRuntime.layer(options.protocols, options.maxSessions)
+  const runtime = McpRuntime.layer(options.protocols, options)
   return layerWithRuntime(options, "http").pipe(
     Layer.provide(layerMcpProtocolHttp(options)),
     Layer.provide(runtime),
@@ -2976,10 +2994,12 @@ export const layerHttp = <
  *
  * Each POST runs its own server in the request scope, with no background
  * fiber, timer, or queue consumer left after the response body completes.
- * Only sessionless protocols such as `v2026_07_28` are accepted. Tools,
- * resources, prompts, completions, multi round-trip input requests, and the
- * request's own progress and log notifications are supported. Legacy reverse
- * requests through `McpServer.elicit` are not available.
+ * Tools, resources, prompts, completions, multi round-trip input requests, and
+ * the request's own progress notifications are supported, as are its log
+ * notifications for `v2026_07_28`. Legacy protocols are served as with
+ * `layerHttp` and `sessionMode: "stateless"`. Legacy reverse requests through
+ * `McpServer.elicit` typecheck but fail as unsupported, because the client's
+ * capabilities are unknown.
  *
  * Discovery advertises `listChanged: false`, `subscriptions/listen` returns
  * Method not found, and DELETE returns `405`. Request-scoped clients receive
@@ -2989,8 +3009,6 @@ export const layerHttp = <
  * subscriptions, or legacy reverse requests.
  *
  * HTTP admission, origin checks, and JSON-RPC errors follow `layerHttp`.
- * Configuring a sessionful protocol through an untyped caller fails layer
- * construction with `IllegalArgumentError`.
  *
  * Registrations passed as `registrations` are built once, before the routes
  * are added, and shared by every POST. Remaining `McpRequest` markers become
@@ -3003,9 +3021,7 @@ export const layerHttp = <
  * @since 4.0.0
  */
 export const layerHttpRequestScoped = <
-  const Protocols extends Arr.NonEmptyReadonlyArray<
-    McpProtocol.ProtocolAdapter<McpProtocol.ProtocolVersion, McpProtocol.StatelessRuntimeDescriptor>
-  >,
+  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
   RA = never,
   RE = never,
   RR = never
@@ -3031,12 +3047,6 @@ export const layerHttpRequestScoped = <
 > =>
   Layer.effectDiscard(Effect.gen(function*() {
     const runtime = yield* McpRuntime.ServerRuntime
-    const stateful = runtime.protocols.find((protocol) => protocol.runtime._tag === "Stateful")
-    if (stateful !== undefined) {
-      return yield* new Cause.IllegalArgumentError(
-        `McpServer.layerHttpRequestScoped does not support the sessionful MCP protocol ${stateful.protocolVersion}`
-      )
-    }
     const serverOptions = { ...options, cacheHints: yield* normalizeCacheHints(options.cacheHints) }
     const server = yield* McpServer
     const { core, notificationDelivery } = serverState(server)
@@ -3079,7 +3089,8 @@ export const layerHttpRequestScoped = <
   })).pipe(
     Layer.provide(options.registrations ?? Layer.empty),
     Layer.provideMerge(McpServer.layer),
-    Layer.provide(McpRuntime.layer(options.protocols))
+    // Nothing outlives the request, so legacy protocols are served without sessions.
+    Layer.provide(McpRuntime.layer(options.protocols, { sessionMode: "stateless" }))
   ) as any
 
 const layerMcpProtocolHttp = (options: {
@@ -3113,8 +3124,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
 ) {
   const runtime = yield* McpRuntime.ServerRuntime
   const router = yield* HttpRouter.HttpRouter
-  const allowSessionTermination = options.allowSessionTermination === true &&
-    runtime.protocols.some((protocol) => protocol.runtime._tag === "Stateful")
+  const allowSessionTermination = options.allowSessionTermination === true && runtime.httpSessions
   const unsupportedContentType = Effect.succeed(mcpTransportRejection(415, "Content-Type must be application/json"))
   const notAcceptable = Effect.succeed(
     mcpTransportRejection(406, "Accept header must include both application/json and text/event-stream")
@@ -3197,6 +3207,7 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
       return {
@@ -3211,28 +3222,10 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
   })
 })()
 
-const isEncodedMcpFailureCause = Schema.is(Schema.TaggedStruct("Cause", {
-  data: Schema.Tuple([Schema.TaggedStruct("Fail", {
-    error: Schema.toEncoded(McpSchema.McpError)
-  })])
-}))
-
-const normalizeMcpJsonRpcResponse = (response: unknown): unknown => {
-  if (Array.isArray(response)) {
-    return response.map(normalizeMcpJsonRpcResponse)
-  }
-  if (!Predicate.isReadonlyObject(response) || !Predicate.hasProperty(response, "error")) {
-    return response
-  }
-  return isEncodedMcpFailureCause(response.error)
-    ? { ...response, error: response.error.data[0].error }
-    : response
-}
-
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }): RpcSerialization.RpcSerialization["Service"] {
-  const serialization = RpcSerialization.jsonRpc({ ...options, controlMessages: false })
+  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
   return RpcSerialization.RpcSerialization.of({
     ...serialization,
     makeUnsafe: (options) => {
@@ -3250,23 +3243,18 @@ function mcpJsonRpcSerialization(options?: {
           }
           const encoded = parser.encode(response)
           if (typeof encoded !== "string") return encoded
-          if (cancelledIds.size === 0 && !encoded.includes("\"_tag\":\"Cause\"")) return encoded
-          let message: unknown = JSON.parse(encoded)
-          if (cancelledIds.size > 0) {
-            // Count cancelled completions toward the batch, but never write their responses.
-            // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
-            const keep = (message: unknown) =>
-              !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
-                (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
-            if (Array.isArray(message)) {
-              const remaining = message.filter(keep)
-              if (remaining.length === 0) return undefined
-              message = remaining
-            } else if (!keep(message)) {
-              return undefined
-            }
+          if (cancelledIds.size === 0) return encoded
+          // Count cancelled completions toward the batch, but never write their responses.
+          // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
+          const keep = (message: unknown) =>
+            !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
+              (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
+          const message: unknown = JSON.parse(encoded)
+          if (Array.isArray(message)) {
+            const remaining = message.filter(keep)
+            return remaining.length === 0 ? undefined : JSON.stringify(remaining)
           }
-          return JSON.stringify(normalizeMcpJsonRpcResponse(message))
+          return keep(message) ? encoded : undefined
         }
       }
     }

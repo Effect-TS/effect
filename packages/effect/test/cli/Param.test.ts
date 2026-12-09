@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Stdio } from "effect"
+import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema, Stdio } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
@@ -104,6 +104,40 @@ describe("Param", () => {
       assert.deepStrictEqual(parsed.flags["config-url"], ["https://example.com"])
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("reports rejected values for the selected alternative flag", () =>
+    Effect.gen(function*() {
+      const port = Flag.Int("port").pipe(Flag.orElse(() => Flag.Int("listen-port")))
+      const positive = (port: number) => {
+        if (port > 0) return port
+        throw `got ${port}`
+      }
+      const cases = [
+        [
+          Flag.filter(port, (port) => port > 0, (port) => `Expected a positive port, got ${port}`),
+          "Expected a positive port, got 0"
+        ],
+        [
+          Flag.mapTryCatch(port, positive, (error) => `Expected a positive port, ${error}`),
+          "Expected a positive port, got 0"
+        ],
+        [
+          Flag.withSchema(port, Schema.Int.check(Schema.isGreaterThan(0))),
+          "Schema validation failed: Expected a value greater than 0"
+        ]
+      ] as const
+
+      for (const [flag, message] of cases) {
+        const run = Command.runWith(Command.make("app", { port: flag }), { version: "1.0.0" })
+        for (const args of [["--port", "0", "--listen-port", "5"], ["--listen-port", "0"]]) {
+          const error = yield* Effect.flip(run(args))
+          assert.instanceOf(error, CliError.ShowHelp)
+          assert.lengthOf(error.errors, 1)
+          assert.instanceOf(error.errors[0], CliError.ValidationError)
+          assert.strictEqual(error.errors[0].message, message)
+        }
+      }
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("registers and parses the alternate flag declared by orElseResult", () =>
     Effect.gen(function*() {
       const flag = Flag.String("config").pipe(
@@ -118,6 +152,31 @@ describe("Param", () => {
       })
 
       assert.deepStrictEqual(result, Result.fail("https://example.com"))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("orElse and orElseResult keep the primary error when the alternate is absent", () =>
+    Effect.gen(function*() {
+      const port = Flag.Int("port")
+      const listenPort = () => Flag.Int("listen-port")
+      for (
+        const flag of [
+          Flag.orElse(port, listenPort).pipe(Flag.withDefault(8080)),
+          Flag.orElseResult(port, listenPort).pipe(Flag.map(Result.merge), Flag.withDefault(8080))
+        ]
+      ) {
+        const parse = (flags: Record<string, Array<string>>) => flag.parse({ flags, arguments: [] })
+
+        const invalid = yield* Effect.flip(parse({ port: ["wrong"] }))
+        assert.instanceOf(invalid, CliError.InvalidValue)
+        assert.strictEqual(invalid.option, "port")
+
+        const bothInvalid = yield* Effect.flip(parse({ port: ["wrong"], "listen-port": ["bad"] }))
+        assert.instanceOf(bothInvalid, CliError.InvalidValue)
+        assert.strictEqual(bothInvalid.option, "listen-port")
+
+        assert.strictEqual((yield* parse({}))[1], 8080)
+        assert.strictEqual((yield* parse({ port: ["wrong"], "listen-port": ["13"] }))[1], 13)
+      }
     }).pipe(Effect.provide(TestLayer)))
 
   it("preserves __proto__ as an own makeSingle option", () => {

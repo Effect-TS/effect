@@ -7,7 +7,7 @@
  * @internal
  */
 import type * as Completions from "../../Completions.ts"
-import { negatedName, takesSeparateValue } from "./descriptor.ts"
+import { aliasForm, negatedName, primaryFlagForm, takesSeparateValue } from "./descriptor.ts"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -50,13 +50,18 @@ const subcommandCondition = (
  */
 const flagContainsOptCondition = (flag: Completions.FlagDescriptor): string => {
   const optArgs: Array<string> = []
+  if (flag.short === true) {
+    optArgs.push(`-s ${flag.name}`)
+  }
   for (const alias of flag.aliases) {
     if (alias.length === 1) {
       optArgs.push(`-s ${alias}`)
     }
   }
   // Long names (fish __fish_contains_opt uses bare words for long opts)
-  optArgs.push(flag.name)
+  if (flag.short !== true) {
+    optArgs.push(flag.name)
+  }
   for (const alias of flag.aliases) {
     if (alias.length > 1) {
       optArgs.push(alias)
@@ -71,15 +76,12 @@ const flagContainsOptCondition = (flag: Completions.FlagDescriptor): string => {
 
 /** Hide used value flags without suppressing their value completions. */
 const valueFlagDedupCondition = (flag: Completions.FlagDescriptor): string => {
-  const forms = [`--${flag.name}`]
-  for (const alias of flag.aliases) {
-    forms.push(alias.length === 1 ? `-${alias}` : `--${alias}`)
-  }
+  const forms = [primaryFlagForm(flag), ...flag.aliases.map(aliasForm)]
   return `begin; ${flagContainsOptCondition(flag)}; or contains -- (commandline -poc)[-1] ${forms.join(" ")}; end`
 }
 
 const flagCompletionArgs = (flag: Completions.FlagDescriptor): Array<string> => {
-  const args: Array<string> = [`-l ${flag.name}`]
+  const args: Array<string> = [flag.short === true ? `-s ${flag.name}` : `-l ${flag.name}`]
   for (const alias of flag.aliases) {
     if (alias.length === 1) {
       args.push(`-s ${alias}`)
@@ -204,7 +206,7 @@ const generateCompletions = (
 
       const parts = [`complete -c ${executableName}`]
       parts.push(`-n '${bareCondition}'`)
-      parts.push(`-f -a '--${flag.name}'`)
+      parts.push(`-f -a '${primaryFlagForm(flag)}'`)
       if (flag.description) {
         parts.push(`-d '${escapeFishString(flag.description)}'`)
       }

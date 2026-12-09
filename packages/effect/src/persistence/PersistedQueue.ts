@@ -137,9 +137,9 @@ export interface PersistedQueue<in out A, out R = never> {
    *
    * **Details**
    *
-   * If the returned effect succeeds, the element is marked as processed;
-   * otherwise it will be retried with the queue's retry schedule until the
-   * maximum attempts is reached, after which it is marked as failed.
+   * If the handler succeeds, the element is marked as processed. If it fails,
+   * the element is retried with the queue's retry schedule until the maximum
+   * attempts is reached, then marked as failed.
    *
    * An attempt is counted when the element is claimed, so `attempts` in the
    * handler metadata is 1-based ("this is attempt 3"). A handler crash that
@@ -148,6 +148,13 @@ export interface PersistedQueue<in out A, out R = never> {
    * Elements that fail to decode with the queue's schema are marked as failed
    * immediately and the next element is taken instead, so schema decode errors
    * never surface from `take`.
+   *
+   * **Gotchas**
+   *
+   * A take that exits solely because of interruption, such as on graceful
+   * shutdown, refunds its attempt and releases the element immediately. The
+   * handler can then run again, even with `maxAttempts: 1`, repeating any side
+   * effects of the interrupted run.
    */
   readonly take: <XA, XE, XR>(
     f: (value: A, metadata: {
@@ -182,9 +189,11 @@ export class PersistedQueueFactory extends Context.Service<
  *
  * **Details**
  *
- * `maxAttempts` defaults to 10. `retrySchedule` controls the delay before a
- * failed element becomes visible again, and defaults to an exponential delay
- * starting at 1 second and capped at 5 minutes.
+ * `maxAttempts` defaults to 10 and does not count takes that exit solely
+ * because of interruption (see `PersistedQueue.take`).
+ * `retrySchedule` controls the delay before a failed element becomes visible
+ * again, and defaults to an exponential delay starting at 1 second and capped
+ * at 5 minutes.
  *
  * The schedule's state is the element's persisted attempt count. On each
  * failure the schedule is replayed up to the current attempt, so delays keep
@@ -1790,8 +1799,12 @@ export const makeStorageSql: (
   // rows under a fresh lock, so a settlement only matches the acquisition it
   // belongs to, even after the same store re-claims a lapsed row.
   const held = new Set<Element>()
+  const heldLatch = Latch.makeUnsafe()
   const refreshLocks: Effect.Effect<void, SqlError> = Effect.suspend((): Effect.Effect<void, SqlError> => {
-    if (held.size === 0) return Effect.void
+    if (held.size === 0) {
+      heldLatch.closeUnsafe()
+      return Effect.void
+    }
     const sequences = new Set<number | string>()
     const locks = new Set<string>()
     for (const element of held) {
@@ -1864,7 +1877,13 @@ export const makeStorageSql: (
   yield* refreshLocks.pipe(
     Effect.tapCause(Effect.logWarning),
     Effect.retry(Schedule.spaced(500)),
-    Effect.schedule(Schedule.fixed(lockRefreshInterval)),
+    Effect.schedule(
+      Schedule.fixed(lockRefreshInterval).pipe(
+        Schedule.while(() => heldLatch.isOpen())
+      )
+    ),
+    heldLatch.whenOpen,
+    Effect.forever,
     Effect.annotateLogs({
       package: "@effect/sql",
       module: "SqlPersistedQueue",
@@ -2022,6 +2041,7 @@ export const makeStorageSql: (
             row.lock = lock
             held.add(row)
           }
+          heldLatch.openUnsafe()
           yield* Queue.offerAll(queue, results)
           yield* takenLatch.await
           yield* Effect.yieldNow

@@ -62,6 +62,50 @@ const Page = Html.component({
     })
 })
 
+const scrollItems = Array.from({ length: 80 }, (_, i) => ({ value: "item-" + i, label: "Item " + i }))
+
+// Use divs for the list and arrows to exercise same-tag sibling matching.
+const ScrollPage = Html.component({
+  name: "ScrollPage",
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: Message
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    RequestedOpen: () => ({ open: true }),
+    Opened: () => ({ open: true }),
+    RequestedClose: () => ({ open: false })
+  },
+  view: (h, model) =>
+    Select(h, {
+      props: { open: model.open, value: "item-60", items: scrollItems, id: "trigger" },
+      onEmit: {
+        RequestedOpen: () => Message.RequestedOpen(),
+        RequestedClose: () => Message.RequestedClose(),
+        Picked: () => undefined,
+        Settled: () => undefined
+      },
+      view: (select) =>
+        h.div.class("scroll").children(
+          select.trigger(h.button).children(select.value(h.span)),
+          select.positioner(h.div).children(
+            select.popup(h.div.class("popup")).children(
+              select.scrollUpArrow({ element: h.div })?.children("▲"),
+              select.list(h.div.class("list")).children(
+                ...scrollItems.map(({ label, value }) =>
+                  select.item({ element: h.div, value }).children(
+                    select.itemText(h.div).children(label)
+                  )
+                )
+              ),
+              select.scrollDownArrow({ element: h.div })?.children("▼"),
+              h.div.attr("id", "footer").children("Footer")
+            )
+          )
+        )
+    })
+})
+
 const search = new URLSearchParams(location.search)
 const root = document.getElementById("root")!
 
@@ -101,19 +145,21 @@ if (search.has("dialog")) {
   )
 }
 
-BrowserHost.mount(
-  Page,
-  { decline: search.has("decline") },
-  search.has("shadow")
-    ? root.attachShadow({ mode: "open" }).appendChild(
-      document.createElement("div")
-    )
-    : root
-).pipe(
-  // An unbundled dev build can outrun the default 5ms budget and defer the
-  // open past the press. A long budget opens it within the mousedown, as a
-  // production build does.
-  Layer.provide(HtmlScheduler.layer({ budget: "1 second" })),
-  Layer.launch,
-  Effect.runFork
-)
+;(search.has("scroll")
+  ? BrowserHost.mount(ScrollPage, {}, root)
+  : BrowserHost.mount(
+    Page,
+    { decline: search.has("decline") },
+    search.has("shadow")
+      ? root.attachShadow({ mode: "open" }).appendChild(
+        document.createElement("div")
+      )
+      : root
+  )).pipe(
+    // An unbundled dev build can outrun the default 5ms budget and defer the
+    // open past the press. A long budget opens it within the mousedown, as a
+    // production build does.
+    Layer.provide(HtmlScheduler.layer({ budget: "1 second" })),
+    Layer.launch,
+    Effect.runFork
+  )

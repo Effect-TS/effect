@@ -32,6 +32,9 @@ const frontmatterFence = /^---[ \t]*$/
 export const splitFrontmatter = (
   source: string
 ): { readonly lines: Array<string>; readonly body: string } | undefined => {
+  if (!source.startsWith("---")) {
+    return undefined
+  }
   const lines = source.split(/\r\n|\n|\r/)
   if (!frontmatterFence.test(lines[0])) {
     return undefined
@@ -126,8 +129,20 @@ const trimEnd = (text: string, characters: string): string => {
   return text.slice(0, end)
 }
 
+// Unlike `String.prototype.trim`, keeps Unicode spaces such as U+00A0, which CommonMark treats as content.
+const trim = (text: string, characters: string): string => {
+  let start = 0
+  while (start < text.length && characters.includes(text[start])) {
+    start++
+  }
+  return trimEnd(text.slice(start), characters)
+}
+const reNonBlank = /[^ \t\n]/
+const isBlank = (text: string): boolean => !reNonBlank.test(text)
+
 const splitRow = (row: string): Array<string> => {
-  const trimmed = row.trim().replace(/^\|/, "")
+  // Leading spaces stay in the first cell, which is trimmed below.
+  const trimmed = trimEnd(row, " \t").replace(/^[ \t]*\|/, "")
   const cells: Array<string> = []
   let current = ""
   let closed = false
@@ -146,7 +161,7 @@ const splitRow = (row: string): Array<string> => {
   if (!closed) {
     cells.push(current)
   }
-  return cells.map((cell) => cell.trim())
+  return cells.map((cell) => trim(cell, " \t"))
 }
 
 const decodeEntity = (entity: string): string => {
@@ -215,6 +230,7 @@ type BlockType =
   | "list"
   | "heading"
   | "thematicBreak"
+  | "comment"
   | "paragraph"
   | "code"
   | "table"
@@ -268,7 +284,7 @@ interface ListMarker {
   readonly width: number
 }
 
-// `literal` marks recovered source, which email autolinking skips.
+// `literal` marks recovered source and escaped `@`s, which email autolinking skips.
 type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
@@ -336,7 +352,7 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-// Keep recovered text separate until email autolinking has finished.
+// Keep literal text separate until email autolinking has finished.
 const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {
@@ -408,7 +424,8 @@ const emails = (node: RawInline): Array<RawInline> => {
 const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 
 // Lowering then raising the case folds a label as CommonMark matches it, so "ẞ" matches "SS".
-const normalizeLabel = (label: string): string => label.trim().replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
+const normalizeLabel = (label: string): string =>
+  trim(label, " \t\n").replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
 /**
  * Parses the whole source, keeping every unsupported construct as text, and
@@ -478,11 +495,13 @@ export const parse = (
   let oldTip: BlockNode = document
   let lastMatched: BlockNode = document
   let allClosed = true
+  // Outermost island to close if the comment cannot consume this line's fence.
+  let deferredIsland: BlockNode | undefined
   let line = ""
   let lineNumber = 0
   let offset = 0
   let column = 0
-  let nextNonspace = 0
+  let nextNonspace = -1
   let nextNonspaceColumn = 0
   let indent = 0
   let indented = false
@@ -491,6 +510,12 @@ export const parse = (
 
   const current = (): BlockNode => tip ?? document
   const findNextNonspace = () => {
+    // The next nonspace column stays valid while consuming this whitespace run.
+    if (offset <= nextNonspace) {
+      indent = nextNonspaceColumn - column
+      indented = indent >= 4
+      return
+    }
     let i = offset
     let columns = column
     for (; isSpaceOrTab(line[i]); i++) {
@@ -554,7 +579,7 @@ export const parse = (
 
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
-    siblings.splice(siblings.indexOf(block), 1)
+    siblings.splice(siblings.lastIndexOf(block), 1)
   }
 
   const stripDefinition = (block: BlockNode, consumed: string) => {
@@ -575,7 +600,7 @@ export const parse = (
         continue
       }
       const definition = reDefinition.exec(block.text)
-      if (definition === null || definition[1].trim() === "") {
+      if (definition === null || isBlank(definition[1])) {
         return
       }
       definitions.add(normalizeLabel(definition[1]))
@@ -587,9 +612,11 @@ export const parse = (
     block.open = false
     if (block.type === "paragraph") {
       stripDefinitions(block)
-      if (block.text.trim() === "" && block.definitions === "") {
+      if (isBlank(block.text) && block.definitions === "") {
         remove(block)
       }
+    } else if (block.type === "comment") {
+      remove(block)
     } else if (block.type === "code" && block.fenced) {
       const newline = block.text.indexOf("\n")
       block.info = unescape(block.text.slice(0, newline).trimStart())
@@ -648,6 +675,26 @@ export const parse = (
   const MATCHED = 0
   const NO_MATCH = 1
   const CONSUMED = 2
+  const closeDirective = (block: BlockNode, fence: string) => {
+    for (let open = tip; open !== undefined && open !== block; open = tip) {
+      finalize(open)
+    }
+    block.closing = fence
+    finalize(block)
+  }
+  const closingFence = () => indented ? undefined : /^:{3,}(?=[ \t]*$)/.exec(rest())?.[0]
+  const endComment = (comment: BlockNode): boolean => {
+    const end = line.indexOf("-->", offset)
+    if (end === -1) {
+      return false
+    }
+    advanceOffset(end + 3 - offset, false)
+    findNextNonspace()
+    if (blank) {
+      finalize(comment)
+    }
+    return !blank
+  }
   const continues = (block: BlockNode): number => {
     switch (block.type) {
       case "document":
@@ -672,6 +719,8 @@ export const parse = (
           return NO_MATCH
         }
         return MATCHED
+      case "comment":
+        return endComment(block) ? NO_MATCH : CONSUMED
       case "code":
         if (block.fenced) {
           const closing = indent <= 3 && line[nextNonspace] === block.fenceChar
@@ -702,15 +751,15 @@ export const parse = (
         if (block.leaf) {
           return NO_MATCH
         }
-        const closing = indented ? null : /^:{3,}(?=[ \t]*$)/.exec(rest())
-        if (closing === null || closing[0].length < block.fenceLength) {
+        const fence = closingFence()
+        if (fence === undefined || fence.length < block.fenceLength) {
           return MATCHED
         }
-        for (let open = tip; open !== undefined && open !== block; open = tip) {
-          finalize(open)
+        if (current().type === "comment") {
+          deferredIsland ??= block
+          return MATCHED
         }
-        block.closing = rest().trimEnd()
-        finalize(block)
+        closeDirective(block, fence)
         return CONSUMED
       }
     }
@@ -733,7 +782,7 @@ export const parse = (
     }
     if (
       container.type === "paragraph" &&
-      line.slice(nextNonspace + marker[0].length).trim() === ""
+      isBlank(line.slice(nextNonspace + marker[0].length))
     ) {
       return null
     }
@@ -760,7 +809,7 @@ export const parse = (
       return CONTAINER
     },
     () => {
-      const match = indented ? null : /^#{1,6}(?:[ \t]+|$)/.exec(rest())
+      const match = indented ? null : /^(#{1,6})(?:[ \t]+|$)/.exec(rest())
       if (match === null) {
         return NONE
       }
@@ -772,7 +821,7 @@ export const parse = (
       const closed = trimEnd(text, " \t")
       const opened = trimEnd(closed, "#")
       addChild("heading", {
-        level: match[0].trim().length as Markdown.HeadingLevel
+        level: match[1].length as Markdown.HeadingLevel
       }).text = opened.length < closed.length && (opened === "" || isSpaceOrTab(opened.at(-1)))
         ? trimEnd(opened, " \t")
         : text
@@ -796,6 +845,20 @@ export const parse = (
       return LEAF
     },
     () => {
+      if (indented || !line.startsWith("<!--", nextNonspace)) {
+        return NONE
+      }
+      closeUnmatched()
+      const comment = addChild("comment")
+      advanceNextNonspace()
+      advanceOffset(2, false)
+      if (!endComment(comment)) {
+        return LEAF_CONSUMED
+      }
+      finalize(comment)
+      return CONTAINER
+    },
+    () => {
       if (!indented && reHtmlBlock.test(rest())) {
         report("html", lineNumber)
       }
@@ -810,7 +873,7 @@ export const parse = (
       }
       closeUnmatched()
       stripDefinitions(container)
-      if (container.text.trim() === "") {
+      if (isBlank(container.text)) {
         return NONE
       }
       container.type = "heading"
@@ -865,6 +928,30 @@ export const parse = (
       }
       addChild("item", { markerOffset, padding })
       return CONTAINER
+    },
+    (container) => {
+      // Close a deferred island even if a list or quote ended the comment.
+      // Otherwise, a fence after `-->` closes only directly enclosing islands.
+      const fence = closingFence()
+      if (fence === undefined) {
+        return NONE
+      }
+      let island = deferredIsland
+      for (
+        let block = island === undefined ? container : undefined;
+        block?.type === "directive";
+        block = block.parent
+      ) {
+        if (fence.length >= block.fenceLength) {
+          island = block
+        }
+      }
+      if (island === undefined) {
+        return NONE
+      }
+      closeUnmatched()
+      closeDirective(island, fence)
+      return LEAF_CONSUMED
     },
     (container) => {
       const match = indented ? null : reDirective.exec(rest())
@@ -944,9 +1031,11 @@ export const parse = (
     lineNumber++
     offset = 0
     column = 0
+    nextNonspace = -1
     blank = false
     partialTab = false
     oldTip = current()
+    deferredIsland = undefined
     let container = document
     let consumed = false
     for (
@@ -1555,7 +1644,14 @@ export const parse = (
         })
         return
       }
-      // Comments, processing instructions, CDATA and declarations end at their first terminator.
+      if (subject.startsWith("<!--", pos)) {
+        const end = seek("-->", pos + 2)
+        if (end !== -1) {
+          pos = end + 3
+          return
+        }
+      }
+      // Processing instructions, CDATA and declarations end at their first terminator.
       const through = (terminator: string, from: number) => {
         const found = seek(terminator, from)
         return found === -1 ? undefined : subject.slice(pos, found + terminator.length)
@@ -1564,8 +1660,6 @@ export const parse = (
         ? through("?>", pos + 2)
         : subject[pos + 1] !== "!"
         ? match(reHtmlTag)?.[0]
-        : subject.startsWith("--", pos + 2)
-        ? through("-->", pos + 2)
         : subject.startsWith("[CDATA[", pos + 2)
         ? through("]]>", pos + 9)
         : /[A-Za-z]/.test(subject[pos + 2] ?? "")
@@ -1757,7 +1851,8 @@ export const parse = (
           nodes.push({ _tag: "HardBreak" })
           match(/^[ \t]*/)
         } else if (reEscapable.test(subject[pos] ?? "")) {
-          text(subject[pos++])
+          const escaped = subject[pos++]
+          text(escaped, escaped === "@")
         } else {
           text("\\")
         }
@@ -1778,7 +1873,8 @@ export const parse = (
         if (entity === null) {
           pos++
         }
-        text(entity === null ? "&" : decodeEntity(entity[0]))
+        const decoded = entity === null ? "&" : decodeEntity(entity[0])
+        text(decoded, decoded === "@")
       } else if (char === ":" && subject[pos - 1] !== ":") {
         colon()
       } else if (char === ":" || char === "!") {
@@ -1835,7 +1931,7 @@ export const parse = (
     switch (block.type) {
       case "heading": {
         const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
-        return block.definitions === "" ? heading : [literalParagraph(block.definitions.trimEnd()), heading]
+        return block.definitions === "" ? heading : [literalParagraph(trimEnd(block.definitions, " \t\n")), heading]
       }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
@@ -1902,7 +1998,7 @@ export const parse = (
           return { _tag: "Paragraph", content: inlines }
         }
         if (inlines.length === 0) {
-          return literalParagraph(block.definitions.trimEnd())
+          return literalParagraph(trimEnd(block.definitions, " \t\n"))
         }
         return { _tag: "Paragraph", content: tidy([{ _tag: "Text", value: block.definitions }, ...inlines]) }
       }

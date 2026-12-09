@@ -250,6 +250,23 @@ describe("HttpServerResponse", () => {
       assert.strictEqual(roundTrip.headers.get("content-length"), "5")
     }))
 
+  it("fromWeb reads the current body after the source is cloned", async () => {
+    const upstream = new Response("body")
+    const response = HttpServerResponse.fromWeb(upstream)
+    upstream.clone()
+
+    assert.strictEqual(await HttpServerResponse.toWeb(response).text(), "body")
+  })
+
+  it("fromWeb with raw passes the original body to toWeb", () => {
+    // Deno copies the stream of a body it created itself, such as a string's.
+    const upstream = new Response(new ReadableStream())
+    const response = HttpServerResponse.fromWeb(upstream, { raw: true })
+    const web = HttpServerResponse.toWeb(response, { signal: new AbortController().signal })
+
+    assert.strictEqual(web.body, upstream.body)
+  })
+
   describe("toClientResponse", () => {
     it.effect("supports repeated reads of raw Web Response bodies", () =>
       Effect.gen(function*() {

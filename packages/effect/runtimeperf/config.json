@@ -1297,6 +1297,74 @@
               "size": 5
             },
             {
+              "name": "template-literal-adjacent-numbers-valid",
+              "export": "templateLiteralAdjacentNumbersValid",
+              "scenario": "template-literal-adjacent-numbers-valid",
+              "family": "template-literal",
+              "astTags": [
+                "TemplateLiteral",
+                "Arrays",
+                "String",
+                "Number"
+              ],
+              "path": "valid",
+              "size": 4
+            },
+            {
+              "name": "template-literal-number-with-unit",
+              "export": "templateLiteralNumberWithUnit",
+              "scenario": "template-literal-number-with-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "Number", "String"],
+              "path": "valid",
+              "size": 2
+            },
+            {
+              "name": "template-literal-prefixed-number-with-unit",
+              "export": "templateLiteralPrefixedNumberWithUnit",
+              "scenario": "template-literal-prefixed-number-with-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "Literal", "Number", "String"],
+              "path": "valid",
+              "size": 3
+            },
+            {
+              "name": "template-literal-prefixed-number-with-long-unit",
+              "export": "templateLiteralPrefixedNumberWithLongUnit",
+              "scenario": "template-literal-prefixed-number-with-long-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "Literal", "Number", "String"],
+              "path": "valid",
+              "size": 3
+            },
+            {
+              "name": "template-literal-tenant-number-with-long-unit",
+              "export": "templateLiteralTenantNumberWithLongUnit",
+              "scenario": "template-literal-tenant-number-with-long-unit",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "String", "Literal", "Number"],
+              "path": "valid",
+              "size": 4
+            },
+            {
+              "name": "template-literal-repeated-labels",
+              "export": "templateLiteralRepeatedLabels",
+              "scenario": "template-literal-repeated-labels",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "String", "Literal", "Number"],
+              "path": "valid",
+              "size": 20
+            },
+            {
+              "name": "template-literal-string-labels",
+              "export": "templateLiteralStringLabels",
+              "scenario": "template-literal-string-labels",
+              "family": "template-literal",
+              "astTags": ["TemplateLiteral", "Arrays", "String", "Literal", "Number"],
+              "path": "valid",
+              "size": 20
+            },
+            {
               "name": "template-literal-backtracking-valid",
               "export": "templateLiteralBacktrackingValid",
               "scenario": "template-literal-backtracking-valid",

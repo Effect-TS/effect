@@ -1,5 +1,10 @@
+import * as Effect from "../../../Effect.ts"
+import * as Component from "../../Component.ts"
 import * as Html from "../../html/Html.ts"
+import * as Mount from "../../Mount.ts"
 import * as View from "../../View.ts"
+import { visuallyHidden } from "./attributes.ts"
+import { input } from "./formInputs.ts"
 
 // The props of a control that submits one value when on and another, or
 // nothing, when off.
@@ -49,3 +54,43 @@ export const withoutField = <Msg, R>(
   ...control,
   children: control.children.filter((node) => !proxies.has(node))
 })
+
+// The browser focuses an invalid input when it blocks a submission. This
+// hands that focus on to the control drawn just before the input, for a
+// control that has no message to do it with.
+const FocusControl = Mount.make("FocusControl", {}, (node: HTMLInputElement) =>
+  Effect.sync(() => {
+    node.addEventListener("focus", () => (node.previousElementSibling as HTMLElement | null)?.focus())
+    return Component.noop
+  }))
+
+// The attributes of a nameless native input that only the browser's
+// validation sees.
+export const validator = {
+  required: "",
+  tabindex: "-1",
+  "aria-hidden": "true",
+  style: visuallyHidden
+} as const
+
+// A required control drawn on a <button>, which the browser never
+// validates, next to a nameless native checkbox that it does: unchecked, it
+// blocks the form's submission and matches `:invalid`. A checkbox may not
+// sit inside a <button>, so both go in a `display:contents` span. The
+// built control says whether it's disabled, whoever disabled it, and a
+// disabled one submits and validates nothing. A headless component passes
+// its own `native` input, which moves focus to the control when focused.
+export const validated = <Msg, R>(
+  control: View.ElementBuilder<Msg, R, any, any>,
+  checked: boolean,
+  native: Html.VoidElement<Msg, never, Html.EventsOf<"input">, HTMLInputElement, "input"> = input().onMount(
+    FocusControl()
+  )
+) => {
+  const built = View.build(control, [])
+  const disabled = built.attrs.disabled !== undefined
+  return new Html.Element<Msg, R>("span").attr("style", "display:contents").children(
+    disabled ? withoutField(built) : built,
+    native.attrs({ type: "checkbox", ...validator }).checked(checked).disabled(disabled)
+  )
+}

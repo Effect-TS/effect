@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { assert, it } from "@effect/vitest"
-import { Effect, Schema, SchemaGetter } from "effect"
+import { Context, Effect, Layer, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import type { Query } from "effect/ui"
 import { describe, vi } from "vitest"
 
 const eventually = (assertion: () => void) =>
@@ -256,6 +257,30 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
 
       app.querySelector("button")!.click()
       yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "Note 1"))
+    }))
+
+  it.effect("a captured root cache invalidates nothing before anything imports Query", () =>
+    Effect.gen(function*() {
+      vi.resetModules()
+      const [Component, BrowserHost, Html, queryCore] = yield* Effect.promise(() =>
+        Promise.all([
+          import("effect/ui/Component"),
+          import("effect/ui/html/BrowserHost"),
+          import("effect/ui/html/Html"),
+          import("effect/ui/internal/queryCore")
+        ])
+      )
+      // `Query.Cache`'s key, without importing Query.
+      const Cache = Context.Service<Query.Cache, Query.Cache["Service"]>("effect/ui/Query/Cache")
+      let cache: Query.Cache["Service"] | undefined
+      const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.p.children("app")
+      }).pipe(Component.provide(Layer.effectDiscard(Cache.useSync((captured) => (cache = captured)))))
+      yield* BrowserHost.mountEffect(App, {}, yield* container)
+      yield* cache!.invalidate({ _tag: "Tag", name: "users" })
+      assert.isUndefined(queryCore.loaded)
     }))
 
   it.effect("an unread async ~query decode is interrupted when Query loads after adoption", () =>

@@ -18,6 +18,7 @@ import {
   HydrationBoundary,
   RegistryContext,
   RegistryProvider,
+  useAtom,
   useAtomRef,
   useAtomSuspense,
   useAtomValue
@@ -358,6 +359,50 @@ describe("atom-react", { concurrent: false }, () => {
       await waitFor(() => {
         expect(screen.getByTestId("value")).toHaveTextContent("1")
       })
+    })
+  })
+
+  describe("RegistryProvider", () => {
+    test("keeps the registry live while hidden by Activity", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const count = Atom.keepAlive(Atom.make(0))
+        let provided: AtomRegistry.AtomRegistry | undefined
+        const errors: Array<string> = []
+
+        function Counter() {
+          provided = React.useContext(RegistryContext)
+          const [value, setValue] = useAtom(count)
+          return <button onClick={() => setValue(value + 1)}>count:{value}</button>
+        }
+
+        const tree = (
+          <RegistryProvider>
+            <Counter />
+          </RegistryProvider>
+        )
+        function App({ mode }: { readonly mode: "visible" | "hidden" }) {
+          return (
+            <ErrorBoundary fallback={null} onError={(error) => errors.push(String(error))}>
+              <React.Activity mode={mode}>{tree}</React.Activity>
+            </ErrorBoundary>
+          )
+        }
+
+        const { container, rerender, unmount } = render(<App mode="visible" />)
+        act(() => screen.getByRole("button").click())
+        rerender(<App mode="hidden" />)
+        act(() => vi.advanceTimersByTime(600))
+        rerender(<App mode="visible" />)
+        assert.deepStrictEqual(errors, [])
+        assert.strictEqual(container.textContent, "count:1")
+
+        unmount()
+        act(() => vi.advanceTimersByTime(600))
+        assert.throws(() => provided!.get(count), /registry is disposed/)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

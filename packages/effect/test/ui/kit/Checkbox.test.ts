@@ -21,7 +21,7 @@ const standIn = {
 }
 
 const root = Locator.attr("role", "checkbox")
-const indicator = Locator.tag("span")
+const indicator = Locator.inside(root, Locator.tag("span"))
 const h = View.makeHelper<never, {}, Html.Elements>({}, Html)
 
 const parts = (props: CheckboxProps) => Story.parts(Checkbox, { model: {}, props })

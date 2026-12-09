@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Effect, Schema } from "effect"
 import { Head, UiSchema } from "effect/ui"
-import { BrowserHost, Html, HtmlHead, HtmlServer } from "effect/ui/html"
+import { BrowserHost, Html, HtmlHead, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import type * as runtime from "effect/ui/internal/runtime"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -366,6 +366,149 @@ describe("BrowserHost head", { concurrent: false }, () => {
       `Head: the shell has its own meta[name="say \\"hi\\""], which a head entry also sets`
     ])
   })
+
+  it("adopts a server style with a hidden nonce across hydration, removes it when its last contributor leaves, and stamps client-created styles", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Appear = Html.component({
+        name: "Appear",
+        props: Schema.Struct({ css: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ props }) => [HtmlHead.style(props.css)],
+        parts: (p) => ({ root: p.part((b) => b.attr("data-appear", "")) })
+      })
+      const sharedCss = ".appear{content:'</style>'}\r\n@keyframes appear{from{opacity:0}}"
+      const Model = Schema.Struct({ count: Schema.Number, extra: Schema.Boolean })
+      const Page = Html.component({
+        name: "StyledHydrate",
+        model: Model,
+        message: Model
+      }).make({
+        init: () => ({ count: 2, extra: false }),
+        update: (_, message) => message,
+        view: (h, model) =>
+          h.main(
+            ...Array.from({ length: model.count }, (_, index) =>
+              Appear(h, {
+                key: `item-${index}`,
+                props: { css: sharedCss },
+                view: (a) => a.root(h.p).children(`Item ${index}`)
+              })),
+            model.extra &&
+              Appear(h, {
+                key: "extra",
+                props: { css: ".late{opacity:1}" },
+                view: (a) => a.root(h.span).children("Late")
+              })
+          )
+      })
+
+      const rendered = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0nce" })
+      document.head.innerHTML = `<base href="/app/" data-eui><style nonce="">.shell{}</style>${rendered.head}`
+      // Simulate browser CSP nonce hiding: the attribute is emptied while `.nonce` keeps the value.
+      // The managed server style's nonce must take precedence over the shell's.
+      const shellStyle = document.head.querySelector("style:not([data-eui])") as HTMLStyleElement
+      shellStyle.nonce = "other"
+      const base = document.head.querySelector("base")
+      const serverStyle = document.head.querySelector("style[data-eui]") as HTMLStyleElement
+      serverStyle.setAttribute("nonce", "")
+      serverStyle.nonce = "n0nce"
+
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"))
+          element.innerHTML = rendered.html
+          return element
+        }),
+        (element) => Effect.sync(() => element.remove())
+      )
+
+      const root = yield* HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
+      yield* root.adopted
+      yield* tick
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+      expect(base?.isConnected).toBe(true)
+
+      root.send({ count: 1, extra: false })
+      yield* tick
+      expect([...document.head.querySelectorAll("style[data-eui]")]).toEqual([serverStyle])
+
+      root.send({ count: 0, extra: false })
+      yield* tick
+      expect(document.head.querySelectorAll("style[data-eui]").length).toBe(0)
+
+      // A style first contributed on the client keeps the removed server style's nonce.
+      root.send({ count: 0, extra: true })
+      yield* tick
+      const created = document.head.querySelector("style[data-eui]") as HTMLStyleElement
+      expect(created.textContent).toBe(".late{opacity:1}")
+      expect(created.nonce).toBe("n0nce")
+    }))))
+
+  it("resolves scoped provider reads in head during SSR and hydrates cleanly", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Locale = Html.component({
+        name: "Locale",
+        props: Schema.Struct({ title: Schema.String }),
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: ({ props }) => ({ title: props.title })
+      }).make({
+        init: () => null,
+        update: ($) => $.model
+      })
+      const Page = Html.component({
+        name: "Page",
+        model: Schema.Null,
+        message: Schema.Never,
+        reads: { locale: Locale }
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        head: ({ reads }) => [Head.title(reads.locale.title)],
+        view: (h) => h.p(h.reads.locale.title)
+      })
+      const App = Html.component({
+        name: "App",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "Home",
+        update: (_, title) => title,
+        view: (h, title) =>
+          Locale(h, {
+            key: "locale",
+            props: { title },
+            view: () => Page(h, { key: "page", props: {} })
+          })
+      })
+
+      const rendered = yield* HtmlServer.renderToHtml(App, {})
+      expect(rendered.head).toBe("<title data-eui>Home</title>")
+      document.head.innerHTML = rendered.head
+
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"))
+          element.innerHTML = rendered.html
+          return element
+        }),
+        (element) => Effect.sync(() => element.remove())
+      )
+
+      const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
+      yield* root.adopted
+      yield* tick
+      expect(document.title).toBe("Home")
+
+      root.send("Accueil")
+      yield* tick
+      expect(document.title).toBe("Accueil")
+      expect(app.textContent).toBe("Accueil")
+    }))))
 })
 
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))

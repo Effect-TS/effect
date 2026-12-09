@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -11,6 +11,7 @@ import {
   type Renderer,
   Route,
   Router,
+  Subscription,
   UiAtom,
   UiSchema
 } from "effect/ui"
@@ -379,6 +380,33 @@ describe("Router", { concurrent: false }, () => {
         "Person"
       )
     }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/" }))))
+
+  it.effect("binds navigation commands to each Router built with the same memo map", () =>
+    Effect.gen(function*() {
+      const scope = yield* Effect.scope
+      const memoMap = yield* Layer.makeMemoMap
+      const build = (layer: Layer.Layer<Router.Services>) => Layer.buildWithMemoMap(layer, memoMap, scope)
+      const first = setup()
+      const second = setup()
+      yield* build(first.layer)
+      const memory = yield* build(second.layer)
+      const staticRouter = yield* build(Router.static({ routes: AppRoute, url: "/" }))
+      const rebuilt = yield* build(second.layer)
+      assert.strictEqual(Context.get(rebuilt, Router.Push), Context.get(memory, Router.Push))
+
+      const memoryRoot = yield* mount.pipe(Effect.provide(memory))
+      const staticRoot = yield* mount.pipe(Effect.provide(staticRouter))
+      yield* TestHost.settle
+
+      click(memoryRoot, "Person 1")
+      click(staticRoot, "Person 1")
+      yield* TestHost.settle
+
+      assert.deepStrictEqual(memoryRoot.model()?.outcomes, ["navigated"])
+      assert.deepStrictEqual(staticRoot.model()?.outcomes, ["blocked"])
+      assert.deepStrictEqual(first.history.entries(), ["/"])
+      assert.deepStrictEqual(second.history.entries(), ["/", "/people/1"])
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("navigates by Command, back and forward, and the head follows the route", () => {
     const { history, layer, settled } = setup()
@@ -828,6 +856,47 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("stops an unmounting instance's other Subscriptions when onBlocked throws on release", () => {
+    let stopped = false
+    const Editor = Component.define({
+      name: "Editor",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      subscriptions: () => [
+        Router.blocked("draft"),
+        Subscription.make(
+          "after",
+          Stream.callback<never>(() => Effect.addFinalizer(() => Effect.sync(() => stopped = true)))
+        )
+      ],
+      view: (h) => h.el("div")
+    })
+    const layer = Router.make({
+      routes: AppRoute,
+      history: Router.memoryHistory("/"),
+      onBlocked: (blocked) => {
+        if (!blocked) throw new Error("onBlocked")
+      }
+    })
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* TestHost.mount(Editor, {}).pipe(Scope.provide(scope))
+        yield* TestHost.settle
+        assert.isTrue(router.blocked())
+        yield* Scope.close(scope, Exit.void)
+        yield* TestHost.settle
+        assert.isFalse(router.blocked())
+        assert.isTrue(stopped)
+      })
+    )
+  })
+
   describe("blocked navigation attempts", () => {
     const GuardRoute = Route.union({
       Home: Route.make("/"),
@@ -1228,11 +1297,34 @@ describe("Router", { concurrent: false }, () => {
         assert.strictEqual(settled.length, 2)
         assert.strictEqual(root.model()?.route._tag, "Person")
 
-        // A search that doesn't decode is the catch-all route, not a page load.
-        assert.strictEqual(yield* router.navigate("/people/1?%"), "navigated")
+        // A malformed path resolves to the catch-all without loading a new page.
+        assert.strictEqual(yield* router.navigate("/people/%"), "navigated")
         yield* TestHost.settle
         assert.strictEqual(root.model()?.route._tag, "NotFound")
         assert.deepStrictEqual(history.loaded(), [])
+      })
+    )
+  })
+
+  it.effect("ignores script URLs, even while blocked", () => {
+    const { history, layer } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const heard: Array<Router.Attempt> = []
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* router.block("dirty", (attempt) => heard.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load(" Java\tScript:alert(1)")
+        yield* router.retry({ _tag: "Load", href: "vbscript:msgbox(1)" })
+        assert.deepStrictEqual(heard, [])
+
+        yield* Scope.close(scope, Exit.void)
+        yield* router.navigate("javascript:alert(1)")
+        yield* router.load("java script:notes")
+        yield* router.navigate("https://example.com/")
+        assert.deepStrictEqual(history.loaded(), ["java script:notes", "https://example.com/"])
       })
     )
   })
@@ -1431,6 +1523,36 @@ describe("Router", { concurrent: false }, () => {
       assert.strictEqual(router.location().route._tag, "Person")
       assert.strictEqual(yield* router.push(AppRoute.Home()), "blocked")
     }).pipe(Effect.provide(Router.static({ routes: AppRoute, url: "/old/4" }))))
+
+  it.effect("does not call onLeave on a repeated notification for the same unmatched entry", () => {
+    const StrictRoute = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    const left: Array<number> = []
+    let notify: ((url: string, state: unknown) => void) | undefined
+    const base = Router.memoryHistory("/")
+    const history: Router.History = {
+      ...base,
+      listen: (popped) => {
+        notify = popped
+        return base.listen(popped)
+      }
+    }
+    return Effect.gen(function*() {
+      yield* Router.Router
+      base.push("/unknown", null)
+      notify!("/unknown", null)
+      const state = base.current().state
+      assert.deepStrictEqual(left, [0])
+
+      notify!("/unknown", state)
+      assert.deepStrictEqual(left, [0])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Router.make({ routes: StrictRoute, history, onLeave: (index) => left.push(index) }))
+    )
+  })
 })
 
 describe("Router.patchSearch", { concurrent: false }, () => {

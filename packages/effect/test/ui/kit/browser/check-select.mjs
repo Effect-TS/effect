@@ -82,4 +82,22 @@ await run("select", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(100)
   const returned = await page.evaluate(() => document.getElementById("root").shadowRoot.activeElement?.id ?? null)
   expect(returned === "trigger", "A shadow root pick's dialog on the page gives focus back to the trigger", returned)
+
+  await page.goto(url + "select.html?scroll")
+  await page.locator("#trigger").focus()
+  await page.keyboard.press("Enter")
+  await page.locator("[data-select-scroll-arrow=up]").waitFor()
+  await page.waitForTimeout(100)
+  const kept = await page.evaluate(() =>
+    document.querySelector("[role=option]:focus")?.textContent ?? document.activeElement.localName
+  )
+  expect(kept === "Item 60", "Enter on a scrolled list keeps focus on Item 60 as the scroll arrows appear", kept)
+
+  await page.evaluate(() => {
+    globalThis.footer = document.getElementById("footer")
+  })
+  await page.keyboard.press("End")
+  await page.locator("[data-select-scroll-arrow=down]").waitFor({ state: "detached" })
+  const footerKept = await page.evaluate(() => document.getElementById("footer") === globalThis.footer)
+  expect(footerKept, "Hiding the down arrow keeps a trailing sibling div", footerKept)
 }, { root: import.meta.dirname })

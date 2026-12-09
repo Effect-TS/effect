@@ -1,7 +1,7 @@
 /**
- * The HTML vocabulary's head: meta and link tags, JSON-LD blocks, and the
- * `lang`, `dir`, `class` and `data-*` attributes of `<html>` and
- * `<body>`, on top of the host-neutral `Head.title` and
+ * The HTML vocabulary's head: meta and link tags, inline styles, JSON-LD
+ * blocks, and the `lang`, `dir`, `class` and `data-*` attributes of
+ * `<html>` and `<body>`, on top of the host-neutral `Head.title` and
  * `Head.titleTemplate`.
  *
  * A component on `Html` returns these entries from its `head` option, next to
@@ -19,8 +19,9 @@
  *   then map the value, in written order.
  * - The title, `lang`, `dir` and `<link rel="canonical">` each have one entry.
  *   A meta tag is identified by its `key`, else its `name` or `property`; a
- *   link by its `key`, else `rel` plus `href`; a JSON-LD block by its `key`,
- *   else its canonical form. `data-*` attributes have one entry per name.
+ *   link by its `key`, else `rel` plus `href`; a style or a JSON-LD block by
+ *   its `key`, else its canonical text. `data-*` attributes have one entry
+ *   per name.
  * - Siblings that set one of these to the same value pass it up once. When
  *   they set different values it's left unset, and reported as a
  *   `Head.Conflict` unless a `reduce` above them sets it.
@@ -71,6 +72,7 @@ export type Entry =
   | Reduce
   | Meta
   | Link
+  | Style
   | Lang
   | Dir
   | JsonLd
@@ -128,6 +130,25 @@ export interface LinkAttributes {
 export interface Link {
   readonly _tag: "Link"
   readonly attributes: LinkAttributes
+  readonly key: string | undefined
+}
+
+/**
+ * An inline stylesheet, rendered as `<style>`.
+ *
+ * **Details**
+ *
+ * `css` escapes `</style` case-insensitively as `<\/style`, normalizes
+ * CRLF and CR to LF, and replaces NUL with U+FFFD. This prevents premature
+ * tag closure and preserves the text through HTML parsing.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface Style {
+  readonly _tag: "Style"
+  readonly css: string
   readonly key: string | undefined
 }
 
@@ -312,6 +333,49 @@ export const link = (
   const { key, ...attributes } = options
   return { _tag: "Link", attributes, key }
 }
+
+/**
+ * Creates an inline stylesheet entry for the document head.
+ *
+ * **When to use**
+ *
+ * Use when the render computes CSS that must apply before scripts load,
+ * such as a headless component's `@keyframes`. Static CSS belongs in a
+ * stylesheet `link`.
+ *
+ * **Details**
+ *
+ * Entries share one tag per `key`, or per canonical CSS text without a key.
+ * Siblings contributing different CSS under the same key conflict.
+ *
+ * `HtmlServer.renderToHtml` applies its `nonce` option or `HtmlServer.Nonce`.
+ * Hydration reuses matching server tags until their last contributor leaves.
+ * Client-created styles use the first nonempty nonce from a managed server
+ * style, retained after its removal. Without one, each new style takes the
+ * first nonempty nonce in the document at creation time.
+ *
+ * **Example** (A keyframes entry)
+ *
+ * ```ts import.meta.vitest
+ * import { HtmlHead } from "effect/ui/html"
+ *
+ * const entry = HtmlHead.style("@keyframes in{from{opacity:0}}")
+ *
+ * entry.css // => "@keyframes in{from{opacity:0}}"
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.0
+ */
+export const style = (
+  css: string,
+  options?: { readonly key?: string | undefined }
+): Style => ({
+  _tag: "Style",
+  css: headAttributes.styleText(css),
+  key: options?.key
+})
 
 /**
  * Sets the `lang` attribute of `<html>`.
@@ -532,7 +596,7 @@ export const canonicalJson = (value: object): string => JSON.stringify(canonical
  *
  * **Details**
  *
- * `title` has the templates applied. `meta`, `links` and `jsonLd` hold one
+ * `title` has the templates applied. `meta`, `links`, `styles` and `jsonLd` hold one
  * entry per identity, in the order each identity was first contributed: a
  * node's own entries as written, then its children's, ordered by path.
  * `html` and `body` hold the attributes set on those elements; `class`
@@ -546,6 +610,7 @@ export interface HtmlHead extends Head.Head {
   readonly title: string | undefined
   readonly meta: ReadonlyArray<Meta>
   readonly links: ReadonlyArray<Link>
+  readonly styles: ReadonlyArray<Style>
   readonly jsonLd: ReadonlyArray<JsonLd>
   readonly html: {
     readonly lang: string | undefined
@@ -620,14 +685,14 @@ export const reduce = (apply: (below: HtmlHead) => HtmlHead): Reduce => ({
 export const empty: HtmlHead = headAttributes.empty
 
 /**
- * The identity of a meta, link or JSON-LD entry: two entries with the same
- * identity are the same entry. In one node's entries the later one wins.
+ * The identity of a meta, link, style or JSON-LD entry: two entries with the
+ * same identity are the same entry. In one node's entries the later one wins.
  *
  * @stability experimental
  * @category utils
  * @since 4.2.0
  */
-export const identity = (entry: Meta | Link | JsonLd): string => {
+export const identity = (entry: Meta | Link | Style | JsonLd): string => {
   switch (entry._tag) {
     case "Meta":
       return entry.key !== undefined
@@ -643,6 +708,10 @@ export const identity = (entry: Meta | Link | JsonLd): string => {
         ? `link key:${entry.key}`
         : `link ${normalized.get("rel")} ${normalized.get("href")}`
     }
+    case "Style":
+      return entry.key !== undefined
+        ? `style key:${entry.key}`
+        : `style css:${entry.css}`
     case "JsonLd":
       return entry.key !== undefined
         ? `jsonld key:${entry.key}`
@@ -681,6 +750,7 @@ const slotsOf = (head: HtmlHead): ReadonlyMap<string, string> => {
     )
   }
   for (const entry of head.links) out.set(identity(entry), linkSignature(entry))
+  for (const entry of head.styles) out.set(identity(entry), entry.css)
   for (const entry of head.jsonLd) out.set(identity(entry), entry.json)
   for (const [name, value] of headAttributes.data(head.html.data)) out.set(dataSlot("html", name), value)
   for (const [name, value] of headAttributes.data(head.body.data)) out.set(dataSlot("body", name), value)
@@ -694,6 +764,7 @@ const combine = (
 ): HtmlHead => {
   const meta = new Map<string, Meta>()
   const links = new Map<string, Link>()
+  const styles = new Map<string, Style>()
   const json = new Map<string, JsonLd>()
   let lang: string | undefined
   let dirValue: "ltr" | "rtl" | undefined
@@ -708,6 +779,9 @@ const combine = (
         break
       case "Link":
         links.set(identity(entry), entry)
+        break
+      case "Style":
+        styles.set(identity(entry), entry)
         break
       case "JsonLd":
         json.set(identity(entry), entry)
@@ -741,6 +815,7 @@ const combine = (
     if (child.title !== undefined) below = child.title
     for (const entry of child.meta) meta.set(identity(entry), entry)
     for (const entry of child.links) links.set(identity(entry), entry)
+    for (const entry of child.styles) styles.set(identity(entry), entry)
     for (const entry of child.jsonLd) json.set(identity(entry), entry)
     if (child.html.lang !== undefined) lang = child.html.lang
     if (child.html.dir !== undefined) dirValue = child.html.dir
@@ -754,6 +829,7 @@ const combine = (
   for (const slot of conflicted) {
     meta.delete(slot)
     links.delete(slot)
+    styles.delete(slot)
     json.delete(slot)
   }
   for (const name of htmlDataMap.keys()) {
@@ -766,6 +842,7 @@ const combine = (
     title: conflicted.has("title") ? undefined : Head.resolveTitle(node, below),
     meta: [...meta.values()],
     links: [...links.values()],
+    styles: [...styles.values()],
     jsonLd: [...json.values()],
     html: {
       lang,
@@ -797,7 +874,7 @@ const reducer = (entry: Entry): ((below: HtmlHead) => HtmlHead) | undefined =>
  * node's `onError` and skipped.
  *
  * When siblings set the title, `lang`, `dir`, a `data-*` attribute or a
- * meta, link or JSON-LD entry of one identity to different values, it's left
+ * meta, link, style or JSON-LD entry of one identity to different values, it's left
  * unset. A `reduce` above them that sets it settles it, under its own node's
  * path. Otherwise `onConflict` gets a `Head.Conflict` with every path that
  * set it, sorted.

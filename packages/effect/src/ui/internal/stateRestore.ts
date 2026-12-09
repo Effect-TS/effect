@@ -5,6 +5,7 @@ import type * as Fiber from "../../Fiber.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
 import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
+import { TypeId as FeatureId } from "../Feature.ts"
 import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
@@ -14,7 +15,7 @@ import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
 import { readersPrefix, restored as release } from "./sharedRun.ts"
-import { type Decoded, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
+import { type Decoded, decodeHosted, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
 /** @internal */
 export type Saved = Record<string, unknown>
@@ -244,7 +245,7 @@ export const make = (options: Options): StateRestore => {
       }
     }
     const component = lazy.componentOf(held.component)
-    if (component === undefined) return
+    if (component === undefined || FeatureId in component) return
     const restore = component.definition.restore
     const state = saved[path]
     if (state === undefined || restore === false) return
@@ -290,7 +291,7 @@ export const make = (options: Options): StateRestore => {
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
-    if (lazy.isLazy(component)) return false
+    if (lazy.isLazy(component) || FeatureId in component) return false
     const path = (at || owner.path) + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
@@ -308,7 +309,7 @@ export const make = (options: Options): StateRestore => {
     // A host with `restore: false` starts fresh, but still waits for its providers' saved state.
     const found = component.definition.restore === false ? undefined : restoreAt(path)
     const current = entry()
-    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
+    const hosted = current && decodeHosted(component as unknown as Kernel.Runnable, path, current, true)
     if (found === undefined && hosted === undefined) return undefined
     const own = found &&
       Effect.map(Effect.exit(decodePage(component, found.state, found.reported)), (exit): Hosted => [[path, exit]])
@@ -340,9 +341,10 @@ export const make = (options: Options): StateRestore => {
         live = false
         waitingFor.delete(rec)
         keep(exit)
-        go()
-        taken.delete(path)
-        Kernel.flush(tree)
+        Kernel.flushAfter(tree, () => {
+          go()
+          taken.delete(path)
+        })
         releaseOwners()
       })
     })
@@ -403,7 +405,7 @@ export const make = (options: Options): StateRestore => {
       tree.defer = (owner, rec, path, resolved, go) => {
         const component = resolved as unknown as Component.Any
         const outer = defer?.(owner, rec, path, resolved, go)
-        if (outer !== undefined || lazy.isLazy(component)) return outer
+        if (outer !== undefined || lazy.isLazy(component) || FeatureId in component) return outer
         return later(owner, rec, path, undefined, component, go)
       }
     }

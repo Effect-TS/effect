@@ -143,7 +143,8 @@
  *
  * With `inputInPopup`, ArrowDown and ArrowUp on the trigger open the
  * popup, and typing a letter on the closed trigger selects the next
- * matching item without opening.
+ * matching item without opening. On the trigger and on a chip, keys held
+ * with Alt, Ctrl or Meta are left to the browser.
  *
  * Form:
  *
@@ -479,7 +480,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) => {
  * - `limit`: the most items drawn. All of them when left out.
  * - `autoHighlight`: typing highlights the first match, so Enter picks
  *   it. False when left out.
- * - `highlightItemOnHover`: the pointer highlights the item it's over.
+ * - `highlightItemOnHover`: moving the pointer highlights the item it's over.
  *   True when left out.
  * - `loopFocus`: the arrow keys go past the ends of the list and around.
  *   True when left out.

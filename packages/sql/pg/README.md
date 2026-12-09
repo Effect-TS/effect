@@ -180,3 +180,30 @@ const program = Effect.gen(function*() {
 ```
 
 Inside `withTransaction` it runs on the transaction's connection.
+
+## Statement metadata
+
+A plain statement resolves to its rows, so an `UPDATE` without `RETURNING`
+gives `[]` whether it changed no rows or many. Run it with `.raw` to get the
+full `PgConnection.Result`, which includes `command` and `rowCount` from the
+server's command tag:
+
+```ts
+import { PgClient, type PgConnection } from "@effect/sql-pg"
+import { Effect } from "effect"
+
+const deactivateUsers = Effect.fn("deactivateUsers")(function*(before: Date) {
+  const sql = yield* PgClient.PgClient
+  const result = (yield* sql`UPDATE users SET active = false WHERE last_seen < ${before}`.raw) as PgConnection.Result
+  yield* Effect.annotateCurrentSpan("rows_affected", result.rowCount)
+  return result.rowCount
+})
+```
+
+- `.raw` resolves to `unknown`, so cast it to `PgConnection.Result`.
+- The statement's span ends before `.raw` returns. The example records the
+  count on the enclosing `deactivateUsers` span created by `Effect.fn`.
+- `.raw` skips the client's name transforms, so write database identifiers as
+  the example does. `queryTextValues(...statement.compile())` preserves query
+  name transforms and returns `command` and `rowCount`, but skips
+  `Statement.CurrentTransformer`.

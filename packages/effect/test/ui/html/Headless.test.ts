@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Mount, UiSchema } from "effect/ui"
+import { Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { HtmlLocator, ssr } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
@@ -169,6 +169,40 @@ const Tip = Html.component({
           (on ? anchor.anchor(button) : button).children("target"),
           h.output(String(anchor.count))
         )
+      }
+    })
+})
+
+const Own = Mount.make(
+  "Own",
+  { args: {} },
+  () =>
+    Effect.as(
+      Effect.acquireRelease(
+        Effect.sync(() => mounts.push("own start")),
+        () => Effect.sync(() => mounts.push("own stop"))
+      ),
+      Component.noop
+    )
+)
+
+const modes = ["own", "part", "both", "part", "gone"] as const
+
+const Mixed = Html.component({
+  name: "Mixed",
+  model: Schema.Number,
+  message: Schema.Literal("next")
+}).make({
+  init: () => 0,
+  update: ($) => $.model + 1,
+  view: (h, step) =>
+    Anchor(h, {
+      key: "anchor",
+      view: (anchor) => {
+        const mode = modes[step]
+        if (mode === "gone") return h.div()
+        const button = mode === "part" ? h.button : h.button.onMount(Own())
+        return h.div((mode === "own" ? button : anchor.anchor(button)).children("target"))
       }
     })
 })
@@ -477,6 +511,33 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       assert.strictEqual(app.querySelector("button"), button)
       assert.deepStrictEqual(mounts, ["start target", "stop", "start target"])
       assert.strictEqual(app.querySelector("output")!.textContent, "2")
+    }).pipe(Effect.scoped))
+
+  it.effect("dropping an element's own mount stops it while a part's mount stays", () =>
+    Effect.gen(function*() {
+      mounts.length = 0
+      const app = yield* container
+      const root = yield* BrowserHost.mountEffect(Mixed, {}, app)
+      yield* tick
+      assert.deepStrictEqual(mounts.splice(0), ["own start"])
+
+      // A plain own mount gives way to a part's mount alone.
+      root.send("next")
+      yield* tick
+      assert.deepStrictEqual(mounts.splice(0), ["own stop", "start target"])
+
+      root.send("next")
+      yield* tick
+      assert.deepStrictEqual(mounts.splice(0), ["own start"])
+
+      // Both mounts, then only the part's.
+      root.send("next")
+      yield* tick
+      assert.deepStrictEqual(mounts.splice(0), ["own stop"])
+
+      root.send("next")
+      yield* tick
+      assert.deepStrictEqual(mounts, ["stop"])
     }).pipe(Effect.scoped))
 
   it.effect("a server render is adopted, ids match, and a headless child that failed is built fresh", () =>

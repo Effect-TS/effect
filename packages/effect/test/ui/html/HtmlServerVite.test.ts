@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
-import { createBuilder, createServer, type InlineConfig, type Plugin } from "vite"
+import { createBuilder, createServer, DevEnvironment, type InlineConfig, type Plugin } from "vite"
 import type { Gates } from "./fixtures/vite/src/entry.lifecycle.ts"
 
 const fixtureRoot = path.join(import.meta.dirname, "fixtures", "vite")
@@ -66,6 +66,44 @@ describe("HtmlServerVite.plugin", () => {
         const restarted = await get("/")
         expect(restarted.status).toBe(200)
         expect(await restarted.text()).toContain("<h1>Home</h1>")
+      } finally {
+        await server.close()
+      }
+    },
+    60_000
+  )
+
+  it(
+    "leaves dev page requests to a plugin that runs ssr and still transforms the document",
+    async () => {
+      // Stands in for `@cloudflare/vite-plugin`: a non-runnable `ssr` and a middleware that answers pages.
+      const worker: Plugin = {
+        name: "worker",
+        config: () => ({
+          environments: {
+            ssr: {
+              dev: { createEnvironment: (name, config) => new DevEnvironment(name, config, { hot: false }) }
+            }
+          }
+        }),
+        configureServer: (server) => () => {
+          server.middlewares.use((_, response, next) => {
+            server.environments.ssr.transformRequest("virtual:effect/ui/document").then(
+              (document) => response.end(document!.code),
+              next
+            )
+          })
+        }
+      }
+      const server = await createServer(config({
+        server: { port: 0, strictPort: false, ws: false },
+        plugins: [plugin({ entry: "/src/entry.server.ts" }), worker]
+      }))
+      await server.listen()
+      try {
+        const home = await fetch(server.resolvedUrls!.local[0]!)
+        expect(home.status).toBe(200)
+        expect(await home.text()).toContain("/@vite/client")
       } finally {
         await server.close()
       }
@@ -182,6 +220,132 @@ describe("HtmlServerVite.plugin", () => {
         } finally {
           await server.dispose()
         }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
+    "leaves a root that isn't prerendered to the serverOutDir handler",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      try {
+        const builder = await createBuilder(
+          config({
+            build: { outDir: clientOutDir, emptyOutDir: true },
+            plugins: [plugin({ entry: "/src/entry.dynamic-root.ts", serverOutDir })]
+          })
+        )
+        await builder.buildApp()
+
+        await expect(
+          fs.access(path.join(clientOutDir, "index.html"))
+        ).rejects.toThrow()
+        expect(
+          await fs.readFile(path.join(clientOutDir, "people/1.html"), "utf8")
+        ).toContain("Bio of person 1")
+
+        const server = (await import(
+          pathToFileURL(path.join(serverOutDir, "index.js")).href
+        )) as {
+          readonly handler: (request: Request) => Promise<Response>
+          readonly dispose: () => Promise<void>
+        }
+        try {
+          const home = await server.handler(new Request("http://localhost/"))
+          expect(home.status).toBe(200)
+          expect(await home.text()).toContain("<h1>Home</h1>")
+        } finally {
+          await server.dispose()
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
+
+  it(
+    "keeps index.html when a plugin replaces it or build.write is false",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-"))
+      const emptyPrerender: Plugin = {
+        name: "virtual-empty-prerender",
+        resolveId: (id) => id === "virtual:empty-prerender" ? "\0virtual:empty-prerender" : undefined,
+        load: (id) =>
+          id === "\0virtual:empty-prerender"
+            ? "export { default } from \"/src/entry.server.ts\"\nexport const prerender = []"
+            : undefined
+      }
+      const run = async (name: string, overrides: InlineConfig) => {
+        const outDir = path.join(dir, `${name}-client`)
+        const builder = await createBuilder(
+          config({
+            ...overrides,
+            build: { outDir, emptyOutDir: true, ...overrides.build },
+            plugins: [
+              emptyPrerender,
+              plugin({ entry: "virtual:empty-prerender", serverOutDir: path.join(dir, `${name}-server`) }),
+              ...(overrides.plugins ?? [])
+            ]
+          })
+        )
+        await builder.buildApp()
+        return fs.readFile(path.join(outDir, "index.html"), "utf8")
+      }
+      try {
+        const writeHtml = await run("write", {
+          plugins: [{
+            name: "custom-index-write",
+            async writeBundle() {
+              if (this.environment.name !== "client") return
+              const index = path.join(dir, "write-client", "index.html")
+              await fs.writeFile(
+                index,
+                (await fs.readFile(index, "utf8")).replace("</body>", "<footer>Custom home</footer></body>")
+              )
+            }
+          }]
+        })
+        expect(writeHtml).toContain("<footer>Custom home</footer>")
+
+        const landing = "<!doctype html><html><body><h1>Landing</h1></body></html>"
+        const bundleHtml = await run("bundle", {
+          plugins: [{
+            name: "custom-index-generate",
+            enforce: "post",
+            generateBundle(_, bundle) {
+              if (this.environment.name !== "client") return
+              const asset = bundle["index.html"]
+              if (asset?.type === "asset") asset.source = landing
+            }
+          }]
+        })
+        expect(bundleHtml).toBe(landing)
+
+        // Seed a matching shell to detect cleanup during a no-write build.
+        const noWriteHtml = await run("nowrite", {
+          build: { emptyOutDir: false, write: false },
+          environments: { ssr: { build: { write: false } } },
+          plugins: [{
+            name: "seed-index",
+            enforce: "post",
+            async generateBundle(_, bundle) {
+              if (this.environment.name !== "client") return
+              const asset = bundle["index.html"]
+              if (asset?.type === "asset") {
+                const outDir = path.join(dir, "nowrite-client")
+                await fs.mkdir(outDir, { recursive: true })
+                await fs.writeFile(path.join(outDir, "index.html"), asset.source)
+              }
+            }
+          }]
+        })
+        expect(noWriteHtml).toContain("<!--app-html-->")
       } finally {
         await fs.rm(dir, { recursive: true, force: true })
       }
@@ -336,6 +500,73 @@ describe("HtmlServerVite.plugin", () => {
     )
     expect(build).not.toHaveBeenCalled()
   })
+
+  it("fills Vite's CSP nonce placeholder per request in dev and production builds", async () => {
+    const placeholder = "__TEST_CSP_NONCE__"
+    const entry = "/src/entry.nonce.ts"
+    const expectNonce = (page: string, nonce: string) => {
+      expect(page.match(/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc=")[^>]*>/)?.[0])
+        .toContain(`nonce="${nonce}"`)
+      expect(page.match(/<link\b(?=[^>]*\brel="stylesheet")[^>]*>/)?.[0]).toContain(`nonce="${nonce}"`)
+      expect(page).toContain(`<script type="application/json" id="state" nonce="${nonce}">`)
+      expect(page).not.toContain(placeholder)
+    }
+
+    const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-nonce-"))
+    const sharedConfig = { html: { cspNonce: placeholder }, cacheDir: path.join(dir, "cache") }
+    try {
+      const server = await createServer(config({
+        ...sharedConfig,
+        server: { port: 0, strictPort: false, ws: false },
+        plugins: [plugin({ entry })]
+      }))
+      try {
+        await server.listen()
+        const get = async (nonce: string) => {
+          const response = await fetch(server.resolvedUrls!.local[0]!, {
+            headers: { connection: "close", "x-nonce": nonce }
+          })
+          expect(response.status).toBe(200)
+          return response.text()
+        }
+        expectNonce(await get("dev-1"), "dev-1")
+        const second = await get("dev-2")
+        expectNonce(second, "dev-2")
+        expect(second).not.toContain("nonce=\"dev-1\"")
+      } finally {
+        await server.close()
+      }
+
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      const builder = await createBuilder(config({
+        ...sharedConfig,
+        build: { outDir: clientOutDir, emptyOutDir: true },
+        plugins: [plugin({ entry, serverOutDir })]
+      }))
+      await builder.buildApp()
+
+      const built = (await import(pathToFileURL(path.join(serverOutDir, "index.js")).href)) as {
+        readonly handler: (request: Request) => Promise<Response>
+        readonly dispose: () => Promise<void>
+      }
+      try {
+        const response = await built.handler(new Request("http://localhost/", { headers: { "x-nonce": "prod-1" } }))
+        expect(response.status).toBe(200)
+        expectNonce(await response.text(), "prod-1")
+
+        const omitted = await built.handler(new Request("http://localhost/"))
+        expect(omitted.status).toBe(200)
+        const omittedHtml = await omitted.text()
+        expect(omittedHtml).toContain("<script type=\"application/json\" id=\"state\">")
+        expect(omittedHtml).toContain(placeholder)
+      } finally {
+        await built.dispose()
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   // Bun's and Deno's `node:http` report a response as handled after the reload starts disposing the old entry.
   it.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(

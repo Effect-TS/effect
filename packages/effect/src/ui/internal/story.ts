@@ -52,6 +52,7 @@ import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
 import type { SlotResult } from "./slotStatus.ts"
 import * as subscriptionKeys from "./subscriptions.ts"
+import { mergeTypes } from "./viewTransition.ts"
 
 /**
  * One instance between steps, as the engine records it: everything a Story or
@@ -90,6 +91,8 @@ export interface State<Props, Model, Msg, Events> {
   /** The children `children` binds for the current Model, props and results. Throws on a path bound twice. */
   readonly bound: () => ReadonlyArray<BoundChild>
   readonly defaultPrevented: boolean
+  /** The view transition types the last step's `update` calls asked for, `undefined` for none. */
+  readonly viewTransition: ReadonlyArray<string> | undefined
   readonly view: () => View.Node<Msg, any>
   readonly root: Locator.Node
   readonly get: (locator: Locator.Locator) => Locator.Node
@@ -189,6 +192,7 @@ export type Fields<Props, Model, Msg, Events> =
     readonly collected?: ReadonlyArray<unknown> | undefined
     /** Listener state keyed by Subscription key, preserved across scene updates. */
     readonly held?: ReadonlyMap<string, unknown> | undefined
+    readonly viewTransition?: ReadonlyArray<string> | undefined
   }
 
 // What a failed slot without a `fallback` shows.
@@ -787,6 +791,7 @@ export const record = <Props, Model, Msg, Events>(
     interrupted: fields.interrupted,
     loadingMore: fields.loadingMore,
     defaultPrevented: fields.defaultPrevented,
+    viewTransition: fields.viewTransition,
     ack: fields.ack,
     view,
     declared,
@@ -840,6 +845,7 @@ export const update = <Props, Model, Msg, Events>(
     loadingMore: story.loadingMore,
     // A step sets it last, once it has settled: an interaction to what it did, any other step to `false`.
     defaultPrevented: story.defaultPrevented,
+    viewTransition: story.viewTransition,
     ack: story.ack,
     childModels: childModels.get(story),
     childStatus: childStatuses.get(story),
@@ -1480,7 +1486,10 @@ export const apply = <Props, Model, Msg, Events>(
   story: State<Props, Model, Msg, Events>,
   next: Component.Next<Model, Msg, Events, any>
 ): State<Props, Model, Msg, Events> => {
-  let out = update(story, { model: next.model })
+  let out = update(story, {
+    model: next.model,
+    viewTransition: mergeTypes(story.viewTransition, next.viewTransition)
+  })
   for (const command of next.commands) {
     const decision = schedule.schedule(toEntries(out.pending), command)
     if (decision.interrupt.length > 0) {

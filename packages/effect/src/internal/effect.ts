@@ -4111,8 +4111,8 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
   finalizers: NonNullable<Scope.State.Open["finalizers"]>,
   exit_: Exit.Exit<A, E>
 ) {
-  let exits: Array<Exit.Exit<any, never>> = []
-  const fibers: Array<Fiber.Fiber<any, never>> = []
+  const exits: Array<Exit.Exit<any, never> | FiberImpl<any, never>> = []
+  const fibers: Array<FiberImpl<any, never>> = []
   const arr = Array.from(finalizers)
   const parent = getCurrentFiber()!
   for (let i = arr.length - 1; i >= 0; i--) {
@@ -4122,13 +4122,24 @@ const scopeCloseFinalizers = fnUntraced(function*<A, E>(
     } else if (key !== parent) {
       // Skip the closing fiber's own `forkIn` / `Fiber.runIn` finalizer, as
       // running it in another fiber would wait for the closing fiber to exit.
-      fibers.push(forkUnsafe(parent, runFinalizer(finalizer, exit_), true, true, "inherit"))
+      const eff = runFinalizer(finalizer, exit_)
+      if (eff != null && effectIsExit(eff)) {
+        exits.push(eff)
+      } else {
+        const fiber = forkUnsafe(parent, eff, true, true, "inherit")
+        fibers.push(fiber)
+        exits.push(fiber)
+      }
     }
   }
   if (fibers.length > 0) {
-    exits = yield* fiberAwaitAll(fibers)
+    yield* fiberAwaitAll(fibers)
+    for (let i = 0; i < exits.length; i++) {
+      const slot = exits[i]
+      if (slot instanceof FiberImpl) exits[i] = slot._exit!
+    }
   }
-  return yield* exitAsVoidAll(exits)
+  return yield* exitAsVoidAll(exits as Array<Exit.Exit<any, never>>)
 })
 
 /** @internal */
@@ -4142,7 +4153,11 @@ export const scopeForkUnsafe = (scope: Scope.Scope, finalizerStrategy?: "sequent
     child.state = scope.state
     return child
   }
-  scopeAddFinalizerUnsafe(scope, child, (exit) => scopeClose(child, exit))
+  scopeAddFinalizerUnsafe(
+    scope,
+    child,
+    (exit) => child.state._tag === "Open" ? scopeClose(child, exit) : scopeCloseUnsafe(child, exit) ?? void_
+  )
   return child
 }
 
@@ -6543,7 +6558,8 @@ class ClockImpl implements Clock.Clock {
 
 const nanosPerMilli = BigInt(1_000_000)
 
-const monotonicNowNanos = (function() {
+/** @internal */
+export const monotonicNowNanos = (function() {
   const processHrtime = (globalThis as {
     readonly process?: { readonly hrtime?: { readonly bigint?: () => bigint } }
   }).process?.hrtime
