@@ -326,7 +326,7 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
-    it.effect("confirms shards that reply together with one check", () => {
+    it.effect("checks the locks of shards that reply together with one query", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
         Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
@@ -346,7 +346,11 @@ describe("SqlRunnerStorage", () => {
         const start = yield* Clock.currentTimeMillis
         const confirmed = yield* Effect.forEach(
           [...held, notHeld],
-          (shardId) => storage.confirm!(runnerAddress1, shardId),
+          (shardId) =>
+            Effect.map(
+              storage.refresh(runnerAddress1, [shardId], { heartbeat: false }),
+              (shardIds) => shardIds.includes(shardId)
+            ),
           { concurrency: "unbounded" }
         )
         const elapsed = (yield* Clock.currentTimeMillis) - start
@@ -411,7 +415,7 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
-    it.effect("fails confirms made after the storage closed", () =>
+    it.effect("fails lock checks made after the storage closed", () =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
         const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" }).pipe(Scope.provide(scope))
@@ -419,12 +423,12 @@ describe("SqlRunnerStorage", () => {
         expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
         yield* Scope.close(scope, Exit.void)
 
-        const confirm = storage.confirm!(runnerAddress1, shard).pipe(Effect.exit)
-        const exits = yield* Effect.all([confirm, confirm], { concurrency: "unbounded" }).pipe(
-          Effect.andThen((exits) => Effect.map(confirm, (exit) => [...exits, exit])),
+        const check = storage.refresh(runnerAddress1, [shard], { heartbeat: false }).pipe(Effect.exit)
+        const exits = yield* Effect.all([check, check], { concurrency: "unbounded" }).pipe(
+          Effect.andThen((exits) => Effect.map(check, (exit) => [...exits, exit])),
           Effect.timeoutOrElse({
             duration: lockOperationInterval * 5,
-            orElse: () => Effect.die("a confirm on the closed storage never finished")
+            orElse: () => Effect.die("a lock check on the closed storage never finished")
           })
         )
         assert.strictEqual(exits.length, 3)
@@ -1351,7 +1355,7 @@ const SqliteLayer = Effect.gen(function*() {
 describe("Sharding on SqlRunnerStorage", () => {
   it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
     it.effect(
-      "confirms a transactional reply while a lock refresh waits for a pooled connection",
+      "checks a transactional reply's lock while a lock refresh waits for a pooled connection",
       () =>
         Effect.gen(function*() {
           const container = yield* MysqlContainer
@@ -1362,10 +1366,10 @@ describe("Sharding on SqlRunnerStorage", () => {
             RunnerStorage.RunnerStorage,
             RunnerStorage.RunnerStorage.useSync((storage) => ({
               ...storage,
-              refresh: (address, shardIds) =>
+              refresh: (address, shardIds, options) =>
                 Effect.suspend(() => {
-                  if (handlerEntered) refreshWaiting.openUnsafe()
-                  return storage.refresh(address, shardIds)
+                  if (handlerEntered && options?.heartbeat !== false) refreshWaiting.openUnsafe()
+                  return storage.refresh(address, shardIds, options)
                 })
             }))
           ).pipe(Layer.provide(SqlRunnerStorage.layer))

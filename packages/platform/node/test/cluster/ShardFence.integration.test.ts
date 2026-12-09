@@ -185,12 +185,12 @@ const resetOverlap = Effect.fnUntraced(
       RunnerStorage.RunnerStorage,
       RunnerStorage.RunnerStorage.useSync((storage) => ({
         ...storage,
-        confirm: (address, shardId) => {
-          if (denyOnce && Deferred.isDoneUnsafe(probe.returned)) {
+        refresh: (address, shardIds, options) => {
+          if (options?.heartbeat === false && denyOnce && Deferred.isDoneUnsafe(probe.returned)) {
             denyOnce = false
             return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock check" }))
           }
-          return storage.confirm!(address, shardId)
+          return storage.refresh(address, shardIds, options)
         }
       }))
     ).pipe(Layer.provide(SqlRunnerStorage.layer))

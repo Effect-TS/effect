@@ -2064,17 +2064,17 @@ const make = Effect.gen(function*() {
       if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
         return Effect.succeed(false)
       }
-      return (runnerStorage.confirm
-        ? runnerStorage.confirm(runnerAddress, shardId)
-        : Effect.map(runnerStorage.refresh(runnerAddress, [shardId]), (acquired) => acquired.includes(shardId))).pipe(
-          Effect.map((held) => {
-            releaseLostShards([shardId], held ? [shardId] : [])
-            return held
-          }),
-          Effect.timeoutOption(shardLockInterval),
-          Effect.map(Option.getOrElse(() => false)),
-          Effect.catch(() => Effect.succeed(false))
-        )
+      // Skip the heartbeat, so the check does not write to the runners table
+      // inside the reply's transaction.
+      return runnerStorage.refresh(runnerAddress, [shardId], { heartbeat: false }).pipe(
+        Effect.map((held) => {
+          releaseLostShards([shardId], held)
+          return held.includes(shardId)
+        }),
+        Effect.timeoutOption(shardLockInterval),
+        Effect.map(Option.getOrElse(() => false)),
+        Effect.catch(() => Effect.succeed(false))
+      )
     })
 
   const registerEntity: Sharding["Service"]["registerEntity"] = Effect.fnUntraced(

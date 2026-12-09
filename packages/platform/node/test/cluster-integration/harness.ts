@@ -268,16 +268,13 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
       storage.getRunners.pipe(Effect.tap((runners) => Effect.sync(() => lastRunners = runners))),
       () => lastRunners
     ),
-    refresh: (address, shardIds) => {
+    refresh: (address, shardIds, options) => {
       const shards = Array.from(shardIds)
-      return waitWhileFrozen(refreshPaused, storage.refresh(address, shards), () => shards)
-    },
-    confirm: (address, shardId) => {
-      if (shardId.toString() === heldShard) {
+      if (options?.heartbeat === false && shards.some((shardId) => shardId.toString() === heldShard)) {
         heldShard = undefined
         return Effect.never
       }
-      return waitWhileFrozen(refreshPaused, storage.confirm!(address, shardId), () => true)
+      return waitWhileFrozen(refreshPaused, storage.refresh(address, shards, options), () => shards)
     },
     release: (address, shardId) => mode === "killed" ? Effect.void : storage.release(address, shardId),
     releaseAll: (address) => mode === "killed" ? Effect.void : storage.releaseAll(address),
@@ -602,7 +599,7 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
   })
 
   // Hangs the runner's next lock check of this shard, which is how a persisted
-  // reply confirms its lock.
+  // reply checks its lock.
   const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId) =>
     entryFor(runner).controller.holdShardLockCheck(shardId)
 

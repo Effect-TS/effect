@@ -61,27 +61,23 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
 
   /**
-   * Refresh the locks owned by the given runner. Empty refreshes must take the
-   * same path and cost as non-empty ones, since `Sharding` uses their success
-   * to detect lock recovery.
+   * Refresh the locks owned by the given runner and write its heartbeat,
+   * returning the shards still locked. Empty refreshes must take the same path
+   * and cost as non-empty ones, since `Sharding` uses their success to detect
+   * lock recovery.
+   *
+   * With `heartbeat: false`, only the given shards' locks are refreshed.
+   * `Sharding` uses this to check ownership before storing the final reply of
+   * a persisted request, possibly inside that request's transaction and from
+   * many fibers at once, so it must not need a second pooled connection. The
+   * result must come from a read that started after the call. Wrappers must
+   * forward `options`.
    */
   readonly refresh: (
     address: RunnerAddress,
-    shardIds: Iterable<ShardId.ShardId>
+    shardIds: Iterable<ShardId.ShardId>,
+    options?: { readonly heartbeat?: boolean | undefined }
   ) => Effect.Effect<Array<ShardId.ShardId>, PersistenceError>
-
-  /**
-   * Check whether the given runner still holds the lock on a shard, without
-   * the runner heartbeat that `refresh` writes. `Sharding` calls it before
-   * storing the final reply of a persisted request, possibly inside that
-   * request's transaction. The answer must come from a read that started
-   * after the call. When absent, `Sharding` uses `refresh` with the one
-   * shard instead.
-   */
-  readonly confirm?: (
-    address: RunnerAddress,
-    shardId: ShardId.ShardId
-  ) => Effect.Effect<boolean, PersistenceError>
 
   /**
    * Release the given shard ids.
@@ -136,23 +132,17 @@ export interface Encoded {
   ) => Effect.Effect<Array<string>, PersistenceError>
 
   /**
-   * Refresh the lock on the given shards, returning the shards still locked.
-   * Empty refreshes must take the same path and cost as non-empty ones, since
-   * `Sharding` uses their success to detect lock recovery.
+   * Refresh the lock on the given shards and write the runner's heartbeat,
+   * returning the shards still locked. Empty refreshes must take the same path
+   * and cost as non-empty ones, since `Sharding` uses their success to detect
+   * lock recovery. With `heartbeat: false`, skip the heartbeat, as described
+   * on `RunnerStorage`.
    */
   readonly refresh: (
     address: string,
-    shardIds: Array<string>
+    shardIds: Array<string>,
+    options?: { readonly heartbeat?: boolean | undefined }
   ) => Effect.Effect<ReadonlyArray<string>, PersistenceError>
-
-  /**
-   * Check whether the runner still holds the lock on the given shard, without
-   * writing its heartbeat. When absent, `refresh` with the one shard is used.
-   */
-  readonly confirm?: (
-    address: string,
-    shardId: string
-  ) => Effect.Effect<boolean, PersistenceError>
 
   /**
    * Release the lock on the given shard.
@@ -207,8 +197,8 @@ export const makeEncoded = (encoded: Encoded) =>
         Effect.map((shards) => shards.map(ShardId.fromString))
       )
     },
-    refresh: (address, shardIds) =>
-      encoded.refresh(encodeRunnerAddress(address), Array.from(shardIds, (id) => id.toString())).pipe(
+    refresh: (address, shardIds, options) =>
+      encoded.refresh(encodeRunnerAddress(address), Array.from(shardIds, (id) => id.toString()), options).pipe(
         Effect.map((shards) => shards.map(ShardId.fromString))
       ),
     release(address, shardId) {
@@ -216,10 +206,7 @@ export const makeEncoded = (encoded: Encoded) =>
     },
     releaseAll(address) {
       return encoded.releaseAll(encodeRunnerAddress(address))
-    },
-    ...(encoded.confirm && {
-      confirm: (address, shardId) => encoded.confirm!(encodeRunnerAddress(address), shardId.toString())
-    })
+    }
   })
 
 /**

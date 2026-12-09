@@ -22,6 +22,43 @@ import { SqlClient } from "effect/sql"
 describe("SqlRunnerStorage", () => {
   for (const shardLockDisableAdvisory of [false, true]) {
     it.live(
+      `writes the heartbeat on a one-shard refresh but not on a transactional lock check (shardLockDisableAdvisory: ${shardLockDisableAdvisory})`,
+      () =>
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          const storage = yield* RunnerStorage.RunnerStorage
+          const address = RunnerAddress.make("localhost", 1234)
+          const shards = [ShardId.make("default", 1)]
+          yield* storage.register(Runner.make({ address, groups: ["default"], weight: 1 }), true)
+          assert.deepStrictEqual(yield* storage.acquire(address, shards), shards)
+          const stale = new Date("2000-01-01T00:00:00Z")
+          const resetHeartbeat = sql`UPDATE cluster_runners SET last_heartbeat = ${stale}`
+          const heartbeatWritten = Effect.map(
+            sql<{ readonly last_heartbeat: Date }>`SELECT last_heartbeat FROM cluster_runners`,
+            ([row]) => row.last_heartbeat.getTime() > stale.getTime()
+          )
+
+          yield* resetHeartbeat
+          assert.deepStrictEqual(yield* storage.refresh(address, shards), shards)
+          assert.isTrue(yield* heartbeatWritten)
+
+          yield* resetHeartbeat
+          assert.deepStrictEqual(
+            yield* sql.withTransaction(storage.refresh(address, shards, { heartbeat: false })),
+            shards
+          )
+          assert.isFalse(yield* heartbeatWritten)
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.provide(SqlRunnerStorage.layer.pipe(
+            Layer.provideMerge(PgliteClient.layer()),
+            Layer.provide(ShardingConfig.layer({ shardLockDisableAdvisory }))
+          ))
+        ),
+      { timeout: 30_000 }
+    )
+
+    it.live(
       `does not starve the shared PGlite connection (shardLockDisableAdvisory: ${shardLockDisableAdvisory})`,
       () =>
         Effect.gen(function*() {
@@ -49,7 +86,7 @@ describe("SqlRunnerStorage", () => {
   }
 
   it.live(
-    "confirms a transactional reply while a lock refresh waits for the client",
+    "checks a transactional reply's lock while a lock refresh waits for the client",
     () =>
       Effect.gen(function*() {
         let handlerEntered = false
@@ -58,10 +95,10 @@ describe("SqlRunnerStorage", () => {
           RunnerStorage.RunnerStorage,
           RunnerStorage.RunnerStorage.useSync((storage) => ({
             ...storage,
-            refresh: (address, shardIds) =>
+            refresh: (address, shardIds, options) =>
               Effect.suspend(() => {
-                if (handlerEntered) refreshWaiting.openUnsafe()
-                return storage.refresh(address, shardIds)
+                if (handlerEntered && options?.heartbeat !== false) refreshWaiting.openUnsafe()
+                return storage.refresh(address, shardIds, options)
               })
           }))
         ).pipe(Layer.provide(SqlRunnerStorage.layer))

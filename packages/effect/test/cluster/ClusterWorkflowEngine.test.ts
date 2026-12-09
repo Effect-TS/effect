@@ -92,8 +92,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             RunnerStorage.RunnerStorage,
             Effect.map(RunnerStorage.makeMemory, (storage) => ({
               ...storage,
-              refresh: (address, shards) => {
-                if (calls === 0 || fenced || Array.from(shards).length !== 1) return storage.refresh(address, shards)
+              refresh: (address, shards, options) => {
+                if (calls === 0 || fenced || options?.heartbeat !== false) {
+                  return storage.refresh(address, shards, options)
+                }
                 fenced = true
                 return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
               }
@@ -3085,10 +3087,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         RunnerStorage.RunnerStorage,
         Effect.map(RunnerStorage.makeMemory, (storage) => ({
           ...storage,
-          refresh: (address, shardIds) =>
+          refresh: (address, shardIds, options) =>
             storageDown
               ? Effect.fail(new ClusterError.PersistenceError({ cause: "runner storage outage" }))
-              : storage.refresh(address, shardIds)
+              : storage.refresh(address, shardIds, options)
         }))
       )
       const layer = Layer.mergeAll(
@@ -3155,10 +3157,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         RunnerStorage.RunnerStorage,
         Effect.map(RunnerStorage.makeMemory, (storage) => ({
           ...storage,
-          refresh: (address, shardIds) =>
+          refresh: (address, shardIds, options) =>
             storageDown
               ? Effect.fail(new ClusterError.PersistenceError({ cause: "runner storage outage" }))
-              : storage.refresh(address, shardIds)
+              : storage.refresh(address, shardIds, options)
         }))
       )
       const layer = Layer.mergeAll(

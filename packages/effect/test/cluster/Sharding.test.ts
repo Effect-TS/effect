@@ -3681,8 +3681,8 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           return RunnerStorage.RunnerStorage.of({
             ...storage,
             acquire: (address, shards) => Effect.suspend(() => failing ? failure : storage.acquire(address, shards)),
-            refresh: (address, shardIds) =>
-              Effect.suspend(() => failing ? failure : storage.refresh(address, shardIds)),
+            refresh: (address, shardIds, options) =>
+              Effect.suspend(() => failing ? failure : storage.refresh(address, shardIds, options)),
             release: (address, shard) => Effect.suspend(() => failing ? failure : storage.release(address, shard)),
             releaseAll: (address) => Effect.suspend(() => failing ? failure : storage.releaseAll(address))
           })
@@ -4416,14 +4416,13 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
 
-  // Wraps the failover storage's acquire, and checks the runner serves its only
-  // shard within a bounded number of lock intervals.
-  const servesShardWith = Effect.fnUntraced(function*(
+  // A runner with one shard and a lock interval of 100 ms
+  const oneShardRunner = (
+    storageState: FailoverStorageState,
     wrapAcquire: (
       acquire: RunnerStorage.RunnerStorage["Service"]["acquire"]
-    ) => RunnerStorage.RunnerStorage["Service"]["acquire"]
-  ) {
-    const storageState = makeFailoverStorageState()
+    ) => RunnerStorage.RunnerStorage["Service"]["acquire"] = (acquire) => acquire
+  ) => {
     const runnerStorage = Layer.effect(
       RunnerStorage.RunnerStorage,
       Effect.map(Clock.Clock, (clock) => {
@@ -4431,7 +4430,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         return RunnerStorage.RunnerStorage.of({ ...storage, acquire: wrapAcquire(storage.acquire) })
       })
     )
-    const layer = TestEntityNoState.pipe(
+    return TestEntityNoState.pipe(
       Layer.provideMerge(Sharding.layer),
       Layer.provide(runnerStorage),
       Layer.provide(RunnerHealth.layerNoop),
@@ -4449,6 +4448,17 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         sendRetryInterval: 10
       }))
     )
+  }
+
+  // Wraps the failover storage's acquire, and checks the runner serves its only
+  // shard within a bounded number of lock intervals.
+  const servesShardWith = Effect.fnUntraced(function*(
+    wrapAcquire: (
+      acquire: RunnerStorage.RunnerStorage["Service"]["acquire"]
+    ) => RunnerStorage.RunnerStorage["Service"]["acquire"]
+  ) {
+    const storageState = makeFailoverStorageState()
+    const layer = oneShardRunner(storageState, wrapAcquire)
 
     // Returns the releases made before shutdown.
     return yield* Effect.gen(function*() {
@@ -4489,6 +4499,27 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
       // The late result is kept, not released and acquired again.
       assert.deepStrictEqual(releases, [])
     }))
+
+  it.effect("refreshes a runner's only shard with a heartbeat and checks a reply's lock without one", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState()
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = ShardId.make("default", 1)
+        while (!sharding.hasShardId(shardId)) {
+          yield* TestClock.adjust(10)
+        }
+        const reply = yield* (yield* TestEntity.client)("1").GetUser({ id: 1 }).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* TestClock.adjust(200)
+        assert.deepStrictEqual(reply.pollUnsafe(), Exit.succeed(new User({ id: 1, name: "User 1" })))
+
+        const calls = storageState.refreshCalls.filter((call) => call.shards.length === 1)
+        assert.isTrue(calls.some((call) => call.heartbeat), "no periodic refresh of the shard")
+        assert.strictEqual(calls.filter((call) => !call.heartbeat).length, 1)
+      }).pipe(Effect.provide(oneShardRunner(storageState)), Effect.scoped)
+    }))
 })
 
 describe("Sharding shard fencing", { concurrent: false }, () => {
@@ -4528,19 +4559,8 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       assert.isUndefined(result.pollUnsafe())
     })))
 
-  it.effect("confirms a reply with the storage's confirm instead of a refresh", () => {
-    // A class-backed storage, whose confirm reads its receiver.
-    class ConfirmingStorage {
-      readonly confirms: Array<ShardId.ShardId> = []
-      confirm(_address: RunnerAddress.RunnerAddress, shardId: ShardId.ShardId) {
-        return Effect.sync(() => {
-          this.confirms.push(shardId)
-          return false
-        })
-      }
-    }
-    const storage = new ConfirmingStorage()
-    const confirms = storage.confirms
+  it.effect("checks a reply's lock with a refresh that skips the heartbeat", () => {
+    const checks: Array<ReadonlyArray<ShardId.ShardId>> = []
     return withFencedEntity(
       Effect.fnUntraced(function*({ client, driver, fence, probe, sharding }) {
         const result = yield* client.Request().pipe(Effect.forkChild({ startImmediately: true }))
@@ -4554,11 +4574,18 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
         assert.strictEqual(driver.replyIds.size, 0)
         assert.deepStrictEqual(fence.refreshes, [])
         const shardId = sharding.getShardId(EntityId.make("1"), "default")
-        assert.strictEqual(confirms.length, 1 + Queue.sizeUnsafe(probe.entered))
-        assert.deepStrictEqual(confirms, confirms.map(() => shardId))
+        assert.strictEqual(checks.length, 1 + Queue.sizeUnsafe(probe.entered))
+        assert.deepStrictEqual(checks, checks.map(() => [shardId]))
         assert.isUndefined(result.pollUnsafe())
       }),
-      (memory) => Object.assign(storage, memory)
+      (storage) => ({
+        ...storage,
+        refresh: (address, shardIds, options) => {
+          if (options?.heartbeat !== false) return storage.refresh(address, shardIds, options)
+          checks.push(globalThis.Array.from(shardIds))
+          return Effect.succeed([])
+        }
+      })
     )
   })
 
@@ -4591,12 +4618,13 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
       }),
       (storage) => ({
         ...storage,
-        confirm: () =>
-          Effect.suspend(() => {
-            const held = !transferred
-            confirms.push(held)
-            return confirms.length === 1 ? Effect.as(Deferred.await(stalled), held) : Effect.succeed(held)
-          })
+        refresh: (address, shardIds, options) => {
+          if (options?.heartbeat !== false) return storage.refresh(address, shardIds, options)
+          const held = !transferred
+          confirms.push(held)
+          const shards = held ? globalThis.Array.from(shardIds) : []
+          return confirms.length === 1 ? Effect.as(Deferred.await(stalled), shards) : Effect.succeed(shards)
+        }
       })
     )
   })
@@ -4658,9 +4686,9 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     Effect.map(RunnerStorage.makeMemory, (storage) =>
       wrapStorage({
         ...storage,
-        refresh: (address, shardIds) => {
+        refresh: (address, shardIds, options) => {
           const shards = globalThis.Array.from(shardIds)
-          if (!fence.fenced) return storage.refresh(address, shards)
+          if (!fence.fenced) return storage.refresh(address, shards, options)
           if (shards.length > 0) fence.refreshes.push(shards)
           return Effect.succeed([])
         }
@@ -5609,6 +5637,7 @@ interface FailoverStorageState {
   readonly refreshCalls: Array<{
     readonly at: number
     readonly shards: Array<ShardId.ShardId>
+    readonly heartbeat: boolean
   }>
   readonly releaseCalls: Array<ShardId.ShardId>
   readonly releaseAllCalls: Array<{ completed: boolean; readonly releases: number }>
@@ -5664,12 +5693,13 @@ const makeFailoverStorage = (state: FailoverStorageState, clock: Clock.Clock) =>
           [] :
           shards.filter((shardId) => !state.acquireDenied.some((denied) => Equal.equals(denied, shardId)))
       }),
-    refresh: (_address, shardIds) =>
+    refresh: (_address, shardIds, options) =>
       Effect.suspend(() => {
         const shards = globalThis.Array.from(shardIds)
         state.refreshCalls.push({
           at: clock.currentTimeMillisUnsafe(),
-          shards
+          shards,
+          heartbeat: options?.heartbeat !== false
         })
         return state.blackholed ? Effect.never : Effect.succeed(shards)
       }),

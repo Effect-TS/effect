@@ -31,7 +31,7 @@ or power-loss durability.
 - `freeze(runner)` to suspend SQL heartbeats and lock refresh while leaving the runner's sockets and reserved SQL connection open.
 - `faultLock(runner, mode)` to blackhole, stick, fail, stick while blocking release of, or clear faults on a runner's reserved lock connection.
 - `cutSocket(runner, { peer, direction })` to close one inbound or outbound client/runner connection without stopping either endpoint.
-- `holdShardLockCheck(runner, shardId)` to hang that runner's next `RunnerStorage.confirm` of `shardId`, which is how a persisted reply confirms its lock.
+- `holdShardLockCheck(runner, shardId)` to hang that runner's next `RunnerStorage.refresh` of `shardId` with `heartbeat: false`, which is how a persisted reply checks its lock.
 - `diskSyncSettings()` to read the database settings that decide whether a commit waits for the disk.
 - `insertMessage(row)` to inject a raw row into this cluster's prefixed message table.
 - `waitUntil`, `waitForStableAssignments`, and `waitForEntityOwner` for deadline-based polling with cluster diagnostics on failure.

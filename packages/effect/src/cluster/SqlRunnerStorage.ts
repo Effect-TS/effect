@@ -595,7 +595,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // Operations on the lock connection run one at a time, and the deadline
   // starts once an operation has the connection, so time spent waiting for it
   // never replaces it. Mutations also wait for each other first, so a refresh
-  // or confirm waits behind at most one of them.
+  // waits behind at most one of them.
   const lockConnPermit = Semaphore.makeUnsafe(1)
   const lockMutationPermit = Semaphore.makeUnsafe(1)
 
@@ -629,25 +629,26 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     })
   }
 
-  // A confirm joins the check still waiting for the lock connection, if any,
-  // so at most one check runs and one waits, whatever the number of shards.
-  interface ConfirmBatch {
+  // A refresh without a heartbeat joins the lock check still waiting for the
+  // lock connection, if any, so at most one check runs and one waits, whatever
+  // the number of shards.
+  interface LockCheckBatch {
     readonly shardIds: Set<string>
     readonly held: Deferred.Deferred<ReadonlyArray<string>, PersistenceError>
   }
-  const confirmBatches = new Map<string, ConfirmBatch>()
-  const joinConfirmBatch = (address: string, shardId: string) =>
+  const lockCheckBatches = new Map<string, LockCheckBatch>()
+  const joinLockCheckBatch = (address: string, shardIds: ReadonlyArray<string>) =>
     Effect.suspend(() => {
-      const pending = confirmBatches.get(address)
+      const pending = lockCheckBatches.get(address)
       if (pending) {
-        pending.shardIds.add(shardId)
+        for (const shardId of shardIds) pending.shardIds.add(shardId)
         return Effect.succeed(pending.held)
       }
-      const batch: ConfirmBatch = { shardIds: new Set([shardId]), held: Deferred.makeUnsafe() }
-      confirmBatches.set(address, batch)
+      const batch: LockCheckBatch = { shardIds: new Set(shardIds), held: Deferred.makeUnsafe() }
+      lockCheckBatches.set(address, batch)
       // Close the batch to new shards once its check starts reading.
       const leave = Effect.sync(() => {
-        if (confirmBatches.get(address) === batch) confirmBatches.delete(address)
+        if (lockCheckBatches.get(address) === batch) lockCheckBatches.delete(address)
       })
       return withLockOperationDeadline(
         Effect.andThen(leave, Effect.suspend(() => refreshShards(address, Array.from(batch.shardIds))))
@@ -658,7 +659,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // started because the layer scope had closed.
         Effect.map((fiber) => {
           fiber.addObserver((exit) => {
-            if (confirmBatches.get(address) === batch) confirmBatches.delete(address)
+            if (lockCheckBatches.get(address) === batch) lockCheckBatches.delete(address)
             Deferred.doneUnsafe(batch.held, PersistenceError.refail(exit))
           })
           return batch.held
@@ -668,16 +669,12 @@ const makeStorage = Effect.fnUntraced(function*(options: {
 
   // Without a lock connection, check in the caller's context, which is the
   // reply's transaction when it has one.
-  const confirmShard = (address: string, shardId: string): Effect.Effect<boolean, PersistenceError> =>
+  const checkLocks = (address: string, shardIds: ReadonlyArray<string>) =>
     lockConn
-      ? Effect.flatMap(joinConfirmBatch(address, shardId), (held) =>
-        Effect.map(Deferred.await(held), (shardIds) => shardIds.includes(shardId)))
-      : withLockOperationDeadline(refreshShards(address, [shardId])).pipe(
-        Effect.map((shardIds) =>
-          shardIds.includes(shardId)
-        ),
-        PersistenceError.refail
-      )
+      ? Effect.flatMap(joinLockCheckBatch(address, shardIds), (held) =>
+        Effect.map(Deferred.await(held), (batchHeld) =>
+          shardIds.filter((shardId) => batchHeld.includes(shardId))))
+      : withLockOperationDeadline(refreshShards(address, shardIds)).pipe(PersistenceError.refail)
 
   const releaseShard = sql.onDialectOrElse({
     pg: () => {
@@ -786,7 +783,8 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       ),
 
-    refresh: (address, shardIds) => {
+    refresh: (address, shardIds, options) => {
+      if (options?.heartbeat === false) return checkLocks(address, shardIds).pipe(withTracerDisabled)
       const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
       return (heartbeatOnPool
         ? Effect.andThen(withDeadline(heartbeat), withLockOperationDeadline(refreshShards(address, shardIds)))
@@ -796,8 +794,6 @@ const makeStorage = Effect.fnUntraced(function*(options: {
           withTracerDisabled
         )
     },
-
-    confirm: (address, shardId) => confirmShard(address, shardId).pipe(withTracerDisabled),
 
     release: (address, shardId) =>
       withLockOperationDeadline(releaseShard(address, shardId), true).pipe(
