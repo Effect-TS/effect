@@ -2140,18 +2140,15 @@ export interface HelperBase<Msg, Props> {
    *
    * **Details**
    *
-   * The arguments are compared with `===` to the ones of the last render's
-   * call with the same `fn` and first argument. When they're the same, `fn`
-   * isn't called and the last node is used again. When that node holds only
-   * elements and text, the runtime skips its patch and only sets its
-   * controlled properties again, such as an input's `value`.
+   * Cached by `(fn, ...args)` with `SameValueZero` equality (`===`, with
+   * `NaN` equal to `NaN`). A matching call from the previous render, or
+   * earlier in the same render, reuses its node without calling `fn`. When
+   * that node holds only elements and text, the runtime skips its patch and
+   * only restores controlled properties, such as an input's `value`.
    *
-   * `fn` must depend only on its arguments: what it reads from the helper,
-   * such as `h.isRunning`, may be out of date. Declare it outside the view,
-   * since a new function each render never matches. The first argument tells
-   * calls apart, so give each call its own, such as the row it shows. A call
-   * whose first argument an earlier call of the same render used is built
-   * every render.
+   * `fn` must depend only on its arguments: helper reads like `h.isRunning`
+   * may be stale. Declare `fn` outside the view, since a new function each
+   * render never matches. Entries unused by a render are dropped.
    *
    * **Example** (Rows built again only when they change)
    *
@@ -2174,53 +2171,70 @@ export interface HelperBase<Msg, Props> {
   ): Node<Msg, Requirements<C>>
 }
 
-/**
- * What `h.lazy` keeps between one instance's renders: for each first
- * argument, the last call's function, arguments and node.
- *
- * @internal
- */
-export class Lazies {
-  entries = new Map<unknown, LazyEntry>()
-  /** The render the entries were last used in, and how many were. */
-  round = 1
-  used = 0
-  /** Dev-only hook called on a miss before `fn` runs and `entry` is updated. */
-  declare missed?: (
-    entry: LazyEntry | undefined,
-    fn: Function,
-    args: ReadonlyArray<unknown>
-  ) => void
-  begin(): void {
-    this.round++
-    this.used = 0
-  }
-  /** Drops the entries this render didn't use, such as a removed row's. */
-  end(): void {
-    const entries = this.entries
-    const round = this.round
-    if (this.used === entries.size) return
-    // When most go, the rest move to a new Map: a Map keeps its size after deletes.
-    if (this.used * 4 <= entries.size) {
-      const kept = new Map<unknown, LazyEntry>()
-      for (const [key, entry] of entries) {
-        if (entry.round === round) kept.set(key, entry)
-      }
-      this.entries = kept
-      return
-    }
-    for (const [key, entry] of entries) {
-      if (entry.round !== round) entries.delete(key)
-    }
-  }
-}
-
 /** @internal */
 export interface LazyEntry {
   fn: Function
   args: ReadonlyArray<unknown>
   node: Node<any, any>
   round: number
+}
+
+type LazySlot = LazyEntry | Map<unknown, LazySlot>
+
+const lazyEnd = Symbol()
+
+// A call's path: its first argument (`fn` without one), `fn`, its other arguments, then `lazyEnd`.
+const lazyKey = (fn: Function, args: ReadonlyArray<unknown>, depth: number): unknown =>
+  depth > args.length
+    ? lazyEnd
+    : depth === 0
+    ? (args.length === 0 ? fn : args[0])
+    : depth === 1
+    ? fn
+    : args[depth - 1]
+
+// Puts `entry` on its path, moving an entry already there down until the two paths differ.
+const insertLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry): void => {
+  let depth = 0
+  let key = lazyKey(entry.fn, entry.args, 0)
+  let slot = map.get(key)
+  while (slot !== undefined) {
+    if (!(slot instanceof Map)) {
+      slot = new Map([[lazyKey(slot.fn, slot.args, depth + 1), slot]])
+      map.set(key, slot)
+    }
+    map = slot
+    key = lazyKey(entry.fn, entry.args, ++depth)
+    slot = map.get(key)
+  }
+  map.set(key, entry)
+}
+
+/**
+ * What `h.lazy` keeps between one instance's renders: its calls, stored by
+ * their path, and the ones this render used.
+ *
+ * @internal
+ */
+export class Lazies {
+  entries = new Map<unknown, LazySlot>()
+  size = 0
+  used: Array<LazyEntry> = []
+  round = 1
+  /** Dev-only hook called on a miss before `fn` runs. */
+  declare missed?: (fn: Function, args: ReadonlyArray<unknown>) => void
+  begin(): void {
+    this.round++
+    this.used.length = 0
+  }
+  /** Drops the entries this render didn't use, such as a removed row's, by storing the used ones again. */
+  end(): void {
+    const used = this.used
+    if (used.length === this.size) return
+    this.entries = new Map()
+    for (const entry of used) insertLazy(this.entries, entry)
+    this.size = used.length
+  }
 }
 
 /**
@@ -2235,13 +2249,14 @@ export interface LazyStore {
   lazy: unknown
 }
 
+// `===`, except that `NaN` matches `NaN` as in a `Map` key.
 const sameArgs = (
   a: ReadonlyArray<unknown>,
   b: ReadonlyArray<unknown>
 ): boolean => {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
+    if (a[i] !== b[i] && (a[i] === a[i] || b[i] === b[i])) return false
   }
   return true
 }
@@ -2284,29 +2299,23 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     const store = this.store
     if (store === undefined) return toNode(fn(this, ...args))
     const lazies = (store.lazy ??= new Lazies()) as Lazies
-    const key = args.length === 0 ? fn : args[0]
-    const entry = lazies.entries.get(key)
     const round = lazies.round
-    if (entry !== undefined && entry.fn === fn && sameArgs(entry.args, args)) {
-      if (entry.round !== round) {
-        entry.round = round
-        lazies.used++
+    let slot: LazySlot | undefined = lazies.entries
+    for (let depth = 0; slot instanceof Map; depth++) slot = slot.get(lazyKey(fn, args, depth))
+    if (slot !== undefined && slot.fn === fn && sameArgs(slot.args, args)) {
+      if (slot.round !== round) {
+        slot.round = round
+        lazies.used.push(slot)
       }
-      return entry.node
+      return slot.node
     }
-    if (dev) lazies.missed?.(entry, fn, args)
-    const node = toNode(fn(this, ...args))
-    // A key an earlier call of this render took stays theirs.
-    if (entry !== undefined && entry.round === round) return node
-    if (entry === undefined) lazies.entries.set(key, { fn, args, node, round })
-    else {
-      entry.fn = fn
-      entry.args = args
-      entry.node = node
-      entry.round = round
-    }
-    lazies.used++
-    return node
+    if (dev) lazies.missed?.(fn, args)
+    const entry: LazyEntry = { fn, args, node: toNode(fn(this, ...args)), round }
+    // Inserted after `fn` returns, so its nested calls are on the paths already.
+    insertLazy(lazies.entries, entry)
+    lazies.size++
+    lazies.used.push(entry)
+    return entry.node
   }
   isRunning(command: Command.Definition.Any, group?: unknown): boolean {
     return this.runningFn(
