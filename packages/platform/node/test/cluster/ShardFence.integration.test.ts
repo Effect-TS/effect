@@ -239,14 +239,21 @@ const peerAddress = RunnerAddress.make("localhost", 5678)
 
 // Runner A's first acquisition takes the shard in SQL, but its result reaches
 // Sharding only after Sharding stopped waiting and the shard moved to a peer.
+// With `afterAbandon`, the acquisition ignores interruption and takes the shard
+// only once Sharding has abandoned it, 3 seconds after the 1 second wait for it.
 const lateAcquisitionTest = Effect.fnUntraced(
-  function*(options: { readonly advisory: boolean }) {
+  function*(options: { readonly advisory: boolean; readonly afterAbandon?: boolean }) {
     const sql = yield* SqlClient.SqlClient
     const config = { shardLockDisableAdvisory: !options.advisory }
     const shardLockExpiration = 3000
     const tookShard = yield* Deferred.make<number>()
+    const started = yield* Deferred.make<void>()
     const deliver = yield* Latch.make()
     let moved = false
+    let acquisitions = 0
+    const lockSessions = sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
+    // The sessions holding the shard's advisory lock just after A took it
+    let sessions: ReadonlyArray<{ readonly pid: number }> = []
     const storage = Layer.effect(
       RunnerStorage.RunnerStorage,
       RunnerStorage.RunnerStorage.useSync((storage) => ({
@@ -258,28 +265,57 @@ const lateAcquisitionTest = Effect.fnUntraced(
               [Runner.make({ address: peerAddress, groups: ["default"], weight: 1 }), true] as const
             ]
             : runners),
-        acquire: (address, shardIds) =>
-          Effect.tap(
+        acquire: (address, shardIds) => {
+          if (options.afterAbandon && acquisitions++ === 0) {
+            return Effect.uninterruptible(
+              Deferred.succeed(started, void 0).pipe(
+                Effect.andThen(deliver.await),
+                Effect.andThen(storage.acquire(address, shardIds)),
+                // Before Sharding sees the call end and releases the shard
+                Effect.tap(() =>
+                  Effect.map(Effect.orDie(lockSessions), (rows) => {
+                    sessions = rows
+                  })
+                ),
+                Effect.tap(() => Deferred.succeed(tookShard, Date.now()))
+              )
+            )
+          }
+          return Effect.tap(
             storage.acquire(address, shardIds),
             (acquired) =>
               acquired.length === 0 || Deferred.isDoneUnsafe(tookShard)
                 ? Effect.void
                 : Effect.andThen(Deferred.succeed(tookShard, Date.now()), deliver.await)
           )
+        }
       }))
     ).pipe(Layer.provide(SqlRunnerStorage.layer))
 
     const context = yield* Layer.build(RunnerLayer(makeProbe(1234), config, storage))
     const shardId = Context.get(context, Sharding.Sharding).getShardId(EntityId.make("1"), "default")
-    const tookAt = yield* Deferred.await(tookShard).pipe(
-      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took the shard") })
-    )
-    const sessions = yield* sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
-
-    // Sharding stops waiting after the lock interval, then the shard moves.
-    moved = true
-    yield* Effect.sleep(1500)
-    yield* deliver.open
+    let tookAt: number
+    if (options.afterAbandon) {
+      yield* Deferred.await(started).pipe(
+        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never acquired") })
+      )
+      // The shard moves, and Sharding abandons the acquisition once the lock
+      // expiration has passed since it stopped waiting. Only then does the
+      // acquisition take the shard.
+      moved = true
+      yield* Effect.sleep(1000 + shardLockExpiration + 1500)
+      yield* deliver.open
+      tookAt = yield* Deferred.await(tookShard)
+    } else {
+      tookAt = yield* Deferred.await(tookShard).pipe(
+        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took the shard") })
+      )
+      sessions = yield* lockSessions
+      // Sharding stops waiting after the lock interval, then the shard moves.
+      moved = true
+      yield* Effect.sleep(1500)
+      yield* deliver.open
+    }
 
     const peer = yield* SqlRunnerStorage.make({}).pipe(
       Effect.provide(ShardingConfig.layer({ ...config, shardLockExpiration, shardLockRefreshInterval: 1000 }))
@@ -324,6 +360,18 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     it.effect(
       "releases a lease acquired after Sharding stopped waiting",
       () => lateAcquisitionTest({ advisory: false }),
+      60_000
+    )
+
+    it.effect(
+      "releases an advisory lock an abandoned acquisition took after its interruption",
+      () => lateAcquisitionTest({ advisory: true, afterAbandon: true }),
+      60_000
+    )
+
+    it.effect(
+      "releases a lease an abandoned acquisition took after its interruption",
+      () => lateAcquisitionTest({ advisory: false, afterAbandon: true }),
       60_000
     )
   })

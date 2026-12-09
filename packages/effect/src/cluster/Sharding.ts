@@ -625,37 +625,44 @@ const make = Effect.gen(function*() {
       }
     })
 
-    // Releases shards this runner may hold without having recorded them
-    const releaseUnrecorded = (shardIds: Iterable<ShardId>) => {
-      const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
-      for (const shardId of shardIds) {
-        if (MutableHashSet.has(acquiredShards, shardId)) continue
-        MutableHashSet.add(releasingShards, shardId)
-        if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
-      }
-      updateShardGauges()
-      activeShardsLatch.openUnsafe()
-    }
-
     // An acquisition that outlived the wait for it. It is recorded when it
-    // ends, and no other acquisition starts before then. One still running
-    // after shardLockExpiration is interrupted and the shards it asked for are
-    // released, so a hung acquire cannot keep this runner from its shards.
+    // ends, and no other acquisition starts before then.
     let pendingAcquisition: {
       readonly fiber: Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError>
       readonly shardIds: ReadonlyArray<ShardId>
       readonly startedAt: number
     } | undefined
-    const abandonPendingAcquisition = Effect.suspend(() => {
-      const { fiber, shardIds } = pendingAcquisition!
-      pendingAcquisition = undefined
-      releaseUnrecorded(shardIds)
-      // A storage that ignores the interruption may still take locks.
-      fiber.addObserver((exit) => {
-        if (Exit.isSuccess(exit)) releaseUnrecorded(exit.value)
-      })
-      return Effect.asVoid(Effect.forkIn(Fiber.interrupt(fiber), shardingScope))
-    })
+    // Acquisitions still running shardLockExpiration after they started, with
+    // the shards they asked for. They are interrupted and stop blocking new
+    // acquisitions, so a hung acquire cannot keep this runner from its shards.
+    const abandonedAcquisitions = new Map<
+      Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError>,
+      ReadonlyArray<ShardId>
+    >()
+    // Once an abandoned acquisition has ended, releases the shards it took, or
+    // every shard it asked for if it failed or was interrupted, unless this
+    // runner recorded them since. Waiting for the end means the release follows
+    // any lock the call took. It runs from the acquisition loop while no other
+    // acquisition is pending, and waits while any of the shards is being
+    // released, so it cannot drop a lock that a newer acquisition recorded.
+    const releaseAbandonedAcquisitions = () => {
+      let released = false
+      for (const [fiber, requested] of abandonedAcquisitions) {
+        const exit = fiber.pollUnsafe()
+        if (!exit) continue
+        const shardIds = (Exit.isSuccess(exit) ? exit.value : requested).filter((shardId) =>
+          !MutableHashSet.has(acquiredShards, shardId)
+        )
+        if (shardIds.some((shardId) => MutableHashSet.has(releasingShards, shardId))) continue
+        abandonedAcquisitions.delete(fiber)
+        for (const shardId of shardIds) {
+          MutableHashSet.add(releasingShards, shardId)
+          released = true
+        }
+      }
+      updateShardGauges()
+      return released
+    }
 
     yield* Effect.gen(function*() {
       yield* singletonsReady.await
@@ -710,10 +717,19 @@ const make = Effect.gen(function*() {
         }
 
         if (pendingAcquisition) {
-          if (clock.currentTimeMillisUnsafe() - pendingAcquisition.startedAt >= shardLockExpirationMillis) {
-            yield* abandonPendingAcquisition
+          if (clock.currentTimeMillisUnsafe() - pendingAcquisition.startedAt < shardLockExpirationMillis) {
+            continue
           }
-          continue
+          const { fiber, shardIds } = pendingAcquisition
+          pendingAcquisition = undefined
+          abandonedAcquisitions.set(fiber, shardIds)
+          // A storage may ignore the interruption, so do not wait for it.
+          yield* Effect.forkIn(Fiber.interrupt(fiber), shardingScope)
+        }
+
+        // Shards released here are skipped below and released on the next pass.
+        if (abandonedAcquisitions.size > 0 && releaseAbandonedAcquisitions()) {
+          activeShardsLatch.openUnsafe()
         }
 
         // if a shard has been assigned to this runner, we acquire it
