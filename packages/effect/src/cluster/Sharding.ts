@@ -594,6 +594,24 @@ const make = Effect.gen(function*() {
       }
     })
 
+    // An acquisition that outlived its timeout. Its locks are still this
+    // runner's to release, so no other acquisition starts until it ends.
+    let lateAcquisition: Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError> | undefined
+    const releaseLateAcquisition = (exit: Exit.Exit<ReadonlyArray<ShardId>, PersistenceError>) => {
+      lateAcquisition = undefined
+      if (Exit.isSuccess(exit)) {
+        // The assignments may have moved on, so release rather than keep them.
+        const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
+        for (const shardId of exit.value) {
+          if (MutableHashSet.has(acquiredShards, shardId)) continue
+          MutableHashSet.add(releasingShards, shardId)
+          if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
+        }
+        updateShardGauges()
+      }
+      activeShardsLatch.openUnsafe()
+    }
+
     yield* Effect.gen(function*() {
       yield* singletonsReady.await
       activeShardsLatch.openUnsafe()
@@ -640,6 +658,10 @@ const make = Effect.gen(function*() {
           continue
         }
 
+        if (lateAcquisition) {
+          continue
+        }
+
         // if a shard has been assigned to this runner, we acquire it
         const unacquiredShards = MutableHashSet.empty<ShardId>()
         for (const shardId of selfShards) {
@@ -651,10 +673,15 @@ const make = Effect.gen(function*() {
           continue
         }
 
-        const oacquired = yield* runnerStorage.acquire(selfAddress, unacquiredShards).pipe(
-          Effect.timeoutOption(shardLockInterval)
-        )
+        // Time out the wait, not the acquisition, so a lock taken after the
+        // timeout is still released.
+        const acquisition = yield* Effect.forkIn(runnerStorage.acquire(selfAddress, unacquiredShards), shardingScope, {
+          startImmediately: true
+        })
+        const oacquired = yield* Fiber.join(acquisition).pipe(Effect.timeoutOption(shardLockInterval))
         if (Option.isNone(oacquired)) {
+          lateAcquisition = acquisition
+          acquisition.addObserver(releaseLateAcquisition)
           activeShardsLatch.openUnsafe()
           continue
         }

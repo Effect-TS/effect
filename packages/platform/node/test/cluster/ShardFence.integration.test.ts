@@ -7,6 +7,7 @@ import {
   Entity,
   EntityId,
   MessageStorage,
+  Runner,
   RunnerAddress,
   RunnerHealth,
   Runners,
@@ -234,6 +235,73 @@ const resetOverlap = Effect.fnUntraced(
   TestClock.withLive
 )
 
+const peerAddress = RunnerAddress.make("localhost", 5678)
+
+// Runner A's first acquisition takes the shard in SQL, but its result reaches
+// Sharding only after Sharding stopped waiting and the shard moved to a peer.
+const lateAcquisitionTest = Effect.fnUntraced(
+  function*(options: { readonly advisory: boolean }) {
+    const sql = yield* SqlClient.SqlClient
+    const config = { shardLockDisableAdvisory: !options.advisory }
+    const shardLockExpiration = 3000
+    const tookShard = yield* Deferred.make<number>()
+    const deliver = yield* Latch.make()
+    let moved = false
+    const storage = Layer.effect(
+      RunnerStorage.RunnerStorage,
+      RunnerStorage.RunnerStorage.useSync((storage) => ({
+        ...storage,
+        getRunners: Effect.map(storage.getRunners, (runners) =>
+          moved
+            ? [
+              ...runners.map(([runner]) => [runner, false] as const),
+              [Runner.make({ address: peerAddress, groups: ["default"], weight: 1 }), true] as const
+            ]
+            : runners),
+        acquire: (address, shardIds) =>
+          Effect.tap(
+            storage.acquire(address, shardIds),
+            (acquired) =>
+              acquired.length === 0 || Deferred.isDoneUnsafe(tookShard)
+                ? Effect.void
+                : Effect.andThen(Deferred.succeed(tookShard, Date.now()), deliver.await)
+          )
+      }))
+    ).pipe(Layer.provide(SqlRunnerStorage.layer))
+
+    const context = yield* Layer.build(RunnerLayer(makeProbe(1234), config, storage))
+    const shardId = Context.get(context, Sharding.Sharding).getShardId(EntityId.make("1"), "default")
+    const tookAt = yield* Deferred.await(tookShard).pipe(
+      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took the shard") })
+    )
+    const sessions = yield* sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
+
+    // Sharding stops waiting after the lock interval, then the shard moves.
+    moved = true
+    yield* Effect.sleep(1500)
+    yield* deliver.open
+
+    const peer = yield* SqlRunnerStorage.make({}).pipe(
+      Effect.provide(ShardingConfig.layer({ ...config, shardLockExpiration, shardLockRefreshInterval: 1000 }))
+    )
+    yield* waitFor(Effect.map(peer.acquire(peerAddress, [shardId]), (acquired) => acquired.length > 0 || undefined))
+      .pipe(
+        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("the peer never acquired the shard") })
+      )
+    // A released the shard, rather than its lease expiring or its session ending.
+    assert.isBelow(Date.now() - tookAt, shardLockExpiration)
+    assert.strictEqual(sessions.length, options.advisory ? 1 : 0)
+    for (const { pid } of sessions) {
+      const open = yield* sql`SELECT 1 FROM pg_stat_activity WHERE pid = ${pid}`
+      assert.strictEqual(open.length, 1, "runner A's lock session closed")
+    }
+  },
+  // Release the runner and the peer before the database.
+  Effect.scoped,
+  Effect.provide(PgContainer.layerClientDatabase),
+  TestClock.withLive
+)
+
 describe("Sharding shard fencing", { concurrent: false }, () => {
   // Each test runs two runners against live lock deadlines, so keep them apart.
   it.layer(PgContainer.layer, { concurrent: false, timeout: 120_000 })((it) => {
@@ -246,5 +314,17 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     )
 
     it.effect("a runner that lost its lease cannot store a reply", () => staleOwnerTest({ advisory: false }), 60_000)
+
+    it.effect(
+      "releases an advisory lock acquired after Sharding stopped waiting",
+      () => lateAcquisitionTest({ advisory: true }),
+      60_000
+    )
+
+    it.effect(
+      "releases a lease acquired after Sharding stopped waiting",
+      () => lateAcquisitionTest({ advisory: false }),
+      60_000
+    )
   })
 })

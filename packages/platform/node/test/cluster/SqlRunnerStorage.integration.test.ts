@@ -411,39 +411,6 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
-    it.effect("releases shards that an acquisition took after its caller gave up", () => {
-      const partitioned = makePartitionState()
-      return Effect.gen(function*() {
-        const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" })
-        const peer = yield* SqlRunnerStorage.make({ prefix: "cluster" })
-        const shard = ShardId.make("default", 1)
-        const reserved = partitioned.reservedConnections
-
-        // The acquisition has the connection at once, and finishes after its caller gave up.
-        partitioned.queryDelay = lockOperationInterval / 5
-        const gaveUp = yield* storage.acquire(runnerAddress1, [shard]).pipe(
-          Effect.timeout(lockOperationInterval / 10),
-          Effect.exit
-        )
-        assert(Exit.isFailure(gaveUp))
-        partitioned.queryDelay = 0
-        yield* Effect.sleep(lockOperationInterval)
-
-        // The peer takes the shard while the first runner's lock session stays open.
-        expect(yield* peer.acquire(runnerAddress2, [shard])).toEqual([shard])
-        expect(partitioned.reservedConnections).toEqual(reserved)
-      }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          partitioned.queryDelay = 0
-        })),
-        // Release the advisory-lock connections before the PostgreSQL layer.
-        Effect.scoped,
-        Effect.provide(blackholeReservedConnection(partitioned, false)),
-        Effect.provide(ShardingConfig.layer(partitionConfig)),
-        TestClock.withLive
-      )
-    }, 60_000)
-
     it.effect("fails confirms made after the storage closed", () =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
