@@ -114,7 +114,8 @@
  *
  * A toast closes after its `timeout`, or the provider's, 5000 ms by
  * default. `0` and `type: "loading"` turn it off. Every timer pauses
- * while the stack is expanded, the window doesn't have focus or the page is
+ * while the stack is expanded, the window doesn't have focus (focus in a
+ * frame of the page, such as an iframe, counts as the page's) or the page is
  * hidden, and starts again from the full timeout when it resumes. A toast
  * added while paused waits for the resume.
  *
@@ -782,10 +783,28 @@ const TrackViewport = Mount.makeStream(
     )
 )
 
-// The timers pause while the window is blurred or the page is hidden.
+// Focus that moves into a frame of the page (an iframe) blurs the window,
+// though the user is still on the page: `document.hasFocus()` stays true.
+const pageHasFocus = (): boolean => globalThis.document?.hasFocus?.() === true
+
+// While the window counts as blurred, focus that comes back straight into a
+// frame of the page sends it no `focus` event: check every half second.
+const regainedFocus = Subscription.make(
+  "regainedFocus",
+  Stream.tick("500 millis").pipe(
+    Stream.filter(pageHasFocus),
+    Stream.map(() => ToastProviderMessage.FocusedWindow())
+  )
+)
+
+// The timers pause while the window is blurred or the page is hidden. A blur
+// that leaves focus in a frame of the page doesn't count.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
-  HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
+  HtmlSubscription.onWindow(
+    "blur",
+    () => pageHasFocus() ? undefined : ToastProviderMessage.BlurredWindow()
+  ),
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
@@ -1059,8 +1078,11 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: ({ model, props }) =>
-    model.tapped && !showsAny(model, props) ? [...attention, changedLimit] : attention,
+  subscriptions: ({ model, props }) => [
+    ...attention,
+    ...(model.windowFocused ? [] : [regainedFocus]),
+    ...(model.tapped && !showsAny(model, props) ? [changedLimit] : [])
+  ],
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)
