@@ -599,6 +599,43 @@ describe("Calendar", () => {
       assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
+  it.effect("initial grid tab stop skips an unavailable day to the first selectable day", () =>
+    Effect.gen(function*() {
+      const scene = yield* makeScene(
+        baseProps({
+          value: null,
+          month: utc("2025-06-01"),
+          min: utc("2025-06-01"),
+          today: utc("2025-05-15")
+        }),
+        new Set([
+          "2025-06-01",
+          "2025-06-07",
+          "2025-06-08",
+          "2025-06-14",
+          "2025-06-15",
+          "2025-06-21",
+          "2025-06-22",
+          "2025-06-28",
+          "2025-06-29",
+          "2025-07-05"
+        ])
+      )
+
+      owns(scene, dayLoc("2025-06-02"), {
+        tabindex: "0",
+        "aria-disabled": undefined
+      })
+      owns(scene, dayLoc("2025-06-01"), {
+        tabindex: "-1",
+        "aria-disabled": "true"
+      })
+
+      scene.focus(dayLoc("2025-06-02"))
+      scene.fire(dayLoc("2025-06-02"), "click", { pointerType: "" })
+        .emitted(CalendarEvents.Picked({ date: utc("2025-06-02") }))
+    }))
+
   it.effect("disabled suppresses all interactions, disables buttons natively, and clears focus state", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene(baseProps({ disabled: false }))
