@@ -1254,40 +1254,90 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
     }))
 
-  it.effect("keeps following the end across a clamp and regrow, until scrolled away by a request", () =>
+  it.effect("keeps following across a clamp and regrow in either callback order, until scrolled away", () =>
     Effect.gen(function*() {
       const { notify } = yield* browserResizeObservers
       const limit = (trailing: number) => 1000 * itemSize + trailing - 100
-      const { events, next, scrollTo, scrollTop, setTrailing } = yield* Steps([
-        { followEnd: { threshold: 48 } },
-        {
-          followEnd: { threshold: 48 },
-          scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) }
-        }
-      ], { trailing: 48, footer: true })
-      const footer = document.querySelector(".footer")!
-      const viewport = document.querySelector<HTMLElement>(".viewport")!
-      scrollTo(limit(48))
-      yield* tick
-      events.length = 0
+      for (const order of ["resize", "scroll"] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { events, next, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps([
+            { followEnd: { threshold: 48 } },
+            {
+              followEnd: { threshold: 48 },
+              scrollTo: { target: VirtualListScrollTarget.Index({ index: 500 }) }
+            }
+          ], { trailing: 48, footer: true })
+          const footer = document.querySelector(".footer")!
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(limit(48))
+          yield* tick
+          events.length = 0
 
-      // Shrink to clamp scrollTop, then regrow before anything observes the shrink.
-      setTrailing(8)
-      scrollTop()
-      setTrailing(208)
-      notify(footer)
-      yield* tick
+          // Shrink to clamp scrollTop, then regrow before anything observes the shrink.
+          setTrailing(8)
+          scrollTop()
+          setTrailing(208)
+          if (order === "scroll") {
+            relayout()
+            notify(footer)
+          } else {
+            notify(footer)
+            relayout()
+          }
+          yield* tick
 
-      assert.strictEqual(scrollTop(), limit(208))
-      assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
+          assert.strictEqual(scrollTop(), limit(208))
+          assert.deepStrictEqual(events.filter((event) => !event.atEnd), [])
 
-      // An explicit scrollTo away from the end disengages following even after unpinning.
-      yield* next
-      assert.strictEqual(scrollTop(), 500 * itemSize)
-      viewport.dispatchEvent(new Event("pointerdown"))
-      setTrailing(268)
-      notify(footer)
-      yield* tick
-      assert.strictEqual(scrollTop(), 500 * itemSize)
+          if (order === "scroll") return
+          // An explicit scrollTo away from the end disengages following even after unpinning.
+          yield* next
+          assert.strictEqual(scrollTop(), 500 * itemSize)
+          viewport.dispatchEvent(new Event("pointerdown"))
+          setTrailing(268)
+          notify(footer)
+          yield* tick
+          assert.strictEqual(scrollTop(), 500 * itemSize)
+        }))
+      }
+    }))
+
+  it.effect("disengages following on a wheel or keyboard scroll during growth in either callback order", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      for (
+        const [order, input] of [
+          ["scroll", new Event("wheel")],
+          ["resize", new Event("wheel")],
+          ["resize", new KeyboardEvent("keydown", { key: "ArrowUp" })]
+        ] as const
+      ) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { events, relayout, scrollTo, scrollTop, setTrailing } = yield* Steps(
+            [{ followEnd: { threshold: 48 } }],
+            { trailing: 48, footer: true }
+          )
+          const footer = document.querySelector(".footer")!
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          scrollTo(limit(48))
+          yield* tick
+
+          viewport.dispatchEvent(input)
+          setTrailing(88)
+          viewport.scrollTop = limit(48) - 20
+          if (order === "scroll") {
+            relayout()
+            notify(footer)
+          } else {
+            notify(footer)
+            relayout()
+          }
+          yield* tick
+
+          assert.strictEqual(scrollTop(), limit(48) - 20)
+          assert.strictEqual(events.at(-1)?.atEnd, false)
+        }))
+      }
     }))
 })
