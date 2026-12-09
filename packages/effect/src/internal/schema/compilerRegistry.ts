@@ -2,6 +2,7 @@ import * as Effect from "../../Effect.ts"
 import type { CompiledDecoder, Decode, Is, Make } from "../../schema/SchemaCompiler.ts"
 import type * as SchemaAST from "../../SchemaAST.ts"
 import type { Parser } from "../../SchemaParser.ts"
+import * as ClosureKernel from "./closureKernel.ts"
 import * as Interpreter from "./interpreter.ts"
 import * as InternalParser from "./parser.ts"
 
@@ -59,18 +60,56 @@ export interface Entry {
   readonly decode?: Decode | undefined
   readonly make?: Make | undefined
   readonly compiledMakeEffect?: Parser | undefined
+  /**
+   * The single-pass parser of an entry without installed operations: its
+   * output, or a `SyncFailure` with the exact failure of `decodeEffect`. It
+   * reads the input once and repeats no work, so synchronous adapters use it
+   * instead of `decodeEffect`. Callers pass a present input and route
+   * `concurrency` to `decodeEffect`. See `ClosureKernel.compileParse`.
+   */
+  readonly syncParse?: ClosureKernel.SyncParse | undefined
   readonly decodeEffect: Parser
   readonly parser: Parser
   readonly makeEffect: Parser
 }
 
+/**
+ * The interpreter's entry. Besides the interpreted parsers it exposes closure
+ * kernels as `is`, `decode` and `syncParse`, compiled on first access and
+ * cached, including when the AST is outside their scope. They never generate
+ * code. `compiled` stays `undefined`: nothing is installed for the AST, and
+ * the kernels return the interpreter's answer, so an `invalid` result is final
+ * except for a valid input equal to the marker.
+ */
 class InterpretedEntry implements Entry {
   readonly ast: SchemaAST.AST
   declare private cachedDecodeEffect: Parser | undefined
   declare private cachedMakeEffect: Parser | undefined
+  // `null` records an AST outside the kernels' scope.
+  declare private cachedIs: Is | null | undefined
+  declare private cachedDecode: Decode | null | undefined
+  declare private cachedSyncParse: ClosureKernel.SyncParse | null | undefined
 
   constructor(ast: SchemaAST.AST) {
     this.ast = ast
+  }
+
+  get is(): Is | undefined {
+    let is = this.cachedIs
+    if (is === undefined) is = this.cachedIs = ClosureKernel.compileIs(this.ast, resolve) ?? null
+    return is ?? undefined
+  }
+
+  get decode(): Decode | undefined {
+    let decode = this.cachedDecode
+    if (decode === undefined) decode = this.cachedDecode = ClosureKernel.compileDecode(this.ast, resolve) ?? null
+    return decode ?? undefined
+  }
+
+  get syncParse(): ClosureKernel.SyncParse | undefined {
+    let parse = this.cachedSyncParse
+    if (parse === undefined) parse = this.cachedSyncParse = ClosureKernel.compileParse(this.ast, resolve) ?? null
+    return parse ?? undefined
   }
 
   get decodeEffect(): Parser {
@@ -106,12 +145,19 @@ class CompilerEntry extends InterpretedEntry {
     return typeof compiled === "function" ? compiled(this.ast, this.resolve, key) : compiled?.[key]
   }
 
-  get is(): Is | undefined {
+  // Installed operations replace the closure kernels.
+  override get is(): Is | undefined {
     return this.save("is", this.operation("is"))
   }
 
-  get decode(): Decode | undefined {
+  override get decode(): Decode | undefined {
     return this.save("decode", this.operation("decode"))
+  }
+
+  // Its children resolve through `resolve`, which may install operations for
+  // them: adapters use `decodeEffect`.
+  override get syncParse(): undefined {
+    return undefined
   }
 
   get make(): Make | undefined {
