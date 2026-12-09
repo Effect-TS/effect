@@ -1,6 +1,20 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema, Scope } from "effect"
+import {
+  Context,
+  Deferred,
+  Effect,
+  Equal,
+  Exit,
+  Fiber,
+  HashRing,
+  Latch,
+  Layer,
+  Logger,
+  Option,
+  Schema,
+  Scope
+} from "effect"
 import {
   ClusterSchema,
   Entity,
@@ -207,7 +221,7 @@ describe("SqlRunnerStorage", () => {
           )
           yield* Deferred.await(writeStarted)
 
-          // Acquire hits its 200 ms deadline and exits while the lease write is still gated.
+          // Acquire hits its 500 ms deadline and exits while the lease write is still gated.
           const acquireExit = yield* Fiber.await(acquireFiber)
           assert.isTrue(Exit.isFailure(acquireExit))
 
@@ -216,7 +230,7 @@ describe("SqlRunnerStorage", () => {
           const releaseFiber = yield* storage.release(addressA, shard).pipe(
             Effect.forkChild({ startImmediately: true })
           )
-          yield* Effect.sleep(50)
+          yield* Effect.sleep(100)
           assert.strictEqual(releaseFiber.pollUnsafe(), undefined)
 
           // Unblock the delayed write so it commits the lease row, then verify
@@ -232,7 +246,7 @@ describe("SqlRunnerStorage", () => {
             Layer.provide(gatedClient),
             Layer.provide(ShardingConfig.layer({
               shardLockExpiration: 3000,
-              shardLockRefreshInterval: 200
+              shardLockRefreshInterval: 500
             }))
           ))
         )
@@ -421,6 +435,199 @@ describe("SqlRunnerStorage", () => {
           assert.strictEqual(yield* makeClientA("1").Ping(), "pong")
         }).pipe(
           Effect.ensuring(writeGate.open),
+          Effect.scoped
+        )
+      }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
+    { timeout: 45_000 }
+  )
+
+  it.live(
+    "keeps a withdrawn runner ineligible across probes while a second shard in the failed batch remains blocked",
+    () =>
+      Effect.gen(function*() {
+        const shardsPerGroup = 6
+        const addressA = RunnerAddress.make("localhost", 1234)
+        const addressB = RunnerAddress.make("localhost", 5678)
+        const ring = HashRing.make<RunnerAddress.RunnerAddress>()
+        HashRing.add(ring, addressA, { weight: 1 })
+        HashRing.add(ring, addressB, { weight: 1 })
+        const twoRunnerAssignments = HashRing.getShards(ring, shardsPerGroup)!
+        const shardsForA = twoRunnerAssignments.flatMap((addr, i) =>
+          Equal.equals(addr, addressA) ? [ShardId.make("default", i + 1)] : []
+        )
+        assert.isAtLeast(shardsForA.length, 2)
+        const shardX = shardsForA[0]
+        const shardY = shardsForA[1]
+        const shardYKey = shardY.toString()
+
+        const writeStartedY = Deferred.makeUnsafe<void>()
+        const writeGateY = Latch.makeUnsafe(false)
+        let gatedY = false
+
+        const baseCtx = yield* Layer.build(PgliteClient.layer())
+        const baseClient = Context.get(baseCtx, SqlClient.SqlClient)
+        yield* Layer.build(Layer.mergeAll(
+          SqlRunnerStorage.layerMigrations({}),
+          SqlMessageStorage.layerMigrations({})
+        ).pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, baseClient))))
+
+        const wrapGatedY = (base: SqlClient.SqlClient): SqlClient.SqlClient =>
+          new Proxy(base, {
+            apply(target, thisArg, args) {
+              const statement = Reflect.apply(target, thisArg, args)
+              if (statement && typeof statement.compile === "function") {
+                const [query] = statement.compile()
+                if (!gatedY && query.includes("INSERT INTO") && query.includes("locks") && query.includes(shardYKey)) {
+                  gatedY = true
+                  return Effect.uninterruptible(
+                    Deferred.succeed(writeStartedY, void 0).pipe(
+                      Effect.andThen(writeGateY.await),
+                      Effect.andThen(statement)
+                    )
+                  )
+                }
+              }
+              return statement
+            },
+            get(target, property, receiver) {
+              if (property === "withoutTransforms") {
+                return () => wrapGatedY(target.withoutTransforms())
+              }
+              return Reflect.get(target, property, receiver)
+            }
+          })
+
+        const PingEntity = Entity.make("PingEntity", [
+          Rpc.make("Ping", { success: Schema.String })
+        ])
+        const entityLayer = PingEntity.toLayer({ Ping: () => Effect.succeed("pong") })
+        const configFor = (port: number) =>
+          ShardingConfig.layer({
+            runnerAddress: Option.some(RunnerAddress.make("localhost", port)),
+            shardsPerGroup,
+            shardLockExpiration: 1500,
+            shardLockRefreshInterval: 500,
+            refreshAssignmentsInterval: 100,
+            entityMessagePollInterval: 50,
+            entityTerminationTimeout: 0,
+            sendRetryInterval: 50
+          })
+
+        const isRegistered = (address: string) =>
+          Effect.map(
+            baseClient<{ readonly address: string }>`SELECT address FROM cluster_runners WHERE address = ${address}`,
+            (rows) => rows.length > 0
+          )
+
+        yield* Effect.gen(function*() {
+          // Leave an in-flight SQL mutation gated on shard Y only. With both
+          // runners active, A is assigned [X, Y, ...] with X before Y, so the
+          // batch times out on Y while X itself is unblocked.
+          const storageACtx = yield* Layer.build(
+            SqlRunnerStorage.layerStorage({}).pipe(
+              Layer.provide(Layer.succeed(SqlClient.SqlClient, wrapGatedY(baseClient))),
+              Layer.provide(configFor(1234))
+            )
+          )
+          const storageA = Context.get(storageACtx, RunnerStorage.RunnerStorage)
+          const blockedY = yield* storageA.acquire(addressA, [shardY]).pipe(
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Deferred.await(writeStartedY)
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(blockedY)))
+
+          const batchFailed = Deferred.makeUnsafe<ReadonlyArray<ShardId.ShardId>>()
+          const observedStorageA = RunnerStorage.RunnerStorage.of({
+            ...storageA,
+            acquire: (address, shardIds) => {
+              const requested = Array.from(shardIds)
+              return storageA.acquire(address, requested).pipe(
+                Effect.tapError(() => {
+                  const xIdx = requested.findIndex((s) => Equal.equals(s, shardX))
+                  const yIdx = requested.findIndex((s) => Equal.equals(s, shardY))
+                  return xIdx >= 0 && yIdx > xIdx ? Deferred.succeed(batchFailed, requested) : Effect.void
+                })
+              )
+            }
+          })
+
+          const runnerALayer = entityLayer.pipe(
+            Layer.provideMerge(Sharding.layer),
+            Layer.provide([
+              Layer.succeed(RunnerStorage.RunnerStorage, observedStorageA),
+              RunnerHealth.layerNoop,
+              Runners.layerNoop
+            ]),
+            Layer.provide(SqlMessageStorage.layerStorage({})),
+            Layer.provide([Layer.succeed(SqlClient.SqlClient, baseClient), Digest.layerWebCrypto]),
+            Layer.provide(configFor(1234))
+          )
+          const runnerBLayer = entityLayer.pipe(
+            Layer.provideMerge(Sharding.layer),
+            Layer.provide([
+              SqlRunnerStorage.layerStorage({}),
+              RunnerHealth.layerNoop,
+              Runners.layerNoop
+            ]),
+            Layer.provide(SqlMessageStorage.layerStorage({})),
+            Layer.provide([Layer.succeed(SqlClient.SqlClient, baseClient), Digest.layerWebCrypto]),
+            Layer.provide(configFor(5678))
+          )
+
+          const ctxA = yield* Layer.build(runnerALayer)
+          const shardingA = Context.get(ctxA, Sharding.Sharding)
+          const scopeB = yield* Scope.make()
+          const ctxB = yield* Layer.buildWithScope(runnerBLayer, scopeB).pipe(
+            Effect.onError(() => Scope.close(scopeB, Exit.void))
+          )
+          yield* Effect.addFinalizer(() => Scope.close(scopeB, Exit.void))
+          const shardingB = Context.get(ctxB, Sharding.Sharding)
+
+          // Verify A failed on a batch containing X before Y.
+          yield* Deferred.await(batchFailed).pipe(
+            Effect.timeoutOrElse({
+              duration: "5 seconds",
+              orElse: () => Effect.die("runner A never failed on a batch with X before Y")
+            })
+          )
+
+          // Wait for A to withdraw and B to take both X and Y.
+          const takeoverDeadline = Date.now() + 6000
+          while (!(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY)) && Date.now() < takeoverDeadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isTrue(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY), "peer B did not take both shards")
+          assert.isFalse(yield* isRegistered("localhost:1234"), "runner A did not withdraw")
+
+          // Stay withdrawn across multiple probe intervals while Y remains gated
+          // (probing X alone must not re-admit A).
+          for (let i = 0; i < 15; i++) {
+            yield* Effect.sleep(100)
+            assert.isFalse(
+              yield* isRegistered("localhost:1234"),
+              "runner A re-registered while shard Y was still blocked"
+            )
+          }
+          assert.isTrue(shardingB.hasShardId(shardX) && shardingB.hasShardId(shardY))
+
+          // Open Y's gate; A should now recover, re-register, and serve after B stops.
+          yield* writeGateY.open
+          const reregisterDeadline = Date.now() + 5000
+          while (!(yield* isRegistered("localhost:1234")) && Date.now() < reregisterDeadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isTrue(yield* isRegistered("localhost:1234"), "runner A did not re-register after shard Y recovered")
+
+          yield* Scope.close(scopeB, Exit.void)
+          const recoverDeadline = Date.now() + 5000
+          while (!(shardingA.hasShardId(shardX) && shardingA.hasShardId(shardY)) && Date.now() < recoverDeadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isTrue(shardingA.hasShardId(shardX) && shardingA.hasShardId(shardY))
+          const makeClientA = yield* PingEntity.client.pipe(Effect.provide(ctxA))
+          assert.strictEqual(yield* makeClientA("1").Ping(), "pong")
+        }).pipe(
+          Effect.ensuring(writeGateY.open),
           Effect.scoped
         )
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
