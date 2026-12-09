@@ -160,7 +160,8 @@ const linesWith = (script: string, needle: string): string =>
 const scriptArgs = (command: string): Array<string> =>
   process.platform === "linux" ? ["-qec", command, "/dev/null"] : ["-q", "/dev/null", ...command.split(" ")]
 
-const hasReadline = spawnSync("bash", ["--noprofile", "--norc", "-c", "compgen -W x"]).status === 0 &&
+const hasBash = spawnSync("bash", ["--noprofile", "--norc", "-c", "complete -F _x x && compgen -W x"]).status === 0
+const hasReadline = hasBash &&
   spawnSync("script", scriptArgs("bash --noprofile --norc -c true")).status === 0
 
 /**
@@ -1327,7 +1328,6 @@ describe("Built-in global flags", () => {
   })
 })
 
-const hasBash = spawnSync("bash", ["--noprofile", "--norc", "-c", "complete -F _x x && compgen -W x"]).status === 0
 const hasZsh = spawnSync("zsh", ["--version"]).status === 0
 
 describe("Renamed executables", () => {

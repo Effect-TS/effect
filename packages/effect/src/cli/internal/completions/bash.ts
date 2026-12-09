@@ -197,19 +197,18 @@ const valueCompletion = (
 
 const generateFunction = (
   descriptor: Completions.CommandDescriptor,
-  currentPath: ReadonlyArray<string>,
+  funcName: string,
   lines: Array<string>,
-  helpers: Helpers
+  helpers: Helpers,
+  isRoot: boolean
 ): void => {
-  const funcName = `_${currentPath.map(sanitizeFunctionName).join("_")}`
-
   lines.push(`${funcName}()`)
   lines.push(`{`)
   lines.push(`  local cur prev words cword i`)
-  lines.push(currentPath.length === 1 ? `  local _command_index=0` : `  local _command_index="$1"`)
+  lines.push(isRoot ? `  local _command_index=0` : `  local _command_index="$1"`)
   // Keep values containing COMP_WORDBREAKS characters in one word.
   lines.push(`  _init_completion -n "$COMP_WORDBREAKS" || return`)
-  if (currentPath.length === 1) {
+  if (isRoot) {
     // Subcommand functions inherit this through Bash's dynamic scope.
     lines.push(`  local _comp_word="$2"`)
   }
@@ -251,7 +250,7 @@ const generateFunction = (
       lines.push(`      ${forms.map((form) => `${form}=*`).join("|")}) ;;`)
     }
     for (const sub of descriptor.subcommands) {
-      const subFuncName = `_${[...currentPath, sub.name].map(sanitizeFunctionName).join("_")}`
+      const subFuncName = `${funcName}_${sanitizeFunctionName(sub.name)}`
       lines.push(`      ${sub.name})`)
       lines.push(`        ${subFuncName} "$i"`)
       lines.push(`        return`)
@@ -334,7 +333,7 @@ const generateFunction = (
 
   // Recurse into subcommands
   for (const sub of descriptor.subcommands) {
-    generateFunction(sub, [...currentPath, sub.name], lines, helpers)
+    generateFunction(sub, `${funcName}_${sanitizeFunctionName(sub.name)}`, lines, helpers, false)
   }
 }
 
@@ -390,7 +389,7 @@ export const generate = (
 
   choicesHelper(helpers.choices, lines)
   pathsHelper(helpers, lines)
-  generateFunction(descriptor, [executableName], lines, helpers)
+  generateFunction(descriptor, `_${safeName}`, lines, helpers, true)
 
   lines.push(`complete -F _${safeName} ${escapeForBash(executableName)}`)
   lines.push(`###-end-${escapeForBash(executableName)}-completions-###`)
