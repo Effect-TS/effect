@@ -366,6 +366,31 @@ describe("McpServer.layerHttpRequestScoped", () => {
       }
     }))
 
+  it.live("serves legacy protocols without sessions", () =>
+    Effect.gen(function*() {
+      const Inspect = Toolkit.make(Tool.make("Inspect", {
+        success: Schema.String,
+        dependencies: [McpSchema.McpRequestContext]
+      }))
+      const harness = yield* makeHttpHarness(
+        McpServer.toolkit(Inspect).pipe(
+          Layer.provide(Inspect.toLayer({
+            Inspect: () => Effect.map(McpSchema.McpRequestContext, (context) => context.protocolVersion)
+          })),
+          Layer.provideMerge(makeServerLayer({
+            name: "LegacyRequestMode",
+            protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
+            mode: "request"
+          }))
+        )
+      )
+      const response = yield* harness.post(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "Inspect" } },
+        { "Mcp-Protocol-Version": "2025-06-18" }
+      )
+      assert.nestedPropertyVal(yield* readMcpHttpResponse(response), "result.content[0].text", "2025-06-18")
+    }))
+
   it.live("should keep layerHttp notifications when a request-scoped endpoint shares the server", () =>
     Effect.gen(function*() {
       const harness = yield* makeHttpHarness(
