@@ -1,6 +1,6 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema } from "effect"
 import {
   ClusterSchema,
   Entity,
@@ -237,6 +237,108 @@ describe("SqlRunnerStorage", () => {
           ))
         )
       }),
+    { timeout: 30_000 }
+  )
+
+  it.live(
+    "withdraws a runner whose SQL lease write stays gated past expiration so a peer serves the shard",
+    () =>
+      Effect.gen(function*() {
+        const writeStarted = Deferred.makeUnsafe<void>()
+        const writeGate = Latch.makeUnsafe(false)
+        let gatedOnce = false
+        let heartbeatsWhileGated = 0
+
+        const baseCtx = yield* Layer.build(PgliteClient.layer())
+        const baseClient = Context.get(baseCtx, SqlClient.SqlClient)
+        yield* Layer.build(Layer.mergeAll(
+          SqlRunnerStorage.layerMigrations({}),
+          SqlMessageStorage.layerMigrations({})
+        ).pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, baseClient))))
+
+        const wrapGated = (base: SqlClient.SqlClient): SqlClient.SqlClient =>
+          new Proxy(base, {
+            apply(target, thisArg, args) {
+              const statement = Reflect.apply(target, thisArg, args)
+              if (statement && typeof statement.compile === "function") {
+                const [query] = statement.compile()
+                if (!gatedOnce && query.includes("INSERT INTO") && query.includes("locks")) {
+                  gatedOnce = true
+                  return Effect.uninterruptible(
+                    Deferred.succeed(writeStarted, void 0).pipe(
+                      Effect.andThen(writeGate.await),
+                      Effect.andThen(statement)
+                    )
+                  )
+                }
+                if (gatedOnce && query.includes("UPDATE") && query.includes("runners")) {
+                  return Effect.tap(statement, () =>
+                    Effect.sync(() => {
+                      heartbeatsWhileGated++
+                    }))
+                }
+              }
+              return statement
+            },
+            get(target, property, receiver) {
+              if (property === "withoutTransforms") {
+                return () => wrapGated(target.withoutTransforms())
+              }
+              return Reflect.get(target, property, receiver)
+            }
+          })
+
+        const PingEntity = Entity.make("PingEntity", [
+          Rpc.make("Ping", { success: Schema.String })
+        ])
+        const entityLayer = PingEntity.toLayer({ Ping: () => Effect.succeed("pong") })
+        const makeRunner = (port: number, client: SqlClient.SqlClient) =>
+          entityLayer.pipe(
+            Layer.provideMerge(Sharding.layer),
+            Layer.provide([
+              SqlRunnerStorage.layerStorage({}),
+              RunnerHealth.layerNoop,
+              Runners.layerNoop
+            ]),
+            Layer.provide(SqlMessageStorage.layerStorage({})),
+            Layer.provide([Layer.succeed(SqlClient.SqlClient, client), Digest.layerWebCrypto]),
+            Layer.provide(ShardingConfig.layer({
+              runnerAddress: Option.some(RunnerAddress.make("localhost", port)),
+              shardsPerGroup: 1,
+              shardLockExpiration: 1500,
+              shardLockRefreshInterval: 500,
+              refreshAssignmentsInterval: 100,
+              entityMessagePollInterval: 50,
+              entityTerminationTimeout: 0,
+              sendRetryInterval: 50
+            }))
+          )
+
+        const shard = ShardId.make("default", 1)
+        yield* Effect.gen(function*() {
+          const ctxA = yield* Layer.build(makeRunner(1234, wrapGated(baseClient)))
+          const shardingA = Context.get(ctxA, Sharding.Sharding)
+          yield* Deferred.await(writeStarted)
+
+          const ctxB = yield* Layer.build(makeRunner(5678, baseClient))
+          const shardingB = Context.get(ctxB, Sharding.Sharding)
+
+          // Keep writeGate closed across multiple expirations while A's heartbeats succeed.
+          const deadline = Date.now() + 6000
+          while (!shardingB.hasShardId(shard) && Date.now() < deadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isAbove(heartbeatsWhileGated, 0, "expected runner A heartbeats to keep succeeding")
+          assert.isFalse(shardingA.hasShardId(shard))
+          assert.isTrue(shardingB.hasShardId(shard), "peer B did not take over while A's lease write stayed gated")
+
+          const makeClient = yield* PingEntity.client.pipe(Effect.provide(ctxB))
+          assert.strictEqual(yield* makeClient("1").Ping(), "pong")
+        }).pipe(
+          Effect.ensuring(writeGate.open),
+          Effect.scoped
+        )
+      }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
     { timeout: 30_000 }
   )
 })
