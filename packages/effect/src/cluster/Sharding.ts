@@ -297,14 +297,33 @@ const make = Effect.gen(function*() {
   // Bound nonsettling abandoned acquisitions and persistent acquisition
   // failures so a broken acquire cannot accumulate fibers or keep peers from
   // this runner's shards while heartbeats still succeed.
+  const shardLockIntervalMillis = Duration.toMillis(shardLockInterval)
   const maxAbandonedAcquisitions = 2
   let acquisitionsExhausted = false
   let acquireFailingSince: number | undefined
   let acquireWithdrawalLogged = false
+  let acquireProbeShard: ShardId | undefined
+  let lastAcquireProbeAt = 0
   const acquireExpired = () =>
     acquireFailingSince !== undefined &&
     clock.currentTimeMillisUnsafe() - acquireFailingSince >= shardLockExpirationMillis
   const shardLocksUnavailable = () => shardLocksExpired() || acquisitionsExhausted || acquireExpired()
+  const clearAcquireFailure = () => {
+    acquireFailingSince = undefined
+    acquireWithdrawalLogged = false
+    acquireProbeShard = undefined
+  }
+  const recordAcquireFailure = (shardIds: Iterable<ShardId>) => {
+    const now = clock.currentTimeMillisUnsafe()
+    acquireFailingSince ??= now
+    lastAcquireProbeAt = now
+    if (acquireProbeShard === undefined) {
+      for (const shardId of shardIds) {
+        acquireProbeShard = shardId
+        break
+      }
+    }
+  }
 
   // the active shards are the ones that we have acquired the lock for
   const acquiredShards = MutableHashSet.empty<ShardId>()
@@ -684,15 +703,15 @@ const make = Effect.gen(function*() {
         yield* activeShardsLatch.await
         activeShardsLatch.closeUnsafe()
 
-        const finished = pendingAcquisition?.fiber.pollUnsafe()
-        if (finished) {
+        const pending = pendingAcquisition
+        const finished = pending?.fiber.pollUnsafe()
+        if (pending && finished) {
           pendingAcquisition = undefined
           if (Exit.isSuccess(finished)) {
-            acquireFailingSince = undefined
-            acquireWithdrawalLogged = false
+            clearAcquireFailure()
             yield* recordAcquired(finished.value)
           } else if (!Cause.hasInterruptsOnly(finished.cause)) {
-            acquireFailingSince ??= clock.currentTimeMillisUnsafe()
+            recordAcquireFailure(pending.shardIds)
             yield* Effect.logWarning("Could not acquire shards", finished.cause)
           }
         }
@@ -742,7 +761,7 @@ const make = Effect.gen(function*() {
           const { fiber, shardIds } = pendingAcquisition
           pendingAcquisition = undefined
           abandonedAcquisitions.set(fiber, shardIds)
-          acquireFailingSince ??= clock.currentTimeMillisUnsafe()
+          recordAcquireFailure(shardIds)
           // A storage may ignore the interruption, so request it without waiting.
           fiber.interruptUnsafe()
         }
@@ -752,26 +771,49 @@ const make = Effect.gen(function*() {
           activeShardsLatch.openUnsafe()
         }
 
-        if (acquisitionsExhausted || acquireExpired()) {
+        const expired = acquireExpired()
+        if (acquisitionsExhausted || expired) {
           if (!acquireWithdrawalLogged) {
             acquireWithdrawalLogged = true
             yield* Effect.logError(
               "Shard acquisitions stopped making progress; withdrawing runner from shard assignments"
             )
           }
-          continue
+          // While withdrawn, probe one previously failed shard at the lock
+          // interval once abandoned fibers are below the cap, so the runner can
+          // re-register after recovery without letting heartbeats clear it early.
+          if (
+            acquisitionsExhausted ||
+            acquireProbeShard === undefined ||
+            clock.currentTimeMillisUnsafe() - lastAcquireProbeAt < shardLockIntervalMillis
+          ) {
+            continue
+          }
         }
 
         // if a shard has been assigned to this runner, we acquire it
         const unacquiredShards = MutableHashSet.empty<ShardId>()
-        for (const shardId of selfShards) {
-          if (MutableHashSet.has(acquiredShards, shardId) || MutableHashSet.has(releasingShards, shardId)) continue
-          MutableHashSet.add(unacquiredShards, shardId)
+        if (expired) {
+          if (
+            acquireProbeShard !== undefined &&
+            !MutableHashSet.has(acquiredShards, acquireProbeShard) &&
+            !MutableHashSet.has(releasingShards, acquireProbeShard)
+          ) {
+            MutableHashSet.add(unacquiredShards, acquireProbeShard)
+          }
+        } else {
+          for (const shardId of selfShards) {
+            if (MutableHashSet.has(acquiredShards, shardId) || MutableHashSet.has(releasingShards, shardId)) continue
+            MutableHashSet.add(unacquiredShards, shardId)
+          }
         }
 
         if (MutableHashSet.size(unacquiredShards) === 0) {
-          acquireFailingSince = undefined
+          if (!expired) clearAcquireFailure()
           continue
+        }
+        if (expired) {
+          lastAcquireProbeAt = clock.currentTimeMillisUnsafe()
         }
 
         // Time out the wait, not the acquisition, so a lock taken after the
@@ -792,7 +834,7 @@ const make = Effect.gen(function*() {
         }
         if (Exit.isFailure(oexit.value)) {
           if (!Cause.hasInterruptsOnly(oexit.value.cause)) {
-            acquireFailingSince ??= clock.currentTimeMillisUnsafe()
+            recordAcquireFailure(unacquiredShards)
             yield* Effect.logWarning("Could not acquire shards", oexit.value.cause)
           }
           yield* Effect.sleep(config.entityMessagePollInterval)
@@ -800,11 +842,12 @@ const make = Effect.gen(function*() {
           continue
         }
 
-        acquireFailingSince = undefined
-        acquireWithdrawalLogged = false
+        clearAcquireFailure()
         yield* recordAcquired(oexit.value.value)
         // the shutdown handoff releases the shards acquired here without waiting
-        yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
+        if (MutableHashSet.size(releasingShards) === 0) {
+          yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
+        }
         activeShardsLatch.openUnsafe()
       }
     }).pipe(
@@ -848,8 +891,7 @@ const make = Effect.gen(function*() {
     const markShardLocksHealthy = Effect.suspend(() => {
       shardLocksFailingSince = undefined
       if (!shardLocksHealthyLatch.openUnsafe()) return Effect.void
-      acquireFailingSince = undefined
-      acquireWithdrawalLogged = false
+      clearAcquireFailure()
 
       MutableHashSet.clear(selfShards)
       MutableHashMap.forEach(shardAssignments, (runner, shardId) => {

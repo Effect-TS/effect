@@ -1,6 +1,6 @@
 import { PgliteClient } from "@effect/sql-pglite"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Schema, Scope } from "effect"
 import {
   ClusterSchema,
   Entity,
@@ -241,7 +241,7 @@ describe("SqlRunnerStorage", () => {
   )
 
   it.live(
-    "withdraws a runner whose SQL lease write stays gated past expiration so a peer serves the shard",
+    "withdraws a runner whose SQL lease write stays gated past expiration and recovers once it clears",
     () =>
       Effect.gen(function*() {
         const writeStarted = Deferred.makeUnsafe<void>()
@@ -271,7 +271,7 @@ describe("SqlRunnerStorage", () => {
                     )
                   )
                 }
-                if (gatedOnce && query.includes("UPDATE") && query.includes("runners")) {
+                if (gatedOnce && !Latch.isOpen(writeGate) && query.includes("UPDATE") && query.includes("runners")) {
                   return Effect.tap(statement, () =>
                     Effect.sync(() => {
                       heartbeatsWhileGated++
@@ -315,30 +315,66 @@ describe("SqlRunnerStorage", () => {
           )
 
         const shard = ShardId.make("default", 1)
+        const isRegistered = (address: string) =>
+          Effect.map(
+            baseClient<{ readonly address: string }>`SELECT address FROM cluster_runners WHERE address = ${address}`,
+            (rows) => rows.length > 0
+          )
+
         yield* Effect.gen(function*() {
           const ctxA = yield* Layer.build(makeRunner(1234, wrapGated(baseClient)))
           const shardingA = Context.get(ctxA, Sharding.Sharding)
           yield* Deferred.await(writeStarted)
 
-          const ctxB = yield* Layer.build(makeRunner(5678, baseClient))
+          const scopeB = yield* Scope.make()
+          const ctxB = yield* Layer.buildWithScope(makeRunner(5678, baseClient), scopeB).pipe(
+            Effect.onError(() => Scope.close(scopeB, Exit.void))
+          )
+          yield* Effect.addFinalizer(() => Scope.close(scopeB, Exit.void))
           const shardingB = Context.get(ctxB, Sharding.Sharding)
 
           // Keep writeGate closed across multiple expirations while A's heartbeats succeed.
-          const deadline = Date.now() + 6000
-          while (!shardingB.hasShardId(shard) && Date.now() < deadline) {
+          const takeoverDeadline = Date.now() + 6000
+          while (!shardingB.hasShardId(shard) && Date.now() < takeoverDeadline) {
             yield* Effect.sleep(50)
           }
           assert.isAbove(heartbeatsWhileGated, 0, "expected runner A heartbeats to keep succeeding")
           assert.isFalse(shardingA.hasShardId(shard))
+          assert.isFalse(yield* isRegistered("localhost:1234"))
           assert.isTrue(shardingB.hasShardId(shard), "peer B did not take over while A's lease write stayed gated")
 
-          const makeClient = yield* PingEntity.client.pipe(Effect.provide(ctxB))
-          assert.strictEqual(yield* makeClient("1").Ping(), "pong")
+          const makeClientB = yield* PingEntity.client.pipe(Effect.provide(ctxB))
+          assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
+
+          // Verify A stays ineligible while the gate remains closed and heartbeats keep running.
+          const heartbeatsBefore = heartbeatsWhileGated
+          yield* Effect.sleep(1000)
+          assert.isAbove(heartbeatsWhileGated, heartbeatsBefore)
+          assert.isFalse(yield* isRegistered("localhost:1234"))
+          assert.strictEqual(yield* makeClientB("1").Ping(), "pong")
+
+          // Open the gate; A should verify acquisition works and re-register without restarting.
+          yield* writeGate.open
+          const reregisterDeadline = Date.now() + 5000
+          while (!(yield* isRegistered("localhost:1234")) && Date.now() < reregisterDeadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isTrue(yield* isRegistered("localhost:1234"), "runner A did not re-register after gate opened")
+
+          // Stop B and verify A takes over and serves requests without restarting A.
+          yield* Scope.close(scopeB, Exit.void)
+          const recoverDeadline = Date.now() + 5000
+          while (!shardingA.hasShardId(shard) && Date.now() < recoverDeadline) {
+            yield* Effect.sleep(50)
+          }
+          assert.isTrue(shardingA.hasShardId(shard), "runner A did not acquire shard after peer B stopped")
+          const makeClientA = yield* PingEntity.client.pipe(Effect.provide(ctxA))
+          assert.strictEqual(yield* makeClientA("1").Ping(), "pong")
         }).pipe(
           Effect.ensuring(writeGate.open),
           Effect.scoped
         )
-      }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
-    { timeout: 30_000 }
+      }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
+    { timeout: 45_000 }
   )
 })
