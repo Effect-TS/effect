@@ -19,9 +19,9 @@
  */
 import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
-import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
@@ -177,21 +177,16 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // releasing an unresponsive connection) can outlive its deadline. Fork the
   // operation and timeout the join instead, leaving stalled cleanup to finish
   // detached in the layer scope.
-  const withDeadline = <A, E, R>(
-    operation: Effect.Effect<A, E, R>,
-    onFork?: (fiber: Fiber.Fiber<A, E>) => void
-  ) =>
+  const withDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.flatMap(
         Effect.forkIn(restore(operation), layerScope, { startImmediately: true }),
-        (fiber) => {
-          onFork?.(fiber)
-          return restore(Fiber.join(fiber).pipe(Effect.timeout(lockOperationInterval))).pipe(
+        (fiber) =>
+          restore(Fiber.join(fiber).pipe(Effect.timeout(lockOperationInterval))).pipe(
             Effect.ensuring(Effect.sync(() => {
               if (fiber.pollUnsafe() === undefined) fiber.interruptUnsafe()
             }))
           )
-        }
       )
     )
 
@@ -604,63 +599,73 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   const lockConnPermit = Semaphore.makeUnsafe(1)
   const lockMutationPermit = Semaphore.makeUnsafe(1)
 
-  // Acquisitions whose SQL fiber is still running after a deadline or caller
-  // interruption. Later lock mutations for the same runner and shard wait for
-  // them to exit first, so a delayed lease write cannot take a shard after
-  // release completes.
-  interface PendingAcquire {
+  // Lock mutations whose SQL fiber is still running after a deadline or caller
+  // interruption. Conflicting mutations for the same runner and shard wait for
+  // them to exit first, so a delayed write cannot overtake a later release or
+  // acquisition.
+  type MutationTarget = string | ReadonlyArray<string> | undefined
+  interface InFlightMutation {
     readonly address: string
-    readonly shardIds: ReadonlySet<string>
+    readonly target: MutationTarget
     readonly fiber: Fiber.Fiber<unknown, unknown>
   }
-  const pendingAcquires = new Set<PendingAcquire>()
-  const trackAcquire = (address: string, shardIds: ReadonlyArray<string>) =>
-    (fiber: Fiber.Fiber<unknown, unknown>) => {
-      if (fiber.pollUnsafe() !== undefined) return
-      const entry: PendingAcquire = { address, shardIds: new Set(shardIds), fiber }
-      pendingAcquires.add(entry)
-      fiber.addObserver(() => {
-        pendingAcquires.delete(entry)
-      })
-    }
-  const awaitPendingAcquires = (address: string, shardIds?: ReadonlyArray<string>) => {
-    const wait: Effect.Effect<void> = Effect.suspend(() => {
-      const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
-      for (const entry of pendingAcquires) {
-        if (
-          entry.address === address &&
-          (shardIds === undefined || shardIds.some((shardId) => entry.shardIds.has(shardId)))
-        ) {
-          fibers.push(entry.fiber)
-        }
-      }
-      if (fibers.length === 0) return Effect.void
-      return Effect.andThen(Effect.forEach(fibers, Fiber.await, { discard: true }), wait)
-    })
-    return Effect.timeout(wait, lockOperationInterval)
+  const inFlightMutations = new Set<InFlightMutation>()
+  const targetsOverlap = (a: MutationTarget, b: MutationTarget): boolean => {
+    if (a === undefined || b === undefined) return true
+    if (typeof a === "string") return typeof b === "string" ? a === b : b.includes(a)
+    if (typeof b === "string") return a.includes(b)
+    return a.some((id) => b.includes(id))
   }
+  const collectInFlight = (address: string, target: MutationTarget) => {
+    const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+    for (const entry of inFlightMutations) {
+      if (
+        entry.address === address &&
+        targetsOverlap(entry.target, target) &&
+        entry.fiber.pollUnsafe() === undefined
+      ) {
+        fibers.push(entry.fiber)
+      }
+    }
+    return fibers
+  }
+  const awaitInFlightMutations = (address: string, target: MutationTarget) =>
+    Effect.suspend(() => {
+      if (inFlightMutations.size === 0) return Effect.void
+      const initial = collectInFlight(address, target)
+      if (initial.length === 0) return Effect.void
+      const wait = (fibers: ReadonlyArray<Fiber.Fiber<unknown, unknown>>): Effect.Effect<void> =>
+        Effect.andThen(
+          Fiber.awaitAll(fibers),
+          Effect.suspend(() => {
+            const next = collectInFlight(address, target)
+            return next.length === 0 ? Effect.void : wait(next)
+          })
+        )
+      return Effect.timeout(wait(initial), lockOperationInterval)
+    })
 
   // On failure, replace the connection ready at entry. If none was ready,
   // retry only a failed rebuild, leaving pending or newly ready connections alone.
+  const runOnLockConn = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const ready = lockConn!.getUnsafe()
+      return Effect.onError(withDeadline(operation), () => {
+        if (ready !== undefined) return rebuildLockConn(ready)
+        return lockConn!.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
+      })
+    })
+
   // A caller that gives up while queued skips the operation. Once it has the
   // connection, the operation runs to completion or its deadline detached from
   // the caller, so the next one never shares the session with it.
-  const withLockOperationDeadline = <A, E, R>(
-    operation: Effect.Effect<A, E, R>,
-    mutation = false,
-    onFork?: (fiber: Fiber.Fiber<A, E>) => void
-  ) => {
-    const run = Effect.suspend(() => {
-      const ready = lockConn?.getUnsafe()
-      return Effect.onError(withDeadline(operation, onFork), () => {
-        if (ready !== undefined) return rebuildLockConn(ready)
-        return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
-      })
-    })
-    if (!lockConn) return run
+  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>, mutation = false) => {
+    if (!lockConn) return withDeadline(operation)
     return Effect.suspend(() => {
       let abandoned = false
-      const admitted = lockConnPermit.withPermit(Effect.suspend(() => abandoned ? Effect.interrupt : run))
+      const admitted = lockConnPermit.withPermit(
+        Effect.suspend(() => abandoned ? Effect.interrupt : runOnLockConn(operation))
+      )
       return Effect.forkIn(mutation ? lockMutationPermit.withPermit(admitted) : admitted, layerScope, {
         startImmediately: true
       }).pipe(
@@ -674,12 +679,36 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     })
   }
 
+  const runLockMutation = <A, E, R>(
+    address: string,
+    target: MutationTarget,
+    operation: Effect.Effect<A, E, R>
+  ) =>
+    Effect.andThen(
+      awaitInFlightMutations(address, target),
+      withLockOperationDeadline(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.withFiber((fiber) => {
+            const entry: InFlightMutation = { address, target, fiber }
+            inFlightMutations.add(entry)
+            return Effect.ensuring(
+              restore(operation),
+              Effect.sync(() => {
+                inFlightMutations.delete(entry)
+              })
+            )
+          })
+        ),
+        true
+      )
+    )
+
   // A refresh without a heartbeat joins the lock check still waiting for the
   // lock connection, if any, so at most one check runs and one waits, whatever
   // the number of shards.
   interface LockCheckBatch {
     readonly shardIds: Set<string>
-    readonly held: Deferred.Deferred<ReadonlyArray<string>, PersistenceError>
+    fiber?: Fiber.Fiber<ReadonlySet<string>, SqlError | Cause.TimeoutError>
   }
   const lockCheckBatches = new Map<string, LockCheckBatch>()
   const joinLockCheckBatch = (address: string, shardIds: ReadonlyArray<string>) =>
@@ -687,39 +716,57 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       const pending = lockCheckBatches.get(address)
       if (pending) {
         for (const shardId of shardIds) pending.shardIds.add(shardId)
-        return Effect.succeed(pending.held)
+        return Effect.succeed(pending.fiber!)
       }
-      const batch: LockCheckBatch = { shardIds: new Set(shardIds), held: Deferred.makeUnsafe() }
-      lockCheckBatches.set(address, batch)
+      let started = false
+      const batch: LockCheckBatch = { shardIds: new Set(shardIds) }
       // Close the batch to new shards once its check starts reading.
       const leave = Effect.sync(() => {
+        started = true
         if (lockCheckBatches.get(address) === batch) lockCheckBatches.delete(address)
       })
-      return withLockOperationDeadline(
-        Effect.andThen(leave, Effect.suspend(() => refreshShards(address, Array.from(batch.shardIds))))
+      return lockConnPermit.withPermit(
+        runOnLockConn(
+          Effect.andThen(
+            leave,
+            Effect.suspend(() =>
+              Effect.map(refreshShards(address, Array.from(batch.shardIds)), (held) => new Set(held))
+            )
+          )
+        )
       ).pipe(
-        PersistenceError.refail,
+        Effect.interruptible,
         Effect.forkIn(layerScope, { startImmediately: true }),
-        // Settled from the check's exit, which also covers a check that never
-        // started because the layer scope had closed.
         Effect.map((fiber) => {
-          fiber.addObserver((exit) => {
-            if (lockCheckBatches.get(address) === batch) lockCheckBatches.delete(address)
-            Deferred.doneUnsafe(batch.held, PersistenceError.refail(exit))
-          })
-          return batch.held
+          if (!started && fiber.pollUnsafe() === undefined) {
+            batch.fiber = fiber
+            lockCheckBatches.set(address, batch)
+            fiber.addObserver(() => {
+              if (lockCheckBatches.get(address) === batch) lockCheckBatches.delete(address)
+            })
+          }
+          return fiber
         })
       )
     }).pipe(Effect.uninterruptible)
 
   // Without a lock connection, check in the caller's context, which is the
   // reply's transaction when it has one.
-  const checkLocks = (address: string, shardIds: ReadonlyArray<string>) =>
+  const checkLocks = (
+    address: string,
+    shardIds: ReadonlyArray<string>
+  ): Effect.Effect<ReadonlyArray<string>, PersistenceError> =>
     lockConn
-      ? Effect.flatMap(joinLockCheckBatch(address, shardIds), (held) =>
-        Effect.map(Deferred.await(held), (batchHeld) =>
-          shardIds.filter((shardId) => batchHeld.includes(shardId))))
-      : withLockOperationDeadline(refreshShards(address, shardIds)).pipe(PersistenceError.refail)
+      ? Effect.flatMap(joinLockCheckBatch(address, shardIds), (fiber) =>
+        Effect.flatMap(Fiber.await(fiber), (exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.succeed(
+              shardIds.length === 1
+                ? (exit.value.has(shardIds[0]) ? shardIds : Arr.empty())
+                : shardIds.filter((shardId) => exit.value.has(shardId))
+            )
+            : Effect.fail(new PersistenceError({ cause: Cause.squash(exit.cause) }))))
+      : withDeadline(refreshShards(address, shardIds)).pipe(PersistenceError.refail)
 
   const releaseShard = sql.onDialectOrElse({
     pg: () => {
@@ -818,15 +865,12 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     // on it fails and replaces it. Acquiring does not depend on the previous
     // session, so retry once on the replacement.
     acquire: (address, shardIds) =>
-      Effect.andThen(
-        awaitPendingAcquires(address, shardIds),
-        withLockOperationDeadline(
-          lockConn
-            ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
-            : acquireLock(address, shardIds),
-          true,
-          trackAcquire(address, shardIds)
-        )
+      runLockMutation(
+        address,
+        shardIds,
+        lockConn
+          ? Effect.catch(acquireLock(address, shardIds), () => acquireLock(address, shardIds))
+          : acquireLock(address, shardIds)
       ).pipe(
         PersistenceError.refail,
         withTracerDisabled
@@ -845,20 +889,14 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     },
 
     release: (address, shardId) =>
-      Effect.andThen(
-        awaitPendingAcquires(address, [shardId]),
-        withLockOperationDeadline(releaseShard(address, shardId), true)
-      ).pipe(
+      runLockMutation(address, shardId, releaseShard(address, shardId)).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
       ),
 
     releaseAll: (address) =>
-      Effect.andThen(
-        awaitPendingAcquires(address),
-        withLockOperationDeadline(releaseAllShards(address), true)
-      ).pipe(
+      runLockMutation(address, undefined, releaseAllShards(address)).pipe(
         Effect.asVoid,
         PersistenceError.refail,
         withTracerDisabled
