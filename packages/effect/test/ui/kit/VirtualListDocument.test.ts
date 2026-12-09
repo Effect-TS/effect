@@ -1340,4 +1340,58 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         }))
       }
     }))
+
+  it.effect("rechecks deferred followEnd growth once a short gesture ends, while keeping an unmoved end", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const waitIdle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)))
+      for (const nativeScrollEnd of [true, false]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const descriptor = Object.getOwnPropertyDescriptor(window, "onscrollend")
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              if (nativeScrollEnd) {
+                Object.defineProperty(window, "onscrollend", { configurable: true, value: null })
+              } else {
+                delete (window as { onscrollend?: unknown }).onscrollend
+              }
+            }),
+            () =>
+              Effect.sync(() => {
+                if (descriptor === undefined) delete (window as { onscrollend?: unknown }).onscrollend
+                else Object.defineProperty(window, "onscrollend", descriptor)
+              })
+          )
+          const { scrollTo, scrollTop, setTrailing } = yield* Steps(
+            [{ followEnd: { threshold: 48 } }],
+            { trailing: 48, footer: true }
+          )
+          const footer = document.querySelector(".footer")!
+          const viewport = document.querySelector<HTMLElement>(".viewport")!
+          const finish = Effect.gen(function*() {
+            if (nativeScrollEnd) viewport.dispatchEvent(new Event("scrollend"))
+            else yield* waitIdle
+            yield* tick
+          })
+
+          scrollTo(limit(48))
+          yield* tick
+          viewport.dispatchEvent(new Event("wheel"))
+          scrollTo(limit(48) - 20)
+          yield* finish
+          assert.strictEqual(scrollTop(), limit(48) - 20)
+
+          scrollTo(limit(48))
+          yield* tick
+          viewport.dispatchEvent(new Event("wheel"))
+          scrollTo(limit(48) - 20)
+          setTrailing(68)
+          notify(footer)
+          assert.strictEqual(scrollTop(), limit(48) - 20)
+          yield* finish
+          assert.strictEqual(scrollTop(), limit(68))
+        }))
+      }
+    }))
 })

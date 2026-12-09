@@ -733,10 +733,16 @@ const TrackVirtualList = Mount.makeStream(
           )
         }
 
+        const endInput = () => {
+          if (!input) return
+          input = false
+          sync()
+        }
+
         const onScrollEnd = () => {
           clearTimeout(endTimer)
           endTimer = setTimeout(() => {
-            input = false
+            endInput()
             if (!scrolling) return
             scrolling = false
             sendMetrics(hidden() ? tracked : metrics())
@@ -921,7 +927,7 @@ const TrackVirtualList = Mount.makeStream(
           input = true
           clearTimeout(inputTimer)
           inputTimer = setTimeout(() => {
-            if (!scrolling) input = false
+            if (!scrolling) endInput()
           }, scrollEndDelay)
         }
 
@@ -1023,7 +1029,7 @@ const TrackVirtualList = Mount.makeStream(
             ;(viewport ?? document).addEventListener(
               "scrollend",
               () => {
-                input = false
+                endInput()
                 onScrollEnd()
               },
               options
