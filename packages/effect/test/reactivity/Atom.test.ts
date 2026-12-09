@@ -1711,6 +1711,28 @@ describe("Atom", { concurrent: false }, () => {
     expect(r.get(state3)).toEqual(0)
   })
 
+  it("idleTTL unrefs sweep timers so they do not keep the process alive", async () => {
+    const spy = vitest.spyOn(globalThis, "setTimeout")
+    const atom = Atom.make(0)
+    const r = AtomRegistry.make({ defaultIdleTTL: 60_000 })
+    try {
+      const unmount = r.mount(atom)
+      r.set(atom, 1)
+      unmount()
+      await Effect.runPromise(Effect.yieldNow)
+
+      assert.strictEqual(spy.mock.results.length, 1)
+      const handle = spy.mock.results[0].value as { readonly hasRef?: () => boolean }
+      assert.strictEqual(handle.hasRef?.(), false)
+
+      await vitest.advanceTimersByTimeAsync(120_000)
+      assert.strictEqual(r.get(atom), 0)
+    } finally {
+      r.dispose()
+      spy.mockRestore()
+    }
+  })
+
   it("releases a stream-backed atom consumed through a derived atom after idleTTL", async () => {
     let released = false
     const source = Stream.callback<number>((queue) =>
