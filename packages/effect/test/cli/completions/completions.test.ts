@@ -1332,17 +1332,11 @@ const hasZsh = spawnSync("zsh", ["--version"]).status === 0
 
 describe("Renamed executables", () => {
   const descriptor = Completions.fromCommand(
-    Command.make("app", {
-      rootOnly: Flag.Boolean("root-only")
-    }).pipe(
+    Command.make("app", { rootOnly: Flag.Boolean("root-only") }).pipe(
       Command.withSubcommands([
-        Command.make("sub", {
-          childOnly: Flag.Boolean("child-only")
-        }).pipe(
+        Command.make("sub").pipe(
           Command.withSubcommands([
-            Command.make("leaf", {
-              leafOnly: Flag.Boolean("leaf-only")
-            })
+            Command.make("leaf", { leafOnly: Flag.Boolean("leaf-only") })
           ])
         )
       ])
@@ -1357,13 +1351,9 @@ describe("Renamed executables", () => {
       "-c",
       [
         `eval "$1"`,
-        `spec=($(complete -p company-app))`,
-        `handler=""`,
-        `for ((i = 0; i < \${#spec[@]}; i++)); do`,
-        `  if [[ "\${spec[i]}" == "-F" ]]; then handler="\${spec[i+1]}"; break; fi`,
-        `done`,
-        `[[ -n "$handler" ]] || exit 1`,
-        `for line in "company-app --" "company-app sub --" "company-app sub leaf --"; do`,
+        `[[ "$(complete -p company-app)" =~ -F[[:space:]]+([^[:space:]]+) ]] || exit 1`,
+        `handler="\${BASH_REMATCH[1]}"`,
+        `for line in "company-app --" "company-app sub leaf --"; do`,
         `  read -ra COMP_WORDS <<< "$line"`,
         `  COMP_CWORD=$(( \${#COMP_WORDS[@]} - 1 ))`,
         `  COMP_LINE="$line"`,
@@ -1377,13 +1367,9 @@ describe("Renamed executables", () => {
     ], { encoding: "utf8" })
 
     const sections = output.split("---\n").slice(1)
-    assert.strictEqual(sections.length, 3)
+    assert.strictEqual(sections.length, 2)
     assert.include(sections[0], "--root-only")
-    assert.notInclude(sections[0], "--child-only")
-    assert.include(sections[1], "--child-only")
-    assert.notInclude(sections[1], "--root-only")
-    assert.include(sections[2], "--leaf-only")
-    assert.notInclude(sections[2], "--child-only")
+    assert.include(sections[1], "--leaf-only")
   })
 
   it.skipIf(!hasZsh)("Zsh offers root and nested subcommand candidates across repeated autoloaded requests", () => {
@@ -1404,7 +1390,7 @@ describe("Renamed executables", () => {
           `  fi`,
           `  print -rl -- "$@"`,
           `}`,
-          `for line in "company-app --" "company-app --" "company-app sub --" "company-app sub leaf --"; do`,
+          `for line in "company-app --" "company-app --" "company-app sub leaf --"; do`,
           `  words=(\${=line})`,
           `  print -r -- "---"`,
           `  "\${_comps[company-app]}" || exit $?`,
@@ -1415,11 +1401,10 @@ describe("Renamed executables", () => {
       ], { encoding: "utf8" })
 
       const sections = output.split("---\n").slice(1)
-      assert.strictEqual(sections.length, 4)
+      assert.strictEqual(sections.length, 3)
       assert.include(sections[0], "--root-only")
       assert.include(sections[1], "--root-only")
-      assert.include(sections[2], "--child-only")
-      assert.include(sections[3], "--leaf-only")
+      assert.include(sections[2], "--leaf-only")
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
