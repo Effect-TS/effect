@@ -352,9 +352,10 @@ export type SharedTypeId = typeof SharedTypeId
  * reported where the mount is run, such as `Effect.runFork`, and reads like a
  * missing service: `Type 'Shared<"Name">' is not assignable to type 'never'`.
  * It means a component in the tree reads or sends to the provider named
- * `Name` and has none above it. Find the components that list that provider
- * in `reads` or pass it to `$.send`, then render the provider around them or
- * host it on an ancestor with `provide`.
+ * `Name` and has none above it. Find the provider or `SharedKey` whose
+ * `name` matches, and follow references to either in required `reads`
+ * entries and `$.send` calls. Then render the provider around those
+ * components or host it on an ancestor with `provide`.
  *
  * @stability experimental
  * @category utility types

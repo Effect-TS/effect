@@ -111,16 +111,17 @@ export const FormatToolbar = Html.component({
 // component that renders it, up to the root. Mounting that root compiles. The
 // error is where the mount is run, and it reads like a missing service:
 //
-//   BrowserHost.mount(Editor, {}, container).pipe(
+//   BrowserHost.mount(Tooltip, { label: "B", tip: "Bold" }, container).pipe(
 //     Layer.launch,
 //     // Type 'Shared<"TooltipProvider">' is not assignable to type 'never'.
 //     Effect.runFork
 //   )
 //
-// No Layer supplies it. The name is the provider's `name`, so look for the
-// components that list `TooltipProvider` in `reads` or pass it to `$.send`.
-// In a large tree, walk down from the root with
-// `Component.Requirements<typeof Editor>`: only the components on the path to
+// No Layer supplies it. Find the provider or shared key whose `name` matches
+// the error, and follow references to either in required `reads` entries and
+// `$.send` calls. A provider read with `optional: true` needs none above.
+// Here the root is the reader. In a large tree, walk down from the root with
+// `Component.Requirements<typeof Root>`: only the components on the path to
 // such a reader have the requirement. Then render the provider around the
 // reader, as `FormatToolbar` does, or host it on the root. In an `it.effect`
 // test the same error is on the test body, as `Shared<"TooltipProvider">` not
