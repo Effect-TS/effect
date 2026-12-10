@@ -1670,27 +1670,31 @@ const returnPayload = function(this: { readonly payload: any }) {
 const succeedPayload = function(this: { readonly payload: any }, _value: unknown, fiber: FiberImpl) {
   return fiber.succeedWith(this.payload)
 }
-// V8 includes the property name of a stored continuation in its stack trace.
-// Other engines need an explicit frame for the stack cleaner to cut at.
+// Computed method names mark continuation frames on V8 and JavaScriptCore;
+// other engines fall back to `internalCall`.
 const continuationMarksStack = (() => {
   const limit = getStackTraceLimit()
   if (limit === 0) return false
-  const marker = "~effect/Effect/stackProbe"
   const probe = {
-    [marker]: function stackProbe() {
-      return new Error()
+    [contA]() {
+      // Read `stack` before returning so JSC cannot tail-call eliminate this
+      // frame after Bun rewrites `new Error()` to `Error()`.
+      return new Error().stack
     }
   }
-  // Only the probe frame is needed to detect the continuation property name.
   setStackTraceLimit(1)
-  const error = probe[marker]()
-  setStackTraceLimit(limit)
-  return error.stack?.includes("[as " + marker + "]") === true
+  try {
+    return probe[contA]()?.includes(contA) === true
+  } finally {
+    setStackTraceLimit(limit)
+  }
 })()
-const mapCont = function(this: { readonly payload: any }, value: any, fiber: FiberImpl) {
-  const f = this.payload
-  return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)))
-}
+const mapCont = {
+  [contA](this: { readonly payload: any }, value: any, fiber: FiberImpl) {
+    const f = this.payload
+    return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)))
+  }
+}[contA]
 const andThenCont = function(this: { readonly payload: any }, value: any) {
   const f = this.payload
   return f(value)
@@ -3715,21 +3719,23 @@ OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto
 
 // `match` and `matchCause` keep the caller's handlers object as the frame's
 // payload and call it from the prototype, so no closure is built per call.
-const matchSuccess = function(this: any, value: any, fiber: FiberImpl) {
-  const handlers = this.payload
-  return fiber.succeedWith(
-    continuationMarksStack ? handlers.onSuccess(value) : internalCall(() => handlers.onSuccess(value))
-  )
-}
+const matchSuccess = {
+  [contA](this: any, value: any, fiber: FiberImpl) {
+    const handlers = this.payload
+    return fiber.succeedWith(
+      continuationMarksStack ? handlers.onSuccess(value) : internalCall(() => handlers.onSuccess(value))
+    )
+  }
+}[contA]
 const makeMatch = (
   op: string,
-  onFailure: (this: any, cause: Cause.Cause<any>, fiber: FiberImpl) => Primitive | Yield
+  cont: { readonly [contE]: (this: any, cause: Cause.Cause<any>, fiber: FiberImpl) => Primitive | Yield }
 ) => {
   const Proto = makePrimitiveProto({
     op,
     [evaluate]: evaluateCont,
     [contA]: matchSuccess,
-    [contE]: onFailure
+    [contE]: cont[contE]
   })
   const MatchImpl = function(this: any, self: Effect.Effect<any, any, any>, handlers: any) {
     this[args] = self
@@ -3741,19 +3747,23 @@ const makeMatch = (
   MatchImpl.prototype = Proto
   return MatchImpl
 }
-const MatchImpl = makeMatch("Match", function(cause, fiber) {
-  const error = findRecoverableError(cause)
-  if (Result.isFailure(error)) return failCause(error.failure) as any
-  const handlers = this.payload
-  return fiber.succeedWith(
-    continuationMarksStack ? handlers.onFailure(error.success) : internalCall(() => handlers.onFailure(error.success))
-  )
+const MatchImpl = makeMatch("Match", {
+  [contE](cause, fiber) {
+    const error = findRecoverableError(cause)
+    if (Result.isFailure(error)) return failCause(error.failure) as any
+    const handlers = this.payload
+    return fiber.succeedWith(
+      continuationMarksStack ? handlers.onFailure(error.success) : internalCall(() => handlers.onFailure(error.success))
+    )
+  }
 })
-const MatchCauseImpl = makeMatch("MatchCause", function(cause, fiber) {
-  const handlers = this.payload
-  return fiber.succeedWith(
-    continuationMarksStack ? handlers.onFailure(cause) : internalCall(() => handlers.onFailure(cause))
-  )
+const MatchCauseImpl = makeMatch("MatchCause", {
+  [contE](cause, fiber) {
+    const handlers = this.payload
+    return fiber.succeedWith(
+      continuationMarksStack ? handlers.onFailure(cause) : internalCall(() => handlers.onFailure(cause))
+    )
+  }
 })
 
 /** @internal */
