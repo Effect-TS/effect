@@ -2445,29 +2445,23 @@ interface Sent {
   readonly slot: string
   /** Stringified only when written. */
   readonly frame: WireEntry
-  /** The length of the frame as JSON. */
   readonly length: number
 }
 
-// Frames are counted in UTF-16 code units, which is close enough for a memory cap.
+// Counted in UTF-16 code units, close enough for a memory cap.
 const replayBudget = 8 * 1024 * 1024
-// Wait to write while the WebSocket has at least this many bytes queued.
+// Pause writes while the WebSocket has at least this many bytes queued.
 const writeHighWaterMark = 1024 * 1024
-// Each write stringifies on the app's thread, so even a fast reader is paced,
-// once per `writeBurst` bytes as shorter sleeps fall below the timer resolution.
+// Pace writes once per `writeBurst` bytes so stringifying stays off the main thread.
 const writeRate = 8 * 1024 * 1024
 const writeBurst = 64 * 1024
 
 const jsonLengths = new WeakMap<object, number>()
-/**
- * The length of `JSON.stringify(value)`. Frames share what the encoder
- * kept from earlier frames, so the length of each large object is kept too.
- */
+/** Approximate JSON length, cached for large shared objects. */
 const jsonLength = (value: Schema.Json): number => {
   if (value === null) return 4
   if (typeof value === "string") return value.length + 2
   if (typeof value === "boolean") return value ? 4 : 5
-  // Escapes are left out, as this only estimates memory.
   if (typeof value !== "object") return String(value).length
   let length = jsonLengths.get(value)
   if (length !== undefined) return length
@@ -2706,7 +2700,6 @@ export const socket = (url: string, options?: {
         const reader = yield* ws.reader
         yield* writer.write(hello)
         let written = 0
-        // Frames that pile up while the socket is congested are coalesced by `keep`.
         const send = Effect.suspend(() => {
           if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
             return Effect.sleep(16)

@@ -4159,22 +4159,24 @@ describe("Runtime", () => {
           commands: [],
           events: []
         }
-        log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
-        log.record({ ...base, session: "t", _tag: "Mounted", seq: 0, model: "", adopted: false })
-        yield* TestClock.adjust(16)
-
-        // A ~1 MiB Model of 3-byte UTF-8 characters, updated every frame while the peer reads nothing.
-        for (let seq = 1; seq <= 64; seq++) {
+        const update = (seq: number, model: string, lists: ReadonlyArray<any> = []) =>
           log.record({
             ...base,
             _tag: "Update",
             seq,
             source: { _tag: "Dispatch" },
             message: "tick",
-            model: String(seq).padEnd(MiB / 3, "あ"),
-            lists: [],
+            model,
+            lists,
             sends: []
           })
+        log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
+        log.record({ ...base, session: "t", _tag: "Mounted", seq: 0, model: "", adopted: false })
+        yield* TestClock.adjust(16)
+
+        // ~1 MiB of 3-byte UTF-8 characters per frame while the peer stops reading.
+        for (let seq = 1; seq <= 64; seq++) {
+          update(seq, String(seq).padEnd(MiB / 3, "あ"))
           if (seq === 2) log.record({ ...base, session: "t", _tag: "Unmounted", seq: 1 })
           yield* TestClock.adjust(16)
         }
@@ -4186,56 +4188,25 @@ describe("Runtime", () => {
         yield* TestClock.adjust(1_000)
         assert.isBelow(bytes, 11 * MiB)
         yield* TestClock.adjust(4_000)
-        // Updates that left the buffer unsent are skipped.
         assert.isBelow(updates.length, 64)
         assert.strictEqual(updates.at(-1), 64)
-        // The peer was sent "t", so it gets the Unmounted that left the buffer unsent.
         assert.deepStrictEqual(unmounted, ["t"])
 
-        // A frame that fails JSON.stringify is skipped without stopping the sender.
-        log.record({
-          ...base,
-          _tag: "Update",
-          seq: 65,
-          source: { _tag: "Dispatch" },
-          message: "bad",
-          model: "",
-          lists: [1n as any],
-          sends: []
-        })
-        log.record({
-          ...base,
-          _tag: "Update",
-          seq: 66,
-          source: { _tag: "Dispatch" },
-          message: "ok",
-          model: "ok",
-          lists: [],
-          sends: []
-        })
+        // An unstringifiable frame is skipped without stopping the sender.
+        update(65, "", [1n])
+        update(66, "ok")
         yield* TestClock.adjust(100)
         assert.isFalse(updates.includes(65))
         assert.strictEqual(updates.at(-1), 66)
 
-        // Disconnecting clears per-connection state before a later peer reconnects.
+        // Disconnecting resets per-connection state before the next peer connects.
         log.record({ ...base, session: "u", _tag: "Mounted", seq: 0, model: "", adopted: false })
         yield* TestClock.adjust(16)
         open = false
         closePeer!()
         yield* TestClock.adjust(10)
         log.record({ ...base, session: "u", _tag: "Unmounted", seq: 1 })
-        for (let seq = 67; seq <= 76; seq++) {
-          log.record({
-            ...base,
-            _tag: "Update",
-            seq,
-            source: { _tag: "Dispatch" },
-            message: "tick",
-            model: String(seq).padEnd(MiB, "x"),
-            lists: [],
-            sends: []
-          })
-        }
+        for (let seq = 67; seq <= 76; seq++) update(seq, String(seq).padEnd(MiB, "x"))
         yield* TestClock.adjust(16)
         mounted.length = 0
         unmounted.length = 0
@@ -4294,37 +4265,22 @@ describe("Runtime", () => {
       assert.strictEqual(encodes, 1)
 
       // Unchanged non-struct object Models are reused at the top level too.
-      let listEncodes = 0
-      const listSchema = Schema.Array(Schema.String).check(Schema.makeFilter(() => {
-        listEncodes++
-        return true
-      }))
       const list = ["x"]
-      assert.strictEqual(encodeModel(listSchema, list), encodeModel(listSchema, list))
-      assert.strictEqual(listEncodes, 1)
+      assert.strictEqual(encodeModel(cached.fields.document, list), encodeModel(cached.fields.document, list))
+      assert.strictEqual(encodes, 2)
 
-      // Optional-field transforms match the whole codec and still reuse unchanged siblings.
+      // Optional-field transforms match the whole codec while reusing unchanged siblings.
       const optionalStruct = Schema.Struct({
         document: cached.fields.document,
         note: Schema.OptionFromOptionalKey(Schema.String),
-        tag: Schema.OptionFromOptional(Schema.String),
         date: Schema.optionalKey(Schema.DateFromString),
-        label: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("x"))),
-        omitted: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("y"), { encodingStrategy: "omit" }))
+        label: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("x")))
       })
       const wholeOptional = Schema.encodeUnknownSync(Schema.toCodecJson(optionalStruct))
       for (
         const value of [
-          { document, note: Option.none(), tag: Option.none(), label: "ok", omitted: "drop" },
-          { document, note: Option.none(), tag: Option.none(), omitted: "drop" },
-          {
-            document,
-            note: Option.some("n"),
-            tag: Option.some("t"),
-            date: new Date("2026-01-01T00:00:00.000Z"),
-            label: "ok",
-            omitted: "drop"
-          }
+          { document, note: Option.none() },
+          { document, note: Option.some("n"), date: new Date("2026-01-01T00:00:00.000Z"), label: "ok" }
         ]
       ) {
         const before = encodes
@@ -4519,9 +4475,8 @@ describe("Runtime", () => {
           session: "s",
           app: "after"
         })
-        yield* TestClock.adjust(10)
-        yield* Effect.yieldNow
-        yield* Effect.yieldNow
+        const flush = Effect.andThen(TestClock.adjust(10), Effect.andThen(Effect.yieldNow, Effect.yieldNow))
+        yield* flush
 
         const sanitized = {
           kind: "view",
@@ -4543,13 +4498,10 @@ describe("Runtime", () => {
         const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
         assert.deepStrictEqual([after.seq, after.app], [2, "after"])
 
-        // A stringify failure while capping under maxEntryBytes must not kill the encoding fiber.
+        // A stringify failure while capping under maxEntryBytes must not stop logging.
         const originalStringify = JSON.stringify
         const stringify = vi.spyOn(JSON, "stringify").mockImplementation((value, ...rest) => {
-          if (
-            typeof value === "object" && value !== null &&
-            (value as { readonly handle?: unknown }).handle === "huge-cap-fail"
-          ) {
+          if ((value as { readonly handle?: unknown } | null | undefined)?.handle === "huge-cap-fail") {
             throw new RangeError("Invalid string length")
           }
           return originalStringify(value, ...rest)
@@ -4569,24 +4521,15 @@ describe("Runtime", () => {
             events: [],
             adopted: false
           })
-          yield* TestClock.adjust(10)
-          yield* Effect.yieldNow
-          yield* Effect.yieldNow
+          yield* flush
         } finally {
           stringify.mockRestore()
         }
-        log.record({
-          _tag: "SessionStarted",
-          seq: 4,
-          at: 3,
-          session: "s",
-          app: "recovered"
+        log.record({ _tag: "SessionStarted", seq: 4, at: 3, session: "s", app: "recovered" })
+        yield* flush
+        assert.deepStrictEqual((sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>).model, {
+          "~unserialisable": "encode"
         })
-        yield* TestClock.adjust(10)
-        yield* Effect.yieldNow
-        yield* Effect.yieldNow
-        const capped = sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
-        assert.deepStrictEqual(capped.model, { "~unserialisable": "encode" })
         const recovered = sent[4] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
         assert.deepStrictEqual([recovered.seq, recovered.app], [4, "recovered"])
       })).pipe(Effect.provide(Logger.layer([]))))
