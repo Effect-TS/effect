@@ -126,10 +126,11 @@ const takeFrames = (buffer: Uint8Array): [frames: Array<Frame>, rest: Uint8Array
         `An event stream frame declares ${headersLength} bytes of headers in a frame of ${totalLength} bytes`
       )
     }
-    if (Crc32.compute(buffer.subarray(0, 8)) !== view.getUint32(8, false)) {
+    const preludeCrc = view.getUint32(8, false)
+    if (Crc32.compute(buffer.subarray(0, 8)) !== preludeCrc) {
       throw malformed("The prelude CRC of an event stream frame does not match")
     }
-    if (Crc32.compute(buffer.subarray(0, totalLength - 4)) !== view.getUint32(totalLength - 4, false)) {
+    if (Crc32.update(preludeCrc, buffer.subarray(8, totalLength - 4)) !== view.getUint32(totalLength - 4, false)) {
       throw malformed("The message CRC of an event stream frame does not match")
     }
     const headersEnd = 12 + headersLength

@@ -1,5 +1,5 @@
 /** @internal */
-export const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
+export const littleEndian = (() => new Uint8Array(new Uint32Array([1]).buffer)[0] === 1)()
 
 /**
  * Builds a slicing-by-16 lookup table (4096 entries) for a reflected 32-bit
