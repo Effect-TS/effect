@@ -483,46 +483,45 @@ describe("MessageStorage", () => {
         reason: new SqlError.UnknownError({ cause: new Error(message), message })
       })
 
-    const makeSqlStorage = (
+    const makeSqlStorage = Effect.fnUntraced(function*(
       onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined,
       wrapWithTransaction?: (
         withTransaction: SqlClient.SqlClient["withTransaction"]
       ) => SqlClient.SqlClient["withTransaction"]
-    ) =>
-      Effect.gen(function*() {
-        const calls: Array<string> = []
-        const execute = (sql: string): Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> =>
-          Effect.suspend(() => {
-            calls.push(sql)
-            return onExecute?.(sql) ?? Effect.succeed([])
-          })
-        const connection: SqlConnection.Connection = {
-          execute,
-          executeRaw: execute,
-          executeValues: execute,
-          executeUnprepared: execute,
-          executeValuesUnprepared: execute,
-          executeStream: (sql) => Stream.fromEffect(execute(sql))
-        }
-        const baseSql = yield* SqlClient.make({
-          driver: "test",
-          acquirer: Effect.succeed(connection),
-          compiler: Statement.makeCompilerSqlite(),
-          spanAttributes: []
+    ) {
+      const calls: Array<string> = []
+      const execute = (sql: string): Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> =>
+        Effect.suspend(() => {
+          calls.push(sql)
+          return onExecute?.(sql) ?? Effect.succeed([])
         })
-        const sql = wrapWithTransaction
-          ? Object.assign(baseSql, { withTransaction: wrapWithTransaction(baseSql.withTransaction) })
-          : baseSql
-        const encoded = yield* SqlMessageStorage.makeEncodedStorage().pipe(
-          Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.provide(Digest.layerWebCrypto)
-        )
-        const storage = yield* MessageStorage.makeEncoded(encoded).pipe(
-          Effect.provide(Snowflake.layerGenerator),
-          Effect.provide(ShardingConfig.layerDefaults)
-        )
-        return { sql, storage, calls }
+      const connection: SqlConnection.Connection = {
+        execute,
+        executeRaw: execute,
+        executeValues: execute,
+        executeUnprepared: execute,
+        executeValuesUnprepared: execute,
+        executeStream: (sql) => Stream.fromEffect(execute(sql))
+      }
+      const baseSql = yield* SqlClient.make({
+        driver: "test",
+        acquirer: Effect.succeed(connection),
+        compiler: Statement.makeCompilerSqlite(),
+        spanAttributes: []
       }).pipe(Effect.provide(Reactivity.layer))
+      const sql = wrapWithTransaction
+        ? Object.assign(baseSql, { withTransaction: wrapWithTransaction(baseSql.withTransaction) })
+        : baseSql
+      const encoded = yield* SqlMessageStorage.makeEncodedStorage().pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provide(Digest.layerWebCrypto)
+      )
+      const storage = yield* MessageStorage.makeEncoded(encoded).pipe(
+        Effect.provide(Snowflake.layerGenerator),
+        Effect.provide(ShardingConfig.layerDefaults)
+      )
+      return { sql, storage, calls }
+    })
 
     it.effect("withTransaction preserves typed body failures after rollback", () =>
       Effect.gen(function*() {
@@ -566,7 +565,7 @@ describe("MessageStorage", () => {
             query === failingQuery ? Effect.fail(error) : undefined
           )
           assertDefect(yield* Effect.exit(storage.withTransaction(Effect.succeed("ok"))), error)
-          assert.deepStrictEqual(calls, expectedCalls)
+          assert.deepStrictEqual(calls, [...expectedCalls])
         }
 
         const sharedError = sqlError("serialization conflict")
