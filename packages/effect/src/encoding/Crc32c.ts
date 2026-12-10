@@ -56,7 +56,7 @@ export const update = (crc: number, bytes: Uint8Array): number => {
   // little-endian words.
   if (littleEndian && length >= 64) {
     for (; ((bytes.byteOffset + i) & 3) !== 0; i++) c = t[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
-    const count = ((length - i) >>> 4) << 2
+    const count = Math.floor((length - i) / 16) * 4
     const words = new Int32Array(bytes.buffer, bytes.byteOffset + i, count)
     for (let j = 0; j < count; j += 4) {
       const a = c ^ words[j]
