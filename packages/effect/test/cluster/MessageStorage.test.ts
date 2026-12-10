@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
 import {
   ClusterError,
   ClusterSchema,
@@ -13,10 +13,15 @@ import {
   Reply,
   ShardId,
   ShardingConfig,
-  Snowflake
+  Snowflake,
+  SqlMessageStorage
 } from "effect/cluster"
+import { Digest } from "effect/crypto"
 import { Headers } from "effect/http"
+import { Reactivity } from "effect/reactivity"
 import { Rpc, RpcSchema } from "effect/rpc"
+import { SqlClient, SqlError, Statement } from "effect/sql"
+import type { SqlConnection } from "effect/sql"
 import { TestClock } from "effect/testing"
 
 const MemoryLayer = MessageStorage.layerMemory.pipe(
@@ -470,6 +475,94 @@ describe("MessageStorage", () => {
           })
         ).toEqual([])
       }).pipe(Effect.provide(MemoryLayer)))
+  })
+
+  describe("sql", () => {
+    const sqlError = (message: string) =>
+      new SqlError.SqlError({
+        reason: new SqlError.UnknownError({ cause: new Error(message), message })
+      })
+
+    const makeSqlStorage = (options: {
+      readonly onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined
+      readonly commit?: Effect.Effect<void, SqlError.SqlError> | undefined
+    } = {}) =>
+      Effect.gen(function*() {
+        const calls: Array<string> = []
+        const execute = (sql: string): Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> =>
+          Effect.suspend(() => {
+            calls.push(sql)
+            return options.onExecute?.(sql) ?? Effect.succeed([])
+          })
+        const connection: SqlConnection.Connection = {
+          execute,
+          executeRaw: execute,
+          executeValues: execute,
+          executeUnprepared: execute,
+          executeValuesUnprepared: execute,
+          executeStream: (sql) => Stream.fromEffect(execute(sql))
+        }
+        const sql = yield* SqlClient.make({
+          driver: "test",
+          acquirer: Effect.succeed(connection),
+          compiler: Statement.makeCompilerSqlite(),
+          spanAttributes: [],
+          commit: options.commit === undefined
+            ? undefined
+            : () => Effect.andThen(Effect.sync(() => calls.push("COMMIT")), options.commit!)
+        })
+        const encoded = yield* SqlMessageStorage.makeEncodedStorage().pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provide(Digest.layerWebCrypto)
+        )
+        const storage = yield* MessageStorage.makeEncoded(encoded).pipe(
+          Effect.provide(Snowflake.layerGenerator),
+          Effect.provide(ShardingConfig.layerDefaults)
+        )
+        return { sql, storage, calls }
+      }).pipe(Effect.provide(Reactivity.layer))
+
+    it.effect("withTransaction preserves the body's SqlError after rollback", () =>
+      Effect.gen(function*() {
+        const bodyError = sqlError("statement failed")
+        const { calls, sql, storage } = yield* makeSqlStorage({
+          onExecute: (query) => query === "SELECT 1" ? Effect.fail(bodyError) : undefined
+        })
+        const caught = yield* storage.withTransaction(sql`SELECT 1`).pipe(
+          Effect.catchTag("SqlError", (error) => Effect.succeed(error))
+        )
+        assert.strictEqual(caught, bodyError)
+        assert.deepStrictEqual(calls, ["BEGIN", "SELECT 1", "ROLLBACK"])
+      }))
+
+    it.effect("withTransaction turns transaction-control SqlErrors into defects", () =>
+      Effect.gen(function*() {
+        const beginError = sqlError("begin failed")
+        const { calls: beginCalls, storage: beginStorage } = yield* makeSqlStorage({
+          onExecute: (query) => query === "BEGIN" ? Effect.fail(beginError) : undefined
+        })
+        const beginExit = yield* Effect.exit(beginStorage.withTransaction(Effect.succeed("ok")))
+        assert.isTrue(Exit.isFailure(beginExit))
+        if (Exit.isFailure(beginExit)) {
+          assert.isFalse(Cause.hasFails(beginExit.cause))
+          assert.isTrue(Cause.hasDies(beginExit.cause))
+          assert.strictEqual(Cause.squash(beginExit.cause), beginError)
+        }
+        assert.deepStrictEqual(beginCalls, ["BEGIN"])
+
+        const commitError = sqlError("commit failed")
+        const { calls: commitCalls, storage: commitStorage } = yield* makeSqlStorage({
+          commit: Effect.fail(commitError)
+        })
+        const commitExit = yield* Effect.exit(commitStorage.withTransaction(Effect.succeed("ok")))
+        assert.isTrue(Exit.isFailure(commitExit))
+        if (Exit.isFailure(commitExit)) {
+          assert.isFalse(Cause.hasFails(commitExit.cause))
+          assert.isTrue(Cause.hasDies(commitExit.cause))
+          assert.strictEqual(Cause.squash(commitExit.cause), commitError)
+        }
+        assert.deepStrictEqual(commitCalls, ["BEGIN", "COMMIT"])
+      }))
   })
 })
 

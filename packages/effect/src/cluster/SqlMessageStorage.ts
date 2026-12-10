@@ -33,6 +33,7 @@
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
+import * as Cause from "../Cause.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -41,7 +42,7 @@ import * as Option from "../Option.ts"
 import * as Migrator from "../sql/Migrator.ts"
 import * as SqlClient from "../sql/SqlClient.ts"
 import type { Row } from "../sql/SqlConnection.ts"
-import { isSqlError, SqlError, UnknownError } from "../sql/SqlError.ts"
+import { SqlError, UnknownError } from "../sql/SqlError.ts"
 import type { Fragment } from "../sql/Statement.ts"
 import { PersistenceError } from "./ClusterError.ts"
 import type * as EntityAddress from "./EntityAddress.ts"
@@ -1043,8 +1044,9 @@ export const makeEncodedStorage: (options?: {
       ),
 
     withTransaction: (effect) =>
-      sql.withTransaction(effect).pipe(
-        Effect.catchIf(isSqlError, Effect.die)
+      Effect.catchCause(
+        sql.withTransaction(Effect.mapError(effect, wrapBodyError)),
+        unwrapBodyCause
       )
   }
   return encoded
@@ -1530,6 +1532,30 @@ export const layer: Layer.Layer<
 // -------------------------------------------------------------------------------------------------
 // internal
 // -------------------------------------------------------------------------------------------------
+
+class TransactionBodyError<E> {
+  readonly error: E
+  constructor(error: E) {
+    this.error = error
+  }
+}
+
+const wrapBodyError = <E>(error: E) => new TransactionBodyError(error)
+
+const unwrapBodyCause = <E>(cause: Cause.Cause<TransactionBodyError<E> | SqlError>): Effect.Effect<never, E> => {
+  if (!Cause.hasFails(cause)) return Effect.failCause(cause as Cause.Cause<never>)
+  return Effect.failCause(
+    Cause.fromReasons(
+      cause.reasons.map((reason) => {
+        if (!Cause.isFailReason(reason)) return reason
+        const next = reason.error instanceof TransactionBodyError
+          ? Cause.makeFailReason(reason.error.error as E)
+          : Cause.makeDieReason(reason.error)
+        return next.annotate(Cause.reasonAnnotations(reason))
+      })
+    )
+  )
+}
 
 const messageKind = {
   "Request": 0,
