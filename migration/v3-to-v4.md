@@ -5818,7 +5818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.UnclusteredFlag` -> `none`: The public cluster error was removed.
 
-- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation failures now exit with code 2 via CliError.ShowHelp instead of 1.
+- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1.
 
 - `ValidationError.ValidationError.Proto` -> `none`: V4 errors are schema-backed classes and expose no shared public prototype type.
 
