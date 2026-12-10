@@ -524,7 +524,7 @@ describe("MessageStorage", () => {
         return { sql, storage, calls }
       }).pipe(Effect.provide(Reactivity.layer))
 
-    it.effect("withTransaction preserves the body's SqlError after rollback", () =>
+    it.effect("withTransaction preserves typed body failures after rollback", () =>
       Effect.gen(function*() {
         const bodyError = sqlError("statement failed")
         const { calls, sql, storage } = yield* makeSqlStorage((query) =>
@@ -535,6 +535,13 @@ describe("MessageStorage", () => {
         )
         assert.strictEqual(caught, bodyError)
         assert.deepStrictEqual(calls, ["BEGIN", "SELECT 1", "ROLLBACK"])
+
+        const { storage: rebuildingStorage } = yield* makeSqlStorage(
+          undefined,
+          (withTransaction) => (effect) => Effect.catch(withTransaction(effect), Effect.fail)
+        )
+        const domainError = yield* Effect.flip(rebuildingStorage.withTransaction(Effect.fail("domain-error")))
+        assert.strictEqual(domainError, "domain-error")
       }))
 
     it.effect("withTransaction turns transaction-control SqlErrors into defects", () =>

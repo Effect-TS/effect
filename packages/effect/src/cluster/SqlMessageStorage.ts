@@ -28,6 +28,15 @@
  * isolation level, which must also be READ COMMITTED on MySQL before 8.0.20
  * and on MariaDB, or it can deadlock with a concurrent reply.
  *
+ * `withTransaction` preserves typed failures raised by the wrapped effect,
+ * including `SqlError`, while converting transaction-control `SqlError`s
+ * (`BEGIN`, `SAVEPOINT`, `COMMIT`) into defects. Custom `SqlClient` wrappers
+ * must preserve failure `Cause` annotations (for example via `Effect.onExit`
+ * or `Effect.retry`, as `SqlClient.makeWithTransaction` does) for a body's
+ * `SqlError` to remain typed; a client that rebuilds failures with
+ * `Effect.fail` causes body `SqlError`s to be treated as defects (other typed
+ * errors are unaffected).
+ *
  * @stability unstable
  * @since 4.0.0
  */
@@ -43,7 +52,7 @@ import * as Option from "../Option.ts"
 import * as Migrator from "../sql/Migrator.ts"
 import * as SqlClient from "../sql/SqlClient.ts"
 import type { Row } from "../sql/SqlConnection.ts"
-import { SqlError, UnknownError } from "../sql/SqlError.ts"
+import { isSqlError, SqlError, UnknownError } from "../sql/SqlError.ts"
 import type { Fragment } from "../sql/Statement.ts"
 import { PersistenceError } from "./ClusterError.ts"
 import type * as EntityAddress from "./EntityAddress.ts"
@@ -1050,9 +1059,9 @@ export const makeEncodedStorage: (options?: {
         return Effect.catchCause(
           sql.withTransaction(
             Effect.catchCause(effect, (cause) => {
-              if (!Cause.hasFails(cause)) return Effect.failCause(cause)
+              if (!hasSqlErrorFail(cause)) return Effect.failCause(cause)
               token ??= {}
-              return Effect.failCause(annotateBodyFails(cause, Context.make(TransactionBodyFailure, token)))
+              return Effect.failCause(annotateBodySqlErrors(cause, Context.make(TransactionBodyFailure, token)))
             })
           ),
           (cause) => Effect.failCause(unwrapBodyCause<E>(cause, token))
@@ -1550,10 +1559,15 @@ const TransactionBodyFailure = Context.Reference<object | undefined>(
 
 const omitTransactionBodyFailure = Context.omit(TransactionBodyFailure)
 
-const annotateBodyFails = <E>(cause: Cause.Cause<E>, annotation: Context.Context<never>): Cause.Cause<E> =>
+const isSqlErrorFail = (reason: Cause.Reason<unknown>): reason is Cause.Fail<SqlError> =>
+  Cause.isFailReason(reason) && isSqlError(reason.error)
+
+const hasSqlErrorFail = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isSqlErrorFail)
+
+const annotateBodySqlErrors = <E>(cause: Cause.Cause<E>, annotation: Context.Context<never>): Cause.Cause<E> =>
   Cause.fromReasons(
     cause.reasons.map((reason) =>
-      Cause.isFailReason(reason) ? reason.annotate(annotation, { overwrite: true }) : reason
+      isSqlErrorFail(reason) ? reason.annotate(annotation, { overwrite: true }) : reason
     )
   )
 
@@ -1561,14 +1575,14 @@ const unwrapBodyCause = <E>(
   cause: Cause.Cause<E | SqlError>,
   token: object | undefined
 ): Cause.Cause<E> => {
-  if (!Cause.hasFails(cause)) {
-    return cause as Cause.Cause<never>
+  if (!hasSqlErrorFail(cause)) {
+    return cause as Cause.Cause<E>
   }
   return Cause.fromReasons(
     cause.reasons.map((reason) => {
-      if (!Cause.isFailReason(reason)) return reason
+      if (!isSqlErrorFail(reason)) return reason as Cause.Reason<E>
       if (token !== undefined && reason.annotations.get(TransactionBodyFailure.key) === token) {
-        return Cause.makeFailReason(reason.error as E).annotate(
+        return Cause.makeFailReason(reason.error as unknown as E).annotate(
           omitTransactionBodyFailure(Cause.reasonAnnotations(reason))
         )
       }
