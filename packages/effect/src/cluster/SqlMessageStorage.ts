@@ -28,14 +28,11 @@
  * isolation level, which must also be READ COMMITTED on MySQL before 8.0.20
  * and on MariaDB, or it can deadlock with a concurrent reply.
  *
- * `withTransaction` preserves typed failures raised by the wrapped effect,
- * including `SqlError`, while converting transaction-control `SqlError`s
- * (`BEGIN`, `SAVEPOINT`, `COMMIT`) into defects. Custom `SqlClient` wrappers
- * must preserve failure `Cause` annotations (for example via `Effect.onExit`
- * or `Effect.retry`, as `SqlClient.makeWithTransaction` does) for a body's
- * `SqlError` to remain typed; a client that rebuilds failures with
- * `Effect.fail` causes body `SqlError`s to be treated as defects (other typed
- * errors are unaffected).
+ * `withTransaction` preserves typed body failures (including `SqlError`) and
+ * converts transaction-control `SqlError`s (`BEGIN`, `SAVEPOINT`, `COMMIT`)
+ * into defects. Custom `SqlClient` wrappers must preserve `Cause` annotations
+ * for body `SqlError`s to stay typed; rebuilding failures with `Effect.fail`
+ * turns body `SqlError`s into defects without affecting other typed errors.
  *
  * @stability unstable
  * @since 4.0.0
@@ -1566,9 +1563,7 @@ const hasSqlErrorFail = (cause: Cause.Cause<unknown>): boolean => cause.reasons.
 
 const annotateBodySqlErrors = <E>(cause: Cause.Cause<E>, annotation: Context.Context<never>): Cause.Cause<E> =>
   Cause.fromReasons(
-    cause.reasons.map((reason) =>
-      isSqlErrorFail(reason) ? reason.annotate(annotation, { overwrite: true }) : reason
-    )
+    cause.reasons.map((reason) => isSqlErrorFail(reason) ? reason.annotate(annotation, { overwrite: true }) : reason)
   )
 
 const unwrapBodyCause = <E>(

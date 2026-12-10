@@ -544,6 +544,15 @@ describe("MessageStorage", () => {
         assert.strictEqual(domainError, "domain-error")
       }))
 
+    const assertDefect = (exit: Exit.Exit<unknown, unknown>, expected: unknown) => {
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        assert.isFalse(Cause.hasFails(exit.cause))
+        assert.isTrue(Cause.hasDies(exit.cause))
+        assert.strictEqual(Cause.squash(exit.cause), expected)
+      }
+    }
+
     it.effect("withTransaction turns transaction-control SqlErrors into defects", () =>
       Effect.gen(function*() {
         for (
@@ -556,19 +565,10 @@ describe("MessageStorage", () => {
           const { calls, storage } = yield* makeSqlStorage((query) =>
             query === failingQuery ? Effect.fail(error) : undefined
           )
-          const exit = yield* Effect.exit(storage.withTransaction(Effect.succeed("ok")))
-          assert.isTrue(Exit.isFailure(exit))
-          if (Exit.isFailure(exit)) {
-            assert.isFalse(Cause.hasFails(exit.cause))
-            assert.isTrue(Cause.hasDies(exit.cause))
-            assert.strictEqual(Cause.squash(exit.cause), error)
-          }
+          assertDefect(yield* Effect.exit(storage.withTransaction(Effect.succeed("ok"))), error)
           assert.deepStrictEqual(calls, expectedCalls)
         }
-      }))
 
-    it.effect("withTransaction turns transaction-added SqlErrors into defects even after a body failure", () =>
-      Effect.gen(function*() {
         const sharedError = sqlError("serialization conflict")
         let begins = 0
         const { sql: retrySql, storage: retryStorage } = yield* makeSqlStorage(
@@ -580,26 +580,14 @@ describe("MessageStorage", () => {
           (withTransaction) => (effect) =>
             Effect.retry(withTransaction(effect), { while: (error) => error === sharedError, times: 1 })
         )
-        const retryExit = yield* Effect.exit(retryStorage.withTransaction(retrySql`SELECT 1`))
+        assertDefect(yield* Effect.exit(retryStorage.withTransaction(retrySql`SELECT 1`)), sharedError)
         assert.strictEqual(begins, 2)
-        assert.isTrue(Exit.isFailure(retryExit))
-        if (Exit.isFailure(retryExit)) {
-          assert.isFalse(Cause.hasFails(retryExit.cause))
-          assert.isTrue(Cause.hasDies(retryExit.cause))
-          assert.strictEqual(Cause.squash(retryExit.cause), sharedError)
-        }
 
         const { storage: rollbackStorage } = yield* makeSqlStorage(
           undefined,
           () => (effect) => Effect.catch(effect, () => Effect.fail(sharedError))
         )
-        const rollbackExit = yield* Effect.exit(rollbackStorage.withTransaction(Effect.fail(sharedError)))
-        assert.isTrue(Exit.isFailure(rollbackExit))
-        if (Exit.isFailure(rollbackExit)) {
-          assert.isFalse(Cause.hasFails(rollbackExit.cause))
-          assert.isTrue(Cause.hasDies(rollbackExit.cause))
-          assert.strictEqual(Cause.squash(rollbackExit.cause), sharedError)
-        }
+        assertDefect(yield* Effect.exit(rollbackStorage.withTransaction(Effect.fail(sharedError))), sharedError)
       }))
   })
 })
