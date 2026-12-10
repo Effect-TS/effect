@@ -16,13 +16,12 @@ import {
   backEdges,
   byReferenceInstances,
   combine as combineDataFirst,
-  customArray,
   getAllObjectKeys,
   hashCache,
+  isDomReference,
   mix,
   objectKind,
-  toBytes,
-  webEntries
+  toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -93,9 +92,8 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * `URLSearchParams`, `Headers`, and `FormData` hash their `entries()` in order.
- * Functions, `Blob`s (including `File`s), DOM nodes, and DOM ranges without a
- * `Hash` implementation hash by reference.
+ * Functions, DOM nodes, and DOM ranges without a `Hash` implementation hash by
+ * reference.
  *
  * **Gotchas**
  *
@@ -170,8 +168,7 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           } else if (kind === 4) {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
-            const entries = webEntries(self)
-            h = entries === null ? random(self) : entries ? hashIndexed(entries) : structure(self)
+            h = isDomReference(self) ? random(self) : structure(self)
           }
         } finally {
           visitedObjects.delete(self)
@@ -522,12 +519,8 @@ export const array = <A>(arr: Iterable<A>): number => {
 
 const hashIndexed = (arr: ArrayLike<unknown>): number => {
   let h = 6151
-  const own = customArray(arr)
-  let element: unknown
   for (let i = 0; i < arr.length; i++) {
-    // A hole hashes differently from an own `undefined` element (arbitrary constant).
-    const isHole = own ? !Object.hasOwn(arr, i) : (element = arr[i]) === undefined && !(i in arr)
-    h = combineDataFirst(h, isHole ? 1e9 : hash(own ? arr[i] : element))
+    h = combineDataFirst(h, hash(arr[i]))
   }
   return optimize(h)
 }

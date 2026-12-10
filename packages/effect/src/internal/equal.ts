@@ -40,50 +40,26 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-const ownValue = (o: any, key: PropertyKey): any => o && Object.getOwnPropertyDescriptor(o, key)?.value
-
 /**
- * Classifies objects whose state is not in their own properties:
- * - `null`: compare/hash by reference (DOM nodes and ranges, `Blob`/`File`).
- * - an array: compare/hash `[tag, ...entries()]` (`URLSearchParams`,
- *   `Headers`, `FormData`).
- * - `undefined`: ordinary objects.
- *
- * Reads only own data descriptors, so no getter runs and the `FormData` and
- * `Headers` globals are never resolved. happy-dom leaves `Blob`, `Headers`,
- * and `FormData` untagged, so those names may also come from
- * `constructor.name`; every match also requires the type's own methods
- * (`arrayBuffer` and `slice`, or `append` and `entries`).
+ * DOM nodes and ranges compare and hash by reference: walking their properties
+ * traverses the document and can throw. `Node.prototype` owns `DOCUMENT_NODE`
+ * and `nodeType` in every realm. Browsers tag `AbstractRange.prototype` (the
+ * base of `Range` and `StaticRange`); happy-dom's `Range.prototype` instead owns
+ * `compareBoundaryPoints` and `startOffset`. Only own descriptors are read, so
+ * no getter runs.
  *
  * @internal
  */
-export const webEntries = (u: any): Array<unknown> | null | undefined => {
-  for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    const tag = ownValue(p, Symbol.toStringTag)
+export const isDomReference = (u: object): boolean => {
+  for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
     if (
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
-      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) ||
-      tag === "AbstractRange"
-    ) return null
-    const append = Object.hasOwn(p, "append")
-    const name = tag || ((append || Object.hasOwn(p, "arrayBuffer")) && ownValue(ownValue(p, "constructor"), "name"))
-    if (name === "Blob" && Object.hasOwn(p, "arrayBuffer") && Object.hasOwn(p, "slice")) return null
-    if (
-      (tag === "URLSearchParams" || name === "Headers" || name === "FormData") &&
-      append && typeof ownValue(p, "entries") === "function"
-    ) return [name, ...u.entries()]
+      Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" ||
+      (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
+    ) return true
   }
+  return false
 }
-
-/**
- * True for arrays whose prototype is not `Array.prototype`. Their elements are
- * read only after an ownership check, so an inherited index never fills a hole
- * or runs a getter. Indexed properties on `Array.prototype` itself are not
- * supported.
- *
- * @internal
- */
-export const customArray = (u: unknown): boolean => Array.isArray(u) && Object.getPrototypeOf(u) !== Array.prototype
 
 /** @internal */
 export const objectKind = (u: object): number =>

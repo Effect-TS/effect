@@ -16,12 +16,11 @@ import {
   addBackEdge,
   backEdges,
   byReferenceInstances,
-  customArray,
   getAllObjectKeys,
   hashCache,
+  isDomReference,
   objectKind,
-  toBytes,
-  webEntries
+  toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
 
@@ -137,14 +136,13 @@ export interface Equal extends Hash.Hash {
  * `[Equal.symbol]` method; if only one operand implements `Equal`, the result
  * is `false`.
  *
- * Dates compare by ISO string, RegExps by string representation, arrays
- * element-by-element (holes differ from `undefined`), Maps and Sets
- * order-independently, and plain objects recursively by key.
- * `URLSearchParams`, `Headers`, and `FormData` compare their `entries()` in
- * order (`Headers` normalizes header names and order itself). Functions,
- * `Blob`s (including `File`s), DOM nodes, and DOM ranges without an `Equal`
- * implementation compare by reference. Circular structures use coinductive
- * equality.
+ * Dates compare by ISO string, RegExps compare by string representation,
+ * arrays compare element-by-element (holes differ from `undefined`), Maps and
+ * Sets compare entries order-independently, and plain objects compare
+ * enumerable keys recursively. `URLSearchParams`, `Headers`, and `FormData`
+ * also compare their entries in order. Functions, DOM nodes, and DOM ranges
+ * without an `Equal` implementation compare by reference. Circular structures
+ * use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual
@@ -294,10 +292,7 @@ function compareStructure(self: object, that: object): boolean {
     const thatBytes = toBytes(that as ArrayBufferLike | DataView, kind)
     return selfBytes !== undefined && thatBytes !== undefined && compareTypedArrays(selfBytes, thatBytes)
   } else if (kind === 5) {
-    return (customArray(self) || customArray(that) ? compareOwnElements : compareArrays)(
-      self as Array<unknown>,
-      that as Array<unknown>
-    )
+    return compareArrays(self as Array<unknown>, that as Array<unknown>)
   } else if (kind === 6) {
     return (self as ArrayBufferView).byteLength === (that as ArrayBufferView).byteLength &&
       compareTypedArrays(self as Uint8Array, that as Uint8Array)
@@ -308,11 +303,7 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  const selfEntries = webEntries(self)
-  const thatEntries = webEntries(that)
-  return selfEntries && thatEntries ?
-    compareArrays(selfEntries, thatEntries) :
-    selfEntries === undefined && thatEntries === undefined && compareRecords(self as any, that as any)
+  return !isDomReference(self) && !isDomReference(that) && compareRecords(self as any, that as any)
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
@@ -321,22 +312,12 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
   }
   for (let i = 0; i < self.length; i++) {
     const a = self[i]
-    const b = that[i]
     // A hole differs from an own `undefined` element.
-    if (a === undefined && b === undefined ? i in self !== i in that : !compareBoth(a, b)) return false
+    if (!compareBoth(a, that[i]) || (a === undefined && i in self !== i in that)) {
+      return false
+    }
   }
-  return true
-}
 
-// Checks ownership before reading, so inherited indices never fill holes.
-function compareOwnElements(self: Array<unknown>, that: Array<unknown>): boolean {
-  if (self.length !== that.length) {
-    return false
-  }
-  for (let i = 0; i < self.length; i++) {
-    const has = Object.hasOwn(self, i)
-    if (has !== Object.hasOwn(that, i) || (has && !compareBoth(self[i], that[i]))) return false
-  }
   return true
 }
 
@@ -367,7 +348,9 @@ function compareRecords(
       return false
     }
   }
-  return true
+  // These keep their entries in internal slots.
+  return !/^(URLSearchParams|Headers|FormData)$/.test(self[Symbol.toStringTag] as string) ||
+    compareArrays([...self as any], [...that as any])
 }
 
 // Match items one-to-one within equal-hash groups.

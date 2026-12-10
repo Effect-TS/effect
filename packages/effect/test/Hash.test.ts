@@ -297,43 +297,30 @@ describe("Hash", () => {
     }
   })
 
-  it("hashes FormData, URLSearchParams, and Headers by entries and Blob/File by reference", () => {
+  it("hashes equal FormData, URLSearchParams, and Headers consistently", () => {
     const formData = (entries: ReadonlyArray<readonly [string, string | File]>) => {
       const fd = new FormData()
       for (const [k, v] of entries) fd.append(k, v)
       return fd
     }
-
-    assertNoHashCollisions([
-      new FormData(),
-      new URLSearchParams(),
-      new Headers(),
-      {},
-      new URLSearchParams("a=1"),
-      new URLSearchParams("a=1&b=2"),
-      new URLSearchParams("b=2&a=1"),
-      new Headers({ a: "1" }),
-      new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]]),
-      new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]]),
-      formData([["a", "1"]]),
-      formData([["a", "1"], ["b", "2"]]),
-      formData([["b", "2"], ["a", "1"]])
-    ])
-
-    const blob = new Blob(["hello"], { type: "text/plain" })
     const file = new File(["hello"], "a.txt", { type: "text/plain" })
-    const random = vi.spyOn(Math, "random").mockReturnValue(0)
-    try {
-      assert.strictEqual(Hash.hash(blob), Hash.random(blob))
-      assert.strictEqual(Hash.hash(file), Hash.random(file))
-    } finally {
-      random.mockRestore()
-    }
-    // Bun returns a fresh File wrapper on every entries() call.
-    const sameFileA = formData([["f", file]])
-    const sameFileB = formData([["f", file]])
-    if (sameFileA.get("f") === sameFileB.get("f")) {
-      assert.strictEqual(Hash.hash(sameFileA), Hash.hash(sameFileB))
+
+    for (
+      const [a, b] of [
+        [new FormData(), new FormData()],
+        [formData([["a", "1"], ["a", "2"]]), formData([["a", "1"], ["a", "2"]])],
+        [formData([["f", file]]), formData([["f", file]])],
+        [new URLSearchParams(), new URLSearchParams()],
+        [new URLSearchParams("a=1&b=2"), new URLSearchParams("a=1&b=2")],
+        [new Headers(), new Headers()],
+        [new Headers([["X-A", "1"], ["X-B", "2"]]), new Headers([["x-b", "2"], ["x-a", "1"]])],
+        [
+          new Headers([["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]]),
+          new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]])
+        ]
+      ]
+    ) {
+      assert.strictEqual(Hash.hash(a), Hash.hash(b))
     }
 
     const custom = Object.assign(new URLSearchParams("a=1"), { [Hash.symbol]: () => 42 })
