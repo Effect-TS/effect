@@ -2112,7 +2112,7 @@ const decodeFields = (
   values: Readonly<Record<string, string>>
 ): Result.Result<unknown, FieldProblem> => {
   for (const name in values) {
-    if (Object.hasOwn(values, name) && !Object.hasOwn(schema.fields, name)) {
+    if (Object.hasOwn(values, name) && !Object.prototype.propertyIsEnumerable.call(schema.fields, name)) {
       return Result.fail({ _tag: "Unknown", name, allowed: Object.keys(schema.fields) })
     }
   }

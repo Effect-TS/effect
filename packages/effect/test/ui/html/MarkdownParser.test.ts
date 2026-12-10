@@ -764,6 +764,24 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     }
   })
 
+  it("rejects non-enumerable properties on the frontmatter schema as unknown fields", () => {
+    const Post = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    const source = lines("---", "title: A", "draft: bad", "---")
+    const results: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(source, { frontmatter: Post }),
+      MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: Post })
+    ]
+    for (const result of results) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
+      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+    }
+  })
+
   it("rejects a non-Struct frontmatter schema", () => {
     const malformed = {
       frontmatter: Schema.String

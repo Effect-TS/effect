@@ -76,6 +76,17 @@ describe("markdown", () => {
         "/site/src/content/bad.md"
       )
     ).toThrowError(/Invalid frontmatter \(line 3\)/)
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    expect(() =>
+      markdown({ frontmatter: NonEnumerable }).transform(
+        lines("---", "title: A", "draft: bad", "---"),
+        "/site/src/content/non-enum.md"
+      )
+    ).toThrowError("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
   })
 
   it("leaves non-markdown modules untouched", () => {
