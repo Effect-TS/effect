@@ -5,8 +5,6 @@ import { Markdown, MarkdownParser } from "effect/ui/html"
 
 const { parseMarkdownLenient } = MarkdownParser
 
-// The strict parsers return a `Result`. These unwrap it the way authored
-// Markdown is parsed, so a failure throws its `ParseError`.
 const parseMarkdown = (source: string, options?: MarkdownParser.Options) =>
   Result.getOrThrow(MarkdownParser.parseMarkdown(source, options))
 
@@ -683,6 +681,22 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       .toThrowError(
         /Unknown frontmatter field "author" \(line 3\)\. Allowed fields: title, date\./
       )
+
+    const NonEnumerable = Schema.Struct(
+      Object.defineProperty({ title: Schema.String }, "draft", {
+        value: Schema.NumberFromString.check(Schema.isFinite())
+      })
+    )
+    const source = lines("---", "title: A", "draft: bad", "---")
+    const results: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(source, { frontmatter: NonEnumerable }),
+      MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: NonEnumerable })
+    ]
+    for (const result of results) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
+      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
+    }
   })
 
   it("rejects frontmatter values that fail the schema or miss required fields", () => {
@@ -761,24 +775,6 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
       expect(error).toBeInstanceOf(MarkdownParser.ParseError)
       expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
       expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
-    }
-  })
-
-  it("rejects non-enumerable properties on the frontmatter schema as unknown fields", () => {
-    const Post = Schema.Struct(
-      Object.defineProperty({ title: Schema.String }, "draft", {
-        value: Schema.NumberFromString.check(Schema.isFinite())
-      })
-    )
-    const source = lines("---", "title: A", "draft: bad", "---")
-    const results: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
-      MarkdownParser.parseMarkdown(source, { frontmatter: Post }),
-      MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: Post })
-    ]
-    for (const result of results) {
-      const error = Option.getOrThrow(Result.getFailure(result))
-      expect(error).toMatchObject({ _tag: "ParseError", line: 3 })
-      expect(error.message).toBe("Unknown frontmatter field \"draft\" (line 3). Allowed fields: title.")
     }
   })
 
