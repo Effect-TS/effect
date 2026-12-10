@@ -83,9 +83,12 @@ describe("Htcpcp", () => {
         when: () => Effect.succeed(HttpServerResponse.text("enough")),
         propfind: () => Effect.succeed(HttpServerResponse.text("metadata"))
       })
-      const app = yield* toWeb(HttpRouter.add("*", "/*", appliance))
+      const app = yield* HttpRouter.toHttpEffect(HttpRouter.add("*", "/*", appliance))
       const send = (request: HttpClientRequest.HttpClientRequest) =>
-        Effect.flatMap(webRequest(request), (request) => Effect.promise(() => app.handler(request)))
+        app.pipe(
+          Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(request)),
+          Effect.map(HttpServerResponse.toWeb)
+        )
 
       const discovery = yield* send(Htcpcp.brew(origin, { beverage: "tea", command: "start" }))
       assert.strictEqual(discovery.status, 300)
@@ -128,7 +131,9 @@ describe("Htcpcp", () => {
       })
       const app = yield* toWeb(HttpRouter.add("*", "/*", appliance))
       const send = (request: Request) => Effect.promise(() => app.handler(request))
-      const teapot = yield* send(yield* webRequest(Htcpcp.brew(origin, { beverage: "coffee", command: "start" })))
+      const teapot = yield* send(
+        yield* webRequest(Htcpcp.brew(origin, { beverage: "coffee", command: "start", method: "POST" }))
+      )
       assert.strictEqual(teapot.status, 418)
       assert.strictEqual(teapot.statusText, "I'm a teapot")
       assert.isTrue(teapot.headers.has("alternates"))
@@ -136,7 +141,7 @@ describe("Htcpcp", () => {
       const plain = `${origin}/plain`
       const unacceptable = yield* send(
         yield* webRequest(
-          Htcpcp.brew(plain, { beverage: "tea", command: "start", acceptAdditions: "Chocolate" })
+          Htcpcp.brew(plain, { beverage: "tea", command: "start", method: "POST", acceptAdditions: "Chocolate" })
         )
       )
       assert.strictEqual(unacceptable.status, 406)
@@ -147,7 +152,7 @@ describe("Htcpcp", () => {
 
       const forbidden = yield* send(
         yield* webRequest(
-          Htcpcp.brew(plain, { beverage: "tea", command: "start", acceptAdditions: "Milk" })
+          Htcpcp.brew(plain, { beverage: "tea", command: "start", method: "POST", acceptAdditions: "Milk" })
         )
       )
       assert.strictEqual(forbidden.status, 403)
@@ -184,8 +189,10 @@ describe("Htcpcp", () => {
       })
       const app = yield* toWeb(HttpRouter.use((router) => router.prefixed("/pot").add("*", "/*", appliance)))
       const send = (url: string | URL) =>
-        Effect.flatMap(webRequest(Htcpcp.brew(url, { beverage: "tea", command: "start" })), (request) =>
-          Effect.promise(() => app.handler(request)))
+        Effect.flatMap(
+          webRequest(Htcpcp.brew(url, { beverage: "tea", command: "start", method: "POST" })),
+          (request) => Effect.promise(() => app.handler(request))
+        )
 
       for (const path of ["/pot", "/pot/"]) {
         const url = origin + path
@@ -194,9 +201,7 @@ describe("Htcpcp", () => {
         const variants = Option.getOrThrow(Htcpcp.parseAlternates(discovery.headers.get("alternates")!))
         const response = yield* send(new URL(variants[0].uri, url))
         assert.strictEqual(
-          yield* Effect.promise(() =>
-            response.text()
-          ),
+          yield* Effect.promise(() => response.text()),
           "Darjeeling"
         )
       }

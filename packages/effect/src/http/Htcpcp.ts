@@ -4,8 +4,9 @@
  * [RFC 7168](https://www.rfc-editor.org/rfc/rfc7168).
  *
  * Use a transport that supports extension methods such as `BREW` and `WHEN`.
- * Node's HTTP/1 server parser rejects those methods. Its HTTP/2 server accepts
- * them, and `POST` is an equivalent brewing command on either transport.
+ * Node's HTTP/1 server parser rejects those methods and its HTTP/2 server
+ * accepts them. Bun 1.4.5's Web `Request` converts both to `GET`. Use `POST`
+ * as an equivalent brewing command on transports that cannot send `BREW`.
  *
  * @stability unstable
  * @since 4.2.2
@@ -351,7 +352,7 @@ export const additionsNotAcceptable = (available: ReadonlyArray<string>): Respon
  * const app = HttpRouter.toWebHandler(HttpRouter.add("*", "/*", appliance), { disableLogger: true })
  *
  * try {
- *   const request = Htcpcp.brew("http://localhost/", { beverage: "tea", command: "start" })
+ *   const request = Htcpcp.brew("http://localhost/", { beverage: "tea", command: "start", method: "POST" })
  *   const response = await app.handler(await Effect.runPromise(HttpClientRequest.toWeb(request)))
  *   response.status // => 300
  *   const choices = Option.getOrThrow(Htcpcp.parseAlternates(response.headers.get("alternates")!))
