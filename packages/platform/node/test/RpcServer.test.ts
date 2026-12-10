@@ -193,7 +193,7 @@ describe("RpcServer", () => {
 
   // tcp
   const TcpServer = RpcLayer.pipe(
-    Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+    Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
     Layer.provideMerge(NodeSocketServer.layer({ port: 0 }))
   )
   const TcpClient = UsersClient.layer.pipe(
@@ -379,7 +379,7 @@ describe("RpcServer", () => {
 
     const IsolationServer = RpcServer.layer(serverGroup).pipe(
       Layer.provide(TickerHandlers),
-      Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+      Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
       Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
       Layer.provide(RpcSerialization.layerNdjson)
     )
@@ -415,7 +415,7 @@ describe("RpcServer", () => {
 
     const DefectServer = RpcServer.layer(group, { disableFatalDefects: true }).pipe(
       Layer.provide(Handlers),
-      Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+      Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
       Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
       Layer.provide(RpcSerialization.layerNdjson)
     )
@@ -476,7 +476,7 @@ describe("RpcServer", () => {
                 ),
               Echo: ({ text }) => Effect.succeed(text)
             })),
-            Layer.provideMerge(RpcServer.layerProtocolSocketServer),
+            Layer.provideMerge(RpcServer.layerProtocolSocketServer()),
             Layer.provideMerge(NodeSocketServer.layer({ port: 0 })),
             Layer.provide(RpcSerialization.layerSchemaBinary({ maxFrameSize: options.server }))
           )

@@ -103,7 +103,7 @@ describe("RpcServer", () => {
       })
       const server = RpcServer.layer(Group).pipe(
         Layer.provide(handlers),
-        Layer.provide(RpcServer.layerProtocolSocketServer),
+        Layer.provide(RpcServer.layerProtocolSocketServer()),
         Layer.provide(RpcSerialization.layerJson)
       )
 
