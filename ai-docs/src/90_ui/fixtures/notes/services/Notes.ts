@@ -1,6 +1,6 @@
 import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSort } from "#domain/Note"
 import { Context, Effect, Layer, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpStatus } from "effect/http"
 
 // What a search asks for. `page` starts at 1.
 export interface NoteSearch {
@@ -53,7 +53,7 @@ export class Notes extends Context.Service<Notes, {
         const response = yield* api.get(notePath(id)).pipe(
           Effect.mapError((error) => new NoteLoadError({ id, reason: error.message }))
         )
-        if (response.status === 404) {
+        if (response.status === HttpStatus.fromLiteral("NotFound")) {
           return yield* new NoteNotFound({ id })
         }
         return yield* HttpClientResponse.filterStatusOk(response).pipe(
