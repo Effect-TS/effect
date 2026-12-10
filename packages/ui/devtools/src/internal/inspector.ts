@@ -54,7 +54,12 @@ const makePlaceholderCheck = (): (value: Schema.Json) => boolean => {
   const holds = (value: Schema.Json): boolean => typeof value === "object" && value !== null && holdsObject(value)
   const holdsObject = memoize((value: Schema.JsonObject | ReadonlyArray<Schema.Json>): boolean => {
     if (MessageLog.isPlaceholder(value)) return true
-    if (Array.isArray(value)) return value.some(holds)
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (holds(value[i])) return true
+      }
+      return false
+    }
     for (const key in value) {
       if (Object.hasOwn(value, key) && holds((value as Schema.JsonObject)[key])) return true
     }

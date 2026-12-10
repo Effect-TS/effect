@@ -753,5 +753,9 @@ describe("Inspector", () => {
     assert.deepStrictEqual(Inspector.diff(branch, branch), [
       { kind: "unknown", path: ["key"], before: { "~redacted": true }, after: { "~redacted": true } }
     ])
+    const rows = Object.setPrototypeOf([{ "~redacted": true }], null)
+    assert.deepStrictEqual(Inspector.diff(rows, rows), [
+      { kind: "unknown", path: [0], before: { "~redacted": true }, after: { "~redacted": true } }
+    ])
   })
 })
