@@ -1052,16 +1052,22 @@ export const makeEncodedStorage: (options?: {
 
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Effect.suspend(() => {
-        let token: object | undefined
-        return Effect.catchCause(
+        // Unique to this run, as a `SqlError` marked by an earlier run can fail
+        // a later transaction control.
+        const token = {}
+        return mapSqlErrorFails(
           sql.withTransaction(
-            Effect.catchCause(effect, (cause) => {
-              if (!hasSqlErrorFail(cause)) return Effect.failCause(cause)
-              token ??= {}
-              return Effect.failCause(annotateBodySqlErrors(cause, Context.make(TransactionBodyFailure, token)))
-            })
+            mapSqlErrorFails(
+              effect,
+              (reason) => reason.annotate(Context.make(TransactionBody, token), { overwrite: true })
+            )
           ),
-          (cause) => Effect.failCause(unwrapBodyCause<E>(cause, token))
+          (reason) => {
+            const annotations = Cause.reasonAnnotations(reason)
+            return reason.annotations.get(TransactionBody.key) === token
+              ? Cause.makeFailReason(reason.error).annotate(Context.omit(TransactionBody)(annotations))
+              : Cause.makeDieReason(reason.error).annotate(annotations)
+          }
         )
       })
   }
@@ -1549,42 +1555,23 @@ export const layer: Layer.Layer<
 // internal
 // -------------------------------------------------------------------------------------------------
 
-const TransactionBodyFailure = Context.Reference<object | undefined>(
-  "effect/cluster/SqlMessageStorage/TransactionBodyFailure",
-  { defaultValue: () => undefined }
-)
+/**
+ * Marks the `SqlError` failures of a transaction body, which
+ * `SqlClient.withTransaction` can't tell apart from its own.
+ */
+const TransactionBody = Context.Service<never, object>("effect/cluster/SqlMessageStorage/TransactionBody")
 
-const omitTransactionBodyFailure = Context.omit(TransactionBodyFailure)
-
-const isSqlErrorFail = (reason: Cause.Reason<unknown>): reason is Cause.Fail<SqlError> =>
-  Cause.isFailReason(reason) && isSqlError(reason.error)
-
-const hasSqlErrorFail = (cause: Cause.Cause<unknown>): boolean => cause.reasons.some(isSqlErrorFail)
-
-const annotateBodySqlErrors = <E>(cause: Cause.Cause<E>, annotation: Context.Context<never>): Cause.Cause<E> =>
-  Cause.fromReasons(
-    cause.reasons.map((reason) => isSqlErrorFail(reason) ? reason.annotate(annotation, { overwrite: true }) : reason)
-  )
-
-const unwrapBodyCause = <E>(
-  cause: Cause.Cause<E | SqlError>,
-  token: object | undefined
-): Cause.Cause<E> => {
-  if (!hasSqlErrorFail(cause)) {
-    return cause as Cause.Cause<E>
-  }
-  return Cause.fromReasons(
-    cause.reasons.map((reason) => {
-      if (!isSqlErrorFail(reason)) return reason as Cause.Reason<E>
-      if (token !== undefined && reason.annotations.get(TransactionBodyFailure.key) === token) {
-        return Cause.makeFailReason(reason.error as unknown as E).annotate(
-          omitTransactionBodyFailure(Cause.reasonAnnotations(reason))
-        )
-      }
-      return Cause.makeDieReason(reason.error).annotate(Cause.reasonAnnotations(reason))
-    })
-  )
-}
+const mapSqlErrorFails = <A, E, R>(
+  effect: Effect.Effect<A, E | SqlError, R>,
+  f: (reason: Cause.Fail<unknown>) => Cause.Reason<unknown>
+): Effect.Effect<A, E, R> =>
+  Effect.catchCause(effect, (cause) =>
+    Effect.failCause(
+      // The `SqlError` failures that `f` keeps are the body's, so are in `E`.
+      Cause.fromReasons(
+        cause.reasons.map((reason) => Cause.isFailReason(reason) && isSqlError(reason.error) ? f(reason) : reason)
+      ) as Cause.Cause<E>
+    ))
 
 const messageKind = {
   "Request": 0,
