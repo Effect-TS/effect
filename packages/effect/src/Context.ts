@@ -581,6 +581,68 @@ const copyMap = (self: ContextImpl<any>): Map<string, any> => {
   return map
 }
 
+// Visits overlays oldest first, as `mapUnsafe` lists them.
+const forEachOverlay = (overlay: Overlay | undefined, f: (value: any, key: string) => void): void => {
+  if (!overlay) return
+  forEachOverlay(overlay.parent, f)
+  f(overlay.value, overlay.key)
+}
+
+// Merges a flat `that` into a flat `self` that may already hold it, copying
+// `self` only from the first service that differs. `forEach` allocates no
+// entry tuples, unlike `for...of`.
+const mergeContained = (
+  self: ContextImpl<any>,
+  that: ReadonlyMap<string, any>,
+  cacheRoot: CacheRoot | undefined
+): Context<any> => {
+  let map: Map<string, any> | undefined
+  that.forEach((value, key) => {
+    if (map === undefined) {
+      const current = self.base.get(key)
+      // `Object.is` keeps a `-0` service from reading as an unchanged `0`. An
+      // unchanged service cannot change a fiber-cached value, so it keeps the
+      // cache root.
+      if (Object.is(current, value) && (current !== undefined || self.base.has(key))) return
+      map = new Map(self.base)
+    }
+    if (fiberCachedKeys.has(key)) cacheRoot = undefined
+    map.set(key, value)
+  })
+  return map === undefined ? self : makeFlat(cacheRoot, map, self.maxDepth)
+}
+
+// A flat context is unchanged by merging it with itself. An overlaid one
+// shares its cached flat map, as a fiber does on every pull of `Stream.toPull`.
+const mergeSelf = (self: ContextImpl<any>): Context<any> =>
+  self.overlay === undefined
+    ? self
+    : makeFlat(isContext(self.cacheRoot) ? undefined : self.cacheRoot, flatten(self), self.maxDepth)
+
+// Copies `self` and sets every service of `that`, read from `right` or, for a
+// large overlaid `that`, from its base and overlays without flattening it.
+const mergeCopy = (
+  self: ContextImpl<any>,
+  that: ContextImpl<any>,
+  right: ReadonlyMap<string, any> | undefined,
+  cacheRoot: CacheRoot | undefined
+): Context<any> => {
+  const map = copyMap(self)
+  const set = (value: unknown, key: string) => {
+    if (fiberCachedKeys.has(key)) cacheRoot = undefined
+    map.set(key, value)
+  }
+  if (right !== undefined) {
+    right.forEach(set)
+  } else {
+    // A key in both the base and an overlay of `that` is set twice, the
+    // overlay value last, as `mapUnsafe` would list it.
+    that.base.forEach(set)
+    forEachOverlay(that.overlay, set)
+  }
+  return makeFlat(cacheRoot, map, self.maxDepth)
+}
+
 const withFlat = <B>(self: Context<any>, f: (map: Map<string, any>) => void): Context<B> => {
   const map = copyMap(self as ContextImpl<any>)
   f(map)
@@ -1311,7 +1373,7 @@ export const getOption: {
  * The result shares the map underlying `self` when the overlays of `self` and
  * the services of `that` together have at most `maxDepth` distinct keys (see
  * {@link makeUnsafe}) and none of `that`'s keys is in that map. Otherwise
- * `self` is copied, so a replaced service is not kept alive.
+ * `self` may be copied, so a replaced service is not kept alive.
  *
  * **Example** (Merging two contexts)
  *
@@ -1342,12 +1404,20 @@ export const merge: {
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
   const impl = self as ContextImpl<Services>
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
-  const right = that.mapUnsafe
-  if (right.size === 0) return self as any
+  // Shortcuts return only flat contexts: an overlay chain would slow every
+  // lookup that misses, and misses never flatten it.
+  if (self === (that as any)) return mergeSelf(impl) as any
+  const thatImpl = that as any as ContextImpl<R1>
+  // `mapUnsafe` would copy an overlaid `that` whose base alone has more than
+  // `maxDepth` services: it is read below without a copy instead.
+  const right = thatImpl.overlay !== undefined && thatImpl._flat === undefined && thatImpl.base.size > impl.maxDepth
+    ? undefined
+    : that.mapUnsafe
+  if (right?.size === 0) return self as any
   // Older copies of Effect use the context itself as the root, which would
   // retain replaced services.
   let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
-  if (right.size <= impl.maxDepth) {
+  if (right !== undefined && right.size <= impl.maxDepth) {
     let overlay = impl.overlay
     let depth = impl.depth
     for (const [key, value] of right) {
@@ -1370,12 +1440,12 @@ export const merge: {
     }
     if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, depth, impl.maxDepth)
   }
-  const map = copyMap(impl)
-  right.forEach((value, key) => {
-    if (fiberCachedKeys.has(key)) cacheRoot = undefined
-    map.set(key, value)
-  })
-  return makeFlat(cacheRoot, map, impl.maxDepth)
+  // `that` often repeats services of a flat `self`, as when a fiber re-provides
+  // its context: copy `self` only from the first service that differs.
+  if (impl.overlay === undefined && right !== undefined && right.size <= impl.base.size) {
+    return mergeContained(impl, right, cacheRoot) as any
+  }
+  return mergeCopy(impl, thatImpl, right, cacheRoot) as any
 })
 
 /**

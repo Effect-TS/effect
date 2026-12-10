@@ -5,11 +5,13 @@ import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
+import * as fc from "fast-check"
 import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
   readonly _flat: unknown
   readonly base: unknown
+  readonly overlay: unknown
 }
 
 describe("Context", () => {
@@ -378,6 +380,203 @@ describe("Context", () => {
     strictEqual(Context.merge(Context.empty(), left), left)
     strictEqual(Context.merge(left, Context.empty()), left)
     deepStrictEqual([...merged.mapUnsafe], [[A.key, 3], [B.key, 2], [C.key, 4]])
+  })
+
+  describe("merge", () => {
+    const Cached = Context.Reference<unknown>("ContextTest/MergeFuzzCached", {
+      fiberCached: true,
+      defaultValue: () => "default"
+    })
+    const keys = [...Array.from({ length: 24 }, (_, i) => `ContextTest/MergeFuzz${i}`), Cached.key]
+
+    interface Recipe {
+      readonly base: ReadonlyArray<readonly [string, unknown]>
+      readonly maxDepth: number
+      readonly adds: ReadonlyArray<readonly [string, unknown]>
+      readonly warm: boolean
+      readonly lookups: number
+    }
+
+    const entry = fc.tuple(fc.constantFrom(...keys), fc.oneof(fc.integer(), fc.constantFrom(undefined, 0, -0, NaN)))
+    const recipe: fc.Arbitrary<Recipe> = fc.record({
+      base: fc.oneof(fc.constant([]), fc.array(entry, { maxLength: 24 })),
+      maxDepth: fc.oneof(fc.constant(8), fc.constant(0), fc.integer({ min: 1, max: 12 })),
+      adds: fc.array(entry, { maxLength: 12 }),
+      // Caches a flattened map (`_flat`) on the context.
+      warm: fc.boolean(),
+      // Base fall-throughs flatten an overlay context in place.
+      lookups: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 30 }))
+    })
+
+    const extend = (context: Context.Context<never>, recipe: Recipe): Context.Context<never> => {
+      for (const [key, value] of recipe.adds) context = Context.addUnsafe(context, key, value)
+      if (recipe.warm) void context.mapUnsafe
+      for (let i = 0; i < recipe.lookups; i++) Context.getOption(context, Context.Service(keys[i % keys.length]))
+      return context
+    }
+    const build = (recipe: Recipe) =>
+      extend(Context.makeUnsafe(new Map(recipe.base), { maxDepth: recipe.maxDepth }), recipe)
+    const model = (recipe: Recipe, map = new Map(recipe.base)) => {
+      for (const [key, value] of recipe.adds) map.set(key, value)
+      return map
+    }
+
+    const assertMerge = (
+      self: Context.Context<never>,
+      that: Context.Context<never>,
+      selfModel: Map<string, unknown>,
+      thatModel: Map<string, unknown>
+    ) => {
+      const expected = new Map(selfModel)
+      thatModel.forEach((value, key) => expected.set(key, value))
+      const merged = Context.merge(self, that)
+      // Read through lookups before materializing, so overlay reads are covered.
+      for (const key of keys) {
+        const option = Context.getOption(merged, Context.Service(key))
+        if (expected.has(key)) deepStrictEqual(option, Option.some(expected.get(key)))
+        else if (key === Cached.key) strictEqual(Context.get(merged, Cached), "default")
+        else strictEqual(option._tag, "None")
+      }
+      deepStrictEqual([...merged.mapUnsafe], [...expected])
+      deepStrictEqual([...self.mapUnsafe], [...selfModel])
+      deepStrictEqual([...that.mapUnsafe], [...thatModel])
+      return merged
+    }
+
+    it("matches a naive merge of the materialized maps", () => {
+      fc.assert(
+        fc.property(recipe, recipe, (left, right) => {
+          assertMerge(build(left), build(right), model(left), model(right))
+        }),
+        { numRuns: 2000 }
+      )
+    })
+
+    it("matches a naive merge when that shares the base of self", () => {
+      fc.assert(
+        fc.property(recipe, recipe, (left, right) => {
+          const self = build({ ...left, adds: [], warm: false, lookups: 0 })
+          const that = extend(self, right)
+          assertMerge(self, that, model({ ...left, adds: [] }), model(right, new Map(left.base)))
+          assertMerge(that, self, model(right, new Map(left.base)), model({ ...left, adds: [] }))
+        }),
+        { numRuns: 1000 }
+      )
+    })
+
+    it("matches a naive merge of a context with itself", () => {
+      fc.assert(
+        fc.property(recipe, (r) => {
+          const self = build(r)
+          const merged = assertMerge(self, self, model(r), model(r))
+          if ((self as any).overlay === undefined) strictEqual(merged, self)
+        }),
+        { numRuns: 500 }
+      )
+    })
+
+    const internals = (context: Context.Context<never>) => context as any as ContextInternals
+    const large = Context.makeUnsafe<never>(
+      new Map(Array.from({ length: 200 }, (_, i) => [`ContextTest/MergeLarge${i}`, i]))
+    )
+    const largeOther = Context.makeUnsafe<never>(
+      new Map(Array.from({ length: 200 }, (_, i) => [`ContextTest/MergeOther${i}`, i]))
+    )
+    // What a fiber runs with once the large context is provided to it
+    const provided = Context.merge(Context.add(Context.empty(), C, 3), large)
+
+    it("returns self for self, empty, and contained merges", () => {
+      strictEqual(Context.merge(large, large), large)
+      strictEqual(Context.merge(large, Context.empty()), large)
+      strictEqual(Context.merge(Context.empty(), large), large)
+      strictEqual(Context.merge(provided, large), provided)
+    })
+
+    it("shares the map of self for small merges", () => {
+      const small = Context.make(A, 1).pipe(Context.add(B, 2))
+      const overlayOnly = Context.add(Context.empty(), A, 1)
+      // Overlays that shadow base keys do not count twice toward `maxDepth`.
+      const shadowed = Array.from({ length: 5 }, (_, i) => Context.Service<number>(`ContextTest/MergeShadow${i}`))
+      let shadowing = Context.makeUnsafe<never>(new Map(shadowed.map((key, i) => [key.key, i])))
+      for (let i = 0; i < 4; i++) shadowing = Context.add(shadowing, shadowed[i], 10 + i)
+      for (const that of [small, overlayOnly, shadowing]) {
+        strictEqual(internals(Context.merge(large, that)).base, large.mapUnsafe)
+      }
+    })
+
+    it("merges an overlaid context with itself through its cached flat map", () => {
+      // `Stream.toPull` provides the context it captured on every pull.
+      const self = Context.add(large, A, 1)
+      const merged = Context.merge(self, self)
+      strictEqual(internals(merged).overlay, undefined)
+      strictEqual(internals(merged).base, internals(self)._flat)
+      strictEqual(internals(Context.merge(self, self)).base, internals(merged).base)
+      deepStrictEqual([...merged.mapUnsafe], [...self.mapUnsafe])
+      assertTrue(Context.hasSameCache(self, merged))
+    })
+
+    it("returns only flat contexts from shortcuts", () => {
+      // Lookups that miss walk every overlay and never flatten the chain, so a
+      // merge that used to copy must not return an overlay context instead.
+      const derived = Context.add(large, A, 1).pipe(Context.add(B, 2))
+      for (const [self, that] of [[derived, derived], [large, derived], [derived, large]] as const) {
+        const merged = Context.merge(self, that)
+        strictEqual(internals(merged).overlay, undefined)
+        strictEqual(merged.mapUnsafe.size, 202)
+      }
+    })
+
+    it("flattens a small that once across merges", () => {
+      const that = Context.add(Context.make(A, 1), B, 2)
+      Context.merge(large, that)
+      const flat = internals(that)._flat
+      assertTrue(flat instanceof Map)
+      Context.merge(large, that)
+      strictEqual(internals(that)._flat, flat)
+    })
+
+    it("does not flatten a large overlaid that", () => {
+      const cases = [
+        [large, Context.add(largeOther, B, 2), 401],
+        [Context.add(large, B, 2), Context.add(largeOther, C, 3), 402],
+        [large, Context.add(large, A, 1), 201]
+      ] as const
+      for (const [self, that, size] of cases) {
+        const merged = Context.merge(self, that)
+        strictEqual(internals(that)._flat, undefined)
+        strictEqual(merged.mapUnsafe.size, size)
+      }
+    })
+
+    it("copies self from the first service of that which differs", () => {
+      const changed = Context.makeUnsafe<never>(
+        new Map([...large.mapUnsafe].map(([key, value], i) => [key, i === 199 ? -1 : value]))
+      )
+      const merged = Context.merge(provided, changed)
+      strictEqual(merged.mapUnsafe.get("ContextTest/MergeLarge199"), -1)
+      strictEqual(merged.mapUnsafe.get(C.key), 3)
+      strictEqual(provided.mapUnsafe.get("ContextTest/MergeLarge199"), 199)
+      // `-0` is not mistaken for an unchanged `0`.
+      const zeros = Context.makeUnsafe<never>(new Map([...large.mapUnsafe].map(([key]) => [key, 0])))
+      const negativeZeros = Context.makeUnsafe<never>(new Map([...large.mapUnsafe].map(([key]) => [key, -0])))
+      const zeroed = Context.merge(Context.merge(Context.add(Context.empty(), C, 3), zeros), negativeZeros)
+      assertTrue(Object.is(zeroed.mapUnsafe.get("ContextTest/MergeLarge0"), -0))
+      // An `undefined` service is not mistaken for an absent one.
+      const absent = Context.makeUnsafe<never>(new Map([["ContextTest/MergeAbsent", undefined]]))
+      const self = Context.merge(large, Context.makeUnsafe<never>(new Map([[C.key, 3]])))
+      assertTrue(Context.merge(self, absent).mapUnsafe.has("ContextTest/MergeAbsent"))
+    })
+
+    it("keeps the fiber cache of self unless that adds a fiber-cached key", () => {
+      const left = Context.make(A, 1)
+      assertTrue(Context.hasSameCache(left, Context.merge(left, Context.add(Context.empty(), B, 2))))
+      assertFalse(Context.hasSameCache(left, Context.merge(left, Context.add(Context.empty(), Cached, 2))))
+      assertFalse(Context.hasSameCache(large, Context.merge(large, Context.add(largeOther, Cached, 2))))
+      // A fiber-cached service that `self` already holds unchanged keeps the cache.
+      const cached = Context.makeUnsafe<never>(new Map([...large.mapUnsafe, [Cached.key, 7]]))
+      assertTrue(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 7))))
+      assertFalse(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 8))))
+    })
   })
 
   it("pick and omit preserve services and source ordering", () => {
