@@ -160,7 +160,8 @@ const linesWith = (script: string, needle: string): string =>
 const scriptArgs = (command: string): Array<string> =>
   process.platform === "linux" ? ["-qec", command, "/dev/null"] : ["-q", "/dev/null", ...command.split(" ")]
 
-const hasReadline = spawnSync("bash", ["--noprofile", "--norc", "-c", "compgen -W x"]).status === 0 &&
+const hasBash = spawnSync("bash", ["--noprofile", "--norc", "-c", "complete -F _x x && compgen -W x"]).status === 0
+const hasReadline = hasBash &&
   spawnSync("script", scriptArgs("bash --noprofile --norc -c true")).status === 0
 
 /**
@@ -1323,6 +1324,89 @@ describe("Built-in global flags", () => {
       const script = Completions.generate("release", shell, releaseDesc)
       assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
       assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+    }
+  })
+})
+
+const hasZsh = spawnSync("zsh", ["--version"]).status === 0
+
+describe("Renamed executables", () => {
+  const descriptor = Completions.fromCommand(
+    Command.make("app", { rootOnly: Flag.Boolean("root-only") }).pipe(
+      Command.withSubcommands([
+        Command.make("sub").pipe(
+          Command.withSubcommands([
+            Command.make("leaf", { leafOnly: Flag.Boolean("leaf-only") })
+          ])
+        )
+      ])
+    )
+  )
+
+  it.skipIf(!hasBash)("Bash offers root and nested subcommand candidates under the executable name", () => {
+    const script = Completions.generate("company-app", "bash", descriptor)
+    const output = execFileSync("bash", [
+      "--noprofile",
+      "--norc",
+      "-c",
+      [
+        `eval "$1"`,
+        `[[ "$(complete -p company-app)" =~ -F[[:space:]]+([^[:space:]]+) ]] || exit 1`,
+        `handler="\${BASH_REMATCH[1]}"`,
+        `for line in "company-app --" "company-app sub leaf --"; do`,
+        `  read -ra COMP_WORDS <<< "$line"`,
+        `  COMP_CWORD=$(( \${#COMP_WORDS[@]} - 1 ))`,
+        `  COMP_LINE="$line"`,
+        `  COMPREPLY=()`,
+        `  "$handler" "\${COMP_WORDS[0]}" "\${COMP_WORDS[COMP_CWORD]}" "\${COMP_WORDS[COMP_CWORD-1]}" || exit $?`,
+        `  printf '%s\\n' "---" "\${COMPREPLY[@]}"`,
+        `done`
+      ].join("\n"),
+      "bash",
+      script
+    ], { encoding: "utf8" })
+
+    const sections = output.split("---\n").slice(1)
+    assert.strictEqual(sections.length, 2)
+    assert.include(sections[0], "--root-only")
+    assert.include(sections[1], "--leaf-only")
+  })
+
+  it.skipIf(!hasZsh)("Zsh offers root and nested subcommand candidates across repeated autoloaded requests", () => {
+    const directory = mkdtempSync(join(tmpdir(), "effect-cli-zsh-"))
+    try {
+      writeFileSync(join(directory, "_company-app"), Completions.generate("company-app", "zsh", descriptor))
+      const output = execFileSync("zsh", [
+        "-fc",
+        [
+          `fpath=("$1" $fpath)`,
+          `autoload -Uz compinit`,
+          `compinit -D -i`,
+          `_arguments() {`,
+          `  if [[ "$1" == "-C" && \${#words} -gt 2 ]]; then`,
+          `    state=args`,
+          `    words=("\${words[@]:1}")`,
+          `    return`,
+          `  fi`,
+          `  print -rl -- "$@"`,
+          `}`,
+          `for line in "company-app --" "company-app --" "company-app sub leaf --"; do`,
+          `  words=(\${=line})`,
+          `  print -r -- "---"`,
+          `  "\${_comps[company-app]}" || exit $?`,
+          `done`
+        ].join("\n"),
+        "zsh",
+        directory
+      ], { encoding: "utf8" })
+
+      const sections = output.split("---\n").slice(1)
+      assert.strictEqual(sections.length, 3)
+      assert.include(sections[0], "--root-only")
+      assert.include(sections[1], "--root-only")
+      assert.include(sections[2], "--leaf-only")
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 })
