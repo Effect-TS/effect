@@ -4336,6 +4336,7 @@ describe("Runtime", () => {
       for (
         const [schema, value] of [
           [Schema.Struct({}), { count: 1 }],
+          [Schema.Struct({ count: Schema.Number }), Object.assign(Object.create(null), { count: 1 })],
           [Schema.Struct({ count: Schema.optionalKey(Schema.Number) }), Object.create({ count: 1 })]
         ] as const
       ) {
@@ -4346,6 +4347,13 @@ describe("Runtime", () => {
         Schema.Struct({ count: Schema.Number }).check(Schema.makeFilter((value) => value.count > 0))
       )
       assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
+      assert.deepStrictEqual(
+        encodeModel(
+          Schema.Struct({ count: Schema.Number }),
+          Object.setPrototypeOf(Object.assign([], { count: 1 }), null)
+        ),
+        { "~unserialisable": "encode" }
+      )
       // A struct without a JSON codec fails as a whole, though `{}` has no field that needs one.
       const unsupported = Schema.Struct({
         editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })

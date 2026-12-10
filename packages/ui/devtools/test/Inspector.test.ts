@@ -747,5 +747,11 @@ describe("Inspector", () => {
       Inspector.diff(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))),
       expected
     )
+    const branch: { key: string | { readonly "~redacted": true } } = { key: "value" }
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [])
+    branch.key = { "~redacted": true }
+    assert.deepStrictEqual(Inspector.diff(branch, branch), [
+      { kind: "unknown", path: ["key"], before: { "~redacted": true }, after: { "~redacted": true } }
+    ])
   })
 })

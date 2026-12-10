@@ -1481,7 +1481,7 @@ export const makeEncoder = (options?: {
     })
     return cacheObject(whole, (value) => {
       const proto = Object.getPrototypeOf(value)
-      if (proto !== Object.prototype && proto !== null) return whole(value)
+      if (Array.isArray(value) || (proto !== Object.prototype && proto !== null)) return whole(value)
       const out: Record<string, Schema.Json> = {}
       try {
         for (const encodeField of entries) {
