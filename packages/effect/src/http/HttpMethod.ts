@@ -27,6 +27,9 @@ export type HttpMethod =
   | "OPTIONS"
   | "TRACE"
   | "QUERY"
+  | "BREW"
+  | "PROPFIND"
+  | "WHEN"
 
 /**
  * Namespace containing subtype helpers associated with `HttpMethod`.
@@ -60,7 +63,7 @@ export declare namespace HttpMethod {
  * **Details**
  *
  * Methods outside the known `HttpMethod` literals, such as a received
- * `"PROPFIND"`, are treated as capable of carrying a body but are not narrowed.
+ * `"REPORT"`, are treated as capable of carrying a body but are not narrowed.
  *
  * @stability unstable
  * @category guards
@@ -93,7 +96,10 @@ export const all: ReadonlySet<HttpMethod> = new Set([
   "HEAD",
   "OPTIONS",
   "TRACE",
-  "QUERY"
+  "QUERY",
+  "BREW",
+  "PROPFIND",
+  "WHEN"
 ])
 
 /**
@@ -118,7 +124,10 @@ export const allShort = [
   ["HEAD", "head"],
   ["OPTIONS", "options"],
   ["TRACE", "trace"],
-  ["QUERY", "query"]
+  ["QUERY", "query"],
+  ["BREW", "brew"],
+  ["PROPFIND", "propfind"],
+  ["WHEN", "when"]
 ] as const
 
 /**

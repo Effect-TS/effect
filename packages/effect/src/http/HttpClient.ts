@@ -114,6 +114,18 @@ export declare namespace HttpClient {
       url: string | URL,
       options?: HttpClientRequest.Options.NoUrl
     ) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>
+    readonly brew: (
+      url: string | URL,
+      options?: HttpClientRequest.Options.NoUrl
+    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>
+    readonly propfind: (
+      url: string | URL,
+      options?: HttpClientRequest.Options.NoUrl
+    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>
+    readonly when: (
+      url: string | URL,
+      options?: HttpClientRequest.Options.NoUrl
+    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>
     readonly patch: (
       url: string | URL,
       options?: HttpClientRequest.Options.NoUrl
@@ -239,6 +251,45 @@ export const post: (url: string | URL, options?: HttpClientRequest.Options.NoUrl
   Error.HttpClientError,
   HttpClient
 > = accessor("post")
+
+/**
+ * Executes a `BREW` request using the `HttpClient` service from the environment.
+ *
+ * @stability unstable
+ * @category accessors
+ * @since 4.3.0
+ */
+export const brew: (url: string | URL, options?: HttpClientRequest.Options.NoUrl | undefined) => Effect.Effect<
+  HttpClientResponse.HttpClientResponse,
+  Error.HttpClientError,
+  HttpClient
+> = accessor("brew")
+
+/**
+ * Executes a `PROPFIND` request using the `HttpClient` service from the environment.
+ *
+ * @stability unstable
+ * @category accessors
+ * @since 4.3.0
+ */
+export const propfind: (url: string | URL, options?: HttpClientRequest.Options.NoUrl | undefined) => Effect.Effect<
+  HttpClientResponse.HttpClientResponse,
+  Error.HttpClientError,
+  HttpClient
+> = accessor("propfind")
+
+/**
+ * Executes a `WHEN` request using the `HttpClient` service from the environment.
+ *
+ * @stability unstable
+ * @category accessors
+ * @since 4.3.0
+ */
+export const when: (url: string | URL, options?: HttpClientRequest.Options.NoUrl | undefined) => Effect.Effect<
+  HttpClientResponse.HttpClientResponse,
+  Error.HttpClientError,
+  HttpClient
+> = accessor("when")
 
 /**
  * Executes a `PATCH` request using the `HttpClient` service from the environment.
@@ -670,9 +721,12 @@ const Proto = {
   ...Object.fromEntries(
     HttpMethod.allShort.map((
       [fullMethod, method]
-    ) => [method, function(this: HttpClient, url: string | URL, options?: HttpClientRequest.Options.NoUrl) {
-      return this.execute(HttpClientRequest.make(fullMethod)(url, options))
-    }])
+    ) => {
+      const makeRequest = HttpClientRequest.make(fullMethod)
+      return [method, function(this: HttpClient, url: string | URL, options?: HttpClientRequest.Options.NoUrl) {
+        return this.execute(makeRequest(url, options))
+      }]
+    })
   )
 }
 

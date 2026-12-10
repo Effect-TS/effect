@@ -436,9 +436,9 @@ function makeOpenApi<Id extends string, Groups extends HttpApiGroup.Constraint>(
 
       const paramNames = HttpApiPath.getParamNames(endpoint.params)
       const path = HttpApiPath.replaceParams(endpoint.path, paramNames, (key) => `{${key}}`)
-      const method = endpoint.method.toLowerCase() as Lowercase<HttpMethod.HttpMethod>
-      const isQuery = method === "query"
-      const operationKey = isQuery ? "QUERY" : method
+      const method = endpoint.method
+      const additional = method === "QUERY" || method === "BREW" || method === "PROPFIND" || method === "WHEN"
+      const operationKey = additional ? method : method.toLowerCase() as OpenAPISpecMethodName
 
       function processResponseBodies(bodies: ResponseBodies, defaultDescription: () => string) {
         for (const [status, { content, descriptions, headers, streamContent }] of bodies) {
@@ -648,9 +648,9 @@ function makeOpenApi<Id extends string, Groups extends HttpApiGroup.Constraint>(
       if (!Object.hasOwn(spec.paths, path)) {
         InternalRecord.assignProperty(spec.paths, path, {})
       }
-      const getOperations = (): Partial<Record<OpenAPISpecMethodName | "QUERY", OpenAPISpecOperation>> => {
+      const getOperations = (): Partial<Record<typeof operationKey, OpenAPISpecOperation>> => {
         const pathItem = spec.paths[path]
-        return isQuery ? (pathItem["x-oai-additionalOperations"] ??= {}) : pathItem
+        return additional ? (pathItem["x-oai-additionalOperations"] ??= {}) : pathItem
       }
       getOperations()[operationKey] = op
       finalizeOperations.push(() => {
@@ -1215,7 +1215,8 @@ export type OpenAPISpecMethodName =
 /**
  * Generated OpenAPI path item mapping HTTP methods to operations for a single route path.
  * Parameters declared here are shared by every operation on the path.
- * `QUERY` operations are emitted under `x-oai-additionalOperations`.
+ * Operations for `QUERY`, `BREW`, `PROPFIND` and `WHEN` are emitted under
+ * `x-oai-additionalOperations`.
  *
  * @stability unstable
  * @category models

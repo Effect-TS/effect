@@ -1784,6 +1784,33 @@ export const query = make("QUERY")
 export const post = make("POST")
 
 /**
+ * Creates a `BREW` endpoint for coffee or tea appliance commands.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const brew = make("BREW")
+
+/**
+ * Creates a `PROPFIND` endpoint for resource metadata.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const propfind = make("PROPFIND")
+
+/**
+ * Creates a `WHEN` endpoint to stop pouring a beverage addition.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const when = make("WHEN")
+
+/**
  * Creates a `PUT` endpoint declaration.
  *
  * @stability unstable

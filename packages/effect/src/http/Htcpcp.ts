@@ -9,7 +9,7 @@
  * as an equivalent brewing command on transports that cannot send `BREW`.
  *
  * @stability unstable
- * @since 4.2.2
+ * @since 4.3.0
  */
 import * as ByteSize from "../ByteSize.ts"
 import * as Effect from "../Effect.ts"
@@ -20,12 +20,10 @@ import * as HttpServerRequest from "./HttpServerRequest.ts"
 import * as HttpServerResponse from "./HttpServerResponse.ts"
 import { fromLiteral } from "./HttpStatus.ts"
 import * as syntax from "./internal/htcpcp.ts"
+import { coffeeContentType as coffee, teaContentType as tea } from "./internal/htcpcp.ts"
 import * as MediaType from "./internal/mediaType.ts"
 
-const coffee = "message/coffeepot"
-const tea = "message/teapot"
 const commandLimit = ByteSize.bytes(5)
-const brewRequest = HttpClientRequest.make("BREW")
 
 const coffeeSchemes = new Set([
   "koffie",
@@ -58,7 +56,7 @@ const coffeeSchemes = new Set([
  *
  * @stability unstable
  * @category models
- * @since 4.2.2
+ * @since 4.3.0
  */
 export interface CoffeeUri {
   readonly host?: string | undefined
@@ -79,7 +77,7 @@ export interface CoffeeUri {
  * @see {@link formatCoffeeUri} for writing the canonical scheme
  * @stability unstable
  * @category decoding
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const parseCoffeeUri = (input: string): Option.Option<CoffeeUri> => {
   const parts = /^([^:]+):(?:\/\/([^/?#]+))?(?:\/(pot-[0-9]+))?(?:\?([^#]*))?$/i.exec(input)
@@ -102,7 +100,7 @@ export const parseCoffeeUri = (input: string): Option.Option<CoffeeUri> => {
  * @see {@link parseCoffeeUri} for reading localized schemes
  * @stability unstable
  * @category encoding
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const formatCoffeeUri = (uri: CoffeeUri): string =>
   `coffee:${uri.host === undefined ? "" : `//${uri.host}`}${uri.pot === undefined ? "" : `/${uri.pot}`}${
@@ -119,7 +117,7 @@ export const formatCoffeeUri = (uri: CoffeeUri): string =>
  *
  * @stability unstable
  * @category models
- * @since 4.2.2
+ * @since 4.3.0
  */
 export interface Addition {
   readonly name: string
@@ -133,7 +131,7 @@ export interface Addition {
  *
  * @stability unstable
  * @category decoding
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const parseAcceptAdditions = (input: string): Option.Option<ReadonlyArray<Addition>> => {
   const members = syntax.list(input)
@@ -176,7 +174,7 @@ export const parseAcceptAdditions = (input: string): Option.Option<ReadonlyArray
  *
  * @stability unstable
  * @category decoding
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const parseSafe = (input: string): Option.Option<"yes" | "no" | `if-${string}`> => {
   const value = input.trim().toLowerCase()
@@ -191,7 +189,7 @@ export const parseSafe = (input: string): Option.Option<"yes" | "no" | `if-${str
  *
  * @stability unstable
  * @category models
- * @since 4.2.2
+ * @since 4.3.0
  */
 export interface Variant {
   readonly uri: string
@@ -210,7 +208,7 @@ export interface Variant {
  *
  * @stability unstable
  * @category decoding
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const parseAlternates = (input: string): Option.Option<ReadonlyArray<Variant>> => {
   const members = syntax.list(input)
@@ -253,7 +251,7 @@ export const parseAlternates = (input: string): Option.Option<ReadonlyArray<Vari
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const brew = (
   url: string | URL,
@@ -264,7 +262,7 @@ export const brew = (
     readonly acceptAdditions?: string | undefined
   }
 ): HttpClientRequest.HttpClientRequest => {
-  const request = options.method === "POST" ? HttpClientRequest.post(url) : brewRequest(url)
+  const request = options.method === "POST" ? HttpClientRequest.post(url) : HttpClientRequest.brew(url)
   return HttpClientRequest.bodyText(
     options.acceptAdditions === undefined
       ? request
@@ -279,25 +277,25 @@ export const brew = (
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.2
+ * @since 4.3.0
  */
-export const when = HttpClientRequest.make("WHEN")
+export const when = HttpClientRequest.when
 
 /**
  * Creates a `PROPFIND` request for metadata about a pot or brewed resource.
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.2
+ * @since 4.3.0
  */
-export const propfind = HttpClientRequest.make("PROPFIND")
+export const propfind = HttpClientRequest.propfind
 
 /**
  * A brew command with the selected resource, additions and original request.
  *
  * @stability unstable
  * @category models
- * @since 4.2.2
+ * @since 4.3.0
  */
 export interface BrewCommand {
   readonly command: "start" | "stop"
@@ -318,7 +316,7 @@ const rejected = (status: Parameters<typeof fromLiteral>[0]) =>
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const additionsNotAcceptable = (available: ReadonlyArray<string>): Response =>
   HttpServerResponse.jsonUnsafe(available, { status: fromLiteral("NotAcceptable") })
@@ -364,7 +362,7 @@ export const additionsNotAcceptable = (available: ReadonlyArray<string>): Respon
  *
  * @stability unstable
  * @category constructors
- * @since 4.2.2
+ * @since 4.3.0
  */
 export const makeHandler = <E, R>(options: {
   readonly coffee?: BrewHandler<E, R> | undefined

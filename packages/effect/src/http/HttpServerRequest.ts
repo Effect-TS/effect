@@ -93,7 +93,7 @@ export interface HttpServerRequest extends HttpIncomingMessage.HttpIncomingMessa
   readonly originalUrl: string
   /**
    * The uppercase request method as received, which may be a method outside
-   * the known `HttpMethod` literals (for example `"PROPFIND"`).
+   * the known `HttpMethod` literals (for example `"REPORT"`).
    */
   readonly method: string
   readonly cookies: ReadonlyRecord<string, string>

@@ -49,6 +49,12 @@ export * as HttpApiGroup from "./HttpApiGroup.ts"
 
 /**
  * @stability unstable
+ * @since 4.3.0
+ */
+export * as HttpApiHtcpcp from "./HttpApiHtcpcp.ts"
+
+/**
+ * @stability unstable
  * @since 4.0.0
  */
 export * as HttpApiMiddleware from "./HttpApiMiddleware.ts"

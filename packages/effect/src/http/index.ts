@@ -37,7 +37,7 @@ export * as Headers from "./Headers.ts"
 
 /**
  * @stability unstable
- * @since 4.2.2
+ * @since 4.3.0
  */
 export * as Htcpcp from "./Htcpcp.ts"
 

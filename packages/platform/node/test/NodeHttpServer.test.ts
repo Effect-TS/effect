@@ -26,6 +26,15 @@ import {
   Multipart,
   UrlParams
 } from "effect/http"
+import {
+  HttpApi,
+  HttpApiBuilder,
+  HttpApiClient,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiHtcpcp,
+  HttpApiSchema
+} from "effect/http-api"
 import * as HttpApiError from "effect/http-api/HttpApiError"
 import * as Latch from "effect/Latch"
 import * as Layer from "effect/Layer"
@@ -2611,17 +2620,53 @@ describeHttpServerProtocol(
   )
 )
 
-it.live("serves HTCPCP extension methods over HTTP/2", () =>
+it.live("serves an HTCPCP HttpApi to its generated client over HTTP/2", () =>
   Effect.gen(function*() {
     const appliance = Htcpcp.makeHandler({
-      coffee: ({ command }) => Effect.succeed(HttpServerResponse.text(command)),
-      when: () => Effect.succeed(HttpServerResponse.text("enough"))
+      teas: { "/darjeeling": ({ command }) => Effect.succeed(HttpServerResponse.text(command)) },
+      when: () => Effect.succeed(HttpServerResponse.empty({ status: 204 })),
+      propfind: () => Effect.succeed(HttpServerResponse.text("metadata"))
     })
-    yield* HttpServer.serveEffect(HttpServerRequest.HttpServerRequest.use(appliance))
-    const brew = yield* HttpClient.execute(Htcpcp.brew("/", { beverage: "coffee", command: "start" }))
-    assert.strictEqual(yield* brew.text, "start")
-    const when = yield* HttpClient.execute(Htcpcp.when("/"))
-    assert.strictEqual(yield* when.text, "enough")
+    const Api = HttpApi.make("Appliance").add(
+      HttpApiGroup.make("pot").add(
+        HttpApiHtcpcp.root("BREW")("discover"),
+        HttpApiHtcpcp.brew("brew", "/darjeeling"),
+        HttpApiEndpoint.when("when", "/"),
+        HttpApiEndpoint.propfind("metadata", "/", { success: Schema.String.pipe(HttpApiSchema.asText()) })
+      )
+    )
+    const handle = ({ request }: { readonly request: HttpServerRequest.HttpServerRequest }) =>
+      Effect.orDie(appliance(request))
+    const Pot = HttpApiBuilder.group(Api, "pot", (handlers) =>
+      handlers.handleRaw("discover", handle).handleRaw("brew", handle).handleRaw("when", handle).handleRaw(
+        "metadata",
+        handle
+      ))
+    yield* HttpRouter.serve(HttpApiBuilder.layer(Api).pipe(Layer.provide(Pot)), {
+      disableLogger: true,
+      disableListenLog: true
+    }).pipe(Layer.provide(HttpServer.layerServices), Layer.build)
+
+    const { pot } = yield* HttpApiClient.make(Api)
+    const [discovery, response] = yield* pot.discover({
+      headers: {},
+      payload: { beverage: "tea" },
+      responseMode: "decoded-and-response"
+    })
+    assert.strictEqual(response.status, 300)
+    assert.strictEqual(discovery.headers.alternates, "{\"/darjeeling\" 1 {type message/teapot}}")
+    const brewed = yield* pot.brew({ headers: {}, payload: { beverage: "tea", command: "start" } })
+    assert("body" in brewed)
+    assert.strictEqual(brewed.body, "start")
+    assert.strictEqual(yield* pot.metadata(), "metadata")
+    const when = yield* pot.when({ responseMode: "response-only" })
+    assert.strictEqual(when.status, 204)
+    const teapot = yield* pot.discover({ headers: {}, payload: { beverage: "coffee", command: "start" } }).pipe(
+      Effect.flip
+    )
+    assert(HttpApiSchema.isWithHeadersValue(teapot))
+    assert.deepStrictEqual(teapot.body, { _tag: "Teapot" })
+    assert.strictEqual(teapot.headers.alternates, discovery.headers.alternates)
   }).pipe(
     Effect.provide(layerHttp2Secure(NodeHttpClient.layerUndiciOptions({ allowH2: true, connect: { ca: tlsCert } })))
   ))

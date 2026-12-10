@@ -207,6 +207,33 @@ export const query: (url: string | URL, options?: Options.NoUrl) => HttpClientRe
 export const post: (url: string | URL, options?: Options.NoUrl) => HttpClientRequest = make("POST")
 
 /**
+ * Creates a `BREW` request for the specified URL.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const brew: (url: string | URL, options?: Options.NoUrl) => HttpClientRequest = make("BREW")
+
+/**
+ * Creates a `PROPFIND` request for the specified URL.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const propfind: (url: string | URL, options?: Options.NoUrl) => HttpClientRequest = make("PROPFIND")
+
+/**
+ * Creates a `WHEN` request for the specified URL.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const when: (url: string | URL, options?: Options.NoUrl) => HttpClientRequest = make("WHEN")
+
+/**
  * Creates a `PATCH` request for the specified URL.
  *
  * @stability unstable

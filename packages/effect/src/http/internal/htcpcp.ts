@@ -1,5 +1,8 @@
 import * as Option from "../../Option.ts"
 
+export const coffeeContentType = "message/coffeepot"
+export const teaContentType = "message/teapot"
+
 const token = "[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 const quoted = "\"((?:[^\"\\\\\x00-\x08\x0a-\x1f\x7f]|\\\\[\x09\x20-\x7e\x80-\xff])*)\""
 const qvalue = "(?:0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?)"
