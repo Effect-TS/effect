@@ -4915,6 +4915,9 @@ export const firstSuccessOf: <Eff extends Effect<any, any, any>>(
  * interruptible, even when the timeout runs in an uninterruptible region. The
  * timer uses the context's `Clock`.
  *
+ * The source effect runs with a {@link TimeoutMetadata} service describing this
+ * timeout, so it can read the time left.
+ *
  * **Gotchas**
  *
  * If the timeout wins, the source is interrupted and the returned effect waits
@@ -4974,6 +4977,9 @@ export const timeout: {
  * interruptible, even when the timeout runs in an uninterruptible region. The
  * timer uses the context's `Clock`.
  *
+ * The source effect runs with a {@link TimeoutMetadata} service describing this
+ * timeout, so it can read the time left.
+ *
  * **Gotchas**
  *
  * If the timeout wins, the source is interrupted and the returned effect waits
@@ -5022,6 +5028,9 @@ export const timeoutOption: {
  * Any contender the timeout starts (source or timer) is initially
  * interruptible, even when the timeout runs in an uninterruptible region. The
  * timer uses the context's `Clock`.
+ *
+ * The source effect runs with a {@link TimeoutMetadata} service describing this
+ * timeout, so it can read the time left.
  *
  * **Gotchas**
  *
@@ -17285,3 +17294,47 @@ export const catchEager: {
  * @since 4.0.0
  */
 export const fnUntracedEager: fn.Untraced = internal.fnUntracedEager
+
+/**
+ * Metadata of the innermost {@link timeout}, {@link timeoutOption} or
+ * {@link timeoutOrElse} an effect runs under.
+ *
+ * **Details**
+ *
+ * `deadline` is the absolute clock time, in milliseconds, at which the timeout
+ * expires. `remaining` reads the current clock and returns the time left,
+ * never less than zero, for example to pass a deadline to downstream calls.
+ *
+ * Outside of any timeout, `deadline` is `Infinity` and `remaining` is
+ * `Duration.infinity`.
+ *
+ * **Example** (Reading the time left inside a timeout)
+ *
+ * ```ts import.meta.vitest
+ * import { Duration, Effect } from "effect"
+ *
+ * const program = Effect.TimeoutMetadata.use((metadata) => metadata.remaining).pipe(
+ *   Effect.timeout("1 second")
+ * )
+ *
+ * Duration.toMillis(Effect.runSync(program)) // => 1000
+ * ```
+ *
+ * @stability stable
+ * @category delays & timeouts
+ * @since 4.0.0
+ */
+export interface TimeoutMetadata {
+  readonly deadline: number
+  readonly remaining: Effect<Duration.Duration>
+}
+
+/**
+ * A reference to the {@link TimeoutMetadata} provided by {@link timeout},
+ * {@link timeoutOption} and {@link timeoutOrElse}.
+ *
+ * @stability stable
+ * @category delays & timeouts
+ * @since 4.0.0
+ */
+export const TimeoutMetadata: Context.Reference<TimeoutMetadata> = internal.TimeoutMetadata
