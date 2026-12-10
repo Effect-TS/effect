@@ -4800,6 +4800,73 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         )
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
+  it.effect("releases shards acquired as lock storage becomes unhealthy in one bulk release", () =>
+    Effect.gen(function*() {
+      const shardsPerGroup = 4
+      const storageState = makeFailoverStorageState({ otherRunnerHealthy: true })
+      const acquireGate = Latch.makeUnsafe(true)
+      const runnerStorage = Layer.effect(
+        RunnerStorage.RunnerStorage,
+        Effect.map(Clock.Clock, (clock) => {
+          const storage = makeFailoverStorage(storageState, clock)
+          return RunnerStorage.RunnerStorage.of({
+            ...storage,
+            acquire: (address, shardIds) => Effect.andThen(acquireGate.await, storage.acquire(address, shardIds))
+          })
+        })
+      )
+      const layer = Sharding.layer.pipe(
+        Layer.provide(runnerStorage),
+        Layer.provide(RunnerHealth.layerNoop),
+        Layer.provide(Runners.layerNoop),
+        Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
+        Layer.provide(ShardingConfig.layer({
+          runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+          shardsPerGroup,
+          shardLockExpiration: 300,
+          shardLockRefreshInterval: 1000,
+          entityTerminationTimeout: 0,
+          entityMessagePollInterval: 10,
+          refreshAssignmentsInterval: 10
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const allShards = Array.makeBy(shardsPerGroup, (i) => ShardId.make("default", i + 1))
+        const ownedCount = () => allShards.filter((shardId) => sharding.hasShardId(shardId)).length
+        while (ownedCount() === 0) {
+          yield* TestClock.adjust(10)
+        }
+        assert.isBelow(ownedCount(), shardsPerGroup)
+        yield* TestClock.adjust(1000)
+
+        // Hang refresh and let acquire complete after lock storage turns unhealthy.
+        storageState.blackholed = true
+        acquireGate.closeUnsafe()
+        const refreshes = storageState.refreshCalls.length
+        while (storageState.refreshCalls.length === refreshes) {
+          yield* TestClock.adjust(1)
+        }
+        storageState.otherRunnerHealthy = false
+        while (ownedCount() > 0) {
+          yield* TestClock.adjust(1)
+        }
+        const acquires = storageState.acquireCalls.length
+        yield* acquireGate.open
+        while (storageState.acquireCalls.length === acquires) {
+          yield* TestClock.adjust(1)
+        }
+        assert.isAbove(storageState.acquireCalls.at(-1)!.shards.length, 0)
+
+        storageState.blackholed = false
+        while (ownedCount() < shardsPerGroup) {
+          yield* TestClock.adjust(10)
+        }
+        assert.deepStrictEqual(storageState.releaseCalls, [])
+        assert.strictEqual(storageState.releaseAllCalls.length, 1)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+    }))
 })
 
 describe("Sharding shard fencing", { concurrent: false }, () => {
@@ -4864,7 +4931,7 @@ interface ShardFence {
   // once set, lock refreshes no longer return any shard, while the runner's
   // periodic lock refresh is not due yet
   fenced: boolean
-  // the shards of each lock refresh made while fenced
+  // the shards of each refresh without a heartbeat made while fenced
   readonly refreshes: Array<ReadonlyArray<ShardId.ShardId>>
 }
 
@@ -4893,10 +4960,10 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     Effect.map(RunnerStorage.makeMemory, (storage) =>
       RunnerStorage.RunnerStorage.of({
         ...storage,
-        refresh: (address, shardIds) => {
+        refresh: (address, shardIds, options) => {
           const shards = globalThis.Array.from(shardIds)
           if (!fence.fenced) return storage.refresh(address, shards)
-          if (shards.length > 0) fence.refreshes.push(shards)
+          if (options?.heartbeat === false) fence.refreshes.push(shards)
           return Effect.succeed([])
         }
       }))
