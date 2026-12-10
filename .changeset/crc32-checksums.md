@@ -3,4 +3,4 @@
 "@effect/ai-amazon-bedrock": patch
 ---
 
-Add `Crc32` (IEEE 802.3) and `Crc32c` (Castagnoli) checksum modules to `effect/encoding`, each exposing `compute(bytes)` and incremental `update(crc, bytes)` returning unsigned 32-bit integers. Reuse `Crc32` in `effect/encoding/Zip` and `@effect/ai-amazon-bedrock`'s event stream decoder.
+Add `Crc32` (IEEE) and `Crc32c` (Castagnoli) checksum modules to `effect/encoding`, each exposing `compute` and incremental `update` returning unsigned 32-bit integers. `effect/encoding/Zip` and `@effect/ai-amazon-bedrock` now use `Crc32` in place of internal copies.

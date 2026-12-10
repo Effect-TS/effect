@@ -1,12 +1,7 @@
 /** @internal */
 export const littleEndian = (() => new Uint8Array(new Uint32Array([1]).buffer)[0] === 1)()
 
-/**
- * Builds a slicing-by-16 lookup table (4096 entries) for a reflected 32-bit
- * CRC polynomial.
- *
- * @internal
- */
+/** @internal */
 export const makeTable = (polynomial: number): Int32Array => {
   const table = new Int32Array(16 * 256)
   for (let n = 0; n < 256; n++) {

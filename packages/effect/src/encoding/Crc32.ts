@@ -1,33 +1,22 @@
 /**
- * IEEE 802.3 CRC-32 checksum helpers for buffers and streamed bytes.
+ * IEEE 802.3 CRC-32 checksums for buffers and streamed bytes.
  *
- * CRC-32 detects accidental corruption and is used by formats and protocols
- * such as ZIP, gzip, PNG, AWS EventStream, and S3's `x-amz-checksum-crc32`
- * header. It is not a cryptographic hash.
+ * Detects accidental corruption for formats such as ZIP, gzip, PNG, AWS
+ * EventStream, and S3 (`x-amz-checksum-crc32`). Not a cryptographic hash.
  *
  * @stability unstable
  * @since 4.3.0
  */
 import { littleEndian, makeTable } from "../internal/crc32.ts"
 
-// Lookup table kept at module scope so V8 constant-folds table loads in the hot loop.
+// Module-level constant keeps V8 table loads specialized in the hot loop.
 const CRC_TABLE = makeTable(0xedb88320)
 
 /**
- * Updates a running IEEE CRC-32 checksum with the next chunk of bytes.
+ * Updates a running IEEE CRC-32 checksum with `bytes` and returns the new
+ * unsigned 32-bit checksum. Start from `0` for the first chunk.
  *
- * **When to use**
- *
- * Use to compute a checksum incrementally across streamed or chunked byte
- * inputs without buffering the entire payload in memory.
- *
- * **Details**
- *
- * Start from `0` and pass the returned unsigned 32-bit integer as `crc` to
- * each subsequent call. Calling `update(compute(a), b)` produces the same
- * checksum as `compute` over `a` followed by `b`.
- *
- * **Example** (Checksumming a stream of byte chunks)
+ * **Example** (Checksumming a byte stream)
  *
  * ```ts import.meta.vitest
  * import { Effect, Stream } from "effect"
@@ -41,7 +30,7 @@ const CRC_TABLE = makeTable(0xedb88320)
  * await Effect.runPromise(program) // => 0xcbf43926
  * ```
  *
- * @see {@link compute} for one-shot checksums
+ * @see {@link compute}
  *
  * @stability unstable
  * @category checksums
@@ -52,8 +41,6 @@ export const update = (crc: number, bytes: Uint8Array): number => {
   let c = ~crc
   let i = 0
   const length = bytes.length
-  // Reading whole words is faster than combining bytes, but needs aligned,
-  // little-endian words.
   if (littleEndian && length >= 64) {
     for (; ((bytes.byteOffset + i) & 3) !== 0; i++) c = t[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
     const count = Math.floor((length - i) / 16) * 4
@@ -85,33 +72,23 @@ export const update = (crc: number, bytes: Uint8Array): number => {
 }
 
 /**
- * Computes the IEEE CRC-32 checksum of `bytes` as an unsigned 32-bit integer.
+ * Computes the IEEE CRC-32 checksum of `bytes` as an unsigned 32-bit integer
+ * (equivalent to `update(0, bytes)`).
  *
- * **When to use**
- *
- * Use when the entire byte input is already in memory. For streamed or chunked
- * inputs, fold chunks with {@link update}.
- *
- * **Details**
- *
- * Equivalent to `update(0, bytes)`. Returns `0` for an empty `Uint8Array`.
- *
- * **Example** (Computing an IEEE CRC-32 checksum and S3 header)
+ * **Example** (Computing a checksum and S3 Base64 header)
  *
  * ```ts import.meta.vitest
  * import { Base64, Crc32 } from "effect/encoding"
  *
- * const bytes = new TextEncoder().encode("123456789")
- * const crc = Crc32.compute(bytes)
+ * const crc = Crc32.compute(new TextEncoder().encode("123456789"))
  * crc // => 0xcbf43926
  *
- * // Format as big-endian Base64 for S3 `x-amz-checksum-crc32`
  * const out = new Uint8Array(4)
  * new DataView(out.buffer).setUint32(0, crc, false)
  * Base64.encode(out) // => "y/Q5Jg=="
  * ```
  *
- * @see {@link update} for incremental checksums
+ * @see {@link update}
  *
  * @stability unstable
  * @category checksums
