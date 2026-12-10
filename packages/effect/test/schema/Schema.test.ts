@@ -4340,9 +4340,30 @@ Expected a value between -2147483648 and 2147483647`
     })
 
     describe("Literals keys", () => {
-      it("deduplicates repeated literal keys", () => {
-        const schema = Schema.Record(Schema.Literals(["a", "a", "b"]), Schema.Number)
-        deepStrictEqual(schema.ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b"])
+      it("rejects numeric and string names for the same property", () => {
+        for (const keys of [[1, "1"], ["1", 1], [-0, "0"], ["0", -0]] as const) {
+          assert.throws(() => Schema.Record(Schema.Literals(keys), Schema.String), /Duplicate identifier/)
+          assert.throws(
+            () => Schema.Record(Schema.Enum({ first: keys[0], second: keys[1] }), Schema.String),
+            /Duplicate identifier/
+          )
+        }
+      })
+
+      it("deduplicates identical keys while preserving distinct names", () => {
+        const first = Symbol("key")
+        const second = Symbol("key")
+        const schema = Schema.Record(
+          Schema.Union([
+            Schema.Literals(["a", "a", "b", 1, 1, "01", "Symbol(key)"]),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(first),
+            Schema.UniqueSymbol(second)
+          ]),
+          Schema.String
+        )
+        const names = ["a", "b", 1, "01", "Symbol(key)", first, second]
+        deepStrictEqual(schema.ast.propertySignatures.map((property) => property.name), names)
       })
 
       it("Record(Literals, Number)", async () => {
@@ -5193,6 +5214,17 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("StructWithRest", () => {
+    it("rejects numeric and string names shared by independent schemas", () => {
+      for (const keys of [[1, "1"], ["1", 1]] as const) {
+        const first = Schema.Record(Schema.Literal(keys[0]), Schema.String)
+        for (const value of [Schema.String, Schema.FiniteFromString]) {
+          const second = Schema.Record(Schema.Literal(keys[1]), value)
+          assert.throws(() => Schema.StructWithRest(first, [second]), /Duplicate identifier/)
+          assert.throws(() => Schema.StructWithRest(Schema.Struct({}), [first, second]), /Duplicate identifier/)
+        }
+      }
+    })
+
     it("should throw an error if there are duplicate property signatures", () => {
       throws(
         () =>
@@ -6471,6 +6503,61 @@ Expected a value between -2147483648 and 2147483647`
         `Expected a value with a length of at least 1
   at ["a"]`
       )
+    }
+  })
+
+  it("form encoders reject cycles with a SchemaError containing the field path", async () => {
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+
+    for (
+      const [schema, path] of [
+        [Schema.fromFormData(Schema.Struct({})), "self"],
+        [Schema.fromURLSearchParams(Schema.Struct({})), "self"],
+        [Schema.fromFormData(Schema.Record(Schema.String, Schema.Any)), "self[self]"]
+      ] as const
+    ) {
+      await new TestSchema.Asserts(schema).encoding().fail(cycle, `TypeError: Circular reference at ${path}`)
+    }
+
+    const array: Array<unknown> = ["a"]
+    array.push(array)
+    const child: Record<string, unknown> = {}
+    const parent = { child }
+    child.parent = parent
+
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      await encoding.fail(array, "TypeError: Circular reference at 1")
+      await encoding.fail({ items: array }, "TypeError: Circular reference at items[1]")
+      await encoding.fail(parent, "TypeError: Circular reference at child[parent]")
+    }
+  })
+
+  it.effect("form encoders allow shared objects and arrays across branches", () =>
+    Effect.gen(function*() {
+      const shared = { name: "Alice" }
+      const array = [shared]
+      const input = { a: shared, b: shared, c: array, d: array }
+      for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+        const encoded = yield* Schema.encodeUnknownEffect(schema)(input)
+        deepStrictEqual(Array.from(encoded.entries()), [
+          ["a[name]", "Alice"],
+          ["b[name]", "Alice"],
+          ["c[0][name]", "Alice"],
+          ["d[0][name]", "Alice"]
+        ])
+      }
+    }))
+
+  it("form encoders turn property access exceptions into SchemaErrors", async () => {
+    const input = {
+      get name(): string {
+        throw new Error("Cannot read name")
+      }
+    }
+    for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
+      await new TestSchema.Asserts(schema).encoding().fail(input, "Error: Cannot read name")
     }
   })
 

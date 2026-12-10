@@ -62,6 +62,8 @@ const globalEventsOf = (
             ? { top: view!.scrollY, left: view!.scrollX }
             : target === "window" && name === "resize"
             ? { width: view!.innerWidth, height: view!.innerHeight }
+            : target === "window" && name === "blur"
+            ? { within: document.hasFocus() }
             : payloadOf(
               name,
               event,

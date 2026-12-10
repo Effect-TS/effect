@@ -1,7 +1,7 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { assert, describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it, type Vitest } from "@effect/vitest"
 import {
   Cause,
   Clock,
@@ -140,9 +140,8 @@ const partitionConfig = {
 }
 
 describe("SqlRunnerStorage", () => {
-  // These tests each get an empty database on one shared container, so
-  // container startup counts against the hook timeout, not each test's.
-  it.layer(PgContainer.layer, { timeout: 120_000 })((it) => {
+  // Each test uses its own database on the shared container.
+  it.layer(PgContainer.layer, { timeout: 120_000 })("pg", (it) => {
     it.effect("bounds shard lock operations and rebuilds an unresponsive reserved connection", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
@@ -736,283 +735,322 @@ describe("SqlRunnerStorage", () => {
         ),
       60_000
     )
+    it.effect("runner migrations adopt existing tables without migration records", () =>
+      Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+
+        // Advisory-lock deployments had no locks table or migration history.
+        yield* sql`CREATE TABLE legacy_runners (
+          machine_id SERIAL PRIMARY KEY,
+          address VARCHAR(255) NOT NULL,
+          runner TEXT NOT NULL,
+          healthy BOOLEAN NOT NULL DEFAULT TRUE,
+          last_heartbeat TIMESTAMP NOT NULL DEFAULT NOW(),
+          UNIQUE(address)
+        )`
+        yield* sql`INSERT INTO legacy_runners (address, runner) VALUES ('legacy:1', 'legacy')`
+        const rows = yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`
+
+        yield* Effect.scoped(Layer.build(SqlRunnerStorage.layerMigrations({ prefix: "legacy" })))
+
+        expect(yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`).toEqual(rows)
+        expect(yield* sql`SELECT * FROM legacy_locks`).toEqual([])
+      }).pipe(Effect.provide(PgContainer.layerClientDatabase)), 60_000)
+
+    registerAdvisorySuites(it, PgContainer.layerClientDatabase)
   })
-  const backends: ReadonlyArray<readonly [string, Layer.Layer<SqlClient.SqlClient>]> = [
-    ["pg", Layer.orDie(PgContainer.layerClient)],
-    ["mysql", Layer.orDie(MysqlContainer.layerClient)],
-    ["vitess", Layer.orDie(MysqlContainer.layerClientVitess)],
-    ["sqlite", Layer.orDie(SqliteLayer)]
-  ]
-  backends.flatMap(([label, layer]) =>
-    [
-      [label, StorageLayer.pipe(Layer.provideMerge(layer), Layer.provide(ShardingConfig.layer()))],
-      [
-        label + " (no advisory)",
-        StorageLayer.pipe(
-          Layer.provideMerge(layer),
-          Layer.provide(ShardingConfig.layer({
-            shardLockDisableAdvisory: true
-          }))
-        )
-      ]
-    ] as const
-  ).forEach(([label, layer]) => {
-    // Both tests update the same runner rows.
-    it.layer(layer, {
-      concurrent: false,
-      timeout: 60000
-    })(label, (it) => {
-      it.effect("getRunners", () =>
+
+  it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
+    // MySQL timeouts are whole seconds; vtgate ignores wait_timeout, so these stay MySQL-only.
+    const shardLockExpiration = lockOperationInterval * 3
+
+    it.effect(
+      "releases a frozen runner's named shard locks after shardLockExpiration",
+      () =>
         Effect.gen(function*() {
-          const storage = yield* RunnerStorage.RunnerStorage
+          const storageA = yield* SqlRunnerStorage.make({ prefix: "frozen" })
+          const storageB = yield* SqlRunnerStorage.make({ prefix: "frozen" })
+          const shard = ShardId.make("default", 1)
 
-          const runner = Runner.make({
-            address: runnerAddress1,
-            groups: ["default"],
-            weight: 1
-          })
-          const machineId = yield* storage.register(runner, true)
-          yield* storage.register(runner, true)
-          expect(machineId).toEqual(1)
-          expect(yield* storage.getRunners).toEqual([[runner, true]])
+          expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
+          // storageA freezes: it stops refreshing, but its lock connection stays open
+          const frozenAt = yield* Clock.currentTimeMillis
+          expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([])
 
-          yield* storage.setRunnerHealth(runnerAddress1, false)
-          expect(yield* storage.getRunners).toEqual([[runner, false]])
-
-          yield* storage.unregister(runnerAddress1)
-          expect(yield* storage.getRunners).toEqual([])
-        }), { timeout: 30_000 })
-
-      it.effect("acquireShards", () =>
-        Effect.gen(function*() {
-          const storage = yield* RunnerStorage.RunnerStorage
-
-          let acquired = yield* storage.acquire(runnerAddress1, [
-            ShardId.make("default", 1),
-            ShardId.make("default", 2),
-            ShardId.make("default", 3)
-          ])
-          expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
-          acquired = yield* storage.acquire(runnerAddress1, [
-            ShardId.make("default", 1),
-            ShardId.make("default", 2),
-            ShardId.make("default", 3)
-          ])
-          expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
-          acquired = yield* storage.acquire(runnerAddress1, [ShardId.make("default", 4)])
-          expect(acquired.map((_) => _.id)).toEqual([4])
-
-          const refreshed = yield* storage.refresh(runnerAddress1, [
-            ShardId.make("default", 1),
-            ShardId.make("default", 2),
-            ShardId.make("default", 3)
-          ])
-          expect(refreshed.map((_) => _.id).sort((a, b) => a - b)).toEqual([1, 2, 3])
-
-          // smoke test release
-          yield* storage.release(runnerAddress1, ShardId.make("default", 2))
-        }))
-
-      it.effect("releases a shard reacquired after releasing all shards", () =>
-        Effect.gen(function*() {
-          const storage = yield* SqlRunnerStorage.make({})
-          const shards = [ShardId.make("default", 12)]
-
-          yield* storage.releaseAll(runnerAddress1)
-          expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
-          // Refreshing must not take the lock a second time.
-          expect(yield* storage.refresh(runnerAddress1, shards)).toEqual(shards)
-          yield* storage.release(runnerAddress1, shards[0])
-
-          const other = yield* SqlRunnerStorage.make({})
-          expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(ShardingConfig.layer({ shardLockDisableAdvisory: label.endsWith("(no advisory)") }))
-        ))
-
-      it.effect("refresh reports a shard lost after it was handed off", () =>
-        Effect.gen(function*() {
-          const storage = yield* SqlRunnerStorage.make({})
-          const other = yield* SqlRunnerStorage.make({})
-          const shards = [ShardId.make("default", 11)]
-
-          expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
-          yield* storage.release(runnerAddress1, shards[0])
-          expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
-          yield* other.release(runnerAddress2, shards[0])
-
-          // Refreshing must not take back a lock that is no longer held.
-          expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
-          expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(ShardingConfig.layer({ shardLockDisableAdvisory: label.endsWith("(no advisory)") }))
-        ))
-
-      if (label === "pg") {
-        it.effect("runner migrations adopt existing tables without migration records", () =>
-          Effect.gen(function*() {
-            const sql = yield* SqlClient.SqlClient
-
-            // Advisory-lock deployments had no locks table or migration history.
-            yield* sql`CREATE TABLE legacy_runners (
-              machine_id SERIAL PRIMARY KEY,
-              address VARCHAR(255) NOT NULL,
-              runner TEXT NOT NULL,
-              healthy BOOLEAN NOT NULL DEFAULT TRUE,
-              last_heartbeat TIMESTAMP NOT NULL DEFAULT NOW(),
-              UNIQUE(address)
-            )`
-            yield* sql`INSERT INTO legacy_runners (address, runner) VALUES ('legacy:1', 'legacy')`
-            const rows = yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`
-
-            yield* Effect.scoped(Layer.build(SqlRunnerStorage.layerMigrations({ prefix: "legacy" })))
-
-            expect(yield* sql`SELECT machine_id, address, runner, healthy FROM legacy_runners`).toEqual(rows)
-            expect(yield* sql`SELECT * FROM legacy_locks`).toEqual([])
-          }))
-      }
-
-      if (label === "vitess") {
-        it.effect(
-          "refreshes and releases idle advisory sessions under concurrent load",
-          () =>
-            Effect.forEach(Array.from({ length: 8 }, (_, i) => i), (i) =>
-              Effect.gen(function*() {
-                const storage = yield* SqlRunnerStorage.make({ prefix: `idle_load_${i}` })
-                for (let round = 0; round < 10; round++) {
-                  const shard = ShardId.make("default", round + 1)
-                  assert.deepStrictEqual(yield* storage.acquire(runnerAddress1, [shard]), [shard])
-                  // Cross vtgate's lock-heartbeat interval, not MySQL's wait_timeout
-                  // (which vtgate ignores). Each session is used sequentially.
-                  yield* Effect.sleep(5100)
-                  // Alternate the first operation after idling: refreshing first
-                  // covers the runner heartbeat without warming every release.
-                  if (round % 2 === 0) {
-                    assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [shard])
-                  }
-                  yield* storage.release(runnerAddress1, shard)
-                  assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [])
-                  yield* storage.releaseAll(runnerAddress1)
-                }
-              }).pipe(Effect.scoped), { concurrency: "unbounded" }).pipe(
-                Effect.provide(ShardingConfig.layer()),
-                TestClock.withLive
-              ),
-          120_000
-        )
-      }
-
-      if (label === "mysql" || label === "vitess") {
-        // MySQL session timeouts are whole seconds.
-        const shardLockExpiration = lockOperationInterval * 3
-
-        // vtgate ignores SET SESSION wait_timeout and keeps its own lock
-        // connection alive, so behind Vitess a frozen runner keeps its locks.
-        if (label === "mysql") {
-          it.effect(
-            "releases a frozen runner's named shard locks after shardLockExpiration",
-            () =>
-              Effect.gen(function*() {
-                const storageA = yield* SqlRunnerStorage.make({ prefix: "frozen" })
-                const storageB = yield* SqlRunnerStorage.make({ prefix: "frozen" })
-                const shard = ShardId.make("default", 1)
-
-                expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
-                // storageA freezes: it stops refreshing, but its lock connection stays open
-                const frozenAt = yield* Clock.currentTimeMillis
-                expect(yield* storageB.acquire(runnerAddress2, [shard])).toEqual([])
-
-                yield* storageB.acquire(runnerAddress2, [shard]).pipe(
-                  Effect.repeat({
-                    until: (acquired) => acquired.length > 0,
-                    schedule: Schedule.spaced(100)
-                  }),
-                  Effect.timeoutOrElse({
-                    duration: shardLockExpiration * 3,
-                    orElse: () => Effect.die("the frozen runner still holds its named shard lock")
-                  })
-                )
-                const elapsed = (yield* Clock.currentTimeMillis) - frozenAt
-                assert.isAtLeast(elapsed, shardLockExpiration * 0.9)
-                assert.isBelow(elapsed, shardLockExpiration * 2)
-              }).pipe(
-                Effect.scoped,
-                Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
-                TestClock.withLive
-              ),
-            60_000
-          )
-
-          it.effect(
-            "restores wait_timeout before returning the lock connection to the pool",
-            () =>
-              Effect.gen(function*() {
-                const sql = yield* SqlClient.SqlClient
-                const [[defaultTimeout]] = yield* sql`SELECT @@GLOBAL.wait_timeout`.values
-
-                const lockConnectionId = yield* Effect.gen(function*() {
-                  const storage = yield* SqlRunnerStorage.make({ prefix: "pooled" })
-                  const shard = ShardId.make("default", 1)
-                  expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
-                  const [[id]] = yield* sql`SELECT IS_USED_LOCK(${`pooled.${shard.toString()}`})`.values
-                  return Number(id)
-                }).pipe(Effect.scoped)
-
-                // The pool hands out the connection released last first.
-                const [[id, timeout]] = yield* sql.reserve.pipe(
-                  Effect.flatMap((conn) => conn.executeValues("SELECT CONNECTION_ID(), @@SESSION.wait_timeout", [])),
-                  Effect.scoped
-                )
-                expect(Number(id)).toEqual(lockConnectionId)
-                expect(Number(timeout)).toEqual(Number(defaultTimeout))
-              }).pipe(
-                Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
-                TestClock.withLive
-              ),
-            60_000
-          )
-        }
-
-        it.effect("acquires cleanly after a runner without shards leaves its lock connection idle", () => {
-          const logs: Array<string> = []
-          const logger = Logger.make((options) => {
-            if (options.logLevel !== "Debug" && options.logLevel !== "Trace") {
-              logs.push(Logger.formatJson.log(options))
-            }
-          })
-          return Effect.gen(function*() {
-            const storage = yield* SqlRunnerStorage.make({ prefix: "idle" })
-            const runner = Runner.make({
-              address: runnerAddress1,
-              groups: ["default"],
-              weight: 1
+          yield* storageB.acquire(runnerAddress2, [shard]).pipe(
+            Effect.repeat({
+              until: (acquired) => acquired.length > 0,
+              schedule: Schedule.spaced(100)
+            }),
+            Effect.timeoutOrElse({
+              duration: shardLockExpiration * 3,
+              orElse: () => Effect.die("the frozen runner still holds its named shard lock")
             })
-            const shard = ShardId.make("default", 1)
-
-            yield* storage.register(runner, true)
-            // the lock connection stays idle past shardLockExpiration
-            yield* Effect.sleep(shardLockExpiration * 1.5)
-
-            expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
-            expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
-            yield* storage.release(runnerAddress1, shard)
-            expect(logs).toEqual([])
-          }).pipe(
-            Effect.scoped,
-            Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
-            Effect.provide(Logger.layer([logger])),
-            TestClock.withLive
           )
-        }, 60_000)
+          const elapsed = (yield* Clock.currentTimeMillis) - frozenAt
+          assert.isAtLeast(elapsed, shardLockExpiration * 0.9)
+          assert.isBelow(elapsed, shardLockExpiration * 2)
+        }).pipe(
+          // Close storage before the client.
+          Effect.scoped,
+          Effect.provide(MysqlContainer.layerClientDatabase),
+          Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
+          TestClock.withLive
+        ),
+      60_000
+    )
+
+    it.effect(
+      "restores wait_timeout before returning the lock connection to the pool",
+      () =>
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          const [[defaultTimeout]] = yield* sql`SELECT @@GLOBAL.wait_timeout`.values
+
+          const lockConnectionId = yield* Effect.gen(function*() {
+            const storage = yield* SqlRunnerStorage.make({ prefix: "pooled" })
+            const shard = ShardId.make("default", 1)
+            expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
+            const [[id]] = yield* sql`SELECT IS_USED_LOCK(${`pooled.${shard.toString()}`})`.values
+            return Number(id)
+          }).pipe(Effect.scoped)
+
+          // The pool hands out the connection released last first.
+          const [[id, timeout]] = yield* sql.reserve.pipe(
+            Effect.flatMap((conn) => conn.executeValues("SELECT CONNECTION_ID(), @@SESSION.wait_timeout", [])),
+            Effect.scoped
+          )
+          expect(Number(id)).toEqual(lockConnectionId)
+          expect(Number(timeout)).toEqual(Number(defaultTimeout))
+        }).pipe(
+          Effect.provide(MysqlContainer.layerClientDatabase),
+          Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
+          TestClock.withLive
+        ),
+      60_000
+    )
+
+    registerIdleLockConnectionTest(it, MysqlContainer.layerClientDatabase)
+    registerAdvisorySuites(it, MysqlContainer.layerClientDatabase)
+  })
+
+  it.layer(MysqlContainer.layerVitest, { timeout: 120_000 })("vitess", (it) => {
+    it.effect(
+      "keeps advisory-lock operations unprepared and runner heartbeats off the lock connection",
+      () => {
+        const queries: Array<RecordedQuery> = []
+        return Effect.gen(function*() {
+          const shard = ShardId.make("default", 1)
+          yield* Effect.gen(function*() {
+            const storage = yield* SqlRunnerStorage.make({ prefix: "vitess_lock" })
+            assert.deepStrictEqual(yield* storage.acquire(runnerAddress1, [shard]), [shard])
+            // Cross one vtgate lock-heartbeat interval.
+            yield* Effect.sleep(5100)
+            assert.deepStrictEqual(yield* storage.refresh(runnerAddress1, [shard]), [shard])
+            yield* storage.release(runnerAddress1, shard)
+            yield* storage.releaseAll(runnerAddress1)
+          }).pipe(Effect.scoped)
+
+          const lockQueries = queries.filter((query) => !query.sql.includes("wait_timeout"))
+          for (const op of ["GET_LOCK(", "IS_USED_LOCK(", "RELEASE_LOCK(", "RELEASE_ALL_LOCKS()"]) {
+            assert.isTrue(lockQueries.some((query) => query.sql.includes(op)), `expected ${op} on lock connection`)
+          }
+          for (const query of lockQueries) {
+            assert.include(
+              ["executeUnprepared", "executeValuesUnprepared"],
+              query.method,
+              `expected unprepared execution on advisory lock connection for: ${query.sql}`
+            )
+            assert.notInclude(
+              query.sql,
+              "vitess_lock_runners",
+              `expected runner heartbeat to stay off the advisory lock connection: ${query.sql}`
+            )
+          }
+        }).pipe(
+          Effect.provide(recordReservedQueries(queries)),
+          Effect.provide(Layer.orDie(MysqlContainer.client)),
+          Effect.provide(ShardingConfig.layer()),
+          TestClock.withLive
+        )
+      },
+      60_000
+    )
+
+    registerIdleLockConnectionTest(it, MysqlContainer.client)
+    registerAdvisorySuites(it, MysqlContainer.client, MysqlContainer.clientForDatabase("unsharded"))
+  })
+
+  // sqlite ignores shardLockDisableAdvisory, so one suite suffices.
+  it.layer(makeStorageLayer(SqliteLayer), { timeout: 60_000 })("sqlite", registerCoreTests)
+})
+
+const makeStorageLayer = <E, R>(
+  client: Layer.Layer<SqlClient.SqlClient, E, R>,
+  disableAdvisory = false
+) =>
+  StorageLayer.pipe(
+    Layer.provideMerge(Layer.orDie(client)),
+    Layer.provideMerge(ShardingConfig.layer({ shardLockDisableAdvisory: disableAdvisory }))
+  )
+
+const registerAdvisorySuites = <E, R>(
+  it: Vitest.MethodsNonLive<R>,
+  advisoryClient: Layer.Layer<SqlClient.SqlClient, E, R>,
+  noAdvisoryClient: Layer.Layer<SqlClient.SqlClient, E, R> = advisoryClient
+) => {
+  for (
+    const [label, client, disableAdvisory] of [
+      ["advisory", advisoryClient, false],
+      ["no advisory", noAdvisoryClient, true]
+    ] as const
+  ) {
+    it.layer(makeStorageLayer(client, disableAdvisory), { timeout: 60_000 })(label, registerCoreTests)
+  }
+}
+
+const registerCoreTests = (
+  it: Vitest.MethodsNonLive<RunnerStorage.RunnerStorage | SqlClient.SqlClient | ShardingConfig.ShardingConfig>
+) => {
+  // Run sequentially: tests share tables within a suite.
+  it.effect("getRunners", () =>
+    Effect.gen(function*() {
+      const storage = yield* RunnerStorage.RunnerStorage
+
+      const runner = Runner.make({
+        address: runnerAddress1,
+        groups: ["default"],
+        weight: 1
+      })
+      const machineId = yield* storage.register(runner, true)
+      yield* storage.register(runner, true)
+      expect(machineId).toEqual(1)
+      expect(yield* storage.getRunners).toEqual([[runner, true]])
+
+      yield* storage.setRunnerHealth(runnerAddress1, false)
+      expect(yield* storage.getRunners).toEqual([[runner, false]])
+
+      yield* storage.unregister(runnerAddress1)
+      expect(yield* storage.getRunners).toEqual([])
+    }), { concurrent: false, timeout: 30_000 })
+
+  it.effect("acquireShards", () =>
+    Effect.gen(function*() {
+      const storage = yield* RunnerStorage.RunnerStorage
+
+      let acquired = yield* storage.acquire(runnerAddress1, [
+        ShardId.make("default", 1),
+        ShardId.make("default", 2),
+        ShardId.make("default", 3)
+      ])
+      expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
+      acquired = yield* storage.acquire(runnerAddress1, [
+        ShardId.make("default", 1),
+        ShardId.make("default", 2),
+        ShardId.make("default", 3)
+      ])
+      expect(acquired.map((_) => _.id)).toEqual([1, 2, 3])
+      acquired = yield* storage.acquire(runnerAddress1, [ShardId.make("default", 4)])
+      expect(acquired.map((_) => _.id)).toEqual([4])
+
+      const refreshed = yield* storage.refresh(runnerAddress1, [
+        ShardId.make("default", 1),
+        ShardId.make("default", 2),
+        ShardId.make("default", 3)
+      ])
+      expect(refreshed.map((_) => _.id).sort((a, b) => a - b)).toEqual([1, 2, 3])
+
+      yield* storage.release(runnerAddress1, ShardId.make("default", 2))
+    }), { concurrent: false })
+
+  it.effect("releases a shard reacquired after releasing all shards", () =>
+    Effect.gen(function*() {
+      const storage = yield* SqlRunnerStorage.make({})
+      const shards = [ShardId.make("default", 12)]
+
+      yield* storage.releaseAll(runnerAddress1)
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
+      // Refreshing must not take the lock a second time.
+      expect(yield* storage.refresh(runnerAddress1, shards)).toEqual(shards)
+      yield* storage.release(runnerAddress1, shards[0])
+
+      const other = yield* SqlRunnerStorage.make({})
+      expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
+    }).pipe(Effect.scoped), { concurrent: false })
+
+  it.effect("refresh reports a shard lost after it was handed off", () =>
+    Effect.gen(function*() {
+      const storage = yield* SqlRunnerStorage.make({})
+      const other = yield* SqlRunnerStorage.make({})
+      const shards = [ShardId.make("default", 11)]
+
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
+      yield* storage.release(runnerAddress1, shards[0])
+      expect(yield* other.acquire(runnerAddress2, shards)).toEqual(shards)
+      yield* other.release(runnerAddress2, shards[0])
+
+      // Refreshing must not take back a lock that is no longer held.
+      expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
+    }).pipe(Effect.scoped), { concurrent: false })
+}
+
+const registerIdleLockConnectionTest = <E, R>(
+  it: Vitest.MethodsNonLive<R>,
+  client: Layer.Layer<SqlClient.SqlClient, E, R>
+) => {
+  // MySQL session timeouts are whole seconds.
+  const shardLockExpiration = lockOperationInterval * 3
+
+  it.effect("acquires cleanly after a runner without shards leaves its lock connection idle", () => {
+    const logs: Array<string> = []
+    const logger = Logger.make((options) => {
+      if (options.logLevel !== "Debug" && options.logLevel !== "Trace") {
+        logs.push(Logger.formatJson.log(options))
       }
     })
-  })
-})
+    return Effect.gen(function*() {
+      const storage = yield* SqlRunnerStorage.make({ prefix: "idle" })
+      const runner = Runner.make({
+        address: runnerAddress1,
+        groups: ["default"],
+        weight: 1
+      })
+      const shard = ShardId.make("default", 1)
+
+      yield* storage.register(runner, true)
+      // the lock connection stays idle past shardLockExpiration
+      yield* Effect.sleep(shardLockExpiration * 1.5)
+
+      expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
+      expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
+      yield* storage.release(runnerAddress1, shard)
+      expect(logs).toEqual([])
+    }).pipe(
+      // Close storage before the client.
+      Effect.scoped,
+      Effect.provide(Layer.orDie(client)),
+      Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
+      Effect.provide(Logger.layer([logger])),
+      TestClock.withLive
+    )
+  }, 60_000)
+}
 
 const runnerAddress1 = RunnerAddress.make("localhost", 1234)
 const runnerAddress2 = RunnerAddress.make("localhost", 5678)
+
+type ReservedConnectionMethod =
+  | "execute"
+  | "executeRaw"
+  | "executeValues"
+  | "executeValuesUnprepared"
+  | "executeUnprepared"
+
+interface RecordedQuery {
+  readonly method: ReservedConnectionMethod
+  readonly sql: string
+}
 
 interface PartitionState {
   connectionAvailable: Latch.Latch
@@ -1142,13 +1180,67 @@ const waitUntil = Effect.fnUntraced(
 const blackholeReservedConnection = (partitioned: PartitionState, resumePending: boolean) =>
   wrapReservedConnections(partitioned, resumePending).pipe(Layer.provide(PgContainer.layerClientDatabase))
 
-// Wraps the reserved connections of the SqlClient in context.
-const wrapReservedConnections = (partitioned: PartitionState, resumePending: boolean) =>
+const interceptReserve = (
+  wrapReserve: (reserve: SqlClient.SqlClient["reserve"]) => SqlClient.SqlClient["reserve"]
+) =>
   Layer.effect(
     SqlClient.SqlClient,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const wrapConnection = (connection: SqlConnection.Connection): SqlConnection.Connection => {
+      const reserve = wrapReserve(sql.reserve)
+      let client: SqlClient.SqlClient
+      client = new Proxy(sql, {
+        get(target, property, receiver) {
+          if (property === "reserve") return reserve
+          if (property === "withoutTransforms") return () => client
+          return Reflect.get(target, property, receiver)
+        }
+      })
+      return client
+    })
+  )
+
+const recordReservedQueries = (queries: Array<RecordedQuery>) =>
+  interceptReserve((reserve) =>
+    Effect.map(reserve, (connection): SqlConnection.Connection => {
+      const record = <A, E, R>(
+        method: ReservedConnectionMethod,
+        sql: string,
+        effect: Effect.Effect<A, E, R>
+      ) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            queries.push({ method, sql })
+          }),
+          effect
+        )
+      return {
+        ...connection,
+        execute: (...args) => record("execute", args[0], connection.execute(...args)),
+        executeRaw: (...args) => record("executeRaw", args[0], connection.executeRaw(...args)),
+        executeValues: (...args) => record("executeValues", args[0], connection.executeValues(...args)),
+        executeValuesUnprepared: (...args) =>
+          record("executeValuesUnprepared", args[0], connection.executeValuesUnprepared(...args)),
+        executeUnprepared: (...args) => record("executeUnprepared", args[0], connection.executeUnprepared(...args))
+      }
+    })
+  )
+
+const wrapReservedConnections = (partitioned: PartitionState, resumePending: boolean) =>
+  interceptReserve((reserve) =>
+    Effect.andThen(
+      // Simulate an uninterruptible connection-release stall.
+      Effect.addFinalizer(() =>
+        Effect.uninterruptible(Effect.suspend(function waitForRelease(): Effect.Effect<void> {
+          if (!partitioned.blockRelease) return Effect.void
+          return Effect.andThen(
+            Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5))),
+            waitForRelease
+          )
+        }))
+      ),
+      Effect.map(reserve, (connection): SqlConnection.Connection => {
+        partitioned.reservedConnections++
         let usable = false
         const execute = <A, E extends SqlError.SqlError, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.suspend((): Effect.Effect<A, E | SqlError.SqlError, R> => {
@@ -1191,38 +1283,8 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
           executeValuesUnprepared: (...args) => execute(connection.executeValuesUnprepared(...args)),
           executeUnprepared: (...args) => execute(connection.executeUnprepared(...args))
         }
-      }
-      let client: SqlClient.SqlClient
-      client = new Proxy(sql, {
-        get(target, property, receiver) {
-          if (property === "reserve") {
-            return Effect.andThen(
-              // simulates a driver that stalls uninterruptibly while tearing
-              // down a reserved connection, so closing its scope cannot be
-              // interrupted
-              Effect.addFinalizer(() =>
-                Effect.uninterruptible(Effect.suspend(function waitForRelease(): Effect.Effect<void> {
-                  if (!partitioned.blockRelease) return Effect.void
-                  return Effect.andThen(
-                    Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5))),
-                    waitForRelease
-                  )
-                }))
-              ),
-              Effect.map(target.reserve, (connection) => {
-                partitioned.reservedConnections++
-                return wrapConnection(connection)
-              })
-            )
-          }
-          if (property === "withoutTransforms") {
-            return () => client
-          }
-          return Reflect.get(target, property, receiver)
-        }
       })
-      return client
-    })
+    )
   )
 
 const SqliteLayer = Effect.gen(function*() {

@@ -383,9 +383,10 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
         .expect(Locator.tag("output")).toHaveText("scene!,empty")
     }).pipe(Effect.provide(testLayer), Effect.scoped))
 
-  it.effect("delivers window scroll and resize payloads on BrowserHost, TestGlobalEvents and HtmlScene", () =>
+  it.effect("delivers window blur, scroll and resize payloads on BrowserHost, TestGlobalEvents and HtmlScene", () =>
     Effect.gen(function*() {
       const ViewportMessage = UiSchema.TaggedEnum({
+        Blurred: { within: Schema.Boolean },
         Scrolled: { top: Schema.Number, left: Schema.Number },
         Resized: { width: Schema.Number, height: Schema.Number }
       })
@@ -397,11 +398,16 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       }).make({
         init: (): ReadonlyArray<string> => [],
         update: {
+          Blurred: ($, { within }) => [...$.model, `blur ${within}`],
           Scrolled: ($, { left, top }) => [...$.model, `scroll ${top},${left}`],
           Resized: ($, { height, width }) => [...$.model, `resize ${width}x${height}`]
         },
         view: (h, log) => h.div(h.div.attr("id", "box"), h.output(log.join(","))),
         subscriptions: () => [
+          HtmlSubscription.onWindow(
+            "blur",
+            ({ within }: HtmlSubscription.WindowBlurPayload) => ViewportMessage.Blurred({ within: within === true })
+          ),
           HtmlSubscription.onWindow(
             "scroll",
             ({ left, top }: Html.ScrollPayload) => ViewportMessage.Scrolled({ top, left }),
@@ -414,30 +420,39 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
         ]
       })
 
+      let hasFocus = true
+      yield* stub(document, "hasFocus", () => hasFocus)
       yield* stub(window, "scrollY", 120)
       yield* stub(window, "scrollX", 40)
       yield* stub(window, "innerWidth", 1280)
       yield* stub(window, "innerHeight", 720)
       const browser = yield* BrowserHost.mountEffect(Viewport, {}, yield* container)
       yield* tick
+      window.dispatchEvent(new FocusEvent("blur"))
+      hasFocus = false
+      window.dispatchEvent(new FocusEvent("blur"))
       byId("box").dispatchEvent(new Event("scroll"))
       document.dispatchEvent(new Event("scroll", { bubbles: true }))
       window.dispatchEvent(new Event("resize"))
       yield* tick
-      assert.deepStrictEqual(browser.model(), ["scroll 120,40", "resize 1280x720"])
+      assert.deepStrictEqual(browser.model(), ["blur true", "blur false", "scroll 120,40", "resize 1280x720"])
 
       const root = yield* TestHost.mount(Viewport, {})
       yield* TestHost.settle
+      yield* TestGlobalEvents.fire("window", "blur")
+      yield* TestGlobalEvents.fire("window", "blur", { within: true })
       assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll", { top: 400 }))
       yield* TestGlobalEvents.fire("window", "resize", { width: 800 })
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["scroll 400,0", "resize 800x0"])
+      assert.deepStrictEqual(root.model(), ["blur false", "blur true", "scroll 400,0", "resize 800x0"])
 
       const scene = yield* HtmlScene.make(Viewport, {})
       scene
+        .fireWindow("blur")
+        .fireWindow("blur", { within: true })
         .fireWindow("scroll", { left: 25 }).expectDefaultPrevented(false)
         .fireWindow("resize", { height: 900 })
-        .expect(Locator.tag("output")).toHaveText("scroll 0,25,resize 0x900")
+        .expect(Locator.tag("output")).toHaveText("blur false,blur true,scroll 0,25,resize 0x900")
     }).pipe(Effect.provide(testLayer), Effect.scoped))
 })
 

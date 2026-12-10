@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { DateTime, Effect, Option, Result, SchemaGetter, SchemaIssue } from "effect"
+import { DateTime, Effect, Option, Predicate, Result, SchemaGetter, SchemaIssue } from "effect"
 import { assertSome, deepStrictEqual } from "../utils/assert.ts"
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
@@ -17,6 +17,33 @@ function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
 }
 
 describe("SchemaGetter", () => {
+  it("collectBracketPathEntries rejects cycles with the field path", () => {
+    const collect = SchemaGetter.collectBracketPathEntries(Predicate.isString)
+    const object: Record<string, unknown> = {}
+    object.self = object
+    assert.throws(() => collect(object), TypeError, "Circular reference at self")
+
+    const leafArray = Object.assign(["a"], { self: null as unknown })
+    leafArray.self = leafArray
+    assert.throws(() => collect(leafArray), TypeError, "Circular reference at self")
+  })
+
+  it.effect("form encoding errors respect reportInput", () =>
+    Effect.gen(function*() {
+      const input: Record<string, unknown> = {}
+      input.self = input
+      for (const reportInput of [false, true]) {
+        const issue = yield* SchemaGetter.run(SchemaGetter.encodeFormData(), Option.some(input), {
+          reportInput
+        }).pipe(Effect.flip)
+        assert.instanceOf(issue, SchemaIssue.InvalidValue)
+        assert.strictEqual(SchemaIssue.hasInput(issue), reportInput)
+        if (SchemaIssue.hasInput(issue)) {
+          assert.strictEqual(issue.input, input)
+        }
+      }
+    }))
+
   it.effect("BigInt rejects invalid strings and numbers with InvalidValue", () =>
     Effect.gen(function*() {
       const getter = SchemaGetter.BigInt()

@@ -135,6 +135,43 @@ describe("stack capture", { concurrent: false }, () => {
     assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
+  it("data-last withSpan honors captureStackTrace options", () => {
+    const run = (
+      make: () => (self: typeof References.CurrentStackFrame) => Effect.Effect<References.StackFrame | undefined>
+    ) => {
+      let frame: References.StackFrame | undefined
+      const errors = countErrors(() => {
+        frame = Effect.runSync(make()(References.CurrentStackFrame))
+      })
+      return { frame, errors }
+    }
+
+    assert.strictEqual(run(() => Effect.withSpan("default")).errors, 1)
+
+    for (
+      const make of [
+        () => Effect.withSpan("disabled", { captureStackTrace: false }),
+        () => Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false })
+      ]
+    ) {
+      const { errors, frame } = run(make)
+      assert.strictEqual(errors, 0)
+      assert.isUndefined(frame?.stack())
+    }
+
+    let attributeReads = 0
+    const wrap = Effect.withSpan("lazy", {
+      get attributes() {
+        attributeReads++
+        return { key: "value" }
+      }
+    })
+    assert.strictEqual(attributeReads, 0)
+    const frame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
+    assert.isTrue(attributeReads > 0)
+    assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+  })
+
   it("atom labels format the location once, on first read", () => {
     const [[labeled, serializable], stackReads] = countStackReads(() =>
       [
@@ -163,5 +200,45 @@ describe("stack capture", { concurrent: false }, () => {
     )
     assert.strictEqual(count, 0)
     assert.deepStrictEqual(labels, [["counter", ""], ["count", ""]])
+  })
+
+  it("continuations mark stack frames directly without internalCall", () => {
+    const capture = () => new Error().stack ?? ""
+    const handlers = { onSuccess: capture, onFailure: capture }
+    const success = /~effect\/Effect\/successCont/
+    const failure = /~effect\/Effect\/failureCont/
+    for (
+      const [effect, marker] of [
+        [Effect.map(Effect.succeed(1), capture), success],
+        [Effect.match(Effect.succeed(1), handlers), success],
+        [Effect.match(Effect.fail("error"), handlers), failure],
+        [Effect.matchCause(Effect.fail("error"), handlers), failure]
+      ] as const
+    ) {
+      const stack = Effect.runSync(effect)
+      assert.match(stack, marker)
+      assert.notMatch(stack, /~effect\/Utils\/internal/)
+    }
+  })
+
+  it("continuations fall back to internalCall when the load-time stack format is unrecognized", async () => {
+    const original = globalThis.Error
+    vi.resetModules()
+    globalThis.Error = new Proxy(original, {
+      construct(target, args, newTarget) {
+        const error = Reflect.construct(target, args, newTarget)
+        error.stack = "Error\n    at unknown"
+        return error
+      }
+    })
+    let EffectMod: typeof Effect
+    try {
+      EffectMod = await import("effect/Effect")
+    } finally {
+      globalThis.Error = original
+      vi.resetModules()
+    }
+    const stack = EffectMod.runSync(EffectMod.map(EffectMod.succeed(1), () => new Error().stack ?? ""))
+    assert.match(stack, /~effect\/Utils\/internal/)
   })
 })

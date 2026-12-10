@@ -197,7 +197,7 @@ export const toHttpEffectWebsocket: Effect.Effect<
   never,
   Scope | RpcSerialization.RpcSerialization | Sharding.Sharding | MessageStorage
 > = Effect.gen(function*() {
-  const { httpEffect, protocol } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket
+  const { httpEffect, protocol } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket()
   const handlers = yield* Layer.build(RunnerServer.layerHandlers).pipe(
     Effect.provideService(RpcServer.Protocol, protocol)
   )

@@ -552,6 +552,8 @@ type ViewportFact =
   | "LeftViewport"
   | "TappedViewport"
   | "PressedOutside"
+  | "FocusedWindow"
+  | "BlurredWindow"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -726,6 +728,14 @@ const TrackViewport = Mount.makeStream(
           if (closing !== null) passOn(closing)
           else if (node.querySelector(focusable) === null) leave()
         }
+        // Hiding from an iframe sends no blur, and returning to one sends no
+        // focus (with Chromium updating `hasFocus()` on the next frame).
+        const frame = frameOf(document.defaultView)
+        const checkFocus = () => Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
+        const onVisibilityChange = () => {
+          checkFocus()
+          frame(checkFocus)
+        }
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             unkeep = topLayer ? keepOnTop(node) : () => {}
@@ -759,6 +769,7 @@ const TrackViewport = Mount.makeStream(
             node.addEventListener("click", onClick, { capture: true, signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
+            document.addEventListener("visibilitychange", onVisibilityChange, { signal })
             return () => {
               unkeep()
               observer.disconnect()
@@ -782,10 +793,13 @@ const TrackViewport = Mount.makeStream(
     )
 )
 
-// The timers pause while the window is blurred or the page is hidden.
+// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
-  HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
+  HtmlSubscription.onWindow(
+    "blur",
+    ({ within }) => (within ? ToastProviderMessage.FocusedWindow() : ToastProviderMessage.BlurredWindow())
+  ),
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
