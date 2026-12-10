@@ -164,24 +164,20 @@ export const empty: HttpClientRequest = makeWith(
 )
 
 /**
- * Creates a request constructor for the specified HTTP method.
+ * Creates a request constructor for the specified HTTP method, including
+ * extension methods supported by the selected transport.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const make = <M extends HttpMethod>(
+export const make = <M extends string>(
   method: M
-) =>
-(
-  url: string | URL,
-  options?: Options.NoUrl | undefined
-): HttpClientRequest =>
-  modify(empty, {
-    method,
-    url,
-    ...(options ?? undefined)
-  })
+) => {
+  const base = setRequestMethod(empty, method)
+  return (url: string | URL, options?: Options.NoUrl | undefined): HttpClientRequest =>
+    modify(base, { url, ...options })
+}
 
 /**
  * Creates a `GET` request for the specified URL.
@@ -322,11 +318,11 @@ export const modify: {
 export const setMethod: {
   (method: HttpMethod): (self: HttpClientRequest) => HttpClientRequest
   (self: HttpClientRequest, method: HttpMethod): HttpClientRequest
-} = dual(
-  2,
-  (self: HttpClientRequest, method: HttpMethod): HttpClientRequest =>
-    makeWith(method, self.url, self.urlParams, self.hash, self.headers, self.body)
-)
+} = dual(2, setRequestMethod)
+
+function setRequestMethod(self: HttpClientRequest, method: string): HttpClientRequest {
+  return makeWith(method, self.url, self.urlParams, self.hash, self.headers, self.body)
+}
 
 /**
  * Sets a single request header, replacing any existing value for that header.

@@ -1067,6 +1067,7 @@ function safeDecodeURIComponent(uriComponent: string) {
 const httpMethods = [
   "ACL",
   "BIND",
+  "BREW",
   "CHECKOUT",
   "CONNECT",
   "COPY",
@@ -1099,5 +1100,6 @@ const httpMethods = [
   "UNBIND",
   "UNLINK",
   "UNLOCK",
-  "UNSUBSCRIBE"
+  "UNSUBSCRIBE",
+  "WHEN"
 ] as const

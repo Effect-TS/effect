@@ -10,6 +10,7 @@ import {
   Cookies,
   FetchHttpClient,
   Headers,
+  Htcpcp,
   HttpBody,
   HttpClient,
   HttpClientRequest,
@@ -2609,6 +2610,21 @@ describeHttpServerProtocol(
     Layer.provideMerge(NodeHttpServer.layerServer(() => Http2.createServer(), { port: 0 }))
   )
 )
+
+it.live("serves HTCPCP extension methods over HTTP/2", () =>
+  Effect.gen(function*() {
+    const appliance = Htcpcp.makeHandler({
+      coffee: ({ command }) => Effect.succeed(HttpServerResponse.text(command)),
+      when: () => Effect.succeed(HttpServerResponse.text("enough"))
+    })
+    yield* HttpServer.serveEffect(HttpServerRequest.HttpServerRequest.use(appliance))
+    const brew = yield* HttpClient.execute(Htcpcp.brew("/", { beverage: "coffee", command: "start" }))
+    assert.strictEqual(yield* brew.text, "start")
+    const when = yield* HttpClient.execute(Htcpcp.when("/"))
+    assert.strictEqual(yield* when.text, "enough")
+  }).pipe(
+    Effect.provide(layerHttp2Secure(NodeHttpClient.layerUndiciOptions({ allowH2: true, connect: { ca: tlsCert } })))
+  ))
 describeHttpServerProtocol("HTTP/2 over TLS", layerHttp2Secure(layerHttp2Client({ ca: tlsCert })))
 describeHttpServerProtocol(
   "HTTP/2 on an allowHTTP1 server",
