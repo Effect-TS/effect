@@ -1871,6 +1871,50 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(new C(1), new C(1)))
       assert.isFalse(Equal.equals(new C(1), new C(2)))
     }
+    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: "Headers" }, { [Symbol.toStringTag]: "Headers" }))
+    const taggedProto = { [Symbol.toStringTag]: "Headers" }
+    assert.isTrue(Equal.equals(Object.create(taggedProto), Object.create(taggedProto)))
+    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: Symbol.iterator }, { [Symbol.toStringTag]: Symbol.iterator }))
+
+    const readOnceTag = (proto: object = Object.prototype) => {
+      let reads = 0
+      return Object.defineProperty(Object.create(proto), Symbol.toStringTag, {
+        enumerable: true,
+        get() {
+          if (reads++ > 0) throw new Error("read twice")
+          return "Record"
+        }
+      })
+    }
+    assert.isTrue(Equal.equals(readOnceTag(), { [Symbol.toStringTag]: "Record" }))
+    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: "Record" }, readOnceTag()))
+    const recordProto = {}
+    const makeRecordTagged = () => Object.assign(Object.create(recordProto), { [Symbol.toStringTag]: "Record" })
+    assert.isTrue(Equal.equals(readOnceTag(recordProto), makeRecordTagged()))
+    assert.isTrue(Equal.equals(makeRecordTagged(), readOnceTag(recordProto)))
+
+    const tagStrings = new WeakMap<object, string>()
+    const yielded = new WeakMap<object, number>()
+    class TagObject {
+      toString() {
+        return tagStrings.get(this) ?? ""
+      }
+    }
+    class CoercedTagged {
+      append() {}
+      *[Symbol.iterator]() {
+        yield yielded.get(this)
+      }
+    }
+    const makeCoerced = (label: string, value: number) => {
+      const tag = new TagObject()
+      tagStrings.set(tag, label)
+      const instance = Object.assign(new CoercedTagged(), { [Symbol.toStringTag]: tag })
+      yielded.set(instance, value)
+      return instance
+    }
+    assert.isTrue(Equal.equals(makeCoerced("Headers", 1), makeCoerced("Record", 2)))
+    assert.isTrue(Equal.equals(makeCoerced("Record", 2), makeCoerced("Headers", 1)))
     assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
     assert.isFalse(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=2")))
 

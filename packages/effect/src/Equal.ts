@@ -339,18 +339,35 @@ function compareRecords(
 ): boolean {
   const selfKeys = getAllObjectKeys(self)
   const thatKeys = getAllObjectKeys(that)
+  const selfIsSet = selfKeys instanceof Set
   const thatIsSet = thatKeys instanceof Set
-  if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) {
+  if ((selfIsSet ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) {
     return false
   }
+  let tag: unknown
+  let iter: unknown
   for (const key of selfKeys) {
-    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) {
+    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key))) {
       return false
     }
+    const a = self[key]
+    const b = that[key]
+    if (!compareBoth(a, b)) {
+      return false
+    }
+    if (key === Symbol.toStringTag) tag = a
+    if (key === Symbol.iterator && a === b) iter = a
   }
   // These keep their entries in internal slots.
-  return !/^(URLSearchParams|Headers|FormData)$/.test(self[Symbol.toStringTag] as string) ||
-    compareArrays([...self as any], [...that as any])
+  return !(
+    selfIsSet &&
+    thatIsSet &&
+    typeof iter === "function" &&
+    typeof tag === "string" &&
+    selfKeys.has("append") &&
+    /^(URLSearchParams|Headers|FormData)$/.test(tag)
+  ) ||
+    compareArrays([...(iter as () => Iterable<unknown>).call(self)], [...(iter as () => Iterable<unknown>).call(that)])
 }
 
 // Match items one-to-one within equal-hash groups.
