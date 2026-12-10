@@ -54,19 +54,6 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
    * Try to acquire the given shard ids for processing.
    *
    * It returns an array of shards it was able to acquire.
-   *
-   * `Sharding` interrupts an acquisition still running after
-   * `shardLockExpiration`. Once the call ends, it releases the shards the call
-   * returned, or every requested shard if the call failed or was interrupted.
-   * If acquisitions keep failing past `shardLockExpiration`, or too many
-   * interrupted acquisitions never end, the runner unregisters so peers can
-   * take its shards.
-   *
-   * A storage whose lock operation can outlive the call, as in
-   * `SqlRunnerStorage`, must run a later `release` or `releaseAll` after that
-   * operation settles. If the driver ends a write while its outcome is still
-   * unknown, or the operation never settles, a lock it took is held until
-   * `shardLockExpiration` elapses or its session ends.
    */
   readonly acquire: (
     address: RunnerAddress,
@@ -75,16 +62,13 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
 
   /**
    * Refresh the locks owned by the given runner and write its heartbeat,
-   * returning the shards still locked. Empty refreshes must take the same path
-   * and cost as non-empty ones, since `Sharding` uses their success to detect
-   * lock recovery.
+   * returning the shards still locked. `Sharding` treats a successful empty
+   * refresh as proof that lock storage has recovered, so an empty refresh must
+   * not be cheaper than a non-empty one.
    *
-   * With `heartbeat: false`, only the given shards' locks are refreshed.
-   * `Sharding` uses this to check ownership before storing the final reply of
-   * a persisted request, possibly inside that request's transaction and from
-   * many fibers at once, so it must not need a second pooled connection. The
-   * result must come from a read that started after the call. Wrappers must
-   * forward `options`.
+   * With `heartbeat: false` only the locks are refreshed. `Sharding` passes
+   * it when checking a shard before storing a persisted reply, so wrappers
+   * must forward `options`.
    */
   readonly refresh: (
     address: RunnerAddress,
@@ -145,9 +129,8 @@ export interface Encoded {
   ) => Effect.Effect<Array<string>, PersistenceError>
 
   /**
-   * Refresh the lock on the given shards and write the runner's heartbeat,
-   * returning the shards still locked. Empty refreshes and `heartbeat: false`
-   * follow the contract described on `RunnerStorage`.
+   * Refresh the lock on the given shards, returning the shards that were
+   * successfully locked. `options` follows `RunnerStorage.refresh`.
    */
   readonly refresh: (
     address: string,

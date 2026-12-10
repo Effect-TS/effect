@@ -22,7 +22,7 @@ import * as Equal from "../Equal.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as FiberMap from "../FiberMap.ts"
-import { constant, constFalse, flow } from "../Function.ts"
+import { constant, flow } from "../Function.ts"
 import * as HashRing from "../HashRing.ts"
 import * as InternalRecord from "../internal/record.ts"
 import * as Latch from "../Latch.ts"
@@ -288,13 +288,12 @@ const make = Effect.gen(function*() {
   const selfShards = MutableHashSet.empty<ShardId>()
   // open while shard lock storage is healthy
   const shardLocksHealthyLatch = Latch.makeUnsafe(true)
-  // Set on the first failed refresh and cleared on the next successful one.
+  // Empty liveness probes do not prove that the lock connection has recovered.
   let shardLocksFailingSince: number | undefined
   const shardLockExpirationMillis = Duration.toMillis(config.shardLockExpiration)
-  const isExpired = (since: number | undefined) =>
-    since !== undefined && clock.currentTimeMillisUnsafe() - since >= shardLockExpirationMillis
-  let acquisitionsUnavailable = constFalse
-  const shardLocksUnavailable = () => isExpired(shardLocksFailingSince) || acquisitionsUnavailable()
+  const shardLocksExpired = () =>
+    shardLocksFailingSince !== undefined &&
+    clock.currentTimeMillisUnsafe() - shardLocksFailingSince >= shardLockExpirationMillis
 
   // the active shards are the ones that we have acquired the lock for
   const acquiredShards = MutableHashSet.empty<ShardId>()
@@ -319,7 +318,6 @@ const make = Effect.gen(function*() {
   // `acquiredShards` to `releasingShards`. Shards acquired during the refresh
   // are absent from its response, so only the refreshed ones are considered.
   const releaseLostShards = (refreshed: ReadonlyArray<ShardId>, acquired: ReadonlyArray<ShardId>) => {
-    let lost = false
     for (const shardId of refreshed) {
       if (
         MutableHashSet.has(acquiredShards, shardId) &&
@@ -327,13 +325,10 @@ const make = Effect.gen(function*() {
       ) {
         MutableHashSet.remove(acquiredShards, shardId)
         MutableHashSet.add(releasingShards, shardId)
-        lost = true
       }
     }
-    if (lost) {
-      updateShardGauges()
-      activeShardsLatch.openUnsafe()
-    }
+    updateShardGauges()
+    if (MutableHashSet.size(releasingShards) > 0) activeShardsLatch.openUnsafe()
   }
   // open once shutdown starts handing every shard off
   const handoffLatch = Latch.makeUnsafe(false)
@@ -475,10 +470,8 @@ const make = Effect.gen(function*() {
           interrupt: MutableRef.get(isShutdown)
         })
       }
-      // wake the acquisition loop for a handoff, an abandoned acquisition, or a probe
-      if (handoffLatch.isOpen() || abandonedAcquisitions.size > 0 || acquireFailure !== undefined) {
-        activeShardsLatch.openUnsafe()
-      }
+      // let the acquisition loop check whether the handoff has finished
+      if (handoffLatch.isOpen()) activeShardsLatch.openUnsafe()
     })
     const retryShardRelease =
       (annotations: { readonly fiber: string; readonly shardId?: ShardId }) =>
@@ -601,125 +594,6 @@ const make = Effect.gen(function*() {
       }
     })
 
-    // Records the shards an acquisition took. Shards acquired while lock
-    // storage is unhealthy or a forced release is pending join the bulk release,
-    // and shards no longer assigned here are released.
-    const recordAcquired = Effect.fnUntraced(function*(acquired: ReadonlyArray<ShardId>) {
-      if (acquired.length === 0) return
-      yield* storage.resetShards(acquired).pipe(
-        Effect.ignore,
-        Effect.timeoutOption(shardLockInterval)
-      )
-      const bulkRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
-      const joinsPending = MutableHashSet.size(pendingRunners) > 0
-      for (const shardId of acquired) {
-        if (
-          bulkRelease ||
-          joinsPending ||
-          MutableHashSet.has(releasingShards, shardId) ||
-          !MutableHashSet.has(selfShards, shardId)
-        ) {
-          MutableHashSet.add(releasingShards, shardId)
-          if (bulkRelease) MutableHashSet.add(forceReleasingShards, shardId)
-        } else {
-          MutableHashSet.add(acquiredShards, shardId)
-        }
-      }
-      updateShardGauges()
-      yield* notifyShardLockWaiters
-      yield* storageReadLatch.open
-      yield* Effect.forkIn(syncSingletons, shardingScope)
-    })
-
-    // Shards whose `acquire` failed, so storage may hold their lock. Released
-    // once they leave `selfShards`, on handoff, or with a bulk release.
-    const uncertainShards = MutableHashSet.empty<ShardId>()
-    const shardLockIntervalMillis = Duration.toMillis(shardLockInterval)
-    // A runner whose acquisitions keep failing, or leave this many abandoned
-    // calls running, withdraws so peers can take its shards while its
-    // heartbeats still succeed.
-    const maxAbandonedAcquisitions = 2
-    let acquireFailure: {
-      readonly since: number
-      readonly probeShards: MutableHashSet.MutableHashSet<ShardId>
-      lastProbeAt: number
-      withdrawalLogged: boolean
-    } | undefined
-    const recordAcquireFailure = (shardIds: ReadonlyArray<ShardId>) => {
-      const now = clock.currentTimeMillisUnsafe()
-      if (acquireFailure) {
-        acquireFailure.lastProbeAt = now
-        for (const shardId of shardIds) MutableHashSet.add(acquireFailure.probeShards, shardId)
-      } else if (shardIds.length > 0) {
-        acquireFailure = {
-          since: now,
-          probeShards: MutableHashSet.fromIterable(shardIds),
-          lastProbeAt: now,
-          withdrawalLogged: false
-        }
-      }
-    }
-    const completeAcquisition = Effect.fnUntraced(function*(
-      exit: Exit.Exit<ReadonlyArray<ShardId>, PersistenceError>,
-      shardIds: ReadonlyArray<ShardId>
-    ) {
-      if (Exit.isSuccess(exit)) {
-        for (const shardId of exit.value) MutableHashSet.remove(uncertainShards, shardId)
-        acquireFailure = undefined
-        yield* recordAcquired(exit.value)
-      } else {
-        for (const shardId of shardIds) {
-          if (!MutableHashSet.has(acquiredShards, shardId)) {
-            MutableHashSet.add(uncertainShards, shardId)
-          }
-        }
-        if (!Cause.hasInterruptsOnly(exit.cause)) {
-          recordAcquireFailure(shardIds)
-          yield* Effect.logWarning("Could not acquire shards", exit.cause)
-        }
-      }
-    })
-
-    // An acquisition that outlived the wait for it. It is recorded when it
-    // ends, and no other acquisition starts before then.
-    let pendingAcquisition: {
-      readonly fiber: Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError>
-      readonly shardIds: ReadonlyArray<ShardId>
-      readonly startedAt: number
-    } | undefined
-    // Acquisitions still running shardLockExpiration after they started, with
-    // the shards they asked for. They are interrupted and stop blocking new
-    // acquisitions, so a hung acquire cannot keep this runner from its shards.
-    const abandonedAcquisitions = new Map<
-      Fiber.Fiber<ReadonlyArray<ShardId>, PersistenceError>,
-      ReadonlyArray<ShardId>
-    >()
-    acquisitionsUnavailable = () =>
-      abandonedAcquisitions.size >= maxAbandonedAcquisitions || isExpired(acquireFailure?.since)
-    // Once an abandoned acquisition has ended, releases the shards it took, or
-    // all it asked for if it failed, except those this runner recorded since.
-    // Waiting for the end orders the release after any lock the call took. It
-    // runs while no other acquisition is pending and none of the shards is
-    // being released, so it cannot drop a lock a newer acquisition recorded.
-    const releaseAbandonedAcquisitions = () => {
-      let released = false
-      for (const [fiber, requested] of abandonedAcquisitions) {
-        const exit = fiber.pollUnsafe()
-        if (!exit) continue
-        const shardIds = (Exit.isSuccess(exit) ? exit.value : requested).filter((shardId) =>
-          !MutableHashSet.has(acquiredShards, shardId)
-        )
-        if (shardIds.some((shardId) => MutableHashSet.has(releasingShards, shardId))) continue
-        abandonedAcquisitions.delete(fiber)
-        for (const shardId of shardIds) {
-          MutableHashSet.add(releasingShards, shardId)
-          released = true
-        }
-      }
-      if (released) updateShardGauges()
-      return released
-    }
-
     yield* Effect.gen(function*() {
       yield* singletonsReady.await
       activeShardsLatch.openUnsafe()
@@ -728,13 +602,6 @@ const make = Effect.gen(function*() {
         yield* activeShardsLatch.await
         activeShardsLatch.closeUnsafe()
 
-        const pending = pendingAcquisition
-        const finished = pending?.fiber.pollUnsafe()
-        if (pending && finished) {
-          pendingAcquisition = undefined
-          yield* completeAcquisition(finished, pending.shardIds)
-        }
-
         // if a shard is no longer assigned to this runner, or the runner is
         // handing every shard off, we release it
         const handingOff = handoffLatch.isOpen()
@@ -742,17 +609,6 @@ const make = Effect.gen(function*() {
           if (!handingOff && MutableHashSet.has(selfShards, shardId)) continue
           MutableHashSet.remove(acquiredShards, shardId)
           MutableHashSet.add(releasingShards, shardId)
-        }
-        const releaseUncertainBulk = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
-        for (const shardId of uncertainShards) {
-          if (MutableHashSet.has(acquiredShards, shardId)) {
-            MutableHashSet.remove(uncertainShards, shardId)
-            continue
-          }
-          if (!handingOff && !releaseUncertainBulk && MutableHashSet.has(selfShards, shardId)) continue
-          MutableHashSet.remove(uncertainShards, shardId)
-          MutableHashSet.add(releasingShards, shardId)
-          if (releaseUncertainBulk) MutableHashSet.add(forceReleasingShards, shardId)
         }
         updateShardGauges()
 
@@ -784,93 +640,56 @@ const make = Effect.gen(function*() {
           continue
         }
 
-        if (pendingAcquisition) {
-          if (clock.currentTimeMillisUnsafe() - pendingAcquisition.startedAt < shardLockExpirationMillis) {
-            continue
-          }
-          const { fiber, shardIds } = pendingAcquisition
-          pendingAcquisition = undefined
-          abandonedAcquisitions.set(fiber, shardIds)
-          recordAcquireFailure(shardIds)
-          // A storage may ignore the interruption, so request it without waiting.
-          fiber.interruptUnsafe()
-        }
-
-        // Shards released here are skipped below and released on the next pass.
-        if (abandonedAcquisitions.size > 0 && releaseAbandonedAcquisitions()) {
-          activeShardsLatch.openUnsafe()
-        }
-
-        const expired = isExpired(acquireFailure?.since)
-        const exhausted = abandonedAcquisitions.size >= maxAbandonedAcquisitions
-        if (exhausted || expired) {
-          if (acquireFailure && !acquireFailure.withdrawalLogged) {
-            acquireFailure.withdrawalLogged = true
-            yield* Effect.logError(
-              "Shard acquisitions stopped making progress; withdrawing runner from shard assignments"
-            )
-          }
-          // While withdrawn, probe every failed shard together at the lock
-          // interval, so the runner re-registers only once all of them can be
-          // acquired again.
-          let probeReleasing = false
-          if (expired) {
-            for (const shardId of acquireFailure!.probeShards) {
-              if (MutableHashSet.has(releasingShards, shardId)) {
-                probeReleasing = true
-                break
-              }
-            }
-          }
-          if (
-            exhausted ||
-            probeReleasing ||
-            clock.currentTimeMillisUnsafe() - acquireFailure!.lastProbeAt < shardLockIntervalMillis
-          ) {
-            continue
-          }
-        }
-
         // if a shard has been assigned to this runner, we acquire it
-        const unacquiredShards: Array<ShardId> = []
-        for (const shardId of expired ? acquireFailure!.probeShards : selfShards) {
+        const unacquiredShards = MutableHashSet.empty<ShardId>()
+        for (const shardId of selfShards) {
           if (MutableHashSet.has(acquiredShards, shardId) || MutableHashSet.has(releasingShards, shardId)) continue
-          unacquiredShards.push(shardId)
+          MutableHashSet.add(unacquiredShards, shardId)
         }
 
-        if (unacquiredShards.length === 0) {
-          if (!expired) acquireFailure = undefined
+        if (MutableHashSet.size(unacquiredShards) === 0) {
           continue
         }
-        if (expired) {
-          acquireFailure!.lastProbeAt = clock.currentTimeMillisUnsafe()
-        }
 
-        // Time out the wait, not the acquisition, so a lock taken after the
-        // timeout is still recorded.
-        const acquisition = yield* Effect.forkIn(runnerStorage.acquire(selfAddress, unacquiredShards), shardingScope, {
-          startImmediately: true
-        })
-        const oexit = yield* Fiber.await(acquisition).pipe(Effect.timeoutOption(shardLockInterval))
-        if (Option.isNone(oexit)) {
-          pendingAcquisition = {
-            fiber: acquisition,
-            shardIds: unacquiredShards,
-            startedAt: clock.currentTimeMillisUnsafe()
-          }
-          acquisition.addObserver(() => activeShardsLatch.openUnsafe())
+        const oacquired = yield* runnerStorage.acquire(selfAddress, unacquiredShards).pipe(
+          Effect.timeoutOption(shardLockInterval)
+        )
+        if (Option.isNone(oacquired)) {
           activeShardsLatch.openUnsafe()
           continue
         }
-        yield* completeAcquisition(oexit.value, unacquiredShards)
-        if (Exit.isFailure(oexit.value)) {
-          if (unacquiredShards.every((shardId) => MutableHashSet.has(selfShards, shardId))) {
-            yield* Effect.sleep(config.entityMessagePollInterval)
+
+        const acquired = oacquired.value
+        yield* storage.resetShards(acquired).pipe(
+          Effect.ignore,
+          Effect.timeoutOption(shardLockInterval)
+        )
+        // A forced release or a pending join can begin while `acquire` is in
+        // flight, so re-check both. Shards locked meanwhile are released
+        // without running anything on them, together when the release is forced.
+        const forcedRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
+        const joinsPending = MutableHashSet.size(pendingRunners) > 0
+        for (const shardId of acquired) {
+          if (
+            forcedRelease ||
+            joinsPending ||
+            MutableHashSet.has(releasingShards, shardId) ||
+            !MutableHashSet.has(selfShards, shardId)
+          ) {
+            MutableHashSet.add(releasingShards, shardId)
+            if (forcedRelease) MutableHashSet.add(forceReleasingShards, shardId)
+            continue
           }
-        } else if (MutableHashSet.size(releasingShards) === 0) {
-          // the shutdown handoff releases the shards acquired here without waiting
-          yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
+          MutableHashSet.add(acquiredShards, shardId)
         }
+        updateShardGauges()
+        if (acquired.length > 0) {
+          yield* notifyShardLockWaiters
+          yield* storageReadLatch.open
+          yield* Effect.forkIn(syncSingletons, shardingScope)
+        }
+        // the shutdown handoff releases the shards acquired here without waiting
+        yield* Effect.raceFirst(Effect.sleep(1000), handoffLatch.await)
         activeShardsLatch.openUnsafe()
       }
     }).pipe(
@@ -887,14 +706,11 @@ const make = Effect.gen(function*() {
     const markShardLocksUnhealthy = (cause: Cause.Cause<unknown>) =>
       Effect.suspend(() => {
         shardLocksFailingSince ??= clock.currentTimeMillisUnsafe()
-        if (!shardLocksHealthyLatch.closeUnsafe()) {
-          return Effect.logWarning("Shard lock storage is still unhealthy", cause)
-        }
+        if (!shardLocksHealthyLatch.closeUnsafe()) return Effect.void
 
-        const affectedShards = MutableHashSet.fromIterable([...acquiredShards, ...releasingShards, ...uncertainShards])
+        const affectedShards = MutableHashSet.fromIterable([...acquiredShards, ...releasingShards])
         MutableHashSet.clear(selfShards)
         MutableHashSet.clear(acquiredShards)
-        MutableHashSet.clear(uncertainShards)
         for (const shardId of affectedShards) {
           MutableHashSet.add(releasingShards, shardId)
           MutableHashSet.add(forceReleasingShards, shardId)
@@ -913,7 +729,6 @@ const make = Effect.gen(function*() {
       })
 
     const markShardLocksHealthy = Effect.suspend(() => {
-      shardLocksFailingSince = undefined
       if (!shardLocksHealthyLatch.openUnsafe()) return Effect.void
 
       MutableHashSet.clear(selfShards)
@@ -930,7 +745,10 @@ const make = Effect.gen(function*() {
       const refreshed = [...acquiredShards, ...releasingShards]
       return Effect.map(
         runnerStorage.refresh(selfAddress, refreshed),
-        (acquired) => releaseLostShards(refreshed, acquired)
+        (acquired) => {
+          shardLocksFailingSince = undefined
+          return releaseLostShards(refreshed, acquired)
+        }
       )
     }).pipe(
       Effect.retry({
@@ -938,15 +756,18 @@ const make = Effect.gen(function*() {
         schedule: Schedule.spaced(50)
       }),
       Effect.timeout(shardLockInterval),
-      Effect.matchCauseEffect({
-        onSuccess: () => markShardLocksHealthy,
-        onFailure: markShardLocksUnhealthy
-      })
+      Effect.catchCause(markShardLocksUnhealthy)
     )
 
-    // Refresh shard locks at the lease-safe interval. While lock storage is
-    // unhealthy, the first successful refresh marks it healthy again.
-    yield* refreshShardLocks.pipe(
+    const probeShardLocks = runnerStorage.refresh(selfAddress, []).pipe(
+      Effect.timeout(shardLockInterval),
+      Effect.andThen(markShardLocksHealthy),
+      Effect.catchCause((cause) => Effect.logWarning("Shard lock storage is still unhealthy", cause))
+    )
+
+    // Refresh shard locks at the lease-safe interval, or probe storage while
+    // lock ownership is uncertain.
+    yield* Effect.suspend(() => shardLocksHealthyLatch.isOpen() ? refreshShardLocks : probeShardLocks).pipe(
       Effect.repeat(Schedule.fixed(shardLockInterval)),
       Effect.forever,
       (effect) => Effect.andThen(singletonsReady.await, effect),
@@ -1661,7 +1482,7 @@ const make = Effect.gen(function*() {
 
     while (true) {
       // Ensure the current runner is registered
-      if (selfRunner && shardLocksUnavailable()) {
+      if (selfRunner && shardLocksExpired()) {
         if (MutableHashMap.has(allRunners, selfRunner)) {
           yield* withRegistrationLock(withTimeout(runnerStorage.unregister(selfRunner.address)))
         }
@@ -1743,12 +1564,7 @@ const make = Effect.gen(function*() {
       healthyRunnerCount = MutableHashSet.size(healthyRunners)
 
       // Ensure the current runner is registered
-      if (
-        selfRunner &&
-        !isShutdown.current &&
-        !shardLocksUnavailable() &&
-        !MutableHashMap.has(allRunners, selfRunner)
-      ) {
+      if (selfRunner && !isShutdown.current && !shardLocksExpired() && !MutableHashMap.has(allRunners, selfRunner)) {
         continue
       }
 
@@ -1785,7 +1601,7 @@ const make = Effect.gen(function*() {
         }
       }
 
-      if (selfRunner && !shardLocksUnavailable() && MutableHashSet.size(healthyRunners) === 0) {
+      if (selfRunner && MutableHashSet.size(healthyRunners) === 0) {
         yield* Effect.logWarning("No healthy runners available")
         // to prevent a deadlock, we will mark the current node as healthy to
         // start the health check singleton again
@@ -2184,31 +2000,39 @@ const make = Effect.gen(function*() {
 
   // This runner's view of its shards lags lock storage by up to one refresh,
   // or longer while the process is paused. So the final reply of a persisted
-  // request is stored only once lock storage confirms its shard's lock, with a
-  // check of its own, made in the writer's context after it asks. Anything
-  // short of that, including a check that failed, timed out, or was
-  // interrupted, leaves the reply for the shard's next owner. Entities
-  // draining from a released shard still hold its lock.
-  const confirmRefreshOptions = { heartbeat: false } as const
-  const succeedFalse = Effect.succeed(false)
+  // request is stored only once a refresh of its shard's lock confirms it.
+  // Anything short of that, including a refresh that failed, timed out, was
+  // interrupted, or never started because shutdown closed the scope, leaves
+  // the reply for the shard's next owner. Concurrent writers on a shard share
+  // one refresh, which outlives an interrupted writer. Entities draining from
+  // a released shard still hold its lock. The refresh skips the heartbeat, so
+  // it does not write to the runners table inside the reply's transaction.
+  const pendingLockChecks = new Map<ShardId, Fiber.Fiber<boolean>>()
+  const lockOnly = { heartbeat: false } as const
   const confirmShardLock = (runnerAddress: RunnerAddress, shardId: ShardId): Effect.Effect<boolean> =>
     Effect.suspend(() => {
       if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
-        return succeedFalse
+        return Effect.succeed(false)
       }
-      // Skip the heartbeat, so the check does not write to the runners table
-      // inside the reply's transaction.
-      return runnerStorage.refresh(runnerAddress, [shardId], confirmRefreshOptions).pipe(
-        Effect.map((held) => {
-          const owned = held.includes(shardId)
-          if (!owned || !MutableHashSet.has(selfShards, shardId)) {
-            releaseLostShards([shardId], held)
-          }
-          return owned
+      const pending = pendingLockChecks.get(shardId)
+      const check = pending ? Effect.succeed(pending) : runnerStorage.refresh(runnerAddress, [shardId], lockOnly).pipe(
+        Effect.map((acquired) => {
+          releaseLostShards([shardId], acquired)
+          return acquired.includes(shardId)
         }),
         Effect.timeoutOption(shardLockInterval),
-        Effect.map(Option.getOrElse(constFalse)),
-        Effect.catch(() => succeedFalse)
+        Effect.map(Option.getOrElse(() => false)),
+        Effect.catch(() => Effect.succeed(false)),
+        Effect.forkIn(shardingScope, { startImmediately: true }),
+        Effect.map((fiber) => {
+          pendingLockChecks.set(shardId, fiber)
+          fiber.addObserver(() => pendingLockChecks.delete(shardId))
+          return fiber
+        })
+      )
+      return Effect.flatMap(
+        check,
+        (fiber) => Effect.map(Fiber.await(fiber), (exit) => exit._tag === "Success" && exit.value)
       )
     })
 

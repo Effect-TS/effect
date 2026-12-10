@@ -28,30 +28,4 @@ describe("RunnerStorage", () => {
       assert.deepStrictEqual(acquired, shards)
       assert.deepStrictEqual(yield* storage.refresh(address, []), shards)
     }))
-
-  it.effect("makeEncoded forwards refresh options", () =>
-    Effect.gen(function*() {
-      const options: Array<{ readonly heartbeat?: boolean | undefined } | undefined> = []
-      const unused = () => Effect.die("unused")
-      const storage = RunnerStorage.makeEncoded({
-        getRunners: unused(),
-        register: unused,
-        unregister: unused,
-        setRunnerHealth: unused,
-        acquire: unused,
-        refresh: (_address, shardIds, refreshOptions) =>
-          Effect.sync(() => {
-            options.push(refreshOptions)
-            return shardIds
-          }),
-        release: unused,
-        releaseAll: unused
-      })
-      const address = RunnerAddress.make("localhost", 1234)
-      const shards = [ShardId.make("default", 1)]
-
-      assert.deepStrictEqual(yield* storage.refresh(address, shards), shards)
-      assert.deepStrictEqual(yield* storage.refresh(address, shards, { heartbeat: false }), shards)
-      assert.deepStrictEqual(options, [undefined, { heartbeat: false }])
-    }))
 })

@@ -2,6 +2,6 @@
 "effect": patch
 ---
 
-Keep cluster runners stable when lock storage is slow, and unregister a runner whose shard acquisitions keep failing so peers can take its shards.
+Keep cluster runners from losing their shard locks when the database is slow: shards acquired during a lock outage are released together, an empty `refresh` runs on the lock connection like any other, and persisted reply checks share lock queries.
 
-Persisted reply checks now call `RunnerStorage.refresh` with a third `options` argument, `{ heartbeat: false }`; custom `RunnerStorage` and `RunnerStorage.Encoded` wrappers should forward it, or reply checks keep writing the runner heartbeat.
+Reply checks now call `RunnerStorage.refresh` with a third `options` argument, `{ heartbeat: false }`; custom `RunnerStorage` and `RunnerStorage.Encoded` wrappers should forward it, or reply checks keep writing the runner heartbeat.

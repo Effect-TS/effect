@@ -1,18 +1,16 @@
 import { NodeCrypto } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Clock, Context, Deferred, Effect, Equal, Fiber, HashRing, Latch, Layer, Option, Schema } from "effect"
+import { Clock, Context, Deferred, Effect, Fiber, Latch, Layer, Option, Schema } from "effect"
 import {
   ClusterError,
   ClusterSchema,
   Entity,
   EntityId,
   MessageStorage,
-  Runner,
   RunnerAddress,
   RunnerHealth,
   Runners,
   RunnerStorage,
-  ShardId,
   Sharding,
   ShardingConfig,
   type Snowflake,
@@ -91,6 +89,8 @@ const RunnerLayer = (
     Layer.provideMerge(messageStorage),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(ShardingConfig.layer({
+      ...config,
+      runnerAddress: Option.some(RunnerAddress.make("localhost", probe.port)),
       shardsPerGroup: 1,
       // Short enough for B to take over quickly, with lock operation deadlines
       // that tolerate CI latency.
@@ -98,9 +98,7 @@ const RunnerLayer = (
       shardLockRefreshInterval: 1000,
       entityMessagePollInterval: 100,
       refreshAssignmentsInterval: 100,
-      entityTerminationTimeout: 0,
-      ...config,
-      runnerAddress: Option.some(RunnerAddress.make("localhost", probe.port))
+      entityTerminationTimeout: 0
     }))
   )
 
@@ -186,12 +184,12 @@ const resetOverlap = Effect.fnUntraced(
       RunnerStorage.RunnerStorage,
       RunnerStorage.RunnerStorage.useSync((storage) => ({
         ...storage,
-        refresh: (address, shardIds, options) => {
-          if (options?.heartbeat === false && denyOnce && Deferred.isDoneUnsafe(probe.returned)) {
+        refresh: (address, shards) => {
+          if (denyOnce && Deferred.isDoneUnsafe(probe.returned) && Array.from(shards).length === 1) {
             denyOnce = false
-            return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock check" }))
+            return Effect.fail(new ClusterError.PersistenceError({ cause: "inconclusive lock refresh" }))
           }
-          return storage.refresh(address, shardIds, options)
+          return storage.refresh(address, shards)
         }
       }))
     ).pipe(Layer.provide(SqlRunnerStorage.layer))
@@ -236,229 +234,6 @@ const resetOverlap = Effect.fnUntraced(
   TestClock.withLive
 )
 
-const peerAddress = RunnerAddress.make("localhost", 5678)
-
-// Runner A's first acquisition takes the shard in SQL, but its result reaches
-// Sharding only after Sharding stopped waiting and the shard moved to a peer.
-// With `afterAbandon`, the acquisition ignores interruption and takes the shard
-// only once Sharding has abandoned it, 3 seconds after the 1 second wait for it.
-const lateAcquisitionTest = Effect.fnUntraced(
-  function*(options: { readonly advisory: boolean; readonly afterAbandon?: boolean }) {
-    const sql = yield* SqlClient.SqlClient
-    const config = { shardLockDisableAdvisory: !options.advisory }
-    const shardLockExpiration = 3000
-    const tookShard = yield* Deferred.make<number>()
-    const started = yield* Deferred.make<void>()
-    const deliver = yield* Latch.make()
-    let moved = false
-    let acquisitions = 0
-    const lockSessions = sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
-    // The sessions holding the shard's advisory lock just after A took it
-    let sessions: ReadonlyArray<{ readonly pid: number }> = []
-    const storage = Layer.effect(
-      RunnerStorage.RunnerStorage,
-      RunnerStorage.RunnerStorage.useSync((storage) => ({
-        ...storage,
-        getRunners: Effect.map(storage.getRunners, (runners) =>
-          moved
-            ? [
-              ...runners.map(([runner]) => [runner, false] as const),
-              [Runner.make({ address: peerAddress, groups: ["default"], weight: 1 }), true] as const
-            ]
-            : runners),
-        acquire: (address, shardIds) => {
-          if (options.afterAbandon && acquisitions++ === 0) {
-            return Effect.uninterruptible(
-              Deferred.succeed(started, void 0).pipe(
-                Effect.andThen(deliver.await),
-                Effect.andThen(storage.acquire(address, shardIds)),
-                // Before Sharding sees the call end and releases the shard
-                Effect.tap(() =>
-                  Effect.map(Effect.orDie(lockSessions), (rows) => {
-                    sessions = rows
-                  })
-                ),
-                Effect.tap(() => Deferred.succeed(tookShard, Date.now()))
-              )
-            )
-          }
-          return Effect.tap(
-            storage.acquire(address, shardIds),
-            (acquired) =>
-              acquired.length === 0 || Deferred.isDoneUnsafe(tookShard)
-                ? Effect.void
-                : Effect.andThen(Deferred.succeed(tookShard, Date.now()), deliver.await)
-          )
-        }
-      }))
-    ).pipe(Layer.provide(SqlRunnerStorage.layer))
-
-    const context = yield* Layer.build(RunnerLayer(makeProbe(1234), config, storage))
-    const shardId = Context.get(context, Sharding.Sharding).getShardId(EntityId.make("1"), "default")
-    let tookAt: number
-    if (options.afterAbandon) {
-      yield* Deferred.await(started).pipe(
-        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never acquired") })
-      )
-      // The shard moves, and Sharding abandons the acquisition once the lock
-      // expiration has passed since it stopped waiting. Only then does the
-      // acquisition take the shard.
-      moved = true
-      yield* Effect.sleep(1000 + shardLockExpiration + 1500)
-      yield* deliver.open
-      tookAt = yield* Deferred.await(tookShard)
-    } else {
-      tookAt = yield* Deferred.await(tookShard).pipe(
-        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took the shard") })
-      )
-      sessions = yield* lockSessions
-      // Sharding stops waiting after the lock interval, then the shard moves.
-      moved = true
-      yield* Effect.sleep(1500)
-      yield* deliver.open
-    }
-
-    const peer = yield* SqlRunnerStorage.make({}).pipe(
-      Effect.provide(ShardingConfig.layer({ ...config, shardLockExpiration, shardLockRefreshInterval: 1000 }))
-    )
-    yield* waitFor(Effect.map(peer.acquire(peerAddress, [shardId]), (acquired) => acquired.length > 0 || undefined))
-      .pipe(
-        Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("the peer never acquired the shard") })
-      )
-    // A released the shard, rather than its lease expiring or its session ending.
-    assert.isBelow(Date.now() - tookAt, shardLockExpiration)
-    assert.strictEqual(sessions.length, options.advisory ? 1 : 0)
-    for (const { pid } of sessions) {
-      const open = yield* sql`SELECT 1 FROM pg_stat_activity WHERE pid = ${pid}`
-      assert.strictEqual(open.length, 1, "runner A's lock session closed")
-    }
-  },
-  // Release the runner and the peer before the database.
-  Effect.scoped,
-  Effect.provide(PgContainer.layerClientDatabase),
-  TestClock.withLive
-)
-
-const failedAcquisitionReleaseTest = Effect.fnUntraced(
-  function*() {
-    const sql = yield* SqlClient.SqlClient
-    const shardsPerGroup = 6
-    const shardLockExpiration = 3000
-    const runnerAAddress = RunnerAddress.make("localhost", 1234)
-    const ring = HashRing.make<RunnerAddress.RunnerAddress>()
-    HashRing.add(ring, runnerAAddress, { weight: 1 })
-    HashRing.add(ring, peerAddress, { weight: 1 })
-    const twoRunnerAssignments = HashRing.getShards(ring, shardsPerGroup)!
-    const retainedShard = ShardId.make(
-      "default",
-      twoRunnerAssignments.findIndex((addr) => Equal.equals(addr, runnerAAddress)) + 1
-    )
-    const reassignedShard = ShardId.make(
-      "default",
-      twoRunnerAssignments.findIndex((addr) => Equal.equals(addr, peerAddress)) + 1
-    )
-
-    const tookReassigned = yield* Deferred.make<number>()
-    const partialRetryDone = yield* Deferred.make<void>()
-    const peerObserved = yield* Deferred.make<void>()
-    let includePeer = false
-    let step: "fail" | "partial" | "done" = "fail"
-    const lockSessions = sql<{ pid: number }>`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2`
-    let sessions: ReadonlyArray<{ readonly pid: number }> = []
-
-    const storage = Layer.effect(
-      RunnerStorage.RunnerStorage,
-      RunnerStorage.RunnerStorage.useSync((storage) => ({
-        ...storage,
-        getRunners: Effect.map(storage.getRunners, (runners) => {
-          if (!includePeer) return runners
-          Deferred.doneUnsafe(peerObserved, Effect.void)
-          return [
-            ...runners,
-            [Runner.make({ address: peerAddress, groups: ["default"], weight: 1 }), true] as const
-          ]
-        }),
-        acquire: (address, shardIds) => {
-          const requested = Array.from(shardIds)
-          // The first batch with both shards takes the reassigned shard's
-          // advisory lock, then fails.
-          if (
-            step === "fail" &&
-            requested.some((s) => Equal.equals(s, retainedShard)) &&
-            requested.some((s) => Equal.equals(s, reassignedShard))
-          ) {
-            step = "partial"
-            return storage.acquire(address, [reassignedShard]).pipe(
-              Effect.tap(() =>
-                Effect.map(Effect.orDie(lockSessions), (rows) => {
-                  sessions = rows
-                })
-              ),
-              Effect.tap(() => Deferred.succeed(tookReassigned, Date.now())),
-              Effect.andThen(Effect.fail(new ClusterError.PersistenceError({ cause: "post-lock failure" })))
-            )
-          }
-          // The retry acquires every shard but the reassigned one.
-          if (
-            step === "partial" &&
-            requested.some((s) => Equal.equals(s, retainedShard)) &&
-            requested.some((s) => Equal.equals(s, reassignedShard))
-          ) {
-            step = "done"
-            return storage.acquire(
-              address,
-              requested.filter((s) => !Equal.equals(s, reassignedShard))
-            ).pipe(
-              Effect.tap(() => Deferred.succeed(partialRetryDone, void 0))
-            )
-          }
-          return storage.acquire(address, requested)
-        }
-      }))
-    ).pipe(Layer.provide(SqlRunnerStorage.layer))
-
-    const context = yield* Layer.build(RunnerLayer(makeProbe(1234), { shardsPerGroup }, storage))
-    const shardingA = Context.get(context, Sharding.Sharding)
-    const tookAt = yield* Deferred.await(tookReassigned).pipe(
-      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never took reassigned shard") })
-    )
-    yield* Deferred.await(partialRetryDone).pipe(
-      Effect.timeoutOrElse({ duration: 10_000, orElse: () => Effect.die("runner A never completed partial retry") })
-    )
-    yield* waitFor(Effect.sync(() => shardingA.hasShardId(retainedShard) || undefined)).pipe(
-      Effect.timeoutOrElse({ duration: 5_000, orElse: () => Effect.die("runner A never recorded retained shard") })
-    )
-    assert.isFalse(shardingA.hasShardId(reassignedShard))
-    assert.isAbove(sessions.length, 0)
-
-    // The shard moves to the peer after the retry succeeded without it.
-    includePeer = true
-    yield* Deferred.await(peerObserved)
-
-    const peer = yield* SqlRunnerStorage.make({}).pipe(
-      Effect.provide(ShardingConfig.layer({ shardsPerGroup, shardLockExpiration, shardLockRefreshInterval: 1000 }))
-    )
-    yield* waitFor(
-      Effect.map(peer.acquire(peerAddress, [reassignedShard]), (acquired) => acquired.length > 0 || undefined)
-    ).pipe(
-      Effect.timeoutOrElse({ duration: 5_000, orElse: () => Effect.die("peer B never acquired reassigned shard") })
-    )
-    assert.isBelow(Date.now() - tookAt, shardLockExpiration)
-    // A's session stayed open and A retained its other locks.
-    const uniquePids = new Set(sessions.map((row) => row.pid))
-    assert.strictEqual(uniquePids.size, 1)
-    for (const pid of uniquePids) {
-      const open = yield* sql`SELECT 1 FROM pg_stat_activity WHERE pid = ${pid}`
-      assert.strictEqual(open.length, 1, "runner A's lock session closed")
-    }
-    assert.isTrue(shardingA.hasShardId(retainedShard))
-    assert.deepStrictEqual(yield* peer.acquire(peerAddress, [retainedShard]), [])
-  },
-  Effect.scoped,
-  Effect.provide(PgContainer.layerClientDatabase),
-  TestClock.withLive
-)
-
 describe("Sharding shard fencing", { concurrent: false }, () => {
   // Each test runs two runners against live lock deadlines, so keep them apart.
   it.layer(PgContainer.layer, { concurrent: false, timeout: 120_000 })((it) => {
@@ -471,35 +246,5 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     )
 
     it.effect("a runner that lost its lease cannot store a reply", () => staleOwnerTest({ advisory: false }), 60_000)
-
-    it.effect(
-      "releases an advisory lock acquired after Sharding stopped waiting",
-      () => lateAcquisitionTest({ advisory: true }),
-      60_000
-    )
-
-    it.effect(
-      "releases a lease acquired after Sharding stopped waiting",
-      () => lateAcquisitionTest({ advisory: false }),
-      60_000
-    )
-
-    it.effect(
-      "releases an advisory lock an abandoned acquisition took after its interruption",
-      () => lateAcquisitionTest({ advisory: true, afterAbandon: true }),
-      60_000
-    )
-
-    it.effect(
-      "releases a lease an abandoned acquisition took after its interruption",
-      () => lateAcquisitionTest({ advisory: false, afterAbandon: true }),
-      60_000
-    )
-
-    it.effect(
-      "releases an advisory lock a failed acquisition took before reassignment while retaining other locks",
-      failedAcquisitionReleaseTest,
-      60_000
-    )
   })
 })

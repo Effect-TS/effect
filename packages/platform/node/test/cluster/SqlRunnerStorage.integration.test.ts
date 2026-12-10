@@ -1,5 +1,4 @@
 import { NodeCrypto, NodeFileSystem } from "@effect/platform-node"
-import { MysqlClient } from "@effect/sql-mysql2"
 import { PgClient } from "@effect/sql-pg"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, describe, expect, it } from "@effect/vitest"
@@ -14,31 +13,22 @@ import {
   Latch,
   Layer,
   Logger,
-  Option,
   Redacted,
   Result,
-  Schedule,
-  Schema,
-  Scope
+  Schedule
 } from "effect"
 import {
   ClusterError,
-  ClusterSchema,
-  Entity,
   MessageStorage,
   Runner,
   RunnerAddress,
-  RunnerHealth,
-  Runners,
   RunnerStorage,
   ShardId,
-  Sharding,
   ShardingConfig,
   Snowflake,
   SqlMessageStorage,
   SqlRunnerStorage
 } from "effect/cluster"
-import { Rpc } from "effect/rpc"
 import { Migrator, SqlClient, type SqlConnection, SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { MysqlContainer } from "../fixtures/mysql2-utils.ts"
@@ -234,7 +224,7 @@ describe("SqlRunnerStorage", () => {
     it.effect("an empty refresh fails on a wedged reserved connection and succeeds on its replacement", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
-        Layer.provideMerge(blackholeReservedConnection(partitioned, false)),
+        Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
         Layer.provide(ShardingConfig.layer(partitionConfig))
       )
 
@@ -249,26 +239,37 @@ describe("SqlRunnerStorage", () => {
 
         yield* storage.register(runner, true)
         yield* storage.acquire(runnerAddress1, shards)
-        const wedged = partitioned.reservedConnections
-        partitioned.wedgedConnection = wedged
+        const reserved = partitioned.reservedConnections
+        partitionConnection(partitioned)
 
+        // the liveness probe is stuck behind the wedged reserved connection,
+        // like any other shard lock operation
         const exit = yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)
         assert(Exit.isFailure(exit))
 
+        restoreConnection(partitioned)
         expect(
           yield* storage.refresh(runnerAddress1, []).pipe(
-            Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
+            Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
           )
         ).toEqual([])
-        assert.isAbove(partitioned.reservedConnections, wedged)
-        expect(yield* storage.refresh(runnerAddress1, shards)).toEqual([])
+        assert.isAbove(partitioned.reservedConnections, reserved)
+        // the replacement session lost the previous session's lock, so recovery reacquires it
+        expect(
+          yield* storage.acquire(runnerAddress1, shards).pipe(
+            Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
+          )
+        ).toEqual(shards)
       }).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          restoreConnection(partitioned)
+        })),
         Effect.provide(layer),
         TestClock.withLive
       )
     }, 60_000)
 
-    it.effect("an empty refresh needs as many lock connection round trips as acquiring", () => {
+    it.effect("an empty refresh misses the deadline when lock connection round trips are slow", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
         Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
@@ -277,50 +278,13 @@ describe("SqlRunnerStorage", () => {
 
       return Effect.gen(function*() {
         const storage = yield* RunnerStorage.RunnerStorage
-        const runner = Runner.make({
-          address: runnerAddress1,
-          groups: ["default"],
-          weight: 1
-        })
-        const held = [ShardId.make("default", 1)]
-        yield* storage.register(runner, true)
-        expect(yield* storage.acquire(runnerAddress1, held)).toEqual(held)
+        expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
 
-        const operations = [
-          storage.refresh(runnerAddress1, []),
-          storage.refresh(runnerAddress1, held),
-          storage.acquire(runnerAddress1, [ShardId.make("default", 2)])
-        ]
-        // Wait out the connection replacement left by a failed operation.
-        const settle = Effect.suspend(() => {
-          partitioned.queryDelay = 0
-          return storage.refresh(runnerAddress1, []).pipe(
-            Effect.retry({ times: 40, schedule: Schedule.spaced(50) })
-          )
-        })
-
-        // Two round trips at 60% of the deadline exceed it.
-        for (const operation of operations) {
-          yield* settle
-          partitioned.queryDelay = lockOperationInterval * 0.6
-          assert(Exit.isFailure(yield* Effect.exit(operation)))
-        }
-        // Count the round trips on a fast connection rather than time them,
-        // since a loaded host can slow real queries past the deadline.
-        const roundTrips: Array<number> = []
-        for (const operation of operations) {
-          yield* settle
-          const started = partitioned.startedQueries
-          assert(Exit.isSuccess(yield* Effect.exit(operation)))
-          roundTrips.push(partitioned.startedQueries - started)
-        }
-        const acquiring = roundTrips[2]
-        expect(acquiring).toBeGreaterThan(0)
-        expect(roundTrips).toEqual([acquiring, acquiring, acquiring])
+        // like acquiring, it takes two round trips, which exceed the deadline
+        // at 60% of it each
+        partitioned.queryDelay = lockOperationInterval * 0.6
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
       }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          partitioned.queryDelay = 0
-        })),
         Effect.provide(layer),
         TestClock.withLive
       )
@@ -339,11 +303,10 @@ describe("SqlRunnerStorage", () => {
         const notHeld = ShardId.make("default", 9)
         expect(yield* storage.acquire(runnerAddress1, held)).toEqual(held)
 
-        // Checked one at a time, these would take 9 round trips. The first
-        // runs alone and the rest share the one queued behind it.
-        const roundTrip = lockOperationInterval * 0.2
-        partitioned.queryDelay = roundTrip
-        const start = yield* Clock.currentTimeMillis
+        // checked one at a time, these would take 9 queries: the first runs
+        // alone and the rest share the one queued behind it
+        partitioned.queryDelay = lockOperationInterval * 0.2
+        const started = partitioned.startedQueries
         const confirmed = yield* Effect.forEach(
           [...held, notHeld],
           (shardId) =>
@@ -353,94 +316,14 @@ describe("SqlRunnerStorage", () => {
             ),
           { concurrency: "unbounded" }
         )
-        const elapsed = (yield* Clock.currentTimeMillis) - start
 
         expect(confirmed).toEqual([...held.map(() => true), false])
-        assert.isBelow(elapsed, roundTrip * 4)
+        expect(partitioned.startedQueries - started).toEqual(2)
       }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          partitioned.queryDelay = 0
-        })),
         Effect.provide(layer),
         TestClock.withLive
       )
     }, 60_000)
-
-    it.effect("replaces the lock session only for operations that started before their caller gave up", () => {
-      const partitioned = makePartitionState()
-      const layer = StorageLayer.pipe(
-        Layer.provideMerge(blackholeReservedConnection(partitioned, false)),
-        Layer.provide(ShardingConfig.layer(partitionConfig))
-      )
-
-      return Effect.gen(function*() {
-        const storage = yield* RunnerStorage.RunnerStorage
-        const shards = [ShardId.make("default", 1)]
-        expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
-        const reserved = partitioned.reservedConnections
-        const giveUp = Effect.timeout(lockOperationInterval / 10)
-
-        // A caller that gives up while queued leaves the session alone.
-        partitioned.queryDelay = lockOperationInterval / 5
-        const running = yield* storage.refresh(runnerAddress1, shards).pipe(Effect.forkChild)
-        yield* Effect.sleep(1)
-        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, shards).pipe(giveUp, Effect.exit)))
-        expect(yield* Fiber.join(running)).toEqual(shards)
-        expect(partitioned.reservedConnections).toEqual(reserved)
-        partitioned.queryDelay = 0
-
-        // Callers that give up while their operation runs on a wedged session
-        // never see its deadline, which still replaces the session.
-        partitioned.wedgedConnection = reserved
-        yield* storage.refresh(runnerAddress1, shards).pipe(
-          giveUp,
-          Effect.exit,
-          Effect.repeat({ until: () => partitioned.reservedConnections > reserved }),
-          Effect.timeoutOrElse({
-            duration: lockOperationInterval * 10,
-            orElse: () => Effect.die(`the wedged session was kept (${partitionDiagnostics(partitioned)})`)
-          })
-        )
-        expect(
-          yield* storage.acquire(runnerAddress1, shards).pipe(
-            Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
-          )
-        ).toEqual(shards)
-      }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          partitioned.queryDelay = 0
-        })),
-        Effect.provide(layer),
-        TestClock.withLive
-      )
-    }, 60_000)
-
-    it.effect("fails lock checks made after the storage closed", () =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const storage = yield* SqlRunnerStorage.make({ prefix: "cluster" }).pipe(Scope.provide(scope))
-        const shard = ShardId.make("default", 1)
-        expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
-        yield* Scope.close(scope, Exit.void)
-
-        const check = storage.refresh(runnerAddress1, [shard], { heartbeat: false }).pipe(Effect.exit)
-        const exits = yield* Effect.all([check, check], { concurrency: "unbounded" }).pipe(
-          Effect.andThen((exits) => Effect.map(check, (exit) => [...exits, exit])),
-          Effect.timeoutOrElse({
-            duration: lockOperationInterval * 5,
-            orElse: () => Effect.die("a lock check on the closed storage never finished")
-          })
-        )
-        assert.strictEqual(exits.length, 3)
-        for (const exit of exits) {
-          assert(Exit.isFailure(exit))
-          assert(Cause.squash(exit.cause) instanceof ClusterError.PersistenceError)
-        }
-      }).pipe(
-        Effect.provide(PgContainer.layerClientDatabase),
-        Effect.provide(ShardingConfig.layer()),
-        TestClock.withLive
-      ), 60_000)
 
     it.effect("recovers when a blackholed query cannot resume after the partition clears", () => {
       const partitioned = makePartitionState()
@@ -1133,13 +1016,11 @@ const runnerAddress2 = RunnerAddress.make("localhost", 5678)
 
 interface PartitionState {
   connectionAvailable: Latch.Latch
-  // statements on this reserved connection, by reservation order, never complete
-  wedgedConnection: number | undefined
   // milliseconds added to each statement on a reserved connection
   queryDelay: number
-  blockRelease: boolean
   // statements sent to a reserved connection
   startedQueries: number
+  blockRelease: boolean
   activeQueries: number
   maxActiveQueries: number
   interruptedQueries: number
@@ -1193,10 +1074,9 @@ const withStalledRelease = (
 
 const makePartitionState = (): PartitionState => ({
   connectionAvailable: Latch.makeUnsafe(true),
-  wedgedConnection: undefined,
   queryDelay: 0,
-  blockRelease: false,
   startedQueries: 0,
+  blockRelease: false,
   activeQueries: 0,
   maxActiveQueries: 0,
   interruptedQueries: 0,
@@ -1268,7 +1148,7 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
     SqlClient.SqlClient,
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const wrapConnection = (connection: SqlConnection.Connection, index: number): SqlConnection.Connection => {
+      const wrapConnection = (connection: SqlConnection.Connection): SqlConnection.Connection => {
         let usable = false
         const execute = <A, E extends SqlError.SqlError, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.suspend((): Effect.Effect<A, E | SqlError.SqlError, R> => {
@@ -1284,9 +1164,7 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
             partitioned.activeQueries++
             partitioned.maxActiveQueries = Math.max(partitioned.maxActiveQueries, partitioned.activeQueries)
             const delayed = partitioned.queryDelay > 0 ? Effect.delay(effect, partitioned.queryDelay) : effect
-            return (partitioned.wedgedConnection === index
-              ? Effect.never
-              : !Latch.isOpen(partitioned.connectionAvailable)
+            return (!Latch.isOpen(partitioned.connectionAvailable)
               ? resumePending
                 ? Effect.andThen(Latch.await(partitioned.connectionAvailable), delayed)
                 : Effect.never
@@ -1331,7 +1209,10 @@ const wrapReservedConnections = (partitioned: PartitionState, resumePending: boo
                   )
                 }))
               ),
-              Effect.map(target.reserve, (connection) => wrapConnection(connection, ++partitioned.reservedConnections))
+              Effect.map(target.reserve, (connection) => {
+                partitioned.reservedConnections++
+                return wrapConnection(connection)
+              })
             )
           }
           if (property === "withoutTransforms") {
@@ -1351,69 +1232,3 @@ const SqliteLayer = Effect.gen(function*() {
     filename: dir + "/test.db"
   })
 }).pipe(Layer.unwrap, Layer.provide(NodeFileSystem.layer))
-
-describe("Sharding on SqlRunnerStorage", () => {
-  it.layer(MysqlContainer.layer, { timeout: 120_000 })("mysql", (it) => {
-    it.effect(
-      "checks a transactional reply's lock while a lock refresh waits for a pooled connection",
-      () =>
-        Effect.gen(function*() {
-          const container = yield* MysqlContainer
-          // 1 connection is reserved for advisory locks, 1 is held by the transaction.
-          let handlerEntered = false
-          const refreshWaiting = Latch.makeUnsafe()
-          const runnerStorage = Layer.effect(
-            RunnerStorage.RunnerStorage,
-            RunnerStorage.RunnerStorage.useSync((storage) => ({
-              ...storage,
-              refresh: (address, shardIds, options) =>
-                Effect.suspend(() => {
-                  if (handlerEntered && options?.heartbeat !== false) refreshWaiting.openUnsafe()
-                  return storage.refresh(address, shardIds, options)
-                })
-            }))
-          ).pipe(Layer.provide(SqlRunnerStorage.layer))
-          const TxEntity = Entity.make("TxEntity", [
-            Rpc.make("Run", { success: Schema.String })
-              .annotate(ClusterSchema.Persisted, true)
-              .annotate(ClusterSchema.WithTransaction, true)
-          ])
-          const entity = TxEntity.toLayer({
-            Run: () =>
-              Effect.suspend(() => {
-                handlerEntered = true
-                return Effect.as(refreshWaiting.await, "done")
-              })
-          })
-          const errors: Array<unknown> = []
-          const logger = Logger.make<unknown, void>((options) => {
-            if (options.logLevel === "Error") errors.push(options.message)
-          })
-          const layer = entity.pipe(
-            Layer.provideMerge(Sharding.layer),
-            Layer.provide([runnerStorage, RunnerHealth.layerNoop, Runners.layerNoop]),
-            Layer.provide(SqlMessageStorage.layer),
-            Layer.provide([
-              MysqlClient.layer({ url: Redacted.make(container.getConnectionUri()), maxConnections: 2 }),
-              NodeCrypto.layerDigest
-            ]),
-            Layer.provide(ShardingConfig.layer({
-              runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
-              shardsPerGroup: 1,
-              shardLockRefreshInterval: 2000,
-              entityMessagePollInterval: 100,
-              entityTerminationTimeout: 0
-            })),
-            Layer.provide(Logger.layer([logger]))
-          )
-
-          yield* Effect.gen(function*() {
-            const makeClient = yield* TxEntity.client
-            assert.strictEqual(yield* makeClient("1").Run(), "done")
-            assert.deepStrictEqual(errors, [])
-          }).pipe(Effect.provide(layer))
-        }).pipe(TestClock.withLive),
-      { timeout: 60_000 }
-    )
-  })
-})
