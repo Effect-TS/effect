@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs"
 import { Frontmatter, Islands } from "./Island.ts"
 import { fromDocument } from "./Prompt.ts"
 
-const { document } = Result.getOrThrow(
-  MarkdownParser.parseMarkdownWithFrontmatter(
+const document = Result.getOrThrow(
+  MarkdownParser.parseMarkdown(
     readFileSync(new URL("../article.md", import.meta.url), "utf8"),
     { islands: Islands, frontmatter: Frontmatter }
   )

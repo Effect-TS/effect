@@ -27,7 +27,7 @@
  * @since 4.2.0
  */
 import * as Data from "../../Data.ts"
-import type * as Option from "../../Option.ts"
+import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import type * as Schema from "../../Schema.ts"
 import { parseDocument } from "./internal/markdown.ts"
@@ -186,7 +186,11 @@ export const parseMarkdownLenient = <
   options?: Options<F>
 ): LenientParsed<Schema.Schema.Type<F>> => {
   const { document, frontmatter, problems } = parseDocument(input, options)
-  return { document, frontmatter: frontmatter as Option.Option<Schema.Schema.Type<F>>, problems }
+  return {
+    document,
+    frontmatter: frontmatter === undefined ? Option.none() : Option.some(frontmatter.decoded),
+    problems
+  }
 }
 
 /**
@@ -233,10 +237,13 @@ export const parseMarkdownWithFrontmatter = <
   input: string,
   options?: Options<F>
 ): Result.Result<Parsed<Schema.Schema.Type<F>>, ParseError> => {
-  const { document, frontmatter, problems } = parseMarkdownLenient(input, options)
+  const { document, frontmatter, problems } = parseDocument(input, options)
   return problems.length > 0
     ? Result.fail(new ParseError(problems[0]))
-    : Result.succeed({ document, frontmatter })
+    : Result.succeed({
+      document,
+      frontmatter: frontmatter === undefined ? Option.none() : Option.some(frontmatter.decoded)
+    })
 }
 
 /**
@@ -288,5 +295,9 @@ export const parseMarkdownWithFrontmatter = <
 export const parseMarkdown = (
   source: string,
   options?: Options
-): Result.Result<Markdown.Document, ParseError> =>
-  Result.map(parseMarkdownWithFrontmatter(source, options), (parsed) => parsed.document)
+): Result.Result<Markdown.Document, ParseError> => {
+  const { document, problems } = parseDocument(source, options)
+  return problems.length > 0
+    ? Result.fail(new ParseError(problems[0]))
+    : Result.succeed(document)
+}

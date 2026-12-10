@@ -34,9 +34,8 @@
  * @since 4.2.0
  */
 import * as path from "node:path"
-import { constant } from "../../Function.ts"
 import * as PathFilter from "../../PathFilter.ts"
-import { parseDocument } from "./internal/markdown.ts"
+import { checkOptions, hasFrontmatter, parseDocument } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
 
@@ -146,10 +145,12 @@ export interface TransformResult {
  */
 export const markdown = (options: Options = {}): Plugin => {
   const { frontmatter, inlineIslands, islands } = options
-  parseDocument("", { islands, inlineIslands })
-  const schemaFor: (root: string, id: string) => SelectedFrontmatter = isRules(frontmatter)
-    ? selectByPath(frontmatter)
-    : constant({ frontmatter: checked(frontmatter) })
+  const rules = isRules(frontmatter)
+  const staticOptions: MarkdownParser.Options = rules
+    ? { islands, inlineIslands }
+    : { islands, inlineIslands, frontmatter }
+  checkOptions(staticOptions)
+  const optionsFor = rules ? selectByPath(frontmatter, staticOptions) : undefined
   let root = path.resolve()
   return {
     name: "effect-ui-markdown",
@@ -160,15 +161,14 @@ export const markdown = (options: Options = {}): Plugin => {
       if (!id.endsWith(".md")) {
         return undefined
       }
-      const { document, problems, rawFrontmatter } = parseDocument(source, {
-        islands,
-        inlineIslands,
-        ...schemaFor(root, id)
-      })
+      const { document, frontmatter: parsedFrontmatter, problems } = parseDocument(
+        source,
+        optionsFor === undefined ? staticOptions : optionsFor(root, source, id)
+      )
       if (problems.length > 0) {
         throw new MarkdownParser.ParseError(problems[0])
       }
-      const fields = rawFrontmatter === undefined ? "undefined" : JSON.stringify(rawFrontmatter)
+      const fields = parsedFrontmatter === undefined ? "undefined" : JSON.stringify(parsedFrontmatter.raw)
       return {
         code: `export default ${
           JSON.stringify(Markdown.encodeDocument(document))
@@ -179,45 +179,43 @@ export const markdown = (options: Options = {}): Plugin => {
   }
 }
 
-interface SelectedFrontmatter {
-  readonly frontmatter: MarkdownParser.FrontmatterDefinition | undefined
-  readonly missingFrontmatterMessage?: string | undefined
-}
-
 const isRules = (
   frontmatter: Options["frontmatter"]
 ): frontmatter is ReadonlyArray<FrontmatterRule> => Array.isArray(frontmatter)
 
-const checked = (
-  schema: MarkdownParser.FrontmatterDefinition | undefined
-): MarkdownParser.FrontmatterDefinition | undefined => {
-  parseDocument("", { frontmatter: schema })
-  return schema
-}
-
-const selectByPath = (rules: ReadonlyArray<FrontmatterRule>) => {
+const selectByPath = (
+  rules: ReadonlyArray<FrontmatterRule>,
+  baseOptions: MarkdownParser.Options
+) => {
   const compiled = rules.map((rule) => {
     if (rule.schema === undefined) {
       throw new Error(
         "Each `frontmatter` rule must have a `schema`: a Schema struct describing the frontmatter fields."
       )
     }
-    return { filter: PathFilter.fromInput(rule.files), schema: checked(rule.schema) }
+    checkOptions({ frontmatter: rule.schema })
+    return {
+      filter: PathFilter.fromInput(rule.files),
+      options: { ...baseOptions, frontmatter: rule.schema }
+    }
   })
-  return (root: string, id: string): SelectedFrontmatter => {
+  return (root: string, source: string, id: string): MarkdownParser.Options => {
     const relative = path.relative(root, id).split(path.sep).join("/")
     const inside = !relative.startsWith("../") && !path.isAbsolute(relative)
-    const schema = inside
-      ? compiled.find((rule) => !PathFilter.excludes(rule.filter, relative))?.schema
+    const matched = inside
+      ? compiled.find((rule) => !PathFilter.excludes(rule.filter, relative))
       : undefined
-    if (schema !== undefined) {
-      return { frontmatter: schema }
+    if (matched !== undefined) {
+      return matched.options
     }
-    return {
-      frontmatter: undefined,
-      missingFrontmatterMessage: inside
-        ? `No \`frontmatter\` rule selects "${relative}", so its frontmatter block (line 1) can't be checked. Add a rule for the file or remove the block.`
-        : `"${id}" is outside the Vite root "${root}", and \`frontmatter\` rules only select files under the root, so its frontmatter block (line 1) can't be checked.`
+    if (hasFrontmatter(source)) {
+      throw new MarkdownParser.ParseError({
+        line: 1,
+        message: inside
+          ? `No \`frontmatter\` rule selects "${relative}", so its frontmatter block (line 1) can't be checked. Add a rule for the file or remove the block.`
+          : `"${id}" is outside the Vite root "${root}", and \`frontmatter\` rules only select files under the root, so its frontmatter block (line 1) can't be checked.`
+      })
     }
+    return baseOptions
   }
 }
