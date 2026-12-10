@@ -595,6 +595,8 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // starts once an operation has the connection, so waiting for it never
   // replaces it.
   const lockConnPermit = Semaphore.makeUnsafe(1)
+  // Set when a lock operation fails, until a refresh succeeds.
+  let lockOperationFailed = false
   const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) => {
     const run = Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
@@ -603,7 +605,10 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
     })
-    return lockConn ? lockConnPermit.withPermit(run) : run
+    return Effect.onError(lockConn ? lockConnPermit.withPermit(run) : run, () => {
+      lockOperationFailed = true
+      return Effect.void
+    })
   }
 
   // A refresh without a heartbeat joins the lock check still waiting for the
@@ -744,9 +749,6 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       ),
 
-    // An empty refresh is the liveness probe used while lock storage is
-    // unhealthy, so it runs the same queries on the lock connection as any
-    // other refresh.
     refresh: (address, shardIds, options) => {
       // Without a lock connection the check runs in the caller's context,
       // which is the reply's transaction when it has one.
@@ -758,17 +760,32 @@ const makeStorage = Effect.fnUntraced(function*(options: {
           )
       }
       const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
-      // Ordinary queries can start vtgate's asynchronous lock heartbeat, so on
-      // the MySQL advisory-lock session the heartbeat uses the pool. It runs
-      // before the wait for the lock connection, which lock checks made inside
-      // pooled transactions also wait for.
-      return (heartbeatOnPool
-        ? Effect.andThen(withDeadline(heartbeat), withLockOperationDeadline(refreshShards(address, shardIds)))
-        : withLockOperationDeadline(Effect.andThen(execWithLockConn(heartbeat), refreshShards(address, shardIds))))
-        .pipe(
-          PersistenceError.refail,
-          withTracerDisabled
+      return Effect.suspend(() => {
+        // A runner without shards only writes its heartbeat, on the shared
+        // pool, so its lock connection stays idle and the server can end a
+        // session holding locks the runner does not know of. Once a lock
+        // operation has failed, an empty refresh is the liveness probe, and
+        // runs on the lock connection like any other refresh.
+        if (shardIds.length === 0 && !lockOperationFailed) {
+          return Effect.as(withDeadline(heartbeat), [])
+        }
+        // Ordinary queries can start vtgate's asynchronous lock heartbeat, so on
+        // the MySQL advisory-lock session the heartbeat uses the pool. It runs
+        // before the wait for the lock connection, which lock checks made inside
+        // pooled transactions also wait for.
+        return Effect.map(
+          heartbeatOnPool
+            ? Effect.andThen(withDeadline(heartbeat), withLockOperationDeadline(refreshShards(address, shardIds)))
+            : withLockOperationDeadline(Effect.andThen(execWithLockConn(heartbeat), refreshShards(address, shardIds))),
+          (held) => {
+            lockOperationFailed = false
+            return held
+          }
         )
+      }).pipe(
+        PersistenceError.refail,
+        withTracerDisabled
+      )
     },
 
     release: (address, shardId) =>

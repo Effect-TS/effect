@@ -63,8 +63,8 @@ export class RunnerStorage extends Context.Service<RunnerStorage, {
   /**
    * Refresh the locks owned by the given runner and write its heartbeat,
    * returning the shards still locked. `Sharding` treats a successful empty
-   * refresh as proof that lock storage has recovered, so an empty refresh must
-   * not be cheaper than a non-empty one.
+   * refresh as proof that lock storage has recovered, so once a lock operation
+   * has failed an empty refresh must not be cheaper than a non-empty one.
    *
    * With `heartbeat: false` only the locks are refreshed. `Sharding` passes
    * it when checking a shard before storing a persisted reply, so wrappers

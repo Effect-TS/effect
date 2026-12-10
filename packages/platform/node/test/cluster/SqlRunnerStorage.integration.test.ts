@@ -220,7 +220,7 @@ describe("SqlRunnerStorage", () => {
       )
     }, 60_000)
 
-    it.effect("an empty refresh fails on a wedged reserved connection and succeeds on its replacement", () => {
+    it.effect("after a lock operation fails, an empty refresh waits for the reserved connection's replacement", () => {
       const partitioned = makePartitionState()
       const layer = StorageLayer.pipe(
         Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
@@ -241,10 +241,10 @@ describe("SqlRunnerStorage", () => {
         const reserved = partitioned.reservedConnections
         partitionConnection(partitioned)
 
-        // the liveness probe is stuck behind the wedged reserved connection,
-        // like any other shard lock operation
-        const exit = yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)
-        assert(Exit.isFailure(exit))
+        // shard lock operations are stuck behind the wedged reserved connection
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, shards).pipe(Effect.exit)))
+        // and so is the liveness probe that follows a failed one
+        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
 
         restoreConnection(partitioned)
         expect(
@@ -263,27 +263,6 @@ describe("SqlRunnerStorage", () => {
         Effect.ensuring(Effect.sync(() => {
           restoreConnection(partitioned)
         })),
-        Effect.provide(layer),
-        TestClock.withLive
-      )
-    }, 60_000)
-
-    it.effect("an empty refresh misses the deadline when lock connection round trips are slow", () => {
-      const partitioned = makePartitionState()
-      const layer = StorageLayer.pipe(
-        Layer.provideMerge(blackholeReservedConnection(partitioned, true)),
-        Layer.provide(ShardingConfig.layer(partitionConfig))
-      )
-
-      return Effect.gen(function*() {
-        const storage = yield* RunnerStorage.RunnerStorage
-        expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
-
-        // like acquiring, it takes two round trips, which exceed the deadline
-        // at 60% of it each
-        partitioned.queryDelay = lockOperationInterval * 0.6
-        assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
-      }).pipe(
         Effect.provide(layer),
         TestClock.withLive
       )
@@ -550,6 +529,8 @@ describe("SqlRunnerStorage", () => {
         TestClock.withLive
       )
     }, 60_000)
+
+    registerUnrefreshedLockTest(it, PgContainer.layerClientDatabase)
 
     it.effect("acquires cleanly after the server ends the lock session of a runner without shards", () => {
       const logs: Array<string> = []
@@ -830,6 +811,7 @@ describe("SqlRunnerStorage", () => {
       60_000
     )
 
+    registerUnrefreshedLockTest(it, MysqlContainer.layerClientDatabase)
     registerIdleLockConnectionTest(it, MysqlContainer.layerClientDatabase)
     registerAdvisorySuites(it, MysqlContainer.layerClientDatabase)
   })
@@ -995,6 +977,53 @@ const registerCoreTests = (
     }).pipe(Effect.scoped), { concurrent: false })
 }
 
+const registerUnrefreshedLockTest = <E, R>(
+  it: Vitest.MethodsNonLive<R>,
+  client: Layer.Layer<SqlClient.SqlClient, E, R>
+) => {
+  // MySQL session timeouts are whole seconds.
+  const shardLockExpiration = lockOperationInterval * 3
+
+  it.effect("releases a shard lock that a heartbeating runner does not refresh", () =>
+    Effect.gen(function*() {
+      const storageA = yield* SqlRunnerStorage.make({ prefix: "unrefreshed" })
+      const storageB = yield* SqlRunnerStorage.make({ prefix: "unrefreshed" })
+      const runner = Runner.make({
+        address: runnerAddress1,
+        groups: ["default"],
+        weight: 1
+      })
+      const shard = ShardId.make("default", 1)
+
+      yield* storageA.register(runner, true)
+      // storageA takes the lock, but Sharding never learns of it and the shard
+      // moves to another runner, so the runner refreshes no shards
+      expect(yield* storageA.acquire(runnerAddress1, [shard])).toEqual([shard])
+      yield* storageA.refresh(runnerAddress1, []).pipe(
+        Effect.repeat(Schedule.spaced(lockOperationInterval)),
+        Effect.forkScoped
+      )
+
+      yield* storageB.acquire(runnerAddress2, [shard]).pipe(
+        Effect.repeat({
+          until: (acquired) => acquired.length > 0,
+          schedule: Schedule.spaced(100)
+        }),
+        Effect.timeoutOrElse({
+          duration: shardLockExpiration * 3,
+          orElse: () => Effect.die("the heartbeating runner still holds its shard lock")
+        })
+      )
+      expect(yield* storageA.getRunners).toEqual([[runner, true]])
+    }).pipe(
+      // Close storage before the client.
+      Effect.scoped,
+      Effect.provide(Layer.orDie(client)),
+      Effect.provide(ShardingConfig.layer({ shardLockExpiration })),
+      TestClock.withLive
+    ), 60_000)
+}
+
 const registerIdleLockConnectionTest = <E, R>(
   it: Vitest.MethodsNonLive<R>,
   client: Layer.Layer<SqlClient.SqlClient, E, R>
@@ -1019,8 +1048,12 @@ const registerIdleLockConnectionTest = <E, R>(
       const shard = ShardId.make("default", 1)
 
       yield* storage.register(runner, true)
-      // the lock connection stays idle past shardLockExpiration
-      yield* Effect.sleep(shardLockExpiration * 1.5)
+      // Liveness probes use the shared pool, leaving the lock connection idle past expiration.
+      const idleUntil = (yield* Clock.currentTimeMillis) + shardLockExpiration * 1.5
+      while ((yield* Clock.currentTimeMillis) < idleUntil) {
+        expect(yield* storage.refresh(runnerAddress1, [])).toEqual([])
+        yield* Effect.sleep(lockOperationInterval)
+      }
 
       expect(yield* storage.acquire(runnerAddress1, [shard])).toEqual([shard])
       expect(yield* storage.refresh(runnerAddress1, [shard])).toEqual([shard])
