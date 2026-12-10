@@ -1,9 +1,21 @@
 import { describe, expect, it } from "@effect/vitest"
 import { deepStrictEqual } from "@effect/vitest/utils"
-import { DateTime, Effect, Option, Schema } from "effect"
+import { DateTime, Effect, Option, Result, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdownLenient } = MarkdownParser
+
+// The strict parsers return a `Result`. These unwrap it the way authored
+// Markdown is parsed, so a failure throws its `ParseError`.
+const parseMarkdown = (source: string, options?: MarkdownParser.Options) =>
+  Result.getOrThrow(MarkdownParser.parseMarkdown(source, options))
+
+const parseMarkdownWithFrontmatter = <
+  F extends MarkdownParser.FrontmatterDefinition | undefined = undefined
+>(
+  source: string,
+  options?: MarkdownParser.Options<F>
+) => Result.getOrThrow(MarkdownParser.parseMarkdownWithFrontmatter(source, options))
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -728,6 +740,28 @@ describe("parseMarkdownWithFrontmatter", { concurrent: false }, () => {
     expect(invalid.frontmatter).toStrictEqual(Option.none())
     expect(invalid.document.blocks.map((block) => block._tag)).toStrictEqual(["Heading"])
     expect(invalid.problems.map((problem) => problem.line)).toStrictEqual([3])
+  })
+
+  it("returns the parse as a success and the first problem as a ParseError failure", () => {
+    const Post = { frontmatter: Schema.Struct({ order: Schema.NumberFromString.check(Schema.isFinite()) }) }
+    const valid = lines("---", "order: 3", "---", "", "Body.")
+    const invalid = lines("---", "order: bad", "---", "", "<br>")
+    const document = { blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value: "Body." }] }] }
+
+    expect(MarkdownParser.parseMarkdown(valid, Post)).toStrictEqual(Result.succeed(document))
+    expect(MarkdownParser.parseMarkdownWithFrontmatter(valid, Post)).toStrictEqual(
+      Result.succeed({ document, frontmatter: Option.some({ order: 3 }) })
+    )
+    const failures: ReadonlyArray<Result.Result<unknown, MarkdownParser.ParseError>> = [
+      MarkdownParser.parseMarkdown(invalid, Post),
+      MarkdownParser.parseMarkdownWithFrontmatter(invalid, Post)
+    ]
+    for (const result of failures) {
+      const error = Option.getOrThrow(Result.getFailure(result))
+      expect(error).toBeInstanceOf(MarkdownParser.ParseError)
+      expect(error).toMatchObject({ _tag: "ParseError", line: 2 })
+      expect(error.message).toMatch(/^Invalid frontmatter \(line 2\)/)
+    }
   })
 
   it("rejects a non-Struct frontmatter schema", () => {

@@ -12,8 +12,10 @@
  *
  * Block quotes, list items, container islands, emphasis, strong,
  * strikethrough, links and labelled inline islands share the 100-level
- * nesting limit. Strict parsing throws a `ParseError` with the offending line.
+ * nesting limit.
  *
+ * `parseMarkdown` and `parseMarkdownWithFrontmatter` return a `Result` that
+ * fails with a `ParseError` naming the first problem and its line.
  * `parseMarkdownLenient` recovers unsupported syntax as text and returns
  * diagnostics alongside the document.
  *
@@ -26,6 +28,7 @@
  */
 import * as Data from "../../Data.ts"
 import type * as Option from "../../Option.ts"
+import * as Result from "../../Result.ts"
 import type * as Schema from "../../Schema.ts"
 import { parseDocument } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
@@ -77,7 +80,7 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  *
  * With `frontmatter`, a leading `---` block of flat `key: value` lines is
  * decoded with the schema and left out of the document. Without it, a
- * frontmatter block is a problem. Strict parsing throws on the first problem;
+ * frontmatter block is a problem. Strict parsing fails with the first problem;
  * lenient parsing returns diagnostics and recovers the document.
  *
  * @stability experimental
@@ -119,8 +122,8 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
 
 /**
  * Parses Markdown source into a document, frontmatter fields and line
- * diagnostics. Unsupported syntax is recovered as text instead of throwing
- * a `ParseError`; invalid option schemas still throw.
+ * diagnostics. Unsupported syntax is recovered as text instead of failing
+ * with a `ParseError`; invalid option schemas still throw.
  *
  * **When to use**
  *
@@ -148,7 +151,7 @@ export interface LenientParsed<A = unknown> extends Parsed<A> {
  *
  * The document always decodes with the `Markdown.Document` schema, and raw
  * HTML is always a `Text` node, which `Markdown.view` renders escaped.
- * `problems[0]` is the problem `parseMarkdown` throws for the same source.
+ * `problems[0]` is the problem `parseMarkdown` fails with for the same source.
  *
  * **Gotchas**
  *
@@ -188,7 +191,8 @@ export const parseMarkdownLenient = <
 
 /**
  * Parses Markdown source into a document and its decoded frontmatter value.
- * Throws a `ParseError` on anything outside the vocabulary.
+ * Fails with a `ParseError` on anything outside the vocabulary, and on
+ * frontmatter or islands that fail `options`.
  *
  * **Details**
  *
@@ -196,6 +200,29 @@ export const parseMarkdownLenient = <
  * `frontmatter` is `Some` holding the value decoded by that schema; otherwise
  * it is `None`.
  *
+ * **Gotchas**
+ *
+ * Only the source can fail the `Result`. An `islands`, `inlineIslands` or
+ * `frontmatter` option that isn't a `Schema` struct throws an `Error`.
+ *
+ * **Example** (Reading decoded frontmatter)
+ *
+ * ```ts import.meta.vitest
+ * import { Option, Result, Schema } from "effect"
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const Post = Schema.Struct({ title: Schema.String, order: Schema.NumberFromString })
+ * const order = (source: string) =>
+ *   Result.match(MarkdownParser.parseMarkdownWithFrontmatter(source, { frontmatter: Post }), {
+ *     onFailure: (error) => `line ${error.line}`,
+ *     onSuccess: ({ frontmatter }) => Option.map(frontmatter, (post) => post.order)
+ *   })
+ *
+ * order("---\ntitle: Hello\norder: 3\n---\n\n# Hello") // => Option.some(3)
+ * order("---\ntitle: Hello\nordr: 3\n---\n\n# Hello") // => "line 3"
+ * ```
+ *
+ * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.
  * @stability experimental
  * @category parsing
  * @since 4.2.0
@@ -205,28 +232,52 @@ export const parseMarkdownWithFrontmatter = <
 >(
   input: string,
   options?: Options<F>
-): Parsed<Schema.Schema.Type<F>> => {
+): Result.Result<Parsed<Schema.Schema.Type<F>>, ParseError> => {
   const { document, frontmatter, problems } = parseMarkdownLenient(input, options)
-  if (problems.length > 0) {
-    throw new ParseError(problems[0])
-  }
-  return { document, frontmatter }
+  return problems.length > 0
+    ? Result.fail(new ParseError(problems[0]))
+    : Result.succeed({ document, frontmatter })
 }
 
 /**
- * Parses Markdown source into a document. Throws a `ParseError` on anything
- * outside the vocabulary, and on frontmatter or islands that fail
+ * Parses Markdown source into a document. Fails with a `ParseError` on
+ * anything outside the vocabulary, and on frontmatter or islands that fail
  * `options`. A frontmatter block is checked and dropped; use
  * `parseMarkdownWithFrontmatter` to read it.
+ *
+ * **Details**
+ *
+ * Use `Result.getOrThrow` for Markdown you author, where a problem is a bug
+ * to fix in the source. Lift the result with `Effect.fromResult` to handle
+ * the `ParseError` as a typed failure.
  *
  * **Example** (Parsing a post)
  *
  * ```ts import.meta.vitest
+ * import { Result } from "effect"
  * import { MarkdownParser } from "effect/ui/html"
  *
- * const document = MarkdownParser.parseMarkdown("# Hello\n\nSome *prose*.")
+ * const document = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdown("# Hello\n\nSome *prose*.")
+ * )
  *
  * document.blocks.map((block) => block._tag) // => ["Heading", "Paragraph"]
+ * ```
+ *
+ * **Example** (Handling Markdown a user wrote)
+ *
+ * ```ts import.meta.vitest
+ * import { Result } from "effect"
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const check = (source: string) =>
+ *   Result.match(MarkdownParser.parseMarkdown(source), {
+ *     onFailure: (error) => `line ${error.line}`,
+ *     onSuccess: (document) => `${document.blocks.length} blocks`
+ *   })
+ *
+ * check("# Hello\n\nSome *prose*.") // => "2 blocks"
+ * check("# Hello\n\n<br>") // => "line 3"
  * ```
  *
  * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.
@@ -237,4 +288,5 @@ export const parseMarkdownWithFrontmatter = <
 export const parseMarkdown = (
   source: string,
   options?: Options
-): Markdown.Document => parseMarkdownWithFrontmatter(source, options).document
+): Result.Result<Markdown.Document, ParseError> =>
+  Result.map(parseMarkdownWithFrontmatter(source, options), (parsed) => parsed.document)

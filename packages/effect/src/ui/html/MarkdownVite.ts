@@ -146,7 +146,7 @@ export interface TransformResult {
  */
 export const markdown = (options: Options = {}): Plugin => {
   const { frontmatter, inlineIslands, islands } = options
-  MarkdownParser.parseMarkdown("", { islands, inlineIslands })
+  parseDocument("", { islands, inlineIslands })
   const schemaFor: (root: string, id: string) => SelectedFrontmatter = isRules(frontmatter)
     ? selectByPath(frontmatter)
     : constant({ frontmatter: checked(frontmatter) })
@@ -191,7 +191,7 @@ const isRules = (
 const checked = (
   schema: MarkdownParser.FrontmatterDefinition | undefined
 ): MarkdownParser.FrontmatterDefinition | undefined => {
-  MarkdownParser.parseMarkdown("", { frontmatter: schema })
+  parseDocument("", { frontmatter: schema })
   return schema
 }
 

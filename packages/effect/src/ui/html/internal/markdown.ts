@@ -53,20 +53,15 @@ const unquote = (value: string): string =>
     ? value.slice(1, -1)
     : value
 
-type FrontmatterLines =
-  | {
-    readonly ok: true
-    readonly values: Readonly<Record<string, string>>
-    readonly fieldLines: ReadonlyMap<string, number>
-  }
-  | {
-    readonly ok: false
-    readonly problem: { readonly line: number; readonly message: string }
-  }
-
 const parseFrontmatterLines = (
   lines: ReadonlyArray<string>
-): FrontmatterLines => {
+): Result.Result<
+  {
+    readonly values: Readonly<Record<string, string>>
+    readonly fieldLines: ReadonlyMap<string, number>
+  },
+  { readonly line: number; readonly message: string }
+> => {
   const fields = new Map<string, string>()
   const fieldLines = new Map<string, number>()
   for (const [index, text] of lines.entries()) {
@@ -76,28 +71,22 @@ const parseFrontmatterLines = (
     const line = index + 2
     const entry = frontmatterEntry.exec(text)
     if (entry === null) {
-      return {
-        ok: false,
-        problem: {
-          line,
-          message:
-            `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
-        }
-      }
+      return Result.fail({
+        line,
+        message:
+          `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
+      })
     }
     if (fields.has(entry[1])) {
-      return {
-        ok: false,
-        problem: {
-          line,
-          message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
-        }
-      }
+      return Result.fail({
+        line,
+        message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
+      })
     }
     fields.set(entry[1], unquote(entry[2].trim()))
     fieldLines.set(entry[1], line)
   }
-  return { ok: true, values: Object.fromEntries(fields), fieldLines }
+  return Result.succeed({ values: Object.fromEntries(fields), fieldLines })
 }
 
 const guidance = {
@@ -2180,17 +2169,18 @@ export const parseDocument = (
       problems.push({ line: 1, message: options.missingFrontmatterMessage ?? unsupported("yaml", 1) })
     } else {
       body = split.body
-      const parsed = parseFrontmatterLines(split.lines)
-      if (!parsed.ok) {
-        problems.push(parsed.problem)
+      const fields = parseFrontmatterLines(split.lines)
+      if (Result.isFailure(fields)) {
+        problems.push(fields.failure)
       } else {
-        const result = decodeFields(frontmatter, parsed.values)
+        const { fieldLines, values } = fields.success
+        const result = decodeFields(frontmatter, values)
         if (Result.isSuccess(result)) {
           decoded = Option.some(result.success)
-          rawFrontmatter = parsed.values
+          rawFrontmatter = values
         } else {
           const problem = result.failure
-          const line = (problem.name === undefined ? undefined : parsed.fieldLines.get(problem.name)) ?? 1
+          const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
           problems.push({
             line,
             message: problem._tag === "Unknown"

@@ -1,13 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Order } from "effect"
+import { Array, Order, Result } from "effect"
 import { type Markdown, MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { fromItem, labels } from "./Feature.ts"
 import { Frontmatter, Islands } from "./Island.ts"
 
-const { document } = MarkdownParser.parseMarkdownWithFrontmatter(
-  readFileSync(new URL("../article.md", import.meta.url), "utf8"),
-  { islands: Islands, frontmatter: Frontmatter }
+const { document } = Result.getOrThrow(
+  MarkdownParser.parseMarkdownWithFrontmatter(
+    readFileSync(new URL("../article.md", import.meta.url), "utf8"),
+    { islands: Islands, frontmatter: Frontmatter }
+  )
 )
 
 // The article's lists, with the ones inside an island.

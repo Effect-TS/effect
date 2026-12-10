@@ -1,12 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Result } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { Frontmatter, Islands } from "./Island.ts"
 import { fromDocument } from "./Prompt.ts"
 
-const { document } = MarkdownParser.parseMarkdownWithFrontmatter(
-  readFileSync(new URL("../article.md", import.meta.url), "utf8"),
-  { islands: Islands, frontmatter: Frontmatter }
+const { document } = Result.getOrThrow(
+  MarkdownParser.parseMarkdownWithFrontmatter(
+    readFileSync(new URL("../article.md", import.meta.url), "utf8"),
+    { islands: Islands, frontmatter: Frontmatter }
+  )
 )
 
 const prompts = fromDocument(document)
