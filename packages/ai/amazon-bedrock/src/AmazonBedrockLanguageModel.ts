@@ -871,10 +871,10 @@ const prepareTools: (
   for (const tool of options.tools) {
     // Provider-defined tools are rejected, and only they go by another name
     // on the wire, so no `Tool.NameMapper` is needed.
-    if (!Tool.isUserDefined(tool)) {
+    if (Tool.isProviderDefined(tool)) {
       return yield* invalidUserInput(
         "prepareTools",
-        `Unsupported tool '${(tool as { name: string }).name}' - this provider supports user-defined tools only`
+        `Unsupported tool '${(tool as { name: string }).name}' - this provider does not support provider-defined tools`
       )
     }
     const description = Tool.getDescription(tool)

@@ -113,6 +113,70 @@ describe("AmazonBedrockLanguageModel", () => {
         }))
     }
 
+    it.effect("encodes dynamic tools", () =>
+      Effect.gen(function*() {
+        const http = makeHttpClient((request) =>
+          Effect.succeed(jsonResponse(request, converseResponse([{ text: "Hi" }])))
+        )
+
+        const inputSchema = {
+          type: "object",
+          properties: {
+            query: { type: "string" }
+          },
+          required: ["query"]
+        } as const
+
+        const DynamicTool = Tool.dynamic("DynamicTool", {
+          description: "A dynamic tool",
+          parameters: inputSchema
+        })
+
+        yield* LanguageModel.generateText({
+          prompt: "Use the dynamic tool",
+          toolkit: Toolkit.make(DynamicTool),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(http.layer)
+        )
+
+        const request = http.requests[0]
+        assertDefined(request)
+        const body = yield* getRequestBody(request)
+        assert.strictEqual(body.toolConfig.tools.length, 1)
+        const toolSpec = body.toolConfig.tools[0].toolSpec
+        assert.strictEqual(toolSpec.name, "DynamicTool")
+        assert.strictEqual(toolSpec.description, "A dynamic tool")
+        assert.deepStrictEqual(toolSpec.inputSchema.json, inputSchema)
+      }))
+
+    it.effect("rejects provider-defined tools", () =>
+      Effect.gen(function*() {
+        const ProviderTool = Tool.providerDefined({
+          id: "test.provider_tool",
+          customName: "ProviderTool",
+          providerName: "provider_tool",
+          args: Schema.Struct({ query: Schema.String }),
+          parameters: Schema.Struct({ query: Schema.String }),
+          success: Schema.String
+        })()
+
+        const error = yield* LanguageModel.generateText({
+          prompt: "Use the tool",
+          toolkit: Toolkit.make(ProviderTool),
+          disableToolCallResolution: true
+        }).pipe(
+          Effect.provide(AmazonBedrockLanguageModel.model(model)),
+          Effect.provide(makeHttpClient(() => Effect.die("unexpected request")).layer),
+          Effect.flip
+        )
+
+        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+        assert.include(error.message, "'ProviderTool'")
+        assert.include(error.message, "provider-defined")
+      }))
+
     it.effect("omits the tool configuration when tool choice is none", () =>
       Effect.gen(function*() {
         const http = makeHttpClient((request) =>
