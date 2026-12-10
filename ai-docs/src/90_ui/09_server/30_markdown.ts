@@ -82,8 +82,9 @@ export const GuidePage = GuidePageNoDeps.pipe(
 
 // Markdown only known at runtime, such as a note's body, goes through the same
 // parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands, inlineIslands: GuideInlineIslands })`
-// on the server or in the browser. It throws a `ParseError`, so wrap it in
-// `Effect.try` where users write the source.
+// on the server or in the browser. It returns a `Result` that fails with a
+// `ParseError` naming the line, so lift it with `Effect.fromResult` where
+// users write the source and handle the error with `Effect.catchTag`.
 //
 // To render supported Markdown even when the source contains unsupported syntax,
 // use `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It returns
