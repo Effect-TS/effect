@@ -562,37 +562,36 @@ describe("MessageStorage", () => {
 
     it.effect("withTransaction turns transaction-added SqlErrors into defects even after a body failure", () =>
       Effect.gen(function*() {
-        const bodyError = sqlError("serialization conflict")
-        const retryBeginError = sqlError("begin failed on retry")
+        const sharedError = sqlError("serialization conflict")
         let begins = 0
         const { sql: retrySql, storage: retryStorage } = yield* makeSqlStorage(
           (query) => {
-            if (query === "BEGIN" && ++begins === 2) return Effect.fail(retryBeginError)
-            if (query === "SELECT 1") return Effect.fail(bodyError)
+            if (query === "BEGIN" && ++begins === 2) return Effect.fail(sharedError)
+            if (query === "SELECT 1") return Effect.fail(sharedError)
             return undefined
           },
           (withTransaction) => (effect) =>
-            Effect.retry(withTransaction(effect), { while: (error) => error === bodyError, times: 1 })
+            Effect.retry(withTransaction(effect), { while: (error) => error === sharedError, times: 1 })
         )
         const retryExit = yield* Effect.exit(retryStorage.withTransaction(retrySql`SELECT 1`))
+        assert.strictEqual(begins, 2)
         assert.isTrue(Exit.isFailure(retryExit))
         if (Exit.isFailure(retryExit)) {
           assert.isFalse(Cause.hasFails(retryExit.cause))
           assert.isTrue(Cause.hasDies(retryExit.cause))
-          assert.strictEqual(Cause.squash(retryExit.cause), retryBeginError)
+          assert.strictEqual(Cause.squash(retryExit.cause), sharedError)
         }
 
-        const rollbackError = sqlError("typed rollback error")
         const { storage: rollbackStorage } = yield* makeSqlStorage(
           undefined,
-          () => (effect) => Effect.catch(effect, () => Effect.fail(rollbackError))
+          () => (effect) => Effect.catch(effect, () => Effect.fail(sharedError))
         )
-        const rollbackExit = yield* Effect.exit(rollbackStorage.withTransaction(Effect.fail(bodyError)))
+        const rollbackExit = yield* Effect.exit(rollbackStorage.withTransaction(Effect.fail(sharedError)))
         assert.isTrue(Exit.isFailure(rollbackExit))
         if (Exit.isFailure(rollbackExit)) {
           assert.isFalse(Cause.hasFails(rollbackExit.cause))
           assert.isTrue(Cause.hasDies(rollbackExit.cause))
-          assert.strictEqual(Cause.squash(rollbackExit.cause), rollbackError)
+          assert.strictEqual(Cause.squash(rollbackExit.cause), sharedError)
         }
       }))
   })

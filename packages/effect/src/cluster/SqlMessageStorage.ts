@@ -34,6 +34,7 @@
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
 import * as Cause from "../Cause.ts"
+import * as Context from "../Context.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -1045,18 +1046,16 @@ export const makeEncodedStorage: (options?: {
 
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Effect.suspend(() => {
-        let bodyCause: Cause.Cause<E> | undefined
+        let token: object | undefined
         return Effect.catchCause(
           sql.withTransaction(
-            Effect.suspend(() => {
-              bodyCause = undefined
-              return Effect.catchCause(effect, (cause) => {
-                bodyCause = cause
-                return Effect.failCause(cause)
-              })
+            Effect.catchCause(effect, (cause) => {
+              if (!Cause.hasFails(cause)) return Effect.failCause(cause)
+              token ??= {}
+              return Effect.failCause(annotateBodyFails(cause, Context.make(TransactionBodyFailure, token)))
             })
           ),
-          (cause) => Effect.failCause(filterTransactionCause(cause, bodyCause))
+          (cause) => Effect.failCause(unwrapBodyCause<E>(cause, token))
         )
       })
   }
@@ -1544,22 +1543,37 @@ export const layer: Layer.Layer<
 // internal
 // -------------------------------------------------------------------------------------------------
 
-const filterTransactionCause = <E>(
-  cause: Cause.Cause<E | SqlError>,
-  bodyCause: Cause.Cause<E> | undefined
-): Cause.Cause<E> => {
-  if (cause === bodyCause || !Cause.hasFails(cause)) {
-    return cause as Cause.Cause<E>
-  }
-  const bodyErrors = bodyCause !== undefined && Cause.hasFails(bodyCause)
-    ? new Set<unknown>(bodyCause.reasons.filter(Cause.isFailReason).map((reason) => reason.error))
-    : undefined
-  return Cause.fromReasons(
+const TransactionBodyFailure = Context.Reference<object | undefined>(
+  "effect/cluster/SqlMessageStorage/TransactionBodyFailure",
+  { defaultValue: () => undefined }
+)
+
+const omitTransactionBodyFailure = Context.omit(TransactionBodyFailure)
+
+const annotateBodyFails = <E>(cause: Cause.Cause<E>, annotation: Context.Context<never>): Cause.Cause<E> =>
+  Cause.fromReasons(
     cause.reasons.map((reason) =>
-      Cause.isFailReason(reason) && !bodyErrors?.has(reason.error)
-        ? Cause.makeDieReason(reason.error).annotate(Cause.reasonAnnotations(reason))
-        : reason as Cause.Reason<E>
+      Cause.isFailReason(reason) ? reason.annotate(annotation, { overwrite: true }) : reason
     )
+  )
+
+const unwrapBodyCause = <E>(
+  cause: Cause.Cause<E | SqlError>,
+  token: object | undefined
+): Cause.Cause<E> => {
+  if (!Cause.hasFails(cause)) {
+    return cause as Cause.Cause<never>
+  }
+  return Cause.fromReasons(
+    cause.reasons.map((reason) => {
+      if (!Cause.isFailReason(reason)) return reason
+      if (token !== undefined && reason.annotations.get(TransactionBodyFailure.key) === token) {
+        return Cause.makeFailReason(reason.error as E).annotate(
+          omitTransactionBodyFailure(Cause.reasonAnnotations(reason))
+        )
+      }
+      return Cause.makeDieReason(reason.error).annotate(Cause.reasonAnnotations(reason))
+    })
   )
 }
 
