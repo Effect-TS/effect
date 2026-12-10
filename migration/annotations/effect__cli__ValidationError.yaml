@@ -15,7 +15,7 @@
   note: "Help requests now carry a command path and optional underlying errors."
 "@effect/cli/ValidationError#HelpRequested":
   replacement: "CliError.ShowHelp"
-  note: "Renamed and redesigned as ShowHelp; exits with code 2 when errors is non-empty and 0 when empty."
+  note: "Renamed and redesigned as ShowHelp."
 "@effect/cli/ValidationError#invalidArgument":
   replacement: "new CliError.InvalidValue({ option, value, expected, kind: \"argument\" })"
   note: "Use InvalidValue for undecodable arguments and UnexpectedArgument for leftover operands."

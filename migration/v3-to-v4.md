@@ -5800,7 +5800,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.CorrectedFlag` -> `CliError.UnrecognizedOption`: Use the unrecognized-option class and its suggestions field.
 
-- `ValidationError.HelpRequested` -> `CliError.ShowHelp`: Renamed and redesigned as ShowHelp; exits with code 2 when errors is non-empty and 0 when empty.
+- `ValidationError.HelpRequested` -> `CliError.ShowHelp`: Renamed and redesigned as ShowHelp.
 
 - `ValidationError.InvalidArgument` -> `CliError.InvalidValue | CliError.UnexpectedArgument`: Argument decoding and leftover operands are separate v4 errors.
 
@@ -8160,7 +8160,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layerProtocolSocketServer` -> `RpcServer.layerProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
 
-- `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
+- `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass `{ onStdinEnd }`.
 
 - `RpcServer.layerProtocolWebsocketRouter` -> `effect/rpc/RpcServer#layerProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
@@ -8172,7 +8172,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolSocketServer` -> `RpcServer.makeProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
 
-- `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
+- `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass `{ onStdinEnd }`.
 
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
