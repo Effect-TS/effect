@@ -2146,9 +2146,13 @@ export interface HelperBase<Msg, Props> {
    * that node holds only elements and text, the runtime skips its patch and
    * only restores controlled properties, such as an input's `value`.
    *
+   * When this component starts a render, it drops entries unused since its
+   * previous render began. Calls with this helper in a child's view closure
+   * count as uses.
+   *
    * `fn` must depend only on its arguments: helper reads like `h.isRunning`
    * may be stale. Declare `fn` outside the view, since a new function each
-   * render never matches. Entries unused by a render are dropped.
+   * render never matches.
    *
    * **Example** (Rows built again only when they change)
    *
@@ -2211,8 +2215,8 @@ const insertLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry): void => {
 }
 
 /**
- * What `h.lazy` keeps between one instance's renders: its calls, stored by
- * their path, and the ones this render used.
+ * One instance's `h.lazy` calls, stored by their path. `used` includes calls
+ * made by child view closures after the instance's view returns.
  *
  * @internal
  */
@@ -2224,16 +2228,14 @@ export class Lazies {
   /** Dev-only hook called on a miss before `fn` runs. */
   declare missed?: (fn: Function, args: ReadonlyArray<unknown>) => void
   begin(): void {
-    this.round++
-    this.used.length = 0
-  }
-  /** Drops the entries this render didn't use, such as a removed row's, by storing the used ones again. */
-  end(): void {
     const used = this.used
-    if (used.length === this.size) return
-    this.entries = new Map()
-    for (const entry of used) insertLazy(this.entries, entry)
-    this.size = used.length
+    if (used.length !== this.size) {
+      this.entries = new Map()
+      for (const entry of used) insertLazy(this.entries, entry)
+      this.size = used.length
+    }
+    this.round++
+    used.length = 0
   }
 }
 
