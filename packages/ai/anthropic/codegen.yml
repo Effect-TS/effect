@@ -42,6 +42,9 @@ patches:
   - '[{"op":"remove","path":"/components/schemas/RefusalCategory/anyOf"},{"op":"add","path":"/components/schemas/RefusalCategory/type","value":"string"},{"op":"remove","path":"/components/schemas/BetaRefusalCategory/anyOf"},{"op":"add","path":"/components/schemas/BetaRefusalCategory/type","value":"string"}]'
   # Read JSON Lines batch results as bytes; the generator cannot decode application/x-jsonl (#10107)
   - '[{"op":"replace","path":"/paths/~1v1~1messages~1batches~1{message_batch_id}~1results/get/responses/200/content/application~1x-jsonl/schema","value":{"type":"string","format":"binary"}},{"op":"replace","path":"/paths/~1v1~1messages~1batches~1{message_batch_id}~1results?beta=true/get/responses/200/content/application~1x-jsonl/schema","value":{"type":"string","format":"binary"}}]'
+  # Read `error.details.error_code` (such as `enforced_spend_limit_reached`) from every error type;
+  # the spec defines the detail schemas but does not reference them from the error schemas.
+  - patches/error-details.json
 # Decode every error envelope and let the status code decide the error, as released.
 collapseErrorResponses: true
 # Released schemas that no operation references: stream events, batch results, memory tool

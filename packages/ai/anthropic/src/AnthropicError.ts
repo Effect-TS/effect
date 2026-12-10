@@ -29,6 +29,10 @@ export type AnthropicErrorMetadata = {
    */
   readonly errorType: string | null
   /**
+   * The Anthropic error code from `error.details.error_code`, such as `enforced_spend_limit_reached`.
+   */
+  readonly errorCode: string | null
+  /**
    * The unique request ID for debugging with Anthropic support.
    */
   readonly requestId: string | null
