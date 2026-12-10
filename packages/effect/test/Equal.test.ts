@@ -1874,6 +1874,46 @@ describe("Equal.equals", () => {
     assert.isTrue(Equal.equals(new NextParams("a=1"), new NextParams("a=1")))
     assert.isFalse(Equal.equals(new NextParams("a=1"), new NextParams("a=2")))
 
+    class DelegatingParams extends URLSearchParams {
+      #inner: URLSearchParams
+      constructor(init: string) {
+        super("x=1")
+        this.#inner = new URLSearchParams(init)
+      }
+      override entries(): any {
+        const it = this.#inner.entries()
+        return { next: () => it.next() }
+      }
+    }
+    assert.isTrue(Equal.equals(new DelegatingParams("x=1"), new DelegatingParams("x=1")))
+    assert.isFalse(Equal.equals(new DelegatingParams("x=1"), new DelegatingParams("x=2")))
+
+    const fakeFormA = Object.create(FormData.prototype)
+    const fakeFormB = Object.create(FormData.prototype)
+    if (Object.getOwnPropertyDescriptor(FormData.prototype, "length")?.get === undefined) {
+      assert.isTrue(Equal.equals(fakeFormA, fakeFormB))
+      assert.isFalse(
+        Equal.equals(
+          Object.assign(Object.create(FormData.prototype), { tag: 1 }),
+          Object.assign(Object.create(FormData.prototype), { tag: 2 })
+        )
+      )
+    }
+    assert.isFalse(Equal.equals(fakeFormA, fdA1))
+    assert.isFalse(Equal.equals(fdA1, fakeFormA))
+    assert.isFalse(Equal.equals(fakeFormA, new FormData()))
+    assert.isFalse(Equal.equals(new FormData(), fakeFormA))
+    const fakeHeaders = Object.create(Headers.prototype)
+    assert.isTrue(Equal.equals(fakeHeaders, Object.create(Headers.prototype)))
+    assert.isFalse(
+      Equal.equals(
+        Object.assign(Object.create(Headers.prototype), { tag: 1 }),
+        Object.assign(Object.create(Headers.prototype), { tag: 2 })
+      )
+    )
+    assert.isFalse(Equal.equals(fakeHeaders, headersA1))
+    assert.isFalse(Equal.equals(headersA1, fakeHeaders))
+
     const copyKeys = (obj: object): Record<PropertyKey, unknown> => {
       const out: Record<PropertyKey, unknown> = {}
       for (let p: object | null = obj; p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {

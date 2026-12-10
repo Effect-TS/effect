@@ -333,7 +333,7 @@ function compareTypedArrays(self: Uint8Array, that: Uint8Array): boolean {
   return true
 }
 
-function webEntries(u: object): (() => Iterable<unknown>) | undefined {
+function webEntries(u: object): (() => Iterator<unknown>) | undefined {
   for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
     const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
     if (
@@ -342,8 +342,24 @@ function webEntries(u: object): (() => Iterable<unknown>) | undefined {
       Object.hasOwn(p, "append")
     ) {
       const entries = Object.getOwnPropertyDescriptor(p, "entries")?.value
-      if (typeof entries === "function") return entries
+      if (typeof entries === "function") {
+        try {
+          entries.call(u)
+          return entries
+        } catch {
+          return
+        }
+      }
     }
+  }
+}
+
+function compareIterators(a: Iterator<unknown>, b: Iterator<unknown>): boolean {
+  for (;;) {
+    const x = a.next()
+    const y = b.next()
+    if (x.done || y.done) return !!x.done === !!y.done
+    if (!compareBoth(x.value, y.value)) return false
   }
 }
 
@@ -351,9 +367,9 @@ function compareRecords(
   self: Record<PropertyKey, unknown>,
   that: Record<PropertyKey, unknown>
 ): boolean {
-  const selfEntries = webEntries(self)
-  const thatEntries = webEntries(that)
-  if (selfEntries !== thatEntries) {
+  const selfKind = webEntries(self)
+  const thatKind = webEntries(that)
+  if (selfKind !== thatKind) {
     return false
   }
   const selfKeys = getAllObjectKeys(self)
@@ -362,13 +378,24 @@ function compareRecords(
   if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) {
     return false
   }
+  let entriesA = selfKind
+  let entriesB = thatKind
   for (const key of selfKeys) {
-    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) {
+    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key))) {
       return false
+    }
+    const a = self[key]
+    const b = that[key]
+    if (!compareBoth(a, b)) {
+      return false
+    }
+    if (selfKind && key === "entries" && typeof a === "function" && typeof b === "function") {
+      entriesA = a as () => Iterator<unknown>
+      entriesB = b as () => Iterator<unknown>
     }
   }
   // These keep their entries in internal slots.
-  return !selfEntries || compareArrays([...selfEntries.call(self)], [...thatEntries!.call(that)])
+  return !entriesA || compareIterators(entriesA.call(self), entriesB!.call(that))
 }
 
 // Match items one-to-one within equal-hash groups.
