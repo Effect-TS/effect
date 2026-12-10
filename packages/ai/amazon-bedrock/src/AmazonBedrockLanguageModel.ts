@@ -841,7 +841,7 @@ const decodeToolParams = (
   params: unknown
 ): Effect.Effect<unknown> => {
   const tool = tools.find((tool) => tool.name === toolName)
-  if (Predicate.isUndefined(tool)) {
+  if (Predicate.isUndefined(tool) || (Tool.isDynamic(tool) && Predicate.isNotUndefined(tool.jsonSchema))) {
     return Effect.succeed(params)
   }
   return Effect.try(() => toCodecAnthropic(tool.parametersSchema).codec).pipe(
@@ -871,10 +871,10 @@ const prepareTools: (
   for (const tool of options.tools) {
     // Provider-defined tools are rejected, and only they go by another name
     // on the wire, so no `Tool.NameMapper` is needed.
-    if (!Tool.isUserDefined(tool)) {
+    if (Tool.isProviderDefined(tool)) {
       return yield* invalidUserInput(
         "prepareTools",
-        `Unsupported tool '${(tool as { name: string }).name}' - this provider supports user-defined tools only`
+        `Unsupported tool '${tool.name}' - this provider supports user-defined and dynamic tools only`
       )
     }
     const description = Tool.getDescription(tool)
