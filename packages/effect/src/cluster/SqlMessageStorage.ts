@@ -33,7 +33,7 @@
  */
 // eslint-disable effect/no-bigint-literals
 import * as Arr from "../Array.ts"
-import type * as Cause from "../Cause.ts"
+import * as Cause from "../Cause.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as Effect from "../Effect.ts"
 import { identity } from "../Function.ts"
@@ -1045,18 +1045,18 @@ export const makeEncodedStorage: (options?: {
 
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Effect.suspend(() => {
-        let bodyFailed = false
+        let bodyCause: Cause.Cause<E> | undefined
         return Effect.catchCause(
           sql.withTransaction(
-            Effect.catchCause(effect, (cause) => {
-              bodyFailed = true
-              return Effect.failCause(cause)
+            Effect.suspend(() => {
+              bodyCause = undefined
+              return Effect.catchCause(effect, (cause) => {
+                bodyCause = cause
+                return Effect.failCause(cause)
+              })
             })
           ),
-          (cause): Effect.Effect<never, E> =>
-            bodyFailed
-              ? Effect.failCause(cause as Cause.Cause<E>)
-              : Effect.orDie(Effect.failCause(cause))
+          (cause) => Effect.failCause(filterTransactionCause(cause, bodyCause))
         )
       })
   }
@@ -1543,6 +1543,25 @@ export const layer: Layer.Layer<
 // -------------------------------------------------------------------------------------------------
 // internal
 // -------------------------------------------------------------------------------------------------
+
+const filterTransactionCause = <E>(
+  cause: Cause.Cause<E | SqlError>,
+  bodyCause: Cause.Cause<E> | undefined
+): Cause.Cause<E> => {
+  if (cause === bodyCause || !Cause.hasFails(cause)) {
+    return cause as Cause.Cause<E>
+  }
+  const bodyErrors = bodyCause !== undefined && Cause.hasFails(bodyCause)
+    ? new Set<unknown>(bodyCause.reasons.filter(Cause.isFailReason).map((reason) => reason.error))
+    : undefined
+  return Cause.fromReasons(
+    cause.reasons.map((reason) =>
+      Cause.isFailReason(reason) && !bodyErrors?.has(reason.error)
+        ? Cause.makeDieReason(reason.error).annotate(Cause.reasonAnnotations(reason))
+        : reason as Cause.Reason<E>
+    )
+  )
+}
 
 const messageKind = {
   "Request": 0,

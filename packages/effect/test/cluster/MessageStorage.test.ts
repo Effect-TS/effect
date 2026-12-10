@@ -484,7 +484,10 @@ describe("MessageStorage", () => {
       })
 
     const makeSqlStorage = (
-      onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined
+      onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined,
+      wrapWithTransaction?: (
+        withTransaction: SqlClient.SqlClient["withTransaction"]
+      ) => SqlClient.SqlClient["withTransaction"]
     ) =>
       Effect.gen(function*() {
         const calls: Array<string> = []
@@ -501,12 +504,15 @@ describe("MessageStorage", () => {
           executeValuesUnprepared: execute,
           executeStream: (sql) => Stream.fromEffect(execute(sql))
         }
-        const sql = yield* SqlClient.make({
+        const baseSql = yield* SqlClient.make({
           driver: "test",
           acquirer: Effect.succeed(connection),
           compiler: Statement.makeCompilerSqlite(),
           spanAttributes: []
         })
+        const sql = wrapWithTransaction
+          ? Object.assign(baseSql, { withTransaction: wrapWithTransaction(baseSql.withTransaction) })
+          : baseSql
         const encoded = yield* SqlMessageStorage.makeEncodedStorage().pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.provide(Digest.layerWebCrypto)
@@ -551,6 +557,42 @@ describe("MessageStorage", () => {
             assert.strictEqual(Cause.squash(exit.cause), error)
           }
           assert.deepStrictEqual(calls, expectedCalls)
+        }
+      }))
+
+    it.effect("withTransaction turns transaction-added SqlErrors into defects even after a body failure", () =>
+      Effect.gen(function*() {
+        const bodyError = sqlError("serialization conflict")
+        const retryBeginError = sqlError("begin failed on retry")
+        let begins = 0
+        const { sql: retrySql, storage: retryStorage } = yield* makeSqlStorage(
+          (query) => {
+            if (query === "BEGIN" && ++begins === 2) return Effect.fail(retryBeginError)
+            if (query === "SELECT 1") return Effect.fail(bodyError)
+            return undefined
+          },
+          (withTransaction) => (effect) =>
+            Effect.retry(withTransaction(effect), { while: (error) => error === bodyError, times: 1 })
+        )
+        const retryExit = yield* Effect.exit(retryStorage.withTransaction(retrySql`SELECT 1`))
+        assert.isTrue(Exit.isFailure(retryExit))
+        if (Exit.isFailure(retryExit)) {
+          assert.isFalse(Cause.hasFails(retryExit.cause))
+          assert.isTrue(Cause.hasDies(retryExit.cause))
+          assert.strictEqual(Cause.squash(retryExit.cause), retryBeginError)
+        }
+
+        const rollbackError = sqlError("typed rollback error")
+        const { storage: rollbackStorage } = yield* makeSqlStorage(
+          undefined,
+          () => (effect) => Effect.catch(effect, () => Effect.fail(rollbackError))
+        )
+        const rollbackExit = yield* Effect.exit(rollbackStorage.withTransaction(Effect.fail(bodyError)))
+        assert.isTrue(Exit.isFailure(rollbackExit))
+        if (Exit.isFailure(rollbackExit)) {
+          assert.isFalse(Cause.hasFails(rollbackExit.cause))
+          assert.isTrue(Cause.hasDies(rollbackExit.cause))
+          assert.strictEqual(Cause.squash(rollbackExit.cause), rollbackError)
         }
       }))
   })
