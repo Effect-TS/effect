@@ -18,6 +18,7 @@
  */
 import * as Bytes from "effect/Bytes"
 import * as Effect from "effect/Effect"
+import * as Crc32 from "effect/encoding/Crc32"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 
@@ -43,26 +44,6 @@ export interface Frame {
 }
 
 const textDecoder = new TextDecoder()
-
-const crcTable = (() => {
-  const table = new Int32Array(256)
-  for (let n = 0; n < 256; n++) {
-    let c = n
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1
-    }
-    table[n] = c
-  }
-  return table
-})()
-
-const crc32 = (bytes: Uint8Array): number => {
-  let crc = -1
-  for (let i = 0; i < bytes.length; i++) {
-    crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8)
-  }
-  return (crc ^ -1) >>> 0
-}
 
 const malformed = (description: string) => new EventStreamError({ description })
 
@@ -145,10 +126,10 @@ const takeFrames = (buffer: Uint8Array): [frames: Array<Frame>, rest: Uint8Array
         `An event stream frame declares ${headersLength} bytes of headers in a frame of ${totalLength} bytes`
       )
     }
-    if (crc32(buffer.subarray(0, 8)) !== view.getUint32(8, false)) {
+    if (Crc32.compute(buffer.subarray(0, 8)) !== view.getUint32(8, false)) {
       throw malformed("The prelude CRC of an event stream frame does not match")
     }
-    if (crc32(buffer.subarray(0, totalLength - 4)) !== view.getUint32(totalLength - 4, false)) {
+    if (Crc32.compute(buffer.subarray(0, totalLength - 4)) !== view.getUint32(totalLength - 4, false)) {
       throw malformed("The message CRC of an event stream frame does not match")
     }
     const headersEnd = 12 + headersLength

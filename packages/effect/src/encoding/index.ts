@@ -19,6 +19,18 @@ export * as Base64Url from "./Base64Url.ts"
 
 /**
  * @stability unstable
+ * @since 4.3.0
+ */
+export * as Crc32 from "./Crc32.ts"
+
+/**
+ * @stability unstable
+ * @since 4.3.0
+ */
+export * as Crc32c from "./Crc32c.ts"
+
+/**
+ * @stability unstable
  * @since 4.1.0
  */
 export * as Csv from "./Csv.ts"
