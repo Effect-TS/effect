@@ -1454,6 +1454,50 @@ export const makeEncoder = (options?: {
 }): Encoder => {
   const maxEntryBytes = options?.maxEntryBytes ?? Infinity
   const warned = new Set<string>()
+  const modelCodecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
+    const whole = codecOf(ast)
+    const fields = fieldsOf(ast)
+    if (fields === null) return cacheObject(whole)
+    const entries = fields.map(({ name, optional, optionalCodec, type }) => {
+      if (optionalCodec === undefined) {
+        let fieldEncode: ((value: unknown) => Schema.Json) | undefined
+        return (value: Record<string, unknown>, out: Record<string, Schema.Json>) => {
+          if (!Object.hasOwn(value, name)) return optional
+          fieldEncode ??= modelCodecOf(type)
+          InternalRecord.assignProperty(out, name, fieldEncode(value[name]))
+          return true
+        }
+      }
+      const present = cacheObject((item: unknown) => {
+        const input: Record<string, unknown> = {}
+        InternalRecord.assignProperty(input, name, item)
+        return optionalCodec(input)
+      })
+      return (value: Record<string, unknown>, out: Record<string, Schema.Json>) => {
+        const encoded = Object.hasOwn(value, name) ? present(value[name]) : optionalCodec({})
+        if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
+        return true
+      }
+    })
+    return cacheObject(whole, (value) => {
+      const proto = Object.getPrototypeOf(value)
+      if (proto !== Object.prototype && proto !== null) return whole(value)
+      const out: Record<string, Schema.Json> = {}
+      try {
+        for (const encodeField of entries) {
+          if (!encodeField(value as Record<string, unknown>, out)) return whole(value)
+        }
+      } catch {
+        // Reported with the struct's own error.
+        return whole(value)
+      }
+      return out
+    })
+  })
+  const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json => modelCodecOf(ast)(value)
+  const redactedOf = memoize((ast: SchemaAST.AST) =>
+    cacheObject((value: unknown) => encodeRedacted(ast, value, encodeModel))
+  )
   const through = (
     component: Component.Mountable.Any,
     field: "props" | "model" | "message" | "events",
@@ -1467,14 +1511,14 @@ export const makeEncoder = (options?: {
     )
   const encodeWith = (schema: Schema.Top, id: string, value: unknown, isModel = false) => {
     if (holdsRedactedOverlap(schema.ast)) {
-      const { out, rejected } = isModel && typeof value === "object" && value !== null
+      const { out, rejected } = isModel
         ? redactedOf(schema.ast)(value)
         : encodeRedacted(schema.ast, value)
       if (rejected) warn(id, "a part of it didn't match its Schema")
       return out
     }
     try {
-      return isModel ? encodeModel(schema.ast, value) : codecOf(schema.ast)(value)
+      return (isModel ? modelCodecOf(schema.ast) : codecOf(schema.ast))(value)
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1545,13 +1589,16 @@ export const makeEncoder = (options?: {
     field: "model" | "message",
     value: unknown
   ): Schema.Json => cap(through(component, field, value) as Schema.Json)
-  const cap = (encoded: Schema.Json): Schema.Json => {
-    if (maxEntryBytes === Infinity) return encoded
-    return guarded(() => {
-      const bytes = utf8Length(JSON.stringify(encoded))
-      return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
+  const cap = maxEntryBytes === Infinity
+    ? (encoded: Schema.Json): Schema.Json => encoded
+    : cacheObject((encoded: Schema.Json): Schema.Json => {
+      try {
+        const bytes = utf8Length(JSON.stringify(encoded))
+        return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
+      } catch {
+        return failed
+      }
     })
-  }
   const props = (
     entry: { readonly component: Component.Mountable.Any; readonly props: unknown }
   ) => through(entry.component, "props", entry.props) as Schema.Json
@@ -1891,49 +1938,17 @@ export const encodeSend = (
   message: encodeArgs(send.owner.receives, send.message)
 })
 
-interface ModelField {
-  readonly field: SchemaAST.PropertySignature
-  readonly name: string
-  readonly optional: boolean
-  readonly optionalTransform: boolean
+const cacheObject = <I, A extends {} | null>(
+  encode: (value: I) => A,
+  encodeObject: (value: I & object) => A = encode
+): (value: I) => A => {
+  const cached = memoize(encodeObject)
+  return (value) => typeof value === "object" && value !== null ? cached(value as I & object) : encode(value)
 }
-/** The fields of a struct whose codec builds and encodes each field on its own, or `null`. */
-const fieldsOf = memoize(
-  (ast: SchemaAST.AST): ReadonlyArray<ModelField> | null =>
-    SchemaAST.isObjects(ast) && ast.encoding === undefined &&
-      ast.checks === undefined && ast.encodingChecks === undefined &&
-      ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
-      ast.propertySignatures.every((property) => typeof property.name === "string") &&
-      !unbuilt.has(codecOf(ast))
-      ? ast.propertySignatures.map((field) => {
-        const optional = SchemaAST.isOptional(field.type)
-        const optionalTransform = field.type.encoding !== undefined &&
-          (optional || SchemaAST.isOptional(SchemaAST.toEncoded(field.type)))
-        return { field, name: field.name as string, optional, optionalTransform }
-      })
-      : null
-)
-/** `encodeModelObject`, cached by the encoded object. */
-const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeModelObject(ast, value)))
-/** One-field struct codec for fields whose encoding can accept or produce an omitted key. */
-const fieldCodecOf = memoize((field: SchemaAST.PropertySignature) => {
-  const encode = codecOf(new SchemaAST.Objects([field], []))
-  const name = field.name as string
-  const wrap = (value: unknown) => {
-    const input: Record<string, unknown> = {}
-    InternalRecord.assignProperty(input, name, value)
-    return encode(input) as Record<string, Schema.Json>
-  }
-  const cached = memoize((value: object) => wrap(value))
-  return {
-    absent: () => encode({}) as Record<string, Schema.Json>,
-    present: (value: unknown) => typeof value === "object" && value !== null ? cached(value) : wrap(value)
-  }
-})
+
 /** Codecs that throw the error their Schema failed to build with. */
 const unbuilt = new WeakSet<Function>()
-/** The redacting JSON codec of `ast`, which throws when it has none. */
-const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
+const buildCodec = (ast: SchemaAST.AST): (value: unknown) => Schema.Json => {
   try {
     const encode = Schema.encodeUnknownSync(
       Schema.toCodecJson(
@@ -1949,41 +1964,42 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
     unbuilt.add(fail)
     return fail
   }
-})
-/** `codecOf(ast)(value)` for a Model, reusing unchanged objects and struct fields. */
-const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
-  typeof value === "object" && value !== null ? encodedOf(ast)(value) : codecOf(ast)(value)
-const encodeModelObject = (ast: SchemaAST.AST, value: object): Schema.Json => {
-  const fields = fieldsOf(ast)
-  const proto = Object.getPrototypeOf(value)
-  if (fields === null || (proto !== Object.prototype && proto !== null)) return codecOf(ast)(value)
-  const out: Record<string, Schema.Json> = {}
-  try {
-    for (const { field, name, optional, optionalTransform } of fields) {
-      if (!Object.hasOwn(value, name)) {
-        if (!optionalTransform) {
-          if (optional) continue
-          // Fails as a whole, with the struct's own error.
-          return codecOf(ast)(value)
-        }
-        const encoded = fieldCodecOf(field).absent()
-        if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
-        continue
-      }
-      const item = (value as Record<string, unknown>)[name]
-      if (optionalTransform) {
-        const encoded = fieldCodecOf(field).present(item)
-        if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
-      } else {
-        InternalRecord.assignProperty(out, name, encodeModel(field.type, item))
-      }
-    }
-  } catch {
-    // Reported with the struct's own error.
-    return codecOf(ast)(value)
-  }
-  return out
 }
+/** The redacting JSON codec of `ast`, which throws when it has none. */
+const codecOf = memoize(buildCodec)
+
+interface ModelField {
+  readonly name: string
+  readonly type: SchemaAST.AST
+  readonly optional: boolean
+  /** One-field struct codec for fields whose encoding can accept or produce an omitted key. */
+  readonly optionalCodec: ((value: Record<string, unknown>) => Record<string, Schema.Json>) | undefined
+}
+/** The fields of a struct whose codec builds and encodes each field on its own, or `null`. */
+const fieldsOf = memoize(
+  (ast: SchemaAST.AST): ReadonlyArray<ModelField> | null =>
+    SchemaAST.isObjects(ast) && ast.encoding === undefined &&
+      ast.checks === undefined && ast.encodingChecks === undefined &&
+      ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
+      ast.propertySignatures.every((property) => typeof property.name === "string") &&
+      !unbuilt.has(codecOf(ast))
+      ? ast.propertySignatures.map((field) => {
+        const optional = SchemaAST.isOptional(field.type)
+        const optionalTransform = field.type.encoding !== undefined &&
+          (optional || SchemaAST.isOptional(SchemaAST.toEncoded(field.type)))
+        return {
+          name: field.name as string,
+          type: field.type,
+          optional,
+          optionalCodec: optionalTransform
+            ? buildCodec(new SchemaAST.Objects([field], [])) as (
+              value: Record<string, unknown>
+            ) => Record<string, Schema.Json>
+            : undefined
+        }
+      })
+      : null
+)
 
 const guardOf = memoize((ast: SchemaAST.AST): (value: unknown) => boolean => {
   const is = Schema.is(Schema.make<Schema.Top>(ast))
@@ -2049,13 +2065,15 @@ const guarded = (f: () => Schema.Json): Schema.Json => {
 }
 const encodeRedacted = (
   ast: SchemaAST.AST,
-  value: unknown
+  value: unknown,
+  encode?: (ast: SchemaAST.AST, value: unknown) => Schema.Json
 ): { readonly out: Schema.Json; readonly rejected: boolean } => {
   let rejected = false
   const out = guarded(() =>
     encodeAt(ast, value, {
       path: new Set(),
       strict: true,
+      encode,
       leaf: () => {
         rejected = true
         return failed
@@ -2064,11 +2082,11 @@ const encodeRedacted = (
   )
   return { out, rejected }
 }
-const redactedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeRedacted(ast, value)))
 
 interface Walk {
   readonly path: Set<object>
   readonly strict: boolean
+  readonly encode?: ((ast: SchemaAST.AST, value: unknown) => Schema.Json) | undefined
   readonly leaf: (ast: SchemaAST.AST, value: unknown) => Schema.Json
 }
 /**
@@ -2093,7 +2111,7 @@ const encodeAt = (
   const overlap = holdsRedactedOverlap(ast)
   if (!overlap) {
     try {
-      return codecOf(ast)(value)
+      return walk.encode !== undefined ? walk.encode(ast, value) : codecOf(ast)(value)
     } catch {
       // Encoded part by part below.
     }
@@ -2446,10 +2464,11 @@ const jsonLengths = new WeakMap<object, number>()
  * kept from earlier frames, so the length of each large object is kept too.
  */
 const jsonLength = (value: Schema.Json): number => {
-  if (typeof value !== "object" || value === null) {
-    // Escapes are left out, as this only estimates memory.
-    return typeof value === "string" ? value.length + 2 : String(value).length
-  }
+  if (value === null) return 4
+  if (typeof value === "string") return value.length + 2
+  if (typeof value === "boolean") return value ? 4 : 5
+  // Escapes are left out, as this only estimates memory.
+  if (typeof value !== "object") return String(value).length
   let length = jsonLengths.get(value)
   if (length !== undefined) return length
   if (Array.isArray(value)) {
@@ -2458,11 +2477,14 @@ const jsonLength = (value: Schema.Json): number => {
       length += jsonLength(value[index])
     }
   } else {
-    const keys = Object.keys(value)
-    length = Math.max(2, keys.length + 1)
-    for (const key of keys) {
+    let count = 0
+    length = 0
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue
+      count++
       length += key.length + 3 + jsonLength((value as Schema.JsonObject)[key])
     }
+    length += Math.max(2, count + 1)
   }
   if (length >= 1024) jsonLengths.set(value, length)
   return length
@@ -2530,7 +2552,8 @@ export const socket = (url: string, options?: {
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
       let nextId = 0
-      const replay: Array<Sent> = []
+      let replay: Array<Sent | undefined> = []
+      let replayHead = 0
       let replayLength = 0
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2620,10 +2643,10 @@ export const socket = (url: string, options?: {
         const sent = backlog.pop()
         if (sent !== undefined) return sent
         // Ids in `replay` are consecutive, and every retained frame precedes it.
-        const first = replay[0]
+        const first = replay[replayHead]
         return first === undefined
           ? undefined
-          : replay[Math.max(0, cursor + 1 - first.id)]
+          : replay[replayHead + Math.max(0, cursor + 1 - first.id)]
       }
 
       const log = yield* makeEncoded(
@@ -2654,13 +2677,18 @@ export const socket = (url: string, options?: {
               replayLength += length
               // The newest frame stays whatever its size.
               while (
-                replay.length > 1 &&
-                (replay.length > size || replayLength > replayBudget)
+                replay.length - replayHead > 1 &&
+                (replay.length - replayHead > size || replayLength > replayBudget)
               ) {
-                const oldest = replay.shift()!
+                const oldest = replay[replayHead]!
+                replay[replayHead++] = undefined
                 replayLength -= oldest.length
                 if (oldest.id > cursor) backlog = undefined
                 keep(oldest)
+              }
+              if (replayHead >= 256 && replayHead * 2 >= replay.length) {
+                replay = replay.slice(replayHead)
+                replayHead = 0
               }
             }
             wake.openUnsafe()

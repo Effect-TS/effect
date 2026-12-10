@@ -1,3 +1,4 @@
+import { memoize } from "effect/Function"
 import type * as Schema from "effect/Schema"
 import * as MessageLog from "effect/ui/MessageLog"
 import type * as Inspector from "../Inspector.ts"
@@ -49,18 +50,24 @@ type Emit = (
 const isObject = (value: Schema.Json): value is Schema.JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const placeholders = new WeakMap<object, boolean>()
-// Frames share unchanged branches, which are still compared as if decoded from JSON.
-const holdsPlaceholder = (value: Schema.Json): boolean => {
-  if (typeof value !== "object" || value === null) return false
-  let holds = placeholders.get(value)
-  if (holds === undefined) {
-    holds = MessageLog.isPlaceholder(value) ||
-      (Array.isArray(value) ? value : Object.values(value)).some(holdsPlaceholder)
-    placeholders.set(value, holds)
+const holdsPlaceholderObject = memoize(
+  (value: Schema.JsonObject | ReadonlyArray<Schema.Json>): boolean => {
+    if (MessageLog.isPlaceholder(value)) return true
+    if (isObject(value)) {
+      for (const key in value) {
+        if (Object.hasOwn(value, key) && holdsPlaceholder(value[key])) return true
+      }
+      return false
+    }
+    for (let index = 0; index < value.length; index++) {
+      if (holdsPlaceholder(value[index])) return true
+    }
+    return false
   }
-  return holds
-}
+)
+// Frames share unchanged branches, which are still compared as if decoded from JSON.
+const holdsPlaceholder = (value: Schema.Json): boolean =>
+  typeof value === "object" && value !== null && holdsPlaceholderObject(value)
 
 const walk = (
   before: Schema.Json,
@@ -68,10 +75,12 @@ const walk = (
   path: Array<string | number>,
   emit: Emit
 ): boolean => {
-  if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
+  if (before === after) {
+    if (!holdsPlaceholder(before)) return false
+    if (MessageLog.isPlaceholder(before)) return emit("unknown", before, after)
+  } else if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
     return emit("unknown", before, after)
   }
-  if (before === after && !holdsPlaceholder(before)) return false
   if (Array.isArray(before) && Array.isArray(after)) {
     const length = Math.max(before.length, after.length)
     for (let index = 0; index < length; index++) {
