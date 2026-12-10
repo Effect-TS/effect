@@ -1858,6 +1858,37 @@ describe("Equal.equals", () => {
     }
     assert.isTrue(Equal.equals(new Params("a=1"), new Params("a=1")))
     assert.isFalse(Equal.equals(new Params("a=1"), new Params("b=2")))
+    class KeyParams extends URLSearchParams {
+      override [Symbol.iterator](): any {
+        return this.keys()
+      }
+    }
+    assert.isTrue(Equal.equals(new KeyParams("a=1"), new KeyParams("a=1")))
+    assert.isFalse(Equal.equals(new KeyParams("a=1"), new KeyParams("a=2")))
+    class NextParams extends URLSearchParams {
+      override [Symbol.iterator](): any {
+        const it = super.entries()
+        return { next: () => it.next() }
+      }
+    }
+    assert.isTrue(Equal.equals(new NextParams("a=1"), new NextParams("a=1")))
+    assert.isFalse(Equal.equals(new NextParams("a=1"), new NextParams("a=2")))
+
+    const copyKeys = (obj: object): Record<PropertyKey, unknown> => {
+      const out: Record<PropertyKey, unknown> = {}
+      for (let p: object | null = obj; p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        for (const k of [...Object.getOwnPropertyNames(p), ...Object.getOwnPropertySymbols(p)]) {
+          if (k !== "constructor" && !(k in out)) out[k] = (obj as any)[k]
+        }
+      }
+      return out
+    }
+    const fdMirror = copyKeys(fdA1)
+    const fdA2 = formData([["a", "2"]])
+    assert.isFalse(Equal.equals(fdA1, fdMirror))
+    assert.isFalse(Equal.equals(fdMirror, fdA1))
+    assert.isFalse(Equal.equals(fdMirror, fdA2))
+    assert.isFalse(Equal.equals(fdA2, fdMirror))
     const named = (name: string) => {
       const C = class {
         constructor(readonly value: number) {}
