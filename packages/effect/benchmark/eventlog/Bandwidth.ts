@@ -105,7 +105,7 @@ const makeServer = Effect.fnUntraced(function*(server: (typeof servers)[number])
   yield* Layer.build(
     RpcServer.layer(EventLogMessage.EventLogRemoteRpcs).pipe(
       Layer.provide(server.handlers),
-      Layer.provide(Layer.effect(RpcServer.Protocol, RpcServer.makeProtocolSocketServer)),
+      Layer.provide(Layer.effect(RpcServer.Protocol, RpcServer.makeProtocolSocketServer())),
       Layer.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
       Layer.provide(serialization)
     )
