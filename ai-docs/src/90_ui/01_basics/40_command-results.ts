@@ -5,8 +5,8 @@
  * pick which instance issues it.
  */
 import { Note, NoteSaveError, NotesTag } from "#domain/Note"
-import { ListNotes } from "#notes/queries/ListNotes"
-import { Notes } from "#notes/services/Notes"
+import { ListNotes } from "#notes/ListNotes"
+import { Notes } from "#notes/Notes"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"

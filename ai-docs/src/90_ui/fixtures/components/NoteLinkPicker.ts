@@ -1,10 +1,10 @@
 import { Listbox } from "#kit/Listbox"
+import { ListNotes } from "#notes/ListNotes"
+import { Notes } from "#notes/Notes"
 import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { ListNotes } from "../queries/ListNotes.ts"
-import { Notes } from "../services/Notes.ts"
 
 export const NoteLinkPickerMessage = UiSchema.TaggedEnum({
   PickedLink: { id: Schema.String }

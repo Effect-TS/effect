@@ -1,8 +1,8 @@
-import { Counter } from "#components/Counter"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
+import { Counter } from "../Counter.ts"
 import { formatMs, type Frame, record, type Step } from "./trace.ts"
 
 // The locators of src/components/Counter.play.test.ts.

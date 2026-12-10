@@ -3,13 +3,13 @@
  *
  * Type, click and press keys through the real view and query elements by role.
  */
+import { NoteEditor, NoteEditorEvents, NoteEditorMessage, SaveNote } from "#components/NoteEditor"
 import type { Note } from "#domain/Note"
-import { NoteEditor, NoteEditorEvents, NoteEditorMessage, SaveNote } from "#notes/components/NoteEditor"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 
-// In an app: `notes/components/NoteEditor.scene.test.ts`. A Scene can only do
+// In an app: `components/NoteEditor.scene.test.ts`. A Scene can only do
 // what the view allows, so a click reaches `update` only through a handler
 // the view put on the element. There is no `send` and no Model to read.
 // Like a Story, it runs no effects: Commands wait for `resolve`, and every
