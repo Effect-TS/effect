@@ -595,8 +595,13 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // starts once an operation has the connection, so waiting for it never
   // replaces it.
   const lockConnPermit = Semaphore.makeUnsafe(1)
-  // Set when a lock operation fails, until a refresh succeeds.
-  let lockOperationFailed = false
+  // Set when a lock operation or a heartbeat fails, until a refresh succeeds
+  // on the lock connection.
+  let recovering = false
+  const markRecovering = () => {
+    recovering = true
+    return Effect.void
+  }
   const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) => {
     const run = Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
@@ -605,10 +610,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
     })
-    return Effect.onError(lockConn ? lockConnPermit.withPermit(run) : run, () => {
-      lockOperationFailed = true
-      return Effect.void
-    })
+    return Effect.onError(lockConn ? lockConnPermit.withPermit(run) : run, markRecovering)
   }
 
   // A refresh without a heartbeat joins the lock check still waiting for the
@@ -763,10 +765,10 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       return Effect.suspend(() => {
         // A runner without shards only writes its heartbeat, on the shared
         // pool, so its lock connection stays idle and the server can end a
-        // session holding locks the runner does not know of. Once a lock
-        // operation has failed, an empty refresh is the liveness probe, and
-        // runs on the lock connection like any other refresh.
-        if (shardIds.length === 0 && !lockOperationFailed) {
+        // session holding locks the runner does not know of. After a failure,
+        // an empty refresh is the liveness probe, and runs on the lock
+        // connection like any other refresh.
+        if (shardIds.length === 0 && !recovering) {
           return Effect.as(withDeadline(heartbeat), [])
         }
         // Ordinary queries can start vtgate's asynchronous lock heartbeat, so on
@@ -778,11 +780,13 @@ const makeStorage = Effect.fnUntraced(function*(options: {
             ? Effect.andThen(withDeadline(heartbeat), withLockOperationDeadline(refreshShards(address, shardIds)))
             : withLockOperationDeadline(Effect.andThen(execWithLockConn(heartbeat), refreshShards(address, shardIds))),
           (held) => {
-            lockOperationFailed = false
+            recovering = false
             return held
           }
         )
       }).pipe(
+        // A heartbeat that fails on the pool does not replace the lock connection.
+        Effect.onError(markRecovering),
         PersistenceError.refail,
         withTracerDisabled
       )

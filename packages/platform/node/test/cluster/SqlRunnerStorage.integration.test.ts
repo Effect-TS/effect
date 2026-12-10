@@ -531,6 +531,8 @@ describe("SqlRunnerStorage", () => {
     }, 60_000)
 
     registerUnrefreshedLockTest(it, PgContainer.layerClientDatabase)
+    // the heartbeat of a refresh with shards runs on the lock connection
+    registerPoolFailureTest(it, PgContainer.layerClientDatabase, false)
 
     it.effect("acquires cleanly after the server ends the lock session of a runner without shards", () => {
       const logs: Array<string> = []
@@ -812,6 +814,7 @@ describe("SqlRunnerStorage", () => {
     )
 
     registerUnrefreshedLockTest(it, MysqlContainer.layerClientDatabase)
+    registerPoolFailureTest(it, MysqlContainer.layerClientDatabase, true)
     registerIdleLockConnectionTest(it, MysqlContainer.layerClientDatabase)
     registerAdvisorySuites(it, MysqlContainer.layerClientDatabase)
   })
@@ -1023,6 +1026,59 @@ const registerUnrefreshedLockTest = <E, R>(
       TestClock.withLive
     ), 60_000)
 }
+
+const registerPoolFailureTest = <E, R>(
+  it: Vitest.MethodsNonLive<R>,
+  client: Layer.Layer<SqlClient.SqlClient, E, R>,
+  // whether the refresh whose pooled heartbeat fails has shards
+  withShards: boolean
+) =>
+  it.effect("after a pooled heartbeat fails, an empty refresh waits for the reserved connection", () => {
+    const partitioned = makePartitionState()
+    const layer = StorageLayer.pipe(
+      Layer.provideMerge(wrapReservedConnections(partitioned, true).pipe(Layer.provide(Layer.orDie(client)))),
+      Layer.provide(ShardingConfig.layer(partitionConfig))
+    )
+
+    return Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const storage = yield* RunnerStorage.RunnerStorage
+      const runner = Runner.make({
+        address: runnerAddress1,
+        groups: ["default"],
+        weight: 1
+      })
+      const shards = [ShardId.make("default", 1)]
+
+      yield* storage.register(runner, true)
+      expect(yield* storage.acquire(runnerAddress1, shards)).toEqual(shards)
+      const reserved = partitioned.reservedConnections
+
+      yield* sql`ALTER TABLE cluster_runners RENAME TO cluster_runners_moved`
+      assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, withShards ? shards : []).pipe(Effect.exit)))
+      yield* sql`ALTER TABLE cluster_runners_moved RENAME TO cluster_runners`
+      // the pool's failure leaves the lock session and its locks alone
+      expect(partitioned.reservedConnections).toEqual(reserved)
+      expect(yield* storage.refresh(runnerAddress1, shards, { heartbeat: false })).toEqual(shards)
+
+      // with the pool back, the liveness probe still has to reach the lock connection
+      partitionConnection(partitioned)
+      assert(Exit.isFailure(yield* storage.refresh(runnerAddress1, []).pipe(Effect.exit)))
+
+      restoreConnection(partitioned)
+      expect(
+        yield* storage.refresh(runnerAddress1, []).pipe(
+          Effect.retry({ times: 20, schedule: Schedule.spaced(20) })
+        )
+      ).toEqual([])
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => {
+        restoreConnection(partitioned)
+      })),
+      Effect.provide(layer),
+      TestClock.withLive
+    )
+  }, 60_000)
 
 const registerIdleLockConnectionTest = <E, R>(
   it: Vitest.MethodsNonLive<R>,
