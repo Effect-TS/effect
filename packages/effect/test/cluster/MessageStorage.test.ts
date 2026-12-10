@@ -483,16 +483,15 @@ describe("MessageStorage", () => {
         reason: new SqlError.UnknownError({ cause: new Error(message), message })
       })
 
-    const makeSqlStorage = (options: {
-      readonly onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined
-      readonly commit?: Effect.Effect<void, SqlError.SqlError> | undefined
-    } = {}) =>
+    const makeSqlStorage = (
+      onExecute?: (sql: string) => Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> | undefined
+    ) =>
       Effect.gen(function*() {
         const calls: Array<string> = []
         const execute = (sql: string): Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> =>
           Effect.suspend(() => {
             calls.push(sql)
-            return options.onExecute?.(sql) ?? Effect.succeed([])
+            return onExecute?.(sql) ?? Effect.succeed([])
           })
         const connection: SqlConnection.Connection = {
           execute,
@@ -506,10 +505,7 @@ describe("MessageStorage", () => {
           driver: "test",
           acquirer: Effect.succeed(connection),
           compiler: Statement.makeCompilerSqlite(),
-          spanAttributes: [],
-          commit: options.commit === undefined
-            ? undefined
-            : () => Effect.andThen(Effect.sync(() => calls.push("COMMIT")), options.commit!)
+          spanAttributes: []
         })
         const encoded = yield* SqlMessageStorage.makeEncodedStorage().pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
@@ -525,9 +521,9 @@ describe("MessageStorage", () => {
     it.effect("withTransaction preserves the body's SqlError after rollback", () =>
       Effect.gen(function*() {
         const bodyError = sqlError("statement failed")
-        const { calls, sql, storage } = yield* makeSqlStorage({
-          onExecute: (query) => query === "SELECT 1" ? Effect.fail(bodyError) : undefined
-        })
+        const { calls, sql, storage } = yield* makeSqlStorage((query) =>
+          query === "SELECT 1" ? Effect.fail(bodyError) : undefined
+        )
         const caught = yield* storage.withTransaction(sql`SELECT 1`).pipe(
           Effect.catchTag("SqlError", (error) => Effect.succeed(error))
         )
@@ -537,31 +533,25 @@ describe("MessageStorage", () => {
 
     it.effect("withTransaction turns transaction-control SqlErrors into defects", () =>
       Effect.gen(function*() {
-        const beginError = sqlError("begin failed")
-        const { calls: beginCalls, storage: beginStorage } = yield* makeSqlStorage({
-          onExecute: (query) => query === "BEGIN" ? Effect.fail(beginError) : undefined
-        })
-        const beginExit = yield* Effect.exit(beginStorage.withTransaction(Effect.succeed("ok")))
-        assert.isTrue(Exit.isFailure(beginExit))
-        if (Exit.isFailure(beginExit)) {
-          assert.isFalse(Cause.hasFails(beginExit.cause))
-          assert.isTrue(Cause.hasDies(beginExit.cause))
-          assert.strictEqual(Cause.squash(beginExit.cause), beginError)
+        for (
+          const [failingQuery, expectedCalls] of [
+            ["BEGIN", ["BEGIN"]],
+            ["COMMIT", ["BEGIN", "COMMIT"]]
+          ] as const
+        ) {
+          const error = sqlError(`${failingQuery} failed`)
+          const { calls, storage } = yield* makeSqlStorage((query) =>
+            query === failingQuery ? Effect.fail(error) : undefined
+          )
+          const exit = yield* Effect.exit(storage.withTransaction(Effect.succeed("ok")))
+          assert.isTrue(Exit.isFailure(exit))
+          if (Exit.isFailure(exit)) {
+            assert.isFalse(Cause.hasFails(exit.cause))
+            assert.isTrue(Cause.hasDies(exit.cause))
+            assert.strictEqual(Cause.squash(exit.cause), error)
+          }
+          assert.deepStrictEqual(calls, expectedCalls)
         }
-        assert.deepStrictEqual(beginCalls, ["BEGIN"])
-
-        const commitError = sqlError("commit failed")
-        const { calls: commitCalls, storage: commitStorage } = yield* makeSqlStorage({
-          commit: Effect.fail(commitError)
-        })
-        const commitExit = yield* Effect.exit(commitStorage.withTransaction(Effect.succeed("ok")))
-        assert.isTrue(Exit.isFailure(commitExit))
-        if (Exit.isFailure(commitExit)) {
-          assert.isFalse(Cause.hasFails(commitExit.cause))
-          assert.isTrue(Cause.hasDies(commitExit.cause))
-          assert.strictEqual(Cause.squash(commitExit.cause), commitError)
-        }
-        assert.deepStrictEqual(commitCalls, ["BEGIN", "COMMIT"])
       }))
   })
 })
