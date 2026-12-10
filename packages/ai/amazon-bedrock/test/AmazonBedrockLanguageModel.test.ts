@@ -160,7 +160,7 @@ describe("AmazonBedrockLanguageModel", () => {
           args: Schema.Struct({ query: Schema.String }),
           parameters: Schema.Struct({ query: Schema.String }),
           success: Schema.String
-        })()
+        })({ query: "test" })
 
         const error = yield* LanguageModel.generateText({
           prompt: "Use the tool",
