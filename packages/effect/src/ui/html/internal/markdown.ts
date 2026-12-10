@@ -2179,19 +2179,22 @@ const parseFrontmatter = (
   lines: ReadonlyArray<string>,
   schema: Markdown.IslandDefinition
 ): Result.Result<ParsedFrontmatter, MarkdownParser.Problem> =>
-  Result.flatMap(parseFrontmatterLines(lines), ({ fieldLines, values }) =>
-    Result.mapBoth(decodeFields(schema, values), {
-      onSuccess: (decoded) => ({ decoded, raw: values }),
-      onFailure: (problem) => {
-        const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
-        return {
-          line,
-          message: problem._tag === "Unknown"
-            ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
-            : `Invalid frontmatter (line ${line}). ${problem.detail}`
+  Result.flatMap(
+    parseFrontmatterLines(lines),
+    ({ fieldLines, values }) =>
+      Result.mapBoth(decodeFields(schema, values), {
+        onSuccess: (decoded) => ({ decoded, raw: values }),
+        onFailure: (problem) => {
+          const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
+          return {
+            line,
+            message: problem._tag === "Unknown"
+              ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
+              : `Invalid frontmatter (line ${line}). ${problem.detail}`
+          }
         }
-      }
-    }))
+      })
+  )
 
 /** @internal */
 export const parseDocument = <
