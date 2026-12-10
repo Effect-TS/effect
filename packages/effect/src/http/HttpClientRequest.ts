@@ -176,7 +176,7 @@ export const make = <M extends string>(
 ) => {
   const base = setRequestMethod(empty, method)
   return (url: string | URL, options?: Options.NoUrl | undefined): HttpClientRequest =>
-    modify(base, { url, ...options })
+    modify(base, { ...options, url })
 }
 
 /**

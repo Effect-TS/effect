@@ -18,10 +18,12 @@ import * as HttpClientRequest from "./HttpClientRequest.ts"
 import type { HttpServerError } from "./HttpServerError.ts"
 import * as HttpServerRequest from "./HttpServerRequest.ts"
 import * as HttpServerResponse from "./HttpServerResponse.ts"
-import { fromLiteral } from "./HttpStatus.ts"
-import * as syntax from "./internal/htcpcp.ts"
-import { coffeeContentType as coffee, teaContentType as tea } from "./internal/htcpcp.ts"
+import * as HttpStatus from "./HttpStatus.ts"
+import * as internal from "./internal/htcpcp.ts"
 import * as MediaType from "./internal/mediaType.ts"
+
+const coffee = internal.coffeeContentType
+const tea = internal.teaContentType
 
 const commandLimit = ByteSize.bytes(5)
 
@@ -81,13 +83,13 @@ export interface CoffeeUri {
  */
 export const parseCoffeeUri = (input: string): Option.Option<CoffeeUri> => {
   const parts = /^([^:]+):(?:\/\/([^/?#]+))?(?:\/(pot-[0-9]+))?(?:\?([^#]*))?$/i.exec(input)
-  if (!parts || parts[0] !== input || !coffeeSchemes.has(parts[1].toLowerCase())) return Option.none()
+  if (parts === null || !coffeeSchemes.has(parts[1].toLowerCase())) return Option.none()
   const [, , authority, pot, query] = parts
   try {
-    if (authority !== undefined && (!syntax.isUri.test(authority) || authority.includes("@"))) return Option.none()
+    if (authority !== undefined && (!internal.isUri.test(authority) || authority.includes("@"))) return Option.none()
     const host = authority === undefined ? undefined : new URL(`http://${authority}`).host
     const additions = query === undefined ? [] : query.split(",").filter((part) => part !== "").map(decodeURIComponent)
-    if (!additions.every((addition) => syntax.isToken.test(addition))) return Option.none()
+    if (!additions.every((addition) => internal.isToken.test(addition))) return Option.none()
     return Option.some({ host, pot: pot?.toLowerCase() as CoffeeUri["pot"], additions })
   } catch {
     return Option.none()
@@ -134,33 +136,33 @@ export interface Addition {
  * @since 4.3.0
  */
 export const parseAcceptAdditions = (input: string): Option.Option<ReadonlyArray<Addition>> => {
-  const members = syntax.list(input)
+  const members = internal.list(input)
   if (Option.isNone(members)) return Option.none()
   const additions: Array<Addition> = []
   for (const member of members.value) {
     if (member === "") continue
-    syntax.additionName.lastIndex = 0
-    const name = syntax.additionName.exec(member)?.[0].toLowerCase()
+    internal.additionName.lastIndex = 0
+    const name = internal.additionName.exec(member)?.[0].toLowerCase()
     if (name === undefined) return Option.none()
     const parameters = new Map<string, string | undefined>()
     let quality = 1
     let hasQuality = false
     let index = name.length
     while (index < member.length) {
-      syntax.additionParameter.lastIndex = index
-      const parameter = syntax.additionParameter.exec(member)
+      internal.additionParameter.lastIndex = index
+      const parameter = internal.additionParameter.exec(member)
       if (parameter === null) return Option.none()
-      index = syntax.additionParameter.lastIndex
+      index = internal.additionParameter.lastIndex
       const key = parameter[1].toLowerCase()
       if (key === "q") {
-        if (hasQuality || parameter[2] === undefined || !syntax.isQuality.test(parameter[2])) return Option.none()
+        if (hasQuality || parameter[2] === undefined || !internal.isQuality.test(parameter[2])) return Option.none()
         quality = Number(parameter[2])
         hasQuality = true
       } else {
         if (parameters.has(key) || (!hasQuality && parameter[2] === undefined && parameter[3] === undefined)) {
           return Option.none()
         }
-        parameters.set(key, parameter[3] === undefined ? parameter[2] : syntax.unquote(parameter[3]))
+        parameters.set(key, parameter[3] === undefined ? parameter[2] : internal.unquote(parameter[3]))
       }
     }
     additions.push({ name, quality, parameters })
@@ -179,7 +181,7 @@ export const parseAcceptAdditions = (input: string): Option.Option<ReadonlyArray
 export const parseSafe = (input: string): Option.Option<"yes" | "no" | `if-${string}`> => {
   const value = input.trim().toLowerCase()
   if (value === "yes" || value === "no") return Option.some(value)
-  return value.startsWith("if-") && syntax.isToken.test(value.slice(3))
+  return value.startsWith("if-") && internal.isToken.test(value.slice(3))
     ? Option.some(value as `if-${string}`)
     : Option.none()
 }
@@ -211,22 +213,22 @@ export interface Variant {
  * @since 4.3.0
  */
 export const parseAlternates = (input: string): Option.Option<ReadonlyArray<Variant>> => {
-  const members = syntax.list(input)
+  const members = internal.list(input)
   if (Option.isNone(members)) return Option.none()
   const variants: Array<Variant> = []
   for (const member of members.value) {
     if (!member.startsWith("{")) continue
-    const start = syntax.variantStart.exec(member)
+    const start = internal.variantStart.exec(member)
     if (start === null) return Option.none()
-    const uri = syntax.unquote(start[1])
-    if (!syntax.isUri.test(uri)) return Option.none()
+    const uri = internal.unquote(start[1])
+    if (!internal.isUri.test(uri)) return Option.none()
     let mediaType: string | undefined
     let index = start[0].length
     while (member.slice(index).trim() !== "}") {
-      syntax.variantAttribute.lastIndex = index
-      const attribute = syntax.variantAttribute.exec(member)
+      internal.variantAttribute.lastIndex = index
+      const attribute = internal.variantAttribute.exec(member)
       if (attribute === null) return Option.none()
-      index = syntax.variantAttribute.lastIndex
+      index = internal.variantAttribute.lastIndex
       if (attribute[1].toLowerCase() === "type") {
         if (mediaType !== undefined || attribute[2] === undefined) return Option.none()
         mediaType = MediaType.normalize(attribute[2])
@@ -304,12 +306,15 @@ export interface BrewCommand {
   readonly request: HttpServerRequest.HttpServerRequest
 }
 
-type Response = HttpServerResponse.HttpServerResponse
-type Handler<E, R> = (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Response, E, R>
-type BrewHandler<E, R> = (command: BrewCommand) => Effect.Effect<Response, E, R>
-
-const rejected = (status: Parameters<typeof fromLiteral>[0]) =>
-  HttpServerResponse.empty({ status: fromLiteral(status) })
+const badRequestResponse = HttpServerResponse.empty({ status: HttpStatus.fromLiteral("BadRequest") })
+const notFoundResponse = HttpServerResponse.empty({ status: HttpStatus.fromLiteral("NotFound") })
+const unsupportedMediaTypeResponse = HttpServerResponse.empty({
+  status: HttpStatus.fromLiteral("UnsupportedMediaType")
+})
+const imATeapotResponse = HttpServerResponse.empty({
+  status: HttpStatus.fromLiteral("ImATeapot"),
+  statusText: "I'm a teapot"
+})
 
 /**
  * Creates a `406` response listing the additions available on the appliance.
@@ -318,8 +323,8 @@ const rejected = (status: Parameters<typeof fromLiteral>[0]) =>
  * @category constructors
  * @since 4.3.0
  */
-export const additionsNotAcceptable = (available: ReadonlyArray<string>): Response =>
-  HttpServerResponse.jsonUnsafe(available, { status: fromLiteral("NotAcceptable") })
+export const additionsNotAcceptable = (available: ReadonlyArray<string>): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe(available, { status: HttpStatus.fromLiteral("NotAcceptable") })
 
 /**
  * Creates an Effect HTTP handler that dispatches coffee and tea commands to an
@@ -364,44 +369,78 @@ export const additionsNotAcceptable = (available: ReadonlyArray<string>): Respon
  * @category constructors
  * @since 4.3.0
  */
-export const makeHandler = <E, R>(options: {
-  readonly coffee?: BrewHandler<E, R> | undefined
-  readonly teas?: Readonly<Record<`/${string}`, BrewHandler<E, R>>> | undefined
-  readonly get?: Handler<E, R> | undefined
-  readonly propfind?: Handler<E, R> | undefined
-  readonly when?: Handler<E, R> | undefined
-}): Handler<E | HttpServerError, R> => {
-  const teas = new Map<string, BrewHandler<E, R>>(Object.entries(options.teas ?? {}))
+export const makeHandler = <
+  EC = never,
+  RC = never,
+  ET = never,
+  RT = never,
+  EG = never,
+  RG = never,
+  EP = never,
+  RP = never,
+  EW = never,
+  RW = never
+>(options: {
+  readonly coffee?:
+    | ((command: BrewCommand) => Effect.Effect<HttpServerResponse.HttpServerResponse, EC, RC>)
+    | undefined
+  readonly teas?:
+    | Readonly<
+      Record<
+        `/${string}`,
+        (command: BrewCommand) => Effect.Effect<HttpServerResponse.HttpServerResponse, ET, RT>
+      >
+    >
+    | undefined
+  readonly get?:
+    | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, EG, RG>)
+    | undefined
+  readonly propfind?:
+    | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, EP, RP>)
+    | undefined
+  readonly when?:
+    | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, EW, RW>)
+    | undefined
+}): (
+  request: HttpServerRequest.HttpServerRequest
+) => Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  EC | ET | EG | EP | EW | HttpServerError,
+  RC | RT | RG | RP | RW
+> => {
+  const teas = new Map<
+    string,
+    (command: BrewCommand) => Effect.Effect<HttpServerResponse.HttpServerResponse, ET, RT>
+  >(Object.entries(options.teas ?? {}))
   for (const path of teas.keys()) {
     const url = new URL(path, "http://localhost")
     if (
-      !path.startsWith("/") || path.startsWith("//") || path === "/" || !syntax.isUri.test(path) ||
+      !path.startsWith("/") || path.startsWith("//") || path === "/" || !internal.isUri.test(path) ||
       url.pathname !== path || url.search || url.hash
     ) {
       throw new TypeError(`Invalid HTCPCP tea variety path: ${path}`)
     }
   }
-  const methods = {
-    GET: options.get,
-    HEAD: options.get,
-    PROPFIND: options.propfind,
-    WHEN: options.when
-  }
-  const allow = ["BREW", "POST", ...Object.keys(methods).filter((method) => methods[method as keyof typeof methods])]
-    .join(", ")
+  const allow = [
+    "BREW",
+    "POST",
+    ...(options.get !== undefined ? ["GET", "HEAD"] : []),
+    ...(options.propfind !== undefined ? ["PROPFIND"] : []),
+    ...(options.when !== undefined ? ["WHEN"] : [])
+  ].join(", ")
   const methodNotAllowed = HttpServerResponse.empty({
-    status: fromLiteral("MethodNotAllowed"),
+    status: HttpStatus.fromLiteral("MethodNotAllowed"),
     headers: { allow }
   })
   return Effect.fnUntraced(function*(request: HttpServerRequest.HttpServerRequest) {
     switch (request.method) {
       case "GET":
       case "HEAD":
+        return options.get === undefined ? methodNotAllowed : yield* options.get(request)
       case "PROPFIND":
-      case "WHEN": {
-        const handler = methods[request.method]
-        return handler === undefined ? methodNotAllowed : yield* handler(request)
-      }
+        return options.propfind === undefined ? methodNotAllowed : yield* options.propfind(request)
+      case "WHEN":
+        return options.when === undefined ? methodNotAllowed : yield* options.when(request)
       case "BREW":
       case "POST":
         break
@@ -410,38 +449,39 @@ export const makeHandler = <E, R>(options: {
     }
 
     const url = HttpServerRequest.toURL(request)
-    if (Option.isNone(url)) return rejected("BadRequest")
+    if (Option.isNone(url)) return badRequestResponse
     const path = url.value.pathname
     const contentType = MediaType.normalize(request.headers["content-type"] ?? "")
     const isTea = contentType === tea
-    if (!isTea && contentType !== coffee) return rejected("UnsupportedMediaType")
+    if (!isTea && contentType !== coffee) return unsupportedMediaTypeResponse
 
     const advertises = path === "/" && teas.size > 0
     const alternates = advertises
       ? formatAlternates(request, options.coffee !== undefined, teas.keys())
       : undefined
     if (isTea && alternates !== undefined) {
-      return HttpServerResponse.empty({ status: fromLiteral("MultipleChoices"), headers: { alternates } })
+      return HttpServerResponse.empty({
+        status: HttpStatus.fromLiteral("MultipleChoices"),
+        headers: { alternates }
+      })
     }
     const handler = isTea ? teas.get(path) : options.coffee
     if (handler === undefined) {
       return isTea
-        ? rejected("NotFound")
-        : HttpServerResponse.empty({
-          status: fromLiteral("ImATeapot"),
-          statusText: "I'm a teapot",
-          headers: alternates === undefined ? undefined : { alternates }
-        })
+        ? notFoundResponse
+        : alternates === undefined
+        ? imATeapotResponse
+        : HttpServerResponse.setHeader(imATeapotResponse, "alternates", alternates)
     }
     const additions = parseAcceptAdditions(request.headers["accept-additions"] ?? "")
-    if (Option.isNone(additions)) return rejected("BadRequest")
+    if (Option.isNone(additions)) return badRequestResponse
     const limit = yield* HttpServerRequest.MaxBodySize
     const command = yield* Effect.provideService(
       request.text,
       HttpServerRequest.MaxBodySize,
       limit === undefined ? commandLimit : ByteSize.min(limit, commandLimit)
     )
-    if (command !== "start" && command !== "stop") return rejected("BadRequest")
+    if (command !== "start" && command !== "stop") return badRequestResponse
 
     const response = yield* handler({ command, path, additions: additions.value, request })
     return alternates === undefined ? response : HttpServerResponse.setHeader(response, "alternates", alternates)

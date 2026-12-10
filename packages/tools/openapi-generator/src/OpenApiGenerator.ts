@@ -195,7 +195,10 @@ const methodNames: ReadonlyArray<Lowercase<HttpMethod>> = [
   "head",
   "patch",
   "trace",
-  "query"
+  "query",
+  "brew",
+  "propfind",
+  "when"
 ]
 
 /**
@@ -889,9 +892,25 @@ const isOpenApiParameter = (parameter: unknown): parameter is OpenApiParameter =
 
 type PathItem = OpenAPISpecPathItem & Partial<Record<Lowercase<HttpMethod>, OpenAPISpecOperation>>
 
-const normalizeQuery = (item: PathItem): PathItem => {
-  const query = item["x-oai-additionalOperations"]?.QUERY
-  return item.query == null && query !== undefined ? { ...item, query } : item
+const additionalOperations = [
+  ["QUERY", "query"],
+  ["BREW", "brew"],
+  ["PROPFIND", "propfind"],
+  ["WHEN", "when"]
+] as const
+
+const normalizeAdditionalOperations = (item: PathItem): PathItem => {
+  const additional = item["x-oai-additionalOperations"]
+  if (additional === undefined) return item
+  let out: PathItem | undefined
+  for (const [upper, lower] of additionalOperations) {
+    const operation = additional[upper]
+    if (item[lower] == null && operation !== undefined) {
+      out ??= { ...item }
+      out[lower] = operation
+    }
+  }
+  return out ?? item
 }
 
 const resolvePathItem = (spec: OpenAPISpec, entry: OpenAPISpecPathItem): PathItem => {
@@ -900,7 +919,7 @@ const resolvePathItem = (spec: OpenAPISpec, entry: OpenAPISpecPathItem): PathIte
   let current: unknown = entry
   while (Predicate.isObject(current)) {
     // Fields closer to the route take precedence over inherited fields.
-    for (const [key, value] of Object.entries(normalizeQuery(current as PathItem))) {
+    for (const [key, value] of Object.entries(normalizeAdditionalOperations(current as PathItem))) {
       if (!Object.hasOwn(item, key)) Rec.assignProperty(item, key, value)
     }
     const ref = current.$ref

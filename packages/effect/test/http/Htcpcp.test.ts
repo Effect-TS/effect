@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { ByteSize, Effect, type Layer, Option, Ref } from "effect"
 import {
   Htcpcp,
+  HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   HttpRouter,
   type HttpServerError,
   HttpServerRequest,
@@ -205,5 +207,35 @@ describe("Htcpcp", () => {
           "Darjeeling"
         )
       }
+    }))
+
+  it.effect("returns 405 with configured Allow methods and executes HttpClient HTCPCP helpers", () =>
+    Effect.gen(function*() {
+      const appliance = Htcpcp.makeHandler({
+        get: () => Effect.succeed(HttpServerResponse.text("ok")),
+        when: () => Effect.succeed(HttpServerResponse.empty({ status: 204 }))
+      })
+      const app = yield* HttpRouter.toHttpEffect(HttpRouter.add("*", "/*", appliance))
+      const client = HttpClient.make((request) =>
+        app.pipe(
+          Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(request)),
+          Effect.map((response) => HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response))),
+          Effect.scoped,
+          Effect.orDie
+        )
+      )
+
+      const disallowed = yield* client.del(origin)
+      assert.strictEqual(disallowed.status, 405)
+      assert.strictEqual(disallowed.headers.allow, "BREW, POST, GET, HEAD, WHEN")
+
+      const whenResponse = yield* HttpClient.when(origin).pipe(Effect.provideService(HttpClient.HttpClient, client))
+      assert.strictEqual(whenResponse.status, 204)
+
+      const propfindResponse = yield* client.propfind(origin)
+      assert.strictEqual(propfindResponse.status, 405)
+
+      const custom = HttpClientRequest.make("REPORT")(origin)
+      assert.strictEqual(custom.method, "REPORT")
     }))
 })

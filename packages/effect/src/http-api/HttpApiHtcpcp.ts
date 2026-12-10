@@ -11,6 +11,7 @@
  * @stability unstable
  * @since 4.3.0
  */
+import { constUndefined } from "../Function.ts"
 import * as Htcpcp from "../http/Htcpcp.ts"
 import type * as HttpRouter from "../http/HttpRouter.ts"
 import { coffeeContentType, teaContentType } from "../http/internal/htcpcp.ts"
@@ -48,17 +49,26 @@ const TeaDiscoveryPayload = Schema.String.pipe(
 
 const AcceptAdditions = Schema.String.check(Schema.makeFilter(
   (value) => Option.isSome(Htcpcp.parseAcceptAdditions(value)),
-  { description: "HTCPCP Accept-Additions header" }
+  {
+    expected: "an HTCPCP Accept-Additions header",
+    description: "HTCPCP Accept-Additions header"
+  }
 ))
 
 const Safe = Schema.String.check(Schema.makeFilter(
   (value) => Option.isSome(Htcpcp.parseSafe(value)),
-  { description: "HTCPCP Safe header" }
+  {
+    expected: "an HTCPCP Safe header",
+    description: "HTCPCP Safe header"
+  }
 ))
 
 const Alternates = Schema.String.check(Schema.makeFilter(
   (value) => Option.isSome(Htcpcp.parseAlternates(value)),
-  { description: "HTCPCP Alternates header" }
+  {
+    expected: "an HTCPCP Alternates header",
+    description: "HTCPCP Alternates header"
+  }
 ))
 
 const responseHeaders = {
@@ -74,7 +84,10 @@ const discoveryHeaders = {
         Htcpcp.parseAlternates(value),
         (variants) => variants.some((variant) => variant.beverage === "tea")
       ),
-    { description: "HTCPCP Alternates header advertising at least one tea variety" }
+    {
+      expected: "an HTCPCP Alternates header advertising at least one tea variety",
+      description: "HTCPCP Alternates header advertising at least one tea variety"
+    }
   ))
 }
 
@@ -94,7 +107,7 @@ const Teapot = Schema.TaggedStruct("Teapot", {}).pipe(
 )
 
 const Acknowledgment = Schema.Undefined.pipe(
-  HttpApiSchema.asNoContent({ decode: () => undefined }),
+  HttpApiSchema.asNoContent({ decode: constUndefined }),
   HttpApiSchema.status("NoContent")
 )
 

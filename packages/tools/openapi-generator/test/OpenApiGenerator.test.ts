@@ -3815,6 +3815,55 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
           `HttpApiEndpoint.query("search", "/search", { payload: SearchRequestJson, success: HttpApiSchema.Empty(204).annotate({ description: "No content" }) })`
         ], ["legacySearch", "LegacySearch"])
       ]))
+
+    it.effect("generates BREW, PROPFIND and WHEN operations from x-oai-additionalOperations", () => {
+      const noBodyResponse: OpenAPISpecOperation = {
+        operationId: "stop",
+        parameters: [],
+        tags: ["Pot"],
+        security: [],
+        responses: { "204": { description: "No content" } }
+      }
+      const spec: OpenAPISpec = {
+        openapi: "3.1.0",
+        info: { title: "Pot API", version: "1.0.0" },
+        components: { schemas: {}, securitySchemes: {} },
+        security: [],
+        tags: [{ name: "Pot" }],
+        paths: {
+          "/pot": {
+            "x-oai-additionalOperations": {
+              BREW: {
+                ...noBodyResponse,
+                operationId: "brew",
+                requestBody: {
+                  required: true,
+                  content: {
+                    "message/coffeepot": {
+                      schema: { type: "string", enum: ["start", "stop"] }
+                    }
+                  }
+                }
+              },
+              PROPFIND: { ...noBodyResponse, operationId: "metadata" },
+              WHEN: noBodyResponse
+            }
+          }
+        }
+      }
+      return Effect.all([
+        assertRuntimeIncludes(spec, [
+          `HttpClientRequest.brew("/pot")`,
+          `HttpClientRequest.propfind("/pot")`,
+          `HttpClientRequest.when("/pot")`
+        ]),
+        assertHttpApiIncludes(spec, [
+          `HttpApiEndpoint.brew("brew", "/pot"`,
+          `HttpApiEndpoint.propfind("metadata", "/pot"`,
+          `HttpApiEndpoint.when("stop", "/pot"`
+        ])
+      ])
+    })
   })
 
   describe("regression", () => {
