@@ -51,23 +51,15 @@ const isObject = (value: Schema.Json): value is Schema.JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const makePlaceholderCheck = (): (value: Schema.Json) => boolean => {
-  const holdsObject = memoize(
-    (value: Schema.JsonObject | ReadonlyArray<Schema.Json>): boolean => {
-      if (MessageLog.isPlaceholder(value)) return true
-      if (isObject(value)) {
-        for (const key in value) {
-          if (Object.hasOwn(value, key) && holds(value[key])) return true
-        }
-        return false
-      }
-      for (let index = 0; index < value.length; index++) {
-        if (holds(value[index])) return true
-      }
-      return false
-    }
-  )
-  // Frames share unchanged branches, which are still compared as if decoded from JSON.
   const holds = (value: Schema.Json): boolean => typeof value === "object" && value !== null && holdsObject(value)
+  const holdsObject = memoize((value: Schema.JsonObject | ReadonlyArray<Schema.Json>): boolean => {
+    if (MessageLog.isPlaceholder(value)) return true
+    if (Array.isArray(value)) return value.some(holds)
+    for (const key in value) {
+      if (Object.hasOwn(value, key) && holds((value as Schema.JsonObject)[key])) return true
+    }
+    return false
+  })
   return holds
 }
 
@@ -78,10 +70,8 @@ const walk = (
   holdsPlaceholder: (value: Schema.Json) => boolean,
   emit: Emit
 ): boolean => {
-  if (before === after) {
-    if (!holdsPlaceholder(before)) return false
-    if (MessageLog.isPlaceholder(before)) return emit("unknown", before, after)
-  } else if (MessageLog.isPlaceholder(before) || MessageLog.isPlaceholder(after)) {
+  if (before === after && !holdsPlaceholder(before)) return false
+  if (MessageLog.isPlaceholder(before) || (before !== after && MessageLog.isPlaceholder(after))) {
     return emit("unknown", before, after)
   }
   if (Array.isArray(before) && Array.isArray(after)) {
