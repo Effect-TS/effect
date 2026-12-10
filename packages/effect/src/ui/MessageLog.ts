@@ -1467,17 +1467,9 @@ export const makeEncoder = (options?: {
     )
   const encodeWith = (schema: Schema.Top, id: string, value: unknown, isModel = false) => {
     if (holdsRedactedOverlap(schema.ast)) {
-      let rejected = false
-      const out = guarded(() =>
-        encodeAt(schema.ast, value, {
-          path: new Set(),
-          strict: true,
-          leaf: () => {
-            rejected = true
-            return failed
-          }
-        })
-      )
+      const { out, rejected } = isModel && typeof value === "object" && value !== null
+        ? redactedOf(schema.ast)(value)
+        : encodeRedacted(schema.ast, value)
       if (rejected) warn(id, "a part of it didn't match its Schema")
       return out
     }
@@ -1555,8 +1547,10 @@ export const makeEncoder = (options?: {
   ): Schema.Json => cap(through(component, field, value) as Schema.Json)
   const cap = (encoded: Schema.Json): Schema.Json => {
     if (maxEntryBytes === Infinity) return encoded
-    const bytes = utf8Length(JSON.stringify(encoded))
-    return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
+    return guarded(() => {
+      const bytes = utf8Length(JSON.stringify(encoded))
+      return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
+    })
   }
   const props = (
     entry: { readonly component: Component.Mountable.Any; readonly props: unknown }
@@ -2053,6 +2047,24 @@ const guarded = (f: () => Schema.Json): Schema.Json => {
     return failed
   }
 }
+const encodeRedacted = (
+  ast: SchemaAST.AST,
+  value: unknown
+): { readonly out: Schema.Json; readonly rejected: boolean } => {
+  let rejected = false
+  const out = guarded(() =>
+    encodeAt(ast, value, {
+      path: new Set(),
+      strict: true,
+      leaf: () => {
+        rejected = true
+        return failed
+      }
+    })
+  )
+  return { out, rejected }
+}
+const redactedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeRedacted(ast, value)))
 
 interface Walk {
   readonly path: Set<object>

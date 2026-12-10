@@ -4351,9 +4351,26 @@ describe("Runtime", () => {
         editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })
       })
       assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, "Unsupported"), { "~unserialisable": "encode" })
+      // Overlapping redacted object Models reuse their encoded result while keeping masking and per-component warnings.
+      const redactedOverlap = Schema.StructWithRest(Schema.Struct({}), [
+        Schema.Record(Schema.TemplateLiteral(["secret-", Schema.String]), Schema.Redacted(Schema.String)),
+        Schema.Record(Schema.String, Schema.String)
+      ])
+      const overlapValue = { "secret-a": Redacted.make("pw"), ok: "v", bad: 1 as any }
+      const overlap1 = encodeModel(redactedOverlap, overlapValue, "OverlapA")
+      const overlap2 = encodeModel(redactedOverlap, overlapValue, "OverlapB")
+      assert.strictEqual(overlap2, overlap1)
+      assert.deepStrictEqual(overlap1, {
+        "secret-a": { "~redacted": true },
+        ok: "v",
+        bad: { "~unserialisable": "encode" }
+      })
+
       assert.deepStrictEqual(warnings.map((message) => message.split(" failed")[0]), [
         "MessageLog: Box.model",
-        "MessageLog: Unsupported.model"
+        "MessageLog: Unsupported.model",
+        "MessageLog: OverlapA.model",
+        "MessageLog: OverlapB.model"
       ])
 
       // The socket stringifies frames later, so they must not run app code again.
@@ -4517,6 +4534,53 @@ describe("Runtime", () => {
         assert.deepStrictEqual(mounted.model, { handle: sanitized })
         const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
         assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+
+        // A stringify failure while capping under maxEntryBytes must not kill the encoding fiber.
+        const originalStringify = JSON.stringify
+        const stringify = vi.spyOn(JSON, "stringify").mockImplementation((value, ...rest) => {
+          if (
+            typeof value === "object" && value !== null &&
+            (value as { readonly handle?: unknown }).handle === "huge-cap-fail"
+          ) {
+            throw new RangeError("Invalid string length")
+          }
+          return originalStringify(value, ...rest)
+        })
+        try {
+          log.record({
+            _tag: "Mounted",
+            seq: 3,
+            at: 2,
+            session: "s",
+            path: "/Editor",
+            instance: 2,
+            component: Editor,
+            props: { label: "big", handle: "ok" },
+            model: { handle: "huge-cap-fail" },
+            commands: [],
+            events: [],
+            adopted: false
+          })
+          yield* TestClock.adjust(10)
+          yield* Effect.yieldNow
+          yield* Effect.yieldNow
+        } finally {
+          stringify.mockRestore()
+        }
+        log.record({
+          _tag: "SessionStarted",
+          seq: 4,
+          at: 3,
+          session: "s",
+          app: "recovered"
+        })
+        yield* TestClock.adjust(10)
+        yield* Effect.yieldNow
+        yield* Effect.yieldNow
+        const capped = sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
+        assert.deepStrictEqual(capped.model, { "~unserialisable": "encode" })
+        const recovered = sent[4] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
+        assert.deepStrictEqual([recovered.seq, recovered.app], [4, "recovered"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
