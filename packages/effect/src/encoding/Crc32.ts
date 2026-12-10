@@ -5,7 +5,7 @@
  * EventStream, and S3 (`x-amz-checksum-crc32`). Not a cryptographic hash.
  *
  * @stability unstable
- * @since 4.3.0
+ * @since 4.2.2
  */
 import { littleEndian, makeTable } from "../internal/crc32.ts"
 
@@ -34,7 +34,7 @@ const CRC_TABLE = makeTable(0xedb88320)
  *
  * @stability unstable
  * @category checksums
- * @since 4.3.0
+ * @since 4.2.2
  */
 export const update = (crc: number, bytes: Uint8Array): number => {
   const t = CRC_TABLE
@@ -92,6 +92,6 @@ export const update = (crc: number, bytes: Uint8Array): number => {
  *
  * @stability unstable
  * @category checksums
- * @since 4.3.0
+ * @since 4.2.2
  */
 export const compute = (bytes: Uint8Array): number => update(0, bytes)
