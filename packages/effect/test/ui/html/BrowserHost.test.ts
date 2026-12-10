@@ -1637,10 +1637,11 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.input.attr("aria-label", "First"),
               h.input.attr("aria-label", "Second")
             ),
-          h.button.on("click", ({ pointerId, pointerType }) =>
+          h.button.on("click", ({ detail, pointerId, pointerType }) =>
             Message.PointerClicked({
-              pointerType: `${pointerType} ${pointerId}`
+              pointerType: `${pointerType} ${pointerId} click ${detail}`
             }))
+            .on("dblclick", ({ detail }) => Message.PointerClicked({ pointerType: `dblclick ${detail}` }))
             .on("pointerdown", ({ button, pointerId, pointerType }) =>
               Message.PointerClicked({
                 pointerType: `down ${button} ${pointerType} ${pointerId}`
@@ -2009,7 +2010,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(app.querySelectorAll("p").length, 2)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
-    it.effect("a pointerdown reports its button, pointer and id, and a click the pointer of the pointerdown before it, or none from the keyboard, and no id", () =>
+    it.effect("reports the press's pointer and id, the click count, and zero for keyboard activation", () =>
       Effect.gen(function*() {
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Events, {}, app)
@@ -2020,6 +2021,9 @@ describe("BrowserHost", { concurrent: false }, () => {
           )
         // No pointerdown yet: a mouse.
         click(1)
+        click(2)
+        button.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }))
+        button.dispatchEvent(new CustomEvent("dblclick", { bubbles: true, detail: "custom" }))
         // A tap, whose click WebKit reports as a mouse's.
         button.dispatchEvent(
           new PointerEvent("pointerdown", {
@@ -2041,13 +2045,16 @@ describe("BrowserHost", { concurrent: false }, () => {
         )
         click(1)
         yield* tick
-        expect(root.model()).toEqual([
-          "mouse -1",
+        assert.deepStrictEqual(root.model(), [
+          "mouse -1 click 1",
+          "mouse -1 click 2",
+          "dblclick 2",
+          "dblclick 0",
           "down 0 touch 2",
-          "touch -1",
-          " -1",
+          "touch -1 click 1",
+          " -1 click 0",
           "down 2 pen 3",
-          "pen -1"
+          "pen -1 click 1"
         ])
       }).pipe(Effect.scoped))
 

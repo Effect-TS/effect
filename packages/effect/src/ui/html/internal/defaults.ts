@@ -506,6 +506,12 @@ const pathIn = (
 }
 
 /** @internal */
+export const clickPayload: Html.ClickPayload = { ...scene.pointer, detail: 1 }
+
+/** @internal */
+export const mousePayload: Html.ClickPayload = { ...scene.mouse, detail: 1 }
+
+/** @internal */
 export const inputPayload = (
   node: Locator.Node,
   value: string,
