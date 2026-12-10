@@ -135,6 +135,43 @@ describe("stack capture", { concurrent: false }, () => {
     assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
+  it("data-last withSpan honors captureStackTrace options", () => {
+    const run = (
+      make: () => (self: typeof References.CurrentStackFrame) => Effect.Effect<References.StackFrame | undefined>
+    ) => {
+      let frame: References.StackFrame | undefined
+      const errors = countErrors(() => {
+        frame = Effect.runSync(make()(References.CurrentStackFrame))
+      })
+      return { frame, errors }
+    }
+
+    assert.strictEqual(run(() => Effect.withSpan("default")).errors, 1)
+
+    for (
+      const make of [
+        () => Effect.withSpan("disabled", { captureStackTrace: false }),
+        () => Effect.withSpan("override", { captureStackTrace: true }, { captureStackTrace: false })
+      ]
+    ) {
+      const { errors, frame } = run(make)
+      assert.strictEqual(errors, 0)
+      assert.isUndefined(frame?.stack())
+    }
+
+    let attributeReads = 0
+    const wrap = Effect.withSpan("lazy", {
+      get attributes() {
+        attributeReads++
+        return { key: "value" }
+      }
+    })
+    assert.strictEqual(attributeReads, 0)
+    const frame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
+    assert.isTrue(attributeReads > 0)
+    assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+  })
+
   it("atom labels format the location once, on first read", () => {
     const [[labeled, serializable], stackReads] = countStackReads(() =>
       [

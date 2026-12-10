@@ -824,7 +824,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   pipe() {
     return pipeArguments(this, arguments)
   }
-  setContext(context: Context.Context<never>): void {
+  setContext(context: Context.Context<never>, knownCache?: Fiber.Fiber.Cache): void {
     const previous = this.context
     this.context = context
     // Every key cached below opts in to Context caching, so contexts related
@@ -834,7 +834,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     // the derived cache object is computed once per root and shared by all
     // fibers running with that root (forked fibers reuse the parent's).
     const root: any = (context as any).cacheRoot
-    const cache: Fiber.Fiber.Cache = root._fiberCache ??= deriveFiberContextCache(previous, context) ??
+    const cache: Fiber.Fiber.Cache = root._fiberCache ??= knownCache ?? deriveFiberContextCache(previous, context) ??
       makeFiberContextCache(context)
     if (this.cache?.scheduler !== cache.scheduler) {
       this._dispatcher = undefined
@@ -6425,7 +6425,7 @@ export const withParentSpan: {
 export const withSpan: {
   <Args extends ReadonlyArray<any>>(
     name: string,
-    options?: Tracer.SpanOptionsNoTrace | ((...args: NoInfer<Args>) => Tracer.SpanOptionsNoTrace) | undefined,
+    options?: Tracer.SpanOptions | ((...args: NoInfer<Args>) => Tracer.SpanOptionsNoTrace) | undefined,
     traceOptions?: Tracer.TraceOptions | undefined
   ): <A, E, R>(self: Effect.Effect<A, E, R>, ...args: Args) => Effect.Effect<A, E, Exclude<R, Tracer.ParentSpan>>
   <A, E, R>(
@@ -6436,14 +6436,17 @@ export const withSpan: {
 } = function() {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
-  const captured = addSpanStackTrace(arguments[2]).captureStackTrace
+  const fnArg = !dataFirst && typeof arguments[1] === "function" ? arguments[1] : undefined
+  const options = dataFirst || fnArg ? undefined : arguments[1]
+  // Avoid spreading options so getters run when the span starts
+  const captured = addSpanStackTrace({
+    captureStackTrace: arguments[2]?.captureStackTrace ?? options?.captureStackTrace
+  }).captureStackTrace
   const stack = typeof captured === "function" ? captured : constUndefined
   const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {
     return withSpanAndFrame(arguments[0], name, arguments[2], frame)
   }
-  const fnArg = typeof arguments[1] === "function" ? arguments[1] : undefined
-  const options = fnArg ? undefined : arguments[1]
   return (self: Effect.Effect<any, any, any>, ...args: any) =>
     withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
@@ -6465,11 +6468,12 @@ const withSpanAndFrame = <A, E, R>(
       if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
       endSpanUnsafe(span, exit, clock, timingEnabled)
     })
-    fiber.setContext(Context.add(
-      Context.add(context, Tracer.ParentSpan, span),
-      CurrentStackFrame,
-      frame(fiber.cache.stackFrame, span)
-    ))
+    const cache = fiber.cache
+    const stackFrame = frame(cache.stackFrame, span)
+    fiber.setContext(
+      Context.add(Context.add(context, Tracer.ParentSpan, span), CurrentStackFrame, stackFrame),
+      { ...cache, span, stackFrame }
+    )
     return self as any
   })
 
