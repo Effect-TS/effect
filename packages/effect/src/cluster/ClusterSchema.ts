@@ -62,11 +62,18 @@ export const Persisted = Context.Reference<boolean>("effect/cluster/ClusterSchem
  * The default value is `false`. When `true`, entity handling wraps server
  * writes with the configured storage transaction.
  *
- * Persisted requests deliver terminal replies and mark requests processed only
- * after commit or clean rollback. Success replies are saved in the transaction;
- * failures are saved after rollback. If commit reports failure, a stored success
- * reply is recovered. Otherwise, commit or rollback failures retry the request
- * without delivering a reply. Handlers must tolerate retries.
+ * Persisted requests save success replies in the transaction and failure
+ * replies after rollback (retrying while storage is unavailable). A failed
+ * commit recovers a stored success reply if one landed; otherwise begin,
+ * commit, and rollback failures restart the entity and replay the request.
+ * Handlers must tolerate retries.
+ *
+ * Retryable `SqlError` defects (such as deadlocks or lost connections) retry
+ * only the request after `defectRetryPolicy`, letting queued requests run
+ * first. This applies to begin failures and, with `disableFatalDefects`, to
+ * handler defects and failed commits. With `disableFatalDefects`, other
+ * transaction failures settle as a defect (or the handler's own failure when
+ * only rollback fails) instead of restarting the entity.
  *
  * **Gotchas**
  *

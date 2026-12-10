@@ -11,6 +11,7 @@ import {
   type Renderer,
   Route,
   Router,
+  Subscription,
   UiAtom,
   UiSchema
 } from "effect/ui"
@@ -851,6 +852,47 @@ describe("Router", { concurrent: false }, () => {
         yield* router.block("d").pipe(Scope.provide(c))
         assert.isFalse(router.blocked())
         assert.deepStrictEqual(calls, [[true, true], [false, false]])
+      })
+    )
+  })
+
+  it.effect("stops an unmounting instance's other Subscriptions when onBlocked throws on release", () => {
+    let stopped = false
+    const Editor = Component.define({
+      name: "Editor",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      subscriptions: () => [
+        Router.blocked("draft"),
+        Subscription.make(
+          "after",
+          Stream.callback<never>(() => Effect.addFinalizer(() => Effect.sync(() => stopped = true)))
+        )
+      ],
+      view: (h) => h.el("div")
+    })
+    const layer = Router.make({
+      routes: AppRoute,
+      history: Router.memoryHistory("/"),
+      onBlocked: (blocked) => {
+        if (!blocked) throw new Error("onBlocked")
+      }
+    })
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        yield* TestHost.mount(Editor, {}).pipe(Scope.provide(scope))
+        yield* TestHost.settle
+        assert.isTrue(router.blocked())
+        yield* Scope.close(scope, Exit.void)
+        yield* TestHost.settle
+        assert.isFalse(router.blocked())
+        assert.isTrue(stopped)
       })
     )
   })

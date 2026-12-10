@@ -20,8 +20,14 @@ import * as Schedule from "../../Schedule.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as Scope from "../../Scope.ts"
-import type { PersistenceError } from "../ClusterError.ts"
-import { AlreadyProcessingMessage, EntityNotAssignedToRunner, MailboxFull, MalformedMessage } from "../ClusterError.ts"
+import { isSqlError } from "../../sql/SqlError.ts"
+import {
+  AlreadyProcessingMessage,
+  EntityNotAssignedToRunner,
+  MailboxFull,
+  MalformedMessage,
+  PersistenceError
+} from "../ClusterError.ts"
 import * as ClusterMetrics from "../ClusterMetrics.ts"
 import { isUninterruptibleForServer, Persisted, WithTransaction } from "../ClusterSchema.ts"
 import * as ClusterSchema from "../ClusterSchema.ts"
@@ -116,6 +122,7 @@ export type EntityState = {
     /** Set when the request should not outlive its caller. */
     callerScope?: Scope.Scope | undefined
     transaction?: RequestTransaction | undefined
+    beginFailure?: Cause.Cause<unknown> | undefined
     /** Set when an interrupt arrives while no handlers are ready. */
     interrupted?: boolean | undefined
     /** The handler generation the remembered interrupt was last sent to. */
@@ -305,13 +312,23 @@ export const make = Effect.fnUntraced(function*<
 
     const retired = Latch.makeUnsafe()
     const isActive = () => !retired.isOpen()
+    const isOwner = () => isActive() && options.sharding.hasShardId(address.shardId)
+    const notAssigned: Effect.Effect<never, EntityNotAssignedToRunner> = Effect.failSync(
+      () => new EntityNotAssignedToRunner({ address })
+    )
+    const retiredFail = retired.whenOpen(notAssigned)
+    // Cancels a storage wait on retirement so drain does not stall.
+    const untilRetired = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E | EntityNotAssignedToRunner> =>
+      isActive()
+        ? Effect.raceFirst(Effect.interruptible(effect), retiredFail)
+        : notAssigned
 
     // Per-activation restart backoff, reset when a request completes.
     let restartStep: Effect.Success<typeof newRestartStep> | undefined
-    const restartDelay = Effect.gen(function*() {
+    const restartDelay = Effect.ignore(Effect.gen(function*() {
       restartStep ??= yield* newRestartStep
       yield* restartStep(void 0)
-    })
+    }))
 
     // An interrupted request is not run again. The server answers the
     // interrupt as it would for a request without a running handler. Each
@@ -374,7 +391,8 @@ export const make = Effect.fnUntraced(function*<
           onFromServer(response): Effect.Effect<void> {
             switch (response._tag) {
               case "Exit": {
-                const request = activeRequests.get(Snowflake.Snowflake(response.requestId))
+                const requestId = Snowflake.Snowflake(response.requestId)
+                const request = activeRequests.get(requestId)
                 if (!request) return Effect.void
 
                 request.sentReply = true
@@ -385,16 +403,46 @@ export const make = Effect.fnUntraced(function*<
                   return Effect.void
                 }
 
+                // RpcServer answers a failed transaction begin with an interrupt.
+                let exit = response.exit
+                const beginFailure = request.beginFailure
+                if (beginFailure) {
+                  request.beginFailure = undefined
+                  if (isTransient(beginFailure)) return rerun(request)
+                  if (!options.disableFatalDefects) return restartFrom(beginFailure)
+                  exit = Exit.die(Cause.squash(beginFailure))
+                }
+
                 const persisted = storageEnabled && Context.get(request.message.annotations, Persisted)
-                if (persisted && Exit.isFailure(response.exit) && Cause.hasInterrupts(response.exit.cause)) {
+                const writeExit = (exit: Exit.Exit<unknown, unknown>) =>
+                  request.message.respond(
+                    new Reply.WithExit({
+                      requestId,
+                      id: snowflakeGen.nextUnsafe(),
+                      exit
+                    })
+                  )
+                if (!persisted) {
+                  const reply = () =>
+                    Effect.orDie(Effect.andThen(
+                      retryRespond(4, Effect.suspend(() => writeExit(exit))),
+                      complete(requestId)
+                    ))
+                  if (request.transaction && Exit.isFailure(exit)) {
+                    request.transaction.settle = reply
+                    return Effect.void
+                  }
+                  return reply()
+                }
+
+                if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) {
                   // A durable request interrupted by shutdown, or abandoned
                   // because this owner can no longer serve it, is left for
                   // replay instead of being answered.
-                  const abandoned = ClusterAbandon.isCause(response.exit.cause) &&
-                    (!isActive() || !options.sharding.hasShardId(address.shardId))
+                  const abandoned = ClusterAbandon.isCause(exit.cause) && !isOwner()
                   if (isShuttingDown || request.terminating || abandoned) {
-                    removeActiveRequest(Snowflake.Snowflake(response.requestId))
-                    return options.storage.unregisterReplyHandler(request.message.envelope.requestId)
+                    removeActiveRequest(requestId)
+                    return options.storage.unregisterReplyHandler(requestId)
                   }
                   // An uninterruptible request ignores the interrupt and runs again.
                   if (isUninterruptibleForServer(request.message.annotations)) {
@@ -405,108 +453,83 @@ export const make = Effect.fnUntraced(function*<
                     )
                   }
                 }
-                // A failed save can abort the request transaction, so a retry
-                // could store a success outside it. Save once and let the
-                // failed transaction replay the request.
-                const write = retryRespond(
-                  persisted && request.transaction && Exit.isSuccess(response.exit) ? 0 : 4,
-                  Effect.suspend(() =>
-                    request.message.respond(
-                      new Reply.WithExit({
-                        requestId: Snowflake.Snowflake(response.requestId),
-                        id: snowflakeGen.nextUnsafe(),
-                        exit: response.exit
-                      })
-                    )
-                  )
-                )
-                // A runner that lost the shard must not decide the stored
-                // result. A rejection is not retried.
+                // Save once here: retrying an aborted transaction could store a reply without handler writes.
                 let fenced = false
-                const save = !persisted ? write : Effect.flatMap(
-                  options.isShardOwned(address.shardId),
-                  (owned): Effect.Effect<void, MalformedMessage | PersistenceError | EntityNotAssignedToRunner> => {
-                    if (owned) return write
-                    fenced = true
-                    return Effect.fail(new EntityNotAssignedToRunner({ address }))
-                  }
-                )
-                // Leave the request for the shard's owner and let local callers re-route.
-                // Release the claim after this fiber exits, since RpcServer drops any
-                // redelivery arriving while the request id is still tracked.
-                const abandonFenced = Effect.withFiber((fiber) => {
-                  const requestId = request.message.envelope.requestId
-                  removeActiveRequest(Snowflake.Snowflake(response.requestId))
-                  return Effect.logDebug("Abandoning a request whose shard this runner no longer owns").pipe(
-                    Effect.andThen(options.storage.unregisterReplyHandler(requestId)),
-                    Effect.andThen(
-                      Fiber.await(fiber).pipe(
-                        Effect.andThen(Effect.ignore(options.storage.resetRequests([requestId]))),
-                        Effect.forkIn(managerScope)
-                      )
-                    )
+                const save = (exit: Exit.Exit<unknown, unknown>) =>
+                  Effect.flatMap(
+                    options.isShardOwned(address.shardId),
+                    (owned): Effect.Effect<void, MalformedMessage | PersistenceError | EntityNotAssignedToRunner> => {
+                      if (owned) return writeExit(exit)
+                      fenced = true
+                      return notAssigned
+                    }
                   )
-                })
-                const complete = Effect.sync(() => {
-                  restartStep = undefined
-                  if (storageEnabled) {
-                    processedRequestIds.add(request.message.envelope.requestId)
-                  }
-                  removeActiveRequest(Snowflake.Snowflake(response.requestId))
-                })
-                // Let callers read the saved reply instead of waiting on a
-                // handler that will never be resumed.
-                const completeFromStorage = Effect.andThen(
-                  complete,
-                  options.storage.unregisterReplyHandler(request.message.envelope.requestId)
-                )
-                const respond = Effect.andThen(save, complete).pipe(
-                  Effect.catchTag("EntityNotAssignedToRunner", () => abandonFenced),
-                  // A save can commit and still fail, e.g. when the COMMIT
-                  // acknowledgement is lost. Volatile requests skip the lookup:
-                  // their replies are never stored, and a storage read could
-                  // stall a custom responder's failure.
-                  Effect.catchTag("PersistenceError", (error) =>
-                    persisted
-                      ? Effect.flatMap(
-                        hasStoredExit(request.message.envelope.requestId),
-                        (committed) => committed ? completeFromStorage : Effect.fail(error)
+                const respond = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> => {
+                  const saveOnce = Effect.as(save(exit), false)
+                  // Only recovery races retirement: a draining entity still saves its replies.
+                  return Effect.catchTag(saveOnce, "PersistenceError", () => {
+                    // A failed save may still have committed (e.g. lost COMMIT ack).
+                    const recover: Effect.Effect<boolean, MalformedMessage | EntityNotAssignedToRunner> = Effect
+                      .flatMap(
+                        readStoredExit(requestId),
+                        (stored) =>
+                          stored
+                            ? Effect.succeed(true)
+                            : Effect.andThen(
+                              restartDelay,
+                              // Shutdown or shard release can begin during the delay while the lock is held.
+                              Effect.suspend(() =>
+                                isOwner() ? Effect.catchTag(saveOnce, "PersistenceError", () => recover) : notAssigned
+                              )
+                            )
                       )
-                      : Effect.fail(error)),
-                  Effect.orDie
-                )
-                const transaction = request.transaction
-                if (!transaction) return respond
-                const exit = response.exit
-
-                if (!persisted) {
-                  if (Exit.isSuccess(exit)) return respond
-                  transaction.settle = () => respond
-                  return Effect.void
+                    return untilRetired(recover)
+                  }).pipe(
+                    Effect.matchEffect({
+                      onSuccess: (fromStorage) => fromStorage ? completeFromStorage(requestId) : complete(requestId),
+                      onFailure: (error) =>
+                        error._tag === "EntityNotAssignedToRunner" ? abandon(requestId) : Effect.die(error)
+                    })
+                  )
                 }
+                const transaction = request.transaction
+                if (!transaction) return respond(exit)
 
                 if (Exit.isSuccess(exit)) {
                   transaction.settle = (outcome) => {
-                    if (Exit.isSuccess(outcome)) return complete
-                    // A rejected save failed the transaction, rolling back the
-                    // handler's writes; the request is left for the owner.
-                    if (fenced) return abandonFenced
-                    // The commit can succeed despite the error.
+                    if (Exit.isSuccess(outcome)) return complete(requestId)
+                    if (fenced) return abandon(requestId)
                     return Effect.flatMap(
-                      hasStoredExit(request.message.envelope.requestId),
-                      (committed) => committed ? completeFromStorage : restartFrom(outcome.cause)
-                    )
+                      hasStoredExit(requestId),
+                      (committed) => {
+                        if (committed) return completeFromStorage(requestId)
+                        // Unlike BEGIN, handler in-memory state outlives rollback, so rebuild by default.
+                        if (!options.disableFatalDefects) return restartFrom(outcome.cause)
+                        if (isTransient(outcome.cause)) return rerun(request)
+                        // Writes were rolled back, so do not reply with the handler's success.
+                        return respond(Exit.die(Cause.squash(outcome.cause)))
+                      }
+                    ).pipe(Effect.catch(() => abandon(requestId)))
                   }
-                  return Effect.orDie(save)
+                  return Effect.orDie(save(exit))
                 }
-                transaction.settle = (outcome) =>
-                  // Transaction wrappers can add defects, but not typed errors; interrupts may be repeated.
-                  Exit.isSuccess(outcome) || !outcome.cause.reasons.some((reason) =>
+                transaction.settle = (outcome) => {
+                  // A failed rollback adds a defect without committing anything.
+                  if (
+                    !options.disableFatalDefects &&
+                    Exit.isFailure(outcome) &&
+                    outcome.cause !== exit.cause &&
+                    outcome.cause.reasons.some((reason) =>
                       Cause.isDieReason(reason) &&
                       !exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === reason.defect)
                     )
-                    ? respond
-                    : restartFrom(outcome.cause)
+                  ) return restartFrom(outcome.cause)
+                  return Exit.isFailure(outcome) &&
+                      isTransient(exit.cause) &&
+                      (outcome.cause === exit.cause || isTransient(outcome.cause))
+                    ? rerun(request)
+                    : respond(exit)
+                }
                 return Effect.void
               }
               case "Chunk": {
@@ -544,12 +567,78 @@ export const make = Effect.fnUntraced(function*<
           Effect.setContext(Context.merge(handlerContext, handlers))
         )
 
-        // Replay if the stored reply cannot be read.
-        const hasStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean> =>
-          options.storage.repliesForUnfiltered([requestId]).pipe(
-            Effect.map((replies) => replies.some((reply) => reply._tag === "WithExit")),
-            Effect.catchCause(() => Effect.succeed(false))
+        const complete = (requestId: Snowflake.Snowflake) =>
+          Effect.sync(() => {
+            restartStep = undefined
+            if (storageEnabled) {
+              processedRequestIds.add(requestId)
+            }
+            removeActiveRequest(requestId)
+          })
+
+        // Unregister so callers read the already-stored reply from storage.
+        const completeFromStorage = (requestId: Snowflake.Snowflake) =>
+          Effect.andThen(
+            complete(requestId),
+            options.storage.unregisterReplyHandler(requestId)
           )
+
+        // Reset after exit so RpcServer does not drop an immediate redelivery.
+        const abandon = (requestId: Snowflake.Snowflake) =>
+          Effect.withFiber((fiber) => {
+            removeActiveRequest(requestId)
+            return Effect.logDebug("Abandoning a request this runner can no longer serve").pipe(
+              Effect.andThen(options.storage.unregisterReplyHandler(requestId)),
+              Effect.andThen(
+                Fiber.await(fiber).pipe(
+                  Effect.andThen(Effect.ignore(options.storage.resetRequests([requestId]))),
+                  Effect.forkIn(managerScope)
+                )
+              )
+            )
+          })
+
+        // Only a successful empty read proves no reply was stored; catchCause retries
+        // storage-returned interrupts too, while fiber interruption still exits the loop.
+        const readStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean, EntityNotAssignedToRunner> => {
+          const ids = [requestId]
+          return Effect.suspend(function read(): Effect.Effect<boolean, EntityNotAssignedToRunner> {
+            if (!isOwner()) return notAssigned
+            return options.storage.repliesForUnfiltered(ids).pipe(
+              Effect.map(hasExitReply),
+              Effect.catchCause(() => Effect.andThen(restartDelay, Effect.suspend(read)))
+            )
+          })
+        }
+
+        const hasStoredExit = (requestId: Snowflake.Snowflake): Effect.Effect<boolean, EntityNotAssignedToRunner> =>
+          untilRetired(readStoredExit(requestId))
+
+        // Runs a request again after a backoff, once its fiber has exited. A
+        // rebuild replays the request itself, and an interrupt arriving during
+        // the backoff answers it; a retired entity, or one whose shard is
+        // gone, leaves it for the next owner.
+        const rerun = (request: NonNullable<ReturnType<EntityState["activeRequests"]["get"]>>) => {
+          const requestId = request.message.envelope.requestId
+          request.sentExit = false
+          request.sentReply = Option.isSome(request.lastSentChunk)
+          return restartDelay.pipe(
+            Effect.andThen(Effect.suspend(() =>
+              activeRequests.get(requestId) !== request || request.sentExit
+                ? Effect.void
+                : isOwner()
+                ? server.write(0, requestEnvelope(request), requestWriteOptions(request))
+                : Effect.interrupt
+            )),
+            Effect.onInterrupt(() => {
+              if (activeRequests.get(requestId) !== request || request.sentExit || isOwner()) return Effect.void
+              removeActiveRequest(requestId)
+              return options.storage.unregisterReplyHandler(requestId)
+            }),
+            Effect.setContext(handlerContext),
+            Effect.forkIn(handlerScope)
+          )
+        }
 
         // Do not inherit the failed handler's transaction context.
         const restartFrom = (cause: Cause.Cause<unknown>): Effect.Effect<void> => {
@@ -585,7 +674,7 @@ export const make = Effect.fnUntraced(function*<
 
     function restart(cause: Cause.Cause<unknown>, rebuild: Effect.Effect<void>): Effect.Effect<void> {
       return Effect.logError("Defect in entity, restarting", cause).pipe(
-        Effect.andThen(Effect.ignore(restartDelay)),
+        Effect.andThen(restartDelay),
         Effect.flatMap(() => isActive() ? Effect.andThen(rebuild, forwardInterrupts) : endLatch.open),
         Effect.annotateLogs({
           module: "EntityManager",
@@ -890,6 +979,7 @@ export const make = Effect.fnUntraced(function*<
       readonly message: Message.IncomingRequestLocal<any>
       readonly callerScope?: Scope.Scope | undefined
       transaction?: RequestTransaction | undefined
+      beginFailure?: Cause.Cause<unknown> | undefined
     }
   ): Parameters<EntityState["write"]>[2] => {
     const onTransaction = !Context.get(entry.message.annotations, WithTransaction)
@@ -899,10 +989,21 @@ export const make = Effect.fnUntraced(function*<
         Effect.uninterruptibleMask((restore) => {
           const transaction: RequestTransaction = {}
           entry.transaction = transaction
-          return Effect.onExit(options.storage.withTransaction(restore(effect)), (outcome) => {
-            if (entry.transaction === transaction) entry.transaction = undefined
-            return transaction.settle ? transaction.settle(outcome) : Effect.void
-          })
+          entry.beginFailure = undefined
+          let begun = false
+          return Effect.onExit(
+            options.storage.withTransaction(Effect.suspend(() => {
+              begun = true
+              return restore(effect)
+            })),
+            (outcome) => {
+              if (entry.transaction === transaction) entry.transaction = undefined
+              if (!begun && Exit.isFailure(outcome) && !Cause.hasInterrupts(outcome.cause)) {
+                entry.beginFailure = outcome.cause
+              }
+              return transaction.settle ? transaction.settle(outcome) : Effect.void
+            }
+          )
         })
     const onCaller = entry.callerScope && bindToCaller(entry.callerScope)
     if (!onCaller) return onTransaction && { onRequest: onTransaction }
@@ -1099,6 +1200,17 @@ const interruptEnvelope = (entry: {
   requestId: entry.message.envelope.requestId as any,
   interruptors: []
 })
+
+const hasExitReply = (replies: ReadonlyArray<Reply.Encoded>): boolean =>
+  replies.some((reply) => reply._tag === "WithExit")
+
+const isTransient = (cause: Cause.Cause<unknown>): boolean =>
+  cause.reasons.length > 0 &&
+  cause.reasons.every((reason) => {
+    if (!Cause.isDieReason(reason)) return false
+    const defect = reason.defect instanceof PersistenceError ? reason.defect.cause : reason.defect
+    return isSqlError(defect) && defect.isRetryable
+  })
 
 const retryRespond = <A, E, R>(times: number, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   times === 0 ?

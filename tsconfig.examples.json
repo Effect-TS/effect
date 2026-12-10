@@ -18,6 +18,7 @@
     { "path": "examples/ui/snake" },
     { "path": "examples/ui/snake-tui" },
     { "path": "examples/ui/virtual-list" },
+    { "path": "examples/ui/weather" },
     { "path": "examples/ui/web-components" }
   ]
 }

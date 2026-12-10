@@ -3,11 +3,11 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
-import { BrowserHost, Html } from "effect/ui/html"
+import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
-import { holdExits, popovers, resizeObservers, retarget } from "./utils/document.ts"
+import { holdExits, popovers, resizeObservers, retarget, tick } from "./utils/document.ts"
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
@@ -110,9 +110,6 @@ const Page = Html.component({
     })
 })
 
-/** Lets the render flush and the mounts run. */
-const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
-
 const mountPage = Effect.fnUntraced(function*(
   timeout: number,
   { shadow, ...props }: ToastProviderProps & { readonly shadow?: boolean } = {}
@@ -185,6 +182,23 @@ const tap = (target: HTMLElement, pointerType = "touch") => {
   target.click()
 }
 
+// Stub happy-dom's document focus and visibility until the scope closes.
+const pageState = Effect.acquireRelease(
+  Effect.sync(() => {
+    const page = { focused: true, visible: true }
+    Object.defineProperties(document, {
+      hasFocus: { value: () => page.focused, configurable: true },
+      visibilityState: { get: () => (page.visible ? "visible" : "hidden"), configurable: true }
+    })
+    return page
+  }),
+  () =>
+    Effect.sync(() => {
+      delete (document as any).hasFocus
+      delete (document as any).visibilityState
+    })
+)
+
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
     Effect.gen(function*() {
@@ -251,9 +265,83 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
+
+      // A custom GlobalEvents host omitting `within` still compiles and pauses toasts.
+      let blurLegacy = () => {}
+      const legacyBlur: HtmlSubscription.WindowEvents["blur"] = {}
+      const legacyRoot = yield* TestHost.mount(Page, { timeout: 1000 }).pipe(
+        Effect.provideService(HtmlSubscription.GlobalEvents, {
+          listen: (target, event, _, listener) => {
+            if (target === "window" && event === "blur") {
+              blurLegacy = () =>
+                listener({ ...legacyBlur, defaultPrevented: false, timeStamp: 0, modal: false }, () => {})
+            }
+            return () => {}
+          }
+        })
+      )
+      Locator.fire(legacyRoot.get(Locator.attr("id", "post")), "click")
+      Locator.fire(legacyRoot.get(Locator.attr("id", "complete")), "click")
+      yield* wait(500)
+      blurLegacy()
+      yield* wait(2000)
+      assert.strictEqual(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))
+
+  it.effect("focus in an iframe on the page leaves the timers running, and a return straight to it after switching away resumes them", () =>
+    Effect.gen(function*() {
+      const { byId, host } = yield* mountPage(1000)
+      const dismissed = () => host.querySelector("output")!.textContent
+      const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
+      const page = yield* pageState
+      const iframe = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const frame = document.createElement("iframe")
+          frame.srcdoc = ""
+          return document.body.appendChild(frame)
+        }),
+        (iframe) => Effect.sync(() => iframe.remove())
+      )
+
+      byId("post")!.click()
+      byId("complete")!.click()
+      yield* wait(500)
+      // Entering an iframe blurs the window while the document keeps focus.
+      iframe.focus()
+      window.dispatchEvent(new FocusEvent("blur"))
+      yield* wait(500)
+      assert.strictEqual(dismissed(), "t1")
+
+      // Hiding from the frame sends no blur; returning visible while unfocused
+      // keeps the timer paused.
+      byId("post")!.click()
+      yield* wait(500)
+      page.focused = page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* wait(2000)
+      assert.strictEqual(dismissed(), "t1")
+
+      // After a genuine blur and hide, returning straight to the frame sends
+      // only visibilitychange; Chromium updates hasFocus() on the next frame.
+      window.dispatchEvent(new FocusEvent("blur"))
+      page.visible = false
+      document.dispatchEvent(new Event("visibilitychange"))
+      yield* tick
+      page.visible = true
+      document.dispatchEvent(new Event("visibilitychange"))
+      page.focused = true
+      yield* tick
+      yield* wait(999)
+      assert.strictEqual(dismissed(), "t1")
+      yield* wait(1)
+      assert.strictEqual(dismissed(), "t2")
+    }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>
     Effect.gen(function*() {

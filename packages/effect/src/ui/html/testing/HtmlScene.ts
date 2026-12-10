@@ -107,6 +107,8 @@ export interface Expect<S> extends Scene.Expect<S> {
   toBeChecked(checked?: boolean): S
   /** Asserts that the element is disabled, or isn't with `false`. */
   toBeDisabled(disabled?: boolean): S
+  /** Asserts that the element is enabled. */
+  toBeEnabled(): S
   /** Asserts the element's accessible name, as `HtmlLocator.nameOf` computes it. */
   toHaveAccessibleName(name: string | RegExp): S
   /**
@@ -306,7 +308,7 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
   /**
    * Fires `event` for `HtmlSubscription.onWindow` listeners, using the same
    * dispatch rules as `fireDocument`. Missing `scroll` and `resize` payload
-   * fields default to `0`.
+   * fields default to `0`, and `blur`'s `within` defaults to `false`.
    */
   fireWindow<K extends keyof HtmlSubscription.WindowEvents>(
     event: K,

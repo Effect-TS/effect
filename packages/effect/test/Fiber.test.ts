@@ -7,6 +7,7 @@ import {
   Exit,
   Fiber,
   Latch,
+  Option,
   References,
   Result,
   Scheduler,
@@ -64,22 +65,32 @@ describe("Fiber", () => {
       assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
-    it("follows nested spans and stack frames, then restores the outer cache", () => {
+    it("derives nested span caches without re-reading services, then restores the outer cache", () => {
+      let logLevelReads = 0
+      const services = new Map<string, unknown>([[References.CurrentLogLevel.key, "Debug"]])
+      const get = services.get.bind(services)
+      services.get = (key) => {
+        if (key === References.CurrentLogLevel.key) logLevelReads++
+        return get(key)
+      }
       const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
       const inner = Effect.fn("inner")(function*() {
         return yield* read
       })
       const outer = Effect.fn("outer")(function*() {
-        return [yield* read, yield* inner(), yield* read] as const
+        logLevelReads = 0
+        return [yield* read, yield* inner(), yield* read, logLevelReads] as const
       })
-      const [before, nested, after] = Effect.runSync(
-        outer().pipe(Effect.provideService(References.CurrentLogLevel, "Debug"))
-      )
+      const [before, nested, after, reads] = Effect.runSyncWith(Context.makeUnsafe<never>(services))(outer())
+      assert.strictEqual(reads, 0)
       for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
         assert.strictEqual((cache.span as Tracer.Span).name, name)
         assert.strictEqual(cache.stackFrame?.name, name)
         assert.strictEqual(cache.logLevel, "Debug")
       }
+      assert.strictEqual(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
+      // Definition frame sits between the two span frames
+      assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
       assert.strictEqual(after, before)
     })
 

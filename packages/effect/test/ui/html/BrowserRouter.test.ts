@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { assert, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Layer, Option, Scheduler, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
-import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
+import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlScheduler, HtmlServer } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { describe, vi } from "vitest"
 import { App, AppRoute, Message, People } from "./fixtures/routed.ts"
@@ -1175,6 +1175,49 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* Context.get(optOut, Router.Router).block("form")
       expect(beforeUnload()).toBe(false)
       expect(listening.size).toBe(0)
+    }).pipe(Effect.scoped))
+
+  it.effect("navigates when an update releases the block and retries while the Scheduler has work queued", () =>
+    Effect.gen(function*() {
+      const EditorMessage = UiSchema.TaggedEnum({
+        Leaving: { attempt: Router.Attempt },
+        Confirmed: {}
+      })
+      const Editor = Html.component({
+        name: "Editor",
+        model: Schema.Struct({ dirty: Schema.Boolean, leaving: Schema.optional(Router.Attempt) }),
+        message: EditorMessage
+      }).make({
+        init: () => ({ dirty: true }),
+        update: ($, message) =>
+          EditorMessage.match(message, {
+            Leaving: ({ attempt }) => ({ ...$.model, leaving: attempt }),
+            Confirmed: () =>
+              $.set({ dirty: false }).run(Router.Retry.make({ attempt: $.model.leaving! }).pipe(Command.asNoop))
+          }),
+        subscriptions: ({ model }) => [
+          model.dirty && Router.blocked("editor", (attempt) => EditorMessage.Leaving({ attempt }))
+        ],
+        view: (h) => h.button.on("click", EditorMessage.Confirmed()).children("Leave")
+      })
+      window.history.replaceState(null, "", "/people/1")
+      // Spent budget: a fiber yields whenever other work is queued.
+      const scheduler = HtmlScheduler.make({ budget: 0 })
+      const app = yield* container
+      const context = yield* Layer.build(BrowserRouter.layer({ routes: AppRoute }))
+      const router = Context.get(context, Router.Router)
+      yield* BrowserHost.mountEffect(Editor, {}, app).pipe(
+        Effect.provideContext(context),
+        Effect.provideService(Scheduler.Scheduler, scheduler)
+      )
+      yield* tick
+      expect(yield* router.push(AppRoute.Home())).toBe("blocked")
+      yield* tick
+
+      scheduler.makeDispatcher().scheduleTask(() => {}, 0)
+      HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Leave" }))
+      yield* tick
+      expect(window.location.pathname).toBe("/")
     }).pipe(Effect.scoped))
 
   it.effect("puts the shell's title back and removes the region when it closes", () =>

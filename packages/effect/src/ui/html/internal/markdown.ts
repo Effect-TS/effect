@@ -32,6 +32,9 @@ const frontmatterFence = /^---[ \t]*$/
 export const splitFrontmatter = (
   source: string
 ): { readonly lines: Array<string>; readonly body: string } | undefined => {
+  if (!source.startsWith("---")) {
+    return undefined
+  }
   const lines = source.split(/\r\n|\n|\r/)
   if (!frontmatterFence.test(lines[0])) {
     return undefined

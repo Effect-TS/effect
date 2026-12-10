@@ -873,8 +873,8 @@ export interface Link {
  *
  * **Details**
  *
- * Same as `Link`, except `params` may be omitted, so parsed links are valid
- * inputs.
+ * Same as `Link`, except `target` also accepts a `URL` and `params` may be
+ * omitted, so parsed links are valid inputs.
  *
  * @see {@link formatLink} for how links are written
  * @see {@link Link} for parsed links
@@ -884,7 +884,7 @@ export interface Link {
  * @since 4.2.2
  */
 export interface LinkInput {
-  readonly target: string
+  readonly target: string | URL
   readonly rel: ReadonlyArray<string>
   readonly params?: { readonly [name: string]: string } | undefined
 }
@@ -1039,8 +1039,9 @@ const formatLinkParam = (name: string, value: string): string => {
  *
  * **Gotchas**
  *
- * `target` and parameter names are written as given. They must not contain
- * `>`, line breaks or other characters that are invalid in a header value.
+ * `target` (or a `URL` target's `href`) and parameter names are written as
+ * given. They must not contain `>`, line breaks or other characters that are
+ * invalid in a header value.
  *
  * **Example** (Writing canonical and alternate links)
  *
@@ -1061,7 +1062,8 @@ const formatLinkParam = (name: string, value: string): string => {
  */
 export const formatLink = (links: Iterable<LinkInput>): string =>
   Array.from(links, (link) => {
-    let out = `<${link.target}>`
+    const target = link.target
+    let out = `<${typeof target === "string" ? target : target.href}>`
     if (link.rel.length > 0) out += `; rel="${link.rel.map(formatRelationType).join(" ")}"`
     for (const [name, value] of Object.entries(link.params ?? {})) {
       if (name.toLowerCase() !== "rel") out += `; ${formatLinkParam(name, value)}`

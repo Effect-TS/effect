@@ -281,6 +281,82 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.isFalse(open())
     }).pipe(Effect.scoped))
 
+  it.effect("entering an iframe closes the tooltip only when the iframe is outside the hover area", () =>
+    Effect.gen(function*() {
+      rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })
+      const root = yield* mountPage()
+      const open = () => root.model()!.open
+      rects.set("positioner", { x: 320, y: 320, width: 200, height: 108 })
+      const trigger = byId("trigger")
+      const popup = byId("popup")
+      const iframeIn = (parent: ParentNode) =>
+        parent.appendChild(Object.assign(document.createElement("iframe"), { srcdoc: "" }))
+      const inside = iframeIn(popup)
+      const outside = iframeIn(yield* container)
+      const shadowed = iframeIn((yield* container).attachShadow({ mode: "open" }))
+      const hostOf = (node: Element) => (node.getRootNode() as Partial<ShadowRoot>).host ?? node
+      const enter = (frame: Element, from: Element, leave?: () => void) => {
+        const out = new PointerEvent("pointerout", {
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse",
+          relatedTarget: hostOf(frame)
+        })
+        retarget(out, from)
+        from.dispatchEvent(out)
+        leave?.()
+        const over = new PointerEvent("pointerover", {
+          bubbles: true,
+          composed: true,
+          pointerType: "mouse",
+          relatedTarget: hostOf(from)
+        })
+        retarget(over, frame)
+        frame.dispatchEvent(over)
+      }
+
+      enter(outside, document.body)
+      yield* tick
+      assert.isTrue(open())
+      enter(outside, popup)
+      yield* tick
+      assert.isFalse(open())
+
+      root.send(Message.RequestedOpen())
+      yield* tick
+      mouse(popup, "mousemove", 480, 360)
+      enter(inside, popup)
+      yield* tick
+      assert.isTrue(open())
+      enter(shadowed, inside)
+      yield* tick
+      assert.isFalse(open())
+
+      root.send(Message.RequestedOpen())
+      yield* tick
+      mouse(trigger, "mouseenter", 430, 310)
+      mouse(trigger, "mouseleave", 440.5, 315)
+      mouse(document.body, "mousemove", 450, 318)
+      yield* tick
+      assert.isTrue(open())
+      enter(outside, document.body)
+      yield* tick
+      assert.isFalse(open())
+
+      root.send(Message.RequestedOpen())
+      yield* tick
+      mouse(trigger, "mouseenter", 430, 310)
+      enter(outside, trigger, () => mouse(trigger, "mouseleave", 430, 310))
+      yield* tick
+      assert.isFalse(open())
+
+      const shadow = (yield* container).attachShadow({ mode: "open" })
+      const shadowRoot = yield* mountPage(8, false, undefined, shadow)
+      enter(outside, shadow.getElementById("popup")!)
+      yield* tick
+      assert.isFalse(shadowRoot.model()!.open)
+    }).pipe(Effect.scoped))
+
   it.effect("a tooltip the consumer opened stays open as the pointer moves elsewhere, until a press, whatever an earlier visit's pointer did", () =>
     Effect.gen(function*() {
       rects.set("trigger", { x: 400, y: 300, width: 40, height: 20 })

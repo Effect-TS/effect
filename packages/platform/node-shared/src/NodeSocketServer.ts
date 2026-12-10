@@ -150,25 +150,34 @@ export const layerTls: (
  * providing the WebSocket and its Node `IncomingMessage` to connection
  * handlers and closing the server when the scope ends.
  *
+ * **Details**
+ *
+ * `closeTimeout` is how many milliseconds a peer gets to answer a close frame
+ * before its connection is destroyed. It defaults to 500 instead of `ws`'s
+ * 30000, so a half-open connection does not hold its socket.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const makeWebSocket: (
-  options: NodeWS.ServerOptions<typeof NodeWS.WebSocket, typeof Http.IncomingMessage>
+  options: NodeWS.ServerOptions<typeof NodeWS.WebSocket, typeof Http.IncomingMessage> & {
+    readonly closeTimeout?: number | undefined
+  }
 ) => Effect.Effect<
   SocketServer.SocketServer["Service"],
   SocketServer.SocketServerError,
   Scope.Scope
 > = Effect.fnUntraced(function*(
-  options: NodeWS.ServerOptions
+  options: NodeWS.ServerOptions & { readonly closeTimeout?: number | undefined }
 ) {
   const pendingConnections = new Map<
     NodeWS.WebSocket,
     readonly [request: Http.IncomingMessage, remove: () => void]
   >()
+  const serverOptions = { ...options, closeTimeout: options.closeTimeout ?? 500 }
   const server = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocketServer(options)),
+    Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (server) =>
       Effect.callback<void>((resume) => {
         pendingConnections.forEach(([, remove], conn) => {
@@ -264,7 +273,9 @@ export const makeWebSocket: (
  * @since 4.0.0
  */
 export const layerWebSocket: (
-  options: NodeWS.ServerOptions<typeof NodeWS.WebSocket, typeof Http.IncomingMessage>
+  options: NodeWS.ServerOptions<typeof NodeWS.WebSocket, typeof Http.IncomingMessage> & {
+    readonly closeTimeout?: number | undefined
+  }
 ) => Layer.Layer<
   SocketServer.SocketServer,
   SocketServer.SocketServerError

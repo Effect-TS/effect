@@ -1517,6 +1517,63 @@ describe("BrowserHost", { concurrent: false }, () => {
       Failing.view(model, {}, undefined, undefined, undefined, undefined, store)
       assert.deepStrictEqual(built, ["a", "a"])
     })
+
+    it("caches each call by its function and all of its arguments", () => {
+      const ArgsDef = Html.component({
+        name: "LazyArgs",
+        model: Schema.Array(Schema.String),
+        message: Schema.Never
+      })
+      const calls: Array<string> = []
+      const cell = (
+        h: Component.Helper<typeof ArgsDef>,
+        ...args: ReadonlyArray<unknown>
+      ): View.Content<never> => {
+        const label = args.map((arg) => typeof arg === "function" ? "fn" : String(arg)).join(" ")
+        calls.push(label)
+        return args[0] === "nested" ? h.div(h.lazy(cell, "shared", "inner")) : h.span(label)
+      }
+      const other = (h: Component.Helper<typeof ArgsDef>, first: string) => {
+        calls.push(`other ${first}`)
+        return h.span(first)
+      }
+      const Args = ArgsDef.make({
+        init: () => [],
+        update: ($) => $.model,
+        view: (h, labels) =>
+          h.div(
+            h.lazy(cell),
+            h.lazy(cell, cell),
+            h.lazy(other, "shared"),
+            h.lazy(cell, "shared"),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "shared", Number.NaN),
+            h.lazy(cell, "nested", labels.length),
+            labels.map((label) => h.lazy(cell, "shared", label))
+          )
+      })
+      const store: View.LazyStore = { lazy: undefined }
+      const render = (...labels: Array<string>) => {
+        calls.length = 0
+        Args.view(labels, {}, undefined, undefined, undefined, undefined, store)
+        return [...calls]
+      }
+      assert.deepStrictEqual(render("A"), [
+        "",
+        "fn",
+        "other shared",
+        "shared",
+        "shared NaN",
+        "nested 1",
+        "shared inner",
+        "shared A"
+      ])
+      assert.deepStrictEqual(render("B", "A"), ["nested 2", "shared B"])
+      assert.deepStrictEqual(render("A", "C"), ["shared C"])
+      assert.deepStrictEqual(render("C", "A"), [])
+      // "B" was dropped when a render didn't use it.
+      assert.deepStrictEqual(render("B", "C"), ["shared B"])
+    })
   })
 
   describe("events", () => {
