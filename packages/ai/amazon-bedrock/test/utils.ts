@@ -7,28 +7,9 @@
  * frames match what Bedrock sends.
  */
 
+import * as Crc32 from "effect/encoding/Crc32"
+
 const textEncoder = new TextEncoder()
-
-const crcTable = (() => {
-  const table = new Int32Array(256)
-  for (let n = 0; n < 256; n++) {
-    let c = n
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1
-    }
-    table[n] = c
-  }
-  return table
-})()
-
-/** The CRC-32 (IEEE 802.3) of `bytes`, as used by the AWS event stream encoding. */
-export const crc32 = (bytes: Uint8Array): number => {
-  let crc = -1
-  for (let i = 0; i < bytes.length; i++) {
-    crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8)
-  }
-  return (crc ^ -1) >>> 0
-}
 
 export interface FrameOverrides {
   /** Replaces the total length in the prelude. */
@@ -65,10 +46,10 @@ export const encodeRawFrame = (
   const view = new DataView(frame.buffer)
   view.setUint32(0, overrides.totalLength ?? totalLength, false)
   view.setUint32(4, headersLength, false)
-  view.setUint32(8, overrides.preludeCrc ?? crc32(frame.subarray(0, 8)), false)
+  view.setUint32(8, overrides.preludeCrc ?? Crc32.compute(frame.subarray(0, 8)), false)
   frame.set(headerBytes, 12)
   frame.set(payload, 12 + headersLength)
-  view.setUint32(totalLength - 4, overrides.messageCrc ?? crc32(frame.subarray(0, totalLength - 4)), false)
+  view.setUint32(totalLength - 4, overrides.messageCrc ?? Crc32.compute(frame.subarray(0, totalLength - 4)), false)
   return frame
 }
 
