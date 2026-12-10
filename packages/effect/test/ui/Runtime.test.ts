@@ -4085,8 +4085,10 @@ describe("Runtime", () => {
         reconnecting = true
         yield* TestClock.adjust(200)
         record(81, "after")
-        yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, ["Hello", 77, 78, 79, 80, 81])
+        // Replay is paced.
+        yield* TestClock.adjust(1_000)
+        // 80 pushed 78 out of the buffer before it was sent, replacing the retained 77.
+        assert.deepStrictEqual(sent, ["Hello", 78, 79, 80, 81])
       })).pipe(
         Effect.provide(Logger.layer([])),
         Effect.provideService(Scheduler.Scheduler, {
@@ -4095,6 +4097,324 @@ describe("Runtime", () => {
           makeDispatcher: () => dispatcher
         })
       )
+    })
+
+    it.effect("socket bounds its backlog while the WebSocket stops draining, then sends the latest state at about 8 MiB a second", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const MiB = 1024 * 1024
+        const utf8 = new TextEncoder()
+        const updates: Array<number> = []
+        const mounted: Array<string> = []
+        const unmounted: Array<string> = []
+        let open = true
+        let stalled = true
+        let buffered = 0
+        let peak = 0
+        let bytes = 0
+        let closePeer: (() => void) | undefined
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          get readyState() {
+            return open ? 1 : 3
+          },
+          get bufferedAmount() {
+            return buffered
+          },
+          addEventListener(type, listener) {
+            if (type === "close") closePeer = () => listener({ code: 1006 })
+            if (type === "error" && !open) queueMicrotask(() => listener({}))
+          },
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            const length = utf8.encode(String(data)).byteLength
+            bytes += length
+            if (stalled) buffered += length
+            peak = Math.max(peak, buffered)
+            const frame = JSON.parse(String(data))
+            if (frame._tag === "Mounted") mounted.push(frame.session)
+            if (frame._tag === "Update") updates.push(frame.seq)
+            if (frame._tag === "Unmounted") unmounted.push(frame.session)
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          model: Schema.String,
+          message: Schema.String
+        }).make({
+          init: () => "",
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log").pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        const base = {
+          at: 0,
+          session: "s",
+          path: "/Editor",
+          instance: 1,
+          component: Editor,
+          props: {},
+          commands: [],
+          events: []
+        }
+        const update = (seq: number, model: string, lists: ReadonlyArray<any> = []) =>
+          log.record({
+            ...base,
+            _tag: "Update",
+            seq,
+            source: { _tag: "Dispatch" },
+            message: "tick",
+            model,
+            lists,
+            sends: []
+          })
+        log.record({ ...base, _tag: "Mounted", seq: 0, model: "", adopted: false })
+        log.record({ ...base, session: "t", _tag: "Mounted", seq: 0, model: "", adopted: false })
+        yield* TestClock.adjust(16)
+
+        // ~1 MiB of 3-byte UTF-8 characters per frame while the peer stops reading.
+        for (let seq = 1; seq <= 64; seq++) {
+          update(seq, String(seq).padEnd(MiB / 3, "あ"))
+          if (seq === 2) log.record({ ...base, session: "t", _tag: "Unmounted", seq: 1 })
+          yield* TestClock.adjust(16)
+        }
+        assert.isBelow(peak, 4 * MiB)
+
+        stalled = false
+        buffered = 0
+        bytes = 0
+        yield* TestClock.adjust(1_000)
+        assert.isBelow(bytes, 11 * MiB)
+        yield* TestClock.adjust(4_000)
+        assert.isBelow(updates.length, 64)
+        assert.strictEqual(updates.at(-1), 64)
+        assert.deepStrictEqual(unmounted, ["t"])
+
+        // An unstringifiable frame is skipped without stopping the sender.
+        update(65, "", [1n])
+        update(66, "ok")
+        yield* TestClock.adjust(100)
+        assert.isFalse(updates.includes(65))
+        assert.strictEqual(updates.at(-1), 66)
+
+        // Disconnecting resets per-connection state before the next peer connects.
+        log.record({ ...base, session: "u", _tag: "Mounted", seq: 0, model: "", adopted: false })
+        yield* TestClock.adjust(16)
+        open = false
+        closePeer!()
+        yield* TestClock.adjust(10)
+        log.record({ ...base, session: "u", _tag: "Unmounted", seq: 1 })
+        for (let seq = 67; seq <= 76; seq++) update(seq, String(seq).padEnd(MiB, "x"))
+        yield* TestClock.adjust(16)
+        mounted.length = 0
+        unmounted.length = 0
+        updates.length = 0
+        open = true
+        yield* TestClock.adjust(4_000)
+        assert.deepStrictEqual(mounted, ["s"])
+        assert.deepStrictEqual(unmounted, [])
+        assert.strictEqual(updates.at(-1), 76)
+      })).pipe(Effect.provide(Logger.layer([]))))
+
+    it("an encoder encodes kept struct fields once, matches the whole struct codec, and returns inert JSON", () => {
+      let encodes = 0
+      const warnings: Array<string> = []
+      const encoder = MessageLog.makeEncoder({ onWarning: (message) => warnings.push(message) })
+      const encodeModel = <S extends Schema.Top>(schema: S, model: unknown, name = "Box") => {
+        const C = Component.define({
+          name,
+          model: schema as any,
+          message: Schema.Never
+        }).make({
+          init: () => model as any,
+          update: ($) => $.model,
+          view: (h) => h.text("box")
+        })
+        const frame = encoder.encode({
+          _tag: "Mounted",
+          seq: 1,
+          at: 0,
+          session: "s",
+          path: "/Box",
+          instance: 1,
+          component: C,
+          props: {},
+          model,
+          commands: [],
+          events: [],
+          adopted: false
+        }) as Extract<MessageLog.Wire, { _tag: "Mounted" }>
+        return frame.model
+      }
+
+      const cached = Schema.Struct({
+        time: Schema.Number,
+        document: Schema.Array(Schema.String).check(Schema.makeFilter(() => {
+          encodes++
+          return true
+        }))
+      })
+      const document = ["a", "b"]
+      const initial = { time: 1, document }
+      assert.strictEqual(encodeModel(cached, initial), encodeModel(cached, initial))
+      assert.deepStrictEqual(encodeModel(Schema.Struct({ editor: cached }), { editor: { time: 2, document } }), {
+        editor: { time: 2, document: ["a", "b"] }
+      })
+      assert.strictEqual(encodes, 1)
+
+      // Unchanged non-struct object Models are reused at the top level too.
+      const list = ["x"]
+      assert.strictEqual(encodeModel(cached.fields.document, list), encodeModel(cached.fields.document, list))
+      assert.strictEqual(encodes, 2)
+
+      // Optional-field transforms match the whole codec while reusing unchanged siblings.
+      const optionalStruct = Schema.Struct({
+        document: cached.fields.document,
+        note: Schema.OptionFromOptionalKey(Schema.String),
+        date: Schema.optionalKey(Schema.DateFromString),
+        label: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("x")))
+      })
+      const wholeOptional = Schema.encodeUnknownSync(Schema.toCodecJson(optionalStruct))
+      for (
+        const value of [
+          { document, note: Option.none() },
+          { document, note: Option.some("n"), date: new Date("2026-01-01T00:00:00.000Z"), label: "ok" }
+        ]
+      ) {
+        const before = encodes
+        const encoded = encodeModel(optionalStruct, value)
+        assert.strictEqual(encodes, before)
+        assert.deepStrictEqual(encoded, wholeOptional(value))
+      }
+
+      for (
+        const [schema, value] of [
+          [Schema.Struct({}), { count: 1 }],
+          [Schema.Struct({ count: Schema.Number }), Object.assign(Object.create(null), { count: 1 })],
+          [Schema.Struct({ count: Schema.optionalKey(Schema.Number) }), Object.create({ count: 1 })]
+        ] as const
+      ) {
+        assert.deepStrictEqual(encodeModel(schema, value), Schema.encodeUnknownSync(Schema.toCodecJson(schema))(value))
+      }
+
+      const checked = Schema.flip(
+        Schema.Struct({ count: Schema.Number }).check(Schema.makeFilter((value) => value.count > 0))
+      )
+      assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
+      assert.deepStrictEqual(
+        encodeModel(
+          Schema.Struct({ count: Schema.Number }),
+          Object.setPrototypeOf(Object.assign([], { count: 1 }), null)
+        ),
+        { "~unserialisable": "encode" }
+      )
+      // A struct without a JSON codec fails as a whole, though `{}` has no field that needs one.
+      const unsupported = Schema.Struct({
+        editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })
+      })
+      assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, "Unsupported"), { "~unserialisable": "encode" })
+      // Overlapping redacted object Models reuse their encoded result while keeping masking and per-component warnings.
+      const redactedOverlap = Schema.StructWithRest(Schema.Struct({}), [
+        Schema.Record(Schema.TemplateLiteral(["secret-", Schema.String]), Schema.Redacted(Schema.String)),
+        Schema.Record(Schema.String, Schema.String)
+      ])
+      const overlapValue = { "secret-a": Redacted.make("pw"), ok: "v", bad: 1 as any }
+      const overlap1 = encodeModel(redactedOverlap, overlapValue, "OverlapA")
+      const overlap2 = encodeModel(redactedOverlap, overlapValue, "OverlapB")
+      assert.strictEqual(overlap2, overlap1)
+      assert.deepStrictEqual(overlap1, {
+        "secret-a": { "~redacted": true },
+        ok: "v",
+        bad: { "~unserialisable": "encode" }
+      })
+
+      assert.deepStrictEqual(warnings.map((message) => message.split(" failed")[0]), [
+        "MessageLog: Box.model",
+        "MessageLog: Unsupported.model",
+        "MessageLog: OverlapA.model",
+        "MessageLog: OverlapB.model"
+      ])
+
+      // The socket stringifies frames later, so they must not run app code again.
+      const hook = { a: 1 }
+      Object.defineProperty(hook, "toJSON", {
+        value: () => {
+          throw new Error("toJSON ran twice")
+        }
+      })
+      let getterReads = 0
+      const accessor = {
+        get a() {
+          if (++getterReads > 1) throw new Error("getter ran twice")
+          return 2
+        }
+      }
+      class Rows extends Array<number> {
+        toJSON() {
+          throw new Error("toJSON ran twice")
+        }
+      }
+      // Arrays are read by index, up to their length when the read starts.
+      const silent = [5, 6]
+      Object.defineProperty(silent, Symbol.iterator, { value: function*() {} })
+      const growing = [0]
+      Object.defineProperty(growing, 0, {
+        get: () => {
+          growing.push(2)
+          return 1
+        }
+      })
+      const any = Schema.Struct({
+        hook: Schema.Any,
+        accessor: Schema.Any,
+        rows: Schema.Any,
+        silent: Schema.Any,
+        growing: Schema.Any
+      })
+      const model = encodeModel(any, { hook, accessor, rows: Rows.of(4), silent, growing })
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), {
+        hook: { a: 1 },
+        accessor: { a: 2 },
+        rows: [4],
+        silent: [5, 6],
+        growing: [1]
+      })
+      assert.strictEqual(getterReads, 1)
+
+      // Only Models are kept: other values are encoded afresh each time.
+      const Box = Component.define({
+        name: "Box",
+        model: Schema.Number,
+        message: Schema.Struct({ doc: Schema.Any })
+      }).make({
+        init: () => 0,
+        update: ($) => $.model,
+        view: (h) => h.text("box")
+      })
+      const doc = { text: "a" }
+      const sendDoc = (seq: number) =>
+        (encoder.encode({
+          _tag: "Update",
+          seq,
+          at: 0,
+          session: "s",
+          path: "/Box",
+          instance: 1,
+          component: Box,
+          source: { _tag: "Dispatch" },
+          message: { doc },
+          props: {},
+          model: 0,
+          commands: [],
+          events: [],
+          lists: [],
+          sends: []
+        }) as Extract<MessageLog.Wire, { _tag: "Update" }>).message
+      sendDoc(1)
+      doc.text = "b"
+      assert.deepStrictEqual(sendDoc(2), { doc: { text: "b" } })
     })
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
@@ -4155,9 +4475,8 @@ describe("Runtime", () => {
           session: "s",
           app: "after"
         })
-        yield* TestClock.adjust(10)
-        yield* Effect.yieldNow
-        yield* Effect.yieldNow
+        const flush = Effect.andThen(TestClock.adjust(10), Effect.andThen(Effect.yieldNow, Effect.yieldNow))
+        yield* flush
 
         const sanitized = {
           kind: "view",
@@ -4178,6 +4497,41 @@ describe("Runtime", () => {
         assert.deepStrictEqual(mounted.model, { handle: sanitized })
         const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
         assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+
+        // A stringify failure while capping under maxEntryBytes must not stop logging.
+        const originalStringify = JSON.stringify
+        const stringify = vi.spyOn(JSON, "stringify").mockImplementation((value, ...rest) => {
+          if ((value as { readonly handle?: unknown } | null | undefined)?.handle === "huge-cap-fail") {
+            throw new RangeError("Invalid string length")
+          }
+          return originalStringify(value, ...rest)
+        })
+        try {
+          log.record({
+            _tag: "Mounted",
+            seq: 3,
+            at: 2,
+            session: "s",
+            path: "/Editor",
+            instance: 2,
+            component: Editor,
+            props: { label: "big", handle: "ok" },
+            model: { handle: "huge-cap-fail" },
+            commands: [],
+            events: [],
+            adopted: false
+          })
+          yield* flush
+        } finally {
+          stringify.mockRestore()
+        }
+        log.record({ _tag: "SessionStarted", seq: 4, at: 3, session: "s", app: "recovered" })
+        yield* flush
+        assert.deepStrictEqual((sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>).model, {
+          "~unserialisable": "encode"
+        })
+        const recovered = sent[4] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
+        assert.deepStrictEqual([recovered.seq, recovered.app], [4, "recovered"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
