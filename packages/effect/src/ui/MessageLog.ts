@@ -1440,9 +1440,9 @@ export interface Encoder {
  *
  * **Details**
  *
- * A struct Model is encoded field by field, nested structs included, and each
- * object a field holds is encoded once, as Models are immutable. Frames share
- * these encoded fields, so treat them as read-only.
+ * An object Model is encoded once per reference, and a struct Model is encoded
+ * field by field, nested structs included, as Models are immutable. Frames
+ * share these encoded values, so treat them as read-only.
  *
  * @stability experimental
  * @category Wire
@@ -1897,19 +1897,45 @@ export const encodeSend = (
   message: encodeArgs(send.owner.receives, send.message)
 })
 
+interface ModelField {
+  readonly field: SchemaAST.PropertySignature
+  readonly name: string
+  readonly optional: boolean
+  readonly optionalTransform: boolean
+}
 /** The fields of a struct whose codec builds and encodes each field on its own, or `null`. */
 const fieldsOf = memoize(
-  (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.PropertySignature> | null =>
+  (ast: SchemaAST.AST): ReadonlyArray<ModelField> | null =>
     SchemaAST.isObjects(ast) && ast.encoding === undefined &&
       ast.checks === undefined && ast.encodingChecks === undefined &&
       ast.indexSignatures.length === 0 && ast.propertySignatures.length > 0 &&
       ast.propertySignatures.every((property) => typeof property.name === "string") &&
       !unbuilt.has(codecOf(ast))
-      ? ast.propertySignatures
+      ? ast.propertySignatures.map((field) => {
+        const optional = SchemaAST.isOptional(field.type)
+        const optionalTransform = field.type.encoding !== undefined &&
+          (optional || SchemaAST.isOptional(SchemaAST.toEncoded(field.type)))
+        return { field, name: field.name as string, optional, optionalTransform }
+      })
       : null
 )
-/** `encodeModel`, cached by the encoded object. */
-const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeModel(ast, value)))
+/** `encodeModelObject`, cached by the encoded object. */
+const encodedOf = memoize((ast: SchemaAST.AST) => memoize((value: object) => encodeModelObject(ast, value)))
+/** One-field struct codec for fields whose encoding can accept or produce an omitted key. */
+const fieldCodecOf = memoize((field: SchemaAST.PropertySignature) => {
+  const encode = codecOf(new SchemaAST.Objects([field], []))
+  const name = field.name as string
+  const wrap = (value: unknown) => {
+    const input: Record<string, unknown> = {}
+    InternalRecord.assignProperty(input, name, value)
+    return encode(input) as Record<string, Schema.Json>
+  }
+  const cached = memoize((value: object) => wrap(value))
+  return {
+    absent: () => encode({}) as Record<string, Schema.Json>,
+    present: (value: unknown) => typeof value === "object" && value !== null ? cached(value) : wrap(value)
+  }
+})
 /** Codecs that throw the error their Schema failed to build with. */
 const unbuilt = new WeakSet<Function>()
 /** The redacting JSON codec of `ast`, which throws when it has none. */
@@ -1930,26 +1956,33 @@ const codecOf = memoize((ast: SchemaAST.AST): (value: unknown) => Schema.Json =>
     return fail
   }
 })
-/** `codecOf(ast)(value)` for a Model, reusing the encoded object fields of a struct. */
-const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json => {
+/** `codecOf(ast)(value)` for a Model, reusing unchanged objects and struct fields. */
+const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
+  typeof value === "object" && value !== null ? encodedOf(ast)(value) : codecOf(ast)(value)
+const encodeModelObject = (ast: SchemaAST.AST, value: object): Schema.Json => {
   const fields = fieldsOf(ast)
-  const proto = typeof value === "object" && value !== null ? Object.getPrototypeOf(value) : undefined
+  const proto = Object.getPrototypeOf(value)
   if (fields === null || (proto !== Object.prototype && proto !== null)) return codecOf(ast)(value)
   const out: Record<string, Schema.Json> = {}
   try {
-    for (const field of fields) {
-      const name = field.name as string
-      if (!Object.hasOwn(value as object, name)) {
-        if (SchemaAST.isOptional(field.type) && field.type.encoding === undefined) continue
-        // Fails as a whole, with the struct's own error.
-        return codecOf(ast)(value)
+    for (const { field, name, optional, optionalTransform } of fields) {
+      if (!Object.hasOwn(value, name)) {
+        if (!optionalTransform) {
+          if (optional) continue
+          // Fails as a whole, with the struct's own error.
+          return codecOf(ast)(value)
+        }
+        const encoded = fieldCodecOf(field).absent()
+        if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
+        continue
       }
       const item = (value as Record<string, unknown>)[name]
-      InternalRecord.assignProperty(
-        out,
-        name,
-        typeof item === "object" && item !== null ? encodedOf(field.type)(item) : codecOf(field.type)(item)
-      )
+      if (optionalTransform) {
+        const encoded = fieldCodecOf(field).present(item)
+        if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
+      } else {
+        InternalRecord.assignProperty(out, name, encodeModel(field.type, item))
+      }
     }
   } catch {
     // Reported with the struct's own error.
@@ -2631,10 +2664,6 @@ export const socket = (url: string, options?: {
         )
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        cursor = 0
-        backlog = undefined
-        seen.clear()
-        closing.clear()
         yield* writer.write(hello)
         let written = 0
         // Frames that pile up while the socket is congested are coalesced by `keep`.
@@ -2649,13 +2678,16 @@ export const socket = (url: string, options?: {
           }
           cursor = sent.id
           const tag = sent.frame._tag
+          if (tag === "Unmounted") closing.delete(sent.owner)
+          let frame: string
+          try {
+            frame = JSON.stringify(sent.frame)
+          } catch (error) {
+            return Effect.logWarning(`MessageLog: failed to serialize a frame for ${url}, skipping`, error)
+          }
           // Commands and mounts can end after `Unmounted`, so only these register.
           if (tag === "Waiting" || tag === "Mounted" || tag === "Failed") seen.add(sent.owner)
-          else if (tag === "Unmounted") {
-            seen.delete(sent.owner)
-            closing.delete(sent.owner)
-          }
-          const frame = JSON.stringify(sent.frame)
+          else if (tag === "Unmounted") seen.delete(sent.owner)
           written += utf8Length(frame)
           if (written < writeBurst) return writer.write(frame)
           const pause = Effect.sleep(written * 1000 / writeRate)
@@ -2667,7 +2699,15 @@ export const socket = (url: string, options?: {
           Effect.forever(send, { disableYield: true }),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          cursor = 0
+          backlog = undefined
+          seen.clear()
+          closing.clear()
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(

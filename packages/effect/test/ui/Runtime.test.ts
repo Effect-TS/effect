@@ -4104,17 +4104,25 @@ describe("Runtime", () => {
         const MiB = 1024 * 1024
         const utf8 = new TextEncoder()
         const updates: Array<number> = []
+        const mounted: Array<string> = []
         const unmounted: Array<string> = []
+        let open = true
         let stalled = true
         let buffered = 0
         let peak = 0
         let bytes = 0
+        let closePeer: (() => void) | undefined
         const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
-          readyState: 1,
+          get readyState() {
+            return open ? 1 : 3
+          },
           get bufferedAmount() {
             return buffered
           },
-          addEventListener() {},
+          addEventListener(type, listener) {
+            if (type === "close") closePeer = () => listener({ code: 1006 })
+            if (type === "error" && !open) queueMicrotask(() => listener({}))
+          },
           removeEventListener() {},
           close() {},
           send(data) {
@@ -4123,6 +4131,7 @@ describe("Runtime", () => {
             if (stalled) buffered += length
             peak = Math.max(peak, buffered)
             const frame = JSON.parse(String(data))
+            if (frame._tag === "Mounted") mounted.push(frame.session)
             if (frame._tag === "Update") updates.push(frame.seq)
             if (frame._tag === "Unmounted") unmounted.push(frame.session)
           }
@@ -4182,6 +4191,60 @@ describe("Runtime", () => {
         assert.strictEqual(updates.at(-1), 64)
         // The peer was sent "t", so it gets the Unmounted that left the buffer unsent.
         assert.deepStrictEqual(unmounted, ["t"])
+
+        // A frame that fails JSON.stringify is skipped without stopping the sender.
+        log.record({
+          ...base,
+          _tag: "Update",
+          seq: 65,
+          source: { _tag: "Dispatch" },
+          message: "bad",
+          model: "",
+          lists: [1n as any],
+          sends: []
+        })
+        log.record({
+          ...base,
+          _tag: "Update",
+          seq: 66,
+          source: { _tag: "Dispatch" },
+          message: "ok",
+          model: "ok",
+          lists: [],
+          sends: []
+        })
+        yield* TestClock.adjust(100)
+        assert.isFalse(updates.includes(65))
+        assert.strictEqual(updates.at(-1), 66)
+
+        // Disconnecting clears per-connection state before a later peer reconnects.
+        log.record({ ...base, session: "u", _tag: "Mounted", seq: 0, model: "", adopted: false })
+        yield* TestClock.adjust(16)
+        open = false
+        closePeer!()
+        yield* TestClock.adjust(10)
+        log.record({ ...base, session: "u", _tag: "Unmounted", seq: 1 })
+        for (let seq = 67; seq <= 76; seq++) {
+          log.record({
+            ...base,
+            _tag: "Update",
+            seq,
+            source: { _tag: "Dispatch" },
+            message: "tick",
+            model: String(seq).padEnd(MiB, "x"),
+            lists: [],
+            sends: []
+          })
+        }
+        yield* TestClock.adjust(16)
+        mounted.length = 0
+        unmounted.length = 0
+        updates.length = 0
+        open = true
+        yield* TestClock.adjust(4_000)
+        assert.deepStrictEqual(mounted, ["s"])
+        assert.deepStrictEqual(unmounted, [])
+        assert.strictEqual(updates.at(-1), 76)
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it("an encoder encodes kept struct fields once, matches the whole struct codec, and returns inert JSON", () => {
@@ -4223,11 +4286,52 @@ describe("Runtime", () => {
         }))
       })
       const document = ["a", "b"]
-      encodeModel(cached, { time: 1, document })
+      const initial = { time: 1, document }
+      assert.strictEqual(encodeModel(cached, initial), encodeModel(cached, initial))
       assert.deepStrictEqual(encodeModel(Schema.Struct({ editor: cached }), { editor: { time: 2, document } }), {
         editor: { time: 2, document: ["a", "b"] }
       })
       assert.strictEqual(encodes, 1)
+
+      // Unchanged non-struct object Models are reused at the top level too.
+      let listEncodes = 0
+      const listSchema = Schema.Array(Schema.String).check(Schema.makeFilter(() => {
+        listEncodes++
+        return true
+      }))
+      const list = ["x"]
+      assert.strictEqual(encodeModel(listSchema, list), encodeModel(listSchema, list))
+      assert.strictEqual(listEncodes, 1)
+
+      // Optional-field transforms match the whole codec and still reuse unchanged siblings.
+      const optionalStruct = Schema.Struct({
+        document: cached.fields.document,
+        note: Schema.OptionFromOptionalKey(Schema.String),
+        tag: Schema.OptionFromOptional(Schema.String),
+        date: Schema.optionalKey(Schema.DateFromString),
+        label: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("x"))),
+        omitted: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("y"), { encodingStrategy: "omit" }))
+      })
+      const wholeOptional = Schema.encodeUnknownSync(Schema.toCodecJson(optionalStruct))
+      for (
+        const value of [
+          { document, note: Option.none(), tag: Option.none(), label: "ok", omitted: "drop" },
+          { document, note: Option.none(), tag: Option.none(), omitted: "drop" },
+          {
+            document,
+            note: Option.some("n"),
+            tag: Option.some("t"),
+            date: new Date("2026-01-01T00:00:00.000Z"),
+            label: "ok",
+            omitted: "drop"
+          }
+        ]
+      ) {
+        const before = encodes
+        const encoded = encodeModel(optionalStruct, value)
+        assert.strictEqual(encodes, before)
+        assert.deepStrictEqual(encoded, wholeOptional(value))
+      }
 
       for (
         const [schema, value] of [
