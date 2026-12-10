@@ -22,6 +22,7 @@ import {
   Stream,
   Tracer
 } from "effect"
+import type * as Duration from "effect/Duration"
 import { Headers, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import * as NetAddress from "effect/net/NetAddress"
 import * as EffectRequest from "effect/Request"
@@ -1352,7 +1353,7 @@ describe("RpcServer", () => {
           )
       })
 
-      const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
+      const protocol = yield* RpcServer.makeProtocolSocketServer().pipe(
         Effect.provide(Layer.succeed(SocketServer.SocketServer, socketServer)),
         Effect.provide(Layer.succeed(RpcSerialization.RpcSerialization, rejectsDefects))
       )
@@ -1365,4 +1366,82 @@ describe("RpcServer", () => {
       assert(Socket.isCloseEvent(closeEvent))
       assert.strictEqual(closeEvent.code, 1009)
     }))
+
+  describe("idleTimeout", () => {
+    const ping = "{\"_tag\":\"Ping\"}\n"
+    const connect = Effect.fnUntraced(function*(options: {
+      readonly idleTimeout: Duration.Input
+      readonly onMessage?: (send: Effect.Effect<void>) => Effect.Effect<void>
+      readonly blockWrites?: boolean
+    }) {
+      const frames = yield* Queue.unbounded<string>()
+      const closes: Array<Socket.CloseEvent> = []
+      const socket = Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.map(Queue.take(frames), (frame) => [frame] as const),
+          upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
+        }),
+        writer: Effect.succeed({
+          write: (chunk) =>
+            Socket.isCloseEvent(chunk)
+              ? Effect.sync(() => closes.push(chunk))
+              : options.blockWrites
+              ? Effect.never
+              : Effect.void,
+          writeAll: () => Effect.void
+        })
+      })
+      const protocol = yield* RpcServer.makeProtocolSocketServer({ idleTimeout: options.idleTimeout }).pipe(
+        Effect.provideService(SocketServer.SocketServer, {
+          address: NetAddress.inetAddressFromStringUnsafe("127.0.0.1:0"),
+          run: (handler) => handler(socket).pipe(Effect.orDie, Effect.andThen(Effect.never))
+        }),
+        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
+      )
+      const onMessage = options.onMessage ?? (() => Effect.void)
+      yield* Effect.forkScoped(protocol.run((clientId) => onMessage(protocol.send(clientId, { _tag: "Pong" }))))
+      yield* Effect.yieldNow
+      return { frames, closes, protocol }
+    })
+
+    it.effect("closes a connection that sends no frame for the timeout", () =>
+      Effect.gen(function*() {
+        const { closes, frames, protocol } = yield* connect({ idleTimeout: "10 seconds" })
+        yield* TestClock.adjust("6 seconds")
+        yield* Queue.offer(frames, ping)
+        yield* TestClock.adjust("9 seconds")
+        assert.deepStrictEqual(closes, [])
+
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+      }))
+
+    it.effect("keeps a connection open while its frames wait behind processing", () =>
+      Effect.gen(function*() {
+        const { closes, frames } = yield* connect({
+          idleTimeout: "10 seconds",
+          // A blocked handler write is not the reader waiting on the peer.
+          onMessage: (sendPong) => Effect.andThen(Effect.forkChild(sendPong), Effect.never),
+          blockWrites: true
+        })
+        yield* Queue.offer(frames, ping)
+        yield* Queue.offer(frames, ping)
+        yield* TestClock.adjust("15 seconds")
+        assert.deepStrictEqual(closes, [])
+      }))
+
+    it.effect("closes a connection whose reader is blocked writing to it", () =>
+      Effect.gen(function*() {
+        const { closes, frames, protocol } = yield* connect({
+          idleTimeout: "10 seconds",
+          onMessage: (sendPong) => sendPong,
+          blockWrites: true
+        })
+        yield* Queue.offer(frames, ping)
+        yield* TestClock.adjust("10 seconds")
+        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+      }))
+  })
 })
