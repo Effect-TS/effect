@@ -808,12 +808,15 @@ const receive = (
   if (!inst.closed) deliver(inst, message, source)
 }
 
-// Runs `update` and applies its step, or leaves it in `later` to apply. Returns whether `update` stepped.
+// A step and its log entry, to apply with `applied`.
+type Step = readonly [next: Next, seq: number | undefined | void]
+
+// Runs `update` and applies its step, or adds it to `later` to apply. Returns whether `update` stepped.
 const deliver = (
   inst: Instance,
   message: unknown,
   source: unknown,
-  later?: Array<Next | number | undefined | void>
+  later?: Array<Step>
 ): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
@@ -854,7 +857,7 @@ const deliver = (
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
   if (later === undefined) applied(inst, next, seq)
-  else later.push(next, seq)
+  else later.push([next, seq])
   return true
 }
 
@@ -1086,11 +1089,8 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// Inits `inst`: its Model and Commands, without its view. `applyBooted` then syncs init's step, and the update of a
-// Model adopted under other props.
-const boot = (
-  inst: Instance
-): readonly [Next, number | undefined | void, Array<Next | number | undefined | void> | undefined] | undefined => {
+// Inits `inst`: its Model and Commands, without its view. Returns the steps to apply once it renders.
+const boot = (inst: Instance): Array<Step> | undefined => {
   let first: Next
   const component = inst.component
   try {
@@ -1112,9 +1112,9 @@ const boot = (
   component.boot?.(inst)
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
+  const steps: Array<Step> = [[first, seq]]
   // An adopted Model was derived from the props it was saved under, so under others it gets onPropsChange's message
   // before its first render. Its update syncs after init's step, as it would on a mounted instance.
-  let later: Array<Next | number | undefined | void> | undefined
   const saved = first.savedProps
   const onPropsChange = component.onPropsChange
   if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved)) {
@@ -1124,15 +1124,13 @@ const boot = (
     } catch (error) {
       fail(inst, "props", Cause.die(error))
     }
-    if (message !== undefined && !inst.closed) deliver(inst, message, propsSource, later = [])
+    if (message !== undefined) deliver(inst, message, propsSource, steps)
   }
-  return inst.closed ? undefined : [first, seq, later]
+  return inst.closed ? undefined : steps
 }
 
-const applyBooted = (inst: Instance, booted: NonNullable<ReturnType<typeof boot>>): void => {
-  applied(inst, booted[0], booted[1])
-  const later = booted[2]
-  if (later !== undefined && later.length > 0) applied(inst, later[0] as Next, later[1] as number | undefined)
+const applyAll = (inst: Instance, steps: ReadonlyArray<Step>): void => {
+  for (let index = 0; index < steps.length; index++) applied(inst, steps[index][0], steps[index][1])
 }
 
 /**
@@ -1179,7 +1177,7 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   try {
     const booted = boot(inst)
     const rendered = booted && paint(inst, parent)
-    if (rendered !== undefined) applyBooted(inst, booted!)
+    if (rendered !== undefined) applyAll(inst, booted!)
     return rendered
   } finally {
     busy--
@@ -1217,7 +1215,7 @@ export const bindChild = (
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
-    if (booted !== undefined) applyBooted(child, booted)
+    if (booted !== undefined) applyAll(child, booted)
     return child
   } finally {
     busy--
