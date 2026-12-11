@@ -22,6 +22,22 @@ const cases: ReadonlyArray<{
   { pattern: "{a,{b,c}d}", matches: ["a", "bd", "cd"], rejects: ["b", "d"] },
   { pattern: "{a,b/c}/x", matches: ["a/x", "b/c/x"], rejects: ["b/x"] },
   { pattern: "{a}", matches: ["{a}"], rejects: ["a"] },
+  {
+    pattern: "dist/api{1..3}.js",
+    matches: ["dist/api1.js", "dist/api2.js", "dist/api3.js"],
+    rejects: ["dist/api0.js", "dist/api4.js", "dist/api{1..3}.js"]
+  },
+  { pattern: "api{3..1}.js", matches: ["api3.js", "api2.js", "api1.js"], rejects: ["api0.js", "api4.js"] },
+  { pattern: "{0..2}", matches: ["0", "1", "2"], rejects: ["00", "3"] },
+  { pattern: "{x{1..2},y}", matches: ["x1", "x2", "y"], rejects: ["x3", "x"] },
+  { pattern: "{1..2}{a,b}", matches: ["1a", "1b", "2a", "2b"], rejects: ["3a", "1c"] },
+  { pattern: "{01..3}", matches: ["{01..3}"], rejects: ["1", "01", "2"] },
+  { pattern: "{1..03}", matches: ["{1..03}"], rejects: ["2", "02"] },
+  { pattern: "{-1..2}", matches: ["{-1..2}"], rejects: ["-1", "0", "1"] },
+  { pattern: "{1..5..2}", matches: ["{1..5..2}"], rejects: ["1", "3", "5"] },
+  { pattern: "{a..c}", matches: ["{a..c}"], rejects: ["a", "b", "c"] },
+  { pattern: "[{1..3}]", matches: ["{", "1", ".", "3", "}"], rejects: ["2", "c"] },
+  { pattern: "\\{1..3}", matches: ["{1..3}"], rejects: ["2"] },
   { pattern: "[{a,b}]", matches: ["{", ",", "}", "a", "b"], rejects: ["[a]", "c"] },
   { pattern: "[]{a,b}]", matches: ["]", "{", "b"], rejects: ["[]a]", "c"] },
   { pattern: "{[,]x,b}", matches: [",x", "b"], rejects: ["[", "]x"] },
@@ -59,6 +75,19 @@ describe("Glob", () => {
       const glob = Glob.make(pattern)
       assertFalse(Glob.match(glob, "a".repeat(20)))
       assertTrue(Glob.match(glob, pattern))
+    })
+
+    it("counts numeric brace ranges against the 10,000-alternative limit", () => {
+      const atLimit = Glob.make("{0..9999}")
+      assertTrue(Glob.match(atLimit, "0"))
+      assertTrue(Glob.match(atLimit, "9999"))
+      assertFalse(Glob.match(atLimit, "{0..9999}"))
+      for (const pattern of ["{0..10000}", "{0..5000}{a,b}", "{0..99999999999999999999}"]) {
+        const glob = Glob.make(pattern)
+        assertTrue(Glob.match(glob, pattern))
+        assertFalse(Glob.match(glob, "0"))
+        assertFalse(Glob.match(glob, "0a"))
+      }
     })
 
     it("matches repeated wildcards without exponential backtracking", () => {
