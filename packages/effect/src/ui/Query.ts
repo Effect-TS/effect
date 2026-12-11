@@ -2197,9 +2197,11 @@ export class Cache extends Context.Service<Cache, {
  *
  * Through `Component.provide`, the cache serves the component and its descendants
  * unless a nested provider supplies another cache. Its lifetime and sharing
- * follow the Layer build, as described in `Component.provide`. A keyed provide
- * creates a new, empty cache when its key changes. During server rendering,
- * queries use the request's cache.
+ * follow the Layer build, as described in `Component.provide`. When hydration
+ * first builds it for a component the server rendered, the cache starts with
+ * the entries the server shipped. A component mounted on the client, or a
+ * keyed provide whose key changes, gets a new, empty cache. During server
+ * rendering, queries use the request's cache.
  *
  * **Gotchas**
  *
@@ -2217,12 +2219,14 @@ export const layer = (options?: {
     Cache,
     Effect.gen(function*() {
       const context = yield* Effect.context<never>()
-      return yield* makeCache({
+      const cache = yield* makeCache({
         idleMs,
         visibility: Context.get(context, Visibility),
         connectivity: Context.get(context, Connectivity),
         report: Context.get(context, Problems)
       })
+      Context.get(context, queryCore.HydrateCache)?.(cache)
+      return cache
     })
   )
 }
@@ -3372,8 +3376,12 @@ interface CacheInternals {
         | undefined
     } | undefined
   ) => void
-  /** Closes the fetch-free window: unwatched hydrated Failures go, raw ones included. */
-  readonly closeWindow: () => void
+  /**
+   * Closes the fetch-free window: unwatched hydrated Failures go, raw ones
+   * included. With `watched`, only the watched entries leave it, now and as
+   * they are watched.
+   */
+  readonly closeWindow: (watched?: boolean) => void
   readonly isWindowOpen: () => boolean
   /**
    * History restore: fills a cold entry from a snapshot's Success, stored
@@ -5327,6 +5335,8 @@ const buildCache = (
   let hydratedAt = 0
   let hydratedStatic = false
   let windowOpen = false
+  // Set by `closeWindow(true)`: watched entries are out of the window.
+  let watchedLeave = false
   // From a hydration until adoption: saved values would change the adopted frame.
   let adopting = false
   // Entries made while adopting and not shipped: they look up their saved value at adoption.
@@ -6343,6 +6353,7 @@ const buildCache = (
     entry.watchers.add(watcher)
     cancelIdle(entry)
     if (first && holds === 0) scheduleInterval(entry)
+    if (watchedLeave && holds === 0 && entry.hydrated) leaveWindow(entry)
     return {
       logKey: () => logKeyOf(entry),
       current: () => withheld() ? provisionalView() : view(entry),
@@ -6471,6 +6482,7 @@ const buildCache = (
           }
           // Otherwise the withheld Failure is delivered, to the watchers that haven't seen it.
           if (withheld && seen) emit(entry)
+          if (watchedLeave && entry.hydrated) leaveWindow(entry)
         }
       }
       holdCause = undefined
@@ -7162,7 +7174,50 @@ const buildCache = (
       if (def !== undefined) decodeRaw(def)
     }
   }
-  const closeWindow = (): void => {
+  const leaveWindow = (entry: Entry): void => {
+    entry.hydrated = false
+    if (entry.watchers.size === 0 && isBareFailure(entry.result)) {
+      entry.result = undefined
+      afterQuiet(entry)
+    }
+    // A watched stream query opens its stream, which the window held back.
+    if (entry.def.live !== undefined) {
+      const build = survivingBuild(entry)
+      if (build !== undefined) {
+        let path: string | undefined
+        for (const watcher of entry.watchers) {
+          if (watcher.build === build) {
+            path = watcher.path
+            break
+          }
+        }
+        ensureFetch(entry, "watch", build, undefined, path)
+      }
+    }
+    if (
+      entry.def.list !== undefined && entry.fetch === undefined &&
+      !hasLive(entry)
+    ) {
+      const deferredWatcher = entry.deferredWatcher
+      entry.deferredWatcher = undefined
+      entry.def.list.ops.heldLoadMore(
+        cacheEnv(),
+        entry,
+        "loadMore",
+        undefined,
+        deferredWatcher
+      )
+    }
+  }
+  const closeWindow = (watched?: boolean): void => {
+    if (watched) {
+      // From now on, an entry leaves the window once it is watched.
+      watchedLeave = true
+      for (const entry of allEntries()) {
+        if (entry.hydrated && entry.watchers.size > 0) leaveWindow(entry)
+      }
+      return
+    }
     adopting = false
     // An entry made while the page was adopted gets its saved value now: as its
     // result, or under a Failure that has no previous Success.
@@ -7195,40 +7250,7 @@ const buildCache = (
       if (byKey.size === 0) raw.delete(name)
     }
     for (const entry of allEntries()) {
-      if (!entry.hydrated) continue
-      entry.hydrated = false
-      if (entry.watchers.size === 0 && isBareFailure(entry.result)) {
-        entry.result = undefined
-        afterQuiet(entry)
-      }
-      // A watched stream query opens its stream, which the window held back.
-      if (entry.def.live !== undefined) {
-        const build = survivingBuild(entry)
-        if (build !== undefined) {
-          let path: string | undefined
-          for (const watcher of entry.watchers) {
-            if (watcher.build === build) {
-              path = watcher.path
-              break
-            }
-          }
-          ensureFetch(entry, "watch", build, undefined, path)
-        }
-      }
-      if (
-        entry.def.list !== undefined && entry.fetch === undefined &&
-        !hasLive(entry)
-      ) {
-        const deferredWatcher = entry.deferredWatcher
-        entry.deferredWatcher = undefined
-        entry.def.list.ops.heldLoadMore(
-          cacheEnv(),
-          entry,
-          "loadMore",
-          undefined,
-          deferredWatcher
-        )
-      }
+      if (entry.hydrated) leaveWindow(entry)
     }
   }
   let emitted:

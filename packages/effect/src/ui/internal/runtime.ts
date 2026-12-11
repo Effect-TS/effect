@@ -709,7 +709,11 @@ const start = (
     if (idle !== undefined) cache.onFetchEnd(idle.check)
     hydrating?.onCache(cache)
   })
-  if (hydrating?.hasQuery) queries.cache()
+  let rootCtx = Context.add(ctx, queryCore.CacheKey, queries.cell as never)
+  if (hydrating?.hasQuery) {
+    queries.cache()
+    rootCtx = Context.add(rootCtx, queryCore.HydrateCache, hydrating.onCache)
+  }
   let kernelRoot: Kernel.Root | undefined
   kernelRoot = recording.session(() =>
     Kernel.mount(
@@ -719,11 +723,7 @@ const start = (
       bridged,
       {
         path,
-        context: Context.add(
-          Context.add(ctx, queryCore.CacheKey, queries.cell as never),
-          services.CurrentRoot,
-          () => routing?.handle
-        ),
+        context: Context.add(rootCtx, services.CurrentRoot, () => routing?.handle),
         init: (inst) => {
           const made = inst.component as unknown as Component.Any
           const elements = made.elements

@@ -351,6 +351,8 @@ export interface Tree {
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
   served?: ((inst: Instance) => string | undefined) | undefined
+  /** Whether the server rendered `inst`, so its first Layer build and readers start from what the page shipped. */
+  fromServer?: ((inst: Instance) => boolean) | undefined
   drawn?: ((inst: Instance, drawn: boolean) => void) | undefined
   /**
    * Holds back the bound child at `rec` and `path` while its module or

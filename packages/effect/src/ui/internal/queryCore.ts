@@ -337,6 +337,21 @@ export interface ShippedHydration {
   readonly cancelPending: (all: boolean) => void
 }
 
+/**
+ * Fills a cache that `Query.layer()` builds from the hydrating page's `~query`.
+ * When given, `ready` takes over its fetch-free window: `close(false)` closes it
+ * for the watched entries, `close(true)` for all of them.
+ *
+ * @internal
+ */
+export type HydrateCache = (cache: Cache, ready?: (close: (all: boolean) => void) => void) => void
+
+/** @internal */
+export const HydrateCache: Context.Reference<HydrateCache | undefined> = Context
+  .Reference<HydrateCache | undefined>("effect/ui/Query/HydrateCache", {
+    defaultValue: () => undefined
+  })
+
 /** @internal */
 export const Shipped: Context.Reference<ShippedContext | undefined> = Context
   .Reference<ShippedContext | undefined>("effect/ui/Query/Shipped", {

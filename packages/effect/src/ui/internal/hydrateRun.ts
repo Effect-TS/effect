@@ -155,6 +155,12 @@ export const make = (
 ): Hydration => {
   const deferred = new Set(state["~deferred"])
   const adopting = new WeakSet<Kernel.Instance>()
+  // Records of the slots the server rendered but deferred, so a Feature that resolves late keeps its slot and a
+  // remount at the same path does not. The root has no record, so it stands for itself.
+  const unshipped = new WeakSet<object>()
+  const fromServer = (inst: Kernel.Instance) => adopting.has(inst) || unshipped.has(inst.at ?? inst)
+  const firstSlot = (owner: Kernel.Instance, path: string) =>
+    owner.rendered === undefined && (adopting.has(owner) ? deferred.has(path) : fromServer(owner))
   const decoded = new Map<string, Decoded | undefined>()
   if (root !== undefined) {
     decoded.set(root[0], Exit.isSuccess(root[1]) ? root[1].value : undefined)
@@ -251,6 +257,7 @@ export const make = (
   ) => {
     const view = rec.v as View.Child<any, any>
     const path = (at || owner.path) + "/" + segment(view)
+    if (firstSlot(owner, path)) unshipped.add(rec)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)
@@ -326,6 +333,7 @@ export const make = (
             ? (state["~status"] as Record<string, string> | undefined)
               ?.[inst.path] ?? "Ready"
             : undefined
+        tree.fromServer = fromServer
         // A bound child whose served state decodes later starts once it has.
         const defer = tree.defer
         tree.defer = (owner, rec, path, component, go) => {
@@ -408,8 +416,11 @@ export const make = (
           settled()
         }
       }
+      // The root, and children placed without `hold`.
+      const parent = inst.parent
+      if (parent === undefined ? pass && deferred.has(path) : firstSlot(parent, path)) unshipped.add(inst.at ?? inst)
       let got: Decoded | undefined
-      if (!serves(inst.parent, path)) return undefined
+      if (!serves(parent, path)) return undefined
       if (decoded.has(path)) {
         got = decoded.get(path)
         decoded.delete(path)
@@ -494,14 +505,15 @@ class Waits {
     }
     return undefined
   }
-  mount(inst: Kernel.Instance): void {
+  // Under `settling`, adoption is checked after its other waiters, so their watches start inside the fetch-free window.
+  mount(inst: Kernel.Instance, settling?: Kernel.Env): void {
     const draft = this.waiting.get(inst)
     if (draft === undefined) return
     const parent = inst.parent
-    if (parent?.env.ctx !== undefined) this.mount(parent)
+    if (parent?.env.ctx !== undefined) this.mount(parent, settling)
     const behind = this.behindOf(inst)
     if (behind !== undefined) {
-      if (behind.env.ctx !== undefined) this.mount(behind)
+      if (behind.env.ctx !== undefined) this.mount(behind, settling)
       if (this.waiting.has(behind)) return
     }
     this.waiting.delete(inst)
@@ -510,7 +522,8 @@ class Waits {
     if (!inst.closed) {
       this.log(inst, { ...draft, model: inst.model, props: inst.props })
     }
-    this.checkAdopted()
+    if (settling === undefined) this.checkAdopted()
+    else settling.waiting.push(this.checkAdopted)
     if (latest !== undefined && !inst.closed && !latest[0].closed) {
       Kernel.patchChild(latest[0], inst.at!, latest[1])
       Kernel.markDirty(latest[0])
@@ -544,11 +557,12 @@ class Waits {
             ? undefined
             : { queries: inst.results ?? bound.empty })
         })
-        if (!layered && !behind) env.waiting.push(() => this.mount(inst))
+        if (!layered && !behind) env.waiting.push(() => this.mount(inst, env))
         return undefined
       }
     } else if (draft._tag === "LayerPending" && this.waiting.has(inst)) {
-      inst.env.waiting.push(() => this.mount(inst))
+      const env = inst.env
+      env.waiting.push(() => this.mount(inst, env))
     } else if (draft._tag === "Unmounted" && this.waiting.delete(inst)) {
       this.held.delete(inst)
       this.seq = this.log(inst, draft)
@@ -591,7 +605,7 @@ export interface Session {
     inst: Kernel.Instance,
     first: Kernel.Next
   ) => Kernel.Next | undefined
-  readonly onCache: (cache: queryCore.Cache) => void
+  readonly onCache: queryCore.HydrateCache
   readonly closeWindow: () => void
   readonly end: () => void
   readonly close: () => void
@@ -651,10 +665,25 @@ export const hydrating = (
       let adoptionHead: unknown
       let headOf: (() => unknown) | undefined
       const adoptedWaiters: Array<() => void> = []
+      const raw = state["~query"]
       let windowClosed = false
+      // Filled caches whose window is still open, and whether all of it is to close with the root's.
+      const open = new Map<queryCore.Cache, boolean>()
+      const fill: queryCore.HydrateCache = (cache, ready) => {
+        cache.hydrate(raw, {
+          static: fromStatic,
+          at: input.at,
+          decodeSuccess: shipped()?.decodeRaw
+        })
+        // While the root's window is open, the cache closes with it, as far as `ready` has called back.
+        const done = (all: boolean) => windowClosed ? cache.closeWindow(!all) : open.set(cache, all)
+        if (ready === undefined) done(true)
+        else ready(done)
+      }
       const closeWindow = () => {
         windowClosed = true
-        input.cache()?.closeWindow()
+        for (const [cache, all] of open) cache.closeWindow(!all)
+        open.clear()
       }
       const checkAdopted = () => {
         if (adoptedDone || !started || !hydration.settled()) return
@@ -680,7 +709,7 @@ export const hydrating = (
         shipped
       )
       return {
-        hasQuery: state["~query"] !== undefined,
+        hasQuery: raw !== undefined,
         record: (inst, draft) => {
           const next = waits.step(inst, draft, hydration)
           return next === undefined ? { done: true, seq: waits.seq } : next
@@ -693,16 +722,8 @@ export const hydrating = (
           }
           return hydration.init(inst, first)
         },
-        onCache: (cache) => {
-          const raw = state["~query"]
-          if (raw !== undefined) {
-            cache.hydrate(raw, {
-              static: fromStatic,
-              at: input.at,
-              decodeSuccess: shipped()?.decodeRaw
-            })
-            if (windowClosed) cache.closeWindow()
-          }
+        onCache: (cache, ready) => {
+          if (raw !== undefined) fill(cache, ready)
         },
         closeWindow,
         end: () => {

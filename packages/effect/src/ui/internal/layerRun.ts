@@ -11,6 +11,7 @@ import type * as Component from "../Component.ts"
 import { heldBy, hold } from "./closing.ts"
 import { follow, owned, servicesOf, withScheduler } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
+import * as queryCore from "./queryCore.ts"
 import { scopeAddFinalizerUnsafe } from "./scope.ts"
 import { serverFailure } from "./slotStatus.ts"
 
@@ -58,7 +59,62 @@ const settle = (
 ): void => {
   env.ctx = ctx
   env.cause = cause
-  for (const wake of env.waiting.splice(0)) wake()
+  // A wake may queue another, as hydration's adoption check does.
+  const waiting = env.waiting
+  for (let i = 0; i < waiting.length; i++) waiting[i]()
+  waiting.length = 0
+  const holds = holding.get(env)
+  if (holds !== undefined) {
+    holding.delete(env)
+    // After the flush that mounts the readers.
+    holds.tree.schedule(() => release(holds.windows))
+  }
+}
+
+// The fetch-free window of a `Query.layer()` cache a server-rendered build fills. As that build and each
+// server-rendered build that inherits the cache settles and mounts its readers, the watched entries leave it. It
+// closes once all have, since only then does it know none of them read the cache.
+interface Window {
+  holds: number
+  readonly close: (all: boolean) => void
+}
+
+const windows = new WeakMap<object, Window>()
+
+const holding = new WeakMap<Kernel.Env, { readonly tree: Kernel.Tree; readonly windows: Array<Window> }>()
+
+const release = (held: Array<Window>): void => {
+  for (const window of held.splice(0)) {
+    window.close(--window.holds === 0)
+  }
+}
+
+// Only a component the server rendered fills its first build's `Query.layer()` cache from the page's `~query`.
+const buildContext = (
+  tree: Kernel.Tree,
+  ctx: Context.Context<any>,
+  env: Kernel.Env,
+  scope: Scope.Scope,
+  shipped: boolean
+): Context.Context<any> => {
+  const fill = Context.get(ctx, queryCore.HydrateCache)
+  if (fill === undefined) return ctx
+  if (!shipped) return Context.add(ctx, queryCore.HydrateCache, undefined)
+  const held: Array<Window> = []
+  const above = Context.getOrUndefined(ctx, queryCore.CacheKey)
+  const inherited = above && windows.get(above)
+  if (inherited !== undefined && inherited.holds > 0) {
+    inherited.holds++
+    held.push(inherited)
+  }
+  holding.set(env, { tree, windows: held })
+  addFinalizer(tree, ctx, scope, Effect.sync(() => release(held)))
+  // A Feature's implementation may carry another build's `HydrateCache`, so an inner `ready` passes through it.
+  return Context.add(ctx, queryCore.HydrateCache, (cache, ready = (close) => {
+    const window = { holds: 1, close }
+    windows.set(cache, window)
+    held.push(window)
+  }) => fill(cache, ready))
 }
 
 const track = (
@@ -271,7 +327,8 @@ class Provide {
         } catch (defect) {
           return failed(Cause.die(defect))
         }
-        build(tree, layer, parentCtx, undefined, scope, (exit) => {
+        const shipped = status !== "Rebuilding" && tree.fromServer?.(inst) === true
+        build(tree, layer, buildContext(tree, parentCtx, own, scope, shipped), undefined, scope, (exit) => {
           if (!current()) return
           if (Exit.isFailure(exit)) return failed(exit.cause)
           if (pending || unsettled) this.log({ _tag: "LayerReady" })
@@ -403,10 +460,11 @@ const releaseOf = ({ scope, waits }: Retired): Effect.Effect<void> =>
   Effect.andThen(Fiber.awaitAll(waits), Scope.close(scope, Exit.void))
 
 const acquireShared = (
-  tree: Kernel.Tree,
+  inst: Kernel.Instance,
   parent: Kernel.Env,
   layer: Layer.Layer<any, any, any>
 ): Shared => {
+  const tree = inst.tree
   let byLayer = sharedBuilds.get(parent)
   if (byLayer === undefined) sharedBuilds.set(parent, byLayer = new Map())
   const found = byLayer.get(layer)
@@ -424,7 +482,7 @@ const acquireShared = (
     build(
       tree,
       layer,
-      parentCtx,
+      buildContext(tree, parentCtx, entry.env, entry.scope, tree.fromServer?.(inst) === true),
       memoMapOf(parent, parentCtx),
       entry.scope,
       (exit) => {
@@ -487,7 +545,7 @@ export const boot = (inst: Kernel.Instance): void => {
     provide.log({ _tag: "LayerFailed", cause, redacted: true })
     settle(inst.env = envOf(provide.parent), undefined, cause)
   } else if (sharedLayer !== undefined) {
-    provide.shared = acquireShared(tree, provide.parent, sharedLayer)
+    provide.shared = acquireShared(inst, provide.parent, sharedLayer)
     inst.env = provide.shared.env
   } else inst.env = envOf(provide.parent)
   if (served !== "Failed") {
