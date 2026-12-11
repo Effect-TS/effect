@@ -670,7 +670,9 @@ export const ssr = <
         Effect.provideService(
           runtime.stateCodecOf(entry.component).encode(
             at.model,
-            at.queries
+            at.queries,
+            { value: entry.props },
+            true
           ),
           queryCore.Shipped,
           shipped

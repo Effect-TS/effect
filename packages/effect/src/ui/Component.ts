@@ -2845,8 +2845,16 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  *
  * `onPropsChange` receives changed props and the previous props, and returns
  * a message for `update`, or `undefined` to send none. `update` sees the new
- * props before the instance syncs and renders. Equal props and mounting send
- * nothing; `init` reads the first props.
+ * props before the instance syncs and renders. Equal props and a fresh mount
+ * send nothing; `init` reads the first props.
+ *
+ * A component with `onPropsChange` saves its props with its Model, for
+ * hydration and history. An instance that adopts that Model under other props
+ * gets `onPropsChange(props, saved)`: its message reaches `update` after
+ * `init`'s Commands are issued and before the first render. Props that don't
+ * round trip as JSON, or hold a `Schema.Redacted`, aren't saved, and the
+ * instance adopts without comparing them. History and hot reload save only
+ * props that convert synchronously.
  *
  * @stability experimental
  * @category models
@@ -3895,6 +3903,9 @@ export interface DefineOptions<
    * what only the DOM knew, such as hover, focus or a measurement: restore replays `init`'s
    * Commands only. Hydration doesn't read it: the server sends the whole Model. To leave out
    * one query's result, give its `queries` entry `restore: false`.
+   *
+   * A component with `onPropsChange` saves its props beside the Model. Restored under other
+   * props, the instance gets `onPropsChange`'s message before it renders.
    */
   readonly restore?:
     | false
