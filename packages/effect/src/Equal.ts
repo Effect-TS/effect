@@ -18,8 +18,8 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   objectKind,
+  opaqueKey,
   toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
@@ -136,10 +136,11 @@ export interface Equal extends Hash.Hash {
  * `[Equal.symbol]` method; if only one operand implements `Equal`, the result
  * is `false`.
  *
- * Dates compare by ISO string, RegExps compare by string representation,
- * arrays compare element-by-element, Maps and Sets compare entries
- * order-independently, and plain objects compare enumerable keys recursively.
- * Functions, DOM nodes, and DOM ranges without an `Equal` implementation
+ * Dates compare by ISO string, RegExps and `URLSearchParams` compare by
+ * string representation, arrays compare element-by-element (a hole differs
+ * from `undefined`), Maps and Sets compare entries order-independently, and
+ * plain objects compare enumerable keys recursively. Functions, DOM nodes, DOM
+ * ranges, `Headers`, and `FormData` without an `Equal` implementation
  * compare by reference. Circular structures use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
@@ -152,6 +153,10 @@ export interface Equal extends Hash.Hash {
  *   mutated after their first comparison.**
  * - Map and Set entries are matched within groups of equal hashes, so they
  *   are O(n) for well-distributed hashes and O(n²) when every hash collides.
+ * - Only state reachable through properties is compared. Values that keep it
+ *   elsewhere, such as `Promise`, `Blob`, or classes with `#private`
+ *   fields, can compare equal when their contents differ. Implement `Equal`
+ *   or use {@link byReference} for them.
  *
  * **Example** (Comparing values)
  *
@@ -301,7 +306,8 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  return !isDomReference(self) && !isDomReference(that) && compareRecords(self as any, that as any)
+  const key = opaqueKey(self)
+  return key === opaqueKey(that) && (key !== undefined || compareRecords(self as any, that as any))
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
@@ -309,7 +315,8 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
     return false
   }
   for (let i = 0; i < self.length; i++) {
-    if (!compareBoth(self[i], that[i])) {
+    // A hole differs from an own `undefined` element.
+    if (i in self !== i in that || !compareBoth(self[i], that[i])) {
       return false
     }
   }
