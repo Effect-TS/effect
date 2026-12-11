@@ -4643,7 +4643,12 @@ describe("McpServer", () => {
       failure: Schema.String,
       failureMode: "return"
     })
-    const WeatherToolkit = Toolkit.make(GetWeather)
+    const Lookup = Tool.make("lookup", {
+      parameters: Schema.Struct({ id: Schema.String }),
+      success: Schema.String,
+      failure: Schema.Struct({ _tag: Schema.Literal("NotFound") })
+    })
+    const WeatherToolkit = Toolkit.make(GetWeather, Lookup)
 
     const tracedMethods: ReadonlySet<unknown> = new Set(["tools/call", "prompts/get", "resources/read"])
 
@@ -4668,7 +4673,9 @@ describe("McpServer", () => {
         McpServer.toolkit(WeatherToolkit).pipe(
           Layer.provideMerge(WeatherToolkit.toLayer({
             get_weather: ({ location }) =>
-              location === "Atlantis" ? Effect.fail("unknown location") : Effect.succeed(`sunny in ${location}`)
+              location === "Atlantis" ? Effect.fail("unknown location") : Effect.succeed(`sunny in ${location}`),
+            lookup: ({ id }) =>
+              id === "missing" ? Effect.fail({ _tag: "NotFound" as const }) : Effect.succeed(`found ${id}`)
           }))
         ),
         Layer.effectDiscard(Effect.gen(function*() {
@@ -4676,7 +4683,12 @@ describe("McpServer", () => {
           yield* server.addTool({
             tool: new McpSchema.Tool({ name: "echo", inputSchema: { type: "object" } }),
             annotations: Context.empty(),
-            handle: () => Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
+            handle: (params) =>
+              typeof params === "object" && params !== null && "fail" in params && params.fail === true
+                ? Effect.succeed(
+                  new McpSchema.CallToolResult({ content: [{ type: "text", text: "nope" }], isError: true })
+                )
+                : Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
           })
         })),
         McpServer.prompt({
@@ -4722,6 +4734,8 @@ describe("McpServer", () => {
           "gen_ai.operation.name": "execute_tool",
           "gen_ai.tool.name": "get_weather"
         })
+        assert.strictEqual(span.status._tag === "Ended" && span.status.exit._tag, "Success")
+        assert.isFalse(span.attributes.has("error.type"))
         assert.isFalse(span.attributes.has("parameters"))
         assert.isFalse(span.attributes.has("gen_ai.tool.call.arguments"))
       }))
@@ -4776,12 +4790,21 @@ describe("McpServer", () => {
         assert.strictEqual(Option.getOrUndefined(span.parent)?.spanId, "b7ad6b7169203331")
       }))
 
-    it.effect("marks a tool result with isError as a tool_error", () =>
+    it.effect("marks a tool result with isError as a failed span with the failure tag or _OTHER", () =>
       Effect.gen(function*() {
         const { callTool } = yield* makeTracedServer()
 
-        const span = yield* callTool({ name: "get_weather", arguments: { location: "Atlantis" } })
-        assert.strictEqual(span.attributes.get("error.type"), "tool_error")
+        const taggedSpan = yield* callTool({ name: "lookup", arguments: { id: "missing" } })
+        assert.strictEqual(taggedSpan.status._tag === "Ended" && taggedSpan.status.exit._tag, "Failure")
+        assert.strictEqual(taggedSpan.attributes.get("error.type"), "NotFound")
+
+        const untaggedSpan = yield* callTool({ name: "get_weather", arguments: { location: "Atlantis" } })
+        assert.strictEqual(untaggedSpan.status._tag === "Ended" && untaggedSpan.status.exit._tag, "Failure")
+        assert.strictEqual(untaggedSpan.attributes.get("error.type"), "_OTHER")
+
+        const manualErrorSpan = yield* callTool({ name: "echo", arguments: { fail: true } })
+        assert.strictEqual(manualErrorSpan.status._tag === "Ended" && manualErrorSpan.status.exit._tag, "Failure")
+        assert.strictEqual(manualErrorSpan.attributes.get("error.type"), "_OTHER")
       }))
 
     // When writing an error response fails, RpcServer sends -32603 instead, and the span must report that response.
