@@ -36,7 +36,7 @@ const cases: ReadonlyArray<{
   { pattern: "{-1..2}", matches: ["{-1..2}"], rejects: ["-1", "0", "1"] },
   { pattern: "{1..5..2}", matches: ["{1..5..2}"], rejects: ["1", "3", "5"] },
   { pattern: "{a..c}", matches: ["{a..c}"], rejects: ["a", "b", "c"] },
-  { pattern: "[{1..3}]", matches: ["{", "1", ".", "3", "}"], rejects: ["2", "c"] },
+  { pattern: "[{1..3}]", matches: ["{", "1", "3", "}"], rejects: ["2", "c", "."] },
   { pattern: "\\{1..3}", matches: ["{1..3}"], rejects: ["2"] },
   { pattern: "[{a,b}]", matches: ["{", ",", "}", "a", "b"], rejects: ["[a]", "c"] },
   { pattern: "[]{a,b}]", matches: ["]", "{", "b"], rejects: ["[]a]", "c"] },

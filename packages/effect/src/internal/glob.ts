@@ -504,7 +504,7 @@ const expandSequence = (sequence: BraceSequence): Array<string> => {
       const alternatives = part.flatMap(expandSequence)
       out = out.flatMap((prefix) => alternatives.map((alternative) => prefix + alternative))
     } else {
-      const step = part.start <= part.end ? 1n : -1n
+      const step = part.start <= part.end ? BigInt(1) : BigInt(-1)
       const alternatives: Array<string> = []
       for (let value = part.start; ; value += step) {
         alternatives.push(value.toString())
