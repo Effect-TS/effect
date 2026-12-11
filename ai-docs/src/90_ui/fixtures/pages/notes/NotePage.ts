@@ -4,7 +4,7 @@ import { Collapsible } from "#kit/Collapsible"
 import { NoteEditor } from "#notes/components/NoteEditor"
 import { GetNote } from "#notes/queries/GetNote"
 import { Notes } from "#notes/services/Notes"
-import { Layer, Option, Schema } from "effect"
+import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -47,15 +47,14 @@ export const NotePageNoDeps = Html.component({
   ],
   view: (h, model) =>
     // `h.queries.note` is the query's result as an `AsyncResult`.
-    AsyncResult.match(h.queries.note, {
-      onInitial: () => h.p("Loading note…"),
+    // `builder` checks its cases in order and returns the first match.
+    AsyncResult.builder(h.queries.note)
+      .onInitial(() => h.p("Loading note…"))
       // `GetNote` fails with `NoteNotFound` only on a 404. Any other
       // failure is a `NoteLoadError`, which may pass on the next fetch.
-      onFailure: (failure) =>
-        Option.exists(AsyncResult.error(failure), (error) => error._tag === "NoteNotFound")
-          ? h.p("This note doesn't exist.")
-          : h.p.attr("role", "alert").children("Couldn't load this note. Try again later."),
-      onSuccess: ({ value: note }) =>
+      .onErrorTag("NoteNotFound", () => h.p("This note doesn't exist."))
+      .onFailure(() => h.p.attr("role", "alert").children("Couldn't load this note. Try again later."))
+      .onSuccess((note) =>
         h.article(
           // The Collapsible draws the frame and opens and closes the body.
           // Each slot's content is this page's: written with this `h`, so
@@ -97,7 +96,9 @@ export const NotePageNoDeps = Html.component({
           model.notice !== "" &&
             h.p.attr("role", "status").children(model.notice)
         )
-    })
+      )
+      // `exhaustive` compiles only once every case is handled.
+      .exhaustive()
 })
 
 // `NotePageNoDeps` requires `GetNote | NoteActivity`. `NoteEditor` already
