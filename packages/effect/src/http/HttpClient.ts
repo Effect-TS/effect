@@ -20,7 +20,7 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import { constant, constFalse, constTrue, dual, flow, identity } from "../Function.ts"
+import { constant, constFalse, constTrue, dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
@@ -986,6 +986,15 @@ export const retry: {
  * Specifying a `while` predicate allows you to consider other errors as
  * transient, and is ignored in "response-only" mode.
  *
+ * In the default `errors-and-responses` mode the `times` budget is shared by
+ * transient responses and transient errors, so alternating between the two
+ * still makes at most `times + 1` requests. In that mode every retry reaches the
+ * schedule as an `HttpClientError`: a retried transient response is wrapped in a
+ * signal whose `response` field holds the original response, while a transient
+ * error is passed through directly. In `response-only` mode the schedule instead
+ * receives the response itself. Schedules inspecting the status should handle
+ * both shapes across the modes.
+ *
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
@@ -1069,22 +1078,35 @@ export const retryTransient: {
       isOnlySchedule ? options : options.schedule ?? Schedule.forever
     )
     const times = isOnlySchedule ? undefined : options.times
+    const errorWhile = isOnlySchedule || options.while === undefined
+      ? isTransientError
+      : Predicate.or(isTransientError, options.while)
     return transformResponse(
       self,
-      flow(
-        retryOn === "errors-only" ? identity : Effect.repeat({
-          schedule,
-          times,
-          while: isTransientResponse
-        }),
-        retryOn === "response-only" ? identity : Effect.retry({
-          while: isOnlySchedule || options.while === undefined
-            ? isTransientError
-            : Predicate.or(isTransientError, options.while),
-          schedule,
-          times
-        })
-      )
+      retryOn === "errors-only"
+        ? Effect.retry({ while: errorWhile, schedule, times })
+        : retryOn === "response-only"
+        ? Effect.repeat({ schedule, times, while: isTransientResponse })
+        : (effect) =>
+          Effect.retry(
+            effect.pipe(
+              Effect.flatMap((response) =>
+                isTransientResponse(response)
+                  ? Effect.fail(toTransientResponseSignal(response))
+                  : Effect.succeed(response)
+              )
+            ),
+            {
+              schedule,
+              times,
+              while: (error) => isTransientResponseSignal(error) || errorWhile(error)
+            }
+          ).pipe(
+            Effect.catchIf(
+              isTransientResponseSignal,
+              (error) => Effect.succeed(transientResponseSignalOf(error))
+            )
+          )
     )
   }
 )
@@ -2705,3 +2727,26 @@ export const isTransientResponse = (response: HttpClientResponse.HttpClientRespo
   response.status === 502 ||
   response.status === 503 ||
   response.status === 504
+
+// Signals that an `HttpClientError` wraps a transient response converted into a
+// retryable failure by `retryTransient`'s shared-budget loop. The marker lets the
+// exhausted loop return the last response instead of failing, while the wrapped
+// `StatusCodeError` keeps Retry-After inspection and transient-error detection.
+const transientResponseSignals = new WeakSet<Error.HttpClientError>()
+
+const toTransientResponseSignal = (
+  response: HttpClientResponse.HttpClientResponse
+): Error.HttpClientError => {
+  const error = new Error.HttpClientError({
+    reason: new Error.StatusCodeError({ request: response.request, response })
+  })
+  transientResponseSignals.add(error)
+  return error
+}
+
+const isTransientResponseSignal = (error: unknown): error is Error.HttpClientError =>
+  Error.isHttpClientError(error) && transientResponseSignals.has(error)
+
+const transientResponseSignalOf = (
+  error: Error.HttpClientError
+): HttpClientResponse.HttpClientResponse => error.response as HttpClientResponse.HttpClientResponse

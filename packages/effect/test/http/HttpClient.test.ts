@@ -1075,6 +1075,125 @@ Missing key
         strictEqual(yield* Ref.get(attempts), 3)
       }))
 
+    it.effect("shares one attempt budget across alternating transient responses and errors", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            const n = yield* Ref.getAndUpdate(attempts, (count) => count + 1)
+            // Two transient 502 responses followed by a transport error, repeating.
+            return n % 3 === 2
+              ? yield* Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request })
+                })
+              )
+              : HttpClientResponse.fromWeb(request, new Response(null, { status: 502 }))
+          })
+        )
+        const retryClient = client.pipe(HttpClient.retryTransient({ times: 2 }))
+        const exit = yield* Effect.exit(retryClient.get("http://test/"))
+
+        // `times: 2` bounds the whole loop to three requests, whichever transient kind alternates.
+        strictEqual(yield* Ref.get(attempts), 3)
+        assert.isTrue(Exit.isFailure(exit))
+      }))
+
+    it.effect("returns the last transient response when the shared budget is spent on a response", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const script = ["response", "error", "response"] as const
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            const n = yield* Ref.getAndUpdate(attempts, (count) => count + 1)
+            const kind = script[Math.min(n, script.length - 1)]
+            if (kind === "error") {
+              return yield* Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request })
+                })
+              )
+            }
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 502 }))
+          })
+        )
+        const retryClient = client.pipe(HttpClient.retryTransient({ times: 2 }))
+        const response = yield* retryClient.get("http://test/")
+
+        // 502 -> transport error -> final 502: three requests share one budget, and
+        // exhaustion on a transient response restores that last response.
+        strictEqual(yield* Ref.get(attempts), 3)
+        strictEqual(response.status, 502)
+      }))
+
+    it.effect("bounds all-transport-error sequences to times plus one in the default mode", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            yield* Ref.update(attempts, (count) => count + 1)
+            return yield* Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({ request })
+              })
+            )
+          })
+        )
+        const retryClient = client.pipe(HttpClient.retryTransient({ times: 2 }))
+        const exit = yield* Effect.exit(retryClient.get("http://test/"))
+
+        strictEqual(yield* Ref.get(attempts), 3)
+        assert.isTrue(Exit.isFailure(exit))
+      }))
+
+    it.effect("does not retry transport errors with retryOn response-only", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            yield* Ref.update(attempts, (count) => count + 1)
+            return yield* Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({ request })
+              })
+            )
+          })
+        )
+        const retryClient = client.pipe(HttpClient.retryTransient({ retryOn: "response-only", times: 2 }))
+        const exit = yield* Effect.exit(retryClient.get("http://test/"))
+
+        strictEqual(yield* Ref.get(attempts), 1)
+        assert.isTrue(Exit.isFailure(exit))
+      }))
+
+    it.effect("applies a custom while predicate to non-transient errors in the shared loop", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            yield* Ref.update(attempts, (count) => count + 1)
+            return yield* Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.StatusCodeError({
+                  request,
+                  response: HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))
+                })
+              })
+            )
+          })
+        )
+        const retryClient = client.pipe(
+          HttpClient.retryTransient({
+            times: 1,
+            while: (error) => error.reason._tag === "StatusCodeError" && error.response?.status === 404
+          })
+        )
+        const exit = yield* Effect.exit(retryClient.get("http://test/"))
+
+        strictEqual(yield* Ref.get(attempts), 2)
+        assert.isTrue(Exit.isFailure(exit))
+      }))
+
     it.effect("does not retry transient responses with retryOn errors-only", () =>
       Effect.gen(function*() {
         const { attempts, client } = yield* makeStatusClient(503)
