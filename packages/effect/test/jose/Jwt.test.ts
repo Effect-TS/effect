@@ -191,13 +191,15 @@ it.effect("authenticates and checks encrypted JWT claims before decoding the app
 
 it.effect("verifies with a key resolved from the Jwks service", () =>
   Effect.gen(function*() {
-    const pair = yield* Jwk.generateKeyPair({ algorithm: "EdDSA", kid: "ed" })
-    const signingKey = yield* Jwk.importPrivate(pair.privateKey, "EdDSA")
-    const token = yield* Jwt.sign(Claims, { sub: "user_1", role: "admin", quota: 1 }, signingKey)
+    for (const [algorithm, kid] of [["EdDSA", "ed"], ["ML-DSA-44", "pq"]] as const) {
+      const pair = yield* Jwk.generateKeyPair({ algorithm, kid })
+      const signingKey = yield* Jwk.importPrivate(pair.privateKey, algorithm)
+      const token = yield* Jwt.sign(Claims, { sub: "user_1", role: "admin", quota: 1 }, signingKey)
 
-    const verified = yield* Jwt.verifyWithKeySet(Claims, token, { algorithms: ["EdDSA"], subject: "user_1" }).pipe(
-      Effect.provide(Jwks.layerLocal({ keys: [pair.publicKey] }))
-    )
-    assert.deepStrictEqual(verified.claims, { sub: "user_1", role: "admin", quota: 1 })
-    assert.strictEqual(verified.key.kid, "ed")
+      const verified = yield* Jwt.verifyWithKeySet(Claims, token, { algorithms: [algorithm], subject: "user_1" }).pipe(
+        Effect.provide(Jwks.layerLocal({ keys: [pair.publicKey] }))
+      )
+      assert.deepStrictEqual(verified.claims, { sub: "user_1", role: "admin", quota: 1 })
+      assert.strictEqual(verified.key.kid, kid)
+    }
   }).pipe(Effect.provide(layer)))

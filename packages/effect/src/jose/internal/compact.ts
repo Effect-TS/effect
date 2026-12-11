@@ -64,7 +64,8 @@ export const noPrivateMembers = {
   dq: Schema.optionalKey(Schema.Never),
   qi: Schema.optionalKey(Schema.Never),
   oth: Schema.optionalKey(Schema.Never),
-  k: Schema.optionalKey(Schema.Never)
+  k: Schema.optionalKey(Schema.Never),
+  priv: Schema.optionalKey(Schema.Never)
 }
 
 /** @internal */

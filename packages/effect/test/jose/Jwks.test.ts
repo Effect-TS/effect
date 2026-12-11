@@ -21,15 +21,20 @@ const url = "https://issuer.example/keys"
 it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
   Effect.gen(function*() {
     const { publicKey: p384 } = yield* Jwk.generateKeyPair({ algorithm: "ES384", kid: "ec" })
+    const { publicKey: mlDsa44 } = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44", kid: "pq" })
+    const { publicKey: mlDsa65 } = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-65", kid: "pq" })
     const { alg: _alg384, ...ec384 } = p384
     const keySet: Jwks.KeySet = {
       keys: [
         ec,
         ec384,
         rsa,
-        // Unsupported families and curves are tolerated but never selected.
+        mlDsa44,
+        mlDsa65,
+        // Unsupported families, curves, and AKP algorithms are tolerated but never selected.
         { kty: "EC", crv: "P-224", x: "x", y: "y", kid: "ec" },
-        { kty: "OKP", crv: "X25519", x: "x" }
+        { kty: "OKP", crv: "X25519", x: "x" },
+        { kty: "AKP", alg: "SLH-DSA-SHA2-128s", pub: "AQAB", kid: "pq" }
       ]
     }
     assert.isTrue(Schema.is(Jwks.KeySet)(keySet))
@@ -40,6 +45,9 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
     assert.deepStrictEqual(key.jwk, ec)
     assert.deepStrictEqual((yield* resolver.resolve({ algorithm: "ES384", kid: "ec" })).jwk, ec384)
     assert.strictEqual((yield* resolver.resolve({ algorithm: "RS256" })).kid, "rsa")
+    assert.deepStrictEqual((yield* resolver.resolve({ algorithm: "ML-DSA-44", kid: "pq" })).jwk, mlDsa44)
+    assert.deepStrictEqual((yield* resolver.resolve({ algorithm: "ML-DSA-65", kid: "pq" })).jwk, mlDsa65)
+    assertReason(yield* resolver.resolve({ algorithm: "ML-DSA-87", kid: "pq" }).pipe(Effect.flip), "KeyNotFound")
 
     // Declared `alg` excludes the key from other algorithms of its family.
     assertReason(yield* resolver.resolve({ algorithm: "PS256", kid: "rsa" }).pipe(Effect.flip), "KeyNotFound")
@@ -50,9 +58,15 @@ it.effect("selects a unique local key by algorithm, kid, and metadata", () =>
     assertReason(yield* ambiguous.resolve({ algorithm: "ES256" }).pipe(Effect.flip), "AmbiguousKey")
     assert.strictEqual((yield* ambiguous.resolve({ algorithm: "ES256", kid: "ec2" })).kid, "ec2")
 
-    // Private or symmetric material is never a public key set.
+    // Private or symmetric material, malformed ML-DSA keys, and AKP keys without `alg` fail KeySet decoding.
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [rfc7515.es256.jwk] }))
     assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [rfc7515.hs256.jwk] }))
+    assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ ...mlDsa44, priv: "AQAB" }] }))
+    assert.isFalse(
+      Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", alg: "SLH-DSA-SHA2-128s", pub: "AQAB", priv: "AQAB" }] })
+    )
+    assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", pub: "AQAB" }] }))
+    assert.isFalse(Schema.is(Jwks.KeySet)({ keys: [{ kty: "AKP", alg: "ML-DSA-44", pub: "bad=" }] }))
   }).pipe(Effect.provide(layer)))
 
 const serve = (handler: () => Effect.Effect<Response>) =>

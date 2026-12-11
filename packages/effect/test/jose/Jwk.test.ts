@@ -10,12 +10,25 @@ import { assertReason, es256PublicJwk, layer, rfc7515, rs256PublicJwk, secretJwk
 
 it.effect("generates algorithm-bound key pairs that import for signing and verification", () =>
   Effect.gen(function*() {
-    for (const algorithm of ["RS256", "PS256", "ES256", "ES384", "ES512", "EdDSA"] as const) {
+    for (
+      const algorithm of [
+        "RS256",
+        "PS256",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA",
+        "ML-DSA-44",
+        "ML-DSA-65",
+        "ML-DSA-87"
+      ] as const
+    ) {
       const pair = yield* Jwk.generateKeyPair({ algorithm, kid: "k1" })
       assert.strictEqual(pair.publicKey.alg, algorithm)
       assert.strictEqual(pair.publicKey.kid, "k1")
       assert.strictEqual(pair.publicKey.use, "sig")
       assert.isFalse("d" in pair.publicKey)
+      assert.isFalse("priv" in pair.publicKey)
 
       const privateKey = yield* Jwk.importPrivate(pair.privateKey, algorithm)
       const publicKey = yield* Jwk.importPublic(pair.publicKey, algorithm)
@@ -184,17 +197,26 @@ it.effect("generates redacted secrets with the required length and metadata", ()
 it.effect("matches jose thumbprints for every key type and input form", () =>
   Effect.gen(function*() {
     const ed25519 = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" })
+    const mlDsa44 = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44" })
     for (
       const [publicJwk, privateJwk] of [
         [rs256PublicJwk, Redacted.make(rfc7515.rs256.jwk)],
         [es256PublicJwk, Redacted.make(rfc7515.es256.jwk)],
-        [ed25519.publicKey, ed25519.privateKey]
+        [ed25519.publicKey, ed25519.privateKey],
+        [mlDsa44.publicKey, mlDsa44.privateKey]
       ] as const
     ) {
       const expected = yield* Effect.promise(() => jose.calculateJwkThumbprint(publicJwk as unknown as jose.JWK))
       assert.strictEqual(yield* Jwk.thumbprint(publicJwk), expected)
       assert.strictEqual(yield* Jwk.thumbprint(privateJwk), expected)
     }
+    const mlDsaPubKey = yield* Jwk.importPublic(mlDsa44.publicKey, "ML-DSA-44")
+    const mlDsaPrivKey = yield* Jwk.importPrivate(mlDsa44.privateKey, "ML-DSA-44")
+    const expectedMlDsaThumb = yield* Effect.promise(() =>
+      jose.calculateJwkThumbprint(mlDsa44.publicKey as unknown as jose.JWK)
+    )
+    assert.strictEqual(yield* Jwk.thumbprint(mlDsaPubKey), expectedMlDsaThumb)
+    assert.strictEqual(yield* Jwk.thumbprint(mlDsaPrivKey), expectedMlDsaThumb)
 
     // Metadata is ignored, and imported keys hash their public members.
     const publicKey = yield* Jwk.importPublic(es256PublicJwk, "ES256")
@@ -221,6 +243,8 @@ it.effect("rejects invalid thumbprint members and unsupported hashes without exp
     for (
       const input of [
         { ...es256PublicJwk, x: "AB" },
+        { kty: "AKP", pub: "AQAB" } as unknown as Jwk.PublicJwk,
+        { kty: "AKP", alg: "ML-DSA-44", pub: "AB" } as Jwk.PublicJwk,
         Redacted.make({ ...secretJwk, k: marker }),
         { kty: "unsupported" } as unknown as Jwk.PublicJwk
       ]
@@ -231,4 +255,58 @@ it.effect("rejects invalid thumbprint members and unsupported hashes without exp
       assert.notInclude(JSON.stringify(error), marker)
     }
     assertReason(yield* Jwk.thumbprint(rs256PublicJwk, Digest.sha1).pipe(Effect.flip), "InvalidArgument")
+  }).pipe(Effect.provide(layer)))
+
+it.effect("validates RFC 9964 AKP JWKs and interoperates with jose for ML-DSA SPKI and PKCS#8", () =>
+  Effect.gen(function*() {
+    const pair = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-44", kid: "pq-1" })
+    assert.strictEqual(pair.publicKey.kty, "AKP")
+    assert.isTrue(Schema.is(Jwk.PublicJwk)(pair.publicKey))
+    assert.isFalse(Schema.is(Jwk.PublicJwk)(Redacted.value(pair.privateKey)))
+    assert.isTrue(Schema.is(Jwk.PrivateJwk)(Redacted.value(pair.privateKey)))
+
+    const { alg: _alg, ...noAlgPublic } = pair.publicKey
+    const { alg: _privAlg, ...noAlgPrivate } = Redacted.value(pair.privateKey)
+    assert.isFalse(Schema.is(Jwk.PublicJwk)(noAlgPublic))
+    assert.isFalse(Schema.is(Jwk.PrivateJwk)(noAlgPrivate))
+    assertReason(
+      yield* Jwk.importPublic(noAlgPublic as unknown as Jwk.PublicJwk, "ML-DSA-44").pipe(Effect.flip),
+      "InvalidKey"
+    )
+    assertReason(
+      yield* Jwk.importPrivate(Redacted.make(noAlgPrivate as unknown as Jwk.PrivateJwk), "ML-DSA-44").pipe(Effect.flip),
+      "InvalidKey"
+    )
+    assertReason(yield* Jwk.importPublic(pair.publicKey, "ML-DSA-65").pipe(Effect.flip), "InvalidKey")
+    assertReason(
+      yield* Jwk.importPublic(Redacted.value(pair.privateKey) as unknown as Jwk.PublicJwk, "ML-DSA-44").pipe(
+        Effect.flip
+      ),
+      "InvalidKey"
+    )
+
+    const badPriv = `${(Redacted.value(pair.privateKey) as Extract<Jwk.PrivateJwk, { readonly kty: "AKP" }>).priv}=`
+    const badPrivError = yield* Jwk.importPrivate(
+      Redacted.make({ ...Redacted.value(pair.privateKey), priv: badPriv } as Jwk.PrivateJwk),
+      "ML-DSA-44"
+    ).pipe(Effect.flip)
+    assertReason(badPrivError, "InvalidKey")
+    assert.isUndefined(badPrivError.reason.cause)
+    assert.notInclude(JSON.stringify(badPrivError), badPriv)
+
+    const theirPair = yield* Effect.promise(() => jose.generateKeyPair("ML-DSA-44", { extractable: true }))
+    const publicPem = yield* Effect.promise(() => jose.exportSPKI(theirPair.publicKey))
+    const privatePem = yield* Effect.promise(() => jose.exportPKCS8(theirPair.privateKey))
+    const publicKey = yield* Jwk.importSpki(publicPem, "ML-DSA-44", { kid: "pq-spki" })
+    const privateKey = yield* Jwk.importPkcs8(Redacted.make(privatePem), "ML-DSA-44", { kid: "pq-spki" })
+    assert.deepInclude(publicKey.jwk, { kty: "AKP", alg: "ML-DSA-44", kid: "pq-spki", use: "sig" })
+    const exportedPrivate = yield* Jwk.exportPrivate(privateKey)
+    assert.deepInclude(Redacted.value(exportedPrivate), publicKey.jwk)
+    assert.strictEqual((yield* Jwk.importPrivate(exportedPrivate, "ML-DSA-44")).kid, "pq-spki")
+    assert.strictEqual((yield* Jwk.exportSpki(publicKey, { format: "pem" })).trim(), publicPem.trim())
+    assert.strictEqual(Redacted.value(yield* Jwk.exportPkcs8(privateKey, { format: "pem" })).trim(), privatePem.trim())
+
+    const token = yield* Jws.sign(utf8("ml-dsa pem"), privateKey)
+    const verified = yield* Effect.promise(() => jose.compactVerify(Redacted.value(token), theirPair.publicKey))
+    assert.deepStrictEqual(verified.protectedHeader, { alg: "ML-DSA-44", kid: "pq-spki" })
   }).pipe(Effect.provide(layer)))

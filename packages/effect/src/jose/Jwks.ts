@@ -37,6 +37,7 @@ const UnsupportedJwk = Schema.StructWithRest(
   Schema.Struct({
     kty: Schema.String,
     crv: Schema.optionalKey(Schema.String),
+    alg: Schema.optionalKey(Schema.String),
     ...noPrivateMembers
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
@@ -44,7 +45,9 @@ const UnsupportedJwk = Schema.StructWithRest(
   jwk.kty !== "oct" && jwk.kty !== "RSA" &&
   (jwk.kty !== "EC" ||
     (jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521")) &&
-  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519"))
+  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519")) &&
+  (jwk.kty !== "AKP" ||
+    (jwk.alg !== undefined && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87"))
 ))
 
 /**
@@ -52,8 +55,8 @@ const UnsupportedJwk = Schema.StructWithRest(
  *
  * **Details**
  *
- * Keys of other families or curves are kept but never selected. Private or
- * symmetric members anywhere in the set fail decoding.
+ * Keys of other families, curves, or `AKP` algorithms are kept but never
+ * selected. Private or symmetric members anywhere in the set fail decoding.
  *
  * @stability unstable
  * @category schemas
@@ -112,7 +115,10 @@ const keyTypes: Record<AsymmetricAlgorithm, { readonly kty: string; readonly crv
   ES256: { kty: "EC", crv: "P-256" },
   ES384: { kty: "EC", crv: "P-384" },
   ES512: { kty: "EC", crv: "P-521" },
-  EdDSA: { kty: "OKP", crv: "Ed25519" }
+  EdDSA: { kty: "OKP", crv: "Ed25519" },
+  "ML-DSA-44": { kty: "AKP" },
+  "ML-DSA-65": { kty: "AKP" },
+  "ML-DSA-87": { kty: "AKP" }
 }
 
 // The keys that can ever be selected, computed once per key set rather than

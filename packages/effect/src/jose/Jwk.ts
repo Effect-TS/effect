@@ -38,7 +38,8 @@ import type { JoseError } from "./JoseError.ts"
 
 /**
  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
- * SHA-512, and EdDSA signatures with Ed25519.
+ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, or
+ * ML-DSA-87 signatures.
  *
  * @stability unstable
  * @category schemas
@@ -54,7 +55,10 @@ export const AsymmetricAlgorithm = Schema.Literals([
   "ES256",
   "ES384",
   "ES512",
-  "EdDSA"
+  "EdDSA",
+  "ML-DSA-44",
+  "ML-DSA-65",
+  "ML-DSA-87"
 ])
 
 /**
@@ -87,7 +91,10 @@ export const Algorithm = Schema.Literals([
   "ES256",
   "ES384",
   "ES512",
-  "EdDSA"
+  "EdDSA",
+  "ML-DSA-44",
+  "ML-DSA-65",
+  "ML-DSA-87"
 ])
 
 /**
@@ -138,10 +145,16 @@ const ec = {
   y: base64url
 }
 const okp = { ...metadata, kty: Schema.Literal("OKP"), crv: Schema.Literal("Ed25519"), x: base64url }
+const akp = {
+  ...metadata,
+  kty: Schema.Literal("AKP"),
+  alg: Schema.Literals(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
+  pub: base64url
+}
 
 /**
- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
- * members, including RSA factors, are rejected.
+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) public
+ * JWK. Private and symmetric members, including RSA factors, are rejected.
  *
  * @stability unstable
  * @category schemas
@@ -150,11 +163,12 @@ const okp = { ...metadata, kty: Schema.Literal("OKP"), crv: Schema.Literal("Ed25
 export const PublicJwk = Schema.Union([
   Schema.Struct({ ...rsa, ...noPrivateMembers }),
   Schema.Struct({ ...ec, ...noPrivateMembers }),
-  Schema.Struct({ ...okp, ...noPrivateMembers })
+  Schema.Struct({ ...okp, ...noPrivateMembers }),
+  Schema.Struct({ ...akp, ...noPrivateMembers })
 ])
 
 /**
- * An RSA, P-256, P-384, P-521, or Ed25519 public JWK.
+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) public JWK.
  *
  * @stability unstable
  * @category models
@@ -163,8 +177,8 @@ export const PublicJwk = Schema.Union([
 export type PublicJwk = typeof PublicJwk.Type
 
 /**
- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
- * members and cannot have more than two primes.
+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) private
+ * JWK. RSA keys need their CRT members and cannot have more than two primes.
  *
  * @stability unstable
  * @category schemas
@@ -182,11 +196,12 @@ export const PrivateJwk = Schema.Union([
     oth: Schema.optionalKey(Schema.Never)
   }),
   Schema.Struct({ ...ec, d: base64url }),
-  Schema.Struct({ ...okp, d: base64url })
+  Schema.Struct({ ...okp, d: base64url }),
+  Schema.Struct({ ...akp, priv: base64url })
 ])
 
 /**
- * An RSA, P-256, P-384, P-521, or Ed25519 private JWK.
+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA (`AKP`) private JWK.
  *
  * @stability unstable
  * @category models
@@ -325,6 +340,12 @@ const signatureAlgorithm = (algorithm: AsymmetricAlgorithm, modulusLength = 2048
       return Signature.ecdsaP521
     case "EdDSA":
       return Signature.ed25519
+    case "ML-DSA-44":
+      return Signature.mlDsa44
+    case "ML-DSA-65":
+      return Signature.mlDsa65
+    case "ML-DSA-87":
+      return Signature.mlDsa87
   }
 }
 
@@ -741,6 +762,9 @@ export const thumbprint = Effect.fnUntraced(function*(
       break
     case "OKP":
       required = { crv: jwk.crv, kty: jwk.kty, x: jwk.x }
+      break
+    case "AKP":
+      required = { alg: jwk.alg, kty: jwk.kty, pub: jwk.pub }
       break
     case "oct":
       required = { k: jwk.k, kty: jwk.kty }
