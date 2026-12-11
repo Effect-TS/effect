@@ -1786,3 +1786,28 @@ describe("Effect.withErrorReporting", () => {
     expect(Effect.withErrorReporting(Exit.succeed(1))).type.toBe<Effect.Effect<number>>()
   })
 })
+
+describe("Effect.hedge", () => {
+  const schedule = null as any as Schedule.Schedule<number, unknown, "schedule-error", "schedule-dep">
+  type Hedged = Effect.Effect<number, "err-1" | "schedule-error", "dep-1" | "schedule-dep">
+  const source = null as any as Effect.Effect<number, "err-1", "dep-1">
+
+  it("adds the schedule error and services", () => {
+    expect(Effect.hedge(source, { schedule })).type.toBe<Hedged>()
+    expect(source.pipe(Effect.hedge({ schedule }))).type.toBe<Hedged>()
+  })
+
+  it("infers the error passed to while", () => {
+    Effect.hedge(source, {
+      schedule,
+      while: (error) => {
+        expect(error).type.toBe<"err-1">()
+        return true
+      }
+    })
+  })
+
+  it("rejects a while predicate for another error type", () => {
+    expect(Effect.hedge).type.not.toBeCallableWith(source, { schedule, while: (_: number) => true })
+  })
+})

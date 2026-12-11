@@ -2264,6 +2264,190 @@ describe("Effect", () => {
       }))
   })
 
+  describe("hedge", () => {
+    const backups = (times: number) => Schedule.spaced("100 millis").pipe(Schedule.upTo({ times }))
+
+    // Attempt `n` (from zero) waits `delays[n]` milliseconds, then returns `n`.
+    const probe = (delays: ReadonlyArray<number>, fail: (attempt: number) => boolean = constFalse) => {
+      const started: Array<number> = []
+      const interrupted: Array<number> = []
+      const effect = Effect.suspend(() => {
+        const attempt = started.push(started.length) - 1
+        return Effect.sleep(delays[attempt]).pipe(
+          Effect.andThen(fail(attempt) ? Effect.fail(`error ${attempt}`) : Effect.succeed(attempt)),
+          Effect.onInterrupt(() => Effect.sync(() => interrupted.push(attempt)))
+        )
+      })
+      return { effect, started, interrupted }
+    }
+
+    it.effect("does not step the schedule when the first attempt succeeds synchronously", () =>
+      Effect.gen(function*() {
+        let steps = 0
+        const schedule = backups(1).pipe(Schedule.tap(() => Effect.sync(() => steps++)))
+        const result = yield* Effect.hedge(Effect.succeed("ok"), { schedule })
+        assert.strictEqual(result, "ok")
+        assert.strictEqual(steps, 0)
+      }))
+
+    it.effect("starts a backup after the delay and interrupts the loser", () =>
+      Effect.gen(function*() {
+        const { effect, interrupted, started } = probe([1000, 50])
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(1) }))
+
+        yield* TestClock.adjust(99)
+        assert.deepStrictEqual(started, [0])
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(started, [0, 1])
+        yield* TestClock.adjust(50)
+
+        assert.strictEqual(yield* Fiber.join(fiber), 1)
+        assert.deepStrictEqual(interrupted, [0])
+      }))
+
+    it.effect("keeps earlier attempts running after starting a backup", () =>
+      Effect.gen(function*() {
+        const { effect, interrupted } = probe([150, 1000])
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(1) }))
+        yield* TestClock.adjust(150)
+
+        assert.strictEqual(yield* Fiber.join(fiber), 0)
+        assert.deepStrictEqual(interrupted, [1])
+      }))
+
+    it.effect("starts no more attempts than the schedule allows", () =>
+      Effect.gen(function*() {
+        const { effect, started } = probe([1000, 1000, 1000, 1000])
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(2) }))
+        yield* TestClock.adjust(1000)
+
+        assert.strictEqual(yield* Fiber.join(fiber), 0)
+        assert.deepStrictEqual(started, [0, 1, 2])
+      }))
+
+    it.effect("starts the next attempt as soon as one fails", () =>
+      Effect.gen(function*() {
+        const { effect, started } = probe([10, 10], (attempt) => attempt === 0)
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(1) }))
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(started, [0, 1])
+        yield* TestClock.adjust(10)
+
+        assert.strictEqual(yield* Fiber.join(fiber), 1)
+      }))
+
+    it.effect("starts the next attempt when an earlier one fails", () =>
+      Effect.gen(function*() {
+        const { effect, started } = probe([150, 1000, 10], (attempt) => attempt === 0)
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(2) }))
+        yield* TestClock.adjust(150)
+        assert.deepStrictEqual(started, [0, 1, 2])
+        yield* TestClock.adjust(10)
+
+        assert.strictEqual(yield* Fiber.join(fiber), 2)
+      }))
+
+    it.effect("is stack safe when many attempts fail", () =>
+      Effect.gen(function*() {
+        let started = 0
+        const effect = Effect.suspend(() => Effect.fail(started++))
+        const fiber = yield* Effect.forkChild(Effect.flip(Effect.hedge(effect, {
+          schedule: Schedule.recurs(10_000)
+        })))
+        yield* TestClock.adjust(0)
+
+        yield* Fiber.join(fiber)
+        assert.strictEqual(started, 10_001)
+      }))
+
+    it.effect("fails when the while predicate throws", () =>
+      Effect.gen(function*() {
+        const exit = yield* Effect.exit(Effect.hedge(Effect.fail("error"), {
+          schedule: backups(1),
+          while: () => {
+            throw "boom"
+          }
+        }))
+
+        assert.deepStrictEqual(exit, Exit.die("boom"))
+      }))
+
+    it.effect("fails with every failure once all attempts fail", () =>
+      Effect.gen(function*() {
+        const { effect } = probe([150, 10, 100], constTrue)
+        const fiber = yield* Effect.forkChild(Effect.flip(Effect.sandbox(Effect.hedge(effect, {
+          schedule: backups(2)
+        }))))
+        yield* TestClock.adjust(210)
+
+        const cause = yield* Fiber.join(fiber)
+        assert.deepStrictEqual(
+          cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error),
+          ["error 1", "error 0", "error 2"]
+        )
+      }))
+
+    it.effect("stops on an error rejected by while", () =>
+      Effect.gen(function*() {
+        const { effect, interrupted, started } = probe([1000, 10], (attempt) => attempt === 1)
+        const fiber = yield* Effect.forkChild(Effect.flip(Effect.hedge(effect, {
+          schedule: backups(5),
+          while: (error) => error !== "error 1"
+        })))
+        yield* TestClock.adjust(110)
+
+        assert.strictEqual(yield* Fiber.join(fiber), "error 1")
+        assert.deepStrictEqual(started, [0, 1])
+        assert.deepStrictEqual(interrupted, [0])
+      }))
+
+    it.effect("stops on a defect", () =>
+      Effect.gen(function*() {
+        let started = 0
+        const effect = Effect.suspend(() => {
+          started++
+          return Effect.die("boom")
+        })
+        const exit = yield* Effect.exit(Effect.hedge(effect, { schedule: backups(3) }))
+
+        assert.deepStrictEqual(exit, Exit.die("boom"))
+        assert.strictEqual(started, 1)
+      }))
+
+    it.effect("fails with a schedule error and interrupts running attempts", () =>
+      Effect.gen(function*() {
+        const { effect, interrupted } = probe([1000])
+        const schedule = backups(1).pipe(Schedule.tap(() => Effect.fail("schedule failed")))
+        const error = yield* Effect.flip(Effect.hedge(effect, { schedule }))
+
+        assert.strictEqual(error, "schedule failed")
+        assert.deepStrictEqual(interrupted, [0])
+      }))
+
+    it.effect("interrupts every attempt when interrupted", () =>
+      Effect.gen(function*() {
+        const { effect, interrupted } = probe([1000, 1000, 1000])
+        const fiber = yield* Effect.forkChild(Effect.hedge(effect, { schedule: backups(2) }))
+        yield* TestClock.adjust(200)
+        yield* Fiber.interrupt(fiber)
+
+        assert.deepStrictEqual([...interrupted].sort(), [0, 1, 2])
+      }))
+
+    it.effect("builds a fresh schedule state for each run", () =>
+      Effect.gen(function*() {
+        const { effect, started } = probe([150, 1000, 150, 1000])
+        const hedged = effect.pipe(Effect.hedge({ schedule: backups(1) }))
+        for (let run = 0; run < 2; run++) {
+          const fiber = yield* Effect.forkChild(hedged)
+          yield* TestClock.adjust(150)
+          yield* Fiber.join(fiber)
+        }
+
+        assert.deepStrictEqual(started, [0, 1, 2, 3])
+      }))
+  })
+
   describe("timed", () => {
     it.effect("uses monotonic time when wall time moves backward", () =>
       Effect.gen(function*() {
