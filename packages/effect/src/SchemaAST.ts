@@ -4266,20 +4266,23 @@ export function makeFilterByGuard<T extends E, E>(
 
 /** @internal */
 export function isFinite(annotations?: Schema.Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isFinite(n),
-    {
-      expected: "a finite number",
-      representation: {
-        id: "effect/schema/isFinite",
-        payload: null
-      },
-      toJsonSchema: () => ({ type: "number" }),
-      arbitraryConstraint: {
-        number: "finite"
-      },
-      ...annotations
-    }
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter(
+      (n: number) => globalThis.Number.isFinite(n),
+      {
+        expected: "a finite number",
+        representation: {
+          id: "effect/schema/isFinite",
+          payload: null
+        },
+        toJsonSchema: () => ({ type: "number" }),
+        arbitraryConstraint: {
+          number: "finite"
+        },
+        ...annotations
+      }
+    ),
+    { id: "isFinite" }
   )
 }
 
@@ -4338,25 +4341,28 @@ const numberToJson = new Link(
 export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annotations.Filter) {
   const copy = new globalThis.RegExp(regExp)
   const payload = { source: copy.source, flags: copy.flags }
-  return makeFilter(
-    (s: string) => {
-      copy.lastIndex = 0
-      return copy.test(s)
-    },
-    {
-      expected: `a string matching the RegExp ${payload.source}`,
-      representation: {
-        id: "effect/schema/isPattern",
-        payload
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter(
+      (s: string) => {
+        copy.lastIndex = 0
+        return copy.test(s)
       },
-      // Keep the filter exportable so its JSON Schema annotations are preserved
-      // when the RegExp constraint itself is omitted.
-      toJsonSchema: () => [{}, true],
-      arbitraryConstraint: {
-        patterns: [payload]
-      },
-      ...annotations
-    }
+      {
+        expected: `a string matching the RegExp ${payload.source}`,
+        representation: {
+          id: "effect/schema/isPattern",
+          payload
+        },
+        // Keep the filter exportable so its JSON Schema annotations are preserved
+        // when the RegExp constraint itself is omitted.
+        toJsonSchema: () => [{}, true],
+        arbitraryConstraint: {
+          patterns: [payload]
+        },
+        ...annotations
+      }
+    ),
+    { id: "isPattern", source: payload.source, flags: payload.flags }
   )
 }
 

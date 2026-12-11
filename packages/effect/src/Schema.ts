@@ -7780,17 +7780,29 @@ function encodeNumberPayload(number: number): number {
  * @category validation
  * @since 4.0.0
  */
+const makeInlineNumberComparison = (
+  base: (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number>,
+  id: "isGreaterThan" | "isGreaterThanOrEqualTo" | "isLessThan" | "isLessThanOrEqualTo"
+): (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =>
+(value, annotations) => {
+  const filter = base(value, annotations)
+  return globalThis.Number.isFinite(value) ? InternalAnnotations.registerInlineCheck(filter, { id, value }) : filter
+}
+
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThan({
-    order: Order.Number,
-    annotate: (exclusiveMinimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThan",
-        payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
-      },
-      toJsonSchema: () => ({ exclusiveMinimum })
-    })
-  })
+  makeInlineNumberComparison(
+    makeIsGreaterThan({
+      order: Order.Number,
+      annotate: (exclusiveMinimum) => ({
+        representation: {
+          id: "effect/schema/isGreaterThan",
+          payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
+        },
+        toJsonSchema: () => ({ exclusiveMinimum })
+      })
+    }),
+    "isGreaterThan"
+  )
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7811,16 +7823,19 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
  * @since 4.0.0
  */
 export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThanOrEqualTo({
-    order: Order.Number,
-    annotate: (minimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThanOrEqualTo",
-        payload: { minimum: encodeNumberPayload(minimum) }
-      },
-      toJsonSchema: () => ({ minimum })
-    })
-  })
+  makeInlineNumberComparison(
+    makeIsGreaterThanOrEqualTo({
+      order: Order.Number,
+      annotate: (minimum) => ({
+        representation: {
+          id: "effect/schema/isGreaterThanOrEqualTo",
+          payload: { minimum: encodeNumberPayload(minimum) }
+        },
+        toJsonSchema: () => ({ minimum })
+      })
+    }),
+    "isGreaterThanOrEqualTo"
+  )
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7841,16 +7856,19 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
  * @since 4.0.0
  */
 export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThan({
-    order: Order.Number,
-    annotate: (exclusiveMaximum) => ({
-      representation: {
-        id: "effect/schema/isLessThan",
-        payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
-      },
-      toJsonSchema: () => ({ exclusiveMaximum })
-    })
-  })
+  makeInlineNumberComparison(
+    makeIsLessThan({
+      order: Order.Number,
+      annotate: (exclusiveMaximum) => ({
+        representation: {
+          id: "effect/schema/isLessThan",
+          payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
+        },
+        toJsonSchema: () => ({ exclusiveMaximum })
+      })
+    }),
+    "isLessThan"
+  )
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7871,16 +7889,19 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
  * @since 4.0.0
  */
 export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThanOrEqualTo({
-    order: Order.Number,
-    annotate: (maximum) => ({
-      representation: {
-        id: "effect/schema/isLessThanOrEqualTo",
-        payload: { maximum: encodeNumberPayload(maximum) }
-      },
-      toJsonSchema: () => ({ maximum })
-    })
-  })
+  makeInlineNumberComparison(
+    makeIsLessThanOrEqualTo({
+      order: Order.Number,
+      annotate: (maximum) => ({
+        representation: {
+          id: "effect/schema/isLessThanOrEqualTo",
+          payload: { maximum: encodeNumberPayload(maximum) }
+        },
+        toJsonSchema: () => ({ maximum })
+      })
+    }),
+    "isLessThanOrEqualTo"
+  )
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -7991,24 +8012,27 @@ export function isMultipleOf(
  * @since 4.0.0
  */
 export function isInt(annotations?: Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isSafeInteger(n),
-    {
-      expected: "an integer",
-      representation: {
-        id: "effect/schema/isInt",
-        payload: null
-      },
-      toJsonSchema: () => ({
-        type: "integer",
-        minimum: globalThis.Number.MIN_SAFE_INTEGER,
-        maximum: globalThis.Number.MAX_SAFE_INTEGER
-      }),
-      arbitraryConstraint: {
-        number: "integer"
-      },
-      ...annotations
-    }
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter(
+      (n: number) => globalThis.Number.isSafeInteger(n),
+      {
+        expected: "an integer",
+        representation: {
+          id: "effect/schema/isInt",
+          payload: null
+        },
+        toJsonSchema: () => ({
+          type: "integer",
+          minimum: globalThis.Number.MIN_SAFE_INTEGER,
+          maximum: globalThis.Number.MAX_SAFE_INTEGER
+        }),
+        arbitraryConstraint: {
+          number: "integer"
+        },
+        ...annotations
+      }
+    ),
+    { id: "isInt" }
   )
 }
 /**
@@ -8496,30 +8520,33 @@ export function isMinLength(minLength: number, annotations?: Annotations.Filter)
 }
 
 function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length >= minLength,
-    {
-      expected: `a value with a length of at least ${minLength}`,
-      representation: {
-        id: "effect/schema/isMinLength",
-        payload: { minLength }
-      },
-      toJsonSchema: ({ type }) =>
-        type === "string"
-          ? minLength <= 1
-            ? { minLength: minCodePoints }
-            : [{ minLength: minCodePoints }, true]
-          : type === "array"
-          ? { minItems: minLength }
-          : type === undefined
-          ? [{ minLength: minCodePoints, minItems: minLength }, true]
-          : [{}, true],
-      [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
-      arbitraryConstraint: {
-        minLength
-      },
-      ...annotations
-    }
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter<{ readonly length: number }>(
+      (input) => input.length >= minLength,
+      {
+        expected: `a value with a length of at least ${minLength}`,
+        representation: {
+          id: "effect/schema/isMinLength",
+          payload: { minLength }
+        },
+        toJsonSchema: ({ type }) =>
+          type === "string"
+            ? minLength <= 1
+              ? { minLength: minCodePoints }
+              : [{ minLength: minCodePoints }, true]
+            : type === "array"
+            ? { minItems: minLength }
+            : type === undefined
+            ? [{ minLength: minCodePoints, minItems: minLength }, true]
+            : [{}, true],
+        [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
+        arbitraryConstraint: {
+          minLength
+        },
+        ...annotations
+      }
+    ),
+    { id: "isMinLength", value: minLength }
   )
 }
 /**
@@ -8570,28 +8597,31 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   maxLength = normalizeCardinality(maxLength)
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length <= maxLength,
-    {
-      expected: `a value with a length of at most ${maxLength}`,
-      representation: {
-        id: "effect/schema/isMaxLength",
-        payload: { maxLength }
-      },
-      toJsonSchema: ({ type }) =>
-        type === "string"
-          ? maxLength === 0 ? { maxLength } : [{ maxLength }, true]
-          : type === "array"
-          ? { maxItems: maxLength }
-          : type === undefined
-          ? [{ maxLength, maxItems: maxLength }, true]
-          : [{}, true],
-      [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
-      arbitraryConstraint: {
-        maxLength
-      },
-      ...annotations
-    }
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter<{ readonly length: number }>(
+      (input) => input.length <= maxLength,
+      {
+        expected: `a value with a length of at most ${maxLength}`,
+        representation: {
+          id: "effect/schema/isMaxLength",
+          payload: { maxLength }
+        },
+        toJsonSchema: ({ type }) =>
+          type === "string"
+            ? maxLength === 0 ? { maxLength } : [{ maxLength }, true]
+            : type === "array"
+            ? { maxItems: maxLength }
+            : type === undefined
+            ? [{ maxLength, maxItems: maxLength }, true]
+            : [{}, true],
+        [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
+        arbitraryConstraint: {
+          maxLength
+        },
+        ...annotations
+      }
+    ),
+    { id: "isMaxLength", value: maxLength }
   )
 }
 /**
@@ -8621,39 +8651,42 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
 export function isBetweenLength(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length >= minimum && input.length <= maximum,
-    {
-      expected: minimum === maximum
-        ? `a value with a length of ${minimum}`
-        : `a value with a length between ${minimum} and ${maximum}`,
+  return InternalAnnotations.registerInlineCheck(
+    makeFilter<{ readonly length: number }>(
+      (input) => input.length >= minimum && input.length <= maximum,
+      {
+        expected: minimum === maximum
+          ? `a value with a length of ${minimum}`
+          : `a value with a length between ${minimum} and ${maximum}`,
 
-      representation: {
-        id: "effect/schema/isBetweenLength",
-        payload: { minimum, maximum }
-      },
-      toJsonSchema: ({ type }) =>
-        type === "string"
-          ? maximum === 0 || Math.ceil(minimum / 2) > maximum
-            ? { minLength: Math.ceil(minimum / 2), maxLength: maximum }
-            : [{ minLength: Math.ceil(minimum / 2), maxLength: maximum }, true]
-          : type === "array"
-          ? { minItems: minimum, maxItems: maximum }
-          : type === undefined
-          ? [{
-            minLength: Math.ceil(minimum / 2),
-            maxLength: maximum,
-            minItems: minimum,
-            maxItems: maximum
-          }, true]
-          : [{}, true],
-      [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
-      arbitraryConstraint: {
-        minLength: minimum,
-        maxLength: maximum
-      },
-      ...annotations
-    }
+        representation: {
+          id: "effect/schema/isBetweenLength",
+          payload: { minimum, maximum }
+        },
+        toJsonSchema: ({ type }) =>
+          type === "string"
+            ? maximum === 0 || Math.ceil(minimum / 2) > maximum
+              ? { minLength: Math.ceil(minimum / 2), maxLength: maximum }
+              : [{ minLength: Math.ceil(minimum / 2), maxLength: maximum }, true]
+            : type === "array"
+            ? { minItems: minimum, maxItems: maximum }
+            : type === undefined
+            ? [{
+              minLength: Math.ceil(minimum / 2),
+              maxLength: maximum,
+              minItems: minimum,
+              maxItems: maximum
+            }, true]
+            : [{}, true],
+        [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
+        arbitraryConstraint: {
+          minLength: minimum,
+          maxLength: maximum
+        },
+        ...annotations
+      }
+    ),
+    { id: "isBetweenLength", minimum, maximum }
   )
 }
 /**

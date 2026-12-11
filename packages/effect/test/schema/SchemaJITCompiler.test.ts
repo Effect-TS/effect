@@ -1,5 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Result, Schema, SchemaGetter, SchemaIssue, SchemaParser, SchemaTransformation } from "effect"
+import {
+  Cause,
+  Effect,
+  Exit,
+  Result,
+  Schema,
+  SchemaGetter,
+  SchemaIssue,
+  SchemaParser,
+  SchemaTransformation
+} from "effect"
 import { SchemaCompiler } from "effect/schema"
 // oxlint-disable-next-line no-unassigned-import
 import "effect/schema/SchemaJITCompiler/enable"
@@ -775,5 +785,194 @@ Expected no excess property
       assert(Cause.hasDies(error.cause as Cause.Cause<never>))
     })
     strictEqual(runs, 1)
+  })
+
+  it("inlines nested nullable/optional primitive and literal unions and preserves key order", () => {
+    const nullableOptional = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema))
+    const schema = Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.Finite,
+      rowKind: Schema.optional(Schema.Literals(["primary", "secondary"])),
+      tags: nullableOptional(Schema.String),
+      archivedAt: nullableOptional(Schema.Finite),
+      digest: nullableOptional(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
+      status: Schema.String
+    })
+
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    const guard = SchemaParser.is(schema)
+    const validSha = "a".repeat(64)
+
+    const minimal = decode({ id: "1", createdAt: 100, status: "active" })
+    assert(Exit.isSuccess(minimal))
+    deepStrictEqual(Object.keys(minimal.value), ["id", "createdAt", "status"])
+    strictEqual(guard({ id: "1", createdAt: 100, status: "active" }), true)
+
+    const full = decode({
+      id: "2",
+      createdAt: 0,
+      rowKind: "primary",
+      tags: null,
+      archivedAt: undefined,
+      digest: validSha,
+      status: "active"
+    })
+    assert(Exit.isSuccess(full))
+    deepStrictEqual(Object.keys(full.value), [
+      "id",
+      "createdAt",
+      "rowKind",
+      "tags",
+      "archivedAt",
+      "digest",
+      "status"
+    ])
+    strictEqual(guard(full.value), true)
+
+    for (
+      const invalid of [
+        { id: "3", createdAt: Number.NaN, status: "active" },
+        { id: "4", createdAt: Number.POSITIVE_INFINITY, status: "active" },
+        { id: "5", createdAt: 10, rowKind: "other", status: "active" },
+        { id: "6", createdAt: 10, tags: 123, status: "active" },
+        { id: "7", createdAt: 10, archivedAt: Number.NEGATIVE_INFINITY, status: "active" },
+        { id: "8", createdAt: 10, digest: "not-a-sha", status: "active" }
+      ]
+    ) {
+      assert(Exit.isFailure(decode(invalid)))
+      strictEqual(guard(invalid), false)
+    }
+
+    assert(Exit.isSuccess(decode({ id: "3", createdAt: Number.NaN, status: "active" }, { disableChecks: true })))
+    assert(
+      Exit.isFailure(decode({ id: "1", createdAt: 100, status: "active", extra: true }, { onExcessProperty: "error" }))
+    )
+  })
+
+  it("inlines built-in numeric, length, and stateful regex checks with exact semantics", () => {
+    const schema = Schema.Struct({
+      intPositive: Schema.Int.check(Schema.isGreaterThan(0)),
+      bounded: Schema.Number.check(
+        Schema.isGreaterThanOrEqualTo(-5),
+        Schema.isLessThan(10),
+        Schema.isLessThanOrEqualTo(9)
+      ),
+      lessOnly: Schema.Number.check(Schema.isLessThan(10)),
+      lessEqOnly: Schema.Number.check(Schema.isLessThanOrEqualTo(10)),
+      label: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+      between: Schema.String.check(Schema.isBetweenLength(1, 3)),
+      globalRegex: Schema.String.check(Schema.isPattern(/^ab$/gu)),
+      stickyRegex: Schema.String.check(Schema.isPattern(/ab/yu))
+    })
+
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    const guard = SchemaParser.is(schema)
+    const base = {
+      intPositive: 1,
+      bounded: 0,
+      lessOnly: 5,
+      lessEqOnly: 10,
+      label: "abc",
+      between: "xy",
+      globalRegex: "ab",
+      stickyRegex: "ab"
+    }
+
+    // Repeated calls verify stateful /g and /y regexes reset lastIndex each time.
+    assert(Exit.isSuccess(decode(base)))
+    assert(Exit.isSuccess(decode(base)))
+    strictEqual(guard(base), true)
+    strictEqual(guard(base), true)
+
+    // Order.Number treats NaN as less than finite numbers.
+    assert(Exit.isSuccess(decode({ ...base, lessOnly: Number.NaN })))
+    assert(Exit.isSuccess(decode({ ...base, lessEqOnly: Number.NaN })))
+    strictEqual(guard({ ...base, lessOnly: Number.NaN }), true)
+    strictEqual(guard({ ...base, lessEqOnly: Number.NaN }), true)
+
+    for (
+      const invalid of [
+        { ...base, intPositive: 0 },
+        { ...base, intPositive: 1.5 },
+        { ...base, intPositive: Number.MAX_SAFE_INTEGER + 1 },
+        { ...base, bounded: -6 },
+        { ...base, bounded: 10 },
+        { ...base, bounded: Number.NaN },
+        { ...base, lessOnly: 10 },
+        { ...base, lessEqOnly: 11 },
+        { ...base, label: "a" },
+        { ...base, label: "abcdef" },
+        { ...base, between: "" },
+        { ...base, between: "abcd" },
+        { ...base, globalRegex: "ac" },
+        { ...base, stickyRegex: "xab" }
+      ]
+    ) {
+      assert(Exit.isFailure(decode(invalid)))
+      strictEqual(guard(invalid), false)
+    }
+
+    assert(Exit.isSuccess(decode({ ...base, intPositive: 0, label: "" }, { disableChecks: true })))
+  })
+
+  it("does not inline custom filters that reuse built-in representation metadata", () => {
+    const customPositiveInt = Schema.makeFilter<number>(
+      (value) => Number.isSafeInteger(value) && value > 0,
+      { representation: { id: "effect/schema/isInt", payload: null } }
+    )
+    const customNonZeroFinite = Schema.makeFilter<number>(
+      (value) => Number.isFinite(value) && value !== 0,
+      { representation: { id: "effect/schema/isFinite", payload: null } }
+    )
+    const customPattern = Schema.makeFilter<string>(
+      (value) => /^[a-z]+$/u.test(value) && value !== "forbidden",
+      { representation: { id: "effect/schema/isPattern", payload: { source: "^[a-z]+$", flags: "u" } } }
+    )
+    const annotatedBuiltIn = Schema.isInt().annotate({ expected: "custom int" }).abort()
+
+    const schema = Schema.Struct({
+      positiveInt: Schema.Number.check(customPositiveInt),
+      nullableNonZero: Schema.optional(Schema.NullOr(Schema.Number.check(customNonZeroFinite))),
+      token: Schema.String.check(customPattern),
+      realInt: Schema.Number.check(annotatedBuiltIn)
+    })
+
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    const guard = SchemaParser.is(schema)
+
+    assert(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: 5, token: "ok", realInt: -4 })))
+    assert(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: null, token: "ok", realInt: 0 })))
+    strictEqual(guard({ positiveInt: 1, token: "ok", realInt: 42 }), true)
+
+    for (
+      const invalid of [
+        { positiveInt: -1, nullableNonZero: 5, token: "ok", realInt: 1 },
+        { positiveInt: 0, nullableNonZero: 5, token: "ok", realInt: 1 },
+        { positiveInt: 1, nullableNonZero: 0, token: "ok", realInt: 1 },
+        { positiveInt: 1, nullableNonZero: 5, token: "forbidden", realInt: 1 },
+        { positiveInt: 1, nullableNonZero: 5, token: "ok", realInt: 1.5 }
+      ]
+    ) {
+      assert(Exit.isFailure(decode(invalid)))
+      strictEqual(guard(invalid), false)
+    }
+  })
+
+  it("handles Record(String, Unknown) in both is and decode", () => {
+    const schema = Schema.Struct({
+      id: Schema.optional(Schema.String),
+      properties: Schema.Record(Schema.String, Schema.Unknown)
+    })
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    const guard = SchemaParser.is(schema)
+
+    strictEqual(guard({ id: "n1", properties: { a: 1, b: "two" } }), true)
+    strictEqual(guard({ properties: {} }), true)
+    strictEqual(guard({ properties: null }), false)
+    strictEqual(guard({ properties: [] }), false)
+    const decoded = decode({ id: "n1", properties: { a: 1 }, extra: true })
+    assert(Exit.isSuccess(decoded))
+    deepStrictEqual(decoded.value, { id: "n1", properties: { a: 1 } })
+    assert(Exit.isFailure(decode({ id: "n1", properties: {}, extra: true }, { onExcessProperty: "error" })))
   })
 })

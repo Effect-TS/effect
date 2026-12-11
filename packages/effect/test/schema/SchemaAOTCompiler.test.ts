@@ -263,6 +263,32 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     assert.include(guard, "if(!(\"required\" in i))return false")
   })
 
+  it("inlines verified built-in checks and primitive unions while keeping custom filters on K", () => {
+    const schema = Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.Finite,
+      rowKind: Schema.optional(Schema.Literals(["primary", "secondary"])),
+      sha256: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)))),
+      annotatedInt: Schema.Number.check(Schema.isInt().annotate({ expected: "custom" }).abort())
+    })
+    const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode", "is"] }])
+    assert.include(source, "Number.isFinite(")
+    assert.include(source, "Number.isSafeInteger(")
+    assert.include(source, "new RegExp(")
+    assert.notInclude(source, "U(C[")
+    assert.notInclude(source, "K(C[")
+
+    const forged = Schema.Struct({
+      value: Schema.Number.check(
+        Schema.makeFilter<number>((n) => Number.isSafeInteger(n) && n > 0, {
+          representation: { id: "effect/schema/isInt", payload: null }
+        })
+      )
+    })
+    const forgedSource = SchemaAOTCompiler.compile([{ ast: forged.ast, operations: ["is"] }])
+    assert.include(forgedSource, "K(C[")
+  })
+
   it("runs generated decoders without dynamic code generation", () => {
     const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-test-", import.meta.url)))
     try {

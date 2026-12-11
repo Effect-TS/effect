@@ -73,3 +73,31 @@ export const annotationExcludedKeys = new Set([
   "toCodecIso",
   "toCodecArbitrary"
 ])
+
+/** @internal */
+export type InlineCheckSpec =
+  | { readonly id: "isFinite" }
+  | { readonly id: "isInt" }
+  | { readonly id: "isGreaterThan"; readonly value: number }
+  | { readonly id: "isGreaterThanOrEqualTo"; readonly value: number }
+  | { readonly id: "isLessThan"; readonly value: number }
+  | { readonly id: "isLessThanOrEqualTo"; readonly value: number }
+  | { readonly id: "isPattern"; readonly source: string; readonly flags: string }
+  | { readonly id: "isMinLength"; readonly value: number }
+  | { readonly id: "isMaxLength"; readonly value: number }
+  | { readonly id: "isBetweenLength"; readonly minimum: number; readonly maximum: number }
+
+const inlineCheckSpecs = new WeakMap<Function, InlineCheckSpec>()
+
+/** @internal */
+export const registerInlineCheck = <F extends SchemaAST.Filter<any>>(
+  filter: F,
+  spec: InlineCheckSpec
+): F => {
+  inlineCheckSpecs.set(filter.run, spec)
+  return filter
+}
+
+/** @internal */
+export const getInlineCheck = (check: SchemaAST.Check<any>): InlineCheckSpec | undefined =>
+  check._tag === "Filter" ? inlineCheckSpecs.get(check.run) : undefined
