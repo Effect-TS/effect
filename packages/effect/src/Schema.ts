@@ -7761,6 +7761,16 @@ function encodeNumberPayload(number: number): number {
   }
   return number
 }
+
+const makeInlineNumberComparison = (
+  base: (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number>,
+  id: "isGreaterThan" | "isGreaterThanOrEqualTo" | "isLessThan" | "isLessThanOrEqualTo"
+): (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =>
+(value, annotations) => {
+  const filter = base(value, annotations)
+  return globalThis.Number.isFinite(value) ? InternalAnnotations.registerInlineCheck(filter, { id, value }) : filter
+}
+
 /**
  * Validates that a number is greater than the specified value (exclusive).
  *
@@ -7780,15 +7790,6 @@ function encodeNumberPayload(number: number): number {
  * @category validation
  * @since 4.0.0
  */
-const makeInlineNumberComparison = (
-  base: (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number>,
-  id: "isGreaterThan" | "isGreaterThanOrEqualTo" | "isLessThan" | "isLessThanOrEqualTo"
-): (value: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =>
-(value, annotations) => {
-  const filter = base(value, annotations)
-  return globalThis.Number.isFinite(value) ? InternalAnnotations.registerInlineCheck(filter, { id, value }) : filter
-}
-
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
   makeInlineNumberComparison(
     makeIsGreaterThan({
