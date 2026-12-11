@@ -940,6 +940,38 @@ describe("HttpServer", () => {
         assert.strictEqual(trailing.toString(), "")
       }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
+    it.scoped("an upgrade connection reset by the peer does not crash the process", () =>
+      Effect.gen(function*() {
+        yield* HttpRouter.empty.pipe(
+          HttpRouter.get("/", HttpServerResponse.text("ok")),
+          HttpServer.serveEffect()
+        )
+        const address = (yield* HttpServer.HttpServer).address
+        assert(address._tag === "TcpAddress")
+
+        const uncaught: Array<unknown> = []
+        const onUncaught = (error: unknown) => {
+          uncaught.push(error)
+        }
+        process.on("uncaughtException", onUncaught)
+        yield* Effect.addFinalizer(() => Effect.sync(() => process.off("uncaughtException", onUncaught)))
+
+        yield* Effect.async<void>((resume) => {
+          const socket = createConnection({ host: "127.0.0.1", port: address.port }, () => {
+            socket.write(upgradeRequest("/ws"))
+            setTimeout(() => {
+              socket.resetAndDestroy()
+              setTimeout(() => resume(Effect.void), 50)
+            }, 50)
+          })
+          socket.on("error", constVoid)
+        })
+
+        assert.deepStrictEqual(uncaught, [])
+        const response = yield* HttpClient.get("/")
+        assert.strictEqual(response.status, 200)
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)))
+
     it.scoped("writes the HTTP response when the upgrade is not consumed", () =>
       Effect.gen(function*() {
         yield* HttpRouter.empty.pipe(
