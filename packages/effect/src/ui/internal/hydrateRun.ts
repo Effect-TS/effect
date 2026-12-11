@@ -438,7 +438,7 @@ export const make = (
         events: noEvents,
         lists: first.lists,
         sends: first.sends,
-        savedProps: got.props
+        savedProps: got.savedProps
       }
     },
     adopts: (inst) => adopting.has(inst),

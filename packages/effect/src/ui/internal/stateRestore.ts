@@ -197,7 +197,7 @@ export const make = (options: Options): StateRestore => {
           model,
           savedResults(component, inst.results as never),
           inst.providing?.collected,
-          inst.props
+          { value: inst.props }
         )
       )
     )
@@ -263,7 +263,7 @@ export const make = (options: Options): StateRestore => {
             codec.encode(
               restore(decoded.model, (held.rec.v as View.Child<any, any>).props),
               savedResults(component, decoded.results),
-              decoded.props
+              decoded.savedProps
             ),
             (state) => ({ state, reported: found.reported })
           ))
@@ -388,7 +388,7 @@ export const make = (options: Options): StateRestore => {
         events: [],
         lists: first.lists,
         sends: first.sends,
-        savedProps: exit.value.props
+        savedProps: exit.value.savedProps
       }
     },
     restored: (inst) => restored.has(inst),

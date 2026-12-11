@@ -370,10 +370,10 @@ export interface Hydration<Node> {
  *
  * An instance whose component has `onPropsChange` is saved as `{ model,
  * props }`, with `queries` when it has queries, its props encoded with its
- * props Schema. Props that hold a `Schema.Redacted`, fail to encode, or
- * encode to a value that isn't JSON, such as a function, are left out. An
- * instance hydrated under other props gets `onPropsChange`'s message before
- * its first render.
+ * props Schema. Props that hold a `Schema.Redacted`, fail to encode
+ * synchronously, or encode to a value that isn't JSON, such as a function,
+ * are left out. An instance hydrated under other props gets
+ * `onPropsChange`'s message before its first render.
  *
  * `~props` holds the root's props, encoded with its props Schema, from a
  * render with `includeProps: true`. Use `HtmlHydrate.decodeProps` to read them.
