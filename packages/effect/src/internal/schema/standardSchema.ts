@@ -6,8 +6,10 @@ import * as Scheduler from "../../Scheduler.ts"
 import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
-import * as SchemaParser from "../../SchemaParser.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "../../StandardSchema.ts"
+import { effectIsExit } from "../effect.ts"
+import * as CompilerRegistry from "./compilerRegistry.ts"
+import * as InternalParser from "./parser.ts"
 import * as InternalToCodec from "./toCodec.ts"
 import * as InternalToJsonSchemaDocument from "./toJsonSchemaDocument.ts"
 import * as InternalToRepresentation from "./toRepresentation.ts"
@@ -18,6 +20,9 @@ function makeStandardResult<A>(exit: Exit.Exit<StandardSchemaV1.Result<A>>): Sta
   }
 }
 
+const getValue = (value: unknown): Effect.Effect<unknown, SchemaIssue.Issue> =>
+  value === InternalParser.missing ? Effect.fail(new SchemaIssue.InvalidValue()) : Effect.succeed(value)
+
 /** @internal */
 export function toStandardSchemaV1<S extends Schema.ConstraintDecoder<unknown>>(
   self: S,
@@ -27,19 +32,31 @@ export function toStandardSchemaV1<S extends Schema.ConstraintDecoder<unknown>>(
     readonly parseOptions?: SchemaAST.ParseOptions | undefined
   }
 ): StandardSchemaV1<S["Encoded"], S["Type"]> & S {
-  const decodeUnknownEffect = SchemaParser.decodeUnknownEffect(self) as (
-    input: unknown,
-    options?: SchemaAST.ParseOptions
-  ) => Effect.Effect<S["Type"], SchemaIssue.Issue>
+  type Result = StandardSchemaV1.Result<S["Type"]>
+  const ast = self.ast
   const parseOptions: SchemaAST.ParseOptions = { errors: "all", ...options?.parseOptions }
   const formatter = SchemaIssue.makeFormatterStandardSchemaV1(options)
-  const validate: StandardSchemaV1<S["Encoded"], S["Type"]>["~standard"]["validate"] = (value: unknown) => {
+  const handlers = {
+    onFailure: formatter,
+    onSuccess: (value: unknown): Result => ({ value })
+  }
+  // Resolved on first use, like the parser cached by `SchemaParser.decodeUnknownEffect`.
+  let entry: CompilerRegistry.Entry | undefined
+
+  // Same result as running `Effect.match(effect, handlers)` in a fiber: defects
+  // (including ones thrown by the formatter) are rendered with `Cause.pretty`.
+  const fromExit = (exit: Exit.Exit<unknown, SchemaIssue.Issue>): Result => {
+    try {
+      return makeStandardResult(Effect.matchEager(exit, handlers) as Exit.Exit<Result>)
+    } catch (error) {
+      return makeStandardResult(Exit.die(error))
+    }
+  }
+
+  const runFiber = (effect: Effect.Effect<unknown, SchemaIssue.Issue, unknown>): Result | Promise<Result> => {
     const scheduler = new Scheduler.MixedScheduler("sync")
     const fiber = Effect.runFork(
-      Effect.match(decodeUnknownEffect(value, parseOptions), {
-        onFailure: formatter,
-        onSuccess: (value): StandardSchemaV1.Result<S["Type"]> => ({ value })
-      }),
+      Effect.match(effect as Effect.Effect<unknown, SchemaIssue.Issue>, handlers),
       { scheduler }
     )
     fiber.currentDispatcher?.flush()
@@ -52,6 +69,42 @@ export function toStandardSchemaV1<S extends Schema.ConstraintDecoder<unknown>>(
         resolve(makeStandardResult(exit))
       })
     })
+  }
+
+  const validate: StandardSchemaV1<S["Encoded"], S["Type"]>["~standard"]["validate"] = (value: unknown) => {
+    const resolved = entry ??= CompilerRegistry.resolve(ast)
+    let result: Effect.Effect<unknown, SchemaIssue.Issue, unknown>
+    // Only an installed decoder's `invalid` is final. The interpreter's closure
+    // kernel would read an invalid input again in `decodeEffect`.
+    const decode = value === InternalParser.missing || resolved.compiled === undefined ? undefined : resolved.decode
+    if (decode !== undefined) {
+      let out: unknown
+      try {
+        out = decode(value, parseOptions)
+      } catch (error) {
+        return makeStandardResult(Exit.die(error))
+      }
+      if (out !== CompilerRegistry.invalid) {
+        return out === InternalParser.missing ? fromExit(getValue(out) as Exit.Exit<never, SchemaIssue.Issue>) : {
+          value: out
+        }
+      }
+      // The fast probe already rejected the input; skip the one in `parser`.
+      result = resolved.decodeEffect(value, parseOptions)
+    } else {
+      result = resolved.parser(value, parseOptions)
+    }
+    if (InternalParser.isSameExit(result)) return { value }
+    if (effectIsExit(result)) {
+      if (result._tag === "Success") {
+        const out = (result as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+        return out === InternalParser.missing
+          ? fromExit(getValue(out) as Exit.Exit<never, SchemaIssue.Issue>)
+          : { value: out }
+      }
+      return fromExit(result)
+    }
+    return runFiber(Effect.flatMapEager(result, getValue))
   }
   return attach(self, { validate })
 }
