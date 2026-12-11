@@ -1817,6 +1817,17 @@ describe("Equal.equals", () => {
     assert.deepStrictEqual(HashMap.get(keys, masked), Option.some(1))
     assert.deepStrictEqual(HashMap.get(keys, headers), Option.some(2))
 
+    class AccessorParams extends URLSearchParams {
+      // @ts-expect-error an accessor in place of the method
+      get toString() {
+        throw new Error("read")
+      }
+    }
+    Object.defineProperty(AccessorParams.prototype, Symbol.toStringTag, { value: "URLSearchParams" })
+    assert.isTrue(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=1")))
+    assert.isFalse(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=2")))
+    assert.strictEqual(Hash.hash(new AccessorParams("x=1")), Hash.hash(params))
+
     const ref = Equal.byReference(new URLSearchParams("x=1"))
     assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
     assert.isFalse(Equal.equals(ref, params))

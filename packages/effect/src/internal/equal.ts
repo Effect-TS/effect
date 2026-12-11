@@ -60,8 +60,10 @@ export const byReferenceInstances = new WeakSet<object>()
 export const opaqueKey = (u: object): unknown => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
     const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
-    // The prototype's own serializer, so an instance `toString` can't return a non-string key.
-    if (tag === "URLSearchParams" && Object.hasOwn(p, "toString")) return "" + p.toString.call(u)
+    // The prototype's own serializer, so neither an instance `toString` nor an
+    // accessor runs, and the key is always a string.
+    const serialize = tag === "URLSearchParams" && Object.getOwnPropertyDescriptor(p, "toString")?.value
+    if (typeof serialize === "function") return "" + serialize.call(u)
     if (
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
