@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Schema, type Scope } from "effect"
-import { type Component, Mount } from "effect/ui"
+import { type Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
-import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay, TestAnimationFrames, TestHtmlHost } from "effect/ui/html/testing"
 import { Case, Locator, TestHost } from "effect/ui/testing"
 import { Menu } from "./fixtures/headless.ts"
 import { Panes } from "./fixtures/panes.ts"
@@ -83,6 +83,44 @@ const Shortcuts = Html.component({
   view: (h, key) => h.output(key),
   subscriptions: () => [
     HtmlSubscription.onDocument("keydown", ({ key }) => key)
+  ]
+})
+
+// Moves right while ArrowRight is held, until it reaches the finish.
+const Drift = Html.component({
+  name: "Drift",
+  model: Schema.Struct({ held: Schema.Boolean, x: Schema.Number }),
+  message: UiSchema.TaggedEnum({
+    Pressed: { held: Schema.Boolean },
+    Ticked: { delta: Schema.Number },
+    Crashed: {}
+  })
+}).make({
+  init: () => ({ held: false, x: 0 }),
+  update: ($, message) => {
+    switch (message._tag) {
+      case "Pressed":
+        return $.evolve({ held: message.held })
+      case "Ticked":
+        return $.evolve({ x: Math.min(500, $.model.x + message.delta) })
+      case "Crashed":
+        throw new Error("boom")
+    }
+  },
+  view: (h, { x }) => h.p(x === 500 ? "Finished" : `x ${x}`),
+  subscriptions: ({ model }) => [
+    HtmlSubscription.onDocument(
+      "keydown",
+      ({ key }) => key === "ArrowRight" ? { _tag: "Pressed", held: true } as const : undefined
+    ),
+    HtmlSubscription.onDocument(
+      "keyup",
+      ({ key }) => key === "ArrowRight" ? { _tag: "Pressed", held: false } as const : undefined
+    ),
+    model.held && model.x < 500 &&
+    HtmlSubscription.onAnimationFrame((delta) =>
+      model.x > 0 && delta === 0 ? undefined : { _tag: "Ticked", delta } as const
+    )
   ]
 })
 
@@ -827,6 +865,11 @@ describe("HtmlPlay", () => {
         Exit.isFailure(missing) ? Cause.pretty(missing.cause) : "",
         /nothing listens for "keydown"/
       )
+      const released = yield* Effect.exit(p.release("a"))
+      assert.match(
+        Exit.isFailure(released) ? Cause.pretty(released.cause) : "",
+        /HtmlPlay.release: nothing listens for "keyup"/
+      )
     }).pipe(play))
 
   it.effect("gives each run of one HtmlPlay Effect its own document keys", () =>
@@ -932,5 +975,87 @@ describe("HtmlPlay", () => {
       // b's mount ended with its result, so only a's matches now.
       yield* p.mounted(Focus, "BUTTON")
       yield* p.expect(Locator.tag("main")).toHaveText("a:BUTTONb:BUTTON")
+    }).pipe(play))
+
+  it.effect("a held key drives frames on TestHost alone until the view matches, a frame with no message is ignored, and frames fail when nothing listens or the limit is reached", () =>
+    Effect.gen(function*() {
+      const p = yield* HtmlPlay.make(Drift, {})
+      yield* p.press("ArrowRight")
+      const limit = yield* Effect.exit(p.framesUntil(Locator.text("Finished"), { delta: 50, max: 3 }))
+      assert.match(
+        Exit.isFailure(limit) ? Cause.pretty(limit.cause) : "",
+        /HtmlPlay.framesUntil: text "Finished" matched nothing after 3 frames \(150 ms\); elements:\n {2}<p>x 150/
+      )
+      yield* p.frames(2, 50)
+      assert.strictEqual((yield* p.model).x, 250)
+      // Drift ignores a 0 ms frame once it has moved.
+      yield* p.frame(0)
+      yield* p.expectIgnored()
+      yield* p.framesUntil(Locator.text("Finished"), { delta: 50 })
+      yield* p.release("ArrowRight")
+      assert.deepStrictEqual(yield* p.model, { held: false, x: 500 })
+      const idle = yield* Effect.exit(p.frame())
+      assert.match(
+        Exit.isFailure(idle) ? Cause.pretty(idle.cause) : "",
+        /HtmlPlay.frame: nothing listens for animation frames at frame 1/
+      )
+    }).pipe(play))
+
+  it.effect("frame steps fire every frame when its work outlasts the budget, take a TestAnimationFrames.make source, and reject a count that isn't whole", () => {
+    const frames = TestAnimationFrames.make()
+    return Effect.gen(function*() {
+      // 30 tasks after each frame, more than one drain's budget of 20.
+      yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
+        yield* Effect.callback<void>((resume) => {
+          const off = frames.listen(() => {
+            off()
+            resume(Effect.void)
+          })
+          return Effect.sync(off)
+        })
+        yield* Effect.repeat(Effect.yieldNow, { times: 30 })
+      })))
+      const p = yield* HtmlPlay.make(Drift, {})
+      yield* p.press("ArrowRight")
+      yield* p.frames(2, 50)
+      assert.strictEqual((yield* p.model).x, 100)
+      const exit = yield* Effect.exit(p.frames(1.5))
+      assert.match(
+        Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
+        /HtmlPlay.frames: count must be a whole number, 0 or more; got 1.5/
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HtmlSubscription.AnimationFrames, frames),
+      Effect.provide(TestHost.layer({ budget: 20 }))
+    )
+  })
+
+  it.effect("frame steps refuse an AnimationFrames that TestAnimationFrames didn't make, without calling its fire", () => {
+    let fired = 0
+    const foreign = { now: () => 0, listen: () => () => {}, fire: () => void fired++ }
+    return Effect.gen(function*() {
+      const p = yield* HtmlPlay.make(Drift, {})
+      const exit = yield* Effect.exit(p.frame())
+      assert.match(
+        Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
+        /HtmlPlay.frame: frames can't be fired, as the AnimationFrames provided isn't a TestAnimationFrames/
+      )
+      assert.strictEqual(fired, 0)
+    }).pipe(Effect.provideService(HtmlSubscription.AnimationFrames, foreign), play)
+  })
+
+  it.effect("model fails with the root's crash at the test's call", () =>
+    Effect.gen(function*() {
+      const crashed = yield* Effect.flip(
+        Effect.gen(function*() {
+          const p = yield* HtmlPlay.make(Drift, {})
+          p.root.send({ _tag: "Crashed" })
+          return yield* p.model
+        }).pipe(Effect.scoped)
+      )
+      assert.strictEqual(crashed._tag, "RootCrashed")
+      const [site] = crashed.stack!.slice(`${crashed.name}: ${crashed.message}\n`.length).split("\n")
+      assert.match(site!, /HtmlPlay\.test\.ts/)
     }).pipe(play))
 })

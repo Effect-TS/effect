@@ -511,15 +511,24 @@ export const callSite = (fn: Function): Error => {
   return site
 }
 
+/**
+ * Gives `error` the stack of `site`, so it points at the test's call.
+ *
+ * @internal
+ */
+export const restack = <E>(site: Error, error: E): E => {
+  if (error instanceof Error && site.stack !== undefined) {
+    error.stack = `${error.name}: ${error.message}\n${site.stack.split("\n").slice(1).join("\n")}`
+  }
+  return error
+}
+
 /** @internal */
 export const atSite = <A>(site: Error, f: () => A): A => {
   try {
     return f()
   } catch (error) {
-    if (error instanceof Error && site.stack !== undefined) {
-      error.stack = `${error.name}: ${error.message}\n${site.stack.split("\n").slice(1).join("\n")}`
-    }
-    throw error
+    throw restack(site, error)
   }
 }
 
