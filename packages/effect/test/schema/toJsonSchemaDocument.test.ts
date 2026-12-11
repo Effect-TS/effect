@@ -1066,6 +1066,19 @@ describe("toJsonSchemaDocument", () => {
       )
     })
 
+    it("String & custom check with annotation", () => {
+      assertJsonSchemaDocument(
+        Schema.String.check(Schema.makeFilter(() => true)).annotate({ title: "a", description: "b" }),
+        {
+          schema: {
+            "type": "string",
+            "title": "a",
+            "description": "b"
+          }
+        }
+      )
+    })
+
     it("String & annotate & check", () => {
       assertJsonSchemaDocument(
         Schema.String.annotate({ description: "a" }).check(Schema.isMinLength(2)),

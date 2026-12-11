@@ -696,7 +696,7 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
       })
     })
 
-    it("treats an empty override as authoritative and ignores a leaf without a callback", () => {
+    it("treats an empty override as authoritative and keeps only the annotations of a leaf without a callback", () => {
       let visits = 0
       const document: SchemaRepresentation.Document = {
         representation: {
@@ -724,7 +724,10 @@ describe("SchemaRepresentation.toJsonSchemaDocument", () => {
         references: {}
       }
 
-      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, { type: "string" })
+      assert.deepStrictEqual(SchemaRepresentation.toJsonSchemaDocument(document).schema, {
+        type: "string",
+        description: "no callback"
+      })
       assert.strictEqual(visits, 0)
     })
 
