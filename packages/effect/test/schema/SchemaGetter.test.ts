@@ -6,28 +6,22 @@ const formatIssue = SchemaIssue.makeFormatterDefault()
 
 function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
   return async (input: E, expected: T) => {
-    deepStrictEqual(await run(getter, input), Result.succeed(Option.some(expected)))
-  }
-}
-
-function run<T, E>(getter: SchemaGetter.Getter<T, E>, input: E) {
-  return Effect.runPromise(
-    SchemaGetter.run(getter, Option.some(input), {}).pipe(
-      Effect.mapError(formatIssue),
-      Effect.result
+    const r = await Effect.runPromise(
+      SchemaGetter.run(getter, Option.some(input), {}).pipe(
+        Effect.mapError(formatIssue),
+        Effect.result
+      )
     )
-  )
+    deepStrictEqual(r, Result.succeed(Option.some(expected)))
+  }
 }
 
 // Node's deepStrictEqual ignores FormData / URLSearchParams entries.
-function makeEntriesAsserts<T extends FormData | URLSearchParams, E>(getter: SchemaGetter.Getter<T, E>) {
-  return async (input: E, expected: T) => {
-    const r = await run(getter, input)
-    assert(Result.isSuccess(r) && Option.isSome(r.success))
-    const actual = r.success.value
-    assert.strictEqual(actual.constructor, expected.constructor)
-    deepStrictEqual(Array.from(actual.entries()), Array.from(expected.entries()))
-  }
+const entries = (data: FormData | URLSearchParams) => [data.constructor, ...data.entries()]
+
+function makeEntriesAsserts<E>(getter: SchemaGetter.Getter<FormData | URLSearchParams, E>) {
+  const asserts = makeAsserts(getter.pipe(SchemaGetter.map(entries)))
+  return (input: E, expected: FormData | URLSearchParams) => asserts(input, entries(expected))
 }
 
 describe("SchemaGetter", () => {

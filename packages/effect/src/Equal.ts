@@ -307,9 +307,7 @@ function compareStructure(self: object, that: object): boolean {
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
   const key = opaqueKey(self)
-  return key === undefined
-    ? opaqueKey(that) === undefined && compareRecords(self as any, that as any)
-    : key === opaqueKey(that)
+  return key === opaqueKey(that) && (key !== undefined || compareRecords(self as any, that as any))
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
@@ -317,9 +315,8 @@ function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
     return false
   }
   for (let i = 0; i < self.length; i++) {
-    const a = self[i]
     // A hole differs from an own `undefined` element.
-    if (!compareBoth(a, that[i]) || (a === undefined && i in self !== i in that)) {
+    if (i in self !== i in that || !compareBoth(self[i], that[i])) {
       return false
     }
   }

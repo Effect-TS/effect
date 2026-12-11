@@ -92,8 +92,9 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * Functions, DOM nodes, and DOM ranges without a `Hash` implementation hash by
- * reference.
+ * Functions, DOM nodes, DOM ranges, `Headers`, and `FormData` without a `Hash`
+ * implementation hash by reference; `URLSearchParams` hash by their string
+ * serialization.
  *
  * **Gotchas**
  *
@@ -169,7 +170,7 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
             const key = opaqueKey(self)
-            h = key === undefined ? structure(self) : key === self ? random(self) : string(key as string)
+            h = typeof key === "string" ? string(key) : key ? random(self) : structure(self)
           }
         } finally {
           visitedObjects.delete(self)
