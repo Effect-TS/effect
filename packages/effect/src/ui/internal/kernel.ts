@@ -234,7 +234,7 @@ export interface Next {
   readonly lists?: ReadonlyArray<unknown> | undefined
   readonly sends?: ReadonlyArray<unknown> | undefined
   readonly viewTransition?: ReadonlyArray<string> | undefined
-  /** The props an adopted Model was saved under, boxed since `undefined` props are saved too. */
+  /** The props an adopted Model was saved under, boxed as they may be `undefined`. */
   readonly savedProps?: SavedProps | undefined
 }
 
@@ -1118,8 +1118,7 @@ const boot = (inst: Instance): Array<Step> | undefined => {
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
   const steps: Array<Step> = [[first, seq]]
-  // An adopted Model was derived from the props it was saved under, so under others it gets onPropsChange's message
-  // before its first render. Its update syncs after init's step, as it would on a mounted instance.
+  // A Model adopted under other props than it was saved under gets onPropsChange's message before the first render.
   const saved = first.savedProps
   const onPropsChange = component.onPropsChange
   if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved.value)) {

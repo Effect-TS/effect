@@ -93,7 +93,7 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
     const schema = (component as Component.Component<any, any, any, any, any, any, any>)
       .model
     const bound = queryCore.boundOf(component)
-    // A component with `onPropsChange` saves the props its Model was derived from, unless they hold a secret.
+    // A component with `onPropsChange` saves its props, unless they hold a secret.
     const tracked = (component as unknown as Kernel.Runnable).onPropsChange !== undefined &&
       !holdsRedacted(component.props.ast)
     if (
@@ -116,8 +116,7 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
       const codec = jsonCodecOf(
         bound === undefined ? Schema.Struct({ model: schema }) : Schema.Struct({ model: schema, queries: bound.schema })
       )
-      // Props are saved beside the state, not in it: props that don't convert cost only the comparison, never the
-      // Model.
+      // Props that don't convert cost only the comparison, never the Model.
       const propsCodec = tracked ? jsonCodecOf(component.props) : undefined
       found = {
         redacted: false,
@@ -152,8 +151,7 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
   return found
 }
 
-// Runs an optional part of the state. A caller that can't `wait`, as a synchronous snapshot or restore, gets a
-// failure for one that doesn't complete synchronously, so the rest of the state doesn't wait on it.
+// Without `wait`, an optional part that doesn't complete synchronously fails, so the state stays synchronous.
 const optional = <A>(
   effect: Effect.Effect<A, SchemaIssue.Issue>,
   wait: boolean
