@@ -1,5 +1,5 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Effect, FileSystem, Layer, Option, Path, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -114,6 +114,44 @@ describe("Command help output", () => {
       [true, false, false]
     )
   })
+
+  it("populates defaultValue on structured FlagDoc and ArgDoc", () => {
+    const command = Command.make("app", {
+      port: Flag.Int("port").pipe(Flag.withDefault(8080)),
+      output: Argument.String("output").pipe(Argument.withDefault("out.txt"))
+    })
+    const help = toImpl(command).buildHelpDoc(["app"])
+
+    const portFlag = help.flags.find((f) => f.name === "port")
+    assert.isDefined(portFlag)
+    assert.isTrue(Option.isSome(portFlag!.defaultValue!))
+    assert.strictEqual((portFlag!.defaultValue as Option.Some<string>).value, "8080")
+
+    const outputArg = help.args?.[0]
+    assert.isDefined(outputArg)
+    assert.isTrue(Option.isSome(outputArg!.defaultValue!))
+    assert.strictEqual((outputArg!.defaultValue as Option.Some<string>).value, "out.txt")
+  })
+
+  it.effect("renders withDefault values in --help output", () =>
+    Effect.gen(function*() {
+      const command = Command.make("server", {
+        port: Flag.Int("port").pipe(
+          Flag.withDescription("Port to listen on"),
+          Flag.withDefault(8080)
+        ),
+        host: Argument.String("host").pipe(
+          Argument.withDefault("localhost")
+        )
+      })
+      const run = Command.runWith(command, { version: "1.0.0" })
+
+      yield* run(["--help"])
+
+      const helpText = (yield* TestConsole.logLines).join("\n")
+      expect(helpText).toContain("(default: 8080)")
+      expect(helpText).toContain("(default: localhost)")
+    }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders root command help", () =>
     Effect.gen(function*() {
@@ -474,7 +512,7 @@ describe("Command help output", () => {
         FLAGS
           --recursive, -r          Copy directories recursively
           --force, -f              Overwrite existing files
-          --buffer-size integer    Buffer size in KB
+          --buffer-size integer    Buffer size in KB (default: 64)
 
         INHERITED FLAGS
           --debug, -d          Enable debug logging
@@ -535,7 +573,7 @@ describe("Command help output", () => {
           mycli admin users list [flags]
 
         FLAGS
-          --format string    Output format (json, table, csv)
+          --format string    Output format (json, table, csv) (default: table)
           --active           Show only active users
           --verbose, -v      Show detailed information
 

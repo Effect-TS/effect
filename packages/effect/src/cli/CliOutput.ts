@@ -781,7 +781,10 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
       const nameType = `${coloredName} ${coloredType}`
 
       const optionalSuffix = arg.required ? "" : colors.dim(" (optional)")
-      const description = Option.getOrElse(arg.description, () => "") + optionalSuffix
+      const defaultSuffix = arg.defaultValue !== undefined && Option.isSome(arg.defaultValue)
+        ? colors.dim(` (default: ${arg.defaultValue.value})`)
+        : ""
+      const description = Option.getOrElse(arg.description, () => "") + optionalSuffix + defaultSuffix
 
       return {
         left: nameType,
@@ -798,9 +801,13 @@ const formatHelpDocImpl = (doc: HelpDoc, colors: ColorFunctions, options: HelpOp
     sections.push(renderTable(flags.map((flag) => {
       const names = [`--${flag.name}`, ...flag.aliases].map(colors.green).join(", ")
       const typePart = flag.type !== "boolean" ? ` ${colors.dim(flag.type)}` : ""
+      // Boolean flags don't show a default — `false` is always the implicit default.
+      const defaultSuffix = flag.type !== "boolean" && flag.defaultValue !== undefined && Option.isSome(flag.defaultValue)
+        ? colors.dim(` (default: ${flag.defaultValue.value})`)
+        : ""
       return {
         left: names + typePart,
-        right: Option.getOrElse(flag.description, () => "")
+        right: Option.getOrElse(flag.description, () => "") + defaultSuffix
       }
     })))
     sections.push("")
