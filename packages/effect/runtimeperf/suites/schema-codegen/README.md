@@ -22,9 +22,22 @@ boolean validation uses `is`.
 Each factory checks every input before timing. Workers validate the last result
 again after timing. Successful decodes must preserve the complete value; struct
 cases also check key order. Invalid decodes must contain ordinary failures and
-no defects. AOT source generation runs in a separate process, following the
-existing compiler benchmark suites, so its compiler is not loaded by the
-measurement process.
+no defects. AOT source generation runs once per revision per run in a separate
+process. Fresh measurement workers load that prepared module, so its compiler
+is not loaded by the measurement process.
+
+For early feedback while editing:
+
+```sh
+pnpm runtimeperf-compare schema-codegen --preset smoke --implementation effect-jit --quick --list
+pnpm runtimeperf-compare schema-codegen --preset smoke --implementation effect-jit --quick
+```
+
+The `smoke` preset selects nullable validation, numeric and length validation,
+large-struct decoding, large-record validation, and the custom-filter control.
+It includes both compilers unless narrowed with `--implementation`.
+Quick runs use three rounds with 100 ms measurement and 100 ms warmup by
+default. Their results are preliminary; confirm changes with the full suite.
 
 Run the suite:
 
@@ -43,6 +56,18 @@ The comparison copies the same fixtures into both revisions and alternates
 their order in fresh Node processes. Reports include raw measurements, resolved
 commits, the working-tree hash, and statistical classifications. They are saved
 under `tmp/runtimeperf/results/`.
+
+Progress and completed-case results appear during the run. Failures and
+interruptions preserve partial reports. To investigate only uncertain results
+from an earlier comparison, run fresh measurements with:
+
+```sh
+pnpm runtimeperf-compare --from-report tmp/runtimeperf/results/<report>.json --status inconclusive
+```
+
+The report supplies the selection, not old timings or revision settings.
+See the [tool guide](../../README.md#progress-partial-reports-and-reruns) for
+partial-report fields, additional selectors, and runner timing diagnostics.
 
 For a later simplification, use the committed optimization baseline as `--base`
 and leave the head as the working tree. For example, after committing that

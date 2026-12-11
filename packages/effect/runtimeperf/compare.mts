@@ -4,10 +4,11 @@ import os from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { materializeFixture } from "./materialize.mts"
+import { RunSession } from "./session.mts"
 import { analyzePairs } from "./stats.mts"
 import {
   aggregateMeasurements,
-  calibrateFixture,
+  commonUsage,
   comparePath,
   configPath,
   coverageSummary,
@@ -18,19 +19,19 @@ import {
   loadRegistry,
   makeRunId,
   materializePath,
-  measureFixture,
   parseArgs,
+  printPlan,
   printTable,
   relativeToRepo,
   repoRoot,
   reportPath,
   resolveDefaults,
   selectFixtures,
+  selectionMetadata,
   sha256,
   statsPath,
   utilsPath,
-  workerPath,
-  writeJson
+  workerPath
 } from "./utils.mts"
 import { applyWorktreeDiff, readWorktreeDiff } from "./worktree-diff.mts"
 
@@ -45,7 +46,7 @@ Options:
   --tier <0-3>
   --family <name>
   --fail-on-regression
-`
+${commonUsage}`
 
 const run = (command, args, options = {}) =>
   spawnSync(command, args, {
@@ -127,7 +128,7 @@ const worktreeState = () => {
   }
 }
 
-const main = () => {
+const main = async () => {
   const options = parseArgs(process.argv.slice(2), { compare: true })
   if (options.help) {
     process.stdout.write(usage)
@@ -136,87 +137,23 @@ const main = () => {
   const { config, fixtures } = loadRegistry()
   const selected = selectFixtures(fixtures, options, { effectOnly: true })
   const defaults = resolveDefaults(config, options)
+  printPlan(selected, defaults, options, true)
+  if (options.list) return
   const baseSha = resolveRef(options.base)
   const headSha = options.head === "worktree" ? resolveRef("HEAD") : resolveRef(options.head)
   const state = worktreeState()
   const runId = makeRunId()
-  const tmpRoot = join(repoRoot, "tmp", "runtimeperf", "worktrees")
-  mkdirSync(tmpRoot, { recursive: true })
-  const runRoot = mkdtempSync(join(tmpRoot, "run-"))
-  const worktrees = []
   const results = []
   const executionOrder = []
-
-  try {
-    const baseRoot = createWorktree(runRoot, "base", baseSha)
-    worktrees.push(baseRoot)
-    const headRoot = createWorktree(runRoot, "head", headSha)
-    worktrees.push(headRoot)
-    if (options.head === "worktree") applyWorktreeChanges(headRoot, state.untracked)
-
-    for (const fixture of selected) {
-      const baseFixturePath = materializeFixture(baseRoot, fixture)
-      const headFixturePath = materializeFixture(headRoot, fixture)
-      const baseCalibration = calibrateFixture(fixture, defaults, baseFixturePath)
-      const headCalibration = calibrateFixture(fixture, defaults, headFixturePath)
-      const batchSize = Math.max(baseCalibration.batchSize, headCalibration.batchSize)
-      const baseMeasurements = []
-      const headMeasurements = []
-
-      for (let round = 0; round < defaults.rounds; round++) {
-        const order = round % 2 === 0 ? ["base", "head"] : ["head", "base"]
-        for (const side of order) {
-          const measurement = side === "base"
-            ? measureFixture(fixture, defaults, batchSize, baseFixturePath)
-            : measureFixture(fixture, defaults, batchSize, headFixturePath)
-          ;(side === "base" ? baseMeasurements : headMeasurements).push(measurement)
-          executionOrder.push({ target: fixture.target, round: round + 1, side })
-        }
-      }
-
-      results.push({
-        fixture,
-        batchSize,
-        calibration: {
-          base: baseCalibration,
-          head: headCalibration
-        },
-        base: {
-          measurements: baseMeasurements,
-          aggregate: aggregateMeasurements(baseMeasurements)
-        },
-        head: {
-          measurements: headMeasurements,
-          aggregate: aggregateMeasurements(headMeasurements)
-        },
-        comparison: analyzePairs(
-          baseMeasurements.map((item) => item.nsPerOp),
-          headMeasurements.map((item) => item.nsPerOp),
-          {
-            iterations: defaults.bootstrapIterations,
-            seed: defaults.bootstrapSeed,
-            minImprovementPercent: defaults.minImprovementPercent,
-            maxRegressionPercent: defaults.maxRegressionPercent
-          }
-        )
-      })
-    }
-  } finally {
-    for (const worktree of worktrees.reverse()) {
-      removeWorktree(worktree)
-    }
-    rmSync(runRoot, { recursive: true, force: true })
-  }
-
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "comparison",
     runId,
     target: options.target ?? null,
-    filters: {
-      tier: options.tier ?? null,
-      family: options.family ?? null
-    },
+    filters: selectionMetadata(options),
+    profile: options.quick ? "quick" : "full",
+    preliminary: options.quick,
+    selectedTargets: selected.map((fixture) => fixture.target),
     config: defaults,
     base: {
       ref: options.base,
@@ -238,6 +175,7 @@ const main = () => {
     artifactMode: "repository",
     coverage: coverageSummary(selected),
     hashes: {
+      session: hashFile(new URL("./session.mts", import.meta.url)),
       compare: hashFile(comparePath),
       config: hashFile(configPath),
       materialize: hashFile(materializePath),
@@ -253,7 +191,92 @@ const main = () => {
     results
   }
   const path = reportPath(runId, options.target, "compare")
-  writeJson(path, report)
+  const session = new RunSession(report, path)
+  const worktrees = []
+  let runRoot
+  let failure
+  try {
+    session.progress("Preparing Git worktrees")
+    const [baseRoot, headRoot] = await session.time("worktrees", () => {
+      const tmpRoot = join(repoRoot, "tmp", "runtimeperf", "worktrees")
+      mkdirSync(tmpRoot, { recursive: true })
+      runRoot = mkdtempSync(join(tmpRoot, "run-"))
+      const baseRoot = createWorktree(runRoot, "base", baseSha)
+      worktrees.push(baseRoot)
+      const headRoot = createWorktree(runRoot, "head", headSha)
+      worktrees.push(headRoot)
+      if (options.head === "worktree") applyWorktreeChanges(headRoot, state.untracked)
+      return [baseRoot, headRoot]
+    })
+    for (const [index, fixture] of selected.entries()) {
+      const label = `[${index + 1}/${selected.length}] ${fixture.target}`
+      const baseFixturePath = materializeFixture(baseRoot, fixture)
+      const headFixturePath = materializeFixture(headRoot, fixture)
+      const pending = { fixture, calibration: {}, base: [], head: [] }
+      report.pending = pending
+      session.progress(`${label}: calibrating base`)
+      const baseCalibration = await session.calibrate(fixture, defaults, baseFixturePath)
+      pending.calibration.base = baseCalibration
+      session.progress(`${label}: calibrating head`)
+      const headCalibration = await session.calibrate(fixture, defaults, headFixturePath)
+      pending.calibration.head = headCalibration
+      const batchSize = Math.max(baseCalibration.batchSize, headCalibration.batchSize)
+      for (let round = 0; round < defaults.rounds; round++) {
+        const order = round % 2 === 0 ? ["base", "head"] : ["head", "base"]
+        for (const side of order) {
+          session.progress(`${label}: round ${round + 1}/${defaults.rounds}, ${side}`)
+          const measurement = await session.measure(
+            fixture,
+            defaults,
+            batchSize,
+            side === "base" ? baseFixturePath : headFixturePath
+          )
+          pending[side].push(measurement)
+          executionOrder.push({ target: fixture.target, round: round + 1, side })
+          session.checkpoint()
+        }
+      }
+      const comparison = analyzePairs(
+        pending.base.map((item) => item.nsPerOp),
+        pending.head.map((item) => item.nsPerOp),
+        {
+          iterations: defaults.bootstrapIterations,
+          seed: defaults.bootstrapSeed,
+          minImprovementPercent: defaults.minImprovementPercent,
+          maxRegressionPercent: defaults.maxRegressionPercent
+        }
+      )
+      results.push({
+        fixture,
+        batchSize,
+        calibration: pending.calibration,
+        base: { measurements: pending.base, aggregate: aggregateMeasurements(pending.base) },
+        head: { measurements: pending.head, aggregate: aggregateMeasurements(pending.head) },
+        comparison
+      })
+      delete report.pending
+      session.checkpoint()
+      session.log(
+        `${label}: ${comparison.deltaPercent.toFixed(2)}% (${comparison.status}${options.quick ? ", preliminary" : ""})`
+      )
+    }
+  } catch (error) {
+    failure = error
+    throw error
+  } finally {
+    try {
+      await session.time("cleanup", () => {
+        // Generated files belong to these worktrees and are removed with them.
+        for (const worktree of worktrees.reverse()) removeWorktree(worktree)
+        if (runRoot !== undefined) rmSync(runRoot, { recursive: true, force: true })
+      })
+    } catch (error) {
+      failure ??= error
+    } finally {
+      session.finish(failure)
+    }
+  }
+  if (failure) throw failure
   printTable(
     ["fixture", "base", "head", "delta", "ci low", "ci high", "status"],
     results.map((result) => [
@@ -273,8 +296,8 @@ const main = () => {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : error}\n`)
-  process.exitCode = 1
+  process.exitCode ||= 1
 }

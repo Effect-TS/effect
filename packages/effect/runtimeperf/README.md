@@ -86,6 +86,108 @@ Only `--fail-on-regression` turns a statistically classified regression into a
 non-zero comparison exit code. Worker, fixture, configuration and Git errors
 always fail.
 
+## Faster feedback while editing
+
+Preview the selection before starting a run. `--list` prints the cases, worker
+and preparation counts, and the configured warmup plus measurement budget. It
+does not create worktrees, compile modules, or run workers. Startup, preparation,
+and analysis add time to that budget; it is not a wall-clock completion estimate.
+
+```sh
+pnpm runtimeperf-compare schema-codegen --preset smoke --list
+```
+
+Use the `smoke` preset for a small representative selection from `schema-codegen`.
+It covers nullable unions, numeric and length checks, large struct construction,
+unconstrained records, and a custom-filter control. It contains 12 cases across
+both compilers, or six when selecting one implementation:
+
+```sh
+pnpm runtimeperf-compare schema-codegen --preset smoke --implementation effect-jit --quick
+```
+
+`--quick` defaults to three rounds, 100 ms measurement and 100 ms warmup per
+worker. Explicit timing options override those values. The selection is never
+silently reduced by `--quick`; combine it with a preset, family, implementation,
+or individual case. It works with both `runtimeperf` and `runtimeperf-compare`.
+
+Quick results are **preliminary**, including their statistical classifications.
+Use them to investigate an edit, then run a fresh full comparison before drawing
+a performance conclusion. `--quick` cannot be combined with `--fail-on-regression`.
+The full profile retains the configured defaults and is used when `--quick` is
+absent. Both profiles use sequential workers, fresh processes, fixture validation,
+and the same batch-size and ordering rules.
+
+```sh
+pnpm runtimeperf-compare schema-codegen --fail-on-regression
+```
+
+## Progress, partial reports, and reruns
+
+Both commands print the active case and round with elapsed time to standard
+error, and print each case's result as soon as its measurements finish. The
+final table goes to standard output. The report path is printed at startup.
+
+Reports are checkpointed with atomic replacement after worker results and case
+completion. A late failure preserves earlier results and any measurements for
+the active case. Ctrl-C or SIGTERM stops the active child process, saves an
+interrupted report, and cleans up temporary artifacts and comparison worktrees.
+Forced termination such as SIGKILL cannot run cleanup; the latest checkpoint
+remains, potentially with `status: "running"`.
+
+Report version 2 adds:
+
+- `status`: `running`, `complete`, `failed`, or `interrupted`, plus `complete`;
+- `profile` and `preliminary`, to distinguish quick feedback from full runs;
+- `selectedTargets`, completed `results`, and `pending` raw data for an unfinished case/scenario;
+- the active stage, elapsed time, and an error when one occurs;
+- phase timings, worker counts, and generated-artifact hashes.
+
+Only completed cases appear in `results`. Pending observations are preserved for
+inspection and are not classified as a completed comparison.
+
+Use a saved report to select cases for **fresh measurements**:
+
+```sh
+pnpm runtimeperf-compare --from-report tmp/runtimeperf/results/<report>.json --status regression,inconclusive
+pnpm runtimeperf-compare --from-report tmp/runtimeperf/results/<report>.json --status unfinished
+pnpm runtimeperf --from-report tmp/runtimeperf/results/<single-report>.json
+```
+
+The default status selection is `all`. `improvement`, `regression`, and
+`inconclusive` apply to comparison reports; `unfinished` selects planned cases
+without completed results. Existing version 1 reports also support rerunning
+their recorded cases. Additional case/family/implementation/preset filters
+intersect the report selection. A removed case is reported as an error.
+
+`--from-report` reuses only the selection. It does **not** reuse timings, resume
+partial rounds, or inherit old refs and timing settings. Comparisons still
+default to current `HEAD` versus the working tree; pass `--base` and `--head`
+explicitly when comparing other revisions. Reruns use the full profile unless
+`--quick` is provided again. Report paths can be absolute or relative to the
+repository root. Each rerun writes a new report and leaves the original intact.
+
+## Preparation and runner overhead
+
+Ahead-of-time compiler fixtures declare a preparation script. The runner invokes
+it once per fixture module per revision per run. Fresh workers load that generated
+module instead of compiling it again. Generated files stay inside the target
+package so package imports resolve against the intended revision. No prepared
+files or measured baseline timings are reused across runs.
+
+Reports record preparation counts and hashes of the generator and generated
+module. `timings.phasesMs` records worktree setup (comparisons), preparation,
+calibration workers, measurement workers, and comparison cleanup. `otherMs`
+accounts for work outside those phases, such as reporting and analysis.
+
+`timings.workerMs` breaks down successful workers into fixture setup, calibration,
+warmup plus measurement, and final validation. `processOverheadMs` estimates the
+remaining time around successful worker invocations, including process startup
+and output handling. These worker figures are **inside** the worker phase totals;
+do not add them to those totals. Each measurement also retains Tinybench's
+`totalTimeMs`, excluding warmup. This instrumentation runs outside the timed
+benchmark callback.
+
 Reports are written under `tmp/runtimeperf/results/`. Temporary Git worktrees
 are created under `tmp/runtimeperf/worktrees/` and removed in `finally`.
 
@@ -99,6 +201,18 @@ are created under `tmp/runtimeperf/worktrees/` and removed in `finally`.
 - input size;
 - implementation;
 - a shared scenario name for cross-library comparisons.
+
+A suite can define `presets`, an object mapping names to arrays of case names or
+shared scenario names. Selecting a scenario includes its implementations unless
+another filter narrows them. For example:
+
+```json
+{
+  "name": "example",
+  "presets": { "smoke": ["example-small-valid", "custom-control-effect"] },
+  "fixtures": []
+}
+```
 
 The `schema` suite is Effect-only and retains targeted diagnostics for scaling,
 template literals, unions, records, transformations, optional properties,
@@ -226,6 +340,15 @@ type RuntimePerfCaseFactory = () => RuntimePerfCase
 Construct schemas, steady-state adapters and deterministic inputs in the
 factory. Cold fixtures deliberately construct them inside `run`. A fixture
 must measure one named operation, perform no I/O and return no Promise.
+
+For setup shared across fresh workers, a fixture group can declare
+`"prepare": "generate.mts"`, relative to the fixture module. The runner executes
+`node <script> <output-file>` once and passes the absolute output path to workers
+through `EFFECT_RUNTIMEPERF_PREPARED`. Fixtures must explicitly load that file.
+The three ahead-of-time suites use this contract and retain a preparation
+fallback for direct imports outside the runner. Preparation is outside measured
+operations; cold-operation fixtures should keep their intended construction
+work inside `run`.
 
 ## Validation
 

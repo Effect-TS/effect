@@ -245,6 +245,16 @@
     },
     {
       "name": "schema-codegen",
+      "presets": {
+        "smoke": [
+          "schema-codegen-nullable-is",
+          "schema-codegen-numeric-is",
+          "schema-codegen-length-is",
+          "schema-codegen-prefix-large-decode",
+          "schema-codegen-record-256-is",
+          "schema-codegen-custom-is"
+        ]
+      },
       "fixtures": [
         {
           "file": "suites/schema-codegen/fixtures/jit.ts",
@@ -525,6 +535,7 @@
         },
         {
           "file": "suites/schema-codegen/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 1,
             "implementation": "effect-aot",
@@ -2832,6 +2843,7 @@
         },
         {
           "file": "suites/moltar/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 2,
             "family": "moltar-parse-safe",
@@ -3044,6 +3056,7 @@
         },
         {
           "file": "suites/moltar/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 2,
             "family": "moltar-assert-loose",
@@ -3736,6 +3749,7 @@
         },
         {
           "file": "suites/compiler-rebuild/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 1,
             "family": "aot",
