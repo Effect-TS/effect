@@ -5,9 +5,10 @@
  *
  * Follows RFC 4180 with a configurable delimiter. Cells are strings, and
  * whitespace and empty cells are kept as they are. Quoted fields can contain
- * delimiters, line breaks and doubled quotes. Decoders accept LF, CRLF and CR
- * line endings and strip a leading BOM. Schema adapters convert cells to and
- * from typed values.
+ * delimiters, line breaks and doubled quotes, and decoders can read quotes
+ * escaped with another character. Decoders accept LF, CRLF and CR line endings
+ * and strip a leading BOM. Schema adapters convert cells to and from typed
+ * values.
  *
  * @stability unstable
  * @since 4.1.0
@@ -83,6 +84,12 @@ export type Row = ReadonlyArray<string>
  *
  * - `delimiter`: a single character other than a quote or line break. Defaults
  *   to `","`.
+ * - `escape`: the character that escapes a quote inside a quoted field, a
+ *   single character other than the delimiter or a line break. Defaults to
+ *   `"\""`, where a quote is escaped by doubling it. With another character,
+ *   such as `"\\"`, only that character followed by a quote is an escape; it
+ *   is kept as is before any other character, so a quoted cell cannot end
+ *   with it, and a doubled quote is a syntax error.
  * - `maxRecordSize`: the maximum record length in UTF-16 code units, including
  *   quotes and delimiters but not the record separator. Defaults to 1 MiB;
  *   `Infinity` disables the limit.
@@ -99,6 +106,7 @@ export type Row = ReadonlyArray<string>
  */
 export interface DecodeOptions {
   readonly delimiter?: string | undefined
+  readonly escape?: string | undefined
   readonly maxRecordSize?: number | undefined
   readonly ignoreEmptyLines?: boolean | undefined
   readonly headers?: boolean | undefined
@@ -185,16 +193,25 @@ const checkDelimiter = (delimiter: string): string => {
   return delimiter
 }
 
+const checkEscape = (escape: string, delimiter: string): string => {
+  if (escape.length !== 1 || escape === delimiter || escape === "\r" || escape === "\n") {
+    throw new Error(`Csv: escape must be one character other than the delimiter or a line break, got ${escape}`)
+  }
+  return escape
+}
+
 const QUOTE = 34
 const CR = 13
 const LF = 10
 
 // Parser states. QUOTE_IN_QUOTED follows a quote inside a quoted field, which
-// either closes the field or starts an escaped quote.
+// either closes the field or, when quotes escape themselves, starts an escaped
+// quote. ESCAPE_IN_QUOTED follows another escape character.
 const FIELD_START = 0
 const UNQUOTED = 1
 const QUOTED = 2
 const QUOTE_IN_QUOTED = 3
+const ESCAPE_IN_QUOTED = 4
 
 interface Parsed {
   readonly cells: Row
@@ -204,6 +221,7 @@ interface Parsed {
 
 class Parser {
   readonly delimiter: number
+  readonly escape: string
   readonly maxRecordSize: number
   readonly ignoreEmptyLines: boolean
 
@@ -222,8 +240,9 @@ class Parser {
   // Quoted content ended with a CR, so a leading LF does not start a new line.
   quotedCR = false
 
-  constructor(delimiter: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
+  constructor(delimiter: string, escape: string, maxRecordSize: number, ignoreEmptyLines: boolean) {
     this.delimiter = delimiter.charCodeAt(0)
+    this.escape = escape
     this.maxRecordSize = maxRecordSize
     this.ignoreEmptyLines = ignoreEmptyLines
   }
@@ -272,6 +291,7 @@ class Parser {
   feed(text: string, out: Array<Parsed>): void {
     const length = text.length
     const delimiter = this.delimiter
+    const escape = this.escape.charCodeAt(0)
     let i = 0
     if (length > 0 && !this.started) {
       this.started = true
@@ -329,23 +349,46 @@ class Parser {
         continue
       }
       if (state === QUOTED) {
-        const end = text.indexOf("\"", i)
-        const j = end === -1 ? length : end
+        let j: number
+        if (escape === QUOTE) {
+          const end = text.indexOf("\"", i)
+          j = end === -1 ? length : end
+        } else {
+          j = i
+          while (j < length) {
+            const c = text.charCodeAt(j)
+            if (c === QUOTE || c === escape) break
+            j++
+          }
+        }
         if (j > i) {
           field += text.slice(i, j)
           this.countLines(text, i, j)
         }
-        if (end === -1) {
+        if (j === length) {
           i = j
           break
         }
-        state = QUOTE_IN_QUOTED
+        state = text.charCodeAt(j) === QUOTE ? QUOTE_IN_QUOTED : ESCAPE_IN_QUOTED
         i = j + 1
+        continue
+      }
+      if (state === ESCAPE_IN_QUOTED) {
+        // Only a quote is escaped; before anything else the escape character is
+        // kept and the next character is read as quoted content.
+        if (text.charCodeAt(i) === QUOTE) {
+          field += "\""
+          i++
+        } else {
+          field += this.escape
+        }
+        state = QUOTED
+        this.quotedCR = false
         continue
       }
       // QUOTE_IN_QUOTED
       const c = text.charCodeAt(i)
-      if (c === QUOTE) {
+      if (c === QUOTE && escape === QUOTE) {
         field += "\""
         state = QUOTED
         this.quotedCR = false
@@ -373,7 +416,9 @@ class Parser {
   }
 
   end(out: Array<Parsed>): void {
-    if (this.state === QUOTED) throw this.fail("Syntax", "Unterminated quoted field")
+    if (this.state === QUOTED || this.state === ESCAPE_IN_QUOTED) {
+      throw this.fail("Syntax", "Unterminated quoted field")
+    }
     if (this.size > 0 || this.cells.length > 0) {
       this.cells.push(this.field)
       this.field = ""
@@ -397,6 +442,7 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   Done
 > => {
   const delimiter = checkDelimiter(options?.delimiter ?? ",")
+  const escape = checkEscape(options?.escape ?? "\"", delimiter)
   const maxRecordSize = options?.maxRecordSize ?? defaultMaxRecordSize
   if (!(maxRecordSize > 0)) {
     throw new Error(`Csv: maxRecordSize must be positive, got ${maxRecordSize}`)
@@ -405,7 +451,7 @@ const decodeRecords = <IE, Done>(options: DecodeOptions | undefined): Channel.Ch
   const useHeaders = options?.headers === true
   return Channel.fromTransform((upstream, _scope) =>
     Effect.sync(() => {
-      const parser = new Parser(delimiter, maxRecordSize, ignoreEmptyLines)
+      const parser = new Parser(delimiter, escape, maxRecordSize, ignoreEmptyLines)
       let headers: Row | undefined
       // Plain assignment is faster than `Object.fromEntries`, but a `__proto__`
       // header would set the prototype instead of a property.

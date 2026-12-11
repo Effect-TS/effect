@@ -87,12 +87,30 @@ describe("Csv", () => {
       }
     }))
 
+  it.effect("decodes quotes escaped with another character", () =>
+    Effect.gen(function*() {
+      const text = "\"a\\\"b\",\"c\\d\",\"\",\"e\\\\\"\"\r\n\"x\\\"\r\ny\",z\r\n"
+      for (let i = 0; i <= text.length; i++) {
+        assert.deepStrictEqual(yield* run([text.slice(0, i), text.slice(i)], Csv.decodeString({ escape: "\\" })), [
+          ["a\"b", "c\\d", "", "e\\\""],
+          ["x\"\r\ny", "z"]
+        ])
+      }
+      for (const [text, line] of [["\"a\r\\\nb\"\n\"c\"\"d\"", 4], ["\"a\\", 1]] as const) {
+        const error = yield* Effect.flip(run([text], Csv.decodeString({ escape: "\\" })))
+        assert.deepStrictEqual([error.kind, error.line], ["Syntax", line])
+      }
+    }))
+
   it("rejects invalid options at construction", () => {
     for (const delimiter of ["", ";;", "\"", "\n", "\r"]) {
       assert.throws(() => Csv.decodeString({ delimiter }))
       assert.throws(() => Csv.encodeString({ delimiter }))
     }
     assert.throws(() => Csv.decodeString({ maxRecordSize: 0 }))
+    for (const escape of ["", "\\\\", ",", "\n", "\r"]) {
+      assert.throws(() => Csv.decodeString({ escape }))
+    }
     assert.throws(() => Csv.encodeString({ headers: true }))
     const Tuple = Schema.Tuple([Schema.String])
     assert.throws(() => Csv.encodeSchemaString(Tuple)({ headers: true }))
