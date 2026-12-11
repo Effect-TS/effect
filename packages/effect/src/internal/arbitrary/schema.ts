@@ -1023,9 +1023,16 @@ function numberSample(
 }
 
 /** @internal */
-export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<S["Type"]> {
+export function compile<S extends Schema.Constraint>(
+  schema: S,
+  onBefore?: (
+    ast: SchemaAST.AST,
+    recur: (child: SchemaAST.AST) => Model.Generator<unknown>
+  ) => Model.Generator<unknown> | undefined
+): Model.Compiled<S["Type"]> {
   const rootAst = SchemaAST.toType(schema.ast)
   const cache = new WeakMap<SchemaAST.AST, Map<FilterConstraint | undefined, Model.Compiled<any>>>()
+  const overridden = new WeakSet<Model.Compiled<any>>()
   const nodes: Array<Model.Compiled<any>> = []
   const suspendBodies = new Map<Model.Compiled<any>, Model.Compiled<any>>()
   const pending: Array<() => void> = []
@@ -1065,11 +1072,25 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     entries.set(inherited, placeholder)
     nodes.push(placeholder)
     pending.push(() => {
+      const replacement = onBefore?.(ast, (child) => {
+        const compiled = recur(SchemaAST.toType(child), path)
+        return {
+          sources: [compiled],
+          get minCost() {
+            return compiled.minCost
+          },
+          generate: (state) => compiled.generate(state)
+        }
+      })
+      if (replacement !== undefined) overridden.add(placeholder)
       const checks = collectChecks(ast.checks, inherited)
       const baseAst = ast.checks === undefined ? ast : SchemaAST.replaceChecks(ast, undefined)
-      const base = compileBase(baseAst, path, checks.constraint)
+      const base = replacement === undefined
+        ? compileBase(baseAst, path, checks.constraint)
+        : Model.makeCompiled(replacement.sources ?? [], () => replacement.minCost, replacement.generate)
       if (baseAst._tag === "Suspend") {
-        const body = base.dependencies[0]
+        const body = replacement === undefined ? base.dependencies[0] : base
+        if (replacement !== undefined) nodes.push(body)
         placeholder.dependencies = [body]
         placeholder.computeMinCost = () => {
           if (body.minCost === infinity) return infinity
@@ -1522,14 +1543,15 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     })
     const compileIndexedValue = (type: SchemaAST.AST, schemaKey: PropertyKey) => {
       const valuePath = [...path, schemaKey]
-      const compiled = recurAt(type, path, schemaKey)
+      const value = recur(type, valuePath)
+      const compiled = atPath(value, schemaKey)
       // Scalar specializations have no recursive dependencies and keep the same minimum cost.
       const candidates = type._tag === "String" || type._tag === "Number" || type._tag === "BigInt"
         ? constrainedIndexes.filter(({ index }) => index.type !== type && index.type._tag === type._tag)
         : []
       const specializations = new Map<string, Model.Compiled<any>>()
       const forKey = (propertyKey: PropertyKey): Model.Compiled<any> => {
-        if (candidates.length === 0) return compiled
+        if (candidates.length === 0 || overridden.has(value)) return compiled
         const input = { [propertyKey]: undefined }
         const matching = candidates.filter(({ index }) =>
           SchemaAST.getIndexSignatureKeys(input, index.parameter).length > 0
@@ -1558,11 +1580,17 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
         forKey
       }
     }
-    const properties = ast.propertySignatures.map((property) => ({
-      property,
-      optional: SchemaAST.isOptional(property.type),
-      compiled: compileIndexedValue(property.type, property.name).forKey(property.name)
-    }))
+    const properties = ast.propertySignatures.map((property) => {
+      const value = compileIndexedValue(property.type, property.name)
+      const field = { property, optional: SchemaAST.isOptional(property.type), compiled: value.compiled }
+      if (constrainedIndexes.length > 0) {
+        // The child's hook must run before choosing a scalar specialization.
+        pending.push(() => {
+          field.compiled = value.forKey(property.name)
+        })
+      }
+      return field
+    })
     const propertyNames = new Set<PropertyKey>(
       properties.map(({ property }) =>
         typeof property.name === "symbol" ? property.name : globalThis.String(property.name)
