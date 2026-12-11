@@ -4025,6 +4025,17 @@ export const timeout: {
 )
 
 /** @internal */
+export const TimeoutMetadata: Context.Reference<Effect.TimeoutMetadata> = Context.Reference<Effect.TimeoutMetadata>(
+  "effect/Effect/TimeoutMetadata",
+  { defaultValue: () => ({ deadline: Infinity, remaining: succeed(Duration.infinity) }) }
+)
+
+const makeTimeoutMetadata = (deadline: number): Effect.TimeoutMetadata => ({
+  deadline,
+  remaining: clockWith((clock) => succeed(Duration.millis(Math.max(0, deadline - clock.currentTimeMillisUnsafe()))))
+})
+
+/** @internal */
 export const timeoutOption: {
   (
     duration: Duration.Input
@@ -4041,10 +4052,14 @@ export const timeoutOption: {
     self: Effect.Effect<A, E, R>,
     duration: Duration.Input
   ): Effect.Effect<Option.Option<A>, E, R> =>
-    raceFirst(
-      asSome(self),
-      as(sleep(duration), Option.none())
-    )
+    clockWith((clock) => {
+      const decoded = Duration.fromInputUnsafe(duration)
+      const deadline = clock.currentTimeMillisUnsafe() + Duration.toMillis(decoded)
+      return raceFirst(
+        asSome(provideService(self, TimeoutMetadata, makeTimeoutMetadata(deadline))),
+        as(sleep(decoded), Option.none())
+      )
+    })
 )
 
 /** @internal */
