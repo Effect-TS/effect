@@ -391,12 +391,23 @@ describe("Context", () => {
     const largeOther = Context.makeUnsafe<never>(new Map(otherKeys.map((key, i) => [key.key, i])))
     const provided = Context.merge(Context.add(Context.empty(), C, 3), large)
 
-    it("preserves identity for self and contained merges, and right-hand values for -0 and undefined", () => {
+    it("shares storage on self and contained merges with distinct identity, and handles -0 and undefined", () => {
       const overlaid = Context.add(large, A, 1)
-      strictEqual(Context.merge(large, large), large)
-      strictEqual(Context.merge(overlaid, overlaid), overlaid)
-      strictEqual(Context.merge(provided, large), provided)
-      strictEqual(Context.merge(overlaid, large), overlaid)
+      for (
+        const [left, right] of [
+          [large, large],
+          [overlaid, overlaid],
+          [provided, large],
+          [overlaid, large]
+        ] as const
+      ) {
+        const merged = Context.merge(left, right)
+        assertFalse(merged === left)
+        const leftInternals = left as unknown as ContextInternals
+        strictEqual((merged as unknown as ContextInternals).base, leftInternals._flat ?? leftInternals.base)
+        assertTrue(Context.hasSameCache(left, merged))
+        deepStrictEqual([...merged.mapUnsafe], [...left.mapUnsafe])
+      }
 
       const changed = Context.makeUnsafe<never>(
         new Map(largeKeys.map((key, i) => [key.key, i === largeKeys.length - 1 ? -1 : i]))
@@ -495,9 +506,10 @@ describe("Context", () => {
         Effect.gen(function*() {
           const S = Context.Service<object>("ContextTest/MergeGc")
           const next = {}
-          const [refPre42, refShared, mergedPre42, mergedShared] = (() => {
+          const [refPre42, refShared, refShadowedSelf, mergedPre42, mergedShared, mergedShadowedSelf] = (() => {
             const oldPre42 = {}
             const oldShared = {}
+            const oldShadowed = {}
             const pre42Base = new Map<string, unknown>([[S.key, oldPre42], [A.key, 1]])
             const pre42 = {
               "~effect/Context": { _Services: (x: never) => x },
@@ -513,20 +525,25 @@ describe("Context", () => {
             const sharedBase = Context.makeUnsafe<never>(
               new Map<string, unknown>([[S.key, oldShared], ...large.mapUnsafe])
             )
+            const shadowed = Context.add(Context.make(S, oldShadowed), S, next)
             return [
               new WeakRef(oldPre42),
               new WeakRef(oldShared),
+              new WeakRef(oldShadowed),
               Context.merge(pre42, Context.make(S, next)),
-              Context.merge(sharedBase, Context.add(sharedBase, S, next))
+              Context.merge(sharedBase, Context.add(sharedBase, S, next)),
+              Context.merge(shadowed, shadowed)
             ] as const
           })()
 
           yield* collectGarbage
           strictEqual(refPre42.deref(), undefined)
           strictEqual(refShared.deref(), undefined)
+          strictEqual(refShadowedSelf.deref(), undefined)
           strictEqual(Context.getUnsafe(mergedPre42, S), next)
           strictEqual(Context.getUnsafe(mergedPre42, A), 1)
           strictEqual(Context.getUnsafe(mergedShared, S), next)
+          strictEqual(Context.getUnsafe(mergedShadowedSelf, S), next)
 
           // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
           const legacyBase = new Map<string, unknown>([[A.key, 1]])
@@ -540,7 +557,14 @@ describe("Context", () => {
             mapUnsafe: legacyBase
           } as any
           legacy.cacheRoot = legacy
-          for (const start of [mergedPre42, Context.merge(legacy, legacy), Context.merge(legacy, Context.make(A, 1))]) {
+          for (
+            const start of [
+              mergedPre42,
+              Context.merge(legacy, legacy),
+              Context.merge(legacy, Context.make(A, 1)),
+              Context.merge(legacy, Context.empty())
+            ]
+          ) {
             let derived: Context.Context<never> = start
             for (let i = 0; i < 9; i++) {
               derived = Context.add(derived, Context.Service<number>(`ContextTest/Pre42Depth${i}`), i)

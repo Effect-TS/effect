@@ -1,6 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
 import { assertExitFailure } from "@effect/vitest/utils"
 import {
+  Cache,
   Cause,
   Clock,
   Context,
@@ -5923,6 +5924,8 @@ describe("Effect", () => {
 
         const selfProvide = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
           Effect.provideContext(effect, ctx)
+        const directMerge = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
+          Effect.updateContext(effect, (input) => Context.merge(input, ctx))
         const identityUpdate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.updateContext(effect, (ctx) => ctx)
         const emptyProvide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -5934,11 +5937,25 @@ describe("Effect", () => {
 
         for (const mode of ["succeed", "fail", "interrupt"] as const) {
           assert.deepStrictEqual(yield* observe(selfProvide, mode), ["Info", "Info"])
+          assert.deepStrictEqual(yield* observe(directMerge, mode), ["Info", "Info"])
           assert.deepStrictEqual(yield* observe(identityUpdate, mode), ["Error", "Error"])
           assert.deepStrictEqual(yield* observe(emptyProvide, mode), ["Error", "Error"])
           assert.deepStrictEqual(yield* observe(sameSet, mode), ["Error", "Error"])
           assert.deepStrictEqual(yield* observe(identityService, mode), ["Error", "Error"])
         }
+
+        // Public Cache.lookup wraps lookup with updateContext + Context.merge on the captured context.
+        const cacheState = yield* Effect.scoped(
+          Effect.gen(function*() {
+            const cache = yield* Cache.make({
+              capacity: 1,
+              lookup: (_: number) => Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error")
+            })
+            yield* cache.lookup(0)
+            return yield* readState
+          })
+        )
+        assert.deepStrictEqual(cacheState, ["Info", "Info"])
       }))
 
     it.effect("updates a Context.Service until the scope closes", () =>

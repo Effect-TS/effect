@@ -595,6 +595,21 @@ const overlayShadowsBase = (overlay: Overlay | undefined, base: ReadonlyMap<stri
   return false
 }
 
+// Fresh Context wrapper sharing `self`'s immutable storage and cache root so
+// callers like `Effect.updateContext` still observe a distinct Context identity
+// for exit restoration without copying the underlying map.
+const cloneContext = (
+  self: ContextImpl<any>,
+  selfBase: ReadonlyMap<string, any>,
+  maxDepth: number,
+  cacheRoot: CacheRoot | undefined
+): Context<any> =>
+  self.overlay === undefined
+    ? makeFlat(cacheRoot, selfBase, maxDepth)
+    : self._flat !== undefined
+    ? makeFlat(cacheRoot, self._flat, maxDepth)
+    : makeOverlay(cacheRoot, selfBase, self.overlay, self.depth, maxDepth)
+
 const tryMergeOverlay = (
   self: ContextImpl<any>,
   selfBase: ReadonlyMap<string, any>,
@@ -629,7 +644,7 @@ const tryMergeOverlay = (
   else forEachOverlay(thatOverlay, push)
   if (!ok) return undefined
   return overlay === self.overlay
-    ? self
+    ? cloneContext(self, selfBase, maxDepth, cacheRoot)
     : makeOverlay(cacheRoot, selfBase, overlay!, depth, maxDepth)
 }
 
@@ -665,7 +680,7 @@ const mergeEntries = (
         mergeEntries(self, selfBase, undefined, thatOverlay, maxDepth, cacheRoot)
     }
     forEachOverlay(thatOverlay, set)
-    return map === undefined ? self : makeFlat(cacheRoot, map, maxDepth)
+    return map === undefined ? cloneContext(self, selfBase, maxDepth, cacheRoot) : makeFlat(cacheRoot, map, maxDepth)
   }
   const map = copyMap(self)
   const set = (value: unknown, key: string) => {
@@ -819,12 +834,6 @@ export const hasSameCache = <Services, Services2>(
   self: Context<Services>,
   that: Context<Services2>
 ): boolean => (self as ContextImpl<Services>).cacheRoot === (that as ContextImpl<Services2>).cacheRoot
-
-/** @internal */
-export const isEmpty = (self: Context<any>): boolean => {
-  const impl = self as ContextImpl<any>
-  return impl.overlay === undefined && (impl.base ?? impl.mapUnsafe).size === 0
-}
 
 /**
  * Checks whether the provided argument is a `Context`.
@@ -1446,7 +1455,6 @@ export const merge: {
   const impl = self as ContextImpl<Services>
   const selfBase = impl.base ?? impl.mapUnsafe
   if (impl.overlay === undefined && selfBase.size === 0) return that as any
-  if (self === (that as any)) return self as any
   const thatImpl = that as any as ContextImpl<R1>
   const thatBase = thatImpl.base ?? thatImpl.mapUnsafe
   if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
@@ -1455,8 +1463,16 @@ export const merge: {
   // retain replaced services.
   const cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
 
+  if (self === (that as any)) {
+    return (
+      impl.overlay === undefined || impl._flat !== undefined || !overlayShadowsBase(impl.overlay, selfBase)
+        ? cloneContext(impl, selfBase, maxDepth, cacheRoot)
+        : makeFlat(cacheRoot, copyMap(impl), maxDepth)
+    ) as any
+  }
+
   if (selfBase === thatBase && !overlayShadowsBase(impl.overlay, selfBase)) {
-    if (thatImpl.overlay === undefined) return self as any
+    if (thatImpl.overlay === undefined) return cloneContext(impl, selfBase, maxDepth, cacheRoot) as any
     return (tryMergeOverlay(impl, selfBase, undefined, thatImpl.overlay, maxDepth, cacheRoot) ??
       mergeEntries(impl, selfBase, undefined, thatImpl.overlay, maxDepth, cacheRoot)) as any
   }
