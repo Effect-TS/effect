@@ -136,13 +136,12 @@ export interface Equal extends Hash.Hash {
  * `[Equal.symbol]` method; if only one operand implements `Equal`, the result
  * is `false`.
  *
- * Dates compare by ISO string, RegExps compare by string representation,
- * arrays compare element-by-element (holes differ from `undefined`), Maps and
- * Sets compare entries order-independently, and plain objects compare
- * enumerable keys recursively. `URLSearchParams`, `Headers`, and `FormData`
- * also compare their entries in order. Functions, DOM nodes, and DOM ranges
- * without an `Equal` implementation compare by reference. Circular structures
- * use coinductive equality.
+ * Dates compare by ISO string, RegExps and `URLSearchParams` compare by
+ * string representation, arrays compare element-by-element (a hole differs
+ * from `undefined`), Maps and Sets compare entries order-independently, and
+ * plain objects compare enumerable keys recursively. Functions, DOM nodes, DOM
+ * ranges, `Headers`, and `FormData` without an `Equal` implementation
+ * compare by reference. Circular structures use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual
@@ -154,6 +153,10 @@ export interface Equal extends Hash.Hash {
  *   mutated after their first comparison.**
  * - Map and Set entries are matched within groups of equal hashes, so they
  *   are O(n) for well-distributed hashes and O(n²) when every hash collides.
+ * - Only state reachable through properties is compared. Values that keep it
+ *   elsewhere, such as `Promise`, `Blob`, or classes with `#private`
+ *   fields, can compare equal when their contents differ. Implement `Equal`
+ *   or use {@link byReference} for them.
  *
  * **Example** (Comparing values)
  *
@@ -333,69 +336,22 @@ function compareTypedArrays(self: Uint8Array, that: Uint8Array): boolean {
   return true
 }
 
-function webEntries(u: object): (() => Iterator<unknown>) | undefined {
-  for (let p = Object.getPrototypeOf(u); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
-    if (
-      typeof tag === "string" &&
-      /^(URLSearchParams|Headers|FormData)$/.test(tag) &&
-      Object.hasOwn(p, "append")
-    ) {
-      const entries = Object.getOwnPropertyDescriptor(p, "entries")?.value
-      if (typeof entries === "function") {
-        try {
-          entries.call(u)
-          return entries
-        } catch {
-          return
-        }
-      }
-    }
-  }
-}
-
-function compareIterators(a: Iterator<unknown>, b: Iterator<unknown>): boolean {
-  for (;;) {
-    const x = a.next()
-    const y = b.next()
-    if (x.done || y.done) return !!x.done === !!y.done
-    if (!compareBoth(x.value, y.value)) return false
-  }
-}
-
 function compareRecords(
   self: Record<PropertyKey, unknown>,
   that: Record<PropertyKey, unknown>
 ): boolean {
-  const selfKind = webEntries(self)
-  const thatKind = webEntries(that)
-  if (selfKind !== thatKind) {
-    return false
-  }
   const selfKeys = getAllObjectKeys(self)
   const thatKeys = getAllObjectKeys(that)
   const thatIsSet = thatKeys instanceof Set
   if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) {
     return false
   }
-  let entriesA = selfKind
-  let entriesB = thatKind
   for (const key of selfKeys) {
-    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key))) {
+    if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) {
       return false
-    }
-    const a = self[key]
-    const b = that[key]
-    if (!compareBoth(a, b)) {
-      return false
-    }
-    if (selfKind && key === "entries" && typeof a === "function" && typeof b === "function") {
-      entriesA = a as () => Iterator<unknown>
-      entriesB = b as () => Iterator<unknown>
     }
   }
-  // These keep their entries in internal slots.
-  return !entriesA || compareIterators(entriesA.call(self), entriesB!.call(that))
+  return true
 }
 
 // Match items one-to-one within equal-hash groups.

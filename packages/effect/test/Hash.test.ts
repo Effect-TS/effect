@@ -297,36 +297,6 @@ describe("Hash", () => {
     }
   })
 
-  it("hashes equal FormData, URLSearchParams, and Headers consistently", () => {
-    const formData = (entries: ReadonlyArray<readonly [string, string | File]>) => {
-      const fd = new FormData()
-      for (const [k, v] of entries) fd.append(k, v)
-      return fd
-    }
-    const file = new File(["hello"], "a.txt", { type: "text/plain" })
-
-    for (
-      const [a, b] of [
-        [new FormData(), new FormData()],
-        [formData([["a", "1"], ["a", "2"]]), formData([["a", "1"], ["a", "2"]])],
-        [formData([["f", file]]), formData([["f", file]])],
-        [new URLSearchParams(), new URLSearchParams()],
-        [new URLSearchParams("a=1&b=2"), new URLSearchParams("a=1&b=2")],
-        [new Headers(), new Headers()],
-        [new Headers([["X-A", "1"], ["X-B", "2"]]), new Headers([["x-b", "2"], ["x-a", "1"]])],
-        [
-          new Headers([["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]]),
-          new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]])
-        ]
-      ]
-    ) {
-      assert.strictEqual(Hash.hash(a), Hash.hash(b))
-    }
-
-    const custom = Object.assign(new URLSearchParams("a=1"), { [Hash.symbol]: () => 42 })
-    assert.strictEqual(Hash.hash(custom), 42)
-  })
-
   describe("Error objects", () => {
     it("ignores non-enumerable construction-site metadata (JavaScriptCore)", () => {
       const withSiteMetadata = (line: number): Error => {

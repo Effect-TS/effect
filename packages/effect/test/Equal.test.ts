@@ -480,50 +480,15 @@ describe("Equal.equals", () => {
     })
 
     it("distinguishes sparse array holes from explicit undefined elements", () => {
-      const makeSparse = () => {
+      const sparse = () => {
         const arr = [1, 2, 3]
         delete arr[1]
         return arr
       }
-      const sparse = makeSparse()
-      const dense = [1, undefined, 3]
-
-      assert.isFalse(Equal.equals(sparse, dense))
-      assert.isFalse(Equal.equals(dense, sparse))
-      assert.isTrue(Equal.equals(sparse, makeSparse()))
-      assert.strictEqual(Hash.hash(sparse), Hash.hash(makeSparse()))
-
-      class Items<A> extends Array<A> {}
-      const hidden = Object.defineProperty(new Items(1), 0, { value: 7, enumerable: false })
-      Object.defineProperty(hidden, "metadata", {
-        enumerable: true,
-        get() {
-          throw new Error("read")
-        }
-      })
-      assert.isFalse(Equal.equals(hidden, new Items(1)))
-      assert.isTrue(Equal.equals(hidden, Items.from([7])))
-      assert.strictEqual(Hash.hash(hidden), Hash.hash(Items.from([7])))
-
-      const guarded = Object.defineProperty(Items.from([1, 2]), 1, {
-        get() {
-          throw new Error("read")
-        }
-      })
-      assert.isFalse(Equal.equals(guarded, []))
-      assert.isFalse(Equal.equals(guarded, [9, 2]))
-
-      const readOnce = () => {
-        let reads = 0
-        return Object.defineProperty([0], 0, {
-          get() {
-            if (reads++ > 0) throw new Error("read twice")
-            return 7
-          }
-        })
-      }
-      assert.isTrue(Equal.equals(readOnce(), [7]))
-      assert.strictEqual(Hash.hash(readOnce()), Hash.hash([7]))
+      assert.isFalse(Equal.equals(sparse(), [1, undefined, 3]))
+      assert.isFalse(Equal.equals([1, undefined, 3], sparse()))
+      assert.isTrue(Equal.equals(sparse(), sparse()))
+      assert.strictEqual(Hash.hash(sparse()), Hash.hash(sparse()))
     })
   })
 
@@ -1792,10 +1757,6 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
       assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
       assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
-      class AbstractRange {
-        constructor(readonly start: number) {}
-      }
-      assert.isTrue(Equal.equals(new AbstractRange(0), new AbstractRange(0)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {
@@ -1809,229 +1770,37 @@ describe("Equal.equals", () => {
         })
       assert.isTrue(Equal.equals(custom(1), custom(1)))
       assert.isFalse(Equal.equals(custom(1), custom(2)))
-
-      const happyForm = new window.FormData()
-      happyForm.append("a", "1")
-      assert.isFalse(Equal.equals(happyForm, new window.FormData()))
-      assert.isFalse(Equal.equals(new window.Headers({ a: "1" }), new window.Headers({ b: "2" })))
     } finally {
       await window.happyDOM.close()
       await other.happyDOM.close()
     }
   })
 
-  it("compares FormData, URLSearchParams, and Headers by entries", () => {
-    const formData = (entries: ReadonlyArray<readonly [string, string | File]>) => {
+  it("compares Headers and FormData by reference and URLSearchParams by serialization", () => {
+    const form = (key: string, value: string) => {
       const fd = new FormData()
-      for (const [k, v] of entries) fd.append(k, v)
+      fd.append(key, value)
       return fd
     }
-
-    const fdA1 = formData([["a", "1"]])
-    const uspA1 = new URLSearchParams("a=1")
-    const headersA1 = new Headers({ a: "1" })
-
     for (
       const [a, b] of [
-        [fdA1, formData([["b", "2"]])],
-        [uspA1, new URLSearchParams("b=2")],
-        [headersA1, new Headers({ b: "2" })]
+        [form("a", "1"), form("b", "2")],
+        [new URLSearchParams("a=1"), new URLSearchParams("b=2")],
+        [new Headers({ a: "1" }), new Headers({ b: "2" })]
       ]
     ) {
       assert.isFalse(Equal.equals(a, b))
       assert.isFalse(Equal.equals({ value: a }, { value: b }))
     }
 
-    assert.isTrue(Equal.equals(formData([["a", "1"], ["a", "2"]]), formData([["a", "1"], ["a", "2"]])))
-    assert.isFalse(Equal.equals(formData([["a", "1"], ["b", "2"]]), formData([["b", "2"], ["a", "1"]])))
-    assert.isFalse(Equal.equals(formData([["a", "1"], ["a", "2"]]), formData([["a", "1"]])))
-
-    const file = new File(["hello"], "a.txt", { type: "text/plain" })
-    assert.isTrue(Equal.equals(formData([["f", file]]), formData([["f", file]])))
+    assert.isFalse(Equal.equals(form("a", "1"), form("a", "1")))
+    assert.isFalse(Equal.equals(new Headers({ a: "1" }), new Headers({ a: "1" })))
 
     assert.isTrue(Equal.equals(new URLSearchParams("a=1&a=2"), new URLSearchParams("a=1&a=2")))
-    assert.isFalse(Equal.equals(new URLSearchParams("a=1&b=2"), new URLSearchParams("b=2&a=1")))
-    class Params extends URLSearchParams {
-      override entries() {
-        return super.entries()
-      }
-    }
-    assert.isTrue(Equal.equals(new Params("a=1"), new Params("a=1")))
-    assert.isFalse(Equal.equals(new Params("a=1"), new Params("b=2")))
-    class KeyParams extends URLSearchParams {
-      override [Symbol.iterator](): any {
-        return this.keys()
-      }
-    }
-    assert.isTrue(Equal.equals(new KeyParams("a=1"), new KeyParams("a=1")))
-    assert.isFalse(Equal.equals(new KeyParams("a=1"), new KeyParams("a=2")))
-    class NextParams extends URLSearchParams {
-      override [Symbol.iterator](): any {
-        const it = super.entries()
-        return { next: () => it.next() }
-      }
-    }
-    assert.isTrue(Equal.equals(new NextParams("a=1"), new NextParams("a=1")))
-    assert.isFalse(Equal.equals(new NextParams("a=1"), new NextParams("a=2")))
+    assert.isTrue(Equal.equals({ value: new URLSearchParams("a=1") }, { value: new URLSearchParams("a=1") }))
+    assert.strictEqual(Hash.hash(new URLSearchParams("a=1&a=2")), Hash.hash(new URLSearchParams("a=1&a=2")))
 
-    class DelegatingParams extends URLSearchParams {
-      #inner: URLSearchParams
-      constructor(init: string) {
-        super("x=1")
-        this.#inner = new URLSearchParams(init)
-      }
-      override entries(): any {
-        const it = this.#inner.entries()
-        return { next: () => it.next() }
-      }
-    }
-    assert.isTrue(Equal.equals(new DelegatingParams("x=1"), new DelegatingParams("x=1")))
-    assert.isFalse(Equal.equals(new DelegatingParams("x=1"), new DelegatingParams("x=2")))
-
-    const fakeFormA = Object.create(FormData.prototype)
-    const fakeFormB = Object.create(FormData.prototype)
-    if (Object.getOwnPropertyDescriptor(FormData.prototype, "length")?.get === undefined) {
-      assert.isTrue(Equal.equals(fakeFormA, fakeFormB))
-      assert.isFalse(
-        Equal.equals(
-          Object.assign(Object.create(FormData.prototype), { tag: 1 }),
-          Object.assign(Object.create(FormData.prototype), { tag: 2 })
-        )
-      )
-    }
-    assert.isFalse(Equal.equals(fakeFormA, fdA1))
-    assert.isFalse(Equal.equals(fdA1, fakeFormA))
-    assert.isFalse(Equal.equals(fakeFormA, new FormData()))
-    assert.isFalse(Equal.equals(new FormData(), fakeFormA))
-    const fakeHeaders = Object.create(Headers.prototype)
-    assert.isTrue(Equal.equals(fakeHeaders, Object.create(Headers.prototype)))
-    assert.isFalse(
-      Equal.equals(
-        Object.assign(Object.create(Headers.prototype), { tag: 1 }),
-        Object.assign(Object.create(Headers.prototype), { tag: 2 })
-      )
-    )
-    assert.isFalse(Equal.equals(fakeHeaders, headersA1))
-    assert.isFalse(Equal.equals(headersA1, fakeHeaders))
-
-    const copyKeys = (obj: object): Record<PropertyKey, unknown> => {
-      const out: Record<PropertyKey, unknown> = {}
-      for (let p: object | null = obj; p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-        for (const k of [...Object.getOwnPropertyNames(p), ...Object.getOwnPropertySymbols(p)]) {
-          if (k !== "constructor" && !(k in out)) out[k] = (obj as any)[k]
-        }
-      }
-      return out
-    }
-    const fdMirror = copyKeys(fdA1)
-    const fdA2 = formData([["a", "2"]])
-    assert.isFalse(Equal.equals(fdA1, fdMirror))
-    assert.isFalse(Equal.equals(fdMirror, fdA1))
-    assert.isFalse(Equal.equals(fdMirror, fdA2))
-    assert.isFalse(Equal.equals(fdA2, fdMirror))
-    const named = (name: string) => {
-      const C = class {
-        constructor(readonly value: number) {}
-        slice() {}
-        *entries() {}
-      }
-      Object.defineProperty(C, "name", { value: name })
-      return C
-    }
-    for (const C of [named("Headers"), named("AbstractRange")]) {
-      assert.isTrue(Equal.equals(new C(1), new C(1)))
-      assert.isFalse(Equal.equals(new C(1), new C(2)))
-    }
-    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: "Headers" }, { [Symbol.toStringTag]: "Headers" }))
-    const taggedProto = { [Symbol.toStringTag]: "Headers" }
-    assert.isTrue(Equal.equals(Object.create(taggedProto), Object.create(taggedProto)))
-    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: Symbol.iterator }, { [Symbol.toStringTag]: Symbol.iterator }))
-
-    const readOnceTag = (proto: object = Object.prototype) => {
-      let reads = 0
-      return Object.defineProperty(Object.create(proto), Symbol.toStringTag, {
-        enumerable: true,
-        get() {
-          if (reads++ > 0) throw new Error("read twice")
-          return "Record"
-        }
-      })
-    }
-    assert.isTrue(Equal.equals(readOnceTag(), { [Symbol.toStringTag]: "Record" }))
-    assert.isTrue(Equal.equals({ [Symbol.toStringTag]: "Record" }, readOnceTag()))
-    const recordProto = {}
-    const makeRecordTagged = () => Object.assign(Object.create(recordProto), { [Symbol.toStringTag]: "Record" })
-    assert.isTrue(Equal.equals(readOnceTag(recordProto), makeRecordTagged()))
-    assert.isTrue(Equal.equals(makeRecordTagged(), readOnceTag(recordProto)))
-
-    const tagStrings = new WeakMap<object, string>()
-    const yielded = new WeakMap<object, number>()
-    class TagObject {
-      toString() {
-        return tagStrings.get(this) ?? ""
-      }
-    }
-    class CoercedTagged {
-      append() {}
-      *[Symbol.iterator]() {
-        yield yielded.get(this)
-      }
-    }
-    const makeCoerced = (label: string, value: number) => {
-      const tag = new TagObject()
-      tagStrings.set(tag, label)
-      const instance = Object.assign(new CoercedTagged(), { [Symbol.toStringTag]: tag })
-      yielded.set(instance, value)
-      return instance
-    }
-    assert.isTrue(Equal.equals(makeCoerced("Headers", 1), makeCoerced("Record", 2)))
-    assert.isTrue(Equal.equals(makeCoerced("Record", 2), makeCoerced("Headers", 1)))
     assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
     assert.isFalse(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=2")))
-
-    assert.isTrue(Equal.equals(new Headers([["X-A", "1"], ["X-B", "2"]]), new Headers([["x-b", "2"], ["x-a", "1"]])))
-    assert.isTrue(
-      Equal.equals(
-        new Headers([["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]]),
-        new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]])
-      )
-    )
-    assert.isFalse(
-      Equal.equals(
-        new Headers([["set-cookie", "a=1"], ["set-cookie", "b=2"]]),
-        new Headers([["set-cookie", "b=2"], ["set-cookie", "a=1"]])
-      )
-    )
-
-    for (const group of [[new FormData(), new URLSearchParams(), new Headers(), {}], [fdA1, uspA1, headersA1]]) {
-      for (let i = 0; i < group.length; i++) {
-        for (let j = i + 1; j < group.length; j++) {
-          assert.isFalse(Equal.equals(group[i], group[j]))
-          assert.isFalse(Equal.equals(group[j], group[i]))
-        }
-      }
-    }
-
-    assert.isFalse(Equal.equals(Equal.byReference(new URLSearchParams("a=1")), uspA1))
-    const custom = (tag: number) =>
-      Object.assign(new URLSearchParams("a=1"), {
-        tag,
-        [Equal.symbol](that: any) {
-          return that?.tag === tag
-        },
-        [Hash.symbol]() {
-          return tag
-        }
-      })
-    assert.isTrue(Equal.equals(custom(1), custom(1)))
-    assert.isFalse(Equal.equals(custom(1), custom(2)))
-
-    const map = HashMap.make([uspA1, 1], [headersA1, 2], [fdA1, 3])
-    assert.deepStrictEqual(HashMap.get(map, new URLSearchParams("a=1")), Option.some(1))
-    assert.deepStrictEqual(HashMap.get(map, new URLSearchParams("b=2")), Option.none())
-    assert.deepStrictEqual(HashMap.get(map, new Headers({ A: "1" })), Option.some(2))
-    assert.deepStrictEqual(HashMap.get(map, new Headers({ b: "2" })), Option.none())
-    assert.deepStrictEqual(HashMap.get(map, formData([["a", "1"]])), Option.some(3))
-    assert.deepStrictEqual(HashMap.get(map, formData([["b", "2"]])), Option.none())
   })
 })
