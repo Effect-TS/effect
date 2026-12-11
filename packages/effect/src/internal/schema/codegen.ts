@@ -727,7 +727,7 @@ const emitBase = (
         `if(${indexKeys ?? strict}&&E(${object},${input},${indexKeys ?? "void 0"}))return ${invalid}`
       )
       const output = needsValue ? variable(emitter) : undefined
-      // Accumulate the leading required fields, then emit the object before the first optional field.
+      // Flush before optional fields to preserve output key order.
       let properties: Array<string> | undefined = needsValue ? [] : undefined
       for (let propertyIndex = 0; propertyIndex < ast.propertySignatures.length; propertyIndex++) {
         const property = ast.propertySignatures[propertyIndex]
