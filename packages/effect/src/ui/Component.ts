@@ -2852,8 +2852,8 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  * hydration and history. An instance that adopts that Model under other props
  * gets `onPropsChange(props, saved)`: its message reaches `update` after
  * `init`'s Commands are issued and before the first render. Props that don't
- * round trip as JSON, or hold a `Schema.Redacted`, aren't saved, and the
- * instance adopts without comparing them.
+ * round trip as JSON synchronously, or hold a `Schema.Redacted`, aren't
+ * saved, and the instance adopts without comparing them.
  *
  * @stability experimental
  * @category models

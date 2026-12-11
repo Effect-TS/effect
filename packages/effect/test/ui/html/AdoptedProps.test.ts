@@ -217,6 +217,30 @@ describe("hydrating under other props", () => {
       assert.strictEqual(result.text, "seen 1 order-2/order-2")
     }).pipe(Effect.scoped))
 
+  it.effect("delivers it to a root rendered with undefined props", () =>
+    Effect.gen(function*() {
+      const seen: Array<unknown> = []
+      const Label = Html.component({
+        name: "Label",
+        props: Schema.UndefinedOr(Schema.String),
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: ($) => $.props ?? "none",
+        onPropsChange: (props, previous) => {
+          seen.push(previous)
+          return props ?? "none"
+        },
+        update: (_, label) => label,
+        view: (h, label) => h.p(label)
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Label, undefined)
+      const app = yield* container(rendered.html)
+      yield* HtmlHydrate.hydrateEffect(Label, "new", app, rendered.state)
+      assert.strictEqual(app.textContent, "new")
+      assert.deepStrictEqual(seen, [undefined])
+    }).pipe(Effect.scoped))
+
   it.effect("compares props by value after the round trip", () =>
     Effect.gen(function*() {
       const Changed = UiSchema.TaggedEnum({ Changed: {} })
@@ -447,5 +471,38 @@ describe("hot reload under other props", { concurrent: false }, () => {
       }, Effect.scoped)
       assert.strictEqual(yield* mount("order-1"), "reader order-1/order-1")
       assert.strictEqual(yield* mount("order-2"), "reader order-2/order-2")
+    }).pipe(Effect.ensuring(Effect.sync(() => sessionStorage.clear()))))
+
+  it.live("keeps the Model when its props only encode asynchronously", () =>
+    Effect.gen(function*() {
+      sessionStorage.clear()
+      const Counter = Html.component({
+        name: "Counter",
+        props: Schema.Struct({
+          label: Schema.String.pipe(Schema.encode({
+            decode: SchemaGetter.passthrough(),
+            encode: SchemaGetter.transformEffect((label: string) => Effect.as(Effect.sleep(1), label))
+          }))
+        }),
+        model: Schema.Number,
+        message: Schema.Literals(["Bump", "Relabel"])
+      }).make({
+        init: () => 0,
+        onPropsChange: () => "Relabel" as const,
+        update: ($, message) => message === "Bump" ? $.model + 1 : $.model,
+        view: (h, count) => h.button.on("click", "Bump").children(`${h.props.label} ${count}`)
+      })
+      const mount = Effect.fnUntraced(function*(label: string, clicks: number) {
+        const element = yield* container("")
+        element.id = "app"
+        yield* BrowserHost.mountEffect(Counter, { label }, element)
+        yield* tick
+        for (let index = 0; index < clicks; index++) element.querySelector("button")!.click()
+        yield* tick
+        ;(window as any)[Symbol.for("effect/ui/hot")]()
+        return element.textContent
+      }, Effect.scoped)
+      assert.strictEqual(yield* mount("a", 2), "a 2")
+      assert.strictEqual(yield* mount("b", 0), "b 2")
     }).pipe(Effect.ensuring(Effect.sync(() => sessionStorage.clear()))))
 })

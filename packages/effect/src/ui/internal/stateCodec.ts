@@ -1,5 +1,5 @@
 import * as Effect from "../../Effect.ts"
-import type * as Exit from "../../Exit.ts"
+import * as Exit from "../../Exit.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
@@ -53,7 +53,7 @@ interface StateCodec {
   readonly encode: (
     model: unknown,
     results: componentQueries.Results | undefined,
-    props?: unknown
+    props?: Kernel.SavedProps
   ) => Effect.Effect<unknown, SchemaIssue.Issue>
   readonly decode: (
     encoded: unknown
@@ -67,7 +67,7 @@ export interface Decoded {
   readonly model: unknown
   readonly results: componentQueries.Results | undefined
   /** The props the Model was saved under, for a component with `onPropsChange`. */
-  readonly props?: unknown
+  readonly savedProps?: Kernel.SavedProps | undefined
   /** An owner's reports, for one whose `shares` has `collects`: none when the page shipped none. */
   readonly collected?: ReadonlyArray<unknown> | undefined
   /** A host's providers with saved state, by path, each decoded with it. */
@@ -113,29 +113,27 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
       const codec = jsonCodecOf(
         bound === undefined ? Schema.Struct({ model: schema }) : Schema.Struct({ model: schema, queries: bound.schema })
       )
-      // Props are saved beside the state, not in it, so props that don't round trip cost only the comparison.
+      // Props are saved beside the state, not in it, and only when they convert synchronously: props that don't cost
+      // only the comparison, never the Model or a synchronous save.
       const propsCodec = tracked ? jsonCodecOf(component.props) : undefined
       found = {
         redacted: false,
         encode: (model, results, props) => {
           const state = codec.encode(bound === undefined ? { model } : { model, queries: results ?? bound.empty })
           if (propsCodec === undefined || props === undefined) return state
-          return Effect.flatMapEager(state, (state) =>
-            Effect.matchEager(propsCodec.encode(props), {
-              onFailure: () => state,
-              onSuccess: (props) => SchemaAST.isJson(props) ? { ...(state as object), props } : state
-            }))
+          return Effect.mapEager(state, (state) => {
+            const exit = Effect.runSyncExit(propsCodec.encode(props.value))
+            return Exit.isSuccess(exit) && SchemaAST.isJson(exit.value)
+              ? { ...(state as object), props: exit.value }
+              : state
+          })
         },
         decode: (encoded) =>
-          Effect.flatMapEager(codec.decode(encoded), (state: any) => {
+          Effect.mapEager(codec.decode(encoded), (state: any): Decoded => {
             const decoded: Decoded = { model: state.model, results: state.queries }
-            const saved = (encoded as { readonly props?: unknown }).props
-            return propsCodec === undefined || saved === undefined
-              ? Effect.succeed(decoded)
-              : Effect.matchEager(propsCodec.decode(saved), {
-                onFailure: () => decoded,
-                onSuccess: (props) => ({ ...decoded, props })
-              })
+            if (propsCodec === undefined || !Object.hasOwn(encoded as object, "props")) return decoded
+            const exit = Effect.runSyncExit(propsCodec.decode((encoded as { readonly props: unknown }).props))
+            return Exit.isSuccess(exit) ? { ...decoded, savedProps: { value: exit.value } } : decoded
           })
       }
     }
@@ -162,7 +160,7 @@ export const encodePage = (
   model: unknown,
   results: unknown,
   collected: ReadonlyArray<unknown> | undefined,
-  props?: unknown
+  props?: Kernel.SavedProps
 ): Effect.Effect<
   { readonly state: unknown; readonly reported: unknown },
   SchemaIssue.Issue
