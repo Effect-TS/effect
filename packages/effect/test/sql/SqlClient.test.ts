@@ -52,7 +52,10 @@ let harnessIdCounter = 0
 const makeHarness = (options: {
   readonly spanAttributes?: ReadonlyArray<readonly [string, unknown]> | undefined
   readonly acquire?: Effect.Effect<void> | undefined
+  readonly interruptibleBegin?: boolean | undefined
   readonly duringBegin?: Effect.Effect<void> | undefined
+  readonly duringSavepoint?: Effect.Effect<void> | undefined
+  readonly duringRollback?: Effect.Effect<void> | undefined
   readonly duringRollbackSavepoint?: Effect.Effect<void> | undefined
   readonly begin?: SqlError.SqlError | undefined
   readonly commit?: (() => Effect.Effect<void, SqlError.SqlError>) | undefined
@@ -64,6 +67,7 @@ const makeHarness = (options: {
   const release = options.releaseSavepoint
   const onCommitFailure = options.onCommitFailure
   const calls: Array<string> = []
+  const closeExits: Array<Exit.Exit<unknown, unknown>> = []
   const conn: StubConnection = { id: "stub" }
   const transactionService = Context.Service<
     StubTransactionConnection,
@@ -82,7 +86,13 @@ const makeHarness = (options: {
       Effect.as(
         Effect.flatMap(
           Effect.andThen(record("acquireConnection"), options.acquire ?? Effect.void),
-          () => Effect.addFinalizer(() => record("closeConnection"))
+          () =>
+            Effect.addFinalizer((exit) =>
+              Effect.sync(() => {
+                closeExits.push(exit)
+                calls.push("closeConnection")
+              })
+            )
         ),
         conn
       ),
@@ -94,13 +104,14 @@ const makeHarness = (options: {
         transactionActive = true
         return options.duringBegin ?? Effect.void
       }),
+    interruptibleBegin: options.interruptibleBegin,
     savepoint: (_conn, id) =>
       Effect.flatMap(record(`savepoint(${id})`), () => {
         if (options.savepoint !== undefined) {
           return Effect.fail(options.savepoint)
         }
         savepoints.push(id)
-        return Effect.void
+        return options.duringSavepoint ?? Effect.void
       }),
     commit: () =>
       Effect.flatMap(record("commit"), () =>
@@ -117,9 +128,12 @@ const makeHarness = (options: {
     rollback: () =>
       Effect.flatMap(record("rollback"), () =>
         transactionActive
-          ? Effect.sync(() => {
-            transactionActive = false
-          })
+          ? Effect.andThen(
+            options.duringRollback ?? Effect.void,
+            Effect.sync(() => {
+              transactionActive = false
+            })
+          )
           : Effect.fail(sqlError("cannot rollback - no transaction is active"))),
     rollbackSavepoint: (_conn, id) =>
       Effect.flatMap(record(`rollbackSavepoint(${id})`), () => {
@@ -139,7 +153,7 @@ const makeHarness = (options: {
   /** The level of the transaction the caller is in, 0 for a top-level one. */
   const level = Effect.map(Effect.serviceOption(transactionService), Option.map(([, id]) => id))
 
-  return { calls, level, withTransaction } as const
+  return { calls, closeExits, level, withTransaction } as const
 }
 
 /**
@@ -789,6 +803,196 @@ describe("SqlClient", () => {
         )
         assertTypedFailure(yield* run(Effect.fail("boom" as const)), "boom" as const)
       })
+    })
+
+    describe("interruption", () => {
+      it.effect("interrupts a hanging BEGIN via Fiber.interrupt and Effect.timeout when interruptibleBegin is enabled, closing the connection without rolling back", () =>
+        Effect.gen(function*() {
+          // Fiber.interrupt
+          const begun1 = yield* Deferred.make<void>()
+          let executed1 = false
+          const harness1 = makeHarness({
+            interruptibleBegin: true,
+            duringBegin: Effect.andThen(Deferred.succeed(begun1, undefined), Effect.never)
+          })
+          const fiber1 = yield* Effect.forkChild(
+            harness1.withTransaction(Effect.sync(() => {
+              executed1 = true
+            }))
+          )
+          yield* Deferred.await(begun1)
+          yield* Fiber.interrupt(fiber1)
+          const exit1 = yield* Fiber.await(fiber1)
+          assert.isTrue(Exit.isFailure(exit1) && Cause.hasInterrupts(exit1.cause))
+          assert.isFalse(executed1)
+          assert.deepStrictEqual(harness1.calls, ["acquireConnection", "begin", "closeConnection"])
+          assert.strictEqual(harness1.closeExits.length, 1)
+          assert.isTrue(Exit.isFailure(harness1.closeExits[0]) && Cause.hasInterrupts(harness1.closeExits[0].cause))
+
+          // Effect.timeout
+          const begun2 = yield* Deferred.make<void>()
+          let executed2 = false
+          const harness2 = makeHarness({
+            interruptibleBegin: true,
+            duringBegin: Effect.andThen(Deferred.succeed(begun2, undefined), Effect.never)
+          })
+          const fiber2 = yield* Effect.forkChild(
+            harness2.withTransaction(Effect.sync(() => {
+              executed2 = true
+            })).pipe(Effect.timeout("1 second"))
+          )
+          yield* Deferred.await(begun2)
+          yield* TestClock.adjust("1 second")
+          const exit2 = yield* Fiber.await(fiber2)
+          assert.isTrue(
+            Exit.isFailure(exit2) && Option.isSome(Cause.findErrorOption(exit2.cause)) &&
+              Cause.isTimeoutError(Option.getOrThrow(Cause.findErrorOption(exit2.cause)))
+          )
+          assert.isFalse(executed2)
+          assert.deepStrictEqual(harness2.calls, ["acquireConnection", "begin", "closeConnection"])
+          assert.strictEqual(harness2.closeExits.length, 1)
+          assert.isTrue(Exit.isFailure(harness2.closeExits[0]) && Cause.hasInterrupts(harness2.closeExits[0].cause))
+        }))
+
+      it.effect("keeps BEGIN uninterruptible by default so drivers that do not opt in settle and roll back cleanly", () =>
+        Effect.gen(function*() {
+          const begun = yield* Deferred.make<void>()
+          const resumeBegin = yield* Deferred.make<void>()
+          const interrupted = yield* Deferred.make<void>()
+          let bodyRan = false
+          const harness = makeHarness({
+            duringBegin: Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(resumeBegin))
+          })
+
+          const fiber = yield* Effect.forkChild(
+            harness.withTransaction(Effect.sync(() => {
+              bodyRan = true
+            }))
+          )
+          yield* Deferred.await(begun)
+          const interrupting = yield* Effect.forkChild(
+            Effect.andThen(Fiber.interrupt(fiber), Deferred.succeed(interrupted, undefined))
+          )
+          yield* Effect.yieldNow
+          assert.isFalse(yield* Deferred.isDone(interrupted))
+
+          yield* Deferred.succeed(resumeBegin, undefined)
+          yield* Fiber.join(interrupting)
+          assert.isFalse(bodyRan)
+          assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+        }))
+
+      it.effect("keeps nested SAVEPOINT, COMMIT, and ROLLBACK uninterruptible while rolling back an interrupted body", () =>
+        Effect.gen(function*() {
+          // Nested SAVEPOINT remains uninterruptible once the savepoint permit is acquired.
+          const savepointStarted = yield* Deferred.make<void>()
+          const resumeSavepoint = yield* Deferred.make<void>()
+          const savepointInterrupted = yield* Deferred.make<void>()
+          const harnessSp = makeHarness({
+            releaseSavepoint: true,
+            duringSavepoint: Effect.andThen(
+              Deferred.succeed(savepointStarted, undefined),
+              Deferred.await(resumeSavepoint)
+            )
+          })
+          yield* harnessSp.withTransaction(Effect.gen(function*() {
+            const child = yield* Effect.forkChild(harnessSp.withTransaction(Effect.void))
+            yield* Deferred.await(savepointStarted)
+            const interrupting = yield* Effect.forkChild(
+              Effect.andThen(Fiber.interrupt(child), Deferred.succeed(savepointInterrupted, undefined))
+            )
+            yield* Effect.yieldNow
+            assert.isFalse(yield* Deferred.isDone(savepointInterrupted))
+
+            yield* Deferred.succeed(resumeSavepoint, undefined)
+            yield* Fiber.join(interrupting)
+          }))
+          assert.deepStrictEqual(harnessSp.calls, [
+            "acquireConnection",
+            "begin",
+            "savepoint(1)",
+            "rollbackSavepoint(1)",
+            "releaseSavepoint(1)",
+            "commit",
+            "closeConnection"
+          ])
+
+          // COMMIT remains uninterruptible.
+          const committing = yield* Deferred.make<void>()
+          const resumeCommit = yield* Deferred.make<void>()
+          const commitInterrupted = yield* Deferred.make<void>()
+          const harnessCommit = makeHarness({
+            commit: () => Effect.andThen(Deferred.succeed(committing, undefined), Deferred.await(resumeCommit))
+          })
+          const commitFiber = yield* Effect.forkChild(harnessCommit.withTransaction(Effect.succeed("body")))
+          yield* Deferred.await(committing)
+          const interruptingCommit = yield* Effect.forkChild(
+            Effect.andThen(Fiber.interrupt(commitFiber), Deferred.succeed(commitInterrupted, undefined))
+          )
+          yield* Effect.yieldNow
+          assert.isFalse(yield* Deferred.isDone(commitInterrupted))
+          yield* Deferred.succeed(resumeCommit, undefined)
+          yield* Fiber.join(interruptingCommit)
+          assert.deepStrictEqual(harnessCommit.calls, ["acquireConnection", "begin", "commit", "closeConnection"])
+
+          // ROLLBACK remains uninterruptible after a body failure.
+          const rollingBack = yield* Deferred.make<void>()
+          const resumeRollback = yield* Deferred.make<void>()
+          const rollbackInterrupted = yield* Deferred.make<void>()
+          const harnessRollback = makeHarness({
+            duringRollback: Effect.andThen(
+              Deferred.succeed(rollingBack, undefined),
+              Deferred.await(resumeRollback)
+            )
+          })
+          const rollbackFiber = yield* Effect.forkChild(harnessRollback.withTransaction(Effect.fail("boom" as const)))
+          yield* Deferred.await(rollingBack)
+          const interruptingRollback = yield* Effect.forkChild(
+            Effect.andThen(Fiber.interrupt(rollbackFiber), Deferred.succeed(rollbackInterrupted, undefined))
+          )
+          yield* Effect.yieldNow
+          assert.isFalse(yield* Deferred.isDone(rollbackInterrupted))
+          yield* Deferred.succeed(resumeRollback, undefined)
+          yield* Fiber.join(interruptingRollback)
+          assert.deepStrictEqual(harnessRollback.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+
+          // Interrupting the transaction body still runs ROLLBACK and closes the connection.
+          const bodyEntered = yield* Deferred.make<void>()
+          const harnessBody = makeHarness()
+          const bodyFiber = yield* Effect.forkChild(
+            harnessBody.withTransaction(Effect.andThen(Deferred.succeed(bodyEntered, undefined), Effect.never))
+          )
+          yield* Deferred.await(bodyEntered)
+          yield* Fiber.interrupt(bodyFiber)
+          const bodyExit = yield* Fiber.await(bodyFiber)
+          assert.isTrue(Exit.isFailure(bodyExit) && Cause.hasInterrupts(bodyExit.cause))
+          assert.deepStrictEqual(harnessBody.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+        }))
+
+      it.effect("keeps BEGIN uninterruptible inside Effect.uninterruptible", () =>
+        Effect.gen(function*() {
+          const begun = yield* Deferred.make<void>()
+          const resumeBegin = yield* Deferred.make<void>()
+          const interrupted = yield* Deferred.make<void>()
+          const harness = makeHarness({
+            interruptibleBegin: true,
+            duringBegin: Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(resumeBegin))
+          })
+
+          const fiber = yield* Effect.forkChild(
+            Effect.uninterruptible(harness.withTransaction(Effect.void))
+          )
+          yield* Deferred.await(begun)
+          const interrupting = yield* Effect.forkChild(
+            Effect.andThen(Fiber.interrupt(fiber), Deferred.succeed(interrupted, undefined))
+          )
+          yield* Effect.yieldNow
+          assert.isFalse(yield* Deferred.isDone(interrupted))
+
+          yield* Deferred.succeed(resumeBegin, undefined)
+          yield* Fiber.join(interrupting)
+          assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "commit", "closeConnection"])
+        }))
     })
 
     describe("tracing", () => {
