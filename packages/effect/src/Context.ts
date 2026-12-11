@@ -1365,40 +1365,42 @@ export const merge: {
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
   let impl = self as ContextImpl<Services>
-  // Copies of Effect before 4.2 may lack `maxDepth`, use the context itself
-  // as the cache root and repeat overlay keys, so sharing their storage would
-  // retain replaced services. Flatten them first.
-  if (isContext(impl.cacheRoot)) impl = makeFlat(undefined, self.mapUnsafe, impl.maxDepth ?? 8)
+  // Copies of Effect before 4.2 may lack `base` or `maxDepth`, use the
+  // context itself as the cache root and repeat overlay keys, so sharing their
+  // storage would retain replaced services. Flatten them first.
+  if (impl.base === undefined || isContext(impl.cacheRoot)) {
+    impl = makeFlat(undefined, self.mapUnsafe, impl.maxDepth ?? 8)
+  }
   const { base, maxDepth } = impl
   if (impl.overlay === undefined && base.size === 0) return that as any
   const thatImpl = that as any as ContextImpl<R1>
-  if (thatImpl.overlay === undefined && thatImpl.base.size === 0) return self as any
+  const thatBase = thatImpl.base ?? that.mapUnsafe
+  if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
   let { depth, overlay } = impl
-  // With a shared base only the overlays of `that` can differ, unless an
-  // overlay of `self` shadows a base service. Copy then, so the shadowed
-  // service is not retained.
-  const shared = base === thatImpl.base
-  const shadows = shared && overlayShadowsBase(overlay, base)
-  let map = shadows ? copyMap(impl) : undefined
-  let cached = false
+  // When an overlay of `self` shadows a base service, sharing the base would
+  // retain the shadowed service. So copy for every service of `that` in the
+  // base, and with a shared base copy up front.
+  const shadows = overlayShadowsBase(overlay, base)
+  const shared = base === thatBase
+  let map = shared && shadows ? copyMap(impl) : undefined
+  let touched: Array<string> | undefined
   // Skips services `self` already has, adds the rest as overlays while they
   // fit, and copies `self` once otherwise.
   const set = (value: unknown, key: string) => {
     if (map !== undefined) {
-      if (fiberCachedKeys.has(key)) cached = true
+      if (fiberCachedKeys.has(key)) (touched ??= []).push(key)
       return void map.set(key, value)
     }
     let node = overlay
     while (node !== undefined && node.key !== key) node = node.parent
     const current = base.get(key)
     const inBase = current !== undefined || base.has(key)
-    if (Object.is(node !== undefined ? node.value : inBase ? current : notFound, value)) return
-    if (fiberCachedKeys.has(key)) cached = true
+    // `Object.is` keeps a `-0` service from reading as an unchanged `0`.
+    if (inBase ? !shadows && Object.is(current, value) : node !== undefined && Object.is(node.value, value)) return
+    if (fiberCachedKeys.has(key)) (touched ??= []).push(key)
     if (!inBase) {
-      if (node !== undefined) {
-        // Replace overlay nodes so replaced services are not retained.
-        return void (overlay = replaceOverlay(overlay, key, value))
-      }
+      // Replace overlay nodes so replaced services are not retained.
+      if (node !== undefined) return void (overlay = replaceOverlay(overlay, key, value))
       if (depth < maxDepth) {
         depth++
         return void (overlay = { key, value, parent: overlay })
@@ -1408,14 +1410,16 @@ export const merge: {
     applyOverlays(map, overlay)
     map.set(key, value)
   }
-  if (!shared || shadows) thatImpl.base.forEach(set)
+  if (!shared || shadows) thatBase.forEach(set)
   forEachOverlay(thatImpl.overlay, set)
-  // Unchanged fiber-cached services keep the fiber cache.
+  // Keep the fiber cache unless a fiber-cached service ends up changed.
   let cacheRoot: CacheRoot | undefined = impl.cacheRoot
-  if (cached) {
-    for (const key of fiberCachedKeys) {
-      const value = map !== undefined ? map.has(key) ? map.get(key) : notFound : peek(base, overlay, key)
-      if (!Object.is(value, peek(base, impl.overlay, key))) cacheRoot = undefined
+  if (touched !== undefined) {
+    for (const key of touched) {
+      if (!Object.is(peek(map ?? base, map ? undefined : overlay, key), peek(base, impl.overlay, key))) {
+        cacheRoot = undefined
+        break
+      }
     }
   }
   // Always a new context, so `Effect.updateContext` restores the previous one.

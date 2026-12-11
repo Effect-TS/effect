@@ -545,7 +545,7 @@ describe("Context", () => {
             const sharedBase = Context.makeUnsafe<never>(
               new Map<string, unknown>([[S.key, oldShared], ...large.mapUnsafe])
             )
-            const shadowed = Context.add(Context.make(S, oldShadowed), S, next)
+            const shadowed = Context.add(Context.makeUnsafe(new Map([[S.key, oldShadowed], [A.key, 1]])), S, next)
             // Before 4.2, adding a key again pushed another overlay node for it.
             const overlays: Array<[string, unknown]> = [[S.key, oldLegacyOverlay], [S.key, next]]
             const v407 = legacyContext([[A.key, 1]], overlays)
@@ -557,7 +557,11 @@ describe("Context", () => {
               new WeakRef(oldLegacyOverlay),
               Context.merge(pre42, Context.make(S, next)),
               Context.merge(sharedBase, Context.add(sharedBase, S, next)),
-              Context.merge(shadowed, shadowed),
+              [
+                Context.merge(shadowed, shadowed),
+                Context.merge(shadowed, Context.make(S, next)),
+                Context.merge(shadowed, Context.make(A, 1))
+              ],
               [
                 Context.merge(v407, v407),
                 Context.merge(v41, v41),
@@ -577,7 +581,7 @@ describe("Context", () => {
           strictEqual(Context.getUnsafe(mergedPre42, S), next)
           strictEqual(Context.getUnsafe(mergedPre42, A), 1)
           strictEqual(Context.getUnsafe(mergedShared, S), next)
-          strictEqual(Context.getUnsafe(mergedShadowedSelf, S), next)
+          for (const merged of mergedShadowedSelf) strictEqual(Context.getUnsafe(merged, S), next)
           strictEqual(refLegacyOverlay.deref(), undefined)
           for (const merged of mergedLegacyOverlay) {
             strictEqual(Context.getUnsafe(merged, S), next)
@@ -587,6 +591,13 @@ describe("Context", () => {
 
           // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
           const legacy = legacyContext([[A.key, 1]])
+          // Before 4.0 left beta, a context held only `mapUnsafe`.
+          const beta: Context.Context<never> = {
+            "~effect/Context": { _Services: (x: never) => x },
+            mapUnsafe: new Map([[B.key, 2]])
+          } as any
+          deepStrictEqual([...Context.merge(Context.make(A, 1), beta).mapUnsafe], [[A.key, 1], [B.key, 2]])
+          deepStrictEqual([...Context.merge(beta, Context.make(A, 1)).mapUnsafe], [[B.key, 2], [A.key, 1]])
           for (
             const start of [
               mergedPre42,
