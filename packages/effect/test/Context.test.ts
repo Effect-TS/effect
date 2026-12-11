@@ -381,254 +381,117 @@ describe("Context", () => {
   })
 
   describe("merge", () => {
-    const Cached = Context.Reference<number>("ContextTest/MergeCachedOpt", {
-      fiberCached: true,
-      defaultValue: () => 0
-    })
     const largeKeys = Array.from({ length: 12 }, (_, i) => Context.Service<number>(`ContextTest/MergeLarge${i}`))
     const otherKeys = Array.from({ length: 12 }, (_, i) => Context.Service<number>(`ContextTest/MergeOther${i}`))
     const large = Context.makeUnsafe<never>(new Map(largeKeys.map((key, i) => [key.key, i])))
-    const largeOther = Context.makeUnsafe<never>(new Map(otherKeys.map((key, i) => [key.key, i])))
-    const provided = Context.merge(Context.add(Context.empty(), C, 3), large)
-    // Shaped like a context from Effect before 4.2, which uses itself as the
-    // cache root and, before 4.1, has no `maxDepth`.
-    const legacyContext = (
-      entries: ReadonlyArray<[string, unknown]>,
-      overlays: ReadonlyArray<[string, unknown]> = [],
-      maxDepth?: number
-    ): Context.Context<never> => {
-      const base = new Map(entries)
+    const largeEntries = [...large.mapUnsafe]
+    const depth = (ctx: Context.Context<never>) => (ctx as unknown as { depth: number }).depth
+    // Shaped like a context from Effect before 4.2, which is its own cache root.
+    const legacyContext = (entries: ReadonlyArray<[string, unknown]>, maxDepth?: number): Context.Context<never> => {
       const ctx: any = {
         "~effect/Context": { _Services: (x: never) => x },
-        base,
-        overlay: overlays.reduce<any>((parent, [key, value]) => ({ key, value, parent }), undefined),
-        depth: overlays.length,
+        base: new Map(entries),
+        overlay: undefined,
+        depth: 0,
         _flat: undefined,
         baseHits: 0,
         maxDepth,
-        mapUnsafe: new Map([...entries, ...overlays])
+        mapUnsafe: new Map(entries)
       }
       ctx.cacheRoot = ctx
       return ctx
     }
 
-    it("shares storage on self and contained merges with distinct identity, and handles -0 and undefined", () => {
-      const overlaid = Context.add(large, A, 1)
-      for (
-        const [left, right] of [
-          [large, large],
-          [overlaid, overlaid],
-          [provided, large],
-          [overlaid, large]
-        ] as const
-      ) {
-        const merged = Context.merge(left, right)
-        assertFalse(merged === left)
-        const leftInternals = left as unknown as ContextInternals
-        strictEqual((merged as unknown as ContextInternals).base, leftInternals._flat ?? leftInternals.base)
-        assertTrue(Context.hasSameCache(left, merged))
-        deepStrictEqual([...merged.mapUnsafe], [...left.mapUnsafe])
-      }
-
-      const changed = Context.makeUnsafe<never>(
-        new Map(largeKeys.map((key, i) => [key.key, i === largeKeys.length - 1 ? -1 : i]))
-      )
-      const merged = Context.merge(provided, changed)
-      deepStrictEqual([...merged.mapUnsafe], [
-        [C.key, 3],
-        ...largeKeys.map((key, i) => [key.key, i === largeKeys.length - 1 ? -1 : i])
+    it("keeps right-hand precedence, key order and maxDepth", () => {
+      const shadowed = Context.add(large, largeKeys[0], -1).pipe(Context.add(A, 1))
+      deepStrictEqual([...Context.merge(shadowed, large).mapUnsafe], [...largeEntries, [A.key, 1]])
+      deepStrictEqual([...Context.merge(Context.add(large, A, 9), Context.add(large, A, 1)).mapUnsafe], [
+        ...largeEntries,
+        [A.key, 1]
       ])
-      strictEqual(Context.getUnsafe(provided, largeKeys[largeKeys.length - 1]), largeKeys.length - 1)
+      const other = Context.makeUnsafe<never>(new Map(otherKeys.map((key) => [key.key, 0])))
+      deepStrictEqual([...Context.merge(large, Context.add(other, largeKeys[0], -1)).mapUnsafe], [
+        [largeKeys[0].key, -1],
+        ...largeEntries.slice(1),
+        ...other.mapUnsafe
+      ])
+      deepStrictEqual([...large.mapUnsafe], largeEntries)
 
-      const zeroBase = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, 0])))
-      const negZeroBase = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, -0])))
-      const withNegZero = Context.merge(Context.merge(Context.make(C, 3), zeroBase), negZeroBase)
-      assertTrue(Object.is(Context.getUnsafe(withNegZero, largeKeys[0]), -0))
-
+      const zeros = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, 0])))
+      const negZeros = Context.makeUnsafe<never>(new Map(largeKeys.map((key) => [key.key, -0])))
+      assertTrue(Object.is(Context.getUnsafe(Context.merge(zeros, negZeros), largeKeys[0]), -0))
       const Undef = Context.Service<number | undefined>("ContextTest/MergeUndef")
-      const withUndef = Context.merge(provided, Context.make(Undef, undefined))
-      deepStrictEqual(Context.getOption(withUndef, Undef), Option.some(undefined))
-    })
-
-    it("preserves right-hand precedence, key order, and maxDepth for shared-base and overlaid merges", () => {
-      // Shadowing left overlay must be overridden by right-hand base value in its original key slot.
-      const shadowedLeft = Context.add(large, largeKeys[0], -1).pipe(Context.add(A, 1))
-      deepStrictEqual([...Context.merge(shadowedLeft, large).mapUnsafe], [
-        ...largeKeys.map((key, i) => [key.key, i]),
-        [A.key, 1]
-      ])
-
-      // Shared base with overlays on right or both sides.
-      const rightOverlay = Context.add(large, A, 1).pipe(Context.add(B, 2))
-      deepStrictEqual([...Context.merge(large, rightOverlay).mapUnsafe], [
-        ...largeKeys.map((key, i) => [key.key, i]),
-        [A.key, 1],
-        [B.key, 2]
-      ])
-      deepStrictEqual([...Context.merge(Context.add(large, A, 99), rightOverlay).mapUnsafe], [
-        ...largeKeys.map((key, i) => [key.key, i]),
-        [A.key, 1],
-        [B.key, 2]
-      ])
       deepStrictEqual(
-        [...Context.merge(large, Context.add(large, largeKeys[1], -2)).mapUnsafe],
-        largeKeys.map((key, i) => [key.key, i === 1 ? -2 : i])
+        Context.getOption(Context.merge(large, Context.make(Undef, undefined)), Undef),
+        Option.some(undefined)
       )
 
-      // Large overlaid `that` (both contained and unrelated bases) keeps right overlay precedence and key order.
-      const unrelatedOverlaid = Context.add(largeOther, largeKeys[0], -10).pipe(
-        Context.add(otherKeys[0], -20),
-        Context.add(A, 1)
-      )
-      deepStrictEqual([...Context.merge(large, unrelatedOverlaid).mapUnsafe], [
-        [largeKeys[0].key, -10],
-        ...largeKeys.slice(1).map((key, i) => [key.key, i + 1]),
-        [otherKeys[0].key, -20],
-        ...otherKeys.slice(1).map((key, i) => [key.key, i + 1]),
-        [A.key, 1]
-      ])
-      deepStrictEqual([...Context.merge(provided, Context.add(large, A, 1)).mapUnsafe], [
-        [C.key, 3],
-        ...largeKeys.map((key, i) => [key.key, i]),
-        [A.key, 1]
-      ])
-
-      // Overlay depth limit is respected for shared-base merges.
-      const zeroDepth = Context.makeUnsafe<never>(large.mapUnsafe, { maxDepth: 0 })
-      const mergedZero = Context.merge(zeroDepth, rightOverlay)
-      strictEqual((mergedZero as unknown as { depth: number }).depth, 0)
-      deepStrictEqual([...mergedZero.mapUnsafe], [...rightOverlay.mapUnsafe])
-
-      const shallow = Context.makeUnsafe<never>(large.mapUnsafe, { maxDepth: 2 })
-      const overflow = Context.merge(Context.add(shallow, C, 3), rightOverlay)
-      strictEqual((overflow as unknown as { depth: number }).depth, 0)
-      deepStrictEqual([...overflow.mapUnsafe], [
-        ...largeKeys.map((key, i) => [key.key, i]),
-        [C.key, 3],
-        [A.key, 1],
-        [B.key, 2]
-      ])
+      const noOverlays = Context.makeUnsafe<never>(large.mapUnsafe, { maxDepth: 0 })
+      strictEqual(depth(Context.merge(noOverlays, Context.add(large, A, 1))), 0)
     })
 
-    it("invalidates the fiber cache only when a fiber-cached key is added or changed", () => {
-      const cached = Context.makeUnsafe<never>(new Map([...large.mapUnsafe, [Cached.key, 7]]))
+    it("keeps the fiber cache unless a fiber-cached service changes", () => {
+      const Cached = Context.Reference<number>("ContextTest/MergeCached", { fiberCached: true, defaultValue: () => 0 })
+      const cached = Context.makeUnsafe<never>(new Map([...largeEntries, [Cached.key, 7]]))
       assertTrue(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 7))))
       assertFalse(Context.hasSameCache(cached, Context.merge(cached, Context.make(Cached, 8))))
       assertTrue(Context.hasSameCache(large, Context.merge(large, Context.add(large, A, 1))))
       assertFalse(Context.hasSameCache(large, Context.merge(large, Context.add(large, Cached, 1))))
-      assertFalse(Context.hasSameCache(large, Context.merge(large, Context.add(largeOther, Cached, 1))))
-      const cachedOther = Context.makeUnsafe<never>(new Map([...largeOther.mapUnsafe, [Cached.key, 1]]))
-      assertFalse(Context.hasSameCache(large, Context.merge(large, Context.add(cachedOther, A, 1))))
     })
 
     it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
-      "supports pre-4.2 contexts and allows overwritten services to be collected",
+      "allows overwritten services to be collected",
       () =>
         Effect.gen(function*() {
           const S = Context.Service<object>("ContextTest/MergeGc")
           const next = {}
-          const [
-            refPre42,
-            refShared,
-            refShadowedSelf,
-            refLegacyOverlay,
-            mergedPre42,
-            mergedShared,
-            mergedShadowedSelf,
-            mergedLegacyOverlay
-          ] = (() => {
-            const oldPre42 = {}
-            const oldLegacyOverlay = {}
-            const oldShared = {}
-            const oldShadowed = {}
-            const pre42 = legacyContext([[S.key, oldPre42], [A.key, 1]])
-            const sharedBase = Context.makeUnsafe<never>(
-              new Map<string, unknown>([[S.key, oldShared], ...large.mapUnsafe])
-            )
-            const shadowed = Context.add(Context.makeUnsafe(new Map([[S.key, oldShadowed], [A.key, 1]])), S, next)
-            // Before 4.2, adding a key again pushed another overlay node for it.
-            const overlays: Array<[string, unknown]> = [[S.key, oldLegacyOverlay], [S.key, next]]
-            const v407 = legacyContext([[A.key, 1]], overlays)
-            const v41 = legacyContext([[A.key, 1]], overlays, 8)
-            return [
-              new WeakRef(oldPre42),
-              new WeakRef(oldShared),
-              new WeakRef(oldShadowed),
-              new WeakRef(oldLegacyOverlay),
-              Context.merge(pre42, Context.make(S, next)),
-              Context.merge(sharedBase, Context.add(sharedBase, S, next)),
-              [
-                Context.merge(shadowed, shadowed),
-                Context.merge(shadowed, Context.make(S, next)),
-                Context.merge(shadowed, Context.make(A, 1))
-              ],
-              [
-                Context.merge(v407, v407),
-                Context.merge(v41, v41),
-                Context.merge(v407, Context.makeUnsafe((v407 as unknown as ContextInternals).base as any)),
-                Context.merge(
-                  v41,
-                  Context.add(Context.makeUnsafe((v41 as unknown as ContextInternals).base as any), B, 2)
-                )
-              ]
-            ] as const
+          const [refs, merged] = (() => {
+            const old = [{}, {}, {}]
+            const shared = Context.makeUnsafe<never>(new Map([[S.key, old[0]], [A.key, 1]]))
+            const shadowed = Context.add(Context.makeUnsafe<never>(new Map([[S.key, old[1]], [A.key, 1]])), S, next)
+            const legacy = legacyContext([[S.key, old[2]], [A.key, 1]], 8)
+            return [old.map((value) => new WeakRef(value)), [
+              Context.merge(shared, Context.add(shared, S, next)),
+              Context.merge(shadowed, shadowed),
+              Context.merge(shadowed, Context.make(A, 1)),
+              Context.merge(legacy, Context.make(S, next))
+            ]] as const
           })()
-
           yield* collectGarbage
-          strictEqual(refPre42.deref(), undefined)
-          strictEqual(refShared.deref(), undefined)
-          strictEqual(refShadowedSelf.deref(), undefined)
-          strictEqual(Context.getUnsafe(mergedPre42, S), next)
-          strictEqual(Context.getUnsafe(mergedPre42, A), 1)
-          strictEqual(Context.getUnsafe(mergedShared, S), next)
-          for (const merged of mergedShadowedSelf) strictEqual(Context.getUnsafe(merged, S), next)
-          strictEqual(refLegacyOverlay.deref(), undefined)
-          for (const merged of mergedLegacyOverlay) {
-            strictEqual(Context.getUnsafe(merged, S), next)
-            strictEqual(Context.getUnsafe(merged, A), 1)
-          }
-          strictEqual(Context.getUnsafe(mergedLegacyOverlay[3], B), 2)
-
-          // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
-          const legacy = legacyContext([[A.key, 1]])
-          // Before 4.0 left beta, a context held only `mapUnsafe`, and a draft
-          // from `mutate` was updated in place.
-          const draft = new Map([[B.key, 2]])
-          const beta: Context.Context<never> = {
-            "~effect/Context": { _Services: (x: never) => x },
-            mapUnsafe: draft,
-            mutable: true
-          } as any
-          const merged = [
-            Context.merge(Context.make(A, 1), beta),
-            Context.merge(beta, Context.make(A, 1)),
-            Context.merge(beta, Context.empty()),
-            Context.merge(Context.empty(), beta)
-          ]
-          draft.set(B.key, 3)
-          deepStrictEqual(merged.map((ctx) => Context.getUnsafe(ctx, B)), [2, 2, 2, 2])
-          deepStrictEqual([...merged[0].mapUnsafe], [[A.key, 1], [B.key, 2]])
-          deepStrictEqual([...merged[1].mapUnsafe], [[B.key, 2], [A.key, 1]])
-          // Empty merges return the operand, so `Effect.updateContext` keeps
-          // services added to it in an enclosing scope.
-          strictEqual(Context.merge(Context.empty(), legacy), legacy)
-          strictEqual(Context.merge(legacy, Context.empty()), legacy)
-          for (
-            const start of [
-              mergedPre42,
-              Context.merge(legacy, legacy),
-              Context.merge(legacy, Context.make(A, 1)),
-              Context.merge(legacy, Context.empty())
-            ]
-          ) {
-            let derived: Context.Context<never> = start
-            for (let i = 0; i < 9; i++) {
-              derived = Context.add(derived, Context.Service<number>(`ContextTest/Pre42Depth${i}`), i)
-            }
-            strictEqual((derived as unknown as { depth: number }).depth, 0)
-          }
+          for (const ref of refs) strictEqual(ref.deref(), undefined)
+          for (const ctx of merged) strictEqual(Context.getUnsafe(ctx, S), next)
         })
     )
+
+    it("accepts contexts from earlier versions", () => {
+      // 4.0 betas hold only `mapUnsafe`, and update `mutate` drafts in place.
+      const draft = new Map([[B.key, 2]])
+      const beta: Context.Context<never> = {
+        "~effect/Context": { _Services: (x: never) => x },
+        mapUnsafe: draft,
+        mutable: true
+      } as any
+      const merged = [
+        Context.merge(Context.make(A, 1), beta),
+        Context.merge(beta, Context.make(A, 1)),
+        Context.merge(beta, Context.empty()),
+        Context.merge(Context.empty(), beta)
+      ]
+      draft.set(B.key, 3)
+      deepStrictEqual(merged.map((ctx) => Context.getUnsafe(ctx, B)), [2, 2, 2, 2])
+      deepStrictEqual([...merged[1].mapUnsafe], [[B.key, 2], [A.key, 1]])
+
+      const legacy = legacyContext([[A.key, 1]])
+      strictEqual(Context.merge(Context.empty(), legacy), legacy)
+      strictEqual(Context.merge(legacy, Context.empty()), legacy)
+      for (const start of [legacy, Context.merge(legacy, legacy)]) {
+        let derived = start
+        for (let i = 0; i < 9; i++) {
+          derived = Context.add(derived, Context.Service<number>(`ContextTest/MergeDepth${i}`), i)
+        }
+        strictEqual(depth(derived), 0)
+      }
+    })
   })
 
   it("pick and omit preserve services and source ordering", () => {

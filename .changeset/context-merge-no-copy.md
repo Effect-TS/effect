@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Avoid redundant full-map copies in `Context.merge` for self-merges, shared-base merges, contained merges into flat contexts, and merges with large overlaid right-hand contexts.
+`Context.merge` no longer copies every service when the other context adds nothing or only a few new services, which makes `Effect.provideContext` with large contexts much cheaper.

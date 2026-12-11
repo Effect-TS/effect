@@ -595,7 +595,7 @@ const overlayShadowsBase = (overlay: Overlay | undefined, base: ReadonlyMap<stri
   return false
 }
 
-// Reads a service like `lookup`, without counting towards flattening.
+// Like `lookup`, without counting towards flattening.
 const peek = (base: ReadonlyMap<string, any>, overlay: Overlay | undefined, key: string): unknown => {
   for (; overlay !== undefined; overlay = overlay.parent) {
     if (overlay.key === key) return overlay.value
@@ -1320,8 +1320,7 @@ export const getOption: {
   return isReference(service) ? Option.some(getDefaultValue(service as any)) : Option.none()
 })
 
-// Contexts from the 4.0 betas hold only `mapUnsafe`, and a draft from `mutate`
-// can still change, so it is copied.
+// 4.0 beta contexts hold only `mapUnsafe`. Copy `mutate` drafts, which can change.
 const fromBeta = <Services>(self: Context<Services>): ContextImpl<Services> => {
   const impl = self as ContextImpl<Services> & { readonly mutable?: boolean }
   return impl.base !== undefined
@@ -1341,10 +1340,9 @@ const fromBeta = <Services>(self: Context<Services>): ContextImpl<Services> => {
  * When both contexts contain the same service key, the service from `that`
  * overrides the service from `self`.
  *
- * The result shares the map underlying `self` when the services of `that`
- * that differ from `self` fit in its overlays (at most `maxDepth` distinct
- * keys, see {@link makeUnsafe}) and none of them is in that map. Otherwise
- * `self` is copied, so a replaced service is not kept alive.
+ * The result shares the storage of `self` when the services of `that` that
+ * differ from `self` are new keys within `maxDepth` (see {@link makeUnsafe}).
+ * Otherwise `self` is copied, so replaced services are not kept alive.
  *
  * **Example** (Merging two contexts)
  *
@@ -1375,25 +1373,20 @@ export const merge: {
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
   let impl = fromBeta(self)
   const thatImpl = fromBeta(that)
-  // Returning an operand as is lets `Effect.updateContext` skip restoring.
+  // Return the operand itself, so `Effect.updateContext` does not restore.
   if (impl.overlay === undefined && impl.base.size === 0) return thatImpl as any
   const thatBase = thatImpl.base
   if (thatImpl.overlay === undefined && thatBase.size === 0) return impl as any
-  // Copies of Effect before 4.2 may lack `maxDepth`, use the context itself as
-  // the cache root and repeat overlay keys, so sharing their storage would
-  // retain replaced services. Flatten them first.
+  // Pre-4.2 contexts are their own cache root, so flatten them to free replaced services.
   if (isContext(impl.cacheRoot)) impl = makeFlat(undefined, impl.mapUnsafe, impl.maxDepth ?? 8)
   const { base, maxDepth } = impl
   let { depth, overlay } = impl
-  // When an overlay of `self` shadows a base service, sharing the base would
-  // retain the shadowed service. So copy for every service of `that` in the
-  // base, and with a shared base copy up front.
+  // A shadowed base service must not be shared, so writes to the base copy.
   const shadows = overlayShadowsBase(overlay, base)
   const shared = base === thatBase
   let map = shared && shadows ? copyMap(impl) : undefined
   let touched: Array<string> | undefined
-  // Skips services `self` already has, adds the rest as overlays while they
-  // fit, and copies `self` once otherwise.
+  // Skip unchanged services, overlay new keys while they fit, else copy once.
   const set = (value: unknown, key: string) => {
     if (map !== undefined) {
       if (fiberCachedKeys.has(key)) (touched ??= []).push(key)
@@ -1403,7 +1396,6 @@ export const merge: {
     while (node !== undefined && node.key !== key) node = node.parent
     const current = base.get(key)
     const inBase = current !== undefined || base.has(key)
-    // `Object.is` keeps a `-0` service from reading as an unchanged `0`.
     if (inBase ? !shadows && Object.is(current, value) : node !== undefined && Object.is(node.value, value)) return
     if (fiberCachedKeys.has(key)) (touched ??= []).push(key)
     if (!inBase) {
@@ -1420,7 +1412,7 @@ export const merge: {
   }
   if (!shared || shadows) thatBase.forEach(set)
   forEachOverlay(thatImpl.overlay, set)
-  // Keep the fiber cache unless a fiber-cached service ends up changed.
+  // Keep the fiber cache unless a fiber-cached service changed.
   let cacheRoot: CacheRoot | undefined = impl.cacheRoot
   if (touched !== undefined) {
     for (const key of touched) {
@@ -1430,7 +1422,7 @@ export const merge: {
       }
     }
   }
-  // Always a new context, so `Effect.updateContext` restores the previous one.
+  // A new context, so `Effect.updateContext` restores the previous one.
   return map !== undefined
     ? makeFlat(cacheRoot, map, maxDepth)
     : overlay === undefined
