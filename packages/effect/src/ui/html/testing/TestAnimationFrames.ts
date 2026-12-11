@@ -47,7 +47,6 @@ import * as Context from "../../../Context.ts"
 import * as Effect from "../../../Effect.ts"
 import * as Layer from "../../../Layer.ts"
 import * as HtmlSubscription from "../HtmlSubscription.ts"
-import * as testFrames from "../internal/testFrames.ts"
 
 /**
  * The `TestAnimationFrames` service: the fake's control.
@@ -61,8 +60,9 @@ export interface TestAnimationFrames {
    * Moves the fake's clock on by `delta` ms, `16` by default, and fires a
    * frame at the new time: every listener listening as it starts, in the
    * order it was added, but for one an earlier listener's message removed.
+   * Returns how many listeners ran.
    */
-  readonly fire: (delta?: number) => void
+  readonly fire: (delta?: number) => number
 }
 
 /**
@@ -93,32 +93,27 @@ export const make = ():
 {
   const listeners = new Set<{ readonly listener: (time: number) => void }>()
   let now = 0
-  const fire = (delta = 16) => {
-    now += delta
-    let ran = 0
-    for (const entry of Array.from(listeners)) {
-      if (listeners.has(entry)) {
-        ran++
-        entry.listener(now)
-      }
-    }
-    return ran
-  }
-  const frames = {
+  return {
     now: () => now,
-    listen: (listener: (time: number) => void) => {
+    listen: (listener) => {
       const entry = { listener }
       listeners.add(entry)
       return () => {
         listeners.delete(entry)
       }
     },
-    fire: (delta?: number) => {
-      fire(delta)
+    fire: (delta = 16) => {
+      now += delta
+      let ran = 0
+      for (const entry of Array.from(listeners)) {
+        if (listeners.has(entry)) {
+          ran++
+          entry.listener(now)
+        }
+      }
+      return ran
     }
   }
-  testFrames.sources.set(frames, fire)
-  return frames
 }
 
 /**
@@ -140,7 +135,7 @@ export const layer: Layer.Layer<TestAnimationFrames> = Layer.effectContext(
 
 /**
  * Fires a frame `delta` ms after the last, `16` by default, through the
- * fake.
+ * fake, and returns how many listeners ran.
  *
  * @stability experimental
  * @category testing
@@ -148,4 +143,4 @@ export const layer: Layer.Layer<TestAnimationFrames> = Layer.effectContext(
  */
 export const fire = (
   delta?: number
-): Effect.Effect<void, never, TestAnimationFrames> => TestAnimationFrames.useSync((frames) => frames.fire(delta))
+): Effect.Effect<number, never, TestAnimationFrames> => TestAnimationFrames.useSync((frames) => frames.fire(delta))

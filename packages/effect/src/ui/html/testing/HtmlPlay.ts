@@ -100,7 +100,6 @@ import { still } from "../internal/frames.ts"
 import * as globalEvents from "../internal/globalEvents.ts"
 import { ownEvents } from "../internal/ownEvents.ts"
 import { type Control, controls } from "../internal/testFocus.ts"
-import * as testFrames from "../internal/testFrames.ts"
 import * as HtmlLocator from "./HtmlLocator.ts"
 import type * as HtmlScene from "./HtmlScene.ts"
 import * as TestAnimationFrames from "./TestAnimationFrames.ts"
@@ -353,7 +352,8 @@ const htmlSteps = (
     step: string,
     delta: number,
     max: number,
-    until?: { readonly holds: () => boolean; readonly missed: string }
+    holds = (fired: number) => fired === max,
+    missed = ""
   ): Effect.Effect<void, Play.StepError> =>
     driver.step(step, function*(action) {
       if (frames === undefined) {
@@ -364,12 +364,12 @@ const htmlSteps = (
       const logged = lastLogged()
       let fired = 0
       let failure: string | undefined
-      while (until === undefined ? fired < max : !until.holds()) {
+      while (!holds(fired)) {
         if (fired === max) {
-          failure = `${until!.missed} after ${max} frames (${max * delta} ms)`
+          failure = `${missed} after ${max} frames (${max * delta} ms)`
           break
         }
-        if (frames(delta) === 0) {
+        if (frames.fire(delta) === 0) {
           failure = `nothing listens for animation frames at frame ${fired + 1}`
           break
         }
@@ -556,12 +556,8 @@ const htmlSteps = (
         "framesUntil",
         options?.delta ?? 16,
         options?.max ?? 1000,
-        typeof until === "function"
-          ? { holds: until, missed: "the condition didn't hold" }
-          : {
-            holds: () => driver.root.all(until).length > 0,
-            missed: `${until.description} matched nothing`
-          }
+        typeof until === "function" ? until : () => driver.root.all(until).length > 0,
+        typeof until === "function" ? "the condition didn't hold" : `${until.description} matched nothing`
       )
     },
     submit(locator: Locator.Locator): Effect.Effect<void, Play.StepError> {
@@ -663,8 +659,8 @@ const describe = (node: TestHost.TestElement): string => {
 interface Services {
   readonly keys: DocumentKeys
   readonly focus: Control | undefined
-  /** Fires a frame and returns how many listeners ran, when the source is a `TestAnimationFrames`. */
-  readonly frames: ((delta: number) => number) | undefined
+  /** The control of the frame source, when it's a `TestAnimationFrames`. */
+  readonly frames: TestAnimationFrames.TestAnimationFrames | undefined
   readonly testHost: TestHost.TestHost
 }
 
@@ -814,9 +810,13 @@ const start = (start: Play.Start, caller: Function) =>
       run: Effect.Effect<A, Play.StepError, R>
     ) {
       const testHost = yield* TestHost.TestHost
-      const source = yield* HtmlSubscription.AnimationFrames
+      const provided = yield* HtmlSubscription.AnimationFrames
       // The default never fires, so the Play makes a source its steps fire.
-      const own = source === still ? TestAnimationFrames.make() : undefined
+      const own = provided === still ? TestAnimationFrames.make() : undefined
+      const source = own ?? provided
+      const control = own ?? Option.getOrUndefined(
+        yield* Effect.serviceOption(TestAnimationFrames.TestAnimationFrames)
+      )
       const keys = documentKeys(
         yield* HtmlSubscription.GlobalEvents,
         Option.getOrUndefined(
@@ -828,19 +828,20 @@ const start = (start: Play.Start, caller: Function) =>
         () => TestHtmlHost.make()
       )
       const focus = controls.get(html)
-      const provided = run.pipe(
+      const steps = run.pipe(
         Effect.provideService(Services, {
           keys,
           focus,
-          frames: testFrames.sources.get(own ?? source),
+          // A control fires frames only for the source it drives.
+          frames: Object.is(control, source) ? control : undefined,
           testHost
         }),
         Effect.provideService(Renderer.Renderer, { host: htmlHost(testHost.host) }),
-        Effect.provideService(HtmlSubscription.AnimationFrames, own ?? source),
+        Effect.provideService(HtmlSubscription.AnimationFrames, source),
         Effect.provideService(HtmlSubscription.GlobalEvents, keys.source),
         Effect.provideService(Html.Host, html)
       )
-      return yield* focus === undefined ? provided : provided.pipe(
+      return yield* focus === undefined ? steps : steps.pipe(
         Effect.provideService(
           TestHtmlHost.TestHtmlHost,
           html as typeof html & TestHtmlHost.TestHtmlHost
