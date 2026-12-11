@@ -104,13 +104,26 @@ function makeConstructorParser(descriptor: SchemaAST.ConstructorDescriptor, comp
 
 function withDefault(ast: SchemaAST.AST, parser: Parser): Parser {
   const defaultValue = ast.context!.constructorDefault!
+  if (effectIsExit(defaultValue) && defaultValue._tag === "Success") {
+    // A successful exit is immutable: unwrap it once.
+    const value = (defaultValue as InternalParser.Success<unknown>)[InternalParser.args]
+    const refinement = SchemaAST.getParserRefinement(parser)
+    if (refinement !== undefined && value !== InternalParser.missing && refinement(value)) {
+      // The parser returns the default unchanged for every option.
+      const withConstant: Parser = (input, options) =>
+        input !== InternalParser.missing && input !== undefined ? parser(input, options) : defaultValue
+      SchemaAST.registerParserDefault(withConstant, value)
+      return withConstant
+    }
+    return (input, options) => {
+      if (input !== InternalParser.missing && input !== undefined) return parser(input, options)
+      const local = parser(value, options)
+      return InternalParser.isSameExit(local) ? defaultValue : local
+    }
+  }
   return (input, options) => {
     if (input !== InternalParser.missing && input !== undefined) return parser(input, options)
     const result = defaultValue
-    if (effectIsExit(result) && result._tag === "Success") {
-      const local = parser((result as InternalParser.Success<unknown>)[InternalParser.args], options)
-      return InternalParser.isSameExit(local) ? result : local
-    }
     return Effect.flatMapEager(
       wrapEncoding(ast, input, options, result),
       (value) => {
