@@ -47,7 +47,7 @@ export const byReferenceInstances = new WeakSet<object>()
  * - the object itself for DOM nodes and ranges (walking them traverses the
  *   document and can throw), `Headers` and `FormData` (entries in internal
  *   slots);
- * - the serialization for `URLSearchParams`.
+ * - the serialization string for `URLSearchParams`.
  *
  * Types are matched by own prototype descriptors, so no getter runs and no web
  * global is needed. `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in
@@ -60,7 +60,8 @@ export const byReferenceInstances = new WeakSet<object>()
 export const opaqueKey = (u: object): unknown => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
     const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
-    if (tag === "URLSearchParams" && Object.hasOwn(p, "toString")) return u.toString()
+    // The prototype's own serializer, so an instance `toString` can't return a non-string key.
+    if (tag === "URLSearchParams" && Object.hasOwn(p, "toString")) return "" + p.toString.call(u)
     if (
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||

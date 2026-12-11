@@ -1809,6 +1809,14 @@ describe("Equal.equals", () => {
     assert.isFalse(Equal.equals(params, regex))
     assert.strictEqual(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
 
+    const headers = new Headers()
+    const masked = Object.assign(new URLSearchParams("x=1"), { toString: () => headers })
+    assert.isFalse(Equal.equals(masked, headers))
+    assert.isFalse(Equal.equals(headers, masked))
+    const keys = HashMap.make([masked, 1], [headers, 2])
+    assert.deepStrictEqual(HashMap.get(keys, masked), Option.some(1))
+    assert.deepStrictEqual(HashMap.get(keys, headers), Option.some(2))
+
     const ref = Equal.byReference(new URLSearchParams("x=1"))
     assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
     assert.isFalse(Equal.equals(ref, params))
