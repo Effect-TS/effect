@@ -1,6 +1,6 @@
 import * as CloudflareTracer from "@effect/platform-cloudflare/CloudflareTracer"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Option, Version } from "effect"
 import { HttpTraceContext } from "effect/http"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { vi } from "vitest"
@@ -108,6 +108,11 @@ const makeTracing = (options?: { readonly traced?: boolean }) => {
   return cloudflare
 }
 
+const scopeAttributes = {
+  "otel.scope.name": "effect",
+  "otel.scope.version": Version.getCurrentVersion()
+}
+
 // The mocked module forwards to one fake at a time, and a test below removes
 // `process.getBuiltinModule`, so the tests must not overlap.
 describe("CloudflareTracer", { concurrent: false }, () => {
@@ -125,7 +130,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         "request-1 > handle-request",
         "request-1 > handle-request > load-user"
       ])
-      assert.deepStrictEqual(cloudflare.spans[1].attributes, { "user.id": 42 })
+      assert.deepStrictEqual(cloudflare.spans[1].attributes, { ...scopeAttributes, "user.id": 42 })
       assert.deepStrictEqual(cloudflare.spans.map((span) => span.ended), [true, true])
     }))
 
@@ -187,7 +192,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
       )
 
       const span = cloudflare.spans[0]
-      assert.deepStrictEqual(span.attributes, { "effect.fiber.interrupted": true })
+      assert.deepStrictEqual(span.attributes, { ...scopeAttributes, "effect.fiber.interrupted": true })
       assert.deepStrictEqual(span.status, { code: "unset" })
       assert.deepStrictEqual(span.exceptions, [])
       assert.isTrue(span.ended)
@@ -210,7 +215,7 @@ describe("CloudflareTracer", { concurrent: false }, () => {
         "request-1 > handle-request",
         "request-1 > handle-request > kv_get"
       ])
-      assert.deepStrictEqual(cloudflare.spans[0].attributes, {})
+      assert.deepStrictEqual(cloudflare.spans[0].attributes, scopeAttributes)
       // Outgoing requests still carry a valid, unsampled trace context.
       const propagated = HttpTraceContext.w3c(HttpTraceContext.toHeaders(span))
       assert.strictEqual(Option.getOrUndefined(propagated)?.sampled, false)

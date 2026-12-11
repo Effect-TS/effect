@@ -61,6 +61,7 @@ import * as Inspectable from "effect/Inspectable"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Tracer from "effect/Tracer"
+import * as Version from "effect/Version"
 
 type TracingSpan = ReturnType<typeof tracing.startSpan>
 
@@ -75,6 +76,10 @@ type TracingSpan = ReturnType<typeof tracing.startSpan>
  * Effect span. An interrupted span sets the `effect.fiber.interrupted`
  * attribute; any other failure records each error as an exception and sets an
  * error status.
+ *
+ * Cloudflare spans have no instrumentation scope, so each recorded span sets
+ * the `otel.scope.name` attribute to `effect` and `otel.scope.version` to the
+ * Effect version, as OpenTelemetry defines for formats without a scope.
  *
  * Throws when `AsyncLocalStorage` is not available through
  * `process.getBuiltinModule`, as on Workers with a compatibility date before
@@ -144,7 +149,7 @@ export const make = (): Tracer.Tracer => {
         : undefined
       return new CloudflareSpan(
         options,
-        options.sampled ? run(parent, () => tracing.startSpan(options.name)) : parent?.active
+        options.sampled ? run(parent, () => startSpan(options.name)) : parent?.active
       )
     },
     context(primitive, fiber) {
@@ -191,6 +196,13 @@ export const make = (): Tracer.Tracer => {
  * @since 4.1.5
  */
 export const layer: Layer.Layer<never> = Layer.sync(Tracer.Tracer, make)
+
+const startSpan = (name: string): TracingSpan => {
+  const span = tracing.startSpan(name)
+  span.setAttribute("otel.scope.name", "effect")
+  span.setAttribute("otel.scope.version", Version.getCurrentVersion())
+  return span
+}
 
 // Cloudflare gives spans it does not record all-zero ids.
 const isValidId = (id: string | undefined): id is string => id !== undefined && /[^0]/.test(id)
