@@ -3645,13 +3645,16 @@ const snapshotRun = (def: QueryDef, label: string, decoding: boolean) => {
       return Effect.flatMap(
         Effect.all([
           args(data.args, options),
-          // A patched value is used as it is: a patch that fails `success` is reported as `PatchInvalid`, and a
-          // check of a query result mustn't throw on it. The value `~query` ships keeps its identity, so it can
-          // be referenced and is shared across readers.
+          // A patched value is used as it is when DECODING: a patch that fails `success` is reported as
+          // `PatchInvalid`, and a check of a query result mustn't throw on it. The value `~query` ships keeps
+          // its identity, so it can be referenced and is shared across readers.
+          // In the ENCODE direction a patched value must go through the success schema's encoding, so
+          // transforming fields (e.g. `Schema.DateFromString`) serialize to their encoded side instead of
+          // handing decoded-domain values such as `Date` to the JSON codec (#11682).
           settledMap(
             result,
             (u) =>
-              data.patched ? Effect.succeed(u) : Effect.flatMap(
+              data.patched && decoding ? Effect.succeed(u) : Effect.flatMap(
                 Effect.context(),
                 (ctx) =>
                   isShipped(ctx, def, data.argsKey!, result)
