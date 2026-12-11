@@ -148,7 +148,8 @@ export interface Issued {
  * `reads` lists the provider under, the provider's path, and the provider's entry
  * that last changed the value. `Collected` is a provider's `collects.onChange` for
  * a change in its readers' reports. `Props` is a message from `onPropsChange`;
- * the preceding `PropsChanged` entry records the new props. `Mount` is an
+ * the preceding `PropsChanged` entry records the new props, or the instance's
+ * `Mounted` or `Waiting` entry when it adopted a Model saved under other props. `Mount` is an
  * `onMount` result, pointing at its `MountStarted` entry and carrying the
  * mount's name and the args its element last rendered with. `Dispatch` is
  * a message sent from outside the tree, such as `TestHost`'s `root.send`.
@@ -409,7 +410,8 @@ export interface QueryChanged extends InstanceBase {
  * the path with: the state the instance adopts. Its Layer entries follow.
  * When the Layer is ready, or fails and `onFailure` handles it, the instance
  * logs `Mounted` with its live Model, which includes any update a
- * `beforeCommit` mount made while it waited.
+ * `beforeCommit` mount made while it waited, and `onPropsChange`'s message
+ * when its props differ from the server's.
  * An instance removed while it waits logs `Unmounted` and never `Mounted`.
  *
  * @stability experimental

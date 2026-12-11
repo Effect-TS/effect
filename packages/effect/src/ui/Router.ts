@@ -1954,15 +1954,16 @@ const routerContext = (router: Router): Context.Context<Services> =>
  *
  * History restore: unless `restore` is `false`, before leaving an entry,
  * the Router saves the encoded state of every mounted instance by path: its
- * Model and query results. It can't save only the page's
- * subtree, because which instances the navigation unmounts is only known
- * after it. On back and forward, an instance created for the entry adopts its
- * saved state, so only the re-keyed subtree is restored, and an instance that
- * stayed mounted keeps its own. As with hydration, `init` is replayed for
- * its Commands, but a restored instance skips those marked with
- * `Command.skipOnRestore`. A component's `restore` option in
- * `Component.define` keeps it out of the snapshot, or saves another Model in
- * place of its own. A provider of shared state whose `shares` has `collects`
+ * Model and query results, and its props when it has `onPropsChange`. It
+ * can't save only the page's subtree, because which instances the navigation
+ * unmounts is only known after it. On back and forward, an instance created
+ * for the entry adopts its saved state, so only the re-keyed subtree is
+ * restored, and an instance that stayed mounted keeps its own. As with
+ * hydration, `init` is replayed for its Commands, but a restored instance
+ * skips those marked with `Command.skipOnRestore`. One restored under other
+ * props gets `onPropsChange`'s message before it renders. A component's
+ * `restore` option in `Component.define` keeps it out of the snapshot, or
+ * saves another Model in place of its own. A provider of shared state whose `shares` has `collects`
  * also saves the message its readers' reports last sent, and a restored provider
  * compares their reports with it.
  *

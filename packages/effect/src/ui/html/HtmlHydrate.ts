@@ -962,7 +962,9 @@ export const hydrateEffect = <
  * Each instance adopts its server Model and replays `init` only to recover
  * its Commands, so the events `init` emits are dropped; server Commands the
  * Model already has the result of are skipped, and those that missed the
- * budget run now. `onMount` fires on adoption. Where an instance's view
+ * budget run now. An instance with `onPropsChange` whose props differ from
+ * the server's gets its message before its first render. `onMount` fires on
+ * adoption. Where an instance's view
  * stops matching the server's nodes, the nodes before stay adopted and the
  * rest is built fresh, and an instance the server deferred is built fresh.
  * An instance whose state decodes only asynchronously keeps the server's

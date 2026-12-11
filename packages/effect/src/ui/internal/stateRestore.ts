@@ -196,7 +196,8 @@ export const make = (options: Options): StateRestore => {
           component,
           model,
           savedResults(component, inst.results as never),
-          inst.providing?.collected
+          inst.providing?.collected,
+          inst.props
         )
       )
     )
@@ -261,7 +262,8 @@ export const make = (options: Options): StateRestore => {
           Effect.mapEager(
             codec.encode(
               restore(decoded.model, (held.rec.v as View.Child<any, any>).props),
-              savedResults(component, decoded.results)
+              savedResults(component, decoded.results),
+              decoded.props
             ),
             (state) => ({ state, reported: found.reported })
           ))
@@ -385,7 +387,8 @@ export const make = (options: Options): StateRestore => {
         commands: first.commands.filter((command) => !(command as Command.Data).skipOnRestore),
         events: [],
         lists: first.lists,
-        sends: first.sends
+        sends: first.sends,
+        savedProps: exit.value.props
       }
     },
     restored: (inst) => restored.has(inst),

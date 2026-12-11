@@ -229,6 +229,8 @@ export interface Next {
   readonly lists?: ReadonlyArray<unknown> | undefined
   readonly sends?: ReadonlyArray<unknown> | undefined
   readonly viewTransition?: ReadonlyArray<string> | undefined
+  /** The props an adopted Model was saved under. */
+  readonly savedProps?: unknown
 }
 
 /** @internal */
@@ -806,11 +808,12 @@ const receive = (
   if (!inst.closed) deliver(inst, message, source)
 }
 
-// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+// Runs `update` and applies its step, or leaves it in `later` to apply. Returns whether `update` stepped.
 const deliver = (
   inst: Instance,
   message: unknown,
-  source: unknown
+  source: unknown,
+  later?: Array<Next | number | undefined | void>
 ): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
@@ -850,7 +853,8 @@ const deliver = (
     inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
-  applied(inst, next, seq)
+  if (later === undefined) applied(inst, next, seq)
+  else later.push(next, seq)
   return true
 }
 
@@ -1082,8 +1086,11 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// Inits `inst`: its Model, Commands and first sync, without its view.
-const boot = (inst: Instance): readonly [Next, number | undefined | void] | undefined => {
+// Inits `inst`: its Model and Commands, without its view. `applyBooted` then syncs init's step, and the update of a
+// Model adopted under other props.
+const boot = (
+  inst: Instance
+): readonly [Next, number | undefined | void, Array<Next | number | undefined | void> | undefined] | undefined => {
   let first: Next
   const component = inst.component
   try {
@@ -1105,7 +1112,27 @@ const boot = (inst: Instance): readonly [Next, number | undefined | void] | unde
   component.boot?.(inst)
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
-  return inst.closed ? undefined : [first, seq]
+  // An adopted Model was derived from the props it was saved under, so under others it gets onPropsChange's message
+  // before its first render. Its update syncs after init's step, as it would on a mounted instance.
+  let later: Array<Next | number | undefined | void> | undefined
+  const saved = first.savedProps
+  const onPropsChange = component.onPropsChange
+  if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved)) {
+    let message: unknown
+    try {
+      message = onPropsChange(inst.props, saved)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+    }
+    if (message !== undefined && !inst.closed) deliver(inst, message, propsSource, later = [])
+  }
+  return inst.closed ? undefined : [first, seq, later]
+}
+
+const applyBooted = (inst: Instance, booted: NonNullable<ReturnType<typeof boot>>): void => {
+  applied(inst, booted[0], booted[1])
+  const later = booted[2]
+  if (later !== undefined && later.length > 0) applied(inst, later[0] as Next, later[1] as number | undefined)
 }
 
 /**
@@ -1152,7 +1179,7 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   try {
     const booted = boot(inst)
     const rendered = booted && paint(inst, parent)
-    if (rendered !== undefined) applied(inst, booted![0], booted![1])
+    if (rendered !== undefined) applyBooted(inst, booted!)
     return rendered
   } finally {
     busy--
@@ -1190,7 +1217,7 @@ export const bindChild = (
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
-    if (booted !== undefined) applied(child, booted[0], booted[1])
+    if (booted !== undefined) applyBooted(child, booted)
     return child
   } finally {
     busy--
