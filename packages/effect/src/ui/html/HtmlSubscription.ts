@@ -16,7 +16,7 @@
  * `HtmlScene`, with `TestGlobalEvents`, `TestAnimationFrames` and
  * `TestMediaQueries` from `effect/ui/html/testing`, or with
  * `TestHost.setVisible` and `TestHost.setOnline` (which `TestHost.layer()`
- * always provides, starting `true`).
+ * always provides, starting `true`), or a root's own.
  *
  * @stability experimental
  * @since 4.2.0
@@ -1009,7 +1009,7 @@ const attachConnectivity = makeAttachSignal(
  *
  * In tests, `HtmlScene.visibility` drives the handler directly, and
  * `TestHost.setVisible` drives the shared signal on `TestHost` and `Play`
- * (starting `true`).
+ * (starting `true`), and `root.setVisible` one root's.
  *
  * The key is `effect/ui/html/visibility`, and an instance has one.
  *
@@ -1077,7 +1077,7 @@ export const onVisibility = <Msg>(
  *
  * In tests, `HtmlScene.connectivity` drives the handler directly, and
  * `TestHost.setOnline` drives the shared signal on `TestHost` and `Play`
- * (starting `true`).
+ * (starting `true`), and `root.setOnline` one root's.
  *
  * The key is `effect/ui/html/connectivity`, and an instance has one.
  *

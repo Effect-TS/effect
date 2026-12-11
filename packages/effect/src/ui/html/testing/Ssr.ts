@@ -583,6 +583,7 @@ export const ssr = <
       }
     })
     const emitted: Array<unknown> = []
+    const signals = yield* TestHost.rootSignals(testHost)
     const hydrating = hydrateRun.hydrating(state, HtmlHydrate.adopt)
     const mounted = yield* runtime.mount(component as any, props, container, {
       hydrate: hydrating,
@@ -595,8 +596,8 @@ export const ssr = <
           Context.add(Html.Host, BrowserHost.htmlHost),
           Context.add(MessageLog.MessageLog, checked),
           Context.add(Clock.Clock, tracking),
-          Context.add(Query.Visibility, testHost.visibility),
-          Context.add(Query.Connectivity, testHost.connectivity),
+          Context.add(Query.Visibility, signals.visibility),
+          Context.add(Query.Connectivity, signals.connectivity),
           Context.add(Query.Problems, testHost.report)
         )
       )
@@ -610,7 +611,8 @@ export const ssr = <
       mounted,
       clientLog,
       () => frames.slice(),
-      emitted
+      emitted,
+      signals
     )
     let adoptedDone = false
     yield* Effect.forkChild(Effect.andThen(
