@@ -4,19 +4,23 @@
 
 import * as Arbitrary from "effect/Arbitrary"
 import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
+import * as Fuzz from "effect/Fuzz"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
+import * as Scheduler from "effect/Scheduler"
 import type * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 import * as V from "vitest"
 import type * as Vitest from "../index.ts"
+import * as InternalFuzz from "./fuzz.ts"
 
 const getCurrentSuite = V.TestRunner.getCurrentSuite
 
@@ -118,21 +122,25 @@ const normalizeProperty = <A, E, R>(
       Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.fail(cause)
   )
 
+const checkProperty = <A, E>(
+  arbitrary: Arbitrary.Arbitrary<A>,
+  property: (value: A) => boolean | Effect.Effect<boolean, E>,
+  options: Arbitrary.CheckOptions | undefined
+): Effect.Effect<void> =>
+  Effect.flatMapEager(
+    Arbitrary.checkEffect(arbitrary, (value) => normalizeProperty(property, value), options),
+    (result) => {
+      const failure = Arbitrary.formatCheckFailure(result)
+      return failure === undefined ? Effect.void : Effect.die(new Error(failure))
+    }
+  )
+
 const runCheck = <A, E>(
   ctx: V.TestContext,
   arbitrary: Arbitrary.Arbitrary<A>,
   property: (value: A) => boolean | Effect.Effect<boolean, E>,
   options: Arbitrary.CheckOptions | undefined
-): Promise<void> =>
-  runTest(ctx)(
-    Effect.flatMapEager(
-      Arbitrary.checkEffect(arbitrary, (value) => normalizeProperty(property, value), options),
-      (result) => {
-        const failure = Arbitrary.formatCheckFailure(result)
-        return failure === undefined ? Effect.void : Effect.die(new Error(failure))
-      }
-    )
-  )
+): Promise<void> => runTest(ctx)(checkProperty(arbitrary, property, options))
 
 // Vitest decides which fixtures to set up by parsing the source of a test
 // function's context parameter, and there is no public API to supply the names
@@ -255,6 +263,47 @@ const registerProp = <ExtraContext, A>(
   )
 }
 
+const registerFuzz = <ExtraContext, A>(
+  it: V.TestAPI<ExtraContext>,
+  name: string,
+  arbitraries: Arbitraries,
+  property: (values: A, ctx: V.TestContext) => boolean | Effect.Effect<boolean, unknown>,
+  options: Vitest.Vitest.FuzzOptions | undefined
+) => {
+  const { fuzz, id, revision, ...vitestOptions } = options ?? {}
+  // The session switch is read once, when the test is registered, so it can also raise the test timeout.
+  const session = InternalFuzz.session(process.env, name)
+  const timeout = session === undefined || vitestOptions.timeout !== undefined
+    ? vitestOptions
+    : { ...vitestOptions, timeout: InternalFuzz.sessionTimeout({ ...fuzz, ...session }) }
+  it(
+    name,
+    timeout,
+    withFixturesOf(
+      () => {},
+      (ctx: V.TestContext) => {
+        const values = (values: A) => property(values, ctx)
+        const target = InternalFuzz.makeTarget(arbitraries, values, {
+          id: id ?? ctx.task.fullTestName ?? ctx.task.name,
+          revision: revision ?? "1"
+        })
+        const store = InternalFuzz.fileCorpus(InternalFuzz.corpusDirectories(ctx.task.file.filepath, process.cwd()))
+        const fuzzed = InternalFuzz.runFuzz(target, store, fuzz, session, (message) => Effect.logInfo(message))
+        // A plain run replays saved failures, then checks fresh random inputs like `it.prop`. With an execution
+        // driver, those inputs run under the driver too: outside it a simulated program's sleeps would never end.
+        const execution = fuzz?.execution
+        const smoke = execution === undefined
+          ? checkProperty(makeArbitrary(arbitraries), values, undefined)
+          : Effect.flatMap(Fuzz.run(makeArbitrary(arbitraries), values, { executions: 100, execution }), (report) => {
+            const failure = Fuzz.formatReport(report)
+            return failure === undefined ? Effect.void : Effect.die(new Error(failure))
+          })
+        return runTest(ctx)(session === undefined ? Effect.andThen(fuzzed, smoke) : fuzzed)
+      }
+    )
+  )
+}
+
 const makeTester = <R, ExtraContext>(
   mapEffect: <A, E>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, never>,
   it: V.TestAPI<ExtraContext>
@@ -290,6 +339,25 @@ const makeTester = <R, ExtraContext>(
       timeout
     )
 
+  const fuzz: Vitest.Vitest.Tester<R, ExtraContext>["fuzz"] = (name, arbitraries, self, options) =>
+    registerFuzz(
+      it,
+      name,
+      arbitraries,
+      (values, ctx) =>
+        Effect.withFiber((fiber) => {
+          const evaluation = Effect.suspend(() => self(values as any, ctx))
+          // An execution driver such as the simulation owns Clock and Scheduler for the evaluation. The test services
+          // (TestClock among them) are provided around the property, so the driver's two are provided again inside.
+          const owned = options?.fuzz?.execution === undefined ? evaluation : evaluation.pipe(
+            Effect.provideService(Clock.Clock, fiber.getRef(Clock.Clock)),
+            Effect.provideService(Scheduler.Scheduler, fiber.getRef(Scheduler.Scheduler))
+          )
+          return Effect.mapEager(mapEffect(owned), (value) => (value as unknown) !== false)
+        }),
+      options
+    )
+
   return Object.assign(register(it), {
     skip: register(it.skip),
     skipIf: (condition: unknown) => register(it.skipIf(condition)),
@@ -297,7 +365,8 @@ const makeTester = <R, ExtraContext>(
     only: register(it.only),
     each,
     fails: register(it.fails),
-    prop
+    prop,
+    fuzz
   })
 }
 
@@ -310,6 +379,16 @@ const makeProp =
       }
       return result !== false
     }, timeout)
+
+const makeFuzz =
+  <ExtraContext>(it: V.TestAPI<ExtraContext>): Vitest.Vitest.Methods["fuzz"] => (name, arbitraries, self, options) =>
+    registerFuzz(it, name, arbitraries, (values, ctx) => {
+      const result = self(values as any, ctx)
+      if (result !== undefined && typeof result !== "boolean") {
+        throw new TypeError("it.fuzz callbacks must return boolean or void. Use it.effect.fuzz for Effect callbacks.")
+      }
+      return result !== false
+    }, options)
 
 const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 <R, E>(
@@ -361,6 +440,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     makeItProxy(it, {
       effect: makeTester<R | Scope.Scope, ExtraContext>((effect) => provide(Effect.scoped(effect)), it),
       prop: makeProp<ExtraContext>(it),
+      fuzz: makeFuzz<ExtraContext>(it),
       flakyTest,
       layer<R2, E2>(nestedLayer: Layer.Layer<R2, E2, R>, nestedOptions?: {
         readonly concurrent?: boolean
@@ -514,7 +594,8 @@ export const makeMethods = <ExtraContext>(it: V.TestAPI<ExtraContext>): Vitest.V
     live: makeTester<Scope.Scope, ExtraContext>(Effect.scoped, it),
     flakyTest,
     layer: makeLayer<ExtraContext>(it),
-    prop: makeProp<ExtraContext>(it)
+    prop: makeProp<ExtraContext>(it),
+    fuzz: makeFuzz<ExtraContext>(it)
   })
 
 /** @internal */
@@ -529,7 +610,9 @@ export const {
   /** @internal */
   live,
   /** @internal */
-  prop
+  prop,
+  /** @internal */
+  fuzz
 } = it
 
 /** @internal */
