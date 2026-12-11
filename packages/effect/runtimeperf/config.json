@@ -530,6 +530,76 @@
               ],
               "size": 1,
               "path": "invalid"
+            },
+            {
+              "name": "small-enum-decode-jit",
+              "export": "smallEnumDecode",
+              "scenario": "schema-codegen-small-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "small-enum-is-jit",
+              "export": "smallEnumIs",
+              "scenario": "schema-codegen-small-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "large-enum-decode-jit",
+              "export": "largeEnumDecode",
+              "scenario": "schema-codegen-large-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "large-enum-is-jit",
+              "export": "largeEnumIs",
+              "scenario": "schema-codegen-large-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "upper-bounds-decode-jit",
+              "export": "upperBoundsDecode",
+              "scenario": "schema-codegen-upper-bounds-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            },
+            {
+              "name": "upper-bounds-is-jit",
+              "export": "upperBoundsIs",
+              "scenario": "schema-codegen-upper-bounds-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
             }
           ]
         },
@@ -808,6 +878,76 @@
               ],
               "size": 1,
               "path": "invalid"
+            },
+            {
+              "name": "small-enum-decode-aot",
+              "export": "smallEnumDecode",
+              "scenario": "schema-codegen-small-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "small-enum-is-aot",
+              "export": "smallEnumIs",
+              "scenario": "schema-codegen-small-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "large-enum-decode-aot",
+              "export": "largeEnumDecode",
+              "scenario": "schema-codegen-large-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "large-enum-is-aot",
+              "export": "largeEnumIs",
+              "scenario": "schema-codegen-large-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "upper-bounds-decode-aot",
+              "export": "upperBoundsDecode",
+              "scenario": "schema-codegen-upper-bounds-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            },
+            {
+              "name": "upper-bounds-is-aot",
+              "export": "upperBoundsIs",
+              "scenario": "schema-codegen-upper-bounds-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
             }
           ]
         }

@@ -983,6 +983,31 @@ Expected no excess property
     assert(runs > 0)
   })
 
+  it("preserves enum aliases, mixed values, empty enums, and unions with other primitives", () => {
+    for (
+      const values of [{ open: "open", alias: "open", zero: 0, negative: -1 }, { a: 1, b: 2, c: 3, d: 4, e: 5 }, {}]
+    ) {
+      const enumeration = Schema.Enum(values)
+      const schema = Schema.Struct({ value: enumeration, mixed: Schema.Union([enumeration, Schema.Boolean]) })
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const guard = SchemaParser.is(schema)
+      for (const value of Object.values(values)) {
+        for (const mixed of [value, true, false]) {
+          const input = { value, mixed }
+          const result = decode(input)
+          assert(Exit.isSuccess(result))
+          deepStrictEqual(result.value, input)
+          strictEqual(guard(input), true)
+        }
+      }
+      for (const value of ["absent", NaN, undefined, null, false]) {
+        const input = { value, mixed: true }
+        assert(Exit.isFailure(decode(input)))
+        strictEqual(guard(input), false)
+      }
+    }
+  })
+
   it("handles Record(String, Unknown) in both is and decode", () => {
     const schema = Schema.Struct({
       id: Schema.optional(Schema.String),

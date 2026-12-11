@@ -22,6 +22,8 @@ if (prepared !== undefined) {
 
 export {
   customIs,
+  largeEnumDecode,
+  largeEnumIs,
   largeLiteralsDecode,
   largeLiteralsIs,
   lengthDecode,
@@ -41,5 +43,9 @@ export {
   prefixLargeDecode,
   recordLargeDecode,
   recordLargeIs,
-  recordSmallIs
+  recordSmallIs,
+  smallEnumDecode,
+  smallEnumIs,
+  upperBoundsDecode,
+  upperBoundsIs
 } from "./cases.ts"

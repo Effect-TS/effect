@@ -12,6 +12,11 @@ const nullable = Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Num
 const literals = Schema.Struct({ value: Schema.optional(Schema.Literals(["open", "closed", "pending"])) })
 const largeLiteralValues = ["open", "closed", "pending", "draft", "active", "paused", "archived", "deleted"] as const
 const largeLiterals = Schema.Struct({ value: Schema.optional(Schema.Literals(largeLiteralValues)) })
+const enumValues = { open: "open", alias: "open", closed: "closed", pending: "pending" } as const
+const smallEnum = Schema.Struct({ value: Schema.Enum(enumValues) })
+const largeEnum = Schema.Struct({
+  value: Schema.Enum(Object.fromEntries(largeLiteralValues.map((value) => [value, value])))
+})
 const numeric = Schema.Number.check(
   Schema.isFinite(),
   Schema.isInt(),
@@ -20,6 +25,7 @@ const numeric = Schema.Number.check(
   Schema.isLessThan(20),
   Schema.isLessThanOrEqualTo(15)
 )
+const upperBounds = Schema.Number.check(Schema.isLessThan(16), Schema.isLessThanOrEqualTo(15))
 const length = Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(8), Schema.isBetweenLength(3, 6))
 const pattern = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))
 const required = {
@@ -82,7 +88,10 @@ const scenarios: Record<string, Scenario> = {
     inputs: numbers.map((i) => i % 5 === 0 ? {} : { value: [undefined, "open", "closed", "pending"][i % 4] })
   },
   largeLiterals: { schema: largeLiterals, inputs: numbers.map((i) => ({ value: largeLiteralValues[i % 8] })) },
+  smallEnum: { schema: smallEnum, inputs: numbers.map((i) => ({ value: ["open", "closed", "pending"][i % 3] })) },
+  largeEnum: { schema: largeEnum, inputs: numbers.map((i) => ({ value: largeLiteralValues[i % 8] })) },
   numeric: { schema: numeric, inputs: numbers },
+  upperBounds: { schema: upperBounds, inputs: numbers.map((i) => i === 0 ? NaN : i === 1 ? -Infinity : i - 2) },
   length: { schema: length, inputs: numbers.map((i) => `v${i}`.padEnd(3 + i % 4, "x")) },
   pattern: { schema: pattern, inputs: numbers.map((i) => i.toString(16).repeat(64)) },
   prefix: { schema: prefix, inputs: rows, keys: Object.keys(prefix.fields) },
@@ -137,8 +146,14 @@ export const literalsDecode = () => fixture("literals", "decode")
 export const literalsIs = () => fixture("literals", "is")
 export const largeLiteralsDecode = () => fixture("largeLiterals", "decode")
 export const largeLiteralsIs = () => fixture("largeLiterals", "is")
+export const smallEnumDecode = () => fixture("smallEnum", "decode")
+export const smallEnumIs = () => fixture("smallEnum", "is")
+export const largeEnumDecode = () => fixture("largeEnum", "decode")
+export const largeEnumIs = () => fixture("largeEnum", "is")
 export const numericDecode = () => fixture("numeric", "decode")
 export const numericIs = () => fixture("numeric", "is")
+export const upperBoundsDecode = () => fixture("upperBounds", "decode")
+export const upperBoundsIs = () => fixture("upperBounds", "is")
 export const lengthDecode = () => fixture("length", "decode")
 export const lengthIs = () => fixture("length", "is")
 export const patternDecode = () => fixture("pattern", "decode")

@@ -459,6 +459,33 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     }
   })
 
+  it("preserves enum aliases, mixed values, empty enums, and unions with other primitives", async () => {
+    for (
+      const values of [{ open: "open", alias: "open", zero: 0, negative: -1 }, { a: 1, b: 2, c: 3, d: 4, e: 5 }, {}]
+    ) {
+      const enumeration = Schema.Enum(values)
+      const schema = Schema.Struct({ value: enumeration, mixed: Schema.Union([enumeration, Schema.Boolean]) })
+      const install = await compileInstaller({ ast: schema.ast, operations: ["decode", "is"] })
+      install()
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const guard = SchemaParser.is(schema)
+      for (const value of Object.values(values)) {
+        for (const mixed of [value, true, false]) {
+          const input = { value, mixed }
+          const result = decode(input)
+          assert(Exit.isSuccess(result))
+          assert.deepStrictEqual(result.value, input)
+          assert.strictEqual(guard(input), true)
+        }
+      }
+      for (const value of ["absent", NaN, undefined, null, false]) {
+        const input = { value, mixed: true }
+        assert(Exit.isFailure(decode(input)))
+        assert.strictEqual(guard(input), false)
+      }
+    }
+  })
+
   it("runs generated decoders without dynamic code generation", () => {
     const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-test-", import.meta.url)))
     try {

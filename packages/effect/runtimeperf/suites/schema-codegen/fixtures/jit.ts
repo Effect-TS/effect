@@ -5,6 +5,8 @@ for (const ast of roots) enable(ast)
 
 export {
   customIs,
+  largeEnumDecode,
+  largeEnumIs,
   largeLiteralsDecode,
   largeLiteralsIs,
   lengthDecode,
@@ -24,5 +26,9 @@ export {
   prefixLargeDecode,
   recordLargeDecode,
   recordLargeIs,
-  recordSmallIs
+  recordSmallIs,
+  smallEnumDecode,
+  smallEnumIs,
+  upperBoundsDecode,
+  upperBoundsIs
 } from "./cases.ts"
