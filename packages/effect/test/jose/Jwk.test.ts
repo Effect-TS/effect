@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { Digest, Signature } from "effect/crypto"
+import { Digest, Signature, WebCrypto } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import { Jwk, Jwks, Jws } from "effect/jose"
 import * as Redacted from "effect/Redacted"
@@ -231,4 +231,50 @@ it.effect("rejects invalid thumbprint members and unsupported hashes without exp
       assert.notInclude(JSON.stringify(error), marker)
     }
     assertReason(yield* Jwk.thumbprint(rs256PublicJwk, Digest.sha1).pipe(Effect.flip), "InvalidArgument")
+  }).pipe(Effect.provide(layer)))
+
+it.effect("surfaces unsupported public-key imports as CryptoFailed instead of InvalidKey", () =>
+  Effect.gen(function*() {
+    const pair = yield* Jwk.generateKeyPair({ algorithm: "EdDSA", kid: "ed-1" })
+    const spkiDer = yield* Jwk.exportSpki(yield* Jwk.importPublic(pair.publicKey, "EdDSA"))
+    const resolver = yield* Jwks.makeLocal({ keys: [pair.publicKey] })
+
+    const unsupportedWebCrypto = WebCrypto.layer(
+      {
+        subtle: {
+          importKey: () => Promise.reject(new DOMException("Unsupported algorithm", "NotSupportedError"))
+        }
+      } as unknown as typeof globalThis.crypto
+    )
+
+    for (
+      const [effect, description] of [
+        [Jwk.importPublic(pair.publicKey, "EdDSA"), "Could not import the public JWK for EdDSA"],
+        [Jwk.importSpki(spkiDer, "EdDSA"), "Could not import the SPKI key for EdDSA"],
+        [resolver.resolve({ algorithm: "EdDSA", kid: "ed-1" }), "Could not import the public JWK for EdDSA"]
+      ] as const
+    ) {
+      const error = yield* effect.pipe(Effect.provide(unsupportedWebCrypto), Effect.flip)
+      assertReason(error, "CryptoFailed")
+      assert.strictEqual(error.reason.description, description)
+      assert.strictEqual(error.reason.module, "KeyFormat")
+      assert.strictEqual(error.reason.method, "decodePublic")
+      assert.strictEqual(error.reason.reason, "Unsupported")
+      assert.strictEqual(error.message, `${description} (KeyFormat.decodePublic: Unsupported)`)
+      assert.isUndefined(error.cause)
+    }
+
+    const invalidKeyWebCrypto = WebCrypto.layer(
+      {
+        subtle: {
+          importKey: () => Promise.reject(new DOMException("Malformed public key", "DataError"))
+        }
+      } as unknown as typeof globalThis.crypto
+    )
+    const invalid = yield* Jwk.importPublic(pair.publicKey, "EdDSA").pipe(
+      Effect.provide(invalidKeyWebCrypto),
+      Effect.flip
+    )
+    assertReason(invalid, "InvalidKey")
+    assert.isDefined(invalid.cause)
   }).pipe(Effect.provide(layer)))

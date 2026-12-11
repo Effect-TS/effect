@@ -467,7 +467,7 @@ export const importPublic = Effect.fnUntraced(function*(
   yield* checkMetadata(jwk, algorithm, "sig", ["verify"])
   if (!isPublicJwk(jwk)) return yield* invalidKey("Expected a public JWK with base64url key members")
   const key = yield* KeyFormat.decodePublic(KeyFormat.jwk, signatureAlgorithm(algorithm), jsonWebKey(jwk)).pipe(
-    Effect.mapError(publicKeyFailure)
+    Effect.mapError(publicKeyFailure(`Could not import the public JWK for ${algorithm}`))
   )
   yield* checkModulus(key)
   return { _tag: "PublicKey", algorithm, kid: jwk.kid, jwk, key }
@@ -516,7 +516,7 @@ export const importSpki = Effect.fnUntraced(function*(
     typeof input === "string" ? KeyFormat.pem(KeyFormat.spki) : KeyFormat.spki,
     signatureAlgorithm(algorithm),
     input
-  ).pipe(Effect.mapError(publicKeyFailure))
+  ).pipe(Effect.mapError(publicKeyFailure(`Could not import the SPKI key for ${algorithm}`)))
   yield* checkModulus(key)
   const jwk = yield* exportJwk(key, algorithm, options?.kid)
   return { _tag: "PublicKey", algorithm, kid: options?.kid, jwk: jwk as PublicJwk, key }

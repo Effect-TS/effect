@@ -43,12 +43,15 @@ export const cryptoFailure = (description: string) => (error: CryptoError.Crypto
   })
 
 /**
- * Maps a public-key import failure, keeping the backend diagnostic.
+ * Maps a public-key import failure, keeping the backend diagnostic for
+ * `InvalidKey`; other reasons become `CryptoFailed` via {@link cryptoFailure}.
  *
  * @internal
  */
-export const publicKeyFailure = (error: CryptoError.CryptoError): JoseError.JoseError =>
-  new JoseError.JoseError({ reason: new JoseError.InvalidKey({ description: error.message, cause: error }) })
+export const publicKeyFailure = (description: string) => (error: CryptoError.CryptoError): JoseError.JoseError =>
+  error.reason._tag === "InvalidKey"
+    ? new JoseError.JoseError({ reason: new JoseError.InvalidKey({ description: error.message, cause: error }) })
+    : cryptoFailure(description)(error)
 
 /**
  * Schema fields that keep private and symmetric key members out of a public
