@@ -390,6 +390,27 @@ describe("Context", () => {
     const large = Context.makeUnsafe<never>(new Map(largeKeys.map((key, i) => [key.key, i])))
     const largeOther = Context.makeUnsafe<never>(new Map(otherKeys.map((key, i) => [key.key, i])))
     const provided = Context.merge(Context.add(Context.empty(), C, 3), large)
+    // Shaped like a context from Effect before 4.2, which uses itself as the
+    // cache root and, before 4.1, has no `maxDepth`.
+    const legacyContext = (
+      entries: ReadonlyArray<[string, unknown]>,
+      overlays: ReadonlyArray<[string, unknown]> = [],
+      maxDepth?: number
+    ): Context.Context<never> => {
+      const base = new Map(entries)
+      const ctx: any = {
+        "~effect/Context": { _Services: (x: never) => x },
+        base,
+        overlay: overlays.reduce<any>((parent, [key, value]) => ({ key, value, parent }), undefined),
+        depth: overlays.length,
+        _flat: undefined,
+        baseHits: 0,
+        maxDepth,
+        mapUnsafe: new Map([...entries, ...overlays])
+      }
+      ctx.cacheRoot = ctx
+      return ctx
+    }
 
     it("shares storage on self and contained merges with distinct identity, and handles -0 and undefined", () => {
       const overlaid = Context.add(large, A, 1)
@@ -520,46 +541,15 @@ describe("Context", () => {
             const oldLegacyOverlay = {}
             const oldShared = {}
             const oldShadowed = {}
-            const pre42Base = new Map<string, unknown>([[S.key, oldPre42], [A.key, 1]])
-            const pre42 = {
-              "~effect/Context": { _Services: (x: never) => x },
-              base: pre42Base,
-              depth: 0,
-              overlay: undefined,
-              _flat: undefined,
-              baseHits: 0,
-              mapUnsafe: pre42Base
-            } as any
-            pre42.cacheRoot = pre42
-
+            const pre42 = legacyContext([[S.key, oldPre42], [A.key, 1]])
             const sharedBase = Context.makeUnsafe<never>(
               new Map<string, unknown>([[S.key, oldShared], ...large.mapUnsafe])
             )
             const shadowed = Context.add(Context.make(S, oldShadowed), S, next)
             // Before 4.2, adding a key again pushed another overlay node for it.
-            const legacyOverlaid = (maxDepth?: number) => {
-              const base = new Map<string, unknown>([[A.key, 1]])
-              const legacy = {
-                "~effect/Context": { _Services: (x: never) => x },
-                base,
-                overlay: {
-                  key: S.key,
-                  value: next,
-                  parent: { key: S.key, value: oldLegacyOverlay, parent: undefined }
-                },
-                depth: 2,
-                _flat: undefined,
-                baseHits: 0,
-                maxDepth,
-                get mapUnsafe() {
-                  return new Map([...base, [S.key, next]])
-                }
-              } as any
-              legacy.cacheRoot = legacy
-              return legacy
-            }
-            const v407 = legacyOverlaid()
-            const v41 = legacyOverlaid(8)
+            const overlays: Array<[string, unknown]> = [[S.key, oldLegacyOverlay], [S.key, next]]
+            const v407 = legacyContext([[A.key, 1]], overlays)
+            const v41 = legacyContext([[A.key, 1]], overlays, 8)
             return [
               new WeakRef(oldPre42),
               new WeakRef(oldShared),
@@ -571,8 +561,11 @@ describe("Context", () => {
               [
                 Context.merge(v407, v407),
                 Context.merge(v41, v41),
-                Context.merge(v407, Context.makeUnsafe(v407.base)),
-                Context.merge(v41, Context.add(Context.makeUnsafe(v41.base), B, 2))
+                Context.merge(v407, Context.makeUnsafe((v407 as unknown as ContextInternals).base as any)),
+                Context.merge(
+                  v41,
+                  Context.add(Context.makeUnsafe((v41 as unknown as ContextInternals).base as any), B, 2)
+                )
               ]
             ] as const
           })()
@@ -593,17 +586,7 @@ describe("Context", () => {
           strictEqual(Context.getUnsafe(mergedLegacyOverlay[3], B), 2)
 
           // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
-          const legacyBase = new Map<string, unknown>([[A.key, 1]])
-          const legacy = {
-            "~effect/Context": { _Services: (x: never) => x },
-            base: legacyBase,
-            depth: 0,
-            overlay: undefined,
-            _flat: undefined,
-            baseHits: 0,
-            mapUnsafe: legacyBase
-          } as any
-          legacy.cacheRoot = legacy
+          const legacy = legacyContext([[A.key, 1]])
           for (
             const start of [
               mergedPre42,
