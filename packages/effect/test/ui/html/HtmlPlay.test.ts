@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Schema, type Scope } from "effect"
 import { type Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
-import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay, TestAnimationFrames, TestHtmlHost } from "effect/ui/html/testing"
 import { Case, Locator, TestHost } from "effect/ui/testing"
 import { Menu } from "./fixtures/headless.ts"
 import { Panes } from "./fixtures/panes.ts"
@@ -997,6 +997,43 @@ describe("HtmlPlay", () => {
         /HtmlPlay.frame: nothing listens for animation frames at frame 1/
       )
     }).pipe(play))
+
+  it.effect("frame steps fire every frame when a frame's work outlasts the budget, take a source made by TestAnimationFrames.make, and reject limits that aren't counts", () => {
+    const frames = TestAnimationFrames.make()
+    return Effect.gen(function*() {
+      // Finite work on the test scheduler after each frame, more than one drain's budget.
+      yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
+        yield* Effect.callback<void>((resume) => {
+          const off = frames.listen(() => {
+            off()
+            resume(Effect.void)
+          })
+          return Effect.sync(off)
+        })
+        yield* Effect.repeat(Effect.yieldNow, { times: 30 })
+      })))
+      const p = yield* HtmlPlay.make(Drift, {})
+      yield* p.press("ArrowRight")
+      yield* p.frames(2, 50)
+      assert.strictEqual((yield* p.model).x, 100)
+      for (
+        const [step, limit] of [
+          [p.frames(1.5), /HtmlPlay.frames: count must be a whole number, 0 or more; got 1.5/],
+          [
+            p.framesUntil(() => false, { max: -1 }),
+            /HtmlPlay.framesUntil: max must be a whole number, 0 or more; got -1/
+          ]
+        ] as const
+      ) {
+        const exit = yield* Effect.exit(step)
+        assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", limit)
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HtmlSubscription.AnimationFrames, frames),
+      Effect.provide(TestHost.layer({ budget: 20 }))
+    )
+  })
 
   it.effect("a frame no handler turns into a message is ignored", () =>
     Effect.gen(function*() {

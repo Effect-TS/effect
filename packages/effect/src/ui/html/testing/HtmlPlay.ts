@@ -229,9 +229,10 @@ export interface HtmlPlay<Model, Msg, Events, Props = never> extends Play.Play<M
    *
    * **Details**
    *
-   * The frames come from the `TestAnimationFrames` provided, or one the
-   * Play makes when no `AnimationFrames` is. With another
-   * `AnimationFrames`, the frame steps fail.
+   * The frames come from the `AnimationFrames` provided when
+   * `TestAnimationFrames.make` or `TestAnimationFrames.layer` made it, or
+   * from one the Play makes when none is. With another `AnimationFrames`,
+   * the frame steps fail.
    */
   frame(delta?: number): Effect.Effect<void, Play.StepError>
   /**
@@ -352,10 +353,15 @@ const htmlSteps = (
     step: string,
     delta: number,
     max: number,
+    limit: string,
     holds = (fired: number) => fired === max,
     missed = ""
   ): Effect.Effect<void, Play.StepError> =>
     driver.step(step, function*(action) {
+      // Any other limit would never equal the count, and the loop would never end.
+      if (!Number.isSafeInteger(max) || max < 0) {
+        throw new Error(`HtmlPlay.${step}: ${limit} must be a whole number, 0 or more; got ${max}`)
+      }
       if (frames === undefined) {
         throw new Error(
           `HtmlPlay.${step}: frames can't be fired, as the AnimationFrames provided isn't a TestAnimationFrames`
@@ -374,8 +380,8 @@ const htmlSteps = (
           break
         }
         fired++
-        // An exhausted drain stops here, and the settle after the step reports it.
-        if (!testHost.drain(testHost.budget)) break
+        // Work that outlasts the budget gets a settle, which fails if it still doesn't end.
+        if (!testHost.drain(testHost.budget)) yield
       }
       action.heard(fired === 0 || lastLogged() !== logged)
       if (failure !== undefined) {
@@ -540,10 +546,10 @@ const htmlSteps = (
       return sendKey("release", "keyup", key, details)
     },
     frame(delta = 16): Effect.Effect<void, Play.StepError> {
-      return fireFrames("frame", delta, 1)
+      return fireFrames("frame", delta, 1, "count")
     },
     frames(count: number, delta = 16): Effect.Effect<void, Play.StepError> {
-      return fireFrames("frames", delta, count)
+      return fireFrames("frames", delta, count, "count")
     },
     framesUntil(
       until: Locator.Locator | (() => boolean),
@@ -556,6 +562,7 @@ const htmlSteps = (
         "framesUntil",
         options?.delta ?? 16,
         options?.max ?? 1000,
+        "max",
         typeof until === "function" ? until : () => driver.root.all(until).length > 0,
         typeof until === "function" ? "the condition didn't hold" : `${until.description} matched nothing`
       )
@@ -659,7 +666,7 @@ const describe = (node: TestHost.TestElement): string => {
 interface Services {
   readonly keys: DocumentKeys
   readonly focus: Control | undefined
-  /** The control of the frame source, when it's a `TestAnimationFrames`. */
+  /** The frame source, when `TestAnimationFrames.make` made it. */
   readonly frames: TestAnimationFrames.TestAnimationFrames | undefined
   readonly testHost: TestHost.TestHost
 }
@@ -812,11 +819,7 @@ const start = (start: Play.Start, caller: Function) =>
       const testHost = yield* TestHost.TestHost
       const provided = yield* HtmlSubscription.AnimationFrames
       // The default never fires, so the Play makes a source its steps fire.
-      const own = provided === still ? TestAnimationFrames.make() : undefined
-      const source = own ?? provided
-      const control = own ?? Option.getOrUndefined(
-        yield* Effect.serviceOption(TestAnimationFrames.TestAnimationFrames)
-      )
+      const source = provided === still ? TestAnimationFrames.make() : provided
       const keys = documentKeys(
         yield* HtmlSubscription.GlobalEvents,
         Option.getOrUndefined(
@@ -832,8 +835,8 @@ const start = (start: Play.Start, caller: Function) =>
         Effect.provideService(Services, {
           keys,
           focus,
-          // A control fires frames only for the source it drives.
-          frames: Object.is(control, source) ? control : undefined,
+          // `TestAnimationFrames.make` returns the source and its control as one object.
+          frames: "fire" in source ? source as TestAnimationFrames.TestAnimationFrames : undefined,
           testHost
         }),
         Effect.provideService(Renderer.Renderer, { host: htmlHost(testHost.host) }),
