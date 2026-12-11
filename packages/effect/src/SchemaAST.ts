@@ -22,6 +22,7 @@ import { effectIsExit, iterateConcurrent, iterateEager, resolveConcurrency } fro
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
 import * as InternalSchemaCause from "./internal/schema/cause.ts"
+import { registerCheckInlineSpec } from "./internal/schema/checkInlineRegistry.ts"
 import * as InternalParser from "./internal/schema/parser.ts"
 import * as FlatTemplate from "./internal/schema/templateLiteral.ts"
 import * as Pipeable from "./Pipeable.ts"
@@ -4338,7 +4339,7 @@ const numberToJson = new Link(
 export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annotations.Filter) {
   const copy = new globalThis.RegExp(regExp)
   const payload = { source: copy.source, flags: copy.flags }
-  return makeFilter(
+  const filter = makeFilter(
     (s: string) => {
       copy.lastIndex = 0
       return copy.test(s)
@@ -4358,6 +4359,12 @@ export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annota
       ...annotations
     }
   )
+  // `test` neither reads nor updates `lastIndex` unless the expression is
+  // global or sticky, so the private copy can then be tested directly.
+  if (!copy.global && !copy.sticky) {
+    registerCheckInlineSpec(filter.run, { _tag: "pattern", regExp: copy })
+  }
+  return filter
 }
 
 // Copies that update only context or encoding share a body.

@@ -6,7 +6,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import { type DecoderOperation, generate, shouldCompileParser } from "../internal/schema/codegen.ts"
+import { type DecoderOperation, generate, objectMakeGuard, shouldCompileParser } from "../internal/schema/codegen.ts"
 import * as Registry from "../internal/schema/compilerRegistry.ts"
 import type * as SchemaAST from "../SchemaAST.ts"
 import type { CompiledDecoder } from "./SchemaCompiler.ts"
@@ -31,13 +31,26 @@ export const compiler: Registry.CompileSource = (ast, resolve) => {
   }
   if (!supported) return undefined
   let decodeFailed = false
+  // Struct constructors share the generated decoder: compile each source once.
+  let instantiated: Map<string, any> | undefined
+  const instantiate = (source: string): any => {
+    const cached = instantiated?.get(source)
+    if (cached !== undefined) return cached
+    const operation = globalThis.Function("ast", "R", "resolve", source)(ast, runtime, resolve)
+    if (ast._tag === "Objects" && operation !== undefined) (instantiated ??= new Map()).set(source, operation)
+    return operation
+  }
   const operation = (key: DecoderOperation) => {
     const isConstruction = key === "make" || key === "makeEffect"
     if (isConstruction || !decodeFailed) {
       try {
         const source = generate(ast, key)
         if (source === undefined) return undefined
-        return globalThis.Function("ast", "R", "resolve", source)(ast, runtime, resolve)
+        if (key === "make" && source.startsWith(objectMakeGuard) && ast._tag === "Objects") {
+          if (ast.propertySignatures.some((p) => resolve(p.type).compiled !== undefined)) return undefined
+          return instantiate(source.slice(objectMakeGuard.length))
+        }
+        return instantiate(source)
       } catch {
         // Only code generation and initialization are inside this catch.
         if (!isConstruction) decodeFailed = true
