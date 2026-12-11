@@ -1153,7 +1153,8 @@ function interpolate(
     const [, name] = match
     let end = reference.lastIndex
     let defaultValue = ""
-    if (envValue.startsWith(":-", end)) {
+    const hasDefault = envValue.startsWith(":-", end)
+    if (hasDefault) {
       end += 2
       const start = end
       let depth = 0
@@ -1169,7 +1170,7 @@ function interpolate(
       }
       defaultValue = envValue.slice(start, end)
     }
-    if (envValue[end] === "}") end++
+    if (envValue[end] === "}" && (hasDefault || envValue.startsWith("${", match.index))) end++
 
     // References already being expanded resolve as unset.
     const expanded = Object.hasOwn(parsed, name) && !seen.has(name)
