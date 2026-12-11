@@ -4972,6 +4972,115 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
       }).pipe(Effect.scoped))
 
+    it.effect("preserves MathML namespaces, integration points, and foreign attribute namespaces", () =>
+      Effect.gen(function*() {
+        const MATH = "http://www.w3.org/1998/Math/MathML"
+        const SVG = "http://www.w3.org/2000/svg"
+        const HTML = "http://www.w3.org/1999/xhtml"
+        const XLINK = "http://www.w3.org/1999/xlink"
+        const XML = "http://www.w3.org/XML/1998/namespace"
+        const Term = Html.component({
+          name: "Term",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("mn").attr("data-term", "1").children("2")
+        })
+        const Formula = Html.component({
+          name: "Formula",
+          model: Schema.Boolean,
+          message: Schema.Boolean,
+          children: () => ({ term: Component.child(Term, { key: "term" }) })
+        }).make({
+          init: () => true,
+          update: (_, inMath) => inMath,
+          view: (h, inMath) =>
+            h.div(
+              h.el("math").attr("data-formula", "1").children(
+                h.el("msup", h.el("mi", "x"), h.el("mn", "2")),
+                h.el("mi").children(
+                  h.div.attr("data-html", "1"),
+                  h.el("mglyph"),
+                  h.el("svg", h.el("title", "mark"))
+                ),
+                h.el("svg").attr("data-stay", "math"),
+                h.el("annotation-xml").attr("encoding", "text/html").children(
+                  h.el("span").attr("data-html-annotation", "1"),
+                  h.el("svg", h.el("rect"))
+                ),
+                h.el("annotation-xml").attr("data-math-annotation", "1").children(
+                  h.el("svg", h.el("rect")),
+                  h.el("mrow")
+                ),
+                h.el("mrow").attr("data-link", "1").attr("xlink:href", "#x").attr("xml:lang", "en")
+              ),
+              h.el("svg").attr("data-figure", "1").children(
+                h.el("math").attr("data-stay", "svg"),
+                h.el("use").attr("xlink:href", "#icon").attr("xml:lang", "en"),
+                h.el("foreignObject", h.el("math", h.el("mn").attr("data-foreign", "1")))
+              ),
+              inMath
+                ? h.el("math").attr("data-placed", "1").children(h.children.term())
+                : h.div.attr("data-placed", "1").children(h.children.term())
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Formula, {}, app)
+        const math = app.querySelector("[data-formula='1']")!
+        assert.strictEqual(math.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector("msup")!.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector("msup > mi")!.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector("msup > mn")!.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector(":scope > mi")!.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector("[data-html='1']")!.namespaceURI, HTML)
+        assert.strictEqual(math.querySelector("mglyph")!.namespaceURI, MATH)
+        assert.strictEqual(math.querySelector(":scope > mi > svg")!.namespaceURI, SVG)
+        assert.strictEqual(math.querySelector(":scope > mi > svg > title")!.namespaceURI, SVG)
+        assert.strictEqual(math.querySelector("[data-stay='math']")!.namespaceURI, MATH)
+        const htmlAnnotation = math.querySelector("[data-html-annotation='1']")!.parentElement!
+        assert.strictEqual(htmlAnnotation.namespaceURI, MATH)
+        assert.strictEqual(htmlAnnotation.querySelector("span")!.namespaceURI, HTML)
+        assert.strictEqual(htmlAnnotation.querySelector("svg")!.namespaceURI, SVG)
+        const mathAnnotation = math.querySelector("[data-math-annotation='1']")!
+        assert.strictEqual(mathAnnotation.namespaceURI, MATH)
+        assert.strictEqual(mathAnnotation.querySelector("svg")!.namespaceURI, SVG)
+        assert.strictEqual(mathAnnotation.querySelector("mrow")!.namespaceURI, MATH)
+        const linked = math.querySelector("[data-link='1']")!
+        assert.strictEqual(linked.namespaceURI, MATH)
+        const xlink = linked.attributes.getNamedItem("xlink:href")!
+        assert.strictEqual(xlink.value, "#x")
+        assert.strictEqual(xlink.namespaceURI, XLINK)
+        assert.strictEqual(xlink.localName, "href")
+        const lang = linked.attributes.getNamedItem("xml:lang")!
+        assert.strictEqual(lang.value, "en")
+        assert.strictEqual(lang.namespaceURI, XML)
+        assert.strictEqual(lang.localName, "lang")
+        const figure = app.querySelector("[data-figure='1']")!
+        assert.strictEqual(figure.querySelector("[data-stay='svg']")!.namespaceURI, SVG)
+        const use = figure.querySelector("use")!
+        assert.strictEqual(use.namespaceURI, SVG)
+        const useHref = use.attributes.getNamedItem("xlink:href")!
+        assert.strictEqual(useHref.value, "#icon")
+        assert.strictEqual(useHref.namespaceURI, XLINK)
+        assert.strictEqual(useHref.localName, "href")
+        assert.strictEqual(use.attributes.getNamedItem("xml:lang")!.namespaceURI, XML)
+        const foreign = figure.querySelector("[data-foreign='1']")!
+        assert.strictEqual(foreign.namespaceURI, MATH)
+        assert.strictEqual(foreign.parentElement!.namespaceURI, MATH)
+        assert.strictEqual(app.querySelector("[data-placed='1']")!.namespaceURI, MATH)
+        assert.strictEqual(app.querySelector("[data-term='1']")!.namespaceURI, MATH)
+        root.send(false)
+        yield* tick
+        assert.strictEqual(app.querySelector("[data-placed='1']")!.namespaceURI, HTML)
+        assert.strictEqual(app.querySelector("[data-term='1']")!.namespaceURI, HTML)
+        root.send(true)
+        yield* tick
+        assert.strictEqual(app.querySelector("[data-placed='1']")!.namespaceURI, MATH)
+        assert.strictEqual(app.querySelector("[data-term='1']")!.namespaceURI, MATH)
+      }).pipe(Effect.scoped))
+
     const Native: View.Vocabulary<Native> = {
       name: "native",
       tags: { view: new View.ElementBuilder("view") }

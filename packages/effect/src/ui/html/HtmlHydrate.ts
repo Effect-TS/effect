@@ -19,7 +19,16 @@ import type * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as BrowserHost from "./BrowserHost.ts"
 import type * as Html from "./Html.ts"
-import { attributeOf, inSvg, isRadio, radioGroup, selection, stateOf, userProp, written } from "./internal/dom.ts"
+import {
+  attributeOf,
+  elementNamespace,
+  isRadio,
+  radioGroup,
+  selection,
+  stateOf,
+  userProp,
+  written
+} from "./internal/dom.ts"
 import * as markers from "./internal/markers.ts"
 import * as url from "./internal/url.ts"
 
@@ -580,7 +589,7 @@ const between = (
     createElement(tag, props, parentNode) {
       const node = take(tag)
       if (node === null) {
-        const element = tag === "form" && !inSvg(parentNode)
+        const element = tag === "form" && elementNamespace(tag, parentNode) === "http://www.w3.org/1999/xhtml"
           ? container.ownerDocument!.createElement(tag)
           : base.createElement(tag, props, parentNode)
         fresh.add(element)
