@@ -8,7 +8,7 @@ import type * as Play from "../testing/Play.ts"
 import * as TestHost from "../testing/TestHost.ts"
 import * as caseRun from "./caseRun.ts"
 import * as scene from "./scene.ts"
-import { atSite, callSite } from "./steps.ts"
+import { atSite, callSite, restack } from "./steps.ts"
 import * as engine from "./story.ts"
 
 /** @internal */
@@ -248,6 +248,16 @@ class PlaySteps {
     cursor.play = this
   }
 
+  get model(): Effect.Effect<unknown, Play.StepError> {
+    const site = callSite(modelGetter)
+    const root = this.root
+    // A crashed root fails the settle, so the Model is there after it.
+    return Effect.andThen(
+      Effect.mapError(this.#cursor.settle, (error) => restack(site, error)),
+      Effect.sync(() => root.model())
+    )
+  }
+
   click(target: string | Locator.Locator): Effect.Effect<void, Play.StepError> {
     const locator = typeof target === "string" ? Locator.text(target) : target
     return this.#cursor.step("click", (action) => {
@@ -317,6 +327,8 @@ class PlaySteps {
     )
   }
 }
+
+const modelGetter = Object.getOwnPropertyDescriptor(PlaySteps.prototype, "model")!.get!
 
 /** @internal */
 export const custom = <Steps extends object>(

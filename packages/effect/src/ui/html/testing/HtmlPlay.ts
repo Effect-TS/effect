@@ -24,6 +24,11 @@
  * as they were before the click's own message. And `focus`, `blur` and the
  * browser's other events that don't bubble go to the matched element only.
  *
+ * `press` sends `keydown` and `release` sends `keyup`, so a key stays held
+ * between them. `frame`, `frames` and `framesUntil` fire animation frames,
+ * from a `TestAnimationFrames` the Play makes when none is provided, so a
+ * game driven by held keys and frames needs only `TestHost.layer()`.
+ *
  * **Example** (Signing in)
  *
  * ```ts import.meta.vitest
@@ -79,6 +84,7 @@ import type * as Component from "../../Component.ts"
 import * as controlled from "../../internal/controlled.ts"
 import * as internal from "../../internal/play.ts"
 import * as scene from "../../internal/scene.ts"
+import * as engine from "../../internal/story.ts"
 import * as Renderer from "../../Renderer.ts"
 import type * as Case from "../../testing/Case.ts"
 import * as Locator from "../../testing/Locator.ts"
@@ -90,11 +96,14 @@ import * as HtmlSubscription from "../HtmlSubscription.ts"
 import * as defaults from "../internal/defaults.ts"
 import { isCustomTag } from "../internal/elements.ts"
 import * as fireGlobal from "../internal/fireGlobal.ts"
+import { still } from "../internal/frames.ts"
 import * as globalEvents from "../internal/globalEvents.ts"
 import { ownEvents } from "../internal/ownEvents.ts"
 import { type Control, controls } from "../internal/testFocus.ts"
+import * as testFrames from "../internal/testFrames.ts"
 import * as HtmlLocator from "./HtmlLocator.ts"
 import type * as HtmlScene from "./HtmlScene.ts"
+import * as TestAnimationFrames from "./TestAnimationFrames.ts"
 import * as TestGlobalEvents from "./TestGlobalEvents.ts"
 import * as TestHtmlHost from "./TestHtmlHost.ts"
 
@@ -207,6 +216,50 @@ export interface HtmlPlay<Model, Msg, Events, Props = never> extends Play.Play<M
     details?: PressDetails
   ): Effect.Effect<void, Play.StepError>
   /**
+   * Sends `keyup` along the route `press` sends `keydown`, as letting go of
+   * a held key does. Fails when no listener receives it.
+   */
+  release(
+    key: string,
+    details?: PressDetails
+  ): Effect.Effect<void, Play.StepError>
+  /**
+   * Fires an animation frame `delta` ms after the last, `16` by default:
+   * the frame's listeners run, then the work they caused, so the update and
+   * the render land in the frame. Fails when nothing listens for frames.
+   *
+   * **Details**
+   *
+   * The frames come from the `TestAnimationFrames` provided, or one the
+   * Play makes when no `AnimationFrames` is. With another
+   * `AnimationFrames`, the frame steps fail.
+   */
+  frame(delta?: number): Effect.Effect<void, Play.StepError>
+  /**
+   * Fires `count` frames, each `delta` ms after the last, as `frame` does.
+   * The step settles only before the first and after the last, so a Command
+   * waiting on a Promise or a timer answers after the run. Fails at the
+   * first frame nothing listens for.
+   */
+  frames(count: number, delta?: number): Effect.Effect<void, Play.StepError>
+  /**
+   * Fires frames, as `frames` does, until `until` holds: a `Locator` holds
+   * once it matches an element, a function once it returns `true`. It's
+   * checked before the first frame and after each one.
+   *
+   * **Details**
+   *
+   * Fails after `max` frames, `1000` by default, listing the tree's
+   * elements, or at the first frame nothing listens for.
+   */
+  framesUntil(
+    until: Locator.Locator | (() => boolean),
+    options?: {
+      readonly delta?: number | undefined
+      readonly max?: number | undefined
+    }
+  ): Effect.Effect<void, Play.StepError>
+  /**
    * Submits the form `locator` matches, or the one the matched element is
    * in, as pressing Enter in it would: `submit` goes to the form with the
    * fields read from the tree. No button counts as the submitter.
@@ -253,7 +306,7 @@ export interface HtmlPlay<Model, Msg, Events, Props = never> extends Play.Play<M
 
 const htmlSteps = (
   driver: Play.Driver,
-  { focus, keys }: Services
+  { focus, frames, keys, testHost }: Services
 ) => {
   const tracked = (step: string): Control => {
     if (focus === undefined) {
@@ -264,6 +317,75 @@ const htmlSteps = (
     return focus
   }
   const input = (pointer: boolean) => focus?.input(pointer)
+  const sendKey = (
+    step: "press" | "release",
+    event: "keydown" | "keyup",
+    key: string,
+    details: PressDetails | undefined
+  ): Effect.Effect<void, Play.StepError> =>
+    driver.step(step, (action) => {
+      input(false)
+      const node = focus?.active()
+      const { modal, timeStamp, ...rest } = details ?? {}
+      const payload = defaults.keyPayload(
+        key,
+        rest,
+        node === undefined ? [] : internal.ancestors(node)
+      )
+      let sent: Play.Sent | undefined
+      const handled = keys.fire(event, {
+        ...payload,
+        timeStamp: timeStamp ?? 0,
+        modal: modal ??
+          HtmlLocator.isInert([], driver.root.container)
+      }, () => {
+        if (node !== undefined) sent = action.send(node, event, payload)
+        return sent?.prevented === true
+      })
+      if (handled !== undefined) action.heard(handled)
+      else if (sent === undefined) {
+        throw new Error(`HtmlPlay.${step}: nothing listens for "${event}"`)
+      }
+    })
+  const lastLogged = () => testHost.log.entries().at(-1)?.seq
+  // Each frame drains the scheduler on its own, so the step settles once at each end.
+  const fireFrames = (
+    step: string,
+    delta: number,
+    max: number,
+    until?: { readonly holds: () => boolean; readonly missed: string }
+  ): Effect.Effect<void, Play.StepError> =>
+    driver.step(step, function*(action) {
+      if (frames === undefined) {
+        throw new Error(
+          `HtmlPlay.${step}: frames can't be fired, as the AnimationFrames provided isn't a TestAnimationFrames`
+        )
+      }
+      const logged = lastLogged()
+      let fired = 0
+      let failure: string | undefined
+      while (until === undefined ? fired < max : !until.holds()) {
+        if (fired === max) {
+          failure = `${until!.missed} after ${max} frames (${max * delta} ms)`
+          break
+        }
+        if (frames(delta) === 0) {
+          failure = `nothing listens for animation frames at frame ${fired + 1}`
+          break
+        }
+        fired++
+        // An exhausted drain stops here, and the settle after the step reports it.
+        if (!testHost.drain(testHost.budget)) break
+      }
+      action.heard(fired === 0 || lastLogged() !== logged)
+      if (failure !== undefined) {
+        // Settles first, so a crash or a query problem reports as itself.
+        yield
+        throw new Error(
+          `HtmlPlay.${step}: ${failure}; ${engine.describeCandidates({ children: driver.root.container.children })}`
+        )
+      }
+    })
   const focusFrom = (
     path: ReadonlyArray<TestHost.TestElement>
   ): boolean | undefined => {
@@ -409,30 +531,38 @@ const htmlSteps = (
       key: string,
       details?: PressDetails
     ): Effect.Effect<void, Play.StepError> {
-      return driver.step("press", (action) => {
-        input(false)
-        const node = focus?.active()
-        const { modal, timeStamp, ...rest } = details ?? {}
-        const payload = defaults.keyPayload(
-          key,
-          rest,
-          node === undefined ? [] : internal.ancestors(node)
-        )
-        let sent: Play.Sent | undefined
-        const handled = keys.down({
-          ...payload,
-          timeStamp: timeStamp ?? 0,
-          modal: modal ??
-            HtmlLocator.isInert([], driver.root.container)
-        }, () => {
-          if (node !== undefined) sent = action.send(node, "keydown", payload)
-          return sent?.prevented === true
-        })
-        if (handled !== undefined) action.heard(handled)
-        else if (sent === undefined) {
-          throw new Error(`HtmlPlay.press: nothing listens for "keydown"`)
-        }
-      })
+      return sendKey("press", "keydown", key, details)
+    },
+    release(
+      key: string,
+      details?: PressDetails
+    ): Effect.Effect<void, Play.StepError> {
+      return sendKey("release", "keyup", key, details)
+    },
+    frame(delta = 16): Effect.Effect<void, Play.StepError> {
+      return fireFrames("frame", delta, 1)
+    },
+    frames(count: number, delta = 16): Effect.Effect<void, Play.StepError> {
+      return fireFrames("frames", delta, count)
+    },
+    framesUntil(
+      until: Locator.Locator | (() => boolean),
+      options?: {
+        readonly delta?: number | undefined
+        readonly max?: number | undefined
+      }
+    ): Effect.Effect<void, Play.StepError> {
+      return fireFrames(
+        "framesUntil",
+        options?.delta ?? 16,
+        options?.max ?? 1000,
+        typeof until === "function"
+          ? { holds: until, missed: "the condition didn't hold" }
+          : {
+            holds: () => driver.root.all(until).length > 0,
+            missed: `${until.description} matched nothing`
+          }
+      )
     },
     submit(locator: Locator.Locator): Effect.Effect<void, Play.StepError> {
       return driver.step("submit", (action) => {
@@ -533,18 +663,22 @@ const describe = (node: TestHost.TestElement): string => {
 interface Services {
   readonly keys: DocumentKeys
   readonly focus: Control | undefined
+  /** Fires a frame and returns how many listeners ran, when the source is a `TestAnimationFrames`. */
+  readonly frames: ((delta: number) => number) | undefined
+  readonly testHost: TestHost.TestHost
 }
 
 interface DocumentKeys {
   readonly source: HtmlSubscription.GlobalEvents
   /**
-   * Fires `keydown` on the shared `TestGlobalEvents` document if there is
+   * Fires `event` on the shared `TestGlobalEvents` document if there is
    * one, else at the listeners added through `source`, with `atTarget`
    * between the capture and bubble listeners. Returns whether a
    * listener produced a message, or `undefined` when the source reports that
    * none heard it. A custom source that doesn't report counts as heard.
    */
-  readonly down: (
+  readonly fire: (
+    event: "keydown" | "keyup",
     payload: Partial<HtmlSubscription.GlobalPayload<Html.KeyPayload>>,
     atTarget: () => boolean
   ) => boolean | undefined
@@ -568,14 +702,14 @@ const documentKeys = (
         }
       }
     },
-    down: (payload, atTarget) => {
+    fire: (event, payload, atTarget) => {
       const phased = fireGlobal.documents.get(document)
       const result = globalEvents.observe(() => {
-        if (phased !== undefined) phased("keydown", payload, atTarget)
+        if (phased !== undefined) phased(event, payload, atTarget)
         else {
           // Custom sources do not expose separate capture and bubble phases.
           const prevented = atTarget()
-          document.fire("document", "keydown", {
+          document.fire("document", event, {
             ...payload,
             defaultPrevented: prevented
           })
@@ -679,7 +813,10 @@ const start = (start: Play.Start, caller: Function) =>
     around: Effect.fnUntraced(function*<A, R>(
       run: Effect.Effect<A, Play.StepError, R>
     ) {
-      const { host } = yield* TestHost.TestHost
+      const testHost = yield* TestHost.TestHost
+      const source = yield* HtmlSubscription.AnimationFrames
+      // The default never fires, so the Play makes a source its steps fire.
+      const own = source === still ? TestAnimationFrames.make() : undefined
       const keys = documentKeys(
         yield* HtmlSubscription.GlobalEvents,
         Option.getOrUndefined(
@@ -692,8 +829,14 @@ const start = (start: Play.Start, caller: Function) =>
       )
       const focus = controls.get(html)
       const provided = run.pipe(
-        Effect.provideService(Services, { keys, focus }),
-        Effect.provideService(Renderer.Renderer, { host: htmlHost(host) }),
+        Effect.provideService(Services, {
+          keys,
+          focus,
+          frames: testFrames.sources.get(own ?? source),
+          testHost
+        }),
+        Effect.provideService(Renderer.Renderer, { host: htmlHost(testHost.host) }),
+        Effect.provideService(HtmlSubscription.AnimationFrames, own ?? source),
         Effect.provideService(HtmlSubscription.GlobalEvents, keys.source),
         Effect.provideService(Html.Host, html)
       )

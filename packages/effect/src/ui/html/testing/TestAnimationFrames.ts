@@ -5,7 +5,8 @@
  * Provide `layer` next to `TestHost.layer()`, and fire a frame with
  * `fire`, giving the time since the last one. Every `onAnimationFrame`
  * of the mounted components runs. Run `TestHost.settle` after it to see
- * the update.
+ * the update. An `HtmlPlay` needs neither: its `frame`, `frames` and
+ * `framesUntil` steps fire frames, and use this fake when it's provided.
  *
  * **Example** (Two frames in a whole-app test)
  *
@@ -46,6 +47,7 @@ import * as Context from "../../../Context.ts"
 import * as Effect from "../../../Effect.ts"
 import * as Layer from "../../../Layer.ts"
 import * as HtmlSubscription from "../HtmlSubscription.ts"
+import * as testFrames from "../internal/testFrames.ts"
 
 /**
  * The `TestAnimationFrames` service: the fake's control.
@@ -91,22 +93,32 @@ export const make = ():
 {
   const listeners = new Set<{ readonly listener: (time: number) => void }>()
   let now = 0
-  return {
+  const fire = (delta = 16) => {
+    now += delta
+    let ran = 0
+    for (const entry of Array.from(listeners)) {
+      if (listeners.has(entry)) {
+        ran++
+        entry.listener(now)
+      }
+    }
+    return ran
+  }
+  const frames = {
     now: () => now,
-    listen: (listener) => {
+    listen: (listener: (time: number) => void) => {
       const entry = { listener }
       listeners.add(entry)
       return () => {
         listeners.delete(entry)
       }
     },
-    fire: (delta = 16) => {
-      now += delta
-      for (const entry of Array.from(listeners)) {
-        if (listeners.has(entry)) entry.listener(now)
-      }
+    fire: (delta?: number) => {
+      fire(delta)
     }
   }
+  testFrames.sources.set(frames, fire)
+  return frames
 }
 
 /**
