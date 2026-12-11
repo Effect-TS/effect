@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Exit, Fiber, Scope } from "effect"
+import { Deferred, Exit, Fiber, Scope, Tracer } from "effect"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -290,5 +290,91 @@ describe("Logger", () => {
         assert.deepStrictEqual(events, [`log:${id}:ok`, "after-ok", `log:${id}:boom`])
         assert.deepStrictEqual(exit, Exit.die(sentinel))
       }).pipe(Effect.provide(Logger.layer([logger])))
+    }))
+
+  it.effect("formatStructured and formatJson include traceId and spanId inside an active span", () =>
+    Effect.gen(function*() {
+      const structured: Array<ReturnType<typeof Logger.formatStructured.log>> = []
+      const json: Array<Record<string, unknown>> = []
+      const loggers = [
+        Logger.formatStructured.pipe(Logger.map((output) => void structured.push(output))),
+        Logger.formatJson.pipe(Logger.map((output) => void json.push(JSON.parse(output))))
+      ]
+
+      let parentIds: readonly [string, string] | undefined
+      let childIds: readonly [string, string] | undefined
+
+      yield* Effect.gen(function*() {
+        yield* Effect.log("outside")
+
+        yield* Effect.gen(function*() {
+          const parent = yield* Effect.currentSpan
+          parentIds = [parent.traceId, parent.spanId]
+          yield* Effect.log("parent")
+
+          yield* Effect.gen(function*() {
+            const child = yield* Effect.currentSpan
+            childIds = [child.traceId, child.spanId]
+            yield* Effect.log("child")
+          }).pipe(Effect.withSpan("child"))
+        }).pipe(Effect.withSpan("parent"))
+      }).pipe(Effect.provide(Logger.layer(loggers)))
+
+      assert.strictEqual(structured.length, 3)
+      assert.strictEqual(json.length, 3)
+
+      assert.isFalse("traceId" in structured[0])
+      assert.isFalse("spanId" in structured[0])
+      assert.isFalse("traceId" in json[0])
+      assert.isFalse("spanId" in json[0])
+
+      assert.strictEqual(structured[1].traceId, parentIds![0])
+      assert.strictEqual(structured[1].spanId, parentIds![1])
+      assert.strictEqual(json[1].traceId, parentIds![0])
+      assert.strictEqual(json[1].spanId, parentIds![1])
+
+      assert.strictEqual(structured[2].traceId, parentIds![0])
+      assert.strictEqual(structured[2].traceId, childIds![0])
+      assert.strictEqual(structured[2].spanId, childIds![1])
+      assert.notStrictEqual(childIds![1], parentIds![1])
+      assert.strictEqual(json[2].traceId, childIds![0])
+      assert.strictEqual(json[2].spanId, childIds![1])
+    }))
+
+  it.effect("formatStructured skips spans with DisablePropagation and falls back to nearest propagating parent", () =>
+    Effect.gen(function*() {
+      const structured: Array<ReturnType<typeof Logger.formatStructured.log>> = []
+      const logger = Logger.formatStructured.pipe(Logger.map((output) => void structured.push(output)))
+
+      const logs = Effect.all([
+        Effect.log("tracing disabled").pipe(
+          Effect.withSpan("disabled"),
+          Effect.withTracerEnabled(false)
+        ),
+        Effect.log("propagation disabled").pipe(
+          Effect.withSpan("disabled", { annotations: Tracer.DisablePropagation.context(true) })
+        )
+      ])
+
+      const parent = Tracer.externalSpan({
+        traceId: "80f198ee56343ba864fe8b2a57d3eff7",
+        spanId: "0020000000000001",
+        sampled: false
+      })
+
+      yield* Effect.gen(function*() {
+        yield* logs
+        yield* logs.pipe(Effect.withParentSpan(parent))
+      }).pipe(Effect.provide(Logger.layer([logger])))
+
+      assert.strictEqual(structured.length, 4)
+      assert.isFalse("traceId" in structured[0])
+      assert.isFalse("spanId" in structured[0])
+      assert.isFalse("traceId" in structured[1])
+      assert.isFalse("spanId" in structured[1])
+      assert.strictEqual(structured[2].traceId, "80f198ee56343ba864fe8b2a57d3eff7")
+      assert.strictEqual(structured[2].spanId, "0020000000000001")
+      assert.strictEqual(structured[3].traceId, "80f198ee56343ba864fe8b2a57d3eff7")
+      assert.strictEqual(structured[3].spanId, "0020000000000001")
     }))
 })
