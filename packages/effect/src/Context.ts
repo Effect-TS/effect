@@ -1320,6 +1320,16 @@ export const getOption: {
   return isReference(service) ? Option.some(getDefaultValue(service as any)) : Option.none()
 })
 
+// Copies of Effect before 4.2 may lack `base` or `maxDepth`, use the context
+// itself as the cache root and repeat overlay keys, so sharing their storage
+// would retain replaced services. Flatten them first. A draft from `mutate` in
+// the 4.0 betas can still change, so it is copied.
+const fromLegacy = <Services>(self: Context<Services>): ContextImpl<Services> => {
+  const impl = self as ContextImpl<Services> & { readonly mutable?: boolean }
+  if (impl.base !== undefined && !isContext(impl.cacheRoot)) return impl
+  return makeFlat(undefined, impl.mutable ? new Map(self.mapUnsafe) : self.mapUnsafe, impl.maxDepth ?? 8)
+}
+
 /**
  * Merges two `Context`s into one.
  *
@@ -1364,18 +1374,12 @@ export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
-  let impl = self as ContextImpl<Services>
-  // Copies of Effect before 4.2 may lack `base` or `maxDepth`, use the
-  // context itself as the cache root and repeat overlay keys, so sharing their
-  // storage would retain replaced services. Flatten them first.
-  if (impl.base === undefined || isContext(impl.cacheRoot)) {
-    impl = makeFlat(undefined, self.mapUnsafe, impl.maxDepth ?? 8)
-  }
+  const impl = fromLegacy(self)
   const { base, maxDepth } = impl
-  if (impl.overlay === undefined && base.size === 0) return that as any
-  const thatImpl = that as any as ContextImpl<R1>
-  const thatBase = thatImpl.base ?? that.mapUnsafe
-  if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
+  const thatImpl = fromLegacy(that)
+  if (impl.overlay === undefined && base.size === 0) return thatImpl as any
+  const thatBase = thatImpl.base
+  if (thatImpl.overlay === undefined && thatBase.size === 0) return impl as any
   let { depth, overlay } = impl
   // When an overlay of `self` shadows a base service, sharing the base would
   // retain the shadowed service. So copy for every service of `that` in the

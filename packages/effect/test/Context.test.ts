@@ -591,13 +591,24 @@ describe("Context", () => {
 
           // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
           const legacy = legacyContext([[A.key, 1]])
-          // Before 4.0 left beta, a context held only `mapUnsafe`.
+          // Before 4.0 left beta, a context held only `mapUnsafe`, and a draft
+          // from `mutate` was updated in place.
+          const draft = new Map([[B.key, 2]])
           const beta: Context.Context<never> = {
             "~effect/Context": { _Services: (x: never) => x },
-            mapUnsafe: new Map([[B.key, 2]])
+            mapUnsafe: draft,
+            mutable: true
           } as any
-          deepStrictEqual([...Context.merge(Context.make(A, 1), beta).mapUnsafe], [[A.key, 1], [B.key, 2]])
-          deepStrictEqual([...Context.merge(beta, Context.make(A, 1)).mapUnsafe], [[B.key, 2], [A.key, 1]])
+          const merged = [
+            Context.merge(Context.make(A, 1), beta),
+            Context.merge(beta, Context.make(A, 1)),
+            Context.merge(beta, Context.empty()),
+            Context.merge(Context.empty(), beta)
+          ]
+          draft.set(B.key, 3)
+          deepStrictEqual(merged.map((ctx) => Context.getUnsafe(ctx, B)), [2, 2, 2, 2])
+          deepStrictEqual([...merged[0].mapUnsafe], [[A.key, 1], [B.key, 2]])
+          deepStrictEqual([...merged[1].mapUnsafe], [[B.key, 2], [A.key, 1]])
           for (
             const start of [
               mergedPre42,
