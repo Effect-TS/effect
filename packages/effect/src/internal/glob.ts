@@ -357,7 +357,7 @@ interface BraceRange {
   readonly end: bigint
 }
 
-type BraceSequence = ReadonlyArray<string | ReadonlyArray<BraceSequence> | BraceRange>
+type BraceSequence = ReadonlyArray<string | Array<BraceSequence> | BraceRange>
 
 interface BraceGroup {
   readonly commas: ReadonlyArray<number>
@@ -429,7 +429,7 @@ const parseBraceSequence = (
   if (depth > maxBraceDepth) {
     return undefined
   }
-  const parts: Array<string | ReadonlyArray<BraceSequence> | BraceRange> = []
+  const parts: Array<string | Array<BraceSequence> | BraceRange> = []
   let text = ""
   for (let i = start; i < end; i++) {
     const group = groups.get(i)
