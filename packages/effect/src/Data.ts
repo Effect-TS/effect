@@ -26,9 +26,10 @@ import type { Unify } from "./Unify.ts"
  *
  * **Details**
  *
- * Extend `Class` with a type parameter to declare fields. The constructor
- * accepts those fields as a single object argument. When there are no fields
- * the argument is optional. Instances are `Readonly` and `Pipeable`.
+ * Extend `Class` with a type parameter to declare fields. The second optional
+ * type parameter can be used to add nominal brands. The constructor accepts
+ * those fields as a single object argument. When there are no fields the
+ * argument is optional. Instances are `Readonly` and `Pipeable`.
  *
  * **Example** (Defining a value class)
  *
@@ -40,6 +41,22 @@ import type { Unify } from "./Unify.ts"
  * Equal.equals(new Person({ name: "Mike" }), new Person({ name: "Mike" })) // => true
  * ```
  *
+ * **Example** (Adding a nominal brand)
+ *
+ * ```ts import.meta.vitest
+ * import { Brand, Data } from "effect"
+ *
+ * class User extends Data.Class<{ readonly id: string }, Brand.Brand<"User">> {}
+ * class Admin extends Data.Class<{ readonly id: string }, Brand.Brand<"Admin">> {}
+ *
+ * const acceptUser = (user: User) => user.id
+ *
+ * acceptUser(new User({ id: "1" })) // => "1"
+ * // User and Admin stay distinct even though both have `id: string`.
+ * // @ts-expect-error
+ * acceptUser(new Admin({ id: "1" }))
+ * ```
+ *
  * @see {@link TaggedClass} — adds a `_tag` field
  * @see {@link Error} — yieldable error variant
  *
@@ -47,9 +64,9 @@ import type { Unify } from "./Unify.ts"
  * @category constructors
  * @since 2.0.0
  */
-export const Class: new<A extends Record<string, any> = {}>(
+export const Class: new<A extends Record<string, any> = {}, Brand extends {} = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A]: A[P] }>
-) => Readonly<A> & Pipeable.Pipeable = class extends Pipeable.Class {
+) => Readonly<A> & Pipeable.Pipeable & Brand = class extends Pipeable.Class {
   constructor(props: object | undefined) {
     super()
     if (props) {
@@ -69,7 +86,8 @@ export const Class: new<A extends Record<string, any> = {}>(
  *
  * Like {@link Class}, but the resulting instances also carry a
  * `readonly _tag: Tag` property. The `_tag` is excluded from the constructor
- * argument.
+ * argument. The second optional type parameter can be used to add nominal
+ * brands.
  *
  * **Example** (Defining a tagged class)
  *
@@ -83,6 +101,26 @@ export const Class: new<A extends Record<string, any> = {}>(
  * new Person({ name: "Mike" })._tag // => "Person"
  * ```
  *
+ * **Example** (Adding a nominal brand)
+ *
+ * ```ts import.meta.vitest
+ * import { Brand, Data } from "effect"
+ *
+ * class User extends Data.TaggedClass("Person")<{
+ *   readonly name: string
+ * }, Brand.Brand<"User">> {}
+ * class Admin extends Data.TaggedClass("Person")<{
+ *   readonly name: string
+ * }, Brand.Brand<"Admin">> {}
+ *
+ * const acceptUser = (user: User) => user._tag
+ *
+ * acceptUser(new User({ name: "Mike" })) // => "Person"
+ * // The shared tag does not make differently branded classes assignable.
+ * // @ts-expect-error
+ * acceptUser(new Admin({ name: "Mike" }))
+ * ```
+ *
  * @see {@link Class} — without a `_tag`
  * @see {@link TaggedError} — tagged error variant
  * @see {@link TaggedEnum} — multi-variant unions
@@ -93,9 +131,9 @@ export const Class: new<A extends Record<string, any> = {}>(
  */
 export const TaggedClass = <Tag extends string>(
   tag: Tag
-): new<A extends Record<string, any> = {}>(
+): new<A extends Record<string, any> = {}, Brand extends {} = {}>(
   args: Types.VoidIfEmpty<{ readonly [P in keyof A as P extends "_tag" ? never : P]: A[P] }>
-) => Readonly<A> & { readonly _tag: Tag } & Pipeable.Pipeable =>
+) => Readonly<A> & { readonly _tag: Tag } & Pipeable.Pipeable & Brand =>
   class extends Class {
     readonly _tag = tag
   } as any
