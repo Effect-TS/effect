@@ -926,16 +926,15 @@ export const addUnsafe = <Services, I, S>(
   service: Types.NoInfer<S>
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
-  const maxDepth = impl.maxDepth ?? 8
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
   const overlay = replaceOverlay(impl.overlay, key, service)
   if (overlay !== undefined) {
-    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, maxDepth)
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
   }
-  if (impl.depth >= maxDepth) {
+  if (impl.depth >= impl.maxDepth) {
     const map = copyMap(impl)
     map.set(key, service)
-    return makeFlat(cacheRoot, map, maxDepth)
+    return makeFlat(cacheRoot, map, impl.maxDepth)
   }
 
   return makeOverlay(
@@ -943,7 +942,7 @@ export const addUnsafe = <Services, I, S>(
     impl.base,
     { key, value: service, parent: impl.overlay },
     impl.depth + 1,
-    maxDepth
+    impl.maxDepth
   )
 }
 
@@ -1320,14 +1319,6 @@ export const getOption: {
   return isReference(service) ? Option.some(getDefaultValue(service as any)) : Option.none()
 })
 
-// 4.0 beta contexts hold only `mapUnsafe`. Copy `mutate` drafts, which can change.
-const fromBeta = <Services>(self: Context<Services>): ContextImpl<Services> => {
-  const impl = self as ContextImpl<Services> & { readonly mutable?: boolean }
-  return impl.base !== undefined
-    ? impl
-    : makeFlat(undefined, impl.mutable ? new Map(self.mapUnsafe) : self.mapUnsafe, 8)
-}
-
 /**
  * Merges two `Context`s into one.
  *
@@ -1371,15 +1362,13 @@ export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
-  let impl = fromBeta(self)
-  const thatImpl = fromBeta(that)
-  // Return the operand itself, so `Effect.updateContext` does not restore.
-  if (impl.overlay === undefined && impl.base.size === 0) return thatImpl as any
-  const thatBase = thatImpl.base
-  if (thatImpl.overlay === undefined && thatBase.size === 0) return impl as any
-  // Pre-4.2 contexts are their own cache root, so flatten them to free replaced services.
-  if (isContext(impl.cacheRoot)) impl = makeFlat(undefined, impl.mapUnsafe, impl.maxDepth ?? 8)
+  const impl = self as ContextImpl<Services>
+  const thatImpl = that as any as ContextImpl<R1>
   const { base, maxDepth } = impl
+  const thatBase = thatImpl.base
+  // Return the operand itself, so `Effect.updateContext` does not restore.
+  if (impl.overlay === undefined && base.size === 0) return that as any
+  if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
   let { depth, overlay } = impl
   // A shadowed base service must not be shared, so writes to the base copy.
   const shadows = overlayShadowsBase(overlay, base)

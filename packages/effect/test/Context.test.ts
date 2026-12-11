@@ -386,22 +386,6 @@ describe("Context", () => {
     const large = Context.makeUnsafe<never>(new Map(largeKeys.map((key, i) => [key.key, i])))
     const largeEntries = [...large.mapUnsafe]
     const depth = (ctx: Context.Context<never>) => (ctx as unknown as { depth: number }).depth
-    // Shaped like a context from Effect before 4.2, which is its own cache root.
-    const legacyContext = (entries: ReadonlyArray<[string, unknown]>, maxDepth?: number): Context.Context<never> => {
-      const ctx: any = {
-        "~effect/Context": { _Services: (x: never) => x },
-        base: new Map(entries),
-        overlay: undefined,
-        depth: 0,
-        _flat: undefined,
-        baseHits: 0,
-        maxDepth,
-        mapUnsafe: new Map(entries)
-      }
-      ctx.cacheRoot = ctx
-      return ctx
-    }
-
     it("keeps right-hand precedence, key order and maxDepth", () => {
       const shadowed = Context.add(large, largeKeys[0], -1).pipe(Context.add(A, 1))
       deepStrictEqual([...Context.merge(shadowed, large).mapUnsafe], [...largeEntries, [A.key, 1]])
@@ -446,15 +430,13 @@ describe("Context", () => {
           const S = Context.Service<object>("ContextTest/MergeGc")
           const next = {}
           const [refs, merged] = (() => {
-            const old = [{}, {}, {}]
+            const old = [{}, {}]
             const shared = Context.makeUnsafe<never>(new Map([[S.key, old[0]], [A.key, 1]]))
             const shadowed = Context.add(Context.makeUnsafe<never>(new Map([[S.key, old[1]], [A.key, 1]])), S, next)
-            const legacy = legacyContext([[S.key, old[2]], [A.key, 1]], 8)
             return [old.map((value) => new WeakRef(value)), [
               Context.merge(shared, Context.add(shared, S, next)),
               Context.merge(shadowed, shadowed),
-              Context.merge(shadowed, Context.make(A, 1)),
-              Context.merge(legacy, Context.make(S, next))
+              Context.merge(shadowed, Context.make(A, 1))
             ]] as const
           })()
           yield* collectGarbage
@@ -462,36 +444,6 @@ describe("Context", () => {
           for (const ctx of merged) strictEqual(Context.getUnsafe(ctx, S), next)
         })
     )
-
-    it("accepts contexts from earlier versions", () => {
-      // 4.0 betas hold only `mapUnsafe`, and update `mutate` drafts in place.
-      const draft = new Map([[B.key, 2]])
-      const beta: Context.Context<never> = {
-        "~effect/Context": { _Services: (x: never) => x },
-        mapUnsafe: draft,
-        mutable: true
-      } as any
-      const merged = [
-        Context.merge(Context.make(A, 1), beta),
-        Context.merge(beta, Context.make(A, 1)),
-        Context.merge(beta, Context.empty()),
-        Context.merge(Context.empty(), beta)
-      ]
-      draft.set(B.key, 3)
-      deepStrictEqual(merged.map((ctx) => Context.getUnsafe(ctx, B)), [2, 2, 2, 2])
-      deepStrictEqual([...merged[1].mapUnsafe], [[B.key, 2], [A.key, 1]])
-
-      const legacy = legacyContext([[A.key, 1]])
-      strictEqual(Context.merge(Context.empty(), legacy), legacy)
-      strictEqual(Context.merge(legacy, Context.empty()), legacy)
-      for (const start of [legacy, Context.merge(legacy, legacy)]) {
-        let derived = start
-        for (let i = 0; i < 9; i++) {
-          derived = Context.add(derived, Context.Service<number>(`ContextTest/MergeDepth${i}`), i)
-        }
-        strictEqual(depth(derived), 0)
-      }
-    })
   })
 
   it("pick and omit preserve services and source ordering", () => {
