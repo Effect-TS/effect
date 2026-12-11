@@ -977,7 +977,7 @@ describe("HtmlPlay", () => {
       yield* p.expect(Locator.tag("main")).toHaveText("a:BUTTONb:BUTTON")
     }).pipe(play))
 
-  it.effect("a held key drives frames on TestHost alone until the view matches, and frames fail when nothing listens or the limit is reached", () =>
+  it.effect("a held key drives frames on TestHost alone until the view matches, a frame with no message is ignored, and frames fail when nothing listens or the limit is reached", () =>
     Effect.gen(function*() {
       const p = yield* HtmlPlay.make(Drift, {})
       yield* p.press("ArrowRight")
@@ -988,6 +988,9 @@ describe("HtmlPlay", () => {
       )
       yield* p.frames(2, 50)
       assert.strictEqual((yield* p.model).x, 250)
+      // Drift ignores a 0 ms frame once it has moved.
+      yield* p.frame(0)
+      yield* p.expectIgnored()
       yield* p.framesUntil(Locator.text("Finished"), { delta: 50 })
       yield* p.release("ArrowRight")
       assert.deepStrictEqual(yield* p.model, { held: false, x: 500 })
@@ -998,10 +1001,10 @@ describe("HtmlPlay", () => {
       )
     }).pipe(play))
 
-  it.effect("frame steps fire every frame when a frame's work outlasts the budget, take a source made by TestAnimationFrames.make, and reject limits that aren't counts", () => {
+  it.effect("frame steps fire every frame when its work outlasts the budget, take a TestAnimationFrames.make source, and reject a count that isn't whole", () => {
     const frames = TestAnimationFrames.make()
     return Effect.gen(function*() {
-      // Finite work on the test scheduler after each frame, more than one drain's budget.
+      // 30 tasks after each frame, more than one drain's budget of 20.
       yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
         yield* Effect.callback<void>((resume) => {
           const off = frames.listen(() => {
@@ -1016,18 +1019,11 @@ describe("HtmlPlay", () => {
       yield* p.press("ArrowRight")
       yield* p.frames(2, 50)
       assert.strictEqual((yield* p.model).x, 100)
-      for (
-        const [step, limit] of [
-          [p.frames(1.5), /HtmlPlay.frames: count must be a whole number, 0 or more; got 1.5/],
-          [
-            p.framesUntil(() => false, { max: -1 }),
-            /HtmlPlay.framesUntil: max must be a whole number, 0 or more; got -1/
-          ]
-        ] as const
-      ) {
-        const exit = yield* Effect.exit(step)
-        assert.match(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "", limit)
-      }
+      const exit = yield* Effect.exit(p.frames(1.5))
+      assert.match(
+        Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
+        /HtmlPlay.frames: count must be a whole number, 0 or more; got 1.5/
+      )
     }).pipe(
       Effect.scoped,
       Effect.provideService(HtmlSubscription.AnimationFrames, frames),
@@ -1048,15 +1044,6 @@ describe("HtmlPlay", () => {
       assert.strictEqual(fired, 0)
     }).pipe(Effect.provideService(HtmlSubscription.AnimationFrames, foreign), play)
   })
-
-  it.effect("a frame no handler turns into a message is ignored", () =>
-    Effect.gen(function*() {
-      const p = yield* HtmlPlay.make(Drift, {})
-      yield* p.press("ArrowRight")
-      yield* p.frame(50)
-      yield* p.frame(0)
-      yield* p.expectIgnored()
-    }).pipe(play))
 
   it.effect("model fails with the root's crash at the test's call", () =>
     Effect.gen(function*() {

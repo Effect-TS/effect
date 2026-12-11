@@ -141,10 +141,9 @@ export const sketchedAndReplayed = Effect.gen(function*() {
     .expectMount(paint(sceneOf([line])))
 })
 
-// `HtmlPlay` fires frames too, on `TestHost.layer()` alone. `framesUntil`
-// fires them until a locator matches or a function returns `true`, so the
-// test doesn't guess how many frames the replay takes, and fails listing the
-// elements once `max` frames pass.
+// `HtmlPlay` fires frames too, with only `TestHost.layer()`. `framesUntil`
+// fires until a locator matches or a function returns `true`, so the test
+// doesn't guess a frame count.
 export const replayedInPlay = Effect.gen(function*() {
   const play = yield* HtmlPlay.make(Sketch, {})
   yield* play.mounted(Canvas.Paint, { ...pointer, event: "pointerdown", ...start })
@@ -154,7 +153,7 @@ export const replayedInPlay = Effect.gen(function*() {
   // A canvas shows nothing a locator can match, so this waits on the Model.
   yield* play.framesUntil(() => play.root.model()?.replay === null)
   yield* play.expectMount(paint(sceneOf([line])))
-  // `model` reads it once the tree has settled.
+  // `play.model` settles, then reads the Model.
   const { strokes } = yield* play.model
   console.log(strokes.length) // 1
 }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))

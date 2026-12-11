@@ -2,8 +2,8 @@
 import type * as HtmlSubscription from "../HtmlSubscription.ts"
 
 /**
- * The sources `TestAnimationFrames.make` made, which `HtmlPlay` fires.
- * Test-only, so the browser build never carries it.
+ * Sources made by `TestAnimationFrames.make`, the only ones `HtmlPlay`
+ * fires. Kept out of `frames.ts`, which ships to browsers.
  *
  * @internal
  */

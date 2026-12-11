@@ -230,10 +230,9 @@ export interface HtmlPlay<Model, Msg, Events, Props = never> extends Play.Play<M
    *
    * **Details**
    *
-   * The frames come from the `AnimationFrames` provided when
-   * `TestAnimationFrames.make` or `TestAnimationFrames.layer` made it, or
-   * from one the Play makes when none is. With another `AnimationFrames`,
-   * the frame steps fail.
+   * Frames come from the provided `TestAnimationFrames` source, or from
+   * one the Play makes when no `AnimationFrames` is provided. Any other
+   * `AnimationFrames` fails the step.
    */
   frame(delta?: number): Effect.Effect<void, Play.StepError>
   /**
@@ -349,7 +348,7 @@ const htmlSteps = (
       }
     })
   const lastLogged = () => testHost.log.entries().at(-1)?.seq
-  // Each frame drains the scheduler on its own, so the step settles once at each end.
+  // Drains after each frame, and settles only at the ends.
   const fireFrames = (
     step: string,
     delta: number,
@@ -359,7 +358,7 @@ const htmlSteps = (
     missed = ""
   ): Effect.Effect<void, Play.StepError> =>
     driver.step(step, function*(action) {
-      // Any other limit would never equal the count, and the loop would never end.
+      // Any other value never equals `fired`, so the loop wouldn't end.
       if (!Number.isSafeInteger(max) || max < 0) {
         throw new Error(`HtmlPlay.${step}: ${limit} must be a whole number, 0 or more; got ${max}`)
       }
@@ -381,12 +380,12 @@ const htmlSteps = (
           break
         }
         fired++
-        // Work that outlasts the budget gets a settle, which fails if it still doesn't end.
+        // Settles work that outlasts the budget, failing if it never ends.
         if (!testHost.drain(testHost.budget)) yield
       }
       action.heard(fired === 0 || lastLogged() !== logged)
       if (failure !== undefined) {
-        // Settles first, so a crash or a query problem reports as itself.
+        // Settles first, so a crash or query error reports as itself.
         yield
         throw new Error(
           `HtmlPlay.${step}: ${failure}; ${engine.describeCandidates({ children: driver.root.container.children })}`
@@ -819,7 +818,7 @@ const start = (start: Play.Start, caller: Function) =>
     ) {
       const testHost = yield* TestHost.TestHost
       const provided = yield* HtmlSubscription.AnimationFrames
-      // The default never fires, so the Play makes a source its steps fire.
+      // The default never fires, so the Play makes its own.
       const source = provided === still ? TestAnimationFrames.make() : provided
       const keys = documentKeys(
         yield* HtmlSubscription.GlobalEvents,
@@ -836,7 +835,6 @@ const start = (start: Play.Start, caller: Function) =>
         Effect.provideService(Services, {
           keys,
           focus,
-          // `TestAnimationFrames.make` returns the source and its control as one object.
           frames: fakes.has(source) ? source as typeof source & TestAnimationFrames.TestAnimationFrames : undefined,
           testHost
         }),
