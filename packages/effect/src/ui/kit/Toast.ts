@@ -62,8 +62,11 @@
  * The stack is expanded while the pointer is on the viewport or keyboard
  * focus is in it. A finger or pen tap anywhere in the viewport, including
  * on a lone toast or a button, also holds the stack expanded and pauses
- * dismissal timers. This tap expansion ends when any pointer presses outside
- * the viewport, the last toast closes or `limit` becomes 0. Hover or keyboard
+ * dismissal timers. This tap expansion ends when a mouse presses outside the
+ * viewport, a finger or pen taps outside it (lifted within 6px of its press:
+ * one that scrolls the page or drags keeps the stack expanded), the stack
+ * drops to one toast, the last toast closes or `limit` becomes 0. A tap on a
+ * lone toast holds it until a tap outside or it closes. Hover or keyboard
  * focus can still keep the stack expanded.
  *
  * `data-behind` marks the content of every toast but the front one.
@@ -687,13 +690,37 @@ const TrackViewport = Mount.makeStream(
         }
         // listenTrees includes the viewport's tree, so a closed shadow root
         // cannot hide an inside press.
+        // A finger's or pen's press outside, which ends tap expansion only if
+        // it lifts as a tap: one that scrolls the page (its pointer cancelled)
+        // or drags past the swipe slop keeps the stack expanded.
+        let outsidePress: PointerEvent | undefined
+        const pressedOutside = () => {
+          if (!tapped) return
+          tapped = false
+          Queue.offerUnsafe(queue, "PressedOutside")
+        }
         const onPointerDown = (event: PointerEvent) => {
           const outside = !event.composedPath().includes(node)
-          press = outside || event.pointerType === "mouse" ? undefined : event
-          if (outside && tapped) {
-            tapped = false
-            Queue.offerUnsafe(queue, "PressedOutside")
-          }
+          const mouse = event.pointerType === "mouse"
+          press = outside || mouse ? undefined : event
+          outsidePress = outside && !mouse ? event : undefined
+          if (outside && mouse) pressedOutside()
+        }
+        const onOutsideMove = (event: PointerEvent) => {
+          if (
+            outsidePress?.pointerId === event.pointerId &&
+            Math.max(
+                Math.abs(event.clientX - outsidePress.clientX),
+                Math.abs(event.clientY - outsidePress.clientY)
+              ) >= axisLockSlop
+          ) outsidePress = undefined
+        }
+        const onOutsideEnd = (event: PointerEvent) => {
+          if (outsidePress?.pointerId !== event.pointerId) return
+          if (event.type === "pointerup") onOutsideMove(event)
+          const tap = event.type === "pointerup" && outsidePress !== undefined
+          outsidePress = undefined
+          if (tap) pressedOutside()
         }
         const onClick = () => {
           if (press && !tapped) Queue.offerUnsafe(queue, "TappedViewport")
@@ -761,6 +788,9 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
+            listenTrees(node, "pointermove", onOutsideMove, { capture: true, signal })
+            listenTrees(node, "pointerup", onOutsideEnd, { capture: true, signal })
+            listenTrees(node, "pointercancel", onOutsideEnd, { capture: true, signal })
             node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("pointercancel", onPointerCancel, { signal })
             // A press can be released outside the viewport.
@@ -862,10 +892,14 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
-  (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
+// How many toasts show, within `limit`, not closing.
+const showing = (model: ToastProviderModel, props: ToastProviderProps) =>
+  Math.min(
+    Math.max(props.limit ?? 3, 0),
+    model.toasts.filter((toast) => toast.transition !== "ending").length
+  )
 
-// Reconcile tap expansion when a prop change hides all toasts.
+// Reconcile tap expansion when a prop change leaves too few toasts to hold it.
 const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
@@ -881,10 +915,18 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// End tap expansion once no toast shows, then pause or restart the timers
-// when the combined pause state changes.
+// A tap holds two or more showing toasts, or a lone toast while nothing else
+// is in the list, one still leaving included: a stack that drops to one ends
+// tap expansion, whether the tap or the close it led to is handled first.
+const held = (model: ToastProviderModel, props: ToastProviderProps) => {
+  const count = showing(model, props)
+  return count > 1 || (count === 1 && model.toasts.length === 1)
+}
+
+// End tap expansion once the toasts no longer hold it, then pause or restart
+// the timers when the combined pause state changes.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
-  const next = model.tapped && !showsAny(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
+  const next = model.tapped && !held(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -1073,8 +1115,7 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: ({ model, props }) =>
-    model.tapped && !showsAny(model, props) ? [...attention, changedLimit] : attention,
+  subscriptions: ({ model, props }) => model.tapped && !held(model, props) ? [...attention, changedLimit] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)
