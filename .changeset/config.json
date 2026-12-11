@@ -55,6 +55,7 @@
       "@effect/sql-sqlite-wasm",
       "@effect/ui-devtools",
       "@effect/ui-native",
+      "@effect/ui-nativescript",
       "@effect/ui-opentui",
       "@effect/vitest"
     ]
