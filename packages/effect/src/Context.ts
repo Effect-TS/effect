@@ -820,6 +820,12 @@ export const hasSameCache = <Services, Services2>(
   that: Context<Services2>
 ): boolean => (self as ContextImpl<Services>).cacheRoot === (that as ContextImpl<Services2>).cacheRoot
 
+/** @internal */
+export const isEmpty = (self: Context<any>): boolean => {
+  const impl = self as ContextImpl<any>
+  return impl.overlay === undefined && (impl.base ?? impl.mapUnsafe).size === 0
+}
+
 /**
  * Checks whether the provided argument is a `Context`.
  *

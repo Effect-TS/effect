@@ -2388,13 +2388,10 @@ export const updateContext: {
     withFiber<A, E, R2>((fiber) => {
       const prevContext = fiber.context as Context.Context<R2>
       const nextContext = f(prevContext)
-      if (prevContext !== nextContext) {
-        fiber.setContext(nextContext)
-      }
+      if (prevContext === nextContext) return self as any
+      fiber.setContext(nextContext)
       onExitUnsafe(fiber, () => {
-        if (fiber.context !== prevContext) {
-          fiber.setContext(prevContext)
-        }
+        fiber.setContext(prevContext)
         return undefined
       })
       return self as any
@@ -2501,7 +2498,24 @@ export const provideContext: {
     context: Context.Context<XR>
   ): Effect.Effect<A, E, Exclude<R, XR>> => {
     if (effectIsExit(self)) return self as any
-    return updateContext(self, Context.merge(context)) as any
+    return withFiber<A, E, Exclude<R, XR>>((fiber) => {
+      const prevContext = fiber.context
+      const nextContext = Context.merge(prevContext, context)
+      if (prevContext === nextContext) {
+        if (Context.isEmpty(context)) return self as any
+        onExitUnsafe(fiber, () => {
+          if (fiber.context !== prevContext) fiber.setContext(prevContext)
+          return undefined
+        })
+        return self as any
+      }
+      fiber.setContext(nextContext)
+      onExitUnsafe(fiber, () => {
+        fiber.setContext(prevContext)
+        return undefined
+      })
+      return self as any
+    })
   }
 )
 

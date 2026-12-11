@@ -5875,19 +5875,71 @@ describe("Effect", () => {
         assert.deepStrictEqual(yield* Effect.serviceOption(CurrentNumber), Option.none())
       }))
 
-    it.effect("restores fiber context after provideContext with the current context", () =>
-      Effect.scoped(Effect.gen(function*() {
-        const ctx = yield* Effect.context()
-        yield* Effect.provideContext(
-          Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error"),
-          ctx
+    it.effect("restores fiber context for non-empty provideContext while preserving identity updateContext", () =>
+      Effect.gen(function*() {
+        const readState = Effect.withFiber((fiber) =>
+          Effect.succeed([Context.get(fiber.context, References.CurrentLogLevel), fiber.cache.logLevel] as const)
         )
-        const level = yield* References.CurrentLogLevel
-        const cached = yield* Effect.withFiber((fiber) => Effect.succeed(fiber.cache.logLevel))
+        const observe = (
+          wrap: <A, E, R>(
+            effect: Effect.Effect<A, E, R>,
+            ctx: Context.Context<never>
+          ) => Effect.Effect<A, E, R>,
+          mode: "succeed" | "fail" | "interrupt"
+        ) =>
+          Effect.gen(function*() {
+            let observed: readonly [unknown, unknown] | undefined
+            const started = Latch.makeUnsafe()
+            const run = Effect.scoped(
+              Effect.gen(function*() {
+                const ctx = yield* Effect.context()
+                const body = Effect.gen(function*() {
+                  yield* Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error")
+                  if (mode === "fail") return yield* Effect.fail("boom")
+                  if (mode === "interrupt") {
+                    started.openUnsafe()
+                    return yield* Effect.never
+                  }
+                })
+                yield* Effect.onExit(
+                  wrap(body, ctx),
+                  () =>
+                    Effect.flatMap(readState, (state) => {
+                      observed = state
+                      return Effect.void
+                    })
+                )
+              })
+            )
+            if (mode === "interrupt") {
+              const fiber = yield* Effect.forkChild(run)
+              yield* started.await
+              yield* Fiber.interrupt(fiber)
+            } else {
+              yield* Effect.exit(run)
+            }
+            return observed
+          })
 
-        assert.strictEqual(level, "Info")
-        assert.strictEqual(cached, "Info")
-      })))
+        const selfProvide = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
+          Effect.provideContext(effect, ctx)
+        const identityUpdate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.updateContext(effect, (ctx) => ctx)
+        const emptyProvide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.provideContext(effect, Context.empty())
+        const sameSet = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
+          Effect.setContext(effect, ctx)
+        const identityService = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.updateService(effect, References.CurrentLogLevel, (level) => level)
+
+        for (const mode of ["succeed", "fail", "interrupt"] as const) {
+          assert.deepStrictEqual(yield* observe(selfProvide, mode), ["Info", "Info"])
+          assert.deepStrictEqual(yield* observe(identityUpdate, mode), ["Error", "Error"])
+          assert.deepStrictEqual(yield* observe(emptyProvide, mode), ["Error", "Error"])
+          assert.deepStrictEqual(yield* observe(sameSet, mode), ["Error", "Error"])
+          assert.deepStrictEqual(yield* observe(identityService, mode), ["Error", "Error"])
+        }
+      }))
 
     it.effect("updates a Context.Service until the scope closes", () =>
       Effect.gen(function*() {
