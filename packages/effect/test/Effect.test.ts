@@ -5875,6 +5875,20 @@ describe("Effect", () => {
         assert.deepStrictEqual(yield* Effect.serviceOption(CurrentNumber), Option.none())
       }))
 
+    it.effect("restores fiber context after provideContext with the current context", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const ctx = yield* Effect.context()
+        yield* Effect.provideContext(
+          Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error"),
+          ctx
+        )
+        const level = yield* References.CurrentLogLevel
+        const cached = yield* Effect.withFiber((fiber) => Effect.succeed(fiber.cache.logLevel))
+
+        assert.strictEqual(level, "Info")
+        assert.strictEqual(cached, "Info")
+      })))
+
     it.effect("updates a Context.Service until the scope closes", () =>
       Effect.gen(function*() {
         const before = yield* CurrentNumber

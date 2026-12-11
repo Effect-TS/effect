@@ -645,28 +645,36 @@ const mergeEntries = (
   maxDepth: number,
   cacheRoot: CacheRoot | undefined
 ): Context<any> => {
-  let map: Map<string, any> | undefined = self.overlay === undefined && thatBase !== undefined
-    ? undefined
-    : copyMap(self)
-  const set = (value: unknown, key: string) => {
-    if (map === undefined) {
-      const current = selfBase.get(key)
-      // `Object.is` keeps a `-0` service from reading as an unchanged `0`. An
-      // unchanged service cannot change a fiber-cached value, so it keeps the
-      // cache root.
-      if (Object.is(current, value) && (current !== undefined || selfBase.has(key))) return
-      map = new Map(selfBase)
+  if (self.overlay === undefined && thatBase !== undefined && thatBase.size <= selfBase.size) {
+    let map: Map<string, any> | undefined
+    const set = (value: unknown, key: string) => {
+      if (map === undefined) {
+        const current = selfBase.get(key)
+        // `Object.is` keeps a `-0` service from reading as an unchanged `0`. An
+        // unchanged service cannot change a fiber-cached value, so it keeps the
+        // cache root.
+        if (Object.is(current, value) && (current !== undefined || selfBase.has(key))) return
+        map = new Map(selfBase)
+      }
+      if (fiberCachedKeys.has(key)) cacheRoot = undefined
+      map.set(key, value)
     }
+    thatBase.forEach(set)
+    if (map === undefined && thatOverlay !== undefined) {
+      return tryMergeOverlay(self, selfBase, undefined, thatOverlay, maxDepth, cacheRoot) ??
+        mergeEntries(self, selfBase, undefined, thatOverlay, maxDepth, cacheRoot)
+    }
+    forEachOverlay(thatOverlay, set)
+    return map === undefined ? self : makeFlat(cacheRoot, map, maxDepth)
+  }
+  const map = copyMap(self)
+  const set = (value: unknown, key: string) => {
     if (fiberCachedKeys.has(key)) cacheRoot = undefined
     map.set(key, value)
   }
   if (thatBase !== undefined) thatBase.forEach(set)
-  if (map === undefined && thatOverlay !== undefined) {
-    return tryMergeOverlay(self, selfBase, undefined, thatOverlay, maxDepth, cacheRoot) ??
-      mergeEntries(self, selfBase, undefined, thatOverlay, maxDepth, cacheRoot)
-  }
   forEachOverlay(thatOverlay, set)
-  return map === undefined ? self : makeFlat(cacheRoot, map, maxDepth)
+  return makeFlat(cacheRoot, map, maxDepth)
 }
 
 const withFlat = <B>(self: Context<any>, f: (map: Map<string, any>) => void): Context<B> => {
@@ -991,15 +999,16 @@ export const addUnsafe = <Services, I, S>(
   service: Types.NoInfer<S>
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
+  const maxDepth = impl.maxDepth ?? 8
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
   const overlay = replaceOverlay(impl.overlay, key, service)
   if (overlay !== undefined) {
-    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, maxDepth)
   }
-  if (impl.depth >= impl.maxDepth) {
+  if (impl.depth >= maxDepth) {
     const map = copyMap(impl)
     map.set(key, service)
-    return makeFlat(cacheRoot, map, impl.maxDepth)
+    return makeFlat(cacheRoot, map, maxDepth)
   }
 
   return makeOverlay(
@@ -1007,7 +1016,7 @@ export const addUnsafe = <Services, I, S>(
     impl.base,
     { key, value: service, parent: impl.overlay },
     impl.depth + 1,
-    impl.maxDepth
+    maxDepth
   )
 }
 

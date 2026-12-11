@@ -2388,10 +2388,13 @@ export const updateContext: {
     withFiber<A, E, R2>((fiber) => {
       const prevContext = fiber.context as Context.Context<R2>
       const nextContext = f(prevContext)
-      if (prevContext === nextContext) return self as any
-      fiber.setContext(nextContext)
+      if (prevContext !== nextContext) {
+        fiber.setContext(nextContext)
+      }
       onExitUnsafe(fiber, () => {
-        fiber.setContext(prevContext)
+        if (fiber.context !== prevContext) {
+          fiber.setContext(prevContext)
+        }
         return undefined
       })
       return self as any

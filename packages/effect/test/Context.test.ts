@@ -528,12 +528,25 @@ describe("Context", () => {
           strictEqual(Context.getUnsafe(mergedPre42, A), 1)
           strictEqual(Context.getUnsafe(mergedShared, S), next)
 
-          // Context derived from a pre-4.2 context without maxDepth still rebases at the default limit (8).
-          let derived: Context.Context<never> = mergedPre42
-          for (let i = 0; i < 9; i++) {
-            derived = Context.add(derived, Context.Service<number>(`ContextTest/Pre42Depth${i}`), i)
+          // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
+          const legacyBase = new Map<string, unknown>([[A.key, 1]])
+          const legacy = {
+            "~effect/Context": { _Services: (x: never) => x },
+            base: legacyBase,
+            depth: 0,
+            overlay: undefined,
+            _flat: undefined,
+            baseHits: 0,
+            mapUnsafe: legacyBase
+          } as any
+          legacy.cacheRoot = legacy
+          for (const start of [mergedPre42, Context.merge(legacy, legacy), Context.merge(legacy, Context.make(A, 1))]) {
+            let derived: Context.Context<never> = start
+            for (let i = 0; i < 9; i++) {
+              derived = Context.add(derived, Context.Service<number>(`ContextTest/Pre42Depth${i}`), i)
+            }
+            strictEqual((derived as unknown as { depth: number }).depth, 0)
           }
-          strictEqual((derived as unknown as { depth: number }).depth, 0)
         })
     )
   })
