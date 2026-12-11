@@ -1,6 +1,7 @@
 import * as Effect from "../../Effect.ts"
 import type * as Exit from "../../Exit.ts"
 import * as Schema from "../../Schema.ts"
+import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
 import type * as Component from "../Component.ts"
@@ -122,7 +123,7 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
           return Effect.flatMapEager(state, (state) =>
             Effect.matchEager(propsCodec.encode(props), {
               onFailure: () => state,
-              onSuccess: (props) => isJson(props, []) ? { ...(state as object), props } : state
+              onSuccess: (props) => SchemaAST.isJson(props) ? { ...(state as object), props } : state
             }))
         },
         decode: (encoded) =>
@@ -141,21 +142,6 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
     stateCodecs.set(component, found)
   }
   return found
-}
-
-// Whether `value` is what `JSON.parse` returns, as a Schema.Any field may encode to anything.
-const isJson = (value: unknown, above: Array<unknown>): boolean => {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true
-  if (typeof value === "number") return Number.isFinite(value)
-  if (typeof value !== "object" || above.includes(value)) return false
-  const proto = Object.getPrototypeOf(value)
-  if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return false
-  above.push(value)
-  for (const key in value) {
-    if (!isJson((value as Record<string, unknown>)[key], above)) return false
-  }
-  above.pop()
-  return true
 }
 
 /** @internal */
