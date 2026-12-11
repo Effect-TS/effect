@@ -3,6 +3,7 @@
  *
  * @internal
  */
+import * as Str from "../../String.ts"
 import type * as Route from "../Route.ts"
 
 /**
@@ -27,12 +28,21 @@ export const decodeComponent = (text: string): string | undefined => {
 export const decodeSearchComponent = (text: string): string | undefined => decodeComponent(text.replaceAll("+", " "))
 
 /**
+ * `text` percent-encoded. Unpaired surrogates are printed as U+FFFD, as
+ * `TextEncoder` and the WHATWG URL serializer do, since `encodeURIComponent`
+ * throws on them.
+ *
+ * @internal
+ */
+export const encodeComponent = (text: string): string => encodeURIComponent(Str.toWellFormed(text))
+
+/**
  * Encodes a search key or value as `application/x-www-form-urlencoded`.
  *
  * @internal
  */
 export const encodeSearchComponent = (text: string): string =>
-  encodeURIComponent(text).replace(
+  encodeComponent(text).replace(
     /%20|[!'()~]/g,
     (found) =>
       found === "%20"
