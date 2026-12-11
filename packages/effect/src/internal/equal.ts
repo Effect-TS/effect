@@ -41,27 +41,23 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 export const byReferenceInstances = new WeakSet<object>()
 
 /**
- * Some objects keep their state where a property walk can't see it. Returns
- * the key they compare and hash by, or `undefined` to walk their properties:
+ * Returns the key an object compares and hashes by when a property walk can't
+ * see its state, or `undefined` to walk its properties:
  *
  * - the object itself for DOM nodes and ranges (walking them traverses the
- *   document and can throw), `Headers` and `FormData` (entries in internal
- *   slots);
- * - the serialization string for `URLSearchParams`.
+ *   document and can throw), `Headers`, and `FormData`;
+ * - the serialized string for `URLSearchParams`.
  *
- * Types are matched by own prototype descriptors, so no getter runs and no web
- * global is needed. `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in
- * every realm. Browsers tag `AbstractRange.prototype` (the base of `Range`
- * and `StaticRange`); happy-dom's `Range.prototype` instead owns
- * `compareBoundaryPoints` and `startOffset`.
+ * Only own prototype descriptors are read, so no getter runs and no web global
+ * is needed. `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every
+ * realm. Browsers tag `AbstractRange.prototype`; happy-dom's
+ * `Range.prototype` instead owns `compareBoundaryPoints` and `startOffset`.
  *
  * @internal
  */
 export const opaqueKey = (u: object): unknown => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
     const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
-    // The prototype's own serializer, so neither an instance `toString` nor an
-    // accessor runs, and the key is always a string.
     const serialize = tag === "URLSearchParams" && Object.getOwnPropertyDescriptor(p, "toString")?.value
     if (typeof serialize === "function") return "" + serialize.call(u)
     if (
