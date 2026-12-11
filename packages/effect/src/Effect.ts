@@ -5411,6 +5411,79 @@ export const raceFirst: {
   ): Effect<A | A2, E | E2, R | R2>
 } = internal.raceFirst
 
+/**
+ * Runs an effect and, while it has not succeeded, starts extra copies of it on
+ * a `Schedule`, returning the first success.
+ *
+ * **When to use**
+ *
+ * Use to cut tail latency of idempotent operations, such as reads from a
+ * replicated service, by sending a backup request when the first one is slow.
+ *
+ * **Details**
+ *
+ * - The first attempt starts immediately. The delays of `schedule` set how long
+ *   to wait before each further attempt, and the schedule ending stops new
+ *   attempts, so `Schedule.recurs(2)` allows three attempts in total.
+ * - The first success wins and the other attempts are interrupted. The returned
+ *   effect completes after their finalizers have run.
+ * - A failed attempt starts the next one without waiting for the delay. Once
+ *   every attempt has failed, the effect fails with all of their failure
+ *   reasons.
+ * - A typed error for which `while` returns `false` fails the effect at once and
+ *   interrupts the other attempts. Defects and interruptions do the same.
+ * - Scheduled delays use the context's `Clock`.
+ *
+ * **Gotchas**
+ *
+ * - Attempts run concurrently, so the effect must be safe to execute more than
+ *   once, including its side effects.
+ * - Bound the schedule. With an unbounded one, a slow effect keeps adding
+ *   attempts, and an effect that always fails is restarted without any delay.
+ * - Hedging adds load. Keep the delay near a high latency percentile, such as
+ *   p95, so that only slow calls are duplicated.
+ * - Attempts that share one computation, such as an `Effect.cached` effect, do
+ *   not run independently.
+ *
+ * **Example** (Sending a backup request)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Ref, Schedule } from "effect"
+ *
+ * const program = Effect.gen(function*() {
+ *   const calls = yield* Ref.make(0)
+ *   // The first replica never answers, the second one does.
+ *   const read = Ref.updateAndGet(calls, (n) => n + 1).pipe(
+ *     Effect.flatMap((n) => n === 1 ? Effect.never : Effect.succeed(`replica ${n}`))
+ *   )
+ *   return yield* Effect.hedge(read, {
+ *     schedule: Schedule.spaced("10 millis").pipe(Schedule.upTo({ times: 1 }))
+ *   })
+ * })
+ *
+ * await Effect.runPromise(program) // => "replica 2"
+ * ```
+ *
+ * @see {@link retry} for running attempts one after another
+ * @see {@link raceAll} for racing a fixed set of effects that all start at once
+ * @stability experimental
+ * @category racing
+ * @since 4.2.2
+ */
+export const hedge: {
+  <SO, SE, SR, E = unknown>(options: {
+    readonly schedule: Schedule<SO, unknown, SE, SR>
+    readonly while?: ((error: E) => boolean) | undefined
+  }): <A, E1 extends E, R>(self: Effect<A, E1, R>) => Effect<A, E1 | SE, R | SR>
+  <A, E, R, SO, SE, SR>(
+    self: Effect<A, E, R>,
+    options: {
+      readonly schedule: Schedule<SO, unknown, SE, SR>
+      readonly while?: ((error: NoInfer<E>) => boolean) | undefined
+    }
+  ): Effect<A, E | SE, R | SR>
+} = internalSchedule.hedge
+
 // -----------------------------------------------------------------------------
 // Filtering
 // -----------------------------------------------------------------------------
