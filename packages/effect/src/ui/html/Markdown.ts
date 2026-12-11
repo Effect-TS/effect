@@ -13,9 +13,12 @@
  * **Example** (Rendering a compiled post)
  *
  * ```ts
+ * import { Result } from "effect"
  * import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
  *
- * const post = MarkdownParser.parseMarkdown("# Hello\n\nRead the [changelog](/changelog).")
+ * const post = Result.getOrThrow(
+ *   MarkdownParser.parseMarkdown("# Hello\n\nRead the [changelog](/changelog).")
+ * )
  *
  * const Post = <Msg>(h: Html.H<Msg>) =>
  *   Markdown.view(h, post, {

@@ -244,6 +244,716 @@
       ]
     },
     {
+      "name": "schema-codegen",
+      "presets": {
+        "smoke": [
+          "schema-codegen-nullable-is",
+          "schema-codegen-numeric-is",
+          "schema-codegen-length-is",
+          "schema-codegen-prefix-large-decode",
+          "schema-codegen-record-256-is",
+          "schema-codegen-custom-is"
+        ]
+      },
+      "fixtures": [
+        {
+          "file": "suites/schema-codegen/fixtures/jit.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect-jit",
+            "path": "valid"
+          },
+          "cases": [
+            {
+              "name": "nullable-decode-jit",
+              "export": "nullableDecode",
+              "scenario": "schema-codegen-nullable-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Number",
+                "Null",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "nullable-is-jit",
+              "export": "nullableIs",
+              "scenario": "schema-codegen-nullable-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Number",
+                "Null",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "literals-decode-jit",
+              "export": "literalsDecode",
+              "scenario": "schema-codegen-literals-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "literals-is-jit",
+              "export": "literalsIs",
+              "scenario": "schema-codegen-literals-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "large-literals-decode-jit",
+              "export": "largeLiteralsDecode",
+              "scenario": "schema-codegen-large-literals-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "large-literals-is-jit",
+              "export": "largeLiteralsIs",
+              "scenario": "schema-codegen-large-literals-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-decode-jit",
+              "export": "numericDecode",
+              "scenario": "schema-codegen-numeric-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-is-jit",
+              "export": "numericIs",
+              "scenario": "schema-codegen-numeric-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "length-decode-jit",
+              "export": "lengthDecode",
+              "scenario": "schema-codegen-length-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "String"
+              ],
+              "size": 6
+            },
+            {
+              "name": "length-is-jit",
+              "export": "lengthIs",
+              "scenario": "schema-codegen-length-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "String"
+              ],
+              "size": 6
+            },
+            {
+              "name": "pattern-decode-jit",
+              "export": "patternDecode",
+              "scenario": "schema-codegen-pattern-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "String"
+              ],
+              "size": 64
+            },
+            {
+              "name": "pattern-is-jit",
+              "export": "patternIs",
+              "scenario": "schema-codegen-pattern-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "String"
+              ],
+              "size": 64
+            },
+            {
+              "name": "prefix-decode-jit",
+              "export": "prefixDecode",
+              "scenario": "schema-codegen-prefix-decode",
+              "family": "structs",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number",
+                "Boolean"
+              ],
+              "size": 10
+            },
+            {
+              "name": "prefix-large-decode-jit",
+              "export": "prefixLargeDecode",
+              "scenario": "schema-codegen-prefix-large-decode",
+              "family": "structs",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 26
+            },
+            {
+              "name": "optional-first-decode-jit",
+              "export": "optionalFirstDecode",
+              "scenario": "schema-codegen-optional-first-decode",
+              "family": "controls",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number",
+                "Boolean"
+              ],
+              "size": 10
+            },
+            {
+              "name": "record-8-is-jit",
+              "export": "recordSmallIs",
+              "scenario": "schema-codegen-record-8-is",
+              "family": "records",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 8
+            },
+            {
+              "name": "record-256-is-jit",
+              "export": "recordLargeIs",
+              "scenario": "schema-codegen-record-256-is",
+              "family": "records",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 256
+            },
+            {
+              "name": "record-256-decode-jit",
+              "export": "recordLargeDecode",
+              "scenario": "schema-codegen-record-256-decode",
+              "family": "controls",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 256
+            },
+            {
+              "name": "custom-is-jit",
+              "export": "customIs",
+              "scenario": "schema-codegen-custom-is",
+              "family": "controls",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-invalid-decode-jit",
+              "export": "numericInvalidDecode",
+              "scenario": "schema-codegen-numeric-invalid-decode",
+              "family": "errors",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1,
+              "path": "invalid"
+            },
+            {
+              "name": "numeric-invalid-is-jit",
+              "export": "numericInvalidIs",
+              "scenario": "schema-codegen-numeric-invalid-is",
+              "family": "errors",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1,
+              "path": "invalid"
+            },
+            {
+              "name": "small-enum-decode-jit",
+              "export": "smallEnumDecode",
+              "scenario": "schema-codegen-small-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "small-enum-is-jit",
+              "export": "smallEnumIs",
+              "scenario": "schema-codegen-small-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "large-enum-decode-jit",
+              "export": "largeEnumDecode",
+              "scenario": "schema-codegen-large-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "large-enum-is-jit",
+              "export": "largeEnumIs",
+              "scenario": "schema-codegen-large-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "upper-bounds-decode-jit",
+              "export": "upperBoundsDecode",
+              "scenario": "schema-codegen-upper-bounds-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            },
+            {
+              "name": "upper-bounds-is-jit",
+              "export": "upperBoundsIs",
+              "scenario": "schema-codegen-upper-bounds-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-codegen/fixtures/aot.ts",
+          "prepare": "generate.mts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect-aot",
+            "path": "valid"
+          },
+          "cases": [
+            {
+              "name": "nullable-decode-aot",
+              "export": "nullableDecode",
+              "scenario": "schema-codegen-nullable-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Number",
+                "Null",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "nullable-is-aot",
+              "export": "nullableIs",
+              "scenario": "schema-codegen-nullable-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Number",
+                "Null",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "literals-decode-aot",
+              "export": "literalsDecode",
+              "scenario": "schema-codegen-literals-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "literals-is-aot",
+              "export": "literalsIs",
+              "scenario": "schema-codegen-literals-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "large-literals-decode-aot",
+              "export": "largeLiteralsDecode",
+              "scenario": "schema-codegen-large-literals-decode",
+              "family": "unions",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "large-literals-is-aot",
+              "export": "largeLiteralsIs",
+              "scenario": "schema-codegen-large-literals-is",
+              "family": "unions",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Union",
+                "Literal",
+                "Undefined"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-decode-aot",
+              "export": "numericDecode",
+              "scenario": "schema-codegen-numeric-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-is-aot",
+              "export": "numericIs",
+              "scenario": "schema-codegen-numeric-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "length-decode-aot",
+              "export": "lengthDecode",
+              "scenario": "schema-codegen-length-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "String"
+              ],
+              "size": 6
+            },
+            {
+              "name": "length-is-aot",
+              "export": "lengthIs",
+              "scenario": "schema-codegen-length-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "String"
+              ],
+              "size": 6
+            },
+            {
+              "name": "pattern-decode-aot",
+              "export": "patternDecode",
+              "scenario": "schema-codegen-pattern-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "String"
+              ],
+              "size": 64
+            },
+            {
+              "name": "pattern-is-aot",
+              "export": "patternIs",
+              "scenario": "schema-codegen-pattern-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "String"
+              ],
+              "size": 64
+            },
+            {
+              "name": "prefix-decode-aot",
+              "export": "prefixDecode",
+              "scenario": "schema-codegen-prefix-decode",
+              "family": "structs",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number",
+                "Boolean"
+              ],
+              "size": 10
+            },
+            {
+              "name": "prefix-large-decode-aot",
+              "export": "prefixLargeDecode",
+              "scenario": "schema-codegen-prefix-large-decode",
+              "family": "structs",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 26
+            },
+            {
+              "name": "optional-first-decode-aot",
+              "export": "optionalFirstDecode",
+              "scenario": "schema-codegen-optional-first-decode",
+              "family": "controls",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number",
+                "Boolean"
+              ],
+              "size": 10
+            },
+            {
+              "name": "record-8-is-aot",
+              "export": "recordSmallIs",
+              "scenario": "schema-codegen-record-8-is",
+              "family": "records",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 8
+            },
+            {
+              "name": "record-256-is-aot",
+              "export": "recordLargeIs",
+              "scenario": "schema-codegen-record-256-is",
+              "family": "records",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 256
+            },
+            {
+              "name": "record-256-decode-aot",
+              "export": "recordLargeDecode",
+              "scenario": "schema-codegen-record-256-decode",
+              "family": "controls",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "String",
+                "Unknown"
+              ],
+              "size": 256
+            },
+            {
+              "name": "custom-is-aot",
+              "export": "customIs",
+              "scenario": "schema-codegen-custom-is",
+              "family": "controls",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1
+            },
+            {
+              "name": "numeric-invalid-decode-aot",
+              "export": "numericInvalidDecode",
+              "scenario": "schema-codegen-numeric-invalid-decode",
+              "family": "errors",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1,
+              "path": "invalid"
+            },
+            {
+              "name": "numeric-invalid-is-aot",
+              "export": "numericInvalidIs",
+              "scenario": "schema-codegen-numeric-invalid-is",
+              "family": "errors",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 1,
+              "path": "invalid"
+            },
+            {
+              "name": "small-enum-decode-aot",
+              "export": "smallEnumDecode",
+              "scenario": "schema-codegen-small-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "small-enum-is-aot",
+              "export": "smallEnumIs",
+              "scenario": "schema-codegen-small-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 3
+            },
+            {
+              "name": "large-enum-decode-aot",
+              "export": "largeEnumDecode",
+              "scenario": "schema-codegen-large-enum-decode",
+              "family": "enums",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "large-enum-is-aot",
+              "export": "largeEnumIs",
+              "scenario": "schema-codegen-large-enum-is",
+              "family": "enums",
+              "operation": "is",
+              "astTags": [
+                "Objects",
+                "Enum"
+              ],
+              "size": 8
+            },
+            {
+              "name": "upper-bounds-decode-aot",
+              "export": "upperBoundsDecode",
+              "scenario": "schema-codegen-upper-bounds-decode",
+              "family": "checks",
+              "operation": "decodeUnknownExit",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            },
+            {
+              "name": "upper-bounds-is-aot",
+              "export": "upperBoundsIs",
+              "scenario": "schema-codegen-upper-bounds-is",
+              "family": "checks",
+              "operation": "is",
+              "astTags": [
+                "Number"
+              ],
+              "size": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "schema-checked-sources",
       "fixtures": [
         {
@@ -2273,6 +2983,7 @@
         },
         {
           "file": "suites/moltar/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 2,
             "family": "moltar-parse-safe",
@@ -2485,6 +3196,7 @@
         },
         {
           "file": "suites/moltar/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 2,
             "family": "moltar-assert-loose",
@@ -3177,6 +3889,7 @@
         },
         {
           "file": "suites/compiler-rebuild/fixtures/aot.ts",
+          "prepare": "generate.mts",
           "defaults": {
             "tier": 1,
             "family": "aot",

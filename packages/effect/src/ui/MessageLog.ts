@@ -30,6 +30,7 @@ import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { memoize } from "../Function.ts"
 import * as InternalRecord from "../internal/record.ts"
+import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Queue from "../Queue.ts"
 import * as Redacted from "../Redacted.ts"
@@ -1437,6 +1438,12 @@ export interface Encoder {
  * first time its Schema fails to encode a value, which is sent as a
  * placeholder instead.
  *
+ * **Details**
+ *
+ * An object Model is encoded once per reference, and a struct Model is encoded
+ * field by field, nested structs included, as Models are immutable. Frames
+ * share these encoded values, so treat them as read-only.
+ *
  * @stability experimental
  * @category Wire
  * @since 4.2.0
@@ -1447,7 +1454,62 @@ export const makeEncoder = (options?: {
 }): Encoder => {
   const maxEntryBytes = options?.maxEntryBytes ?? Infinity
   const warned = new Set<string>()
-  const encoders = new WeakMap<Schema.Top, (value: unknown) => unknown>()
+  const modelOf = memoize((ast: SchemaAST.AST): (value: object) => Schema.Json => {
+    const whole = codecOf(ast)
+    if (
+      !SchemaAST.isObjects(ast) || ast.encoding !== undefined ||
+      ast.checks !== undefined || ast.encodingChecks !== undefined ||
+      ast.indexSignatures.length > 0 || ast.propertySignatures.length === 0 ||
+      whole.failed ||
+      ast.propertySignatures.some((property) => typeof property.name !== "string")
+    ) return memoize(whole)
+    const fields = ast.propertySignatures.map((field) => {
+      const name = field.name as string
+      const optional = SchemaAST.isOptional(field.type)
+      const opt = field.type.encoding !== undefined &&
+          (optional || SchemaAST.isOptional(SchemaAST.toEncoded(field.type)))
+        ? buildCodec(new SchemaAST.Objects([field], [])) as (
+          value: Record<string, unknown>
+        ) => Record<string, Schema.Json>
+        : undefined
+      return {
+        name,
+        type: field.type,
+        optional,
+        opt,
+        present: opt && cacheObject((item: unknown) => {
+          const input: Record<string, unknown> = {}
+          InternalRecord.assignProperty(input, name, item)
+          return opt(input)
+        })
+      }
+    })
+    return memoize((value: object): Schema.Json => {
+      const proto = Object.getPrototypeOf(value)
+      if (Array.isArray(value) || (proto !== Object.prototype && proto !== null)) return whole(value)
+      const out: Record<string, Schema.Json> = {}
+      try {
+        for (const { name, opt, optional, present, type } of fields) {
+          const has = Object.hasOwn(value, name)
+          if (opt !== undefined) {
+            const encoded = has ? present!((value as Record<string, unknown>)[name]) : opt({})
+            if (Object.hasOwn(encoded, name)) InternalRecord.assignProperty(out, name, encoded[name])
+          } else if (has) {
+            InternalRecord.assignProperty(out, name, encodeModel(type, (value as Record<string, unknown>)[name]))
+          } else if (!optional) return whole(value)
+        }
+      } catch {
+        // Reported with the struct's own error.
+        return whole(value)
+      }
+      return out
+    })
+  })
+  const encodeModel = (ast: SchemaAST.AST, value: unknown): Schema.Json =>
+    typeof value === "object" && value !== null ? modelOf(ast)(value) : codecOf(ast)(value)
+  const redactedOf = memoize((ast: SchemaAST.AST) =>
+    cacheObject((value: unknown) => encodeRedacted(ast, value, encodeModel))
+  )
   const through = (
     component: Component.Mountable.Any,
     field: "props" | "model" | "message" | "events",
@@ -1456,36 +1518,19 @@ export const makeEncoder = (options?: {
     encodeWith(
       component[field] as Schema.Top,
       `${component.definition.name}.${field}`,
-      value
+      value,
+      field === "model"
     )
-  const encodeWith = (schema: Schema.Top, id: string, value: unknown) => {
+  const encodeWith = (schema: Schema.Top, id: string, value: unknown, isModel = false) => {
     if (holdsRedactedOverlap(schema.ast)) {
-      let rejected = false
-      const out = guarded(() =>
-        encodeAt(schema.ast, value, {
-          path: new Set(),
-          strict: true,
-          leaf: () => {
-            rejected = true
-            return failed
-          }
-        })
-      )
+      const { out, rejected } = isModel
+        ? redactedOf(schema.ast)(value)
+        : encodeRedacted(schema.ast, value)
       if (rejected) warn(id, "a part of it didn't match its Schema")
       return out
     }
-    let encode = encoders.get(schema)
-    if (encode === undefined) {
-      encode = Schema.encodeUnknownSync(
-        Schema.toCodecJson(
-          Schema.make<Schema.Codec<unknown, unknown>>(redactAST(schema.ast))
-        )
-      )
-      encoders.set(schema, encode)
-    }
     try {
-      // `Schema.Any` can pass through values that JSON cannot serialize.
-      return structural(encode(value))
+      return isModel ? encodeModel(schema.ast, value) : codecOf(schema.ast)(value)
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -1556,11 +1601,14 @@ export const makeEncoder = (options?: {
     field: "model" | "message",
     value: unknown
   ): Schema.Json => cap(through(component, field, value) as Schema.Json)
-  const cap = (encoded: Schema.Json): Schema.Json => {
-    if (maxEntryBytes === Infinity) return encoded
-    const bytes = utf8Length(JSON.stringify(encoded))
-    return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
-  }
+  const cap = maxEntryBytes === Infinity
+    ? (encoded: Schema.Json): Schema.Json => encoded
+    : cacheObject((encoded: Schema.Json): Schema.Json =>
+      guarded(() => {
+        const bytes = utf8Length(JSON.stringify(encoded))
+        return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
+      })
+    )
   const props = (
     entry: { readonly component: Component.Mountable.Any; readonly props: unknown }
   ) => through(entry.component, "props", entry.props) as Schema.Json
@@ -1900,20 +1948,35 @@ export const encodeSend = (
   message: encodeArgs(send.owner.receives, send.message)
 })
 
-/** The redacting codec of `ast`, or `null` when it has none. */
-const encoderOf = memoize(
-  (ast: SchemaAST.AST): ((value: unknown) => unknown) | null => {
-    try {
-      return Schema.encodeUnknownSync(
-        Schema.toCodecJson(
-          Schema.make<Schema.Codec<unknown, unknown>>(redactAST(ast))
-        )
+const cacheObject = <I, A extends {} | null>(encode: (value: I) => A): (value: I) => A => {
+  const cached = memoize(encode as (value: object) => A)
+  return (value) => typeof value === "object" && value !== null ? cached(value) : encode(value)
+}
+
+interface BuiltCodec {
+  (value: unknown): Schema.Json
+  failed?: boolean
+}
+const buildCodec = (ast: SchemaAST.AST): BuiltCodec => {
+  try {
+    const encode = Schema.encodeUnknownSync(
+      Schema.toCodecJson(
+        Schema.make<Schema.Codec<unknown, unknown>>(redactAST(ast))
       )
-    } catch {
-      return null
+    )
+    // `Schema.Any` can pass through values that JSON cannot serialize.
+    return (value) => structural(encode(value))
+  } catch (error) {
+    const fail: BuiltCodec = () => {
+      throw error
     }
+    fail.failed = true
+    return fail
   }
-)
+}
+/** The redacting JSON codec of `ast`, which throws when it has none. */
+const codecOf = memoize(buildCodec)
+
 const guardOf = memoize((ast: SchemaAST.AST): (value: unknown) => boolean => {
   const is = Schema.is(Schema.make<Schema.Top>(ast))
   return (value) => {
@@ -1976,10 +2039,30 @@ const guarded = (f: () => Schema.Json): Schema.Json => {
     return failed
   }
 }
+const encodeRedacted = (
+  ast: SchemaAST.AST,
+  value: unknown,
+  encode?: (ast: SchemaAST.AST, value: unknown) => Schema.Json
+): { readonly out: Schema.Json; readonly rejected: boolean } => {
+  let rejected = false
+  const out = guarded(() =>
+    encodeAt(ast, value, {
+      path: new Set(),
+      strict: true,
+      encode,
+      leaf: () => {
+        rejected = true
+        return failed
+      }
+    })
+  )
+  return { out, rejected }
+}
 
 interface Walk {
   readonly path: Set<object>
   readonly strict: boolean
+  readonly encode?: ((ast: SchemaAST.AST, value: unknown) => Schema.Json) | undefined
   readonly leaf: (ast: SchemaAST.AST, value: unknown) => Schema.Json
 }
 /**
@@ -2002,11 +2085,9 @@ const encodeAt = (
     return { "~unserialisable": "cycle" }
   }
   const overlap = holdsRedactedOverlap(ast)
-  const encode = overlap ? null : encoderOf(ast)
-  if (encode !== null) {
+  if (!overlap) {
     try {
-      // A Schema such as `Schema.Any` passes a value through, so the result goes through `structural` too.
-      return structural(encode(value))
+      return walk.encode !== undefined ? walk.encode(ast, value) : codecOf(ast)(value)
     } catch {
       // Encoded part by part below.
     }
@@ -2098,7 +2179,7 @@ const encodeArray = (
 ): Schema.Json => {
   const [rest, ...tail] = ast.rest
   const tailStart = Math.max(ast.elements.length, value.length - tail.length)
-  return value.map((item, i) => {
+  return mapPlain(value, (item, i) => {
     const element = i < ast.elements.length
       ? ast.elements[i]
       : rest === undefined
@@ -2208,7 +2289,7 @@ export const structural = (
         message: guarded(() => structural(value.message, visited))
       }
     }
-    if (Array.isArray(value)) return value.map((item) => structural(item, visited))
+    if (Array.isArray(value)) return mapPlain(value, (item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
@@ -2230,6 +2311,13 @@ export const structural = (
   } finally {
     visited.delete(value)
   }
+}
+
+/** `array.map(f)` into a plain array, as `map` keeps an Array subclass and its `toJSON`. */
+const mapPlain = <A>(array: ReadonlyArray<unknown>, f: (item: unknown, index: number) => A): Array<A> => {
+  const out: Array<A> = []
+  for (let index = 0, length = array.length; index < length; index++) out.push(f(array[index], index))
+  return out
 }
 
 const utf8Length = (text: string): number => {
@@ -2323,15 +2411,45 @@ export const makeEncoded = (
   })
 
 interface Sent {
-  readonly seq: number
-  readonly tag: WireEntry["_tag"]
+  /** Arrival order across sessions. */
+  readonly id: number
   readonly owner: string
   /**
    * Identifies frames that replace one another during replay. State frames
    * use their sequence number so queued commands can keep older frames alive.
    */
   readonly slot: string
-  readonly frame: string
+  /** Stringified only when written. */
+  readonly frame: WireEntry
+  readonly length: number
+}
+
+// Counted in UTF-16 code units, close enough for a memory cap.
+const replayBudget = 8 * 1024 * 1024
+// Pause writes while the WebSocket has at least this many bytes queued.
+const writeHighWaterMark = 1024 * 1024
+// Pace writes once per `writeBurst` bytes so stringifying stays off the main thread.
+const writeRate = 8 * 1024 * 1024
+const writeBurst = 64 * 1024
+
+const jsonLengths = new WeakMap<object, number>()
+/** Approximate JSON length, cached for large shared objects. */
+const jsonLength = (value: Schema.Json): number => {
+  if (typeof value !== "object" || value === null) {
+    return typeof value === "string" ? value.length + 2 : String(value).length
+  }
+  let length = jsonLengths.get(value)
+  if (length !== undefined) return length
+  length = 2
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) length += jsonLength(value[i]) + 1
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) length += key.length + 4 + jsonLength((value as Schema.JsonObject)[key])
+    }
+  }
+  if (length >= 1024) jsonLengths.set(value, length)
+  return length
 }
 
 const slotOf = (entry: WireEntry): string => {
@@ -2364,11 +2482,16 @@ const slotOf = (entry: WireEntry): string => {
  * **Details**
  *
  * Entries are encoded by `makeEncoded`. The Layer keeps the last `buffer`
- * frames (1,000 by default), which every new connection receives after its
- * `Hello`. It also retains older frames needed to reconstruct mounted
- * instances, their current state, and waiting or running commands. Retained
- * command outcomes prevent completed commands from appearing as waiting.
- * Older history may be missing.
+ * frames (1,000 by default, up to about 8 MiB), which every new connection
+ * receives after its `Hello`. It also retains older frames needed to
+ * reconstruct mounted instances, their current state, and waiting or running
+ * commands. Retained command outcomes prevent completed commands from
+ * appearing as waiting. Older history may be missing.
+ *
+ * Frames are written as the WebSocket drains, at about 8 MiB a second at
+ * most. A slow reader skips frames that leave the buffer before they are
+ * sent, so it gets the latest state with gaps in its history, and still gets
+ * the `Unmounted` of each instance it was sent.
  *
  * Session starts are retained for the lifetime of the layer. An instance
  * releases its retained frames when its `Unmounted` leaves the buffer.
@@ -2390,11 +2513,17 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      let outbox: Queue.Enqueue<string> | undefined
-      const replay: Array<Sent> = []
+      let nextId = 0
+      let replay: Array<Sent | undefined> = []
+      let replayHead = 0
+      let replayLength = 0
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
       const live = new Map<string, Map<string, Sent>>()
+      // Instances the current connection was sent and not yet sent unmounted.
+      const seen = new Set<string>()
+      // Their Unmounted frames that left `replay` unsent.
+      const closing = new Map<string, Sent>()
       // A queued command has no CommandStarted yet; its issuing frame is
       // the only record replay can use to restore it.
       const pending = new Map<string, Set<string>>()
@@ -2403,6 +2532,13 @@ export const socket = (url: string, options?: {
         version: wireVersion,
         host: options?.host ?? "browser"
       })
+
+      // The current connection has written every frame up to `cursor`.
+      let cursor = 0
+      // Retained frames past `cursor`, newest first, sent before `replay`.
+      // `undefined` when a frame left `replay` unsent, so it must be rebuilt.
+      let backlog: Array<Sent> | undefined
+      const wake = Latch.makeUnsafe(false)
 
       const isState = (tag: WireEntry["_tag"]) => tag === "Waiting" || tag === "Mounted" || tag === "Update"
       const issues = (owner: string, slot: string) => {
@@ -2413,9 +2549,14 @@ export const socket = (url: string, options?: {
       }
 
       const keep = (sent: Sent) => {
-        const { tag, owner, slot } = sent
+        const { owner, slot } = sent
+        const tag = sent.frame._tag
         if (tag === "SessionStarted") return void sessions.set(owner, sent)
-        if (tag === "Unmounted") return void live.delete(owner)
+        if (tag === "Unmounted") {
+          live.delete(owner)
+          if (sent.id > cursor && seen.has(owner)) closing.set(owner, sent)
+          return
+        }
         let kept = live.get(owner)
         if (isState(tag)) {
           if (kept === undefined) live.set(owner, kept = new Map())
@@ -2426,13 +2567,13 @@ export const socket = (url: string, options?: {
           for (const [at, old] of kept) {
             if (at === "props" || at.startsWith("query/")) kept.delete(at)
             else if (
-              isState(old.tag) && old.tag !== "Mounted" && !issues(owner, at)
+              isState(old.frame._tag) && old.frame._tag !== "Mounted" && !issues(owner, at)
             ) replaced.add(at)
           }
           for (const [at, old] of kept) {
             if (
               replaced.has(at) ||
-              (old.tag !== "CommandStarted" && replaced.has(at.split("/")[0]))
+              (old.frame._tag !== "CommandStarted" && replaced.has(at.split("/")[0]))
             ) kept.delete(at)
           }
           kept.set(slot, sent)
@@ -2448,11 +2589,28 @@ export const socket = (url: string, options?: {
         else kept.delete(slot)
       }
 
+      const next = (): Sent | undefined => {
+        if (backlog === undefined) {
+          backlog = [...closing.values()]
+          const add = (sent: Sent) => {
+            if (sent.id > cursor) backlog!.push(sent)
+          }
+          sessions.forEach(add)
+          for (const instance of live.values()) instance.forEach(add)
+          backlog.sort((a, b) => b.id - a.id)
+        }
+        const sent = backlog.pop()
+        if (sent !== undefined) return sent
+        // Ids in `replay` are consecutive, and every retained frame precedes it.
+        const first = replay[replayHead]
+        return first && replay[replayHead + Math.max(0, cursor + 1 - first.id)]
+      }
+
       const log = yield* makeEncoded(
         (batch) =>
           Effect.sync(() => {
             for (const encoded of batch) {
-              const frame = JSON.stringify(encoded)
+              const length = jsonLength(encoded)
               const owner = "instance" in encoded
                 ? encoded.session + "/" + encoded.instance
                 : encoded.session
@@ -2467,47 +2625,86 @@ export const socket = (url: string, options?: {
                 })
               } else if (slot !== "") pending.get(owner)?.delete(slot)
               replay.push({
-                seq: encoded.seq,
-                tag: encoded._tag,
+                id: ++nextId,
                 owner,
                 slot,
-                frame
+                frame: encoded,
+                length
               })
-              if (replay.length > size) keep(replay.shift()!)
-              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
+              replayLength += length
+              // The newest frame stays whatever its size.
+              while (
+                replay.length - replayHead > 1 &&
+                (replay.length - replayHead > size || replayLength > replayBudget)
+              ) {
+                const oldest = replay[replayHead]!
+                replay[replayHead++] = undefined
+                replayLength -= oldest.length
+                if (oldest.id > cursor) backlog = undefined
+                keep(oldest)
+              }
+              if (replayHead >= 256 && replayHead * 2 >= replay.length) {
+                replay = replay.slice(replayHead)
+                replayHead = 0
+              }
             }
+            wake.openUnsafe()
           }),
         { maxEntryBytes: options?.maxEntryBytes }
       )
 
-      const replayed = () => {
-        const kept = Array.from(sessions.values())
-        for (const instance of live.values()) kept.push(...instance.values())
-        kept.sort((a, b) => a.seq - b.seq)
-        return [hello, ...kept.concat(replay).map((sent) => sent.frame)]
-      }
-
       const connection = Effect.gen(function*() {
-        const ws = yield* Socket.makeWebSocket(url)
+        // Kept to read `bufferedAmount`, which `Socket` doesn't expose.
+        const make = yield* Socket.WebSocketConstructor
+        let raw: (Socket.WebSocketLike & { readonly bufferedAmount?: number }) | undefined
+        const ws = yield* Effect.provideService(
+          Socket.makeWebSocket(url),
+          Socket.WebSocketConstructor,
+          (url, options) => (raw = make(url, options))
+        )
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        const queue = yield* Queue.unbounded<string>()
-        // Attach the queue and snapshot replay without yielding. Frames encoded
-        // during replay wait in the queue until replay finishes.
-        outbox = queue
-        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
-          discard: true
+        yield* writer.write(hello)
+        let written = 0
+        const send = Effect.suspend(() => {
+          if (raw?.readyState === 1 && (raw.bufferedAmount ?? 0) >= writeHighWaterMark) {
+            return Effect.sleep(16)
+          }
+          const sent = next()
+          if (sent === undefined) {
+            wake.closeUnsafe()
+            return wake.await
+          }
+          cursor = sent.id
+          const tag = sent.frame._tag
+          if (tag === "Unmounted") closing.delete(sent.owner)
+          let frame: string
+          try {
+            frame = JSON.stringify(sent.frame)
+          } catch (error) {
+            return Effect.logWarning(`MessageLog: failed to serialize a frame for ${url}, skipping`, error)
+          }
+          // Commands and mounts can end after `Unmounted`, so only these register.
+          if (tag === "Waiting" || tag === "Mounted" || tag === "Failed") seen.add(sent.owner)
+          else if (tag === "Unmounted") seen.delete(sent.owner)
+          written += utf8Length(frame)
+          if (written < writeBurst) return writer.write(frame)
+          const pause = Effect.sleep(written * 1000 / writeRate)
+          written = 0
+          return Effect.andThen(writer.write(frame), pause)
         })
         return yield* Effect.raceFirst(
-          Effect.forever(
-            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
-          ),
+          // The runtime still yields once a fiber has run for a while.
+          Effect.forever(send, { disableYield: true }),
           Effect.forever(reader.pull)
         )
       }).pipe(
         Effect.scoped,
         Effect.ensuring(Effect.sync(() => {
-          outbox = undefined
+          cursor = 0
+          backlog = undefined
+          seen.clear()
+          closing.clear()
         }))
       )
 

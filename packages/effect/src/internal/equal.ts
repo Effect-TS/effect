@@ -41,24 +41,31 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 export const byReferenceInstances = new WeakSet<object>()
 
 /**
- * DOM nodes and ranges compare and hash by reference: walking their properties
- * traverses the document and can throw. `Node.prototype` owns `DOCUMENT_NODE`
- * and `nodeType` in every realm. Browsers tag `AbstractRange.prototype` (the
- * base of `Range` and `StaticRange`); happy-dom's `Range.prototype` instead owns
- * `compareBoundaryPoints` and `startOffset`. Only own descriptors are read, so
- * no getter runs.
+ * Returns the key an object compares and hashes by when a property walk can't
+ * see its state, or `undefined` to walk its properties:
+ *
+ * - the object itself for DOM nodes and ranges (walking them traverses the
+ *   document and can throw), `Headers`, and `FormData`;
+ * - the serialized string for `URLSearchParams`.
+ *
+ * Only own prototype descriptors are read, so no getter runs and no web global
+ * is needed. `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every
+ * realm. Browsers tag `AbstractRange.prototype`; happy-dom's
+ * `Range.prototype` instead owns `compareBoundaryPoints` and `startOffset`.
  *
  * @internal
  */
-export const isDomReference = (u: object): boolean => {
+export const opaqueKey = (u: object): unknown => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
+    const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
+    const serialize = tag === "URLSearchParams" && Object.getOwnPropertyDescriptor(p, "toString")?.value
+    if (typeof serialize === "function") return "" + serialize.call(u)
     if (
+      tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
-      Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
-    ) return true
+    ) return u
   }
-  return false
 }
 
 /** @internal */
