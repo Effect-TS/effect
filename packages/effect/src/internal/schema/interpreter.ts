@@ -135,6 +135,8 @@ export function compile(
   base?: Parser,
   specialize?: (local: Parser) => Parser
 ): Parser {
+  const constructorParser = SchemaAST.getConstructorParser(ast)
+  if (constructorParser !== undefined) return constructorParser
   if (ast._tag === "Declaration") {
     // Declaration callbacks can create public parsers for their type parameters.
     // Register those ASTs with the same resolver before invoking the callback.
