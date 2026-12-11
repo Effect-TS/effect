@@ -214,14 +214,14 @@ describe("Story", () => {
     it.effect("click bubbles from the matched element to the nearest ancestor that handles it", () =>
       Effect.gen(function*() {
         const scene = yield* Scene.make(Form, {})
-        scene.click(Locator.text("Save", { exact: true }))
+        scene.click("Save")
           .click(Locator.tag("span"))
           .expect(Locator.testId("presses")).toHaveText("2")
       }))
 
     it("a locator that matches nothing or several elements throws", () => {
       assert.throws(
-        () => Scene.start(Form, {}).click("Save"),
+        () => Scene.start(Form, {}).click(Locator.text("Save", { exact: false })),
         /Scene\.click: 2 elements match text "Save"/
       )
       assert.throws(

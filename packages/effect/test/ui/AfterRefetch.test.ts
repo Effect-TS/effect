@@ -996,7 +996,7 @@ describe("Command.afterRefetch", () => {
           .loaded("user", ann)
           .click(Locator.tag("p"))
           .resolve(app.RenameUser, "Bob")
-          .expect(Locator.text("saving")).toExist()
+          .expect(Locator.text("saving", { exact: false })).toExist()
           .loaded("user", { id: "1", name: "Bob" })
           .expect(Locator.tag("p")).toHaveText("a=Bob [Bob];")
       }))
