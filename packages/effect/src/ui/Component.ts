@@ -4806,9 +4806,7 @@ const finish = (
           const lazies = lazy?.lazy as View.Lazies | undefined
           lazies?.begin()
           try {
-            const node = View.toNode(view(h, model))
-            lazies?.end()
-            return node
+            return View.toNode(view(h, model))
           } catch (error) {
             // What a render that threw built isn't given again.
             if (lazy !== undefined) {

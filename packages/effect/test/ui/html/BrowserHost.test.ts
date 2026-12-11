@@ -31,6 +31,7 @@ import { Case, TestHost } from "effect/ui/testing"
 import { describe, vi } from "vitest"
 import { collectGarbage } from "../utils/gc.ts"
 import { Confirm, ConfirmMessage, Nested } from "./fixtures/confirm.ts"
+import { Dialog } from "./fixtures/headless.ts"
 import { Menu, MenuMessage, ModalMenu, popoverStub, Rows } from "./fixtures/popover.ts"
 import { maxTitle, TodoApp } from "./fixtures/todos.ts"
 
@@ -1311,6 +1312,31 @@ describe("BrowserHost", { concurrent: false }, () => {
           "<div><p>2</p><ul><li>A</li><li class=\"on\">c</li></ul></div>"
         )
       }).pipe(Effect.scoped))
+
+    it.effect("reuses a lazy call in a headless child's view closure when the parent renders again", () =>
+      Effect.gen(function*() {
+        let builds = 0
+        const cell = (h: Html.H<string>, label: string) => {
+          builds++
+          return h.span(label)
+        }
+        const Parent = Html.component({ name: "Parent", model: Schema.String, message: Schema.String }).make({
+          init: () => "first",
+          update: (_, message) => message,
+          view: (h, model) =>
+            Dialog(h, {
+              props: { label: "Rows" },
+              view: () => h.div(model, h.lazy(cell, " row"))
+            })
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Parent, {}, app)
+        assert.strictEqual(app.textContent, "first row")
+        root.send("second")
+        yield* tick
+        assert.strictEqual(app.textContent, "second row")
+        assert.strictEqual(builds, 1)
+      }))
 
     it.effect.each([false, true])(
       "patches a node it gives again when the node holds a child, alone: %s",
