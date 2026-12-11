@@ -2926,6 +2926,7 @@ export const Objects: new(
     }
 
     let properties: Array<ParsedProperty> | undefined
+    let hasProtoKey = false
     let indexes:
       | Array<{
         readonly is: IndexSignature
@@ -2936,12 +2937,15 @@ export const Objects: new(
     type Index = NonNullable<typeof indexes>[number]
     const compileMembers = (): Array<ParsedProperty> => {
       if (!properties) {
-        properties = ast.propertySignatures.map((ps) => ({
-          parser: compileField(ps.type),
-          name: ps.name,
-          type: ps.type,
-          ownOnly: requiresOwnProperty(ps.name)
-        }))
+        properties = ast.propertySignatures.map((ps) => {
+          if (ps.name === "__proto__") hasProtoKey = true
+          return {
+            parser: compileField(ps.type),
+            name: ps.name,
+            type: ps.type,
+            ownOnly: requiresOwnProperty(ps.name)
+          }
+        })
         indexes = indexCount
           ? ast.indexSignatures.map((is) => ({
             is,
@@ -3122,7 +3126,114 @@ export const Objects: new(
       })
     }
 
-    if (indexCount) return makeFallback()
+    if (indexCount) {
+      if (indexCount === 1 && !hasProperties && ast.indexSignatures[0].parameter === string) {
+        let parserValue: SchemaParser.Parser | undefined
+        let fallback: SchemaParser.Parser | undefined
+
+        const resumeRecord = (
+          record: Record<string, unknown>,
+          snapshotOut: Record<PropertyKey, unknown>,
+          keys: ReadonlyArray<string>,
+          startIndex: number,
+          firstInputValue: unknown,
+          pending: Effect.Effect<unknown, SchemaIssue.Issue, any>,
+          options: ParseOptions,
+          parseValue: SchemaParser.Parser
+        ): Effect.Effect<unknown, SchemaIssue.Issue, any> =>
+          Effect.flatMap(Effect.exit(pending), (firstExit): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
+            const out: Record<PropertyKey, unknown> = {}
+            InternalRecord.assignProperties(out, snapshotOut)
+            const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
+            if (firstExit._tag === "Failure") {
+              return wrapPropertyKeyIssue(state, ast, keys[startIndex], firstExit)!
+            }
+            const firstValue = InternalParser.isSameExit(firstExit)
+              ? firstInputValue
+              : (firstExit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+            if (firstValue !== InternalParser.missing) {
+              InternalRecord.assignProperty(out, keys[startIndex], firstValue)
+            }
+            const loop = (index: number): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
+              for (let i = index; i < keys.length; i++) {
+                const key = keys[i]
+                const inputValue = record[key]
+                const res = parseValue(inputValue, options)
+                if (!effectIsExit(res)) {
+                  return Effect.flatMap(Effect.exit(res), (exit) => {
+                    if (exit._tag === "Failure") {
+                      return wrapPropertyKeyIssue(state, ast, key, exit)!
+                    }
+                    const value = InternalParser.isSameExit(exit)
+                      ? inputValue
+                      : (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+                    if (value !== InternalParser.missing) {
+                      InternalRecord.assignProperty(out, key, value)
+                    }
+                    return loop(i + 1)
+                  })
+                }
+                if (res._tag === "Failure") {
+                  return wrapPropertyKeyIssue(state, ast, key, res)!
+                }
+                const value = InternalParser.isSameExit(res)
+                  ? inputValue
+                  : (res as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+                if (value !== InternalParser.missing) {
+                  InternalRecord.assignProperty(out, key, value)
+                }
+              }
+              return InternalParser.succeed(out)
+            }
+            return loop(startIndex + 1)
+          })
+
+        return (input, options) => {
+          if (input === InternalParser.missing) return InternalParser.missingExit
+          if (
+            options.errors === "all" ||
+            options.onExcessProperty === "error" ||
+            (options.concurrency !== undefined && resolveConcurrency(options.concurrency) !== 1)
+          ) {
+            return (fallback ??= makeFallback())(input, options)
+          }
+          if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
+            return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+          }
+          const parseValue = (parserValue ??= compileField(ast.indexSignatures[0].type))
+          const record = input as Record<string, unknown>
+          const out: Record<PropertyKey, unknown> = {}
+          const keys = Object.keys(record)
+          try {
+            for (let i = 0; i < keys.length; i++) {
+              const key = keys[i]
+              const inputValue = record[key]
+              const exit = parseValue(inputValue, options)
+              if (!effectIsExit(exit)) {
+                return resumeRecord(record, out, keys, i, inputValue, exit, options, parseValue)
+              }
+              if (InternalParser.isSameExit(exit)) {
+                if (inputValue !== InternalParser.missing) {
+                  InternalRecord.assignProperty(out, key, inputValue)
+                }
+                continue
+              }
+              if (exit._tag === "Failure") {
+                return wrapPropertyKeyIssue({ input: record, issues: undefined, options }, ast, key, exit)!
+              }
+              const value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+              if (value !== InternalParser.missing) {
+                InternalRecord.assignProperty(out, key, value)
+              }
+            }
+          } catch (error) {
+            return Effect.die(error)
+          }
+          return InternalParser.succeed(out)
+        }
+      }
+      return makeFallback()
+    }
 
     let fallback: SchemaParser.Parser | undefined
 
@@ -3162,7 +3273,7 @@ export const Objects: new(
       const props = compileMembers()
       const record = input as Record<PropertyKey, unknown>
       const out: Record<PropertyKey, unknown> = {}
-      const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
+      let state: ObjectParserState | undefined
       try {
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
@@ -3171,13 +3282,31 @@ export const Objects: new(
           const value = hasKey ? record[name] : InternalParser.missing
           const exit = property.parser(value, options)
           if (!effectIsExit(exit)) {
-            return resume(state, index, exit)
+            return resume(state ??= { ast, input: record, out, issues: undefined, options }, index, exit)
           }
           if (InternalParser.isSameExit(exit)) {
-            if (hasKey) InternalRecord.assignProperty(out, name, value)
+            if (hasKey) {
+              if (hasProtoKey) InternalRecord.assignProperty(out, name, value)
+              else out[name] = value
+            }
             continue
           }
-          const terminal = stepProperty(state, property, exit)
+          if (exit._tag === "Success") {
+            const parsed = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
+            if (parsed !== InternalParser.missing) {
+              if (hasProtoKey) InternalRecord.assignProperty(out, name, parsed)
+              else out[name] = parsed
+              continue
+            }
+            if (isOptional(property.type)) {
+              continue
+            }
+          }
+          const terminal = stepProperty(
+            state ??= { ast, input: record, out, issues: undefined, options },
+            property,
+            exit
+          )
           if (terminal) return terminal
         }
       } catch (error) {

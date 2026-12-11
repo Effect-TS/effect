@@ -1415,4 +1415,41 @@ describe("SchemaParser", () => {
       }
     })
   })
+
+  describe("Record(String, V) fast path", () => {
+    it("preserves own __proto__ keys without mutating the prototype", () => {
+      const schema = Schema.Record(Schema.String, Schema.Number)
+      const input = JSON.parse(`{"a":1,"__proto__":2}`)
+      const result = Schema.decodeUnknownSync(schema)(input)
+      strictEqual(Object.getPrototypeOf(result), Object.prototype)
+      strictEqual(Object.hasOwn(result, "__proto__"), true)
+      strictEqual(result["__proto__"], 2)
+      strictEqual(result.a, 1)
+    })
+
+    it.effect("isolates reruns when an async record value parser suspends", () =>
+      Effect.gen(function*() {
+        let counter = 0
+        const asyncNum = Schema.Number.pipe(Schema.decode({
+          decode: SchemaGetter.transformEffect((n: number) =>
+            Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => n + (++counter))))
+          ),
+          encode: SchemaGetter.passthrough()
+        }))
+        const schema = Schema.Record(Schema.String, asyncNum)
+        const eff = SchemaParser.decodeUnknownEffect(schema)({ a: 10, b: 20 })
+        const first = yield* eff
+        const second = yield* eff
+        deepStrictEqual(first, { a: 11, b: 22 })
+        deepStrictEqual(second, { a: 13, b: 24 })
+        assertFalse(first === second)
+      }))
+
+    it("rejects excess symbol keys when onExcessProperty is error", () => {
+      const schema = Schema.Record(Schema.String, Schema.Number)
+      const sym = Symbol("extra")
+      const exit = SchemaParser.decodeUnknownExit(schema)({ a: 1, [sym]: 2 }, { onExcessProperty: "error" })
+      assertTrue(Exit.isFailure(exit))
+    })
+  })
 })
