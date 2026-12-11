@@ -51,7 +51,8 @@ interface StateCodec {
   readonly redacted: boolean
   readonly encode: (
     model: unknown,
-    results: componentQueries.Results | undefined
+    results: componentQueries.Results | undefined,
+    props?: unknown
   ) => Effect.Effect<unknown, SchemaIssue.Issue>
   readonly decode: (
     encoded: unknown
@@ -64,6 +65,8 @@ export type Hosted = ReadonlyArray<readonly [path: string, decoded: Exit.Exit<De
 export interface Decoded {
   readonly model: unknown
   readonly results: componentQueries.Results | undefined
+  /** The props the Model was saved under, for a component with `onPropsChange`. */
+  readonly props?: unknown
   /** An owner's reports, for one whose `shares` has `collects`: none when the page shipped none. */
   readonly collected?: ReadonlyArray<unknown> | undefined
   /** A host's providers with saved state, by path, each decoded with it. */
@@ -86,12 +89,15 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
     const schema = (component as Component.Component<any, any, any, any, any, any, any>)
       .model
     const bound = queryCore.boundOf(component)
+    // A component with `onPropsChange` saves the props its Model was derived from, unless they hold a secret.
+    const tracked = (component as unknown as Kernel.Runnable).onPropsChange !== undefined &&
+      !holdsRedacted(component.props.ast)
     if (
       holdsRedacted(schema.ast) ||
       (bound !== undefined && holdsRedacted(bound.schema.ast))
     ) {
       found = redactedState
-    } else if (bound === undefined) {
+    } else if (bound === undefined && !tracked) {
       const codec = jsonCodecOf(schema)
       found = {
         redacted: false,
@@ -104,21 +110,52 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
       }
     } else {
       const codec = jsonCodecOf(
-        Schema.Struct({ model: schema, queries: bound.schema })
+        bound === undefined ? Schema.Struct({ model: schema }) : Schema.Struct({ model: schema, queries: bound.schema })
       )
+      // Props are saved beside the state, not in it, so props that don't round trip cost only the comparison.
+      const propsCodec = tracked ? jsonCodecOf(component.props) : undefined
       found = {
         redacted: false,
-        encode: (model, results) => codec.encode({ model, queries: results ?? bound.empty }),
+        encode: (model, results, props) => {
+          const state = codec.encode(bound === undefined ? { model } : { model, queries: results ?? bound.empty })
+          if (propsCodec === undefined || props === undefined) return state
+          return Effect.flatMapEager(state, (state) =>
+            Effect.matchEager(propsCodec.encode(props), {
+              onFailure: () => state,
+              onSuccess: (props) => isJson(props, []) ? { ...(state as object), props } : state
+            }))
+        },
         decode: (encoded) =>
-          Effect.mapEager(
-            codec.decode(encoded),
-            (state: any) => ({ model: state.model, results: state.queries })
-          )
+          Effect.flatMapEager(codec.decode(encoded), (state: any) => {
+            const decoded: Decoded = { model: state.model, results: state.queries }
+            const saved = (encoded as { readonly props?: unknown }).props
+            return propsCodec === undefined || saved === undefined
+              ? Effect.succeed(decoded)
+              : Effect.matchEager(propsCodec.decode(saved), {
+                onFailure: () => decoded,
+                onSuccess: (props) => ({ ...decoded, props })
+              })
+          })
       }
     }
     stateCodecs.set(component, found)
   }
   return found
+}
+
+// Whether `value` is what `JSON.parse` returns, as a Schema.Any field may encode to anything.
+const isJson = (value: unknown, above: Array<unknown>): boolean => {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (typeof value !== "object" || above.includes(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return false
+  above.push(value)
+  for (const key in value) {
+    if (!isJson((value as Record<string, unknown>)[key], above)) return false
+  }
+  above.pop()
+  return true
 }
 
 /** @internal */
@@ -138,12 +175,13 @@ export const encodePage = (
   component: Component.Any,
   model: unknown,
   results: unknown,
-  collected: ReadonlyArray<unknown> | undefined
+  collected: ReadonlyArray<unknown> | undefined,
+  props?: unknown
 ): Effect.Effect<
   { readonly state: unknown; readonly reported: unknown },
   SchemaIssue.Issue
 > => {
-  const state = stateCodecOf(component).encode(model, results as never)
+  const state = stateCodecOf(component).encode(model, results as never, props)
   // No reports is where an owner starts on the client anyway.
   if (
     collected === undefined || collected.length === 0 ||

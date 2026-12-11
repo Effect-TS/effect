@@ -186,8 +186,8 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * once in one document. Each key sets the root's path to `/<name>[<key>]`
  * and is saved in `state` for `HtmlHydrate.hydrate` to reuse automatically.
  *
- * Props are omitted by default. Set `includeProps: true` to encode the root's
- * props with its props Schema and read them with `HtmlHydrate.decodeProps`
+ * The root's props are omitted by default. Set `includeProps: true` to encode
+ * them with its props Schema and read them with `HtmlHydrate.decodeProps`
  * on the client. If the Schema contains `Schema.Redacted` or encoding fails,
  * props are omitted with a warning once per component. Skip this option when
  * the client can reconstruct the props, for example with `Router.props`.
@@ -195,8 +195,9 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * **Gotchas**
  *
  * Read data is public: `state` includes every settled entry, including typed
- * Failures and entries no view renders, and with `includeProps` the root's
- * props.
+ * Failures and entries no view renders, the props of each instance whose
+ * component has `onPropsChange`, and with `includeProps` the root's props.
+ * Hold a secret prop in `Schema.Redacted` to keep it off the page.
  *
  * Route status is the app's: resolve the URL with `AppRoute.resolve` first,
  * answer a `notFound` route with a 404, a `redirected` one with a
