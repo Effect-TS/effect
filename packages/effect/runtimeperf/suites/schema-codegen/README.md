@@ -1,0 +1,68 @@
+# Schema code generation
+
+These fixtures measure the optimizations introduced in PR #11812 and the
+representation-based implementation. They provide a baseline for simplifying
+the compiler without losing the performance gains.
+
+Every scenario runs with both `SchemaJITCompiler` (runtime compilation) and
+`SchemaAOTCompiler` (generated modules). Schemas, inputs, compilation and parser
+creation happen before timing. Each operation validates or decodes one input,
+rotating through 16 deterministic inputs. Decoding uses `decodeUnknownExit`;
+boolean validation uses `is`.
+
+| Family     | Scenarios                                       | What they exercise                                                                                                                                                                                                      |
+| ---------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unions`   | `nullable`, `literals`, `large-literals`        | Nested optional/nullable primitive unions, plus literal unions on both sides of the four-value cutoff for direct comparisons. The first field is optional, so the required-field object optimization cannot contribute. |
+| `checks`   | `numeric`, `length`, `pattern`                  | Direct numeric comparisons and integer/finite checks, string-length checks, and a 64-character hexadecimal regular expression. These schemas have no unions or objects.                                                 |
+| `structs`  | `prefix`, `prefix-large`                        | Eight or 24 leading required fields, an optional field, and a trailing required field. Uses `optionalKey` and no filters to isolate object construction.                                                                |
+| `records`  | `record-8`, `record-256`                        | Guards for unconstrained string-key records at two sizes.                                                                                                                                                               |
+| `controls` | `optional-first`, `record-256-decode`, `custom` | A struct with no required prefix, record decoding that still copies values, and an unrecognized custom filter that must retain runtime checking.                                                                        |
+| `errors`   | `numeric-invalid`                               | A fractional number rejected by the integer check, including the detailed decoding failure path.                                                                                                                        |
+
+Each factory checks every input before timing. Workers validate the last result
+again after timing. Successful decodes must preserve the complete value; struct
+cases also check key order. Invalid decodes must contain ordinary failures and
+no defects. AOT source generation runs in a separate process, following the
+existing compiler benchmark suites, so its compiler is not loaded by the
+measurement process.
+
+Run the suite:
+
+```sh
+pnpm runtimeperf schema-codegen
+```
+
+Compare the current working tree with `HEAD`, using five paired rounds with
+300 ms measurement and 100 ms warmup per worker:
+
+```sh
+pnpm runtimeperf-compare schema-codegen
+```
+
+The comparison copies the same fixtures into both revisions and alternates
+their order in fresh Node processes. Reports include raw measurements, resolved
+commits, the working-tree hash, and statistical classifications. They are saved
+under `tmp/runtimeperf/results/`.
+
+For a later simplification, use the committed optimization baseline as `--base`
+and leave the head as the working tree. For example, after committing that
+baseline as `HEAD`:
+
+```sh
+pnpm runtimeperf-compare schema-codegen --fail-on-regression
+```
+
+Select a smaller family or a specific scenario when investigating a change:
+
+```sh
+pnpm runtimeperf-compare schema-codegen --family checks
+pnpm runtimeperf-compare schema-codegen --family controls
+pnpm runtimeperf-compare schema-codegen-nullable-is
+pnpm runtimeperf schema-codegen --implementation effect-aot
+```
+
+The reported `size` is the maximum input length or property count for the
+scenario. Input rotation and public parser calls are included in each timing.
+These cases measure steady-state behavior, not schema construction or compiler
+startup. Compare revisions using the same operation and environment; a single
+run is not evidence of improvement.

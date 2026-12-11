@@ -71,6 +71,17 @@ Compare explicit refs:
 pnpm runtimeperf-compare schema --base main --head HEAD
 ```
 
+Measure primitive unions, built-in checks, optional struct construction and
+unconstrained record guards in both schema compilers:
+
+```sh
+pnpm runtimeperf-compare schema-codegen
+```
+
+The [schema-codegen suite](suites/schema-codegen/README.md) includes focused
+optimization cases, fallback controls and invalid-input cases for checking
+later compiler simplifications.
+
 Only `--fail-on-regression` turns a statistically classified regression into a
 non-zero comparison exit code. Worker, fixture, configuration and Git errors
 always fail.
