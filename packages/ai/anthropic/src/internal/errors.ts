@@ -25,7 +25,10 @@ export const AnthropicErrorBody = Schema.Struct({
   type: Schema.Literal("error"),
   error: Schema.Struct({
     type: Schema.String,
-    message: Schema.String
+    message: Schema.String,
+    details: Schema.optionalKey(Schema.Struct({
+      error_code: Schema.optionalKey(Schema.String)
+    }))
   })
 })
 
@@ -35,6 +38,9 @@ export type AnthropicClientErrorBody = {
   readonly error: {
     readonly type: string
     readonly message: string
+    readonly details?: {
+      readonly error_code?: string
+    }
   }
   readonly request_id: string | null
 }
@@ -80,6 +86,7 @@ export const mapClientError = dual<
     const headers = response.headers as Record<string, string>
     const metadata: AnthropicErrorMetadata = {
       errorType: cause.error.type,
+      errorCode: cause.error.details?.error_code ?? null,
       requestId: cause.request_id
     }
     const http = buildHttpContext({ response, body: JSON.stringify(cause) })
@@ -177,6 +184,7 @@ const mapStatusCodeError = Effect.fnUntraced(function*(
     http: buildHttpContext({ response, body }),
     metadata: {
       errorType: Option.isSome(decoded) ? decoded.value.error.type : null,
+      errorCode: Option.isSome(decoded) ? decoded.value.error.details?.error_code ?? null : null,
       requestId: requestId ?? null
     }
   })
@@ -294,7 +302,19 @@ export const mapStatusCodeToReason = ({ status, method, url, headers, message, m
         metadata: { anthropic: metadata },
         http
       })
+    case 402:
+      return new AiError.QuotaExhaustedError({
+        metadata: { anthropic: metadata },
+        http
+      })
     case 429: {
+      // The organization reached its usage tier's monthly spend cap; retrying fails until access resumes.
+      if (metadata.errorCode === "enforced_spend_limit_reached") {
+        return new AiError.QuotaExhaustedError({
+          metadata: { anthropic: metadata },
+          http
+        })
+      }
       const { retryAfter, ...rateLimitMetadata } = parseRateLimitHeaders(headers, now)
       return new AiError.RateLimitError({
         retryAfter,

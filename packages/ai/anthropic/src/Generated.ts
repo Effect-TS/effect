@@ -5940,67 +5940,148 @@ export const Message = Schema.Struct({
   })
 }).annotate({ "title": "Message", "identifier": "Message" })
 
-export type InvalidRequestError = { readonly "message": string; readonly "type": "invalid_request_error" }
+export type InvalidRequestError = {
+  readonly "message": string
+  readonly "type": "invalid_request_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const InvalidRequestError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Invalid request" }),
-  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" })
+  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "InvalidRequestError", "identifier": "InvalidRequestError" })
 
-export type AuthenticationError = { readonly "message": string; readonly "type": "authentication_error" }
+export type AuthenticationError = {
+  readonly "message": string
+  readonly "type": "authentication_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const AuthenticationError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Authentication error" }),
-  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" })
+  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "AuthenticationError", "identifier": "AuthenticationError" })
 
-export type BillingError = { readonly "message": string; readonly "type": "billing_error" }
+export type BillingError = {
+  readonly "message": string
+  readonly "type": "billing_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BillingError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Billing error" }),
-  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" })
+  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "BillingError", "identifier": "BillingError" })
 
-export type PermissionError = { readonly "message": string; readonly "type": "permission_error" }
+export type PermissionError = {
+  readonly "message": string
+  readonly "type": "permission_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const PermissionError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Permission denied" }),
-  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" })
+  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "PermissionError", "identifier": "PermissionError" })
 
-export type NotFoundError = { readonly "message": string; readonly "type": "not_found_error" }
+export type NotFoundError = {
+  readonly "message": string
+  readonly "type": "not_found_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const NotFoundError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Not found" }),
-  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" })
+  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "NotFoundError", "identifier": "NotFoundError" })
 
-export type RateLimitError = { readonly "message": string; readonly "type": "rate_limit_error" }
+export type RateLimitError = {
+  readonly "message": string
+  readonly "type": "rate_limit_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const RateLimitError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Rate limited" }),
-  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" })
+  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "RateLimitError", "identifier": "RateLimitError" })
 
-export type GatewayTimeoutError = { readonly "message": string; readonly "type": "timeout_error" }
+export type GatewayTimeoutError = {
+  readonly "message": string
+  readonly "type": "timeout_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const GatewayTimeoutError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Request timeout" }),
-  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" })
+  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "GatewayTimeoutError", "identifier": "GatewayTimeoutError" })
 
-export type APIError = { readonly "message": string; readonly "type": "api_error" }
+export type APIError = {
+  readonly "message": string
+  readonly "type": "api_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const APIError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Internal server error" }),
-  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" })
+  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "APIError", "identifier": "APIError" })
 
-export type OverloadedError = { readonly "message": string; readonly "type": "overloaded_error" }
+export type OverloadedError = {
+  readonly "message": string
+  readonly "type": "overloaded_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const OverloadedError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Overloaded" }),
-  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" })
+  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "OverloadedError", "identifier": "OverloadedError" })
 
 export type ErrorResponse = {
@@ -15424,67 +15505,148 @@ export const BetaMessage = Schema.Struct({
   )
 }).annotate({ "title": "Message", "identifier": "BetaMessage" })
 
-export type BetaInvalidRequestError = { readonly "message": string; readonly "type": "invalid_request_error" }
+export type BetaInvalidRequestError = {
+  readonly "message": string
+  readonly "type": "invalid_request_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaInvalidRequestError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Invalid request" }),
-  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" })
+  "type": Schema.Literal("invalid_request_error").annotate({ "title": "Type", "default": "invalid_request_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "InvalidRequestError", "identifier": "BetaInvalidRequestError" })
 
-export type BetaAuthenticationError = { readonly "message": string; readonly "type": "authentication_error" }
+export type BetaAuthenticationError = {
+  readonly "message": string
+  readonly "type": "authentication_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaAuthenticationError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Authentication error" }),
-  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" })
+  "type": Schema.Literal("authentication_error").annotate({ "title": "Type", "default": "authentication_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "AuthenticationError", "identifier": "BetaAuthenticationError" })
 
-export type BetaBillingError = { readonly "message": string; readonly "type": "billing_error" }
+export type BetaBillingError = {
+  readonly "message": string
+  readonly "type": "billing_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaBillingError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Billing error" }),
-  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" })
+  "type": Schema.Literal("billing_error").annotate({ "title": "Type", "default": "billing_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "BillingError", "identifier": "BetaBillingError" })
 
-export type BetaPermissionError = { readonly "message": string; readonly "type": "permission_error" }
+export type BetaPermissionError = {
+  readonly "message": string
+  readonly "type": "permission_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaPermissionError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Permission denied" }),
-  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" })
+  "type": Schema.Literal("permission_error").annotate({ "title": "Type", "default": "permission_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "PermissionError", "identifier": "BetaPermissionError" })
 
-export type BetaNotFoundError = { readonly "message": string; readonly "type": "not_found_error" }
+export type BetaNotFoundError = {
+  readonly "message": string
+  readonly "type": "not_found_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaNotFoundError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Not found" }),
-  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" })
+  "type": Schema.Literal("not_found_error").annotate({ "title": "Type", "default": "not_found_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "NotFoundError", "identifier": "BetaNotFoundError" })
 
-export type BetaRateLimitError = { readonly "message": string; readonly "type": "rate_limit_error" }
+export type BetaRateLimitError = {
+  readonly "message": string
+  readonly "type": "rate_limit_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaRateLimitError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Rate limited" }),
-  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" })
+  "type": Schema.Literal("rate_limit_error").annotate({ "title": "Type", "default": "rate_limit_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "RateLimitError", "identifier": "BetaRateLimitError" })
 
-export type BetaGatewayTimeoutError = { readonly "message": string; readonly "type": "timeout_error" }
+export type BetaGatewayTimeoutError = {
+  readonly "message": string
+  readonly "type": "timeout_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaGatewayTimeoutError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Request timeout" }),
-  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" })
+  "type": Schema.Literal("timeout_error").annotate({ "title": "Type", "default": "timeout_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "GatewayTimeoutError", "identifier": "BetaGatewayTimeoutError" })
 
-export type BetaAPIError = { readonly "message": string; readonly "type": "api_error" }
+export type BetaAPIError = {
+  readonly "message": string
+  readonly "type": "api_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaAPIError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Internal server error" }),
-  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" })
+  "type": Schema.Literal("api_error").annotate({ "title": "Type", "default": "api_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "APIError", "identifier": "BetaAPIError" })
 
-export type BetaOverloadedError = { readonly "message": string; readonly "type": "overloaded_error" }
+export type BetaOverloadedError = {
+  readonly "message": string
+  readonly "type": "overloaded_error"
+  readonly "details"?: { readonly "error_code"?: string }
+}
 
 export const BetaOverloadedError = Schema.Struct({
   "message": Schema.String.annotate({ "title": "Message", "default": "Overloaded" }),
-  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" })
+  "type": Schema.Literal("overloaded_error").annotate({ "title": "Type", "default": "overloaded_error" }),
+  "details": Schema.optionalKey(
+    Schema.Struct({ "error_code": Schema.optionalKey(Schema.String.annotate({ "title": "Error Code" })) }).annotate({
+      "title": "Details"
+    })
+  )
 }).annotate({ "title": "OverloadedError", "identifier": "BetaOverloadedError" })
 
 export type BetaErrorResponse = {
