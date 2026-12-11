@@ -1802,5 +1802,29 @@ describe("Equal.equals", () => {
 
     assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
     assert.isFalse(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=2")))
+
+    const regex = Object.assign(/x/, { toString: () => "x=1" })
+    const params = new URLSearchParams("x=1")
+    assert.isFalse(Equal.equals(regex, params))
+    assert.isFalse(Equal.equals(params, regex))
+    assert.strictEqual(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
+
+    const ref = Equal.byReference(new URLSearchParams("x=1"))
+    assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
+    assert.isFalse(Equal.equals(ref, params))
+    const custom = (query: string) =>
+      Object.assign(new URLSearchParams(query), { [Equal.symbol]: () => true, [Hash.symbol]: () => 0 })
+    assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
+    assert.strictEqual(Hash.hash(custom("a=1")), 0)
+  })
+
+  it("compares Maps and Sets without a global URLSearchParams", () => {
+    vi.stubGlobal("URLSearchParams", undefined)
+    try {
+      assert.isTrue(Equal.equals(new Map(), new Map()))
+      assert.strictEqual(Hash.hash(new Set()), Hash.hash(new Set()))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

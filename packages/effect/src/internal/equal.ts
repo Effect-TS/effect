@@ -41,27 +41,32 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 export const byReferenceInstances = new WeakSet<object>()
 
 /**
- * DOM nodes and ranges, `Headers`, and `FormData` compare and hash by
- * reference. Walking DOM properties traverses the document and can throw, and
- * `Headers` and `FormData` keep their entries in internal slots.
- * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in every realm.
- * Browsers tag `AbstractRange.prototype` (the base of `Range` and
- * `StaticRange`); happy-dom's `Range.prototype` instead owns
- * `compareBoundaryPoints` and `startOffset`. Only own descriptors are read,
- * so no getter runs.
+ * Some objects keep their state where a property walk can't see it. Returns
+ * the key they compare and hash by, or `undefined` to walk their properties:
+ *
+ * - the object itself for DOM nodes and ranges (walking them traverses the
+ *   document and can throw), `Headers` and `FormData` (entries in internal
+ *   slots);
+ * - the serialization for `URLSearchParams`.
+ *
+ * Types are matched by own prototype descriptors, so no getter runs and no web
+ * global is needed. `Node.prototype` owns `DOCUMENT_NODE` and `nodeType` in
+ * every realm. Browsers tag `AbstractRange.prototype` (the base of `Range`
+ * and `StaticRange`); happy-dom's `Range.prototype` instead owns
+ * `compareBoundaryPoints` and `startOffset`.
  *
  * @internal
  */
-export const isDomReference = (u: object): boolean => {
+export const opaqueKey = (u: object): unknown => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
     const tag = Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value
+    if (tag === "URLSearchParams" && Object.hasOwn(p, "toString")) return u.toString()
     if (
       tag === "AbstractRange" || tag === "Headers" || tag === "FormData" ||
       (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
       (Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset"))
-    ) return true
+    ) return u
   }
-  return false
 }
 
 /** @internal */
@@ -74,9 +79,7 @@ export const objectKind = (u: object): number =>
     0 :
     u instanceof Date ?
     1 :
-    // `URLSearchParams` compare by `toString()` like RegExps. They never collide:
-    // the serialization encodes "/", which starts every RegExp source.
-    u instanceof RegExp || u instanceof URLSearchParams ?
+    u instanceof RegExp ?
     2 :
     u instanceof Map ?
     3 :

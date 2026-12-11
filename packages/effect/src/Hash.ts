@@ -18,9 +18,9 @@ import {
   combine as combineDataFirst,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   mix,
   objectKind,
+  opaqueKey,
   toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
@@ -168,7 +168,8 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           } else if (kind === 4) {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
-            h = isDomReference(self) ? random(self) : structure(self)
+            const key = opaqueKey(self)
+            h = key === undefined ? structure(self) : key === self ? random(self) : string(key as string)
           }
         } finally {
           visitedObjects.delete(self)

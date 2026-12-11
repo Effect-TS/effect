@@ -18,8 +18,8 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   objectKind,
+  opaqueKey,
   toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
@@ -306,7 +306,10 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  return !isDomReference(self) && !isDomReference(that) && compareRecords(self as any, that as any)
+  const key = opaqueKey(self)
+  return key === undefined
+    ? opaqueKey(that) === undefined && compareRecords(self as any, that as any)
+    : key === opaqueKey(that)
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {
