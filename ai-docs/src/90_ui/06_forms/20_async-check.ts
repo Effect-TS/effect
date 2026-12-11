@@ -114,11 +114,11 @@ export const HandleForm = Html.component({
 
 // A story answers the query with `loaded` and the save with `resolve`.
 export const rejectedOnSave = Effect.gen(function*() {
-  const s = yield* Story.make(HandleForm, {})
-  s.send(HandleFormMessage.ChangedHandle({ value: "ada" }))
+  const story = yield* Story.make(HandleForm, {})
+  story.send(HandleFormMessage.ChangedHandle({ value: "ada" }))
     .loaded("taken", false)
     .send(HandleFormMessage.SubmittedForm())
     .resolve(SaveHandle, HandleFormMessage.RejectedHandle({ message: "Someone just took it" }))
-  return validateHandle(s.model.form, s.queries.taken).fields.handle
+  return validateHandle(story.model.form, story.queries.taken).fields.handle
   // { _tag: "Invalid", errors: ["Someone just took it"], ... }
 })

@@ -57,11 +57,11 @@
  * })
  *
  * Effect.gen(function*() {
- *   const s = yield* Story.make(TodoItem, { id: "t1" })
- *   s.send(Message.ClickedSave())
+ *   const story = yield* Story.make(TodoItem, { id: "t1" })
+ *   story.send(Message.ClickedSave())
  *     .expectExact(SaveTodo.make({ id: "t1" }))
  *     .resolve(SaveTodo, Message.CompletedSaveTodo())
- *   console.log(s.model.saved) // true
+ *   console.log(story.model.saved) // true
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
@@ -223,13 +223,13 @@ type AnyComponent =
  *   view: (h, model) => h.el("button").on("click", Message.ClickedIncrement()).children(`+ ${model.count}`)
  * })
  *
- * const twice = (s: Story.Steps<typeof Counter>) =>
- *   s.send(Message.ClickedIncrement()).send(Message.ClickedIncrement())
+ * const twice = (story: Story.Steps<typeof Counter>) =>
+ *   story.send(Message.ClickedIncrement()).send(Message.ClickedIncrement())
  *
  * Effect.gen(function*() {
- *   const s = yield* Story.make(Counter, {})
- *   s.given({ count: 10 }).pipe(twice)
- *   console.log(s.model.count) // 12
+ *   const story = yield* Story.make(Counter, {})
+ *   story.given({ count: 10 }).pipe(twice)
+ *   console.log(story.model.count) // 12
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *

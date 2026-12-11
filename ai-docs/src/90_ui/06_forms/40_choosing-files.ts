@@ -91,18 +91,18 @@ const file = new File(["# Ideas"], "ideas.md", { type: "text/markdown" })
 // `HtmlFiles.Pick` is the picker's Command, so a story resolves it with
 // what the user chose, like any other Command.
 export const pickedThenCancelled = Effect.gen(function*() {
-  const s = yield* Story.make(NoteImport, {})
-  s.send(ImportMessage.PressedOpen())
+  const story = yield* Story.make(NoteImport, {})
+  story.send(ImportMessage.PressedOpen())
     .resolve(HtmlFiles.Pick, { opened: true, files: [file] })
     .expectExact(ReadNote.make({ file }))
     .send(ImportMessage.ClickedCancel())
-  return s.interrupted.map((command) => command.name) // ["notes/ReadNote"]
+  return story.interrupted.map((command) => command.name) // ["notes/ReadNote"]
 })
 
 // In a scene, `change` with `files` is the user choosing them in the input.
 export const choseInInput = Effect.gen(function*() {
-  const s = yield* HtmlScene.make(NoteImport, {})
-  s.change(HtmlLocator.label("Import a Markdown file"), { files: [file] })
+  const scene = yield* HtmlScene.make(NoteImport, {})
+  scene.change(HtmlLocator.label("Import a Markdown file"), { files: [file] })
     .resolve(ReadNote, ImportMessage.ReadNote({ title: "ideas", body: "# Ideas" }))
     .expect(Locator.text(`Imported "ideas".`)).toExist()
 })

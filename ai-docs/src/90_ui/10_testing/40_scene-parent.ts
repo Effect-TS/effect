@@ -19,13 +19,13 @@ describe("NotePage", () => {
     Effect.gen(function*() {
       // A Scene runs no Layers, so it takes the component without its
       // provided Layers. Its queries never fetch: the test writes each result.
-      const s = yield* HtmlScene.make(NotePageNoDeps, { id: note.id })
+      const scene = yield* HtmlScene.make(NotePageNoDeps, { id: note.id })
       // Load steps take the query's name from `queries`. `loaded` writes the
       // `note` result as the runtime would, then re-renders. To start from a
       // result without sending the query's `onChange` message, pass it to
-      // `given`: `s.given(model, { note })`. Until a result arrives, a
+      // `given`: `scene.given(model, { note })`. Until a result arrives, a
       // message step throws, since the runtime would still be loading.
-      s.loaded("note", note)
+      scene.loaded("note", note)
         .expect(HtmlLocator.role("heading", { name: note.title })).toExist()
         // A child is a leaf in a Scene: the parent's view shows the content
         // it passed to the Collapsible's slots, but no child's own view
@@ -43,10 +43,10 @@ describe("Collapsible", () => {
       // since the content's handlers would send the parent's, not the
       // Collapsible's. `Scene` and `Locator` work with any host; the
       // `Html` versions add HTML events and assertions on fields.
-      const s = yield* Scene.make(Collapsible, {}, {
+      const scene = yield* Scene.make(Collapsible, {}, {
         slots: (h) => ({ summary: h.el("h2", "Groceries"), body: h.el("p", "Milk") })
       })
-      s.click("Hide")
+      scene.click("Hide")
         // `toHaveAttributes` checks several at once and reports every one
         // that differs. `false` means absent.
         .expect(Locator.text("Show")).toHaveAttributes({

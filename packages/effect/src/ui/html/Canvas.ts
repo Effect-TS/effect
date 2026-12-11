@@ -38,8 +38,8 @@
  * const pressed = { button: 0, shift: false, ctrl: false, alt: false, meta: false, pointerId: 1, pointerType: "mouse" as const }
  *
  * Effect.gen(function*() {
- *   const s = yield* HtmlScene.make(Dots, {})
- *   s.mounted(Canvas.Paint, { ...pressed, event: "pointerdown", x: 10, y: 20 })
+ *   const scene = yield* HtmlScene.make(Dots, {})
+ *   scene.mounted(Canvas.Paint, { ...pressed, event: "pointerdown", x: 10, y: 20 })
  *     .expectMount(Canvas.Paint({
  *       width: 300,
  *       height: 200,
