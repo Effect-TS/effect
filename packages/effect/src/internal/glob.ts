@@ -506,7 +506,7 @@ const expandSequence = (sequence: BraceSequence): Array<string> => {
     } else {
       const step = part.start <= part.end ? BigInt(1) : BigInt(-1)
       const alternatives: Array<string> = []
-      for (let value = part.start; ; value += step) {
+      for (let value = part.start;; value += step) {
         alternatives.push(value.toString())
         if (value === part.end) {
           break
