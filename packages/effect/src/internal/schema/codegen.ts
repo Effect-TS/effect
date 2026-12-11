@@ -276,104 +276,88 @@ const lookupMemberReferences = (ast: SchemaAST.AST, path: string): ReadonlyArray
   }
 }
 
-type InlineCheck =
-  | { readonly id: "isFinite" | "isInt" }
-  | {
-    readonly id: "isGreaterThan" | "isGreaterThanOrEqualTo" | "isLessThan" | "isLessThanOrEqualTo"
-    readonly value: number
-  }
-  | { readonly id: "isPattern"; readonly source: string; readonly flags: string }
-  | { readonly id: "isMinLength" | "isMaxLength"; readonly value: number }
-  | { readonly id: "isBetweenLength"; readonly minimum: number; readonly maximum: number }
+type InlineCheck = (input: string, emitter: Emitter) => string
 
-const getInlineCheck = (check: SchemaAST.Check<any>): InlineCheck | undefined => {
-  if (check._tag !== "Filter") return undefined
+const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag"]): InlineCheck | undefined => {
+  if (check._tag === "FilterGroup") return getInlineChecks(check.checks, astTag)
   const representation = check.annotations?.representation
   if (representation === undefined || (representation.schemas?.length ?? 0) !== 0) return undefined
   const { id, payload } = representation
+  const number = astTag === "Number"
+  const length = astTag === "String" || astTag === "Arrays"
   // Built-in identities declare the filter's behavior, just as they do for
-  // schema source generation. Unsupported representations keep their run function.
+  // schema source generation. Defer emission until every check is supported.
   switch (id) {
     case "effect/schema/isFinite":
-      return payload === null ? { id: "isFinite" } : undefined
+      return number && payload === null ? (input) => `Number.isFinite(${input})` : undefined
     case "effect/schema/isInt":
-      return payload === null ? { id: "isInt" } : undefined
+      return number && payload === null ? (input) => `Number.isSafeInteger(${input})` : undefined
     case "effect/schema/isGreaterThan":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMinimum) &&
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMinimum) &&
           Number.isFinite(payload.exclusiveMinimum)
-        ? { id: "isGreaterThan", value: payload.exclusiveMinimum }
+        ? (input) => `(${input}>${payload.exclusiveMinimum})`
         : undefined
     case "effect/schema/isGreaterThanOrEqualTo":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) && Number.isFinite(payload.minimum)
-        ? { id: "isGreaterThanOrEqualTo", value: payload.minimum }
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
+          Number.isFinite(payload.minimum)
+        ? (input) => `(${input}>=${payload.minimum})`
         : undefined
     case "effect/schema/isLessThan":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMaximum) &&
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMaximum) &&
           Number.isFinite(payload.exclusiveMaximum)
-        ? { id: "isLessThan", value: payload.exclusiveMaximum }
+        ? (input) => `(${input}<${payload.exclusiveMaximum}||Number.isNaN(${input}))`
         : undefined
     case "effect/schema/isLessThanOrEqualTo":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.maximum) && Number.isFinite(payload.maximum)
-        ? { id: "isLessThanOrEqualTo", value: payload.maximum }
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.maximum) &&
+          Number.isFinite(payload.maximum)
+        ? (input) => `(${input}<=${payload.maximum}||Number.isNaN(${input}))`
         : undefined
     case "effect/schema/isPattern": {
-      if (!Predicate.isObject(payload) || !Predicate.isString(payload.source) || !Predicate.isString(payload.flags)) {
-        return undefined
-      }
+      if (
+        astTag !== "String" || !Predicate.isObject(payload) || !Predicate.isString(payload.source) ||
+        !Predicate.isString(payload.flags)
+      ) return undefined
+      const { source, flags } = payload
       try {
-        const pattern = new RegExp(payload.source, payload.flags)
-        if (pattern.source !== payload.source || pattern.flags !== payload.flags) return undefined
+        const pattern = new RegExp(source, flags)
+        if (pattern.source !== source || pattern.flags !== flags) return undefined
       } catch {
         return undefined
       }
-      return { id: "isPattern", source: payload.source, flags: payload.flags }
+      return (input, emitter) => {
+        const rx = regexConstant(emitter, source, flags)
+        return flags.includes("g") || flags.includes("y")
+          ? `(${rx}.lastIndex=0,${rx}.test(${input}))`
+          : `${rx}.test(${input})`
+      }
     }
     case "effect/schema/isMinLength":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.minLength) &&
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minLength) &&
           Number.isInteger(payload.minLength) && payload.minLength >= 0
-        ? { id: "isMinLength", value: payload.minLength }
+        ? (input) => `(${input}.length>=${payload.minLength})`
         : undefined
     case "effect/schema/isMaxLength":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.maxLength) &&
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.maxLength) &&
           Number.isInteger(payload.maxLength) && payload.maxLength >= 0
-        ? { id: "isMaxLength", value: payload.maxLength }
+        ? (input) => `(${input}.length<=${payload.maxLength})`
         : undefined
     case "effect/schema/isBetweenLength":
-      return Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
           Number.isInteger(payload.minimum) && payload.minimum >= 0 && Predicate.isNumber(payload.maximum) &&
           Number.isInteger(payload.maximum) && payload.maximum >= 0
-        ? { id: "isBetweenLength", minimum: payload.minimum, maximum: payload.maximum }
+        ? (input) => `(${input}.length>=${payload.minimum}&&${input}.length<=${payload.maximum})`
         : undefined
     default:
       return undefined
   }
 }
 
-const canInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag"]): boolean => {
-  if (check._tag === "FilterGroup") return check.checks.every((child) => canInlineCheck(child, astTag))
-  const spec = getInlineCheck(check)
-  if (spec === undefined) return false
-  switch (spec.id) {
-    case "isFinite":
-    case "isInt":
-    case "isGreaterThan":
-    case "isGreaterThanOrEqualTo":
-    case "isLessThan":
-    case "isLessThanOrEqualTo":
-      return astTag === "Number"
-    case "isPattern":
-      return astTag === "String"
-    case "isMinLength":
-    case "isMaxLength":
-    case "isBetweenLength":
-      return astTag === "String" || astTag === "Arrays"
-    default:
-      return false
-  }
+const getInlineChecks = (checks: SchemaAST.Checks, astTag: SchemaAST.AST["_tag"]): InlineCheck | undefined => {
+  const emitters = checks.map((check) => getInlineCheck(check, astTag))
+  return emitters.every((emit) => emit !== undefined)
+    ? (input, emitter) => emitters.map((emit) => emit(input, emitter)).join("&&")
+    : undefined
 }
-
-const canInlineChecks = (checks: SchemaAST.Checks, astTag: SchemaAST.AST["_tag"]): boolean =>
-  checks.every((check) => canInlineCheck(check, astTag))
 
 const regexConstant = (emitter: Emitter, source: string, flags: string): string => {
   const cacheKey = `${flags}\0${source}`
@@ -385,52 +369,12 @@ const regexConstant = (emitter: Emitter, source: string, flags: string): string 
   return constant(emitter, cached, `new RegExp(${JSON.stringify(source)},${JSON.stringify(flags)})`)
 }
 
-const emitInlineCheck = (
-  check: SchemaAST.Check<any>,
-  input: string,
-  emitter: Emitter
-): string => {
-  if (check._tag === "FilterGroup") {
-    return check.checks.map((child) => emitInlineCheck(child, input, emitter)).join("&&")
-  }
-  const spec = getInlineCheck(check)!
-  switch (spec.id) {
-    case "isFinite":
-      return `Number.isFinite(${input})`
-    case "isInt":
-      return `Number.isSafeInteger(${input})`
-    case "isGreaterThan":
-      return `(${input}>${spec.value})`
-    case "isGreaterThanOrEqualTo":
-      return `(${input}>=${spec.value})`
-    case "isLessThan":
-      return `(${input}<${spec.value}||Number.isNaN(${input}))`
-    case "isLessThanOrEqualTo":
-      return `(${input}<=${spec.value}||Number.isNaN(${input}))`
-    case "isPattern": {
-      const rx = regexConstant(emitter, spec.source, spec.flags)
-      return spec.flags.includes("g") || spec.flags.includes("y")
-        ? `(${rx}.lastIndex=0,${rx}.test(${input}))`
-        : `${rx}.test(${input})`
-    }
-    case "isMinLength":
-      return `(${input}.length>=${spec.value})`
-    case "isMaxLength":
-      return `(${input}.length<=${spec.value})`
-    case "isBetweenLength":
-      return `(${input}.length>=${spec.minimum}&&${input}.length<=${spec.maximum})`
-  }
-}
-
 const emitInlineChecks = (
   checks: SchemaAST.Checks,
   input: string,
   emitter: Emitter,
   astTag: SchemaAST.AST["_tag"]
-): string | undefined => {
-  if (!canInlineChecks(checks, astTag)) return undefined
-  return checks.map((check) => emitInlineCheck(check, input, emitter)).join("&&")
-}
+): string | undefined => getInlineChecks(checks, astTag)?.(input, emitter)
 
 const flattenUnionMembers = (
   ast: SchemaAST.Union,
@@ -458,7 +402,7 @@ const flattenUnionMembers = (
 
 const canInlineUnionMember = (ast: SchemaAST.AST, operation: Operation): boolean => {
   if (ast.encoding !== undefined || getEncodingChecks(ast) !== undefined) return false
-  if (ast.checks !== undefined && !canInlineChecks(ast.checks, ast._tag)) return false
+  if (ast.checks !== undefined && getInlineChecks(ast.checks, ast._tag) === undefined) return false
   switch (ast._tag) {
     case "Null":
     case "Undefined":
@@ -490,37 +434,8 @@ const emitInlineUnionMember = (
 ): string => {
   let base: string
   switch (ast._tag) {
-    case "Null":
-      base = `${input}===null`
-      break
-    case "Undefined":
-      base = `${input}===void 0`
-      break
     case "Void":
-    case "Any":
-    case "Unknown":
       base = "true"
-      break
-    case "Never":
-      base = "false"
-      break
-    case "ObjectKeyword":
-      base = `((${input}!==null&&typeof ${input}==="object")||typeof ${input}==="function")`
-      break
-    case "String":
-      base = `typeof ${input}==="string"`
-      break
-    case "Number":
-      base = `typeof ${input}==="number"`
-      break
-    case "Boolean":
-      base = `typeof ${input}==="boolean"`
-      break
-    case "Symbol":
-      base = `typeof ${input}==="symbol"`
-      break
-    case "BigInt":
-      base = `typeof ${input}==="bigint"`
       break
     case "Literal":
       base = `${input}===${constant(emitter, ast.literal, `${path}.literal`)}`
@@ -538,7 +453,7 @@ const emitInlineUnionMember = (
       break
     }
     default:
-      throw new Error(`Unsupported inline union member: ${ast._tag}`)
+      base = inlineTypePredicate(ast, input, path)!
   }
   if (ast.checks === undefined) return base
   const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)!
@@ -897,36 +812,31 @@ const emitBase = (
     }
     case "Union": {
       const flattened = flattenUnionMembers(ast, path)
-      if (flattened !== undefined && flattened.length > 0) {
+      if (flattened !== undefined) {
         const flatValues = flattened.map((entry) => lookupMemberValues(entry.ast))
         if (flatValues.every((values) => values !== undefined)) {
           const flatRefs = flattened.map((entry) => lookupMemberReferences(entry.ast, entry.path))
           const allValues = flatValues.flat()
           const allRefs = flatRefs.flat()
-          const uniqueValues: Array<unknown> = []
-          const uniqueRefs: Array<string> = []
-          const seenValues = new Set<unknown>()
-          let hasNaN = false
+          const references = new Map<unknown, string>()
           for (let i = 0; i < allValues.length; i++) {
-            const v = allValues[i]
-            if (Number.isNaN(v)) hasNaN = true
-            if (!seenValues.has(v)) {
-              seenValues.add(v)
-              uniqueValues.push(v)
-              uniqueRefs.push(allRefs[i])
-            }
+            if (!references.has(allValues[i])) references.set(allValues[i], allRefs[i])
           }
-          if (!hasNaN && uniqueValues.length > 0 && uniqueValues.length <= 4) {
-            const checks = uniqueValues.map((v, i) =>
-              v === null
+          if (!references.has(NaN) && references.size > 0 && references.size <= 4) {
+            const checks = [...references].map(([value, reference]) =>
+              value === null
                 ? `${input}===null`
-                : v === undefined
+                : value === undefined
                 ? `${input}===void 0`
-                : `${input}===${constant(emitter, v, uniqueRefs[i])}`
+                : `${input}===${constant(emitter, value, reference)}`
             )
             statements.push(`if(!(${checks.join("||")}))return ${invalid}`)
           } else {
-            const values = constant(emitter, seenValues, `new Set([${uniqueRefs.join(",")}])`)
+            const values = constant(
+              emitter,
+              new Set(references.keys()),
+              `new Set([${[...references.values()].join(",")}])`
+            )
             statements.push(`if(!${values}.has(${input}))return ${invalid}`)
           }
           return input
@@ -937,13 +847,10 @@ const emitBase = (
           return input
         }
       }
-      const memberValues = ast.types.map(lookupMemberValues)
-      if (memberValues.every((values) => values !== undefined)) {
-        const references = ast.types.map((type, index) => lookupMemberReferences(type, `${path}.types[${index}]`))
-        if (ast.options?.mode !== "oneOf") {
-          const values = constant(emitter, new Set(memberValues.flat()), `new Set([${references.flat().join(",")}])`)
-          statements.push(`if(!${values}.has(${input}))return ${invalid}`)
-        } else {
+      if (ast.options?.mode === "oneOf") {
+        const memberValues = ast.types.map(lookupMemberValues)
+        if (memberValues.every((values) => values !== undefined)) {
+          const references = ast.types.map((type, index) => lookupMemberReferences(type, `${path}.types[${index}]`))
           const counts = new Map<unknown, number>()
           const valueReferences = new Map<unknown, string>()
           for (let memberIndex = 0; memberIndex < memberValues.length; memberIndex++) {
@@ -957,8 +864,8 @@ const emitBase = (
           const entries = [...counts].map(([value, count]) => `[${valueReferences.get(value)},${count}]`)
           const lookup = constant(emitter, counts, `new Map([${entries.join(",")}])`)
           statements.push(`if(${lookup}.get(${input})!==1)return ${invalid}`)
+          return input
         }
-        return input
       }
       const candidates = variable(emitter)
       const output = variable(emitter)

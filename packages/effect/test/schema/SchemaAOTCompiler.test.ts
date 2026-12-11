@@ -423,6 +423,42 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     assert.strictEqual(SchemaParser.is(mixed)(-1), false)
   })
 
+  it("preserves literal lookup behavior for duplicates, NaN, symbols, and empty unions", async () => {
+    const token = Symbol("token")
+    const cases = [
+      {
+        schema: Schema.Union([
+          Schema.Enum({ first: 1, duplicate: 1, shared: 2 }),
+          Schema.Literal(2)
+        ], { mode: "oneOf" }),
+        valid: [1],
+        invalid: [2, 3]
+      },
+      {
+        schema: Schema.Union([Schema.Literal(1), Schema.Literal(1), Schema.UniqueSymbol(token)]),
+        valid: [1, token],
+        invalid: [NaN, 2, Symbol("token")]
+      },
+      { schema: Schema.Union([]), valid: [], invalid: [undefined, null, 0, ""] }
+    ]
+    for (const { invalid, schema, valid } of cases) {
+      const install = await compileInstaller({ ast: schema.ast, operations: ["decode", "is"] })
+      install()
+      const guard = SchemaParser.is(schema)
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      for (const input of valid) {
+        assert.strictEqual(guard(input), true)
+        const result = decode(input)
+        assert(Exit.isSuccess(result))
+        assert.deepStrictEqual(result.value, input)
+      }
+      for (const input of invalid) {
+        assert.strictEqual(guard(input), false)
+        assert(Exit.isFailure(decode(input)))
+      }
+    }
+  })
+
   it("runs generated decoders without dynamic code generation", () => {
     const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-test-", import.meta.url)))
     try {
