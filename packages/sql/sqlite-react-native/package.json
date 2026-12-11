@@ -1,6 +1,6 @@
 {
   "name": "@effect/sql-sqlite-react-native",
-  "version": "4.2.1",
+  "version": "4.3.0",
   "type": "module",
   "license": "MIT",
   "description": "A SQLite toolkit for Effect",
