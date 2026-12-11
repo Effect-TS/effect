@@ -200,7 +200,7 @@ const pageState = Effect.acquireRelease(
 )
 
 describe("ToastProvider", { concurrent: false }, () => {
-  it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
+  it.effect("a loading toast stays until completed, and hovering pauses its dismissal timeout where it was", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
@@ -219,19 +219,23 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(Locator.textOf(root.get(urgent)), "Toast")
       assert.strictEqual(dismissed(), "")
       fire("complete")
-      yield* wait(999)
+      yield* wait(600)
       const viewport = Locator.attr("role", "region")
       Locator.fire(root.get(viewport), "pointerenter")
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
       Locator.fire(root.get(viewport), "pointerleave")
-      yield* wait(999)
+      yield* wait(300)
+      Locator.fire(root.get(viewport), "pointerenter")
+      yield* wait(2000)
+      Locator.fire(root.get(viewport), "pointerleave")
+      yield* wait(99)
       assert.strictEqual(dismissed(), "")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t1")
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("the timers pause while the window doesn't have focus or the page is hidden, and restart in full when it's back", () =>
+  it.effect("the timers pause while the window doesn't have focus or the page is hidden, and go on where they were when it's back", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Page, { timeout: 1000 })
       const fire = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
@@ -249,7 +253,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(2000)
       assert.strictEqual(dismissed(), "")
       yield* TestGlobalEvents.fire("window", "focus")
-      yield* wait(999)
+      yield* wait(499)
       assert.strictEqual(dismissed(), "")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t1")
@@ -261,7 +265,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(2000)
       assert.strictEqual(dismissed(), "t1")
       yield* TestHost.setVisible(true)
-      yield* wait(999)
+      yield* wait(499)
       assert.strictEqual(dismissed(), "t1")
       yield* wait(1)
       assert.strictEqual(dismissed(), "t2")
