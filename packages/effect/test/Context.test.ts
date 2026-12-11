@@ -609,6 +609,10 @@ describe("Context", () => {
           deepStrictEqual(merged.map((ctx) => Context.getUnsafe(ctx, B)), [2, 2, 2, 2])
           deepStrictEqual([...merged[0].mapUnsafe], [[A.key, 1], [B.key, 2]])
           deepStrictEqual([...merged[1].mapUnsafe], [[B.key, 2], [A.key, 1]])
+          // Empty merges return the operand, so `Effect.updateContext` keeps
+          // services added to it in an enclosing scope.
+          strictEqual(Context.merge(Context.empty(), legacy), legacy)
+          strictEqual(Context.merge(legacy, Context.empty()), legacy)
           for (
             const start of [
               mergedPre42,

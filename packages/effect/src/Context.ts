@@ -1320,14 +1320,13 @@ export const getOption: {
   return isReference(service) ? Option.some(getDefaultValue(service as any)) : Option.none()
 })
 
-// Copies of Effect before 4.2 may lack `base` or `maxDepth`, use the context
-// itself as the cache root and repeat overlay keys, so sharing their storage
-// would retain replaced services. Flatten them first. A draft from `mutate` in
-// the 4.0 betas can still change, so it is copied.
-const fromLegacy = <Services>(self: Context<Services>): ContextImpl<Services> => {
+// Contexts from the 4.0 betas hold only `mapUnsafe`, and a draft from `mutate`
+// can still change, so it is copied.
+const fromBeta = <Services>(self: Context<Services>): ContextImpl<Services> => {
   const impl = self as ContextImpl<Services> & { readonly mutable?: boolean }
-  if (impl.base !== undefined && !isContext(impl.cacheRoot)) return impl
-  return makeFlat(undefined, impl.mutable ? new Map(self.mapUnsafe) : self.mapUnsafe, impl.maxDepth ?? 8)
+  return impl.base !== undefined
+    ? impl
+    : makeFlat(undefined, impl.mutable ? new Map(self.mapUnsafe) : self.mapUnsafe, 8)
 }
 
 /**
@@ -1374,12 +1373,17 @@ export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
-  const impl = fromLegacy(self)
-  const { base, maxDepth } = impl
-  const thatImpl = fromLegacy(that)
-  if (impl.overlay === undefined && base.size === 0) return thatImpl as any
+  let impl = fromBeta(self)
+  const thatImpl = fromBeta(that)
+  // Returning an operand as is lets `Effect.updateContext` skip restoring.
+  if (impl.overlay === undefined && impl.base.size === 0) return thatImpl as any
   const thatBase = thatImpl.base
   if (thatImpl.overlay === undefined && thatBase.size === 0) return impl as any
+  // Copies of Effect before 4.2 may lack `maxDepth`, use the context itself as
+  // the cache root and repeat overlay keys, so sharing their storage would
+  // retain replaced services. Flatten them first.
+  if (isContext(impl.cacheRoot)) impl = makeFlat(undefined, impl.mapUnsafe, impl.maxDepth ?? 8)
+  const { base, maxDepth } = impl
   let { depth, overlay } = impl
   // When an overlay of `self` shadows a base service, sharing the base would
   // retain the shadowed service. So copy for every service of `that` in the
