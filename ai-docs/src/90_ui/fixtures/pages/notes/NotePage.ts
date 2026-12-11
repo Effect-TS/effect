@@ -50,8 +50,9 @@ export const NotePageNoDeps = Html.component({
     // `builder` checks its cases in order and returns the first match.
     AsyncResult.builder(h.queries.note)
       .onInitial(() => h.p("Loading note…"))
-      // `GetNote` fails with `NoteNotFound` only on a 404. Any other
-      // failure is a `NoteLoadError`, which may pass on the next fetch.
+      // `GetNote` fails with `NoteNotFound` only on a 404, which gets its own
+      // message. `onFailure` takes every other failure: a `NoteLoadError`, a
+      // defect or an interruption, and shows the retry alert.
       .onErrorTag("NoteNotFound", () => h.p("This note doesn't exist."))
       .onFailure(() => h.p.attr("role", "alert").children("Couldn't load this note. Try again later."))
       .onSuccess((note) =>
