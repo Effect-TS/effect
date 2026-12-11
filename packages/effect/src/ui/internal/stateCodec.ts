@@ -1,3 +1,4 @@
+import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Schema from "../../Schema.ts"
@@ -53,10 +54,12 @@ interface StateCodec {
   readonly encode: (
     model: unknown,
     results: componentQueries.Results | undefined,
-    props?: Kernel.SavedProps
+    props?: Kernel.SavedProps,
+    wait?: boolean
   ) => Effect.Effect<unknown, SchemaIssue.Issue>
   readonly decode: (
-    encoded: unknown
+    encoded: unknown,
+    wait?: boolean
   ) => Effect.Effect<Decoded, SchemaIssue.Issue>
 }
 /** @internal */
@@ -113,33 +116,55 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
       const codec = jsonCodecOf(
         bound === undefined ? Schema.Struct({ model: schema }) : Schema.Struct({ model: schema, queries: bound.schema })
       )
-      // Props are saved beside the state, not in it, and only when they convert synchronously: props that don't cost
-      // only the comparison, never the Model or a synchronous save.
+      // Props are saved beside the state, not in it: props that don't convert cost only the comparison, never the
+      // Model.
       const propsCodec = tracked ? jsonCodecOf(component.props) : undefined
       found = {
         redacted: false,
-        encode: (model, results, props) => {
+        encode: (model, results, props, wait = false) => {
           const state = codec.encode(bound === undefined ? { model } : { model, queries: results ?? bound.empty })
           if (propsCodec === undefined || props === undefined) return state
-          return Effect.mapEager(state, (state) => {
-            const exit = Effect.runSyncExit(propsCodec.encode(props.value))
-            return Exit.isSuccess(exit) && SchemaAST.isJson(exit.value)
-              ? { ...(state as object), props: exit.value }
-              : state
-          })
+          return Effect.flatMapEager(
+            state,
+            (state) =>
+              Effect.mapEager(
+                optional(propsCodec.encode(props.value), wait),
+                (exit) =>
+                  Exit.isSuccess(exit) && SchemaAST.isJson(exit.value)
+                    ? { ...(state as object), props: exit.value }
+                    : state
+              )
+          )
         },
-        decode: (encoded) =>
-          Effect.mapEager(codec.decode(encoded), (state: any): Decoded => {
+        decode: (encoded, wait = false) =>
+          Effect.flatMapEager(codec.decode(encoded), (state: any) => {
             const decoded: Decoded = { model: state.model, results: state.queries }
-            if (propsCodec === undefined || !Object.hasOwn(encoded as object, "props")) return decoded
-            const exit = Effect.runSyncExit(propsCodec.decode((encoded as { readonly props: unknown }).props))
-            return Exit.isSuccess(exit) ? { ...decoded, savedProps: { value: exit.value } } : decoded
+            if (propsCodec === undefined || !Object.hasOwn(encoded as object, "props")) return Effect.succeed(decoded)
+            return Effect.mapEager(
+              optional(propsCodec.decode((encoded as { readonly props: unknown }).props), wait),
+              (exit): Decoded => Exit.isSuccess(exit) ? { ...decoded, savedProps: { value: exit.value } } : decoded
+            )
           })
       }
     }
     stateCodecs.set(component, found)
   }
   return found
+}
+
+// Runs an optional part of the state. A caller that can't `wait`, as a synchronous snapshot or restore, gets a
+// failure for one that doesn't complete synchronously, so the rest of the state doesn't wait on it.
+const optional = <A>(
+  effect: Effect.Effect<A, SchemaIssue.Issue>,
+  wait: boolean
+): Effect.Effect<Exit.Exit<A, unknown>> => {
+  if (wait) return Effect.exit(effect)
+  const exit = Effect.runSyncExit(effect)
+  if (Exit.isFailure(exit)) {
+    const defect = Cause.findDefect(exit.cause)
+    if (defect._tag === "Success" && Cause.isAsyncFiberError(defect.success)) defect.success.fiber.interruptUnsafe()
+  }
+  return Effect.succeed(exit)
 }
 
 /** @internal */
@@ -160,12 +185,13 @@ export const encodePage = (
   model: unknown,
   results: unknown,
   collected: ReadonlyArray<unknown> | undefined,
-  props?: Kernel.SavedProps
+  props?: Kernel.SavedProps,
+  wait?: boolean
 ): Effect.Effect<
   { readonly state: unknown; readonly reported: unknown },
   SchemaIssue.Issue
 > => {
-  const state = stateCodecOf(component).encode(model, results as never, props)
+  const state = stateCodecOf(component).encode(model, results as never, props, wait)
   // No reports is where an owner starts on the client anyway.
   if (
     collected === undefined || collected.length === 0 ||
@@ -182,9 +208,10 @@ export const encodePage = (
 export const decodePage = (
   component: Component.Any,
   state: unknown,
-  reported: unknown
+  reported: unknown,
+  wait?: boolean
 ): Effect.Effect<Decoded, SchemaIssue.Issue> => {
-  const decoded = stateCodecOf(component).decode(state)
+  const decoded = stateCodecOf(component).decode(state, wait)
   if (component.definition.collects === undefined) return decoded
   const collected = reported === undefined
     ? Effect.succeed(noReports)
@@ -203,12 +230,13 @@ export const decodePage = (
 export const decodeAt = (
   component: Component.Any,
   from: Readonly<Record<string, any>>,
-  path: string
-): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path])
+  path: string,
+  wait?: boolean
+): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path], wait)
 
 /**
  * Decodes what `from` saved of the providers of the host at `path`, or `undefined` when it saved none. `history`
- * skips providers with `restore: false`.
+ * skips providers with `restore: false`, and doesn't wait on their saved props.
  *
  * @internal
  */
@@ -224,7 +252,7 @@ export const decodeHosted = (
   for (const [provider] of host.hosts) {
     const at = hostedPath(path, provider.definition.name)
     if (!(history && (provider as unknown as Component.Any).definition.restore === false) && Object.hasOwn(from, at)) {
-      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at)])
+      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at, !history)])
     }
   }
   if (pages.length === 0) return undefined

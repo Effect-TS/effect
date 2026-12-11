@@ -101,7 +101,7 @@ const decode = (
   path: string,
   shipped?: queryCore.ShippedContext | undefined
 ): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
-  const own = decodeAt(component as unknown as Component.Any, from, path)
+  const own = decodeAt(component as unknown as Component.Any, from, path, true)
   const hosted = decodeHosted(component as Kernel.Runnable, path, from)
   return runCodec(Effect.provideService(
     hosted ? Effect.zipWith(own, hosted, (decoded, hosted) => ({ ...decoded, hosted })) : own,

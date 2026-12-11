@@ -241,6 +241,28 @@ describe("hydrating under other props", () => {
       assert.deepStrictEqual(seen, [undefined])
     }).pipe(Effect.scoped))
 
+  it.live("waits for props that convert asynchronously while rendering and hydrating", () =>
+    Effect.gen(function*() {
+      const slow = SchemaGetter.transformEffect((label: string) => Effect.as(Effect.sleep(1), label))
+      const Labelled = Html.component({
+        name: "Labelled",
+        props: Schema.Struct({ label: Schema.String.pipe(Schema.decode({ decode: slow, encode: slow })) }),
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: ($) => $.props.label,
+        onPropsChange: (props) => props.label,
+        update: (_, label) => label,
+        view: (h, label) => h.p(`${h.props.label}/${label}`)
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Labelled, { label: "a" })
+      assert.deepStrictEqual(rendered.state["/Labelled"], { model: "a", props: { label: "a" } })
+      const app = yield* container(rendered.html)
+      const root = yield* HtmlHydrate.hydrateEffect(Labelled, { label: "b" }, app, rendered.state)
+      yield* root.adopted
+      assert.strictEqual(app.textContent, "b/b")
+    }).pipe(Effect.scoped))
+
   it.effect("compares props by value after the round trip", () =>
     Effect.gen(function*() {
       const Changed = UiSchema.TaggedEnum({ Changed: {} })
