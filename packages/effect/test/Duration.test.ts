@@ -337,6 +337,13 @@ describe("Duration", () => {
     assertNone(Duration.divide(Duration.infinity, -Infinity))
   })
 
+  it("preserves fractional division after adding a duration that rounds to zero", () => {
+    const roundedZero = Duration.millis(0.0000004)
+    const sum = Duration.sum(Duration.seconds(1), roundedZero)
+
+    assertSome(Duration.divide(sum, 0.5), Duration.seconds(2))
+  })
+
   it("divideUnsafe", () => {
     // millis
     deepStrictEqual(Duration.divideUnsafe(Duration.minutes(1), 2), Duration.seconds(30))
