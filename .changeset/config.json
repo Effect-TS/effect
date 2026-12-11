@@ -56,7 +56,8 @@
       "@effect/ui-devtools",
       "@effect/ui-native",
       "@effect/ui-opentui",
-      "@effect/vitest"
+      "@effect/vitest",
+      "create-effect-ui"
     ]
   ],
   "snapshot": {

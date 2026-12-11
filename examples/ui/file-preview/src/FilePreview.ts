@@ -7,7 +7,7 @@ const HEAD_LINES = 10
 export const Preview = UiSchema.TaggedEnum({
   NoFile: {},
   Reading: { name: Schema.String },
-  Read: { name: Schema.String, lines: Schema.Number, head: Schema.String },
+  Read: { name: Schema.String, lines: Schema.Finite, head: Schema.String },
   Cancelled: { name: Schema.String },
   Failed: { name: Schema.String }
 })
@@ -18,7 +18,7 @@ export const PreviewMessage = UiSchema.TaggedEnum({
   ClickedCancel: {},
   CompletedReadFile: {
     name: Schema.String,
-    lines: Schema.Number,
+    lines: Schema.Finite,
     head: Schema.String
   },
   FailedReadFile: { name: Schema.String }

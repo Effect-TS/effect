@@ -358,3 +358,33 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run browser checks
         run: pnpm check-browser
+
+  # Each example scaffolded by create-effect-ui must install, type check, test,
+  # lint and build on its own against this checkout's packages. The other
+  # package managers run one example per target.
+  scaffold:
+    name: Scaffold (${{ matrix.package-manager }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package-manager: [pnpm, npm, yarn, bun]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install dependencies
+        uses: ./.github/actions/setup
+        with:
+          bun-version: ${{ matrix.package-manager == 'bun' && '1.4.5' || '' }}
+      # Node 25 and later no longer ship Corepack.
+      - name: Install Yarn
+        if: ${{ matrix.package-manager == 'yarn' }}
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable yarn
+          corepack install --global yarn@stable
+      - run: pnpm build
+      - name: Verify with ${{ matrix.package-manager }}
+        run: node packages/ui/create/scripts/verify.ts --package-manager ${{ matrix.package-manager }} ${{ matrix.package-manager != 'pnpm' && 'counter snake-tui native-macos' || '' }}

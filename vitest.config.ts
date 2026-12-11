@@ -2,6 +2,7 @@ import * as NativeVitest from "@effect/ui-native/node/NativeVitest"
 import * as os from "node:os"
 import * as path from "node:path"
 import { defineConfig, mergeConfig, type ViteUserConfig } from "vitest/config"
+import NativeMacosConfig from "./examples/ui/native-macos/vitest.config.ts"
 
 const isDeno = process.versions.deno !== undefined
 const isBun = process.versions.bun !== undefined
@@ -158,6 +159,7 @@ export default defineConfig({
         }
       }),
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
+      ...project("create-effect-ui", "packages/ui/create"),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
       ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
@@ -174,8 +176,8 @@ export default defineConfig({
         test: { execArgv: ["--experimental-ffi"] }
       }),
       ...project("examples/ui/native-macos", "examples/ui/native-macos", isNode && uiTestsEnabled, {
-        root: "examples/ui/native-macos",
-        plugins: [NativeVitest.plugin({ platform: "macos" })]
+        ...NativeMacosConfig,
+        root: "examples/ui/native-macos"
       }),
       // The example apps keep their tests beside their sources. The terminal ones run OpenTUI.
       ...project("examples/ui", "examples/ui", isNode && uiTestsEnabled, {

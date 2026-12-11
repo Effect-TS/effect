@@ -47,7 +47,7 @@ export const TableDemo = Html.component({
                         h.td.children(
                           h.button
                             .class("cell-button")
-                            .children(statuses[index % 3]!)
+                            .children(statuses[index % 3])
                         ),
                         h.td
                           .class("amount")
