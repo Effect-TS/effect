@@ -100,6 +100,7 @@ import { still } from "../internal/frames.ts"
 import * as globalEvents from "../internal/globalEvents.ts"
 import { ownEvents } from "../internal/ownEvents.ts"
 import { type Control, controls } from "../internal/testFocus.ts"
+import { fakes } from "../internal/testFrames.ts"
 import * as HtmlLocator from "./HtmlLocator.ts"
 import type * as HtmlScene from "./HtmlScene.ts"
 import * as TestAnimationFrames from "./TestAnimationFrames.ts"
@@ -836,7 +837,7 @@ const start = (start: Play.Start, caller: Function) =>
           keys,
           focus,
           // `TestAnimationFrames.make` returns the source and its control as one object.
-          frames: "fire" in source ? source as TestAnimationFrames.TestAnimationFrames : undefined,
+          frames: fakes.has(source) ? source as typeof source & TestAnimationFrames.TestAnimationFrames : undefined,
           testHost
         }),
         Effect.provideService(Renderer.Renderer, { host: htmlHost(testHost.host) }),

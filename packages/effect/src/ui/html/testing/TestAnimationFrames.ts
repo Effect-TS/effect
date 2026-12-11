@@ -47,6 +47,7 @@ import * as Context from "../../../Context.ts"
 import * as Effect from "../../../Effect.ts"
 import * as Layer from "../../../Layer.ts"
 import * as HtmlSubscription from "../HtmlSubscription.ts"
+import { fakes } from "../internal/testFrames.ts"
 
 /**
  * The `TestAnimationFrames` service: the fake's control.
@@ -93,7 +94,7 @@ export const make = ():
 {
   const listeners = new Set<{ readonly listener: (time: number) => void }>()
   let now = 0
-  return {
+  const frames: HtmlSubscription.AnimationFrames & TestAnimationFrames = {
     now: () => now,
     listen: (listener) => {
       const entry = { listener }
@@ -114,6 +115,8 @@ export const make = ():
       return ran
     }
   }
+  fakes.add(frames)
+  return frames
 }
 
 /**

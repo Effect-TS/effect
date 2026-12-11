@@ -1035,6 +1035,20 @@ describe("HtmlPlay", () => {
     )
   })
 
+  it.effect("frame steps refuse an AnimationFrames that TestAnimationFrames didn't make, without calling its fire", () => {
+    let fired = 0
+    const foreign = { now: () => 0, listen: () => () => {}, fire: () => void fired++ }
+    return Effect.gen(function*() {
+      const p = yield* HtmlPlay.make(Drift, {})
+      const exit = yield* Effect.exit(p.frame())
+      assert.match(
+        Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
+        /HtmlPlay.frame: frames can't be fired, as the AnimationFrames provided isn't a TestAnimationFrames/
+      )
+      assert.strictEqual(fired, 0)
+    }).pipe(Effect.provideService(HtmlSubscription.AnimationFrames, foreign), play)
+  })
+
   it.effect("a frame no handler turns into a message is ignored", () =>
     Effect.gen(function*() {
       const p = yield* HtmlPlay.make(Drift, {})
