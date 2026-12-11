@@ -1,7 +1,7 @@
 import { Note, NoteResults, NoteSort } from "#domain/Note"
 import { Notes } from "#notes/services/Notes"
 import { Effect, Schema } from "effect"
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from "effect/http"
 
 const notesJson = HttpServerResponse.schemaJson(Schema.Array(Note))
 const noteJson = HttpServerResponse.schemaJson(Note)
@@ -53,7 +53,7 @@ export const NotesApi = HttpRouter.addAll([
     }).pipe(
       Effect.catchTag(
         "NoteNotFound",
-        () => Effect.succeed(HttpServerResponse.empty({ status: 404 }))
+        () => Effect.succeed(HttpServerResponse.empty({ status: HttpStatus.fromLiteral("NotFound") }))
       )
     )
   ),
@@ -69,7 +69,10 @@ export const NotesApi = HttpRouter.addAll([
     }).pipe(
       Effect.catchTag(
         "NoteSaveError",
-        (error) => Effect.succeed(HttpServerResponse.text(error.reason, { status: 422 }))
+        (error) =>
+          Effect.succeed(
+            HttpServerResponse.text(error.reason, { status: HttpStatus.fromLiteral("UnprocessableEntity") })
+          )
       )
     )
   )
