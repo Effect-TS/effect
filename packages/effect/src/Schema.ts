@@ -14504,6 +14504,8 @@ const CryptoJsonWebKey = Struct({
   dp: CryptoJsonWebKeyMember,
   dq: CryptoJsonWebKeyMember,
   qi: CryptoJsonWebKeyMember,
+  pub: CryptoJsonWebKeyMember,
+  priv: CryptoJsonWebKeyMember,
   oth: optionalKey(ArraySchema(Struct({
     r: CryptoJsonWebKeyMember,
     d: CryptoJsonWebKeyMember,

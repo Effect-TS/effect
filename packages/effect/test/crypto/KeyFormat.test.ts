@@ -172,14 +172,87 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      assertReason(yield* Effect.flip(KeyFormat.encode(KeyFormat.jwk, privateKey)), "Unsupported", "encode")
+      for (const algorithm of [Signature.mlDsa44, Signature.mlDsa65, Signature.mlDsa87] as const) {
+        const algName = `ML-DSA-${algorithm.parameterSet}`
+        const pairPrivate = yield* Signature.privateKey(algorithm, mlDsa44Seed)
+        const pairPublic = yield* (yield* Signature.Signature).publicKeyOf(pairPrivate)
+        const encodedPub = Base64Url.encode(yield* Signature.toBytes(pairPublic))
+        const encodedPriv = Base64Url.encode(mlDsa44Seed)
+        const pubJwk = yield* KeyFormat.encode(KeyFormat.jwk, pairPublic)
+        const privJwk = yield* KeyFormat.encode(KeyFormat.jwk, pairPrivate)
+        assert.deepStrictEqual(pubJwk, { kty: "AKP", alg: algName, pub: encodedPub })
+        assert.deepStrictEqual(privJwk, { kty: "AKP", alg: algName, pub: encodedPub, priv: encodedPriv })
+        assert.deepStrictEqual(
+          yield* Signature.toBytes(yield* KeyFormat.decodePublic(KeyFormat.jwk, algorithm, pubJwk)),
+          yield* Signature.toBytes(pairPublic)
+        )
+        assert.deepStrictEqual(
+          yield* Signature.toBytes(yield* KeyFormat.decodePrivate(KeyFormat.jwk, algorithm, privJwk)),
+          mlDsa44Seed
+        )
+      }
+
+      const publicJwk = yield* KeyFormat.encode(KeyFormat.jwk, publicKey)
+      const privateJwk = yield* KeyFormat.encode(KeyFormat.jwk, privateKey)
+      const encodedPub = Base64Url.encode(yield* Signature.toBytes(publicKey))
+      const encodedPriv = Base64Url.encode(mlDsa44Seed)
+      const decoratedPublicJwk = { ...publicJwk, use: "sig", kid: "k1", key_ops: ["verify"], ext: true }
+      assert.deepStrictEqual(
+        yield* Signature.toBytes(yield* KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, decoratedPublicJwk)),
+        yield* Signature.toBytes(publicKey)
+      )
+      assert.deepStrictEqual(
+        yield* KeyFormat.encode(KeyFormat.jwk, publicKey).pipe(Effect.provide(unreachable)),
+        publicJwk
+      )
+      const cryptoPair = yield* Effect.promise(() =>
+        globalThis.crypto.subtle.generateKey({ name: "ML-DSA-44" }, true, ["sign", "verify"]) as Promise<CryptoKeyPair>
+      )
+      const cryptoPublicJwk = yield* KeyFormat.encode(
+        KeyFormat.jwk,
+        yield* Signature.publicKeyFromCryptoKey(Signature.mlDsa44, cryptoPair.publicKey)
+      )
+      assert.deepStrictEqual(Object.keys(cryptoPublicJwk).sort(), ["alg", "kty", "pub"])
+      assert.strictEqual(cryptoPublicJwk.kty, "AKP")
+      assert.strictEqual(cryptoPublicJwk.alg, "ML-DSA-44")
       assertReason(
-        yield* Effect.flip(
-          KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, { kty: "AKP", alg: "ML-DSA-44", pub: "" } as never)
-        ),
-        "Unsupported",
+        yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, privateJwk)),
+        "InvalidKey",
         "decodePublic"
       )
+      for (
+        const badPublic of [
+          { kty: "AKP", pub: encodedPub },
+          { ...publicJwk, alg: "ML-DSA-65" },
+          { ...publicJwk, kty: "OKP" },
+          { ...publicJwk, crv: "Ed25519" },
+          { kty: "AKP", alg: "ML-DSA-44" }
+        ] satisfies ReadonlyArray<KeyFormat.JsonWebKey>
+      ) {
+        assertReason(
+          yield* Effect.flip(KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, badPublic)),
+          "InvalidKey",
+          "decodePublic"
+        )
+      }
+      const otherPublic = yield* (yield* Signature.Signature).publicKeyOf(
+        yield* Signature.privateKey(Signature.mlDsa44, new Uint8Array(32).fill(9))
+      )
+      for (
+        const badPrivate of [
+          publicJwk,
+          { kty: "AKP", alg: "ML-DSA-44", priv: encodedPriv },
+          { kty: "AKP", pub: encodedPub, priv: encodedPriv },
+          { ...privateJwk, alg: "ML-DSA-65" },
+          { ...privateJwk, pub: Base64Url.encode(yield* Signature.toBytes(otherPublic)) }
+        ] satisfies ReadonlyArray<KeyFormat.JsonWebKey>
+      ) {
+        assertReason(
+          yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.jwk, Signature.mlDsa44, badPrivate)),
+          "InvalidKey",
+          "decodePrivate"
+        )
+      }
     }).pipe(Effect.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))))
 
   it.effect("rejects malformed DER and keys for another algorithm", () =>

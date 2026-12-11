@@ -60,6 +60,13 @@ describe("Jwk", () => {
     expect(Jwk.importPublic({ kty: "EC", crv: "P-256", x: "", y: "" }, "ES256")).type.toBe<
       Effect.Effect<Jwk.PublicKey, JoseError.JoseError>
     >()
+    expect(Jwk.importPublic({ kty: "AKP", alg: "ML-DSA-44", pub: "" }, "ML-DSA-44")).type.toBe<
+      Effect.Effect<Jwk.PublicKey, JoseError.JoseError>
+    >()
+    expect(Jwk.importPublic).type.not.toBeCallableWith({ kty: "AKP", pub: "" }, "ML-DSA-44")
+    expect(Jwk.importPublic).type.not.toBeCallableWith({ kty: "AKP", alg: "ML-DSA-44", pub: "", priv: "" }, "ML-DSA-44")
+    expect(Jwk.importPrivate(Redacted.make({ kty: "AKP", alg: "ML-DSA-65", pub: "", priv: "" }), "ML-DSA-65")).type
+      .toBe<Effect.Effect<Jwk.PrivateKey, JoseError.JoseError>>()
     expect(Jwk.importPkcs8(Redacted.make(payload), "ES256")).type.toBe<
       Effect.Effect<Jwk.PrivateKey, JoseError.JoseError>
     >()
