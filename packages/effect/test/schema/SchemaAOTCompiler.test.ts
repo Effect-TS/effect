@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Schema, SchemaAST, SchemaParser } from "effect"
+import { Exit, Schema, SchemaAST, SchemaParser } from "effect"
 import * as CompilerRegistry from "effect/internal/schema/compilerRegistry"
 import * as SchemaAOTCompiler from "effect/schema/SchemaAOTCompiler"
 import * as SchemaTransformation from "effect/SchemaTransformation"
@@ -261,6 +261,229 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
 
     const guard = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["is"] }])
     assert.include(guard, "if(!(\"required\" in i))return false")
+  })
+
+  it("inlines built-in representations and primitive unions while keeping unknown checks on K", () => {
+    const schema = Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.Finite,
+      rowKind: Schema.optional(Schema.Literals(["primary", "secondary"])),
+      sha256: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)))),
+      annotatedInt: Schema.Number.check(Schema.isInt().annotate({ expected: "custom" }).abort())
+    })
+    const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode", "is"] }])
+    assert.include(source, "Number.isFinite(")
+    assert.include(source, "Number.isSafeInteger(")
+    assert.include(source, "new RegExp(")
+    assert.notInclude(source, "U(C[")
+    assert.notInclude(source, "K(C[")
+
+    const custom = Schema.Struct({
+      value: Schema.Number.check(
+        Schema.makeFilter<number>((n) => Number.isSafeInteger(n) && n > 0, {
+          representation: { id: "test/positiveInt", payload: null }
+        })
+      )
+    })
+    const customSource = SchemaAOTCompiler.compile([{ ast: custom.ast, operations: ["is"] }])
+    assert.include(customSource, "K(C[")
+  })
+
+  it("runs generated checks using built-in representation identities", async () => {
+    let runs = 0
+    const integer = Schema.makeFilter<number>((value) => {
+      runs++
+      return Number.isSafeInteger(value)
+    }, { representation: { id: "effect/schema/isInt", payload: null } })
+    const schema = Schema.Struct({
+      int: Schema.Number.check(integer.annotate({ expected: "an integer" }).abort()),
+      finite: Schema.Finite,
+      positive: Schema.Number.check(Schema.isGreaterThan(0)),
+      bounded: Schema.Number.check(Schema.isGreaterThanOrEqualTo(-5).and(Schema.isLessThanOrEqualTo(9))),
+      less: Schema.Number.check(Schema.isLessThan(10)),
+      lessOrEqual: Schema.Number.check(Schema.isLessThanOrEqualTo(10)),
+      label: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+      items: Schema.Array(Schema.String).check(Schema.isBetweenLength(1, 3)),
+      global: Schema.String.check(Schema.isPattern(/^ab$/gu)),
+      sticky: Schema.String.check(Schema.isPattern(/ab/yu)),
+      optional: Schema.optional(Schema.NullOr(Schema.Number.check(integer)))
+    })
+    const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
+    const source = SchemaAOTCompiler.compile(targets)
+    assert.notInclude(source, "K(C[")
+    assert.notInclude(source, "U(C[")
+    const install = await compileInstaller(...targets)
+    install()
+
+    const guard = SchemaParser.is(schema)
+    const decode = SchemaParser.decodeUnknownExit(schema)
+    const input = {
+      int: -1,
+      finite: 0,
+      positive: 1,
+      bounded: -5,
+      less: NaN,
+      lessOrEqual: NaN,
+      label: "abc",
+      items: ["a"],
+      global: "ab",
+      sticky: "ab",
+      optional: null
+    }
+    for (let i = 0; i < 2; i++) {
+      assert.strictEqual(guard(input), true)
+      const result = decode(input)
+      assert(Exit.isSuccess(result))
+      assert.deepStrictEqual(result.value, input)
+    }
+    assert.strictEqual(runs, 0)
+    for (
+      const invalid of [
+        { ...input, int: 1.5 },
+        { ...input, finite: Infinity },
+        { ...input, positive: 0 },
+        { ...input, bounded: -6 },
+        { ...input, bounded: 10 },
+        { ...input, less: 10 },
+        { ...input, lessOrEqual: 11 },
+        { ...input, label: "a" },
+        { ...input, label: "abcdef" },
+        { ...input, items: [] },
+        { ...input, items: ["a", "b", "c", "d"] },
+        { ...input, global: "ac" },
+        { ...input, sticky: "xab" },
+        { ...input, optional: 1.5 }
+      ]
+    ) {
+      assert.strictEqual(guard(invalid), false)
+      assert(Exit.isFailure(decode(invalid)))
+      assert(Exit.isSuccess(decode(invalid, { disableChecks: true })))
+    }
+  })
+
+  it("retains runtime checks for unsupported representations", async () => {
+    const annotations: Array<Schema.Annotations.Filter> = [
+      {},
+      { representation: { id: "test/positive", payload: null } },
+      { representation: { id: "effect/schema/isInt", payload: {} } },
+      { representation: { id: "effect/schema/isFinite", payload: false } },
+      { representation: { id: "effect/schema/isGreaterThan", payload: { exclusiveMinimum: "0" } } },
+      { representation: { id: "effect/schema/isGreaterThanOrEqualTo", payload: { minimum: Infinity } } },
+      { representation: { id: "effect/schema/isLessThan", payload: {} } },
+      { representation: { id: "effect/schema/isLessThanOrEqualTo", payload: { maximum: NaN } } },
+      { representation: { id: "effect/schema/isInt", payload: null, schemas: [Schema.Number.ast] } },
+      { representation: { id: "effect/schema/isMinLength", payload: { minLength: 1 } } }
+    ]
+    for (const metadata of annotations) {
+      const schema = Schema.Number.check(Schema.makeFilter<number>((value) => value > 0, metadata))
+      const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
+      const install = await compileInstaller(...targets)
+      install()
+      assert.strictEqual(SchemaParser.is(schema)(1), true)
+      assert.strictEqual(SchemaParser.is(schema)(-1), false)
+      assert(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)(1)))
+      assert(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)(-1)))
+    }
+
+    const stringAnnotations: Array<Schema.Annotations.Filter> = [
+      { representation: { id: "effect/schema/isMinLength", payload: { minLength: 0.5 } } },
+      { representation: { id: "effect/schema/isMaxLength", payload: { maxLength: -1 } } },
+      { representation: { id: "effect/schema/isBetweenLength", payload: { minimum: 1 } } },
+      { representation: { id: "effect/schema/isPattern", payload: { source: "[", flags: "u" } } },
+      { representation: { id: "effect/schema/isPattern", payload: { source: "a", flags: "gg" } } },
+      { representation: { id: "effect/schema/isPattern", payload: { source: "a", flags: "ig" } } },
+      { representation: { id: "effect/schema/isPattern", payload: { source: 1, flags: "" } } }
+    ]
+    for (const metadata of stringAnnotations) {
+      const schema = Schema.String.check(Schema.makeFilter<string>((value) => value === "ok", metadata))
+      const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
+      const install = await compileInstaller(...targets)
+      install()
+      assert.strictEqual(SchemaParser.is(schema)("ok"), true)
+      assert.strictEqual(SchemaParser.is(schema)("bad"), false)
+      assert(Exit.isSuccess(SchemaParser.decodeUnknownExit(schema)("ok")))
+      assert(Exit.isFailure(SchemaParser.decodeUnknownExit(schema)("bad")))
+    }
+  })
+
+  it("uses the current representation and retains mixed custom check groups", async () => {
+    const removed = Schema.Number.check(Schema.isInt().annotate({ representation: undefined }))
+    const renamed = Schema.Number.check(Schema.isInt({ representation: { id: "test/integer", payload: null } }))
+    const mixed = Schema.Number.check(Schema.isInt().and(Schema.makeFilter<number>((value) => value > 0)))
+    for (const schema of [removed, renamed, mixed]) {
+      const targets = [{ ast: schema.ast, operations: ["decode", "is"] }] as const
+      assert.include(SchemaAOTCompiler.compile(targets), "K(C[")
+      const install = await compileInstaller(...targets)
+      install()
+      assert.strictEqual(SchemaParser.is(schema)(1), true)
+      assert.strictEqual(SchemaParser.is(schema)(1.5), false)
+    }
+    assert.strictEqual(SchemaParser.is(mixed)(-1), false)
+  })
+
+  it("preserves literal lookup behavior for duplicates, NaN, symbols, and empty unions", async () => {
+    const token = Symbol("token")
+    const cases = [
+      {
+        schema: Schema.Union([
+          Schema.Enum({ first: 1, duplicate: 1, shared: 2 }),
+          Schema.Literal(2)
+        ], { mode: "oneOf" }),
+        valid: [1],
+        invalid: [2, 3]
+      },
+      {
+        schema: Schema.Union([Schema.Literal(1), Schema.Literal(1), Schema.UniqueSymbol(token)]),
+        valid: [1, token],
+        invalid: [NaN, 2, Symbol("token")]
+      },
+      { schema: Schema.Union([]), valid: [], invalid: [undefined, null, 0, ""] }
+    ]
+    for (const { invalid, schema, valid } of cases) {
+      const install = await compileInstaller({ ast: schema.ast, operations: ["decode", "is"] })
+      install()
+      const guard = SchemaParser.is(schema)
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      for (const input of valid) {
+        assert.strictEqual(guard(input), true)
+        const result = decode(input)
+        assert(Exit.isSuccess(result))
+        assert.deepStrictEqual(result.value, input)
+      }
+      for (const input of invalid) {
+        assert.strictEqual(guard(input), false)
+        assert(Exit.isFailure(decode(input)))
+      }
+    }
+  })
+
+  it("preserves enum aliases, mixed values, empty enums, and unions with other primitives", async () => {
+    for (
+      const values of [{ open: "open", alias: "open", zero: 0, negative: -1 }, { a: 1, b: 2, c: 3, d: 4, e: 5 }, {}]
+    ) {
+      const enumeration = Schema.Enum(values)
+      const schema = Schema.Struct({ value: enumeration, mixed: Schema.Union([enumeration, Schema.Boolean]) })
+      const install = await compileInstaller({ ast: schema.ast, operations: ["decode", "is"] })
+      install()
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const guard = SchemaParser.is(schema)
+      for (const value of Object.values(values)) {
+        for (const mixed of [value, true, false]) {
+          const input = { value, mixed }
+          const result = decode(input)
+          assert(Exit.isSuccess(result))
+          assert.deepStrictEqual(result.value, input)
+          assert.strictEqual(guard(input), true)
+        }
+      }
+      for (const value of ["absent", NaN, undefined, null, false]) {
+        const input = { value, mixed: true }
+        assert(Exit.isFailure(decode(input)))
+        assert.strictEqual(guard(input), false)
+      }
+    }
   })
 
   it("runs generated decoders without dynamic code generation", () => {

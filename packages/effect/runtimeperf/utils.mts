@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { aggregate } from "./stats.mts"
@@ -21,7 +21,9 @@ export const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
 
 export const writeJson = (path, value) => {
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`)
+  renameSync(temporary, path)
 }
 
 export const sha256 = (value) => createHash("sha256").update(value).digest("hex")
@@ -73,6 +75,11 @@ export const parseArgs = (args, { compare = false } = {}) => {
     base: "HEAD",
     head: "worktree",
     failOnRegression: false,
+    quick: false,
+    list: false,
+    preset: undefined,
+    fromReport: undefined,
+    status: undefined,
     help: false
   }
   const valueOptions = new Map([
@@ -83,12 +90,19 @@ export const parseArgs = (args, { compare = false } = {}) => {
     ["--family", "family"],
     ["--implementation", "implementation"],
     ["--base", "base"],
-    ["--head", "head"]
+    ["--head", "head"],
+    ["--preset", "preset"],
+    ["--from-report", "fromReport"],
+    ["--status", "status"]
   ])
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (arg === "--help" || arg === "-h") {
       options.help = true
+    } else if (arg === "--quick") {
+      options.quick = true
+    } else if (arg === "--list") {
+      options.list = true
     } else if (arg === "--fail-on-regression" && compare) {
       options.failOnRegression = true
     } else if (valueOptions.has(arg)) {
@@ -114,6 +128,17 @@ export const parseArgs = (args, { compare = false } = {}) => {
       options[key] = value
     }
   }
+  if (options.quick && options.failOnRegression) {
+    throw new Error("--quick produces preliminary results; use a full run with --fail-on-regression")
+  }
+  if (options.status !== undefined) {
+    if (options.fromReport === undefined) throw new Error("--status requires --from-report")
+    if (
+      !options.status.split(",").every((status) =>
+        ["all", "improvement", "regression", "inconclusive", "unfinished"].includes(status)
+      )
+    ) throw new Error("Unknown report status")
+  }
   return options
 }
 
@@ -124,6 +149,10 @@ export const loadRegistry = () => {
       fixtureGroup.cases.map((runtimeCase) => ({
         ...fixtureGroup.defaults,
         ...runtimeCase,
+        prepare: fixtureGroup.prepare,
+        presets: Object.entries(suite.presets ?? {})
+          .filter(([, selectors]) => selectors.includes(runtimeCase.name) || selectors.includes(runtimeCase.scenario))
+          .map(([name]) => name),
         suite: suite.name,
         target: `${suite.name}/${runtimeCase.name}`,
         fixturePath: resolve(runtimeperfDir, fixtureGroup.file)
@@ -135,6 +164,17 @@ export const loadRegistry = () => {
 
 export const selectFixtures = (fixtures, options, { effectOnly = false } = {}) => {
   let selected = fixtures
+  if (options.fromReport !== undefined) {
+    const path = resolveReportPath(options.fromReport)
+    const report = readJson(path)
+    const targets = reportTargets(report, options.status)
+    const missing = [...targets].filter((target) => !fixtures.some((fixture) => fixture.target === target))
+    if (missing.length > 0) throw new Error(`Report cases no longer exist: ${missing.join(", ")}`)
+    selected = selected.filter((fixture) => targets.has(fixture.target))
+  }
+  if (options.preset !== undefined) {
+    selected = selected.filter((fixture) => fixture.presets?.includes(options.preset))
+  }
   if (options.target !== undefined) {
     selected = selected.filter((fixture) =>
       fixture.suite === options.target ||
@@ -161,9 +201,9 @@ export const selectFixtures = (fixtures, options, { effectOnly = false } = {}) =
 }
 
 export const resolveDefaults = (config, options) => ({
-  rounds: options.rounds ?? config.defaults.rounds,
-  timeMs: options.timeMs ?? config.defaults.timeMs,
-  warmupTimeMs: options.warmupTimeMs ?? config.defaults.warmupTimeMs,
+  rounds: options.rounds ?? (options.quick ? 3 : config.defaults.rounds),
+  timeMs: options.timeMs ?? (options.quick ? 100 : config.defaults.timeMs),
+  warmupTimeMs: options.warmupTimeMs ?? (options.quick ? 100 : config.defaults.warmupTimeMs),
   targetBatchTimeNs: config.defaults.targetBatchTimeNs,
   maxBatchSize: config.defaults.maxBatchSize,
   bootstrapIterations: config.defaults.bootstrapIterations,
@@ -172,52 +212,68 @@ export const resolveDefaults = (config, options) => ({
   maxRegressionPercent: config.defaults.maxRegressionPercent
 })
 
-export const runWorker = (workerArgs) => {
-  const result = spawnSync(process.execPath, [workerPath, ...workerArgs], {
-    cwd: effectDir,
-    encoding: "utf8",
-    maxBuffer: 10 * 1024 * 1024
-  })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`${result.stderr || result.stdout}`.trim())
+export const resolveReportPath = (path) =>
+  existsSync(resolve(repoRoot, path))
+    ? resolve(repoRoot, path)
+    : resolve(path)
+
+export const reportTargets = (report, statuses = "all") => {
+  if (!Array.isArray(report.results)) throw new Error("Invalid runtimeperf report: missing results")
+  const completed = new Map(report.results.map((result) => [result.fixture.target, result]))
+  const planned = report.selectedTargets ?? [...completed.keys()]
+  const wanted = new Set(statuses.split(","))
+  if ([...wanted].some((status) => status !== "all" && status !== "unfinished") && report.kind !== "comparison") {
+    throw new Error("Comparison statuses require a comparison report")
   }
-  try {
-    return JSON.parse(result.stdout)
-  } catch {
-    throw new Error(`Worker returned invalid JSON: ${result.stdout}`)
+  return new Set(planned.filter((target) => {
+    const result = completed.get(target)
+    return wanted.has("all") || (result === undefined
+      ? wanted.has("unfinished")
+      : wanted.has(result.comparison?.status))
+  }))
+}
+
+export const selectionMetadata = (options) => ({
+  tier: options.tier ?? null,
+  family: options.family ?? null,
+  implementation: options.implementation ?? null,
+  preset: options.preset ?? null,
+  fromReport: options.fromReport === undefined ? null : resolveReportPath(options.fromReport),
+  status: options.status ?? null
+})
+
+export const printPlan = (selected, defaults, options, comparison = false) => {
+  const sides = comparison ? 2 : 1
+  const measurements = selected.length * sides * defaults.rounds
+  const workers = selected.length * sides * (defaults.rounds + 1)
+  const preparationRuns =
+    new Set(selected.filter((fixture) => fixture.prepare).map((fixture) => fixture.fixturePath)).size * sides
+  const budgetMs = measurements * (defaults.timeMs + defaults.warmupTimeMs)
+  process.stderr.write(
+    `${options.quick ? "PRELIMINARY quick run" : "Full run"}: ${selected.length} cases, ${defaults.rounds} rounds, ` +
+      `${workers} workers, ${preparationRuns} preparations.\n` +
+      `Warmup + measurement budget: ${(budgetMs / 1000).toFixed(1)}s; startup, preparation and analysis add time.\n`
+  )
+  if (options.list) {
+    printTable(
+      ["case", "family", "implementation", "presets"],
+      selected.map((fixture) => [
+        fixture.target,
+        fixture.family,
+        fixture.implementation,
+        fixture.presets.join(", ")
+      ])
+    )
   }
 }
 
-export const calibrateFixture = (fixture, defaults, fixturePath = fixture.fixturePath) =>
-  runWorker([
-    "--mode",
-    "calibrate",
-    "--fixture",
-    fixturePath,
-    "--export",
-    fixture.export,
-    "--target-batch-time-ns",
-    String(defaults.targetBatchTimeNs),
-    "--max-batch-size",
-    String(defaults.maxBatchSize)
-  ])
-
-export const measureFixture = (fixture, defaults, batchSize, fixturePath = fixture.fixturePath) =>
-  runWorker([
-    "--mode",
-    "measure",
-    "--fixture",
-    fixturePath,
-    "--export",
-    fixture.export,
-    "--batch-size",
-    String(batchSize),
-    "--time-ms",
-    String(defaults.timeMs),
-    "--warmup-time-ms",
-    String(defaults.warmupTimeMs)
-  ])
+export const commonUsage = `  --quick              Preliminary profile: 3 rounds, 100 ms measurement, 100 ms warmup
+  --list               Show selected cases and budget without running workers
+  --preset <name>      Select a suite's named subset
+  --from-report <path> Rerun a report's selection with fresh measurements and current refs
+  --status <statuses>  Comma-separated: all, regression, inconclusive, improvement, unfinished
+  --implementation <name>
+`
 
 export const aggregateMeasurements = (measurements) => aggregate(measurements.map((item) => item.nsPerOp))
 
@@ -241,11 +297,12 @@ export const coverageSummary = (fixtures) => ({
   ].sort()
 })
 
-export const formatNs = (value) => value < 1_000
-  ? value.toFixed(1)
-  : value < 1_000_000
-  ? `${(value / 1_000).toFixed(2)}µs`
-  : `${(value / 1_000_000).toFixed(2)}ms`
+export const formatNs = (value) =>
+  value < 1_000
+    ? value.toFixed(1)
+    : value < 1_000_000
+    ? `${(value / 1_000).toFixed(2)}µs`
+    : `${(value / 1_000_000).toFixed(2)}ms`
 
 export const printTable = (headers, rows) => {
   const textRows = rows.map((row) => row.map(String))

@@ -1,3 +1,4 @@
+import * as Predicate from "../../Predicate.ts"
 import type { CompiledDecoder } from "../../schema/SchemaCompiler.ts"
 import type { runtime } from "../../schema/SchemaCompiler/runtime.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
@@ -176,6 +177,7 @@ type Emitter = {
   readonly unionHelpers: Map<SchemaAST.Union, string>
   readonly bindings: Array<Binding>
   readonly constantIndexes: Map<unknown, number>
+  readonly regexConstants: Map<string, RegExp>
   next: number
 }
 
@@ -234,44 +236,203 @@ export const shouldCompileParser = (ast: SchemaAST.AST, local = false): boolean 
   }
 }
 
-const lookupMemberValues = (ast: SchemaAST.AST): ReadonlyArray<unknown> | undefined => {
-  if (ast.checks !== undefined || getEncodingChecks(ast) !== undefined || ast.encoding !== undefined) return undefined
+const literalReferences = (ast: SchemaAST.AST, path: string): Map<unknown, string> | undefined => {
   switch (ast._tag) {
     case "Null":
-      return [null]
+      return new Map([[null, "null"]])
     case "Undefined":
-      return [undefined]
+      return new Map([[undefined, "void 0"]])
     case "Literal":
-      return [ast.literal]
+      return new Map([[ast.literal, `${path}.literal`]])
     case "UniqueSymbol":
-      return [ast.symbol]
-    case "Enum":
-      return [...new Set(ast.enums.map((entry) => entry[1]))]
-    default:
-      return undefined
-  }
-}
-
-const lookupMemberReferences = (ast: SchemaAST.AST, path: string): ReadonlyArray<string> => {
-  switch (ast._tag) {
-    case "Null":
-      return ["null"]
-    case "Undefined":
-      return ["void 0"]
-    case "Literal":
-      return [`${path}.literal`]
-    case "UniqueSymbol":
-      return [`${path}.symbol`]
+      return new Map([[ast.symbol, `${path}.symbol`]])
     case "Enum": {
       const references = new Map<unknown, string>()
       ast.enums.forEach((entry, index) => {
         if (!references.has(entry[1])) references.set(entry[1], `${path}.enums[${index}][1]`)
       })
-      return [...references.values()]
+      return references
     }
     default:
-      throw new Error(`Unsupported lookup member: ${ast._tag}`)
+      return undefined
   }
+}
+
+const emitLiterals = (
+  references: ReadonlyMap<unknown, string>,
+  input: string,
+  emitter: Emitter,
+  useComparisons = true
+): string => {
+  if (useComparisons && !references.has(NaN) && references.size > 0 && references.size <= 4) {
+    return [...references].map(([value, reference]) =>
+      `${input}===${value === null ? "null" : value === undefined ? "void 0" : constant(emitter, value, reference)}`
+    ).join("||")
+  }
+  const values = constant(emitter, new Set(references.keys()), `new Set([${[...references.values()].join(",")}])`)
+  return `${values}.has(${input})`
+}
+
+type InlineCheck = (input: string, emitter: Emitter) => string
+
+const getInlineCheck = (check: SchemaAST.Check<any>, astTag: SchemaAST.AST["_tag"]): InlineCheck | undefined => {
+  if (check._tag === "FilterGroup") return getInlineChecks(check.checks, astTag)
+  const representation = check.annotations?.representation
+  if (representation === undefined || (representation.schemas?.length ?? 0) !== 0) return undefined
+  const { id, payload } = representation
+  const number = astTag === "Number"
+  const length = astTag === "String" || astTag === "Arrays"
+  // Built-in identities declare the filter's behavior, just as they do for
+  // schema source generation. Defer emission until every check is supported.
+  switch (id) {
+    case "effect/schema/isFinite":
+      return number && payload === null ? (input) => `Number.isFinite(${input})` : undefined
+    case "effect/schema/isInt":
+      return number && payload === null ? (input) => `Number.isSafeInteger(${input})` : undefined
+    case "effect/schema/isGreaterThan":
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMinimum) &&
+          Number.isFinite(payload.exclusiveMinimum)
+        ? (input) => `(${input}>${payload.exclusiveMinimum})`
+        : undefined
+    case "effect/schema/isGreaterThanOrEqualTo":
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
+          Number.isFinite(payload.minimum)
+        ? (input) => `(${input}>=${payload.minimum})`
+        : undefined
+    case "effect/schema/isLessThan":
+      // Order.Number places NaN below finite numbers; negate the opposite comparison to preserve that order.
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.exclusiveMaximum) &&
+          Number.isFinite(payload.exclusiveMaximum)
+        ? (input) => `!(${input}>=${payload.exclusiveMaximum})`
+        : undefined
+    case "effect/schema/isLessThanOrEqualTo":
+      return number && Predicate.isObject(payload) && Predicate.isNumber(payload.maximum) &&
+          Number.isFinite(payload.maximum)
+        ? (input) => `!(${input}>${payload.maximum})`
+        : undefined
+    case "effect/schema/isPattern": {
+      if (
+        astTag !== "String" || !Predicate.isObject(payload) || !Predicate.isString(payload.source) ||
+        !Predicate.isString(payload.flags)
+      ) return undefined
+      const { source, flags } = payload
+      try {
+        const pattern = new RegExp(source, flags)
+        if (pattern.source !== source || pattern.flags !== flags) return undefined
+      } catch {
+        return undefined
+      }
+      return (input, emitter) => {
+        const rx = regexConstant(emitter, source, flags)
+        return flags.includes("g") || flags.includes("y")
+          ? `(${rx}.lastIndex=0,${rx}.test(${input}))`
+          : `${rx}.test(${input})`
+      }
+    }
+    case "effect/schema/isMinLength":
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minLength) &&
+          Number.isInteger(payload.minLength) && payload.minLength >= 0
+        ? (input) => `(${input}.length>=${payload.minLength})`
+        : undefined
+    case "effect/schema/isMaxLength":
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.maxLength) &&
+          Number.isInteger(payload.maxLength) && payload.maxLength >= 0
+        ? (input) => `(${input}.length<=${payload.maxLength})`
+        : undefined
+    case "effect/schema/isBetweenLength":
+      return length && Predicate.isObject(payload) && Predicate.isNumber(payload.minimum) &&
+          Number.isInteger(payload.minimum) && payload.minimum >= 0 && Predicate.isNumber(payload.maximum) &&
+          Number.isInteger(payload.maximum) && payload.maximum >= 0
+        ? (input) => `(${input}.length>=${payload.minimum}&&${input}.length<=${payload.maximum})`
+        : undefined
+    default:
+      return undefined
+  }
+}
+
+const getInlineChecks = (checks: SchemaAST.Checks, astTag: SchemaAST.AST["_tag"]): InlineCheck | undefined => {
+  const emitters = checks.map((check) => getInlineCheck(check, astTag))
+  return emitters.every((emit) => emit !== undefined)
+    ? (input, emitter) => emitters.map((emit) => emit(input, emitter)).join("&&")
+    : undefined
+}
+
+const regexConstant = (emitter: Emitter, source: string, flags: string): string => {
+  const cacheKey = `${flags}\0${source}`
+  let cached = emitter.regexConstants.get(cacheKey)
+  if (cached === undefined) {
+    cached = new RegExp(source, flags)
+    emitter.regexConstants.set(cacheKey, cached)
+  }
+  return constant(emitter, cached, `new RegExp(${JSON.stringify(source)},${JSON.stringify(flags)})`)
+}
+
+const emitInlineChecks = (
+  checks: SchemaAST.Checks,
+  input: string,
+  emitter: Emitter,
+  astTag: SchemaAST.AST["_tag"]
+): string | undefined => getInlineChecks(checks, astTag)?.(input, emitter)
+
+const flattenUnionMembers = (
+  ast: SchemaAST.Union,
+  path: string,
+  out: Array<{ readonly ast: SchemaAST.AST; readonly path: string }> = []
+): ReadonlyArray<{ readonly ast: SchemaAST.AST; readonly path: string }> => {
+  for (let i = 0; i < ast.types.length; i++) {
+    const member = ast.types[i]
+    const memberPath = `${path}.types[${i}]`
+    if (
+      ast.options?.mode !== "oneOf" &&
+      member._tag === "Union" &&
+      member.options?.mode !== "oneOf" &&
+      member.checks === undefined &&
+      getEncodingChecks(member) === undefined &&
+      member.encoding === undefined
+    ) {
+      flattenUnionMembers(member, memberPath, out)
+    } else {
+      out.push({ ast: member, path: memberPath })
+    }
+  }
+  return out
+}
+
+const canInlineUnionMember = (ast: SchemaAST.AST, operation: Operation): boolean => {
+  if (ast.encoding !== undefined || getEncodingChecks(ast) !== undefined) return false
+  if (ast.checks !== undefined && getInlineChecks(ast.checks, ast._tag) === undefined) return false
+  return ast._tag === "Enum" ||
+    (ast._tag === "Void" ? operation === "is" : inlineTypePredicate(ast, "i", "ast") !== undefined)
+}
+
+const emitInlineUnionMember = (
+  ast: SchemaAST.AST,
+  input: string,
+  emitter: Emitter,
+  path: string,
+  operation: Operation
+): string => {
+  let base: string
+  switch (ast._tag) {
+    case "Void":
+      base = "true"
+      break
+    case "Literal":
+      base = `${input}===${constant(emitter, ast.literal, `${path}.literal`)}`
+      break
+    case "UniqueSymbol":
+      base = `${input}===${constant(emitter, ast.symbol, `${path}.symbol`)}`
+      break
+    case "Enum": {
+      base = `(${emitLiterals(literalReferences(ast, path)!, input, emitter, operation === "is")})`
+      break
+    }
+    default:
+      base = inlineTypePredicate(ast, input, path)!
+  }
+  if (ast.checks === undefined) return base
+  const checks = emitInlineChecks(ast.checks, input, emitter, ast._tag)!
+  return `(${base}&&((o!==D&&o.disableChecks)||(${checks})))`
 }
 
 function emit(
@@ -285,17 +446,17 @@ function emit(
   const output = emitBase(ast, input, statements, emitter, operation, path)
   const invalid = failureExpression(operation)
   const encodingChecks = getEncodingChecks(ast)
-  const astConstant = ast.checks !== undefined || encodingChecks !== undefined
-    ? constant(emitter, ast, path)
-    : undefined
   if (encodingChecks !== undefined) {
-    statements.push(`if(K(${astConstant},${input},1,o))return ${invalid}`)
+    statements.push(`if(K(${constant(emitter, ast, path)},${input},1,o))return ${invalid}`)
   }
   if (ast.checks === undefined) return operation === "decode" ? output : "true"
   const checked = variable(emitter)
+  const inlineChecks = emitInlineChecks(ast.checks, checked, emitter, ast._tag)
   statements.push(
     `const ${checked}=${output}`,
-    `if(K(${astConstant},${checked},0,o))return ${invalid}`
+    inlineChecks !== undefined
+      ? `if((o===D||!o.disableChecks)&&!(${inlineChecks}))return ${invalid}`
+      : `if(K(${constant(emitter, ast, path)},${checked},0,o))return ${invalid}`
   )
   return operation === "decode" ? checked : "true"
 }
@@ -345,10 +506,22 @@ const emitIndexes = (
   for (let signatureIndex = 0; signatureIndex < ast.indexSignatures.length; signatureIndex++) {
     const signature = ast.indexSignatures[signatureIndex]
     const signaturePath = `${path}.indexSignatures[${signatureIndex}]`
+    const parameter = signature.parameter
+    if (
+      output === undefined &&
+      parameter._tag === "String" &&
+      parameter.checks === undefined &&
+      parameter.encoding === undefined &&
+      (signature.type._tag === "Unknown" || signature.type._tag === "Any") &&
+      signature.type.checks === undefined &&
+      getEncodingChecks(signature.type) === undefined &&
+      signature.type.encoding === undefined
+    ) {
+      continue
+    }
     const keys = variable(emitter)
     const index = variable(emitter)
     const key = variable(emitter)
-    const parameter = signature.parameter
     statements.push(
       `const ${keys}=${indexKeys}?.[${signatureIndex}]??${
         parameter._tag === "String" && parameter.checks === undefined
@@ -414,12 +587,9 @@ const emitBase = (
       )
       return input
     case "Enum": {
-      const values = constant(
-        emitter,
-        new Set(ast.enums.map((entry) => entry[1])),
-        `new Set(${path}.enums.map(entry=>entry[1]))`
-      )
-      statements.push(`if(!${values}.has(${input}))return ${invalid}`)
+      // Small enum comparisons help guards; retain Set lookups when decoding objects.
+      const predicate = emitLiterals(literalReferences(ast, path)!, input, emitter, operation === "is")
+      statements.push(`if(!(${predicate}))return ${invalid}`)
       return input
     }
     case "UniqueSymbol": {
@@ -557,66 +727,72 @@ const emitBase = (
         `if(${indexKeys ?? strict}&&E(${object},${input},${indexKeys ?? "void 0"}))return ${invalid}`
       )
       const output = needsValue ? variable(emitter) : undefined
-      const hasOptional = ast.propertySignatures.some((property) => isOptional(property.type))
-      if (output !== undefined && ast.propertySignatures.length > 0 && !hasOptional) {
-        const properties = ast.propertySignatures.map((property, index) => {
-          const propertyPath = `${path}.propertySignatures[${index}]`
-          const key = propertyKey(emitter, property.name, `${propertyPath}.name`)
-          const outputKey = typeof property.name === "string" && property.name !== "__proto__" ? key : `[${key}]`
-          const value = variable(emitter)
-          if (propertyNeedsPresenceCheck(property.name, property.type)) {
-            statements.push(`if(!(${propertyPresence(input, key, property.name)}))return ${invalid}`)
-          }
-          statements.push(`const ${value}=${input}[${key}]`)
-          return `${outputKey}:${emit(property.type, value, statements, emitter, operation, `${propertyPath}.type`)}`
-        })
-        statements.push(`const ${output}={${properties.join(",")}}`)
-      } else {
-        if (output !== undefined) statements.push(`const ${output}={}`)
-        for (let propertyIndex = 0; propertyIndex < ast.propertySignatures.length; propertyIndex++) {
-          const property = ast.propertySignatures[propertyIndex]
-          const propertyPath = `${path}.propertySignatures[${propertyIndex}]`
-          const key = propertyKey(emitter, property.name, `${propertyPath}.name`)
-          const value = variable(emitter)
-          const propertyStatements: Array<string> = [`const ${value}=${input}[${key}]`]
-          const decoded = emit(property.type, value, propertyStatements, emitter, operation, `${propertyPath}.type`)
-          if (output !== undefined) propertyStatements.push(assignProperty(output, key, decoded, property.name))
-          statements.push(
-            isOptional(property.type)
-              ? `if(${propertyPresence(input, key, property.name)}){${propertyStatements.join(";")}}`
-              : `${
-                propertyNeedsPresenceCheck(property.name, property.type)
-                  ? `if(!(${propertyPresence(input, key, property.name)}))return ${invalid};`
-                  : ""
-              }${propertyStatements.join(";")}`
-          )
+      // Flush before optional fields to preserve output key order.
+      let properties: Array<string> | undefined = needsValue ? [] : undefined
+      for (let propertyIndex = 0; propertyIndex < ast.propertySignatures.length; propertyIndex++) {
+        const property = ast.propertySignatures[propertyIndex]
+        const optional = isOptional(property.type)
+        if (properties !== undefined && optional) {
+          statements.push(`const ${output}={${properties.join(",")}}`)
+          properties = undefined
         }
+        const propertyPath = `${path}.propertySignatures[${propertyIndex}]`
+        const key = propertyKey(emitter, property.name, `${propertyPath}.name`)
+        const value = variable(emitter)
+        const propertyStatements: Array<string> = [`const ${value}=${input}[${key}]`]
+        const decoded = emit(property.type, value, propertyStatements, emitter, operation, `${propertyPath}.type`)
+        if (properties !== undefined) {
+          const outputKey = typeof property.name === "string" && property.name !== "__proto__" ? key : `[${key}]`
+          properties.push(`${outputKey}:${decoded}`)
+        } else if (output !== undefined) {
+          propertyStatements.push(assignProperty(output, key, decoded, property.name))
+        }
+        statements.push(
+          optional
+            ? `if(${propertyPresence(input, key, property.name)}){${propertyStatements.join(";")}}`
+            : `${
+              propertyNeedsPresenceCheck(property.name, property.type)
+                ? `if(!(${propertyPresence(input, key, property.name)}))return ${invalid};`
+                : ""
+            }${propertyStatements.join(";")}`
+        )
       }
+      if (properties !== undefined) statements.push(`const ${output}={${properties.join(",")}}`)
       if (indexKeys !== undefined) emitIndexes(ast, input, output, statements, emitter, operation, path, indexKeys)
       return output ?? input
     }
     case "Union": {
-      const memberValues = ast.types.map(lookupMemberValues)
-      if (memberValues.every((values) => values !== undefined)) {
-        const references = ast.types.map((type, index) => lookupMemberReferences(type, `${path}.types[${index}]`))
-        if (ast.options?.mode !== "oneOf") {
-          const values = constant(emitter, new Set(memberValues.flat()), `new Set([${references.flat().join(",")}])`)
-          statements.push(`if(!${values}.has(${input}))return ${invalid}`)
-        } else {
+      const members = flattenUnionMembers(ast, path)
+      const literals = members.map(({ ast, path }) =>
+        ast.checks === undefined && getEncodingChecks(ast) === undefined && ast.encoding === undefined
+          ? literalReferences(ast, path)
+          : undefined
+      )
+      if (literals.every((values) => values !== undefined)) {
+        const references = new Map<unknown, string>()
+        for (const values of literals) {
+          for (const [value, reference] of values) {
+            if (!references.has(value)) references.set(value, reference)
+          }
+        }
+        if (ast.options?.mode === "oneOf") {
           const counts = new Map<unknown, number>()
-          const valueReferences = new Map<unknown, string>()
-          for (let memberIndex = 0; memberIndex < memberValues.length; memberIndex++) {
-            const values = memberValues[memberIndex]
-            for (let valueIndex = 0; valueIndex < values.length; valueIndex++) {
-              const value = values[valueIndex]
+          for (const values of literals) {
+            for (const value of values.keys()) {
               counts.set(value, (counts.get(value) ?? 0) + 1)
-              if (!valueReferences.has(value)) valueReferences.set(value, references[memberIndex][valueIndex])
             }
           }
-          const entries = [...counts].map(([value, count]) => `[${valueReferences.get(value)},${count}]`)
+          const entries = [...counts].map(([value, count]) => `[${references.get(value)},${count}]`)
           const lookup = constant(emitter, counts, `new Map([${entries.join(",")}])`)
           statements.push(`if(${lookup}.get(${input})!==1)return ${invalid}`)
+        } else {
+          statements.push(`if(!(${emitLiterals(references, input, emitter)}))return ${invalid}`)
         }
+        return input
+      }
+      if (ast.options?.mode !== "oneOf" && members.every((entry) => canInlineUnionMember(entry.ast, operation))) {
+        const checks = members.map((entry) => emitInlineUnionMember(entry.ast, input, emitter, entry.path, operation))
+        statements.push(`if(!(${checks.join("||")}))return ${invalid}`)
         return input
       }
       const candidates = variable(emitter)
@@ -679,6 +855,7 @@ const emitOperation = (ast: SchemaAST.AST, operation: Operation, path = "ast"): 
     unionHelpers: new Map(),
     bindings: [],
     constantIndexes: new Map(),
+    regexConstants: new Map(),
     next: 0
   }
   const output = emit(ast, "i", emitter.statements, emitter, operation, path)
