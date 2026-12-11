@@ -149,10 +149,11 @@ export interface Issued {
  * that last changed the value. `Collected` is a provider's `collects.onChange` for
  * a change in its readers' reports. `Props` is a message from `onPropsChange`;
  * the preceding `PropsChanged` entry records the new props, or the instance's
- * `Mounted` or `Waiting` entry when it adopted a Model saved under other props. `Mount` is an
- * `onMount` result, pointing at its `MountStarted` entry and carrying the
- * mount's name and the args its element last rendered with. `Dispatch` is
- * a message sent from outside the tree, such as `TestHost`'s `root.send`.
+ * `Mounted` or `Waiting` entry when it adopted a Model saved under other props.
+ * `Mount` is an `onMount` result, pointing at its `MountStarted` entry and
+ * carrying the mount's name and the args its element last rendered with.
+ * `Dispatch` is a message sent from outside the tree, such as `TestHost`'s
+ * `root.send`.
  *
  * `Emit`, `Failure`, `Send` and `Shared` name the other instance's path as well as
  * its entry, so a ring buffer that has dropped that entry still says where

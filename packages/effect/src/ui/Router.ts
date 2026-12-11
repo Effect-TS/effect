@@ -1962,10 +1962,10 @@ const routerContext = (router: Router): Context.Context<Services> =>
  * hydration, `init` is replayed for its Commands, but a restored instance
  * skips those marked with `Command.skipOnRestore`. One restored under other
  * props gets `onPropsChange`'s message before it renders. A component's
- * `restore` option in `Component.define` keeps it out of the snapshot, or
- * saves another Model in place of its own. A provider of shared state whose `shares` has `collects`
- * also saves the message its readers' reports last sent, and a restored provider
- * compares their reports with it.
+ * `restore` option in `Component.define` keeps it out of the snapshot, or saves
+ * another Model in place of its own. A provider of shared state whose `shares`
+ * has `collects` also saves the message its readers' reports last sent, and a
+ * restored provider compares their reports with it.
  *
  * A restored query result seeds the cache when its entry is cold, as after a
  * reload: the entry is stored stale, so the first frame shows the data with

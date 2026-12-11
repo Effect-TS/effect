@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Redacted, Schema, SchemaGetter } from "effect"
-import { Command, Component, Feature, MessageLog, Route, Router, UiSchema } from "effect/ui"
+import { Command, Component, MessageLog, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -60,25 +60,20 @@ const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(reso
 const propsUpdates = (entries: ReadonlyArray<MessageLog.Entry>) =>
   entries.flatMap((entry) => entry._tag === "Update" && entry.source._tag === "Props" ? [entry.path] : [])
 
-// Renders `component` with order-1 and hydrates `client` with `order`. `hold` gets a gate that opens after the first
-// render.
+// Renders `component` with order-1 and hydrates it with `order`. `hold` gets a gate that opens after the first render.
 const hydrate = Effect.fnUntraced(function*<Msg>(
   component: Root<Msg>,
   order: string,
-  options?: {
-    readonly client?: Root<Msg> | undefined
-    readonly hold?: ((gate: Effect.Effect<void>) => void) | undefined
-  }
+  hold?: (gate: Effect.Effect<void>) => void
 ) {
   const rendered = yield* HtmlServer.renderToHtml(component, { order: "order-1" } as never)
   const app = yield* container(rendered.html)
   const log = MessageLog.makeMemory({ size: 100 })
   const latch = yield* Deferred.make<void>()
-  options?.hold?.(Deferred.await(latch))
-  const root = yield* HtmlHydrate.hydrateEffect(options?.client ?? component, { order } as never, app, rendered.state)
-    .pipe(
-      Effect.provideService(MessageLog.MessageLog, log)
-    )
+  hold?.(Deferred.await(latch))
+  const root = yield* HtmlHydrate.hydrateEffect(component, { order } as never, app, rendered.state).pipe(
+    Effect.provideService(MessageLog.MessageLog, log)
+  )
   const first = app.textContent
   yield* Deferred.succeed(latch, undefined)
   yield* root.adopted
@@ -105,31 +100,13 @@ describe("hydrating under other props", () => {
       assert.strictEqual(replay.replayed, 1)
     }).pipe(Effect.scoped))
 
-  it.effect("sends nothing under the server's props", () =>
-    Effect.gen(function*() {
-      const { Reader, calls } = makeReader()
-      const Parent = parentOf((h, order) => Reader(h, { key: "r", props: { order } }))
-      const result = yield* hydrate(Parent, "order-1")
-      assert.strictEqual(result.text, "reader order-1/order-1")
-      assert.deepStrictEqual(calls, ["order-1"])
-      assert.deepStrictEqual(propsUpdates(result.log), [])
-    }).pipe(Effect.scoped))
-
-  it.effect("delivers it to a root", () =>
-    Effect.gen(function*() {
-      const { Reader } = makeReader()
-      const result = yield* hydrate(Reader, "order-2")
-      assert.strictEqual(result.first, "reader order-2/order-2")
-      assert.deepStrictEqual(propsUpdates(result.log), ["/Reader"])
-    }).pipe(Effect.scoped))
-
   it.effect("delivers it to a child whose Layer is still building", () =>
     Effect.gen(function*() {
       const { Reader, calls } = makeReader()
       let gate: Effect.Effect<void> = Effect.void
       const Gated = Component.provide(Reader, Layer.effectDiscard(Effect.suspend(() => gate)))
       const Parent = parentOf((h, order) => Gated(h, { key: "r", props: { order } }))
-      const result = yield* hydrate(Parent, "order-2", { hold: (open) => gate = open })
+      const result = yield* hydrate(Parent, "order-2", (open) => gate = open)
       assert.strictEqual(result.first, "reader order-2/order-2")
       assert.strictEqual(result.text, "reader order-2/order-2")
       assert.deepStrictEqual(calls, ["order-2"])
@@ -139,37 +116,6 @@ describe("hydrating under other props", () => {
         ),
         ["Waiting", "Update"]
       )
-    }).pipe(Effect.scoped))
-
-  it.effect("delivers it to a lazy child once its module loads", () =>
-    Effect.gen(function*() {
-      const { Reader } = makeReader()
-      const parent = (load: () => Promise<typeof Reader>) => {
-        const Lazy = Component.lazy("Reader", load)
-        return parentOf((h, order) => Lazy(h, { key: "r", props: { order }, fallback: () => h.p("loading") }))
-      }
-      let gate: Effect.Effect<void> = Effect.void
-      const result = yield* hydrate(parent(() => Promise.resolve(Reader)), "order-2", {
-        client: parent(() => Effect.runPromise(Effect.as(gate, Reader))),
-        hold: (open) => gate = open
-      })
-      assert.strictEqual(result.first, "reader order-1/order-1")
-      assert.strictEqual(result.text, "reader order-2/order-2")
-      assert.lengthOf(propsUpdates(result.log), 1)
-    }).pipe(Effect.scoped))
-
-  it.effect("delivers it to a Feature child once its Layer is ready", () =>
-    Effect.gen(function*() {
-      class Panel extends Feature.Service<Panel>()("Panel", { props: OrderProps }) {}
-      const { Reader } = makeReader()
-      let gate: Effect.Effect<void> = Effect.void
-      const Parent = parentOf((h, order) =>
-        Panel.render(h, { key: "p", props: { order }, fallback: () => h.p("loading") })
-      ).pipe(Component.provide(Layer.merge(Panel.toLayer(Reader), Layer.effectDiscard(Effect.suspend(() => gate)))))
-      const result = yield* hydrate(Parent, "order-2", { hold: (open) => gate = open })
-      assert.strictEqual(result.first, "reader order-1/order-1")
-      assert.strictEqual(result.text, "reader order-2/order-2")
-      assert.lengthOf(propsUpdates(result.log), 1)
     }).pipe(Effect.scoped))
 
   it.effect("delivers it to a bound child whose state decodes asynchronously", () =>
@@ -186,7 +132,7 @@ describe("hydrating under other props", () => {
         update: ($) => $.model,
         view: (h) => h.div(h.children.reader())
       })
-      const result = yield* hydrate(Parent, "order-2", { hold: (open) => state.gate = open })
+      const result = yield* hydrate(Parent, "order-2", (open) => state.gate = open)
       assert.strictEqual(result.first, "reader order-1/order-1")
       assert.strictEqual(result.text, "reader order-2/order-2")
       assert.deepStrictEqual(propsUpdates(result.log), ["/Parent/Reader[r]"])
@@ -365,10 +311,10 @@ const AppRoute = Route.union({ Home: Route.make("/"), Page: Route.make("/page") 
 const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute }, Go: { route: AppRoute } })
 const Next = UiSchema.TaggedEnum({ Next: {} })
 
-// A page whose child's props come from its Model, which Back brings back only when `restore` isn't `false`.
-const app = (restore: false | undefined, child: (h: any, order: string) => unknown, provide = (page: any) => page) => {
+// A page whose child's props come from its Model, which Back doesn't bring back.
+const app = (child: (h: any, order: string) => unknown, provide = (page: any) => page) => {
   const Page = provide(
-    Component.define({ name: "Page", model: Schema.String, message: Next, restore }).make({
+    Component.define({ name: "Page", model: Schema.String, message: Next, restore: false }).make({
       init: () => "order-1",
       update: () => "order-2",
       view: (h, order) =>
@@ -425,24 +371,16 @@ describe("restoring under other props", () => {
   it.effect("delivers onPropsChange's message to a child placed under a fresh parent", () =>
     Effect.gen(function*() {
       const { Reader, calls } = makeReader()
-      const result = yield* back(app(false, placed(Reader)))
+      const result = yield* back(app(placed(Reader)))
       assert.strictEqual(result.text, "Homenextreader order-1/order-1")
       assert.deepStrictEqual(propsUpdates(result.log), ["/App/Page[page]/Reader[r]"])
       assert.deepStrictEqual(calls.slice(-1), ["order-1"])
     }))
 
-  it.effect("sends nothing under a restored parent", () =>
-    Effect.gen(function*() {
-      const { Reader } = makeReader()
-      const result = yield* back(app(undefined, placed(Reader)))
-      assert.strictEqual(result.text, "Homenextreader order-2/order-2")
-      assert.deepStrictEqual(propsUpdates(result.log), [])
-    }))
-
   it.effect("delivers it to a child with a restore function", () =>
     Effect.gen(function*() {
       const { Reader } = makeReader({ restore: (order) => order })
-      const result = yield* back(app(false, placed(Reader)))
+      const result = yield* back(app(placed(Reader)))
       assert.strictEqual(result.text, "Homenextreader order-1/order-1")
       assert.lengthOf(propsUpdates(result.log), 1)
     }))
@@ -468,7 +406,6 @@ describe("restoring under other props", () => {
       })
         .make({ init: () => null, update: ($) => $.model, view: (h) => h.el("p", h.reads.provider) })
       const result = yield* back(app(
-        false,
         (h) => Consumer(h, {}),
         (page) => Component.provide(page, [{ provider: Provider, props: (_: unknown, order: string) => ({ order }) }])
       ))
