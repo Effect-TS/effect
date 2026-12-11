@@ -18996,6 +18996,15 @@ export declare namespace Annotations {
    * @since 4.0.0
    */
   interface Filter extends Augment, FilterCodeGenerationAnnotations {
+    /**
+     * Identifies this check's behavior for persistence and code generation.
+     *
+     * Built-in `effect/schema/*` identities must describe the corresponding
+     * built-in check exactly, including its payload. Compilers may replace the
+     * filter function with the built-in validation, so it must not impose
+     * additional restrictions or have required side effects. Use a custom
+     * identity for different behavior.
+     */
     readonly representation?: SchemaRepresentation.CheckRepresentationAnnotation<SchemaAST.AST> | undefined
     /**
      * Compiles this filter to a JSON Schema fragment.
