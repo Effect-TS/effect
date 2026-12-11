@@ -506,8 +506,18 @@ describe("Context", () => {
         Effect.gen(function*() {
           const S = Context.Service<object>("ContextTest/MergeGc")
           const next = {}
-          const [refPre42, refShared, refShadowedSelf, mergedPre42, mergedShared, mergedShadowedSelf] = (() => {
+          const [
+            refPre42,
+            refShared,
+            refShadowedSelf,
+            refLegacyOverlay,
+            mergedPre42,
+            mergedShared,
+            mergedShadowedSelf,
+            mergedLegacyOverlay
+          ] = (() => {
             const oldPre42 = {}
+            const oldLegacyOverlay = {}
             const oldShared = {}
             const oldShadowed = {}
             const pre42Base = new Map<string, unknown>([[S.key, oldPre42], [A.key, 1]])
@@ -526,13 +536,44 @@ describe("Context", () => {
               new Map<string, unknown>([[S.key, oldShared], ...large.mapUnsafe])
             )
             const shadowed = Context.add(Context.make(S, oldShadowed), S, next)
+            // Before 4.2, adding a key again pushed another overlay node for it.
+            const legacyOverlaid = (maxDepth?: number) => {
+              const base = new Map<string, unknown>([[A.key, 1]])
+              const legacy = {
+                "~effect/Context": { _Services: (x: never) => x },
+                base,
+                overlay: {
+                  key: S.key,
+                  value: next,
+                  parent: { key: S.key, value: oldLegacyOverlay, parent: undefined }
+                },
+                depth: 2,
+                _flat: undefined,
+                baseHits: 0,
+                maxDepth,
+                get mapUnsafe() {
+                  return new Map([...base, [S.key, next]])
+                }
+              } as any
+              legacy.cacheRoot = legacy
+              return legacy
+            }
+            const v407 = legacyOverlaid()
+            const v41 = legacyOverlaid(8)
             return [
               new WeakRef(oldPre42),
               new WeakRef(oldShared),
               new WeakRef(oldShadowed),
+              new WeakRef(oldLegacyOverlay),
               Context.merge(pre42, Context.make(S, next)),
               Context.merge(sharedBase, Context.add(sharedBase, S, next)),
-              Context.merge(shadowed, shadowed)
+              Context.merge(shadowed, shadowed),
+              [
+                Context.merge(v407, v407),
+                Context.merge(v41, v41),
+                Context.merge(v407, Context.makeUnsafe(v407.base)),
+                Context.merge(v41, Context.add(Context.makeUnsafe(v41.base), B, 2))
+              ]
             ] as const
           })()
 
@@ -544,6 +585,12 @@ describe("Context", () => {
           strictEqual(Context.getUnsafe(mergedPre42, A), 1)
           strictEqual(Context.getUnsafe(mergedShared, S), next)
           strictEqual(Context.getUnsafe(mergedShadowedSelf, S), next)
+          strictEqual(refLegacyOverlay.deref(), undefined)
+          for (const merged of mergedLegacyOverlay) {
+            strictEqual(Context.getUnsafe(merged, S), next)
+            strictEqual(Context.getUnsafe(merged, A), 1)
+          }
+          strictEqual(Context.getUnsafe(mergedLegacyOverlay[3], B), 2)
 
           // Contexts derived from or reusing a pre-4.2 context without maxDepth still rebase at the default limit (8).
           const legacyBase = new Map<string, unknown>([[A.key, 1]])

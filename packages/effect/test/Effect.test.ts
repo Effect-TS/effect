@@ -5881,21 +5881,19 @@ describe("Effect", () => {
         const readState = Effect.withFiber((fiber) =>
           Effect.succeed([Context.get(fiber.context, References.CurrentLogLevel), fiber.cache.logLevel] as const)
         )
-        const observe = (
-          wrap: <A, E, R>(
-            effect: Effect.Effect<A, E, R>,
-            ctx: Context.Context<never>
-          ) => Effect.Effect<A, E, R>,
-          mode: "succeed" | "fail" | "interrupt"
-        ) =>
-          Effect.gen(function*() {
+        type Wrap = (
+          effect: Effect.Effect<void, string, Scope.Scope>,
+          ctx: Context.Context<Scope.Scope>
+        ) => Effect.Effect<void, string, Scope.Scope>
+        const observe = Effect.fnUntraced(
+          function*(wrap: Wrap, mode: "succeed" | "fail" | "interrupt") {
             let observed: readonly [unknown, unknown] | undefined
             const started = Latch.makeUnsafe()
             const run = Effect.scoped(
               Effect.gen(function*() {
-                const ctx = yield* Effect.context()
+                const ctx = yield* Effect.context<Scope.Scope>()
                 const body = Effect.gen(function*() {
-                  yield* Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error")
+                  yield* Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error" as const)
                   if (mode === "fail") return yield* Effect.fail("boom")
                   if (mode === "interrupt") {
                     started.openUnsafe()
@@ -5920,19 +5918,15 @@ describe("Effect", () => {
               yield* Effect.exit(run)
             }
             return observed
-          })
+          }
+        )
 
-        const selfProvide = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
-          Effect.provideContext(effect, ctx)
-        const directMerge = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
-          Effect.updateContext(effect, (input) => Context.merge(input, ctx))
-        const identityUpdate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.updateContext(effect, (ctx) => ctx)
-        const emptyProvide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.provideContext(effect, Context.empty())
-        const sameSet = <A, E, R>(effect: Effect.Effect<A, E, R>, ctx: Context.Context<never>) =>
-          Effect.setContext(effect, ctx)
-        const identityService = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        const selfProvide: Wrap = (effect, ctx) => Effect.provideContext(effect, ctx)
+        const directMerge: Wrap = (effect, ctx) => Effect.updateContext(effect, (input) => Context.merge(input, ctx))
+        const identityUpdate: Wrap = (effect) => Effect.updateContext(effect, (ctx) => ctx)
+        const emptyProvide: Wrap = (effect) => Effect.provideContext(effect, Context.empty())
+        const sameSet: Wrap = (effect, ctx) => Effect.setContext(effect, ctx)
+        const identityService: Wrap = (effect) =>
           Effect.updateService(effect, References.CurrentLogLevel, (level) => level)
 
         for (const mode of ["succeed", "fail", "interrupt"] as const) {
@@ -5949,7 +5943,7 @@ describe("Effect", () => {
           Effect.gen(function*() {
             const cache = yield* Cache.make({
               capacity: 1,
-              lookup: (_: number) => Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error")
+              lookup: (_: number) => Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error" as const)
             })
             yield* cache.lookup(0)
             return yield* readState

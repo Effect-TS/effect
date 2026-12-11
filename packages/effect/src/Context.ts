@@ -1459,9 +1459,13 @@ export const merge: {
   const thatBase = thatImpl.base ?? thatImpl.mapUnsafe
   if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
   const maxDepth = impl.maxDepth ?? 8
-  // Older copies of Effect use the context itself as the root, which would
-  // retain replaced services.
-  const cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
+  // Copies of Effect before 4.2 use the context itself as the root, which
+  // would retain replaced services.
+  const legacy = isContext(impl.cacheRoot)
+  // Their overlays can also repeat a key, so sharing them would retain the
+  // replaced service.
+  if (legacy && impl.overlay !== undefined) return merge(makeFlat(undefined, impl.mapUnsafe, maxDepth), that)
+  const cacheRoot: CacheRoot | undefined = legacy ? undefined : impl.cacheRoot
 
   if (self === (that as any)) {
     return (
