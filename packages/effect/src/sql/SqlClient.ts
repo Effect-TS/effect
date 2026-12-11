@@ -339,6 +339,11 @@ export declare namespace SqlClient {
      * transaction fail instead of running outside it.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
+    /**
+     * The error that closed a transaction `isTransaction` reports as closed, if
+     * the driver holds one. Statements and nested transactions fail with it.
+     */
+    readonly transactionEndError?: ((conn: Connection.Connection) => SqlError | undefined) | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -373,11 +378,16 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
   const isTransaction = options.isTransaction
   const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  const failEndedByDatabase = (conn: Connection.Connection) => {
+    const error = options.transactionEndError?.(conn)
+    return error === undefined ? transactionEnded : Effect.fail(error)
+  }
   // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
-  const transactionConnection = (transaction: TransactionConnection.Service) =>
-    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
-      ? transactionEnded
-      : Effect.succeed(transaction[0])
+  const transactionConnection = (transaction: TransactionConnection.Service) => {
+    if (hasEnded(afterCommitBuffers.get(transaction))) return transactionEnded
+    const conn = transaction[0]
+    return endedByDatabase(conn) ? failEndedByDatabase(conn) : Effect.succeed(conn)
+  }
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
@@ -408,7 +418,8 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
     // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
-    savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
+    savepoint: (conn, id) =>
+      endedByDatabase(conn) ? failEndedByDatabase(conn) : control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
       : undefined,

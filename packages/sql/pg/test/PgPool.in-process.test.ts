@@ -703,6 +703,50 @@ describe("PgClient failed transaction cleanup", () => {
     })))
 })
 
+describe("a transaction whose session the server ended", () => {
+  it.effect("fails later statements with the error that ended the session", () =>
+    Effect.gen(function*() {
+      let socket!: Duplex
+      const sql = yield* PgClient.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          let startup = true
+          socket = new Duplex({
+            read() {},
+            write(_chunk: Buffer, _encoding, callback) {
+              const reply = startup ? ready : completed("BEGIN", "T")
+              startup = false
+              queueMicrotask(() => socket.push(reply))
+              callback()
+            }
+          })
+          return socket
+        }
+      })
+
+      const errors: Array<SqlError> = []
+      yield* sql.withTransaction(Effect.gen(function*() {
+        // The server ends the idle session, e.g. pg_terminate_backend or a restart.
+        socket.push(backendMessage("E", Buffer.from("SFATAL\0C57P01\0Mterminating connection\0\0")))
+        socket.push(null)
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+        errors.push(yield* Effect.flip(sql`SELECT 1`))
+        errors.push(yield* Effect.flip(sql.withTransaction(Effect.void)))
+      })).pipe(Effect.exit)
+
+      assert.strictEqual(errors.length, 2)
+      for (const error of errors) {
+        assert.notStrictEqual(error.reason.message, "SqlClient: the transaction has already ended")
+        assert.propertyVal(error.reason.cause, "code", "57P01")
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
+    ))
+})
+
 const readyStream = () => {
   const socket = new Duplex({
     read() {},
