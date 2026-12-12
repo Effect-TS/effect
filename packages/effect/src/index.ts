@@ -183,6 +183,12 @@ export * as Data from "./Data.ts"
 export * as DateTime from "./DateTime.ts"
 
 /**
+ * @stability experimental
+ * @since 4.2.2
+ */
+export * as Deadline from "./Deadline.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */
