@@ -1576,7 +1576,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       assert.deepStrictEqual(render("B", "C"), ["shared B"])
     })
 
-    it("builds a call exactly when neither the last render nor this one made it, wherever the calls move", () => {
+    it("builds a call exactly when neither the last render nor this one made it, and keeps only this render's, wherever the calls move", () => {
       const CallsDef = Html.component({
         name: "LazyCalls",
         model: Schema.Array(Schema.Array(Schema.Unknown)),
@@ -1597,6 +1597,10 @@ describe("BrowserHost", { concurrent: false }, () => {
         update: ($) => $.model,
         view: (h, model) => h.div(model.map((args) => h.lazy(cell, ...args)))
       })
+      // How many Maps the paths of a cache take.
+      const maps = (slot: unknown): number =>
+        slot instanceof Map ? Array.from(slot.values(), maps).reduce((sum, count) => sum + count, 1) : 0
+      const flat = (_h: unknown, ..._args: ReadonlyArray<unknown>) => View.text("")
       const call = fc.array(fc.constantFrom("a", "inner", "nested", 0, Number.NaN), { maxLength: 3 })
       const edit = fc.record({
         at: fc.nat(),
@@ -1624,6 +1628,12 @@ describe("BrowserHost", { concurrent: false }, () => {
           calls.length = 0
           Calls.view(list, {}, undefined, undefined, undefined, undefined, store)
           assert.deepStrictEqual(calls, expected)
+          // Its paths are the ones the calls it kept build by themselves.
+          const lazies = store.lazy as View.Lazies | undefined
+          const alone = new View.Lazies()
+          const h = View.makeHelper<never, {}>({}, undefined, undefined, undefined, { lazy: alone })
+          lazies?.used.forEach((entry) => h.lazy(flat, ...entry.args))
+          assert.strictEqual(maps(lazies?.entries ?? alone.entries), maps(alone.entries))
           last = made
         }
         const list = [...first]
