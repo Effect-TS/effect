@@ -164,9 +164,9 @@ describe("Csv", () => {
       ])
       const first = yield* Effect.flip(run([text], channel(options)))
       assert.instanceOf(first, Schema.SchemaError)
-      assert.deepStrictEqual(issuePaths(first as Schema.SchemaError), [[4, "age"]])
+      assert.deepStrictEqual(issuePaths(first as Schema.SchemaError), [[4, "Age (years)"]])
       const all = yield* Effect.flip(run([text], channel(options, { errors: "all" })))
-      assert.deepStrictEqual(issuePaths(all as Schema.SchemaError), [[4, "age"], [5, "age"]])
+      assert.deepStrictEqual(issuePaths(all as Schema.SchemaError), [[4, "Age (years)"], [5, "Age (years)"]])
     }))
 
   it.effect("encodes schemas with derived columns", () =>
