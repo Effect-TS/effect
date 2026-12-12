@@ -5875,6 +5875,44 @@ describe("Effect", () => {
         assert.deepStrictEqual(yield* Effect.serviceOption(CurrentNumber), Option.none())
       }))
 
+    it.effect("provideContext restores the context unless it adds no services", () =>
+      Effect.gen(function*() {
+        const observe = (provided: (ctx: Context.Context<Scope.Scope>) => Context.Context<never>) =>
+          Effect.scoped(Effect.gen(function*() {
+            const ctx = provided(yield* Effect.context<Scope.Scope>())
+            yield* Effect.provideContext(
+              Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error" as const),
+              ctx
+            )
+            return yield* Effect.withFiber((fiber) =>
+              Effect.succeed([Context.get(fiber.context, References.CurrentLogLevel), fiber.cache.logLevel])
+            )
+          }))
+        assert.deepStrictEqual(yield* observe((ctx) => ctx), ["Info", "Info"])
+        assert.deepStrictEqual(yield* observe(() => Context.empty()), ["Error", "Error"])
+      }))
+
+    it.effect("provideContext restores after re-providing services the fiber already holds", () =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        // Large enough that the first provide makes the fiber context a flat copy
+        const services = Context.makeUnsafe<Scope.Scope>(
+          new Map<string, unknown>([
+            ...Array.from({ length: 20 }, (_, i) => [`EffectTest/Reprovide${i}`, i] as const),
+            [Scope.Scope.key, scope]
+          ])
+        )
+        const level = yield* Effect.gen(function*() {
+          yield* Effect.provideContext(
+            Effect.updateServiceScoped(References.CurrentLogLevel, () => "Error" as const),
+            services
+          )
+          return yield* References.CurrentLogLevel
+        }).pipe(Effect.provideContext(services))
+        yield* Scope.close(scope, Exit.void)
+        assert.strictEqual(level, "Info")
+      }))
+
     it.effect("updates a Context.Service until the scope closes", () =>
       Effect.gen(function*() {
         const before = yield* CurrentNumber
