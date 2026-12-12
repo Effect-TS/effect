@@ -82,6 +82,14 @@ The [schema-codegen suite](suites/schema-codegen/README.md) includes focused
 optimization cases, fallback controls and invalid-input cases for checking
 later compiler simplifications.
 
+For [matching decode and encode cases](suites/compiler-rebuild/README.md#compare-decoding-and-encoding),
+select `codec` for successful conversions or `codec-errors` for a failure in the
+last field. Omit `--family` to include the interpreter and both compilers.
+
+```sh
+pnpm runtimeperf-compare compiler-rebuild --preset codec --family interpreted --quick
+```
+
 Only `--fail-on-regression` turns a statistically classified regression into a
 non-zero comparison exit code. Worker, fixture, configuration and Git errors
 always fail.

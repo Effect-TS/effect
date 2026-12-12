@@ -3360,6 +3360,18 @@
     },
     {
       "name": "compiler-rebuild",
+      "presets": {
+        "codec": [
+          "interpreted-transform",
+          "jit-transform",
+          "aot-transform",
+          "compiler-rebuild-transformEncode"
+        ],
+        "codec-errors": [
+          "compiler-rebuild-transformDecodeInvalidLast",
+          "compiler-rebuild-transformEncodeInvalidLast"
+        ]
+      },
       "fixtures": [
         {
           "file": "suites/compiler-rebuild/fixtures/interpreted.ts",
@@ -3515,6 +3527,43 @@
               "name": "interpreted-transform",
               "export": "transform",
               "scenario": "compiler-rebuild-transform",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "interpreted-transformEncode",
+              "export": "transformEncode",
+              "scenario": "compiler-rebuild-transformEncode",
+              "operation": "encode",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "interpreted-transformDecodeInvalidLast",
+              "export": "transformDecodeInvalidLast",
+              "scenario": "compiler-rebuild-transformDecodeInvalidLast",
+              "path": "invalid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "interpreted-transformEncodeInvalidLast",
+              "export": "transformEncodeInvalidLast",
+              "scenario": "compiler-rebuild-transformEncodeInvalidLast",
+              "operation": "encode",
+              "path": "invalid",
               "astTags": [
                 "Objects",
                 "String",
@@ -3786,6 +3835,43 @@
               "size": 32
             },
             {
+              "name": "jit-transformEncode",
+              "export": "transformEncode",
+              "scenario": "compiler-rebuild-transformEncode",
+              "operation": "encode",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "jit-transformDecodeInvalidLast",
+              "export": "transformDecodeInvalidLast",
+              "scenario": "compiler-rebuild-transformDecodeInvalidLast",
+              "path": "invalid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "jit-transformEncodeInvalidLast",
+              "export": "transformEncodeInvalidLast",
+              "scenario": "compiler-rebuild-transformEncodeInvalidLast",
+              "operation": "encode",
+              "path": "invalid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
               "name": "jit-transformInvalid",
               "export": "transformInvalid",
               "scenario": "compiler-rebuild-transformInvalid",
@@ -4042,6 +4128,43 @@
               "name": "aot-transform",
               "export": "transform",
               "scenario": "compiler-rebuild-transform",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "aot-transformEncode",
+              "export": "transformEncode",
+              "scenario": "compiler-rebuild-transformEncode",
+              "operation": "encode",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "aot-transformDecodeInvalidLast",
+              "export": "transformDecodeInvalidLast",
+              "scenario": "compiler-rebuild-transformDecodeInvalidLast",
+              "path": "invalid",
+              "astTags": [
+                "Objects",
+                "String",
+                "Number"
+              ],
+              "size": 32
+            },
+            {
+              "name": "aot-transformEncodeInvalidLast",
+              "export": "transformEncodeInvalidLast",
+              "scenario": "compiler-rebuild-transformEncodeInvalidLast",
+              "operation": "encode",
+              "path": "invalid",
               "astTags": [
                 "Objects",
                 "String",
