@@ -1367,6 +1367,50 @@ describe("RpcServer", () => {
       assert.strictEqual(closeEvent.code, 1009)
     }))
 
+  it.effect("serves an already upgraded socket with its headers and cleans up on disconnect", () =>
+    Effect.gen(function*() {
+      const group = RpcGroup.make(Rpc.make("session", { success: Schema.String }))
+      const frames = yield* Queue.unbounded<string | undefined>()
+      const responses = yield* Queue.unbounded<unknown>()
+      const disconnected = yield* Deferred.make<number>()
+      const socket = Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.flatMap(Queue.take(frames), (frame) =>
+            frame === undefined
+              ? Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
+              : Effect.succeed([frame] as const)),
+          upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
+        }),
+        writer: Effect.succeed({
+          write: (chunk) =>
+            Socket.isCloseEvent(chunk) ? Effect.void : Queue.offer(responses, JSON.parse(String(chunk))),
+          writeAll: () => Effect.void
+        })
+      })
+
+      const { onSocket, protocol } = yield* RpcServer.makeSocketProtocol().pipe(
+        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
+      )
+      yield* RpcServer.make(group, { onDisconnect: (clientId) => Deferred.succeed(disconnected, clientId) }).pipe(
+        Effect.provideService(RpcServer.Protocol, protocol),
+        Effect.provide(group.toLayer({ session: (_, { headers }) => Effect.succeed(headers["x-session"]) })),
+        Effect.forkScoped
+      )
+      const connection = yield* Effect.forkScoped(Effect.scoped(onSocket(socket, [["x-session", "abc"]])))
+
+      yield* Queue.offer(frames, `{"_tag":"Request","id":"1","tag":"session","payload":null,"headers":[]}\n`)
+      assert.deepStrictEqual(yield* Queue.take(responses), {
+        _tag: "Exit",
+        requestId: "1",
+        exit: { _tag: "Success", value: "abc" }
+      })
+
+      yield* Queue.offer(frames, undefined)
+      yield* Fiber.join(connection)
+      assert.strictEqual(yield* Deferred.await(disconnected), 0)
+      assert.strictEqual((yield* protocol.clientIds).size, 0)
+    }))
+
   describe("idleTimeout", () => {
     const ping = "{\"_tag\":\"Ping\"}\n"
     const connect = Effect.fnUntraced(function*(options: {

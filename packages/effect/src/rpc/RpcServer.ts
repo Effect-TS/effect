@@ -1914,11 +1914,54 @@ export const layerProtocolWorkerRunner: Layer.Layer<
   WorkerRunner.WorkerRunnerPlatform
 > = Layer.effect(Protocol)(makeProtocolWorkerRunner)
 
-// internal
-
-const makeSocketProtocol = Effect.fnUntraced(function*(options?: {
+/**
+ * Creates a server `Protocol` together with an `onSocket` handler that serves
+ * RPC messages over sockets your application has already accepted or upgraded.
+ *
+ * **When to use**
+ *
+ * Use when the application owns the socket lifecycle, for example to perform a
+ * WebSocket upgrade itself so it can reject expired sessions with a custom
+ * close code, or to wrap a socket before serving RPC over it.
+ *
+ * **Details**
+ *
+ * Create the protocol once and provide it as `RpcServer.Protocol` to a single
+ * RPC server, then call `onSocket` for every accepted socket. Each call serves
+ * one connection and completes when the socket closes. The optional
+ * `headers` are added to every request from that socket, so handlers see them
+ * in their `headers`.
+ *
+ * **Gotchas**
+ *
+ * Run each `onSocket` call in its own scope, such as
+ * `Effect.scoped(onSocket(socket))`. The connection is only reported as
+ * disconnected, interrupting its running requests, when that scope closes.
+ *
+ * @see {@link makeProtocolSocketServer} for serving every connection of a `SocketServer`
+ * @see {@link makeProtocolWithHttpEffectWebsocket} for upgrading HTTP requests to WebSockets
+ * @stability unstable
+ * @category protocols
+ * @since 4.2.2
+ */
+export const makeSocketProtocol: (options?: {
+  /**
+   * Closes a connection with code 1001 when no frame, pings included, arrives
+   * for this long. Set it above the client's `pingInterval`. JSON-RPC clients
+   * do not ping, so it can cut a slow request. Disabled by default.
+   */
   readonly idleTimeout?: Duration.Input | undefined
-}) {
+}) => Effect.Effect<
+  {
+    readonly protocol: Protocol["Service"]
+    readonly onSocket: (
+      socket: Socket.Socket,
+      headers?: ReadonlyArray<[string, string]> | undefined
+    ) => Effect.Effect<void, never, Scope.Scope>
+  },
+  never,
+  RpcSerialization.RpcSerialization
+> = Effect.fnUntraced(function*(options) {
   const serialization = yield* RpcSerialization.RpcSerialization
   const idleTimeout = options?.idleTimeout === undefined ? undefined : Duration.fromInputUnsafe(options.idleTimeout)
   const idleNanos = idleTimeout !== undefined && Duration.isFinite(idleTimeout) && Duration.isPositive(idleTimeout)
