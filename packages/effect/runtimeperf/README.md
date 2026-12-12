@@ -169,6 +169,19 @@ repository root. Each rerun writes a new report and leaves the original intact.
 
 ## Preparation and runner overhead
 
+Workers start in fresh Node processes. Within a run, Node can reuse the compiled
+code of imported modules from a temporary directory. Calibration populates this
+cache before measurement. Each revision has its own module paths. Every worker
+still executes module initialization, constructs and validates its fixture, and
+runs its own warmup and measurement. The cache holds no parser instances,
+inputs or timing results. The runner removes its temporary cache on completion,
+failure or handled interruption.
+
+The report records the requested policy in `workerCompileCache`. It defaults to
+`per-run`. Set `NODE_DISABLE_COMPILE_CACHE=1` for `disabled` when investigating
+startup or checking a surprising result. If you already set `NODE_COMPILE_CACHE`,
+the runner respects that directory (`inherited`) and leaves its cleanup to you.
+
 Ahead-of-time compiler fixtures declare a preparation script. The runner invokes
 it once per fixture module per revision per run. Fresh workers load that generated
 module instead of compiling it again. Generated files stay inside the target

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { effectDir, hashFile, relativeToRepo, workerPath, writeJson } from "./utils.mts"
 
@@ -11,11 +12,17 @@ export class RunSession {
     this.started = performance.now()
     this.prepared = new Map()
     this.directories = []
+    this.compileCache = undefined
     this.child = undefined
     this.signal = undefined
     this.handlers = new Map()
     report.status = "running"
     report.complete = false
+    report.workerCompileCache = process.env.NODE_DISABLE_COMPILE_CACHE === "1"
+      ? "disabled"
+      : process.env.NODE_COMPILE_CACHE === undefined
+      ? "per-run"
+      : "inherited"
     report.startedAt = new Date().toISOString()
     report.timings = { phasesMs: {}, workerMs: {}, preparationRuns: 0, workers: 0 }
     for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -120,6 +127,15 @@ export class RunSession {
   async worker(fixture, fixturePath, mode, args) {
     const prepared = await this.prepare(fixture, fixturePath)
     const env = { ...process.env }
+    // Calibration populates Node's module cache for fresh workers in this run.
+    // The two revisions have distinct file paths. No live module state is shared.
+    if (this.report.workerCompileCache === "per-run") {
+      if (this.compileCache === undefined) {
+        this.compileCache = mkdtempSync(join(tmpdir(), "effect-runtimeperf-cache-"))
+        this.directories.push(this.compileCache)
+      }
+      env.NODE_COMPILE_CACHE = this.compileCache
+    }
     delete env.EFFECT_RUNTIMEPERF_PREPARED
     if (prepared !== undefined) env.EFFECT_RUNTIMEPERF_PREPARED = prepared
     const start = performance.now()
