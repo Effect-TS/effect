@@ -1370,6 +1370,19 @@ export const merge: {
   if (impl.overlay === undefined && base.size === 0) return that as any
   if (thatImpl.overlay === undefined && thatBase.size === 0) return self as any
   let { depth, overlay } = impl
+  // An overlaid `self` rarely holds a large `that` with another base: copy
+  // `self` once and set every service, without probing each one first.
+  if (overlay !== undefined && base !== thatBase && thatImpl.overlay === undefined && thatBase.size > maxDepth) {
+    const map = copyMap(impl)
+    let cacheRoot: CacheRoot | undefined = impl.cacheRoot
+    thatBase.forEach((value, key) => {
+      if (cacheRoot !== undefined && fiberCachedKeys.has(key) && !Object.is(peek(base, impl.overlay, key), value)) {
+        cacheRoot = undefined
+      }
+      map.set(key, value)
+    })
+    return makeFlat(cacheRoot, map, maxDepth)
+  }
   // A shadowed base service must not be shared, so writes to the base copy.
   const shadows = overlayShadowsBase(overlay, base)
   const shared = base === thatBase
