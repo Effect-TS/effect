@@ -21,6 +21,7 @@ export const caseNames = [
   "array",
   "tuple-2",
   "object-2",
+  "instance-of",
   "optional-key",
   "to-type",
   "checked",
@@ -65,6 +66,15 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: { name: "Ada", age: "0" }
+    }
+  }
+  if (name === "instance-of") {
+    const value = (index: number) => new Date(index)
+    return {
+      build: () => Schema.instanceOf(Date),
+      input: value,
+      output: value,
+      invalid: 0
     }
   }
   if (name === "checked") {
@@ -219,6 +229,7 @@ export const tuple2 = benchmark("tuple-2")
 export const optionalKey = benchmark("optional-key")
 export const toType = benchmark("to-type")
 export const object2 = benchmark("object-2")
+export const instanceOf = benchmark("instance-of")
 export const checked = benchmark("checked")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")

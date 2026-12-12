@@ -1835,6 +1835,13 @@
               "size": 1
             },
             {
+              "name": "instance-of",
+              "export": "instanceOf",
+              "scenario": "schema-construction-instance-of",
+              "astTags": ["Declaration"],
+              "size": 1
+            },
+            {
               "name": "checked",
               "export": "checked",
               "scenario": "schema-construction-checked",
