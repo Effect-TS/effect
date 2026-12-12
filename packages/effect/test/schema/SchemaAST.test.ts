@@ -78,6 +78,40 @@ describe("SchemaAST", () => {
       })
     })
 
+    it("adds checks to the primitive singletons without changing the source", () => {
+      for (const [source, check] of [
+        [SchemaAST.string, Schema.isMinLength(1)],
+        [SchemaAST.number, Schema.isGreaterThan(0)]
+      ] as const) {
+        const checks: SchemaAST.Checks = [check]
+        const updated = SchemaAST.replaceChecks(source, checks)
+        strictEqual(Object.getPrototypeOf(updated), Object.getPrototypeOf(source))
+        deepStrictEqual(Reflect.ownKeys(updated), Reflect.ownKeys(source))
+        strictEqual(updated.checks, checks)
+        strictEqual(source.checks, undefined)
+        strictEqual(SchemaAST.replaceChecks(updated, checks), updated)
+      }
+    })
+
+    it("keeps metadata and extensions on other string and number nodes", () => {
+      const key = Symbol()
+      class CustomString extends SchemaAST.String {
+        readonly [key] = "custom"
+      }
+      const source = new CustomString({ title: "Text" })
+      const checked = SchemaAST.replaceChecks(source, [Schema.isMinLength(1)])
+      strictEqual(checked instanceof CustomString, true)
+      strictEqual(checked[key], "custom")
+      strictEqual(checked.annotations, source.annotations)
+
+      const amount = Schema.NumberFromString.annotate({ title: "Amount" })
+      const bounded = amount.check(Schema.isGreaterThan(0))
+      strictEqual(bounded.ast.annotations, amount.ast.annotations)
+      strictEqual(bounded.ast.encoding, amount.ast.encoding)
+      strictEqual(Schema.decodeUnknownSync(bounded)("1"), 1)
+      strictEqual(Schema.encodeUnknownSync(bounded)(1), "1")
+    })
+
     it("keeps identity for unchanged checks, encoding and context", () => {
       const ast = Schema.NumberFromString.check(Schema.isGreaterThan(0)).ast
 

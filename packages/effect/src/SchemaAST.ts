@@ -4452,6 +4452,10 @@ export function replaceChecks<A extends AST>(ast: A, checks: Checks | undefined)
   if (ast.checks === checks) {
     return ast
   }
+  // The unrefined string and number singletons have no other metadata to copy.
+  // Check identity so annotated nodes and subclasses still take the general path.
+  if (ast === string) return new String(undefined, checks) as A
+  if (ast === number) return new Number(undefined, checks) as A
   return copy(ast, { checks })
 }
 
