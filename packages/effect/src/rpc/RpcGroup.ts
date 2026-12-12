@@ -212,12 +212,20 @@ export type HandlerFrom<Rpc extends Rpc.Any, Tag extends Rpc["_tag"]> = Extract<
  * Computes the services required by all handlers in a handler object for an RPC
  * union.
  *
+ * **Details**
+ *
+ * Each handler is resolved against only the RPCs that share its tag, selected
+ * with `Rpc.ExtractTag`, so that the cost of `toLayer` grows linearly with the
+ * number of procedures instead of quadratically.
+ *
  * @stability unstable
  * @category utility types
  * @since 4.0.0
  */
 export type HandlersServices<Rpcs extends Rpc.Any, Handlers> = keyof Handlers extends infer K ?
-  K extends keyof Handlers & string ? HandlerServices<Rpcs, K, Handlers[K]> : never :
+  K extends keyof Handlers & string ?
+    HandlerServices<string extends K ? Rpcs : Extract<Rpc.ExtractTag<Rpcs, K>, Rpc.Any>, K, Handlers[K]> :
+  never :
   never
 
 /**
