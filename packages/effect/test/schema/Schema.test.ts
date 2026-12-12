@@ -656,6 +656,20 @@ Missing key
   })
 
   describe("Struct", () => {
+    it("keeps fields and mapFields when rebuilding a struct", () => {
+      const fields = { id: Schema.NumberFromString }
+      const schema = Schema.Struct(fields)
+      const rebuilt = schema.annotate({ identifier: "User" })
+
+      strictEqual(schema.fields, fields)
+      strictEqual(rebuilt.fields, fields)
+      const extended = rebuilt.mapFields(Struct.assign({ name: Schema.String }))
+      const input = { id: "1", name: "Ada" }
+      const value = { id: 1, name: "Ada" }
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(input), value)
+      assert.deepStrictEqual(Schema.encodeSync(extended)(value), input)
+    })
+
     it("discovers only enumerable own string and symbol field definitions", () => {
       const key = Symbol("key")
       const schema = Schema.Struct(withIgnoredProperties({ a: Schema.Number, [key]: Schema.String }))

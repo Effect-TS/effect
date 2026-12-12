@@ -42,10 +42,28 @@ const SchemaProto = {
   }
 }
 
+function createSchema() {
+  function Schema() {}
+  return Object.setPrototypeOf(Schema, SchemaProto)
+}
+
+/** @internal */
+export function makeStruct<Fields extends Schema.Struct.Fields>(
+  ast: SchemaAST.Objects,
+  options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">
+): Schema.Struct<Fields> {
+  const self = createSchema()
+  // Struct has fixed option keys. Only the general constructor needs to handle arbitrary property names.
+  self.fields = options.fields
+  self.mapFields = options.mapFields
+  self[RebuildOptions] = options
+  self.ast = ast
+  return self
+}
+
 /** @internal */
 export function make<S extends Schema.Constraint>(ast: S["ast"], options?: object): S {
-  function Schema() {}
-  const self = Object.setPrototypeOf(Schema, SchemaProto)
+  const self = createSchema()
   if (
     options &&
     (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))

@@ -3552,7 +3552,7 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
 }
 
 function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return make(ast, {
+  return InternalMake.makeStruct<Fields>(ast, {
     fields,
     mapFields<To extends Struct.Fields>(
       this: Struct<Fields>,
