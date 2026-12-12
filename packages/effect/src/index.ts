@@ -735,6 +735,12 @@ export * as ScopedRef from "./ScopedRef.ts"
 export * as Semaphore from "./Semaphore.ts"
 
 /**
+ * @stability experimental
+ * @since 4.2.2
+ */
+export * as SingleFlight from "./SingleFlight.ts"
+
+/**
  * @stability unstable
  * @since 4.0.6
  */
