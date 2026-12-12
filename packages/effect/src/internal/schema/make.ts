@@ -7,6 +7,7 @@ import * as SchemaParser from "../../SchemaParser.ts"
 export const TypeId = "~effect/Schema/Schema"
 
 const RebuildOptions = Symbol()
+const Rebuild = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -38,7 +39,12 @@ const SchemaProto = {
     return this.rebuild(SchemaAST.appendChecks(this.ast, checks))
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
-    return make(ast, (this as any)[RebuildOptions])
+    const options = (this as any)[RebuildOptions]
+    if (options === undefined) {
+      return finish(createSchema(), ast)
+    }
+    const rebuild = (this as any)[Rebuild] ?? make
+    return rebuild(ast, options)
   }
 }
 
@@ -66,17 +72,33 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   return finish(self, ast, options)
 }
 
+// Keep members enumerable and assignable without allocating a getter per schema.
+const literalMembers = {
+  enumerable: true,
+  configurable: true,
+  get(this: any) {
+    return this[RebuildOptions].getMembers()
+  },
+  set(this: any, value: unknown) {
+    Object.defineProperty(this, "members", { value, writable: true, enumerable: true, configurable: true })
+  }
+}
+
 /** @internal */
 export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   ast: SchemaAST.Union<SchemaAST.Literal>,
-  options: Pick<Schema.Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
+  options: Pick<Schema.Literals<L>, "literals" | "mapMembers" | "pick" | "transform"> & {
+    readonly getMembers: () => Schema.Literals<L>["members"]
+  }
 ): Schema.Literals<L> {
   const self = createSchema()
   self.literals = options.literals
-  self.members = options.members
+  Object.defineProperty(self, "members", literalMembers)
   self.mapMembers = options.mapMembers
   self.pick = options.pick
   self.transform = options.transform
+  // A generic rebuild would copy getMembers instead of exposing members.
+  self[Rebuild] = makeLiterals
   return finish(self, ast, options)
 }
 

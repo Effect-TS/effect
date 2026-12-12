@@ -2741,7 +2741,11 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  const out = InternalMake.makeLiteral<L>(new SchemaAST.Literal(literal), {
+  return makeLiteral(literal)
+}
+
+function makeLiteral<L extends SchemaAST.LiteralValue>(literal: L, ast = new SchemaAST.Literal(literal)): Literal<L> {
+  const out = InternalMake.makeLiteral<L>(ast, {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -5089,10 +5093,14 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
  * @since 4.0.0
  */
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
-  const members = literals.map(Literal) as { readonly [K in keyof L]: Literal<L[K]> }
-  return InternalMake.makeLiterals<L>(SchemaAST.union(members, undefined, undefined), {
+  // Validate the values now. Parsing needs only the AST, while
+  // members and transform share the same literal schemas across rebuilds.
+  const types = literals.map((value) => new SchemaAST.Literal(value))
+  let members: Literals<L>["members"] | undefined
+  const getMembers = () => members ??= types.map((ast) => makeLiteral(ast.literal, ast)) as Literals<L>["members"]
+  return InternalMake.makeLiterals<L>(new SchemaAST.Union(types), {
     literals,
-    members,
+    getMembers,
     mapMembers<To extends ReadonlyArray<Constraint>>(
       this: Literals<L>,
       f: (members: Literals<L>["members"]) => To
@@ -5105,7 +5113,7 @@ export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(
     transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
       to: L2
     ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
-      return Union(members.map((member, index) => member.transform(to[index]))) as any
+      return Union(getMembers().map((member, index) => member.transform(to[index]))) as any
     }
   })
 }

@@ -337,6 +337,48 @@ Missing key
   })
 
   describe("Literals", () => {
+    it("validates every literal during construction", () => {
+      for (const value of [Infinity, -Infinity, NaN]) {
+        throws(
+          () => Schema.Literals(["ok", value]),
+          new Error(`A numeric literal must be finite, got ${String(value)}`)
+        )
+      }
+    })
+
+    it("shares the literal nodes when members are first read through a rebuild", () => {
+      const values = ["a", "b", "a"] as const
+      const schema = Schema.Literals(values)
+      const rebuilt = schema.annotate({ title: "Choices" })
+      Object.freeze(schema)
+      const members = rebuilt.members
+      strictEqual(schema.literals, values)
+      strictEqual(schema.members, members)
+      deepStrictEqual(members.map((member) => member.literal), ["a", "b", "a"])
+      assert.notStrictEqual(members[0], members[2])
+      members.forEach((member, index) => strictEqual(member.ast, schema.ast.types[index]))
+      strictEqual(Schema.decodeUnknownSync(schema)("a"), "a")
+      strictEqual(Schema.encodeUnknownSync(rebuilt)("a"), "a")
+      deepStrictEqual(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
+    })
+
+    it("keeps a replacement local to the schema", () => {
+      const schema = Schema.Literals([0, 1])
+      const replacement = [Schema.Literal(2)]
+      Object.assign(schema, { members: replacement })
+      strictEqual(schema.members, replacement)
+      strictEqual(schema.annotate({}).members[0].literal, 0)
+    })
+
+    it("can transform before reading the members", () => {
+      const schema = Schema.Literals([0, 1])
+      const transform = schema.transform
+      const converted = transform(["a", "b"])
+      strictEqual(converted.members[0].from, schema.members[0])
+      strictEqual(Schema.decodeUnknownSync(converted)(1), "b")
+      strictEqual(Schema.encodeUnknownSync(converted)("a"), 0)
+    })
+
     it("keeps the original members and their operations when rebuilt", () => {
       const original = Schema.Literals([0, 1])
       const rebuilt = original.annotate({ title: "Choices" })
