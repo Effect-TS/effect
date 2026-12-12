@@ -694,9 +694,16 @@ interface ASTNode {
   toString(): string
 }
 
-abstract class ASTNodeImpl implements ASTNode {
-  readonly [TypeId] = TypeId
+abstract class BaseNode {
   abstract readonly _tag: string
+
+  toString() {
+    return `<${this._tag}>`
+  }
+}
+
+abstract class ASTNodeImpl extends BaseNode implements ASTNode {
+  readonly [TypeId] = TypeId
   readonly annotations: Schema.Annotations.Annotations | undefined = undefined
   readonly checks: Checks | undefined = undefined
   readonly encoding: Encoding | undefined = undefined
@@ -708,14 +715,35 @@ abstract class ASTNodeImpl implements ASTNode {
     encoding: Encoding | undefined = undefined,
     context: Context | undefined = undefined
   ) {
+    super()
     // The fields already exist with value undefined. Avoid redundant stores shared by all node kinds.
     if (annotations !== undefined) this.annotations = annotations
     if (checks !== undefined) this.checks = checks
     if (encoding !== undefined) this.encoding = encoding
     if (context !== undefined) this.context = context
   }
-  toString() {
-    return `<${this._tag}>`
+}
+
+// Keep field initialization for the frequent literal, array, object and union constructors
+// separate. Sharing the same field definitions across every node kind makes them megamorphic in V8.
+abstract class StructuralNode extends BaseNode implements ASTNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
+
+  constructor(
+    annotations: Schema.Annotations.Annotations | undefined = undefined,
+    checks: Checks | undefined = undefined,
+    encoding: Encoding | undefined = undefined,
+    context: Context | undefined = undefined
+  ) {
+    super()
+    if (annotations !== undefined) this.annotations = annotations
+    if (checks !== undefined) this.checks = checks
+    if (encoding !== undefined) this.encoding = encoding
+    if (context !== undefined) this.context = context
   }
 }
 
@@ -1795,7 +1823,7 @@ export const Literal: new(
   checks?: Checks,
   encoding?: Encoding,
   context?: Context
-) => Literal = class extends ASTNodeImpl {
+) => Literal = class extends StructuralNode {
   readonly _tag = "Literal"
   declare readonly literal: LiteralValue
 
@@ -2359,7 +2387,7 @@ export const Arrays: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Arrays = class extends ASTNodeImpl {
+) => Arrays = class extends StructuralNode {
   readonly _tag = "Arrays"
   readonly isMutable: boolean
   readonly elements: ReadonlyArray<AST>
@@ -2890,7 +2918,7 @@ export const Objects: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Objects = class extends ASTNodeImpl {
+) => Objects = class extends StructuralNode {
   readonly _tag = "Objects"
   readonly propertySignatures: ReadonlyArray<PropertySignature>
   readonly indexSignatures: ReadonlyArray<IndexSignature>
@@ -3756,7 +3784,7 @@ export const Union: new<A extends AST = AST>(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Union<A> = class<A extends AST = AST> extends ASTNodeImpl {
+) => Union<A> = class<A extends AST = AST> extends StructuralNode {
   readonly _tag = "Union"
   readonly types: ReadonlyArray<A>
   readonly options: UnionOptions | undefined

@@ -35,18 +35,26 @@ describe("SchemaAST", () => {
       const checks: SchemaAST.Checks = [Schema.isGreaterThan(0)]
       const encoding = Schema.NumberFromString.ast.encoding
       const context = new SchemaAST.Context(true, false)
-      const plain = new SchemaAST.Number()
-      const annotated = new SchemaAST.Number(annotations, checks, encoding, context)
-
-      deepStrictEqual(Object.keys(plain), Object.keys(annotated))
-      for (const key of ["annotations", "checks", "encoding", "context"] as const) {
-        strictEqual(Object.hasOwn(plain, key), true)
-        strictEqual(plain[key], undefined)
+      const metadata = [annotations, checks, encoding, context] as const
+      for (
+        const [plain, annotated] of [
+          [new SchemaAST.Number(), new SchemaAST.Number(...metadata)],
+          [new SchemaAST.Literal(1), new SchemaAST.Literal(1, ...metadata)],
+          [new SchemaAST.Arrays(false, [], []), new SchemaAST.Arrays(false, [], [], ...metadata)],
+          [new SchemaAST.Objects([], []), new SchemaAST.Objects([], [], ...metadata)],
+          [new SchemaAST.Union([]), new SchemaAST.Union([], undefined, ...metadata)]
+        ] as const
+      ) {
+        deepStrictEqual(Object.keys(plain), Object.keys(annotated))
+        for (const key of ["annotations", "checks", "encoding", "context"] as const) {
+          strictEqual(Object.hasOwn(plain, key), true)
+          strictEqual(plain[key], undefined)
+        }
+        strictEqual(annotated.annotations, annotations)
+        strictEqual(annotated.checks, checks)
+        strictEqual(annotated.encoding, encoding)
+        strictEqual(annotated.context, context)
       }
-      strictEqual(annotated.annotations, annotations)
-      strictEqual(annotated.checks, checks)
-      strictEqual(annotated.encoding, encoding)
-      strictEqual(annotated.context, context)
     })
 
     it("preserves the prototype, children and enumerable symbols when updating a frozen node", () => {
