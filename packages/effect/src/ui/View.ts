@@ -2177,6 +2177,8 @@ export interface LazyEntry {
   args: ReadonlyArray<unknown>
   node: Node<any, any>
   round: number
+  /** Its place among the calls of the render it was last used in. */
+  at: number
 }
 
 type LazySlot = LazyEntry | Map<unknown, LazySlot>
@@ -2210,9 +2212,26 @@ const insertLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry): void => {
   map.set(key, entry)
 }
 
+// Takes `entry` off its path, with the Maps that only led to it: it is deleted from the last Map on its path
+// that leads to other entries too. A Map left with one entry stays, so a path can be longer than `insertLazy`
+// would make it.
+const dropLazy = (map: Map<unknown, LazySlot>, { args, fn }: LazyEntry): void => {
+  let key = lazyKey(fn, args, 0)
+  let slot = map.get(key)
+  for (let depth = 1; slot instanceof Map; depth++) {
+    const next = lazyKey(fn, args, depth)
+    if (slot.size > 1) {
+      map = slot
+      key = next
+    }
+    slot = slot.get(next)
+  }
+  map.delete(key)
+}
+
 /**
  * What `h.lazy` keeps between one instance's renders: its calls, stored by
- * their path, and the ones this render used.
+ * their path, the ones this render used and the ones the last render did.
  *
  * @internal
  */
@@ -2220,20 +2239,30 @@ export class Lazies {
   entries = new Map<unknown, LazySlot>()
   size = 0
   used: Array<LazyEntry> = []
+  last: Array<LazyEntry> = []
+  /** Where the next call is in `last`, when the calls come in the last render's order. */
+  at = 0
   round = 1
   /** Dev-only hook called on a miss before `fn` runs. */
   declare missed?: (fn: Function, args: ReadonlyArray<unknown>) => void
   begin(): void {
+    const used = this.last
+    this.last = this.used
+    this.used = used
+    used.length = 0
+    this.at = 0
     this.round++
-    this.used.length = 0
   }
-  /** Drops the entries this render didn't use, such as a removed row's, by storing the used ones again. */
+  /** Drops the entries this render didn't use, such as a removed row's. */
   end(): void {
-    const used = this.used
-    if (used.length === this.size) return
-    this.entries = new Map()
-    for (const entry of used) insertLazy(this.entries, entry)
-    this.size = used.length
+    if (this.used.length === this.size) return
+    const last = this.last
+    for (const entry of last) {
+      if (entry.round !== this.round) dropLazy(this.entries, entry)
+    }
+    // Nothing else holds a dropped entry.
+    last.length = 0
+    this.size = this.used.length
   }
 }
 
@@ -2300,21 +2329,29 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     if (store === undefined) return toNode(fn(this, ...args))
     const lazies = (store.lazy ??= new Lazies()) as Lazies
     const round = lazies.round
-    let slot: LazySlot | undefined = lazies.entries
-    for (let depth = 0; slot instanceof Map; depth++) slot = slot.get(lazyKey(fn, args, depth))
-    if (slot !== undefined && slot.fn === fn && sameArgs(slot.args, args)) {
+    const used = lazies.used
+    // A call in the last render's order is found by its place, any other by its path.
+    let slot: LazySlot | undefined = lazies.last[lazies.at]
+    if (slot === undefined || slot.fn !== fn || !sameArgs(slot.args, args)) {
+      slot = lazies.entries
+      for (let depth = 0; slot instanceof Map; depth++) slot = slot.get(lazyKey(fn, args, depth))
+      if (slot !== undefined && (slot.fn !== fn || !sameArgs(slot.args, args))) slot = undefined
+    }
+    if (slot !== undefined) {
       if (slot.round !== round) {
         slot.round = round
-        lazies.used.push(slot)
+        lazies.at = slot.at + 1
+        slot.at = used.length
+        used.push(slot)
       }
       return slot.node
     }
     if (dev) lazies.missed?.(fn, args)
-    const entry: LazyEntry = { fn, args, node: toNode(fn(this, ...args)), round }
+    const entry: LazyEntry = { fn, args, node: toNode(fn(this, ...args)), round, at: used.length }
     // Inserted after `fn` returns, so its nested calls are on the paths already.
     insertLazy(lazies.entries, entry)
     lazies.size++
-    lazies.used.push(entry)
+    used.push(entry)
     return entry.node
   }
   isRunning(command: Command.Definition.Any, group?: unknown): boolean {

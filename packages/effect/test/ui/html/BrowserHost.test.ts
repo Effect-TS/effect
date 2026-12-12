@@ -28,6 +28,7 @@ import {
 } from "effect/ui/html"
 import { BrowserCase, HtmlLocator, TestAnimationFrames } from "effect/ui/html/testing"
 import { Case, TestHost } from "effect/ui/testing"
+import * as fc from "fast-check"
 import { describe, vi } from "vitest"
 import { collectGarbage } from "../utils/gc.ts"
 import { Confirm, ConfirmMessage, Nested } from "./fixtures/confirm.ts"
@@ -1573,6 +1574,66 @@ describe("BrowserHost", { concurrent: false }, () => {
       assert.deepStrictEqual(render("C", "A"), [])
       // "B" was dropped when a render didn't use it.
       assert.deepStrictEqual(render("B", "C"), ["shared B"])
+    })
+
+    it("builds a call exactly when neither the last render nor this one made it, wherever the calls move", () => {
+      const CallsDef = Html.component({
+        name: "LazyCalls",
+        model: Schema.Array(Schema.Array(Schema.Unknown)),
+        message: Schema.Never
+      })
+      const labelOf = (args: ReadonlyArray<unknown>) => args.map(String).join(" ")
+      const calls: Array<string> = []
+      const cell = (
+        h: Component.Helper<typeof CallsDef>,
+        ...args: ReadonlyArray<unknown>
+      ): View.Content<never> => {
+        calls.push(labelOf(args))
+        // One more call, which is made only when this one is built.
+        return args[0] === "nested" ? h.div(h.lazy(cell, "inner", args[1])) : h.span()
+      }
+      const Calls = CallsDef.make({
+        init: () => [],
+        update: ($) => $.model,
+        view: (h, model) => h.div(model.map((args) => h.lazy(cell, ...args)))
+      })
+      const call = fc.array(fc.constantFrom("a", "inner", "nested", 0, Number.NaN), { maxLength: 3 })
+      const edit = fc.record({
+        at: fc.nat(),
+        remove: fc.nat({ max: 3 }),
+        insert: fc.array(call, { maxLength: 3 }),
+        from: fc.nat(),
+        to: fc.nat()
+      })
+      fc.assert(fc.property(fc.array(call, { maxLength: 12 }), fc.array(edit, { maxLength: 12 }), (first, edits) => {
+        const store: View.LazyStore = { lazy: undefined }
+        let last = new Set<string>()
+        const render = (list: ReadonlyArray<ReadonlyArray<unknown>>) => {
+          const made = new Set<string>()
+          const expected: Array<string> = []
+          const make = (args: ReadonlyArray<unknown>): void => {
+            const label = labelOf(args)
+            if (made.has(label)) return
+            if (!last.has(label)) {
+              expected.push(label)
+              if (args[0] === "nested") make(["inner", args[1]])
+            }
+            made.add(label)
+          }
+          list.forEach(make)
+          calls.length = 0
+          Calls.view(list, {}, undefined, undefined, undefined, undefined, store)
+          assert.deepStrictEqual(calls, expected)
+          last = made
+        }
+        const list = [...first]
+        render(list)
+        for (const { at, from, insert, remove, to } of edits) {
+          list.splice(at % (list.length + 1), remove, ...insert)
+          if (list.length > 0) list.splice(to % list.length, 0, ...list.splice(from % list.length, 1))
+          render(list)
+        }
+      }))
     })
   })
 
