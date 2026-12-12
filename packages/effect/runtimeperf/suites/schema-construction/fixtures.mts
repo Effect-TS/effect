@@ -20,6 +20,7 @@ export const caseNames = [
   "union-ready-2",
   "array",
   "tuple-2",
+  "object-2",
   "optional-key",
   "to-type",
   "checked",
@@ -56,6 +57,15 @@ export function fixture(name: string) {
   if (name === "to-type") {
     const value = (index: number) => index
     return { build: () => Schema.toType(Schema.NumberFromString), input: value, output: value, invalid: "1" }
+  }
+  if (name === "object-2") {
+    const value = (index: number) => ({ name: "Ada", age: index })
+    return {
+      build: () => Schema.Struct({ name: Schema.String, age: Schema.Number }),
+      input: value,
+      output: value,
+      invalid: { name: "Ada", age: "0" }
+    }
   }
   if (name === "checked") {
     const value = (index: number) => index
@@ -208,6 +218,7 @@ export const array = benchmark("array")
 export const tuple2 = benchmark("tuple-2")
 export const optionalKey = benchmark("optional-key")
 export const toType = benchmark("to-type")
+export const object2 = benchmark("object-2")
 export const checked = benchmark("checked")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")

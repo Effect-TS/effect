@@ -20,7 +20,26 @@ encoding, making a value and rejecting invalid input happens outside timing.
 
 The profiler below uses the same builders with varying indices and keeps all schemas alive.
 Its default selection is unchanged. Request the additional cases explicitly with
-`union-ready-2,array,tuple-2,optional-key,to-type,checked,transformed` as the fourth argument.
+`union-ready-2,array,tuple-2,object-2,optional-key,to-type,checked,transformed` as the fourth argument.
+
+## Comparing construction with Valibot
+
+```sh
+pnpm runtimeperf schema-construction --preset valibot --quick
+pnpm runtimeperf schema-construction --preset valibot --rounds 8
+pnpm runtimeperf schema-benchmarks-initialization-schema --rounds 8
+```
+
+The first two commands pair a literal, an array of a ready number schema, a two-field object, a checked
+number, a nested object and a union of eight tagged objects. The last command builds the upstream
+product example and includes Zod. Each operation constructs a new root. Except for the ready element,
+the object cases use each library's usual primitive schemas, such as `Schema.String` and `v.string()`.
+Valibot uses `exactOptional` for the optional key. Each pair uses the same valid and invalid samples.
+
+Compare elapsed time per build within a scenario. The libraries perform different amounts of work
+before parsing. For example, Effect reads the fields of a struct during construction, whereas Valibot
+keeps the entries for later use. The measurements exclude first parse and do not establish equal
+semantics for every input. For revision comparisons, use `--implementation effect` to skip Valibot.
 
 ## Profiling retained schemas
 

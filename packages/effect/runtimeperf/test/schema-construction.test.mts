@@ -23,6 +23,22 @@ describe("schema construction fixtures", () => {
     for (const name of caseNames) validate(name)
   })
 
+  it("pairs the Valibot selection by scenario without expanding the smoke preset", () => {
+    const cases = loadRegistry().fixtures.filter((fixture) => fixture.suite === "schema-construction")
+    const paired = cases.filter((fixture) => fixture.presets.includes("valibot"))
+    const scenarios = Map.groupBy(paired, (fixture) => fixture.scenario)
+    assert.equal(scenarios.size, 6)
+    for (const [scenario, group] of scenarios) {
+      assert.deepEqual(group.map((fixture) => fixture.implementation).sort(), ["effect", "valibot"], scenario)
+      assert.equal(group[0].size, group[1].size)
+    }
+    assert.deepEqual(cases.filter((fixture) => fixture.presets.includes("smoke")).map((fixture) => fixture.name), [
+      "literal",
+      "composed",
+      "union-8"
+    ])
+  })
+
   it("constructs distinct schemas and validates the measured result", async () => {
     const cases = loadRegistry().fixtures.filter((fixture) => fixture.suite === "schema-construction")
     assert.ok(cases.length > 0)

@@ -1764,7 +1764,15 @@
     {
       "name": "schema-construction",
       "presets": {
-        "smoke": ["literal", "composed", "union-8"]
+        "smoke": ["literal", "composed", "union-8"],
+        "valibot": [
+          "schema-construction-literal",
+          "schema-construction-array",
+          "schema-construction-object-2",
+          "schema-construction-checked",
+          "schema-construction-composed",
+          "schema-construction-union-8"
+        ]
       },
       "fixtures": [
         {
@@ -1797,6 +1805,13 @@
               "scenario": "schema-construction-array",
               "astTags": ["Arrays", "Number"],
               "size": 1
+            },
+            {
+              "name": "object-2",
+              "export": "object2",
+              "scenario": "schema-construction-object-2",
+              "astTags": ["Objects", "String", "Number"],
+              "size": 2
             },
             {
               "name": "tuple-2",
@@ -1842,6 +1857,60 @@
             },
             {
               "name": "union-8",
+              "export": "union8",
+              "scenario": "schema-construction-union-8",
+              "astTags": ["Union", "Objects", "Literal", "String"],
+              "size": 8
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-construction/valibot.mts",
+          "defaults": {
+            "tier": 2,
+            "implementation": "valibot",
+            "family": "cold",
+            "operation": "schema",
+            "path": "valid"
+          },
+          "cases": [
+            {
+              "name": "literal-valibot",
+              "export": "literal",
+              "scenario": "schema-construction-literal",
+              "astTags": ["Literal"],
+              "size": 1
+            },
+            {
+              "name": "array-valibot",
+              "export": "array",
+              "scenario": "schema-construction-array",
+              "astTags": ["Arrays", "Number"],
+              "size": 1
+            },
+            {
+              "name": "object-2-valibot",
+              "export": "object2",
+              "scenario": "schema-construction-object-2",
+              "astTags": ["Objects", "String", "Number"],
+              "size": 2
+            },
+            {
+              "name": "checked-valibot",
+              "export": "checked",
+              "scenario": "schema-construction-checked",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "composed-valibot",
+              "export": "composed",
+              "scenario": "schema-construction-composed",
+              "astTags": ["Objects", "Arrays", "Union", "Literal", "String", "Number"],
+              "size": 5
+            },
+            {
+              "name": "union-8-valibot",
               "export": "union8",
               "scenario": "schema-construction-union-8",
               "astTags": ["Union", "Objects", "Literal", "String"],
