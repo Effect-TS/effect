@@ -2177,7 +2177,7 @@ export interface LazyEntry {
   args: ReadonlyArray<unknown>
   node: Node<any, any>
   round: number
-  /** Its place among the calls of the render it was last used in. */
+  /** Index in the last render that used this entry. */
   at: number
 }
 
@@ -2212,8 +2212,7 @@ const insertLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry): void => {
   map.set(key, entry)
 }
 
-// Remember the nearest branch so a lone survivor can replace the whole shared path.
-// Walk iteratively because calls can share thousands of arguments.
+// Track the nearest branch so one surviving entry can replace the shared path.
 const dropLazy = (map: Map<unknown, LazySlot>, { args, fn }: LazyEntry): void => {
   let above = map
   let key = lazyKey(fn, args, 0)
@@ -2235,8 +2234,7 @@ const dropLazy = (map: Map<unknown, LazySlot>, { args, fn }: LazyEntry): void =>
 }
 
 /**
- * What `h.lazy` keeps between one instance's renders: its calls, stored by
- * their path, the ones this render used and the ones the last render did.
+ * Per-instance `h.lazy` cache indexed by argument path and call order.
  *
  * @internal
  */
@@ -2245,7 +2243,7 @@ export class Lazies {
   size = 0
   used: Array<LazyEntry> = []
   last: Array<LazyEntry> = []
-  /** Where the next call is in `last`, when the calls come in the last render's order. */
+  /** Expected index of the next call in `last`. */
   at = 0
   round = 1
   /** Dev-only hook called on a miss before `fn` runs. */
@@ -2257,7 +2255,7 @@ export class Lazies {
     this.at = 0
     this.round++
   }
-  /** Drops the entries this render didn't use, such as a removed row's. */
+  /** Evicts calls skipped by this render. */
   end(): void {
     if (this.used.length !== this.size) {
       for (const entry of this.last) {
@@ -2265,7 +2263,6 @@ export class Lazies {
       }
       this.size = this.used.length
     }
-    // Release dropped entries and reuse the array in the next render.
     this.last.length = 0
   }
 }
@@ -2338,7 +2335,6 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     const lazies = (store.lazy ??= new Lazies()) as Lazies
     const round = lazies.round
     const used = lazies.used
-    // A call in the last render's order is found by its place, any other by its path.
     let hit = matchLazy(lazies.last[lazies.at], fn, args)
     if (hit === undefined) {
       let slot: LazySlot | undefined = lazies.entries
