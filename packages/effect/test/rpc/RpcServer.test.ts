@@ -1370,20 +1370,17 @@ describe("RpcServer", () => {
   it.effect("serves an already upgraded socket with its headers and cleans up on disconnect", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("session", { success: Schema.String }))
-      const frames = yield* Queue.unbounded<string | undefined>()
-      const responses = yield* Queue.unbounded<unknown>()
+      const frames = yield* Queue.unbounded<string, Socket.SocketError>()
+      const response = yield* Deferred.make<unknown>()
       const disconnected = yield* Deferred.make<number>()
       const socket = Socket.make({
         reader: Effect.succeed({
-          pull: Effect.flatMap(Queue.take(frames), (frame) =>
-            frame === undefined
-              ? Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
-              : Effect.succeed([frame] as const)),
+          pull: Queue.takeAll(frames),
           upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
         }),
         writer: Effect.succeed({
           write: (chunk) =>
-            Socket.isCloseEvent(chunk) ? Effect.void : Queue.offer(responses, JSON.parse(String(chunk))),
+            Socket.isCloseEvent(chunk) ? Effect.void : Deferred.succeed(response, JSON.parse(String(chunk))),
           writeAll: () => Effect.void
         })
       })
@@ -1399,13 +1396,13 @@ describe("RpcServer", () => {
       const connection = yield* Effect.forkScoped(Effect.scoped(onSocket(socket, [["x-session", "abc"]])))
 
       yield* Queue.offer(frames, `{"_tag":"Request","id":"1","tag":"session","payload":null,"headers":[]}\n`)
-      assert.deepStrictEqual(yield* Queue.take(responses), {
+      assert.deepStrictEqual(yield* Deferred.await(response), {
         _tag: "Exit",
         requestId: "1",
         exit: { _tag: "Success", value: "abc" }
       })
 
-      yield* Queue.offer(frames, undefined)
+      yield* Queue.fail(frames, new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
       yield* Fiber.join(connection)
       assert.strictEqual(yield* Deferred.await(disconnected), 0)
       assert.strictEqual((yield* protocol.clientIds).size, 0)
