@@ -48,6 +48,25 @@ const withRounds = (rounds: ReadonlyArray<ReadonlyArray<Response.StreamPartEncod
   return { prompts, provide }
 }
 
+// Answers each model request with the next text and records its prompt
+const withAnswers = (answers: ReadonlyArray<string>) => {
+  const prompts: Array<Prompt.Prompt> = []
+  const provide = TestUtils.withLanguageModel({
+    generateText: (options: LanguageModel.ProviderOptions) => {
+      prompts.push(options.prompt)
+      return [{ type: "text", text: answers[prompts.length - 1] }]
+    }
+  })
+  return { prompts, provide }
+}
+
+const texts = (prompt: Prompt.Prompt) =>
+  prompt.content.map((message) =>
+    typeof message.content === "string"
+      ? message.content
+      : message.content.map((part) => part.type === "text" ? part.text : "").join("")
+  )
+
 const PersistenceLayer = Layer.provideMerge(
   Chat.layerPersisted({ storeId: "chat" }),
   Persistence.layerBackingMemory
@@ -87,6 +106,38 @@ describe("Chat", () => {
         ])
       )
     }).pipe(Effect.provide(LoopToolkitLayer)))
+
+  describe("generateObject retries", () => {
+    const schema = Schema.Struct({ answer: Schema.String })
+
+    it.effect("sends an invalid response back to the model and keeps the retry in history", () =>
+      Effect.gen(function*() {
+        const { prompts, provide } = withAnswers(["{\"answer\":1}", "{\"answer\":\"yes\"}"])
+        const chat = yield* Chat.empty
+        const response = yield* chat.generateObject({ prompt: "Answer", schema, maxRetries: 1 }).pipe(provide)
+
+        assert.deepStrictEqual(response.value, { answer: "yes" })
+        assert.strictEqual(prompts.length, 2)
+        const [question, invalid, feedback] = texts(prompts[1])
+        assert.deepStrictEqual([question, invalid], ["Answer", "{\"answer\":1}"])
+        assert.isTrue(feedback.startsWith("Validation feedback:"))
+        assert.deepStrictEqual(texts(yield* Ref.get(chat.history)), [...texts(prompts[1]), "{\"answer\":\"yes\"}"])
+      }))
+
+    it.effect("fails once maxRetries is used up, and does not retry by default", () =>
+      Effect.gen(function*() {
+        const limited = withAnswers(["{\"answer\":1}", "{\"answer\":2}", "{\"answer\":\"yes\"}"])
+        const error = yield* Effect.flatMap(Chat.empty, (chat) =>
+          chat.generateObject({ prompt: "Answer", schema, maxRetries: 1 }).pipe(limited.provide, Effect.flip))
+        assert.strictEqual(error.reason._tag, "StructuredOutputError")
+        assert.strictEqual(limited.prompts.length, 2)
+
+        const single = withAnswers(["{\"answer\":1}", "{\"answer\":\"yes\"}"])
+        yield* Effect.flatMap(Chat.empty, (chat) =>
+          chat.generateObject({ prompt: "Answer", schema }).pipe(single.provide, Effect.flip))
+        assert.strictEqual(single.prompts.length, 1)
+      }))
+  })
 
   for (
     const [name, data] of [

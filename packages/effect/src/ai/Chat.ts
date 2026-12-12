@@ -96,6 +96,30 @@ export interface StreamTextOptions<Tools extends Record<string, Tool.Any>>
 }
 
 /**
+ * Options accepted by `Chat.generateObject`.
+ *
+ * **Details**
+ *
+ * Extends the `LanguageModel` object generation options with `maxRetries`,
+ * the most times a response that does not match the schema is sent back to
+ * the model with the validation error. It defaults to `0`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.2
+ */
+export interface GenerateObjectOptions<
+  Tools extends Record<string, Tool.Any>,
+  ObjectSchema extends Schema.Top,
+  AllowEmpty extends boolean = false
+> extends LanguageModel.GenerateObjectOptions<Tools, ObjectSchema, AllowEmpty> {
+  /**
+   * The most times an invalid response is sent back to the model. Defaults to `0`.
+   */
+  readonly maxRetries?: number | undefined
+}
+
+/**
  * Brand type for `Chat`.
  *
  * @stability unstable
@@ -384,6 +408,9 @@ export interface Chat {
    * enabling structured data extraction and type-safe responses. The
    * conversation history is maintained across calls.
    *
+   * With `maxRetries`, a response that does not match the schema is sent back
+   * to the model with the validation error, and history keeps each retry.
+   *
    * **Example** (Generating structured objects)
    *
    * ```ts import.meta.vitest
@@ -423,11 +450,11 @@ export interface Chat {
   readonly generateObject: <
     ObjectEncoded extends Record<string, any>,
     ObjectSchema extends Schema.Encoder<ObjectEncoded, unknown>,
-    Options extends NoExcessProperties<LanguageModel.GenerateObjectOptions<any, ObjectSchema, boolean>, Options>
+    Options extends NoExcessProperties<GenerateObjectOptions<any, ObjectSchema, boolean>, Options>
   >(
     options:
       & Options
-      & LanguageModel.GenerateObjectOptions<
+      & GenerateObjectOptions<
         LanguageModel.ExtractTools<Options>,
         ObjectSchema,
         false | Extract<Options["allowEmpty" & keyof Options], boolean>
@@ -465,6 +492,17 @@ const shouldContinue = (round: ReadonlyArray<Response.AnyPart>): boolean => {
   }
   return unanswered.size === 0 && round.some((part) => part.type === "tool-call")
 }
+
+const isStructuredOutputError = (
+  error: unknown
+): error is AiError.AiError & { readonly reason: AiError.StructuredOutputError } =>
+  AiError.isAiError(error) && error.reason._tag === "StructuredOutputError"
+
+const retryPrompt = (error: AiError.StructuredOutputError): Prompt.Prompt =>
+  Prompt.make([
+    { role: "assistant", content: error.responseText },
+    { role: "user", content: `Validation feedback:\n${error.description}\n\nFix the errors and try again.` }
+  ])
 
 const makeUnsafe = (history: Ref.Ref<Prompt.Prompt>) => {
   const semaphore = Semaphore.makeUnsafe(1)
@@ -560,14 +598,20 @@ const makeUnsafe = (history: Ref.Ref<Prompt.Prompt>) => {
       Stream.unwrap
     ) as Chat["streamText"],
     generateObject: Effect.fnUntraced(
-      function*(options) {
+      function*({ maxRetries = 0, ...options }) {
         const newPrompt = Prompt.make(options.prompt)
         const oldPrompt = yield* Ref.get(history)
-        const prompt = Prompt.concat(oldPrompt, newPrompt)
+        const prompt = yield* Ref.make(Prompt.concat(oldPrompt, newPrompt))
 
-        const response = yield* LanguageModel.generateObject({ ...options, prompt })
+        const response = yield* Ref.get(prompt).pipe(
+          Effect.flatMap((prompt) => LanguageModel.generateObject({ ...options, prompt } as any)),
+          Effect.tapError((error) =>
+            isStructuredOutputError(error) ? Ref.update(prompt, Prompt.concat(retryPrompt(error.reason))) : Effect.void
+          ),
+          Effect.retry({ times: maxRetries, while: isStructuredOutputError })
+        )
 
-        const newHistory = Prompt.concat(prompt, Prompt.fromResponseParts(response.content))
+        const newHistory = Prompt.concat(yield* Ref.get(prompt), Prompt.fromResponseParts(response.content))
         yield* Ref.set(history, newHistory)
 
         return response
@@ -580,7 +624,7 @@ const makeUnsafe = (history: Ref.Ref<Prompt.Prompt>) => {
           },
           captureStackTrace: false
         })
-    )
+    ) as Chat["generateObject"]
   })
 }
 
