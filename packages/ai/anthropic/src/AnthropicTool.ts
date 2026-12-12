@@ -9,7 +9,6 @@
  * @since 4.0.0
  */
 import * as Tool from "effect/ai/Tool"
-import * as Context from "effect/Context"
 import * as Schema from "effect/Schema"
 import * as Generated from "./Generated.ts"
 
@@ -2649,6 +2648,8 @@ export type ToolSearchBM25Parameters = typeof ToolSearchBM25Parameters.Type
  * When `true`, the tool definition is sent with `defer_loading: true`. The
  * default is `false`, which sends no `defer_loading` field.
  *
+ * This is the same annotation as `Tool.DeferLoading`.
+ *
  * **Gotchas**
  *
  * Anthropic requires at least one non-deferred tool, normally the tool search
@@ -2676,9 +2677,7 @@ export type ToolSearchBM25Parameters = typeof ToolSearchBM25Parameters.Type
  * @category annotations
  * @since 4.1.2
  */
-export const DeferLoading = Context.Reference<boolean>("@effect/ai-anthropic/AnthropicTool/DeferLoading", {
-  defaultValue: () => false
-})
+export const DeferLoading: typeof Tool.DeferLoading = Tool.DeferLoading
 
 /**
  * Defines regex-based tool search for Claude models.

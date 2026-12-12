@@ -2288,6 +2288,23 @@ export const Strict = Context.Reference<boolean | undefined>("effect/ai/Tool/Str
  */
 export const getStrictMode = <T extends Any>(tool: T): boolean | undefined => Context.get(tool.annotations, Strict)
 
+/**
+ * Annotation indicating whether a tool is hidden from the model until tool
+ * search reveals it.
+ *
+ * **Details**
+ *
+ * Providers with native tool search send the tool as deferred. Other providers
+ * ignore it. Unannotated tools default to `false`.
+ *
+ * @stability unstable
+ * @category services
+ * @since 4.2.2
+ */
+export const DeferLoading = Context.Reference<boolean>("effect/ai/Tool/DeferLoading", {
+  defaultValue: constFalse
+})
+
 // Licensed under BSD-3-Clause (below code only)
 // Code adapted from https://github.com/fastify/secure-json-parse/blob/783fcb1b5434709466759847cec974381939673a/index.js
 //
