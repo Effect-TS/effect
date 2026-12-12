@@ -15,7 +15,16 @@ export const defaultCaseNames = [
   "struct-ready-256"
 ]
 
-export const caseNames = [...defaultCaseNames, "union-ready-2", "array", "tuple-2", "checked", "transformed"]
+export const caseNames = [
+  ...defaultCaseNames,
+  "union-ready-2",
+  "array",
+  "tuple-2",
+  "optional-key",
+  "to-type",
+  "checked",
+  "transformed"
+]
 
 export function fixture(name: string) {
   if (name === "literal") {
@@ -39,6 +48,14 @@ export function fixture(name: string) {
     const elements = [Schema.String, Schema.Number] as const
     const value = (index: number) => ["text", index]
     return { build: () => Schema.Tuple(elements), input: value, output: value, invalid: ["text"] }
+  }
+  if (name === "optional-key") {
+    const value = (index: number) => index
+    return { build: () => Schema.optionalKey(Schema.Number), input: value, output: value, invalid: null }
+  }
+  if (name === "to-type") {
+    const value = (index: number) => index
+    return { build: () => Schema.toType(Schema.NumberFromString), input: value, output: value, invalid: "1" }
   }
   if (name === "checked") {
     const value = (index: number) => index
@@ -189,6 +206,8 @@ export const literal = benchmark("literal")
 export const unionReady2 = benchmark("union-ready-2")
 export const array = benchmark("array")
 export const tuple2 = benchmark("tuple-2")
+export const optionalKey = benchmark("optional-key")
+export const toType = benchmark("to-type")
 export const checked = benchmark("checked")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")

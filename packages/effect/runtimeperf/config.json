@@ -1806,6 +1806,20 @@
               "size": 2
             },
             {
+              "name": "optional-key",
+              "export": "optionalKey",
+              "scenario": "schema-construction-optional-key",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "to-type",
+              "export": "toType",
+              "scenario": "schema-construction-to-type",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
               "name": "checked",
               "export": "checked",
               "scenario": "schema-construction-checked",
