@@ -1915,28 +1915,25 @@ export const layerProtocolWorkerRunner: Layer.Layer<
 > = Layer.effect(Protocol)(makeProtocolWorkerRunner)
 
 /**
- * Creates a server `Protocol` together with an `onSocket` handler that serves
- * RPC messages over sockets your application has already accepted or upgraded.
+ * Creates a server `Protocol` and an `onSocket` handler that serves RPC over
+ * sockets the application has already accepted or upgraded.
  *
  * **When to use**
  *
- * Use when the application owns the socket lifecycle, for example to perform a
- * WebSocket upgrade itself so it can reject expired sessions with a custom
- * close code, or to wrap a socket before serving RPC over it.
+ * Use when the application owns the socket, for example to perform the
+ * WebSocket upgrade itself or to wrap a socket before serving RPC over it.
  *
  * **Details**
  *
- * Create the protocol once and provide it as `RpcServer.Protocol` to a single
- * RPC server, then call `onSocket` for every accepted socket. Each call serves
- * one connection and completes when the socket closes. The optional
- * `headers` are added to every request from that socket, so handlers see them
- * in their `headers`.
+ * Provide `protocol` as `RpcServer.Protocol` to one RPC server and call
+ * `onSocket` for each connection. Each call completes when its socket closes,
+ * and the optional `headers` are added to every request from that socket.
  *
  * **Gotchas**
  *
  * Run each `onSocket` call in its own scope, such as
- * `Effect.scoped(onSocket(socket))`. The connection is only reported as
- * disconnected, interrupting its running requests, when that scope closes.
+ * `Effect.scoped(onSocket(socket))`. The client is only disconnected, and its
+ * running requests interrupted, when that scope closes.
  *
  * @see {@link makeProtocolSocketServer} for serving every connection of a `SocketServer`
  * @see {@link makeProtocolWithHttpEffectWebsocket} for upgrading HTTP requests to WebSockets
