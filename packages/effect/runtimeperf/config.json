@@ -1762,6 +1762,82 @@
       ]
     },
     {
+      "name": "schema-construction",
+      "presets": {
+        "smoke": ["literal", "composed", "union-8"]
+      },
+      "fixtures": [
+        {
+          "file": "suites/schema-construction/fixtures.mts",
+          "defaults": {
+            "tier": 2,
+            "implementation": "effect",
+            "family": "cold",
+            "operation": "schema",
+            "path": "valid"
+          },
+          "cases": [
+            {
+              "name": "literal",
+              "export": "literal",
+              "scenario": "schema-construction-literal",
+              "astTags": ["Literal"],
+              "size": 1
+            },
+            {
+              "name": "union-ready-2",
+              "export": "unionReady2",
+              "scenario": "schema-construction-union-ready-2",
+              "astTags": ["Union", "String", "Number"],
+              "size": 2
+            },
+            {
+              "name": "array",
+              "export": "array",
+              "scenario": "schema-construction-array",
+              "astTags": ["Arrays", "Number"],
+              "size": 1
+            },
+            {
+              "name": "tuple-2",
+              "export": "tuple2",
+              "scenario": "schema-construction-tuple-2",
+              "astTags": ["Arrays", "String", "Number"],
+              "size": 2
+            },
+            {
+              "name": "checked",
+              "export": "checked",
+              "scenario": "schema-construction-checked",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "transformed",
+              "export": "transformed",
+              "scenario": "schema-construction-transformed",
+              "astTags": ["String", "Number"],
+              "size": 1
+            },
+            {
+              "name": "composed",
+              "export": "composed",
+              "scenario": "schema-construction-composed",
+              "astTags": ["Objects", "Arrays", "Union", "Literal", "String", "Number"],
+              "size": 5
+            },
+            {
+              "name": "union-8",
+              "export": "union8",
+              "scenario": "schema-construction-union-8",
+              "astTags": ["Union", "Objects", "Literal", "String"],
+              "size": 8
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "schema",
       "fixtures": [
         {

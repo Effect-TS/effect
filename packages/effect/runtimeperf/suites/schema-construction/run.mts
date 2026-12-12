@@ -6,7 +6,7 @@ import os from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { aggregate, analyzePairs, median } from "../../stats.mts"
-import { caseNames } from "./fixtures.mts"
+import { caseNames, defaultCaseNames } from "./fixtures.mts"
 import { analyzeProfile, categories, shareInterval } from "./profile.mts"
 
 const [outputArgument = "tmp/schema-construction", roundsArgument = "24", countArgument = "1000", namesArgument] =
@@ -15,7 +15,7 @@ const rounds = Number(roundsArgument)
 const count = Number(countArgument)
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0)
 assert.ok(Number.isSafeInteger(count) && count > 1)
-const names = namesArgument ? namesArgument.split(",") : caseNames
+const names = namesArgument ? namesArgument.split(",") : defaultCaseNames
 assert.ok(names.length > 0 && names.every((name) => caseNames.includes(name)) && new Set(names).size === names.length)
 const root = process.cwd()
 const output = resolve(outputArgument)

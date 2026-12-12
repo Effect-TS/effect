@@ -43,7 +43,7 @@ export function classify(stack: ReadonlyArray<Frame>): Category {
     stack.slice(0, centralMake).some((frame) => inFile(frame, "/src/SchemaAST.ts") || inFile(frame, "/src/Function.ts"))
   ) return "type-projection"
   if (stack.some((frame) => inFile(frame, "/src/SchemaAST.ts"))) return "ast"
-  if (centralMake >= 0) {
+  if (stack.some((frame) => inFile(frame, "/src/internal/schema/make.ts"))) {
     return "schema-object"
   }
   if (stack.some((frame) => frame.url.includes("/packages/effect/src/"))) return "schema-api"

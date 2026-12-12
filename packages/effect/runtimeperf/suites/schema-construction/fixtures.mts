@@ -1,8 +1,8 @@
+import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import assert from "node:assert/strict"
-import * as Schema from "../../../src/Schema.ts"
-import * as SchemaTransformation from "../../../src/SchemaTransformation.ts"
 
-export const caseNames = [
+export const defaultCaseNames = [
   "literal",
   "struct-2",
   "struct-32",
@@ -15,11 +15,44 @@ export const caseNames = [
   "struct-ready-256"
 ]
 
+export const caseNames = [...defaultCaseNames, "union-ready-2", "array", "tuple-2", "checked", "transformed"]
+
 export function fixture(name: string) {
   if (name === "literal") {
     return {
       build: (index: number) => Schema.Literal(index),
       input: (index: number) => index,
+      output: (index: number) => index,
+      invalid: null
+    }
+  }
+  if (name === "union-ready-2") {
+    const members = [Schema.String, Schema.Number] as const
+    const value = (index: number) => index % 2 === 0 ? "text" : index
+    return { build: () => Schema.Union(members), input: value, output: value, invalid: false }
+  }
+  if (name === "array") {
+    const value = (index: number) => [index]
+    return { build: () => Schema.Array(Schema.Number), input: value, output: value, invalid: ["text"] }
+  }
+  if (name === "tuple-2") {
+    const elements = [Schema.String, Schema.Number] as const
+    const value = (index: number) => ["text", index]
+    return { build: () => Schema.Tuple(elements), input: value, output: value, invalid: ["text"] }
+  }
+  if (name === "checked") {
+    const value = (index: number) => index
+    return {
+      build: () => Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+      input: value,
+      output: value,
+      invalid: -1
+    }
+  }
+  if (name === "transformed") {
+    return {
+      build: () => Schema.String.pipe(Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString)),
+      input: (index: number) => String(index),
       output: (index: number) => index,
       invalid: null
     }
@@ -126,12 +159,37 @@ export function fixture(name: string) {
   throw new Error(`Unknown fixture: ${name}`)
 }
 
+type Fixture = ReturnType<typeof fixture>
+
+function validateSchema(test: Fixture, schema: ReturnType<Fixture["build"]>, index: number) {
+  const input = test.input(index)
+  const output = test.output(index)
+  assert.deepEqual(Schema.decodeUnknownSync(schema)(input), output)
+  assert.deepEqual(Schema.encodeUnknownSync(schema)(output), input)
+  assert.deepEqual(schema.make(output as never), output)
+  assert.throws(() => Schema.decodeUnknownSync(schema)(test.invalid), Schema.isSchemaError)
+}
+
 export function validate(name: string) {
-  const { build, input, output, invalid } = fixture(name)
+  const test = fixture(name)
   for (const index of [0, 1, 999]) {
-    const schema = build(index)
-    assert.deepEqual(Schema.decodeUnknownSync(schema)(input(index)), output(index))
-    assert.deepEqual(schema.make(output(index) as never), output(index))
-    assert.throws(() => Schema.decodeUnknownSync(schema)(invalid))
+    validateSchema(test, test.build(index), index)
   }
 }
+
+const benchmark = (name: string) => () => {
+  const test = fixture(name)
+  return {
+    run: () => test.build(0),
+    validate: (schema: ReturnType<Fixture["build"]>) => validateSchema(test, schema, 0)
+  }
+}
+
+export const literal = benchmark("literal")
+export const unionReady2 = benchmark("union-ready-2")
+export const array = benchmark("array")
+export const tuple2 = benchmark("tuple-2")
+export const checked = benchmark("checked")
+export const transformed = benchmark("transformed")
+export const composed = benchmark("composed")
+export const union8 = benchmark("union-8")

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import type { Profiler, Runtime } from "node:inspector"
 import { describe, it } from "node:test"
+import { caseNames, validate } from "../suites/schema-construction/fixtures.mts"
 import { analyzeProfile, classify, shareInterval } from "../suites/schema-construction/profile.mts"
+import { loadRegistry } from "../utils.mts"
 
 const frame = (functionName: string, file = ""): Runtime.CallFrame => ({
   functionName,
@@ -15,6 +17,24 @@ const sync = frame("make", "src/SchemaParser.ts")
 const effect = frame("makeEffect", "src/SchemaParser.ts")
 const option = frame("makeOption", "src/SchemaParser.ts")
 const ast = frame("Objects", "src/SchemaAST.ts")
+
+describe("schema construction fixtures", () => {
+  it("checks both directions and rejects invalid input for every profile case", () => {
+    for (const name of caseNames) validate(name)
+  })
+
+  it("constructs distinct schemas and validates the measured result", async () => {
+    const cases = loadRegistry().fixtures.filter((fixture) => fixture.suite === "schema-construction")
+    assert.ok(cases.length > 0)
+    for (const fixture of cases) {
+      const { run, validate } = (await import(fixture.fixturePath))[fixture.export]()
+      const first = run()
+      assert.notEqual(first, run())
+      validate(first)
+      assert.throws(() => validate(undefined))
+    }
+  })
+})
 
 describe("schema construction attribution", () => {
   it("attributes the type traversal to the maker, without counting it again as AST construction", () => {
@@ -30,6 +50,8 @@ describe("schema construction attribution", () => {
     assert.equal(classify([effect, option, make]), "make-option")
     assert.equal(classify([effect, make]), "make-effect")
     assert.equal(classify([make]), "schema-object")
+    assert.equal(classify([frame("makeStruct", "src/internal/schema/make.ts")]), "schema-object")
+    assert.equal(classify([frame("createSchema", "src/internal/schema/make.ts")]), "schema-object")
   })
   it("excludes profiler setup and includes GC only between construction samples", () => {
     const node = (id: number, callFrame: Runtime.CallFrame, children: Array<number> = []): Profiler.ProfileNode => ({

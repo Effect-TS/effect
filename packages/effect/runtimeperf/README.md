@@ -235,6 +235,10 @@ another filter narrows them. For example:
 }
 ```
 
+Use `pnpm runtimeperf-compare schema-construction --preset smoke --quick` to screen construction changes
+on a single literal, a composed object and a union of eight freshly built structs. See the
+[construction suite](suites/schema-construction/README.md) for individual constructors and retained schemas.
+
 The `schema` suite is Effect-only and retains targeted diagnostics for scaling,
 template literals, unions, records, transformations, optional properties,
 adapters, recursion and cold paths. The `schema-benchmarks` suite contains the

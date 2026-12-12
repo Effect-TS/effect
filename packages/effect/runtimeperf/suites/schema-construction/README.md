@@ -1,5 +1,27 @@
 # Schema construction costs
 
+## Comparing changes
+
+Run the short selection first and choose individual cases for full comparisons.
+
+```sh
+pnpm runtimeperf-compare schema-construction --preset smoke --quick
+pnpm runtimeperf-compare schema-construction/union-ready-2
+pnpm runtimeperf-compare schema-construction --list
+```
+
+The paired runner measures repeated construction after warmup. The smoke preset builds a literal, a
+composed object and a union of eight new tagged structs. The other cases isolate building a union or
+tuple from two ready schemas, wrapping an array element, applying a numeric check and defining a
+string-to-number conversion. Each call builds a fresh schema using index zero. Validation of decoding,
+encoding, making a value and rejecting invalid input happens outside timing.
+
+The profiler below uses the same builders with varying indices and keeps all schemas alive.
+Its default selection is unchanged. Request the additional cases explicitly with
+`union-ready-2,array,tuple-2,checked,transformed` as the fourth argument.
+
+## Profiling retained schemas
+
 This diagnostic measures the current implementation before proposing changes. It leaves library sources unchanged.
 It measures elapsed construction time in ordinary fresh Node processes, then uses separate V8 CPU-profiled processes
 to locate the work. Profile shares are estimates of sampled execution, not directly timed phases or predicted savings.
