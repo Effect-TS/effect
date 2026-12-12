@@ -78,6 +78,16 @@ export function makeStruct<Fields extends Schema.Struct.Fields>(
 }
 
 /** @internal */
+export function makeWrapper<S extends Schema.Constraint & { readonly schema: Schema.Constraint }>(
+  ast: S["ast"],
+  schema: S["schema"]
+): S {
+  const self = createSchema()
+  self.schema = schema
+  return finish(self, ast, { schema })
+}
+
+/** @internal */
 export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
   const self = createSchema()
   self.value = value

@@ -2404,7 +2404,7 @@ interface optionalKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const optionalKey: optionalKeyLambda = Struct_.lambda<optionalKeyLambda>((schema) =>
-  make(SchemaAST.optionalKey(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.optionalKey(schema.ast), schema)
 )
 interface requiredKeyLambda extends Lambda {
   <S extends Constraint>(self: optionalKey<S>): S
@@ -2470,7 +2470,7 @@ interface optionalLambda extends Lambda {
  */
 export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) => {
   const schema = UndefinedOr(self)
-  return make(SchemaAST.optional(self.ast), { schema })
+  return InternalMake.makeWrapper(SchemaAST.optional(self.ast), schema)
 })
 interface requiredLambda extends Lambda {
   <S extends Constraint>(self: optional<S>): S
@@ -2535,7 +2535,7 @@ interface mutableKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const mutableKey: mutableKeyLambda = Struct_.lambda<mutableKeyLambda>((schema) =>
-  make(SchemaAST.mutableKey(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.mutableKey(schema.ast), schema)
 )
 interface readonlyKeyLambda extends Lambda {
   <S extends Constraint>(self: mutableKey<S>): S
@@ -2596,7 +2596,7 @@ interface toTypeLambda extends Lambda {
  * @since 4.0.0
  */
 export const toType: toTypeLambda = Struct_.lambda<toTypeLambda>((schema) =>
-  make(SchemaAST.toType(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.toType(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link toEncoded}.
@@ -2639,7 +2639,7 @@ interface toEncodedLambda extends Lambda {
  * @since 4.0.0
  */
 export const toEncoded: toEncodedLambda = Struct_.lambda<toEncodedLambda>((schema) =>
-  make(SchemaAST.toEncoded(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.toEncoded(schema.ast), schema)
 )
 const FlipTypeId = "~effect/Schema/flip"
 /**
@@ -4928,7 +4928,7 @@ interface mutableLambda extends Lambda {
  * @since 3.10.0
  */
 export const mutable: mutableLambda = Struct_.lambda<mutableLambda>((schema) =>
-  make(SchemaAST.mutable(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.mutable(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link Union}.

@@ -627,6 +627,18 @@ Missing key
     strictEqual(Schema.optionalKey(schema).ast, schema.ast)
   })
 
+  it("preserves the wrapped schema when rebuilding keys and projections", () => {
+    const source = Schema.NumberFromString
+    const key = Schema.optionalKey(source).annotate({ title: "Key" })
+    strictEqual(Schema.requiredKey(key), source)
+    strictEqual(Schema.readonlyKey(Schema.mutableKey(key).annotate({ title: "Mutable" })), key)
+    strictEqual(Schema.required(Schema.optional(source).annotate({ title: "Optional" })), source)
+    strictEqual(Schema.toType(source).annotate({ title: "Type" }).schema, source)
+    strictEqual(Schema.toEncoded(source).annotate({ title: "Encoded" }).schema, source)
+    const array = Schema.Array(source)
+    strictEqual(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
+  })
+
   it("optionalKey & mutableKey", () => {
     const schema = Schema.String.pipe(Schema.optionalKey, Schema.mutableKey)
     strictEqual(schema.ast.context?.isOptional, true)
