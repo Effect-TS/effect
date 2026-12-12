@@ -67,6 +67,20 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
 }
 
 /** @internal */
+export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
+  ast: SchemaAST.Union<SchemaAST.Literal>,
+  options: Pick<Schema.Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
+): Schema.Literals<L> {
+  const self = createSchema()
+  self.literals = options.literals
+  self.members = options.members
+  self.mapMembers = options.mapMembers
+  self.pick = options.pick
+  self.transform = options.transform
+  return finish(self, ast, options)
+}
+
+/** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
   options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">

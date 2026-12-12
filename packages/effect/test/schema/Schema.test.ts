@@ -337,6 +337,17 @@ Missing key
   })
 
   describe("Literals", () => {
+    it("keeps the original members and their operations when rebuilt", () => {
+      const original = Schema.Literals([0, 1])
+      const rebuilt = original.annotate({ title: "Choices" })
+      strictEqual(rebuilt.literals, original.literals)
+      strictEqual(rebuilt.members, original.members)
+      strictEqual(rebuilt.mapMembers((members) => members).members, original.members)
+      deepStrictEqual(rebuilt.pick([1]).literals, [1])
+      const transform = rebuilt.transform
+      strictEqual(Schema.decodeUnknownSync(transform(["a", "b"]))(1), "b")
+    })
+
     it("red, green, blue", async () => {
       const schema = Schema.Literals(["red", "green", "blue"])
 
