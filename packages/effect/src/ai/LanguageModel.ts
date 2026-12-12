@@ -31,6 +31,7 @@ import type { Concurrency, Mutable, NoExcessProperties } from "../Types.ts"
 import * as AiError from "./AiError.ts"
 import { defaultIdGenerator, IdGenerator } from "./IdGenerator.ts"
 import * as InternalCodecTransformer from "./internal/codec-transformer.ts"
+import { guardEffect, guardStream } from "./internal/tokenBudget.ts"
 import * as Prompt from "./Prompt.ts"
 import * as Response from "./Response.ts"
 import * as ResponseIdTracker from "./ResponseIdTracker.ts"
@@ -913,6 +914,11 @@ export const make: (params: {
 }) => Effect.Effect<LanguageModel> = Effect.fnUntraced(function*(params) {
   const codecTransformer = params.codecTransformer ?? defaultCodecTransformer
 
+  // Every provider request goes through these, so token budgets apply to all of them
+  const requestText = (options: ProviderOptions) => guardEffect(Effect.suspend(() => params.generateText(options)))
+  const requestStream = (options: ProviderOptions) =>
+    guardStream(Stream.suspend(() => params.streamText(options)))
+
   const parentSpanTransformer = yield* Effect.serviceOption(
     CurrentSpanTransformer
   )
@@ -1173,10 +1179,10 @@ export const make: (params: {
         incrementalFallback: true
       }
       return requestOptions.incrementalPrompt
-        ? params.generateText(requestOptions).pipe(
-          Effect.catchReason("AiError", "InvalidRequestError", (_) => params.generateText(fallbackOptions))
+        ? requestText(requestOptions).pipe(
+          Effect.catchReason("AiError", "InvalidRequestError", (_) => requestText(fallbackOptions))
         )
-        : params.generateText(requestOptions)
+        : requestText(requestOptions)
     }
 
     // Check for pending approvals that need resolution
@@ -1429,7 +1435,7 @@ export const make: (params: {
       // response-metadata part must not disable the full-prompt fallback.
       let emitted = false
       return requestOptions.incrementalPrompt
-        ? params.streamText(requestOptions).pipe(
+        ? requestStream(requestOptions).pipe(
           Stream.tap((part) =>
             Effect.sync(() => {
               if (part.type !== "response-metadata") emitted = true
@@ -1438,10 +1444,10 @@ export const make: (params: {
           Stream.catchReason(
             "AiError",
             "InvalidRequestError",
-            (_, error) => emitted ? Stream.fail(error) : params.streamText(fallbackOptions)
+            (_, error) => emitted ? Stream.fail(error) : requestStream(fallbackOptions)
           )
         )
-        : params.streamText(requestOptions)
+        : requestStream(requestOptions)
     }
 
     // Check for pending approvals that need resolution
