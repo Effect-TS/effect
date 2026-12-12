@@ -756,6 +756,29 @@ Missing key
       assert.deepStrictEqual(Schema.encodeSync(schema)(input), input)
     })
 
+    it("reads each field once in key order and keeps the original fields", () => {
+      const key = Symbol("id")
+      const reads: Array<PropertyKey> = []
+      const fields = Object.freeze({
+        get [key]() {
+          reads.push(key)
+          return Schema.String
+        },
+        get name() {
+          reads.push("name")
+          return Schema.String
+        },
+        get 1() {
+          reads.push("1")
+          return Schema.Number
+        }
+      })
+      const schema = Schema.Struct(fields)
+      strictEqual(schema.fields, fields)
+      deepStrictEqual(reads, ["1", "name", key])
+      deepStrictEqual(schema.ast.propertySignatures.map((p) => p.name), reads)
+    })
+
     it("allows duplicate property signatures in the low-level AST constructor", () => {
       const ast = new SchemaAST.Objects(
         [
@@ -3092,6 +3115,17 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("keeps declaration predicates separate across schema classes", () => {
+    class Positive extends Schema.declare((u): u is number => typeof u === "number" && u > 0) {}
+    class Negative extends Schema.declare((u): u is number => typeof u === "number" && u < 0) {}
+    deepStrictEqual(Positive.ast.typeParameters, [])
+    strictEqual(Positive.make(1), 1)
+    strictEqual(Negative.make(-1), -1)
+    assertFalse(Schema.is(Positive)(-1))
+    assertFalse(Schema.is(Negative)(1))
+    strictEqual(Schema.encodeSync(Positive.annotate({ title: "Positive" }))(1), 1)
+  })
+
   it("declare", async () => {
     const schema = Schema.declare(
       (u) => u instanceof File,
@@ -4639,6 +4673,17 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("Union", () => {
+    it("uses the members and mode of the class being mapped", () => {
+      class A extends Schema.Union([Schema.String, Schema.Number], { mode: "oneOf" }) {}
+      class B extends Schema.Union([Schema.Boolean, Schema.String]) {}
+      const b = B.mapMembers((members) => members)
+      const a = A.mapMembers((members) => members)
+      strictEqual(a.members, A.members)
+      strictEqual(a.ast.options?.mode, "oneOf")
+      strictEqual(b.members, B.members)
+      strictEqual(b.ast.options, undefined)
+    })
+
     it("empty", async () => {
       const schema = Schema.Union([])
       const asserts = new TestSchema.Asserts(schema)

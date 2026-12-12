@@ -591,13 +591,15 @@ export function declare<T, Iso = T>(
   is: (u: unknown) => u is T,
   annotations?: Annotations.Declaration<T> | undefined
 ): declare<T, Iso> {
-  return declareConstructor<T, T, Iso>()(
-    [],
-    () => (input, ast, options) =>
-      is(input) ?
-        Effect.succeed(input) :
-        Effect.fail(new SchemaIssue.InvalidType(ast, input, options)),
-    annotations
+  return make(
+    new SchemaAST.Declaration(
+      [],
+      (_typeParameters) => (input, ast, options) =>
+        is(input) ?
+          Effect.succeed(input) :
+          Effect.fail(new SchemaIssue.InvalidType(ast, input, options)),
+      annotations
+    )
   )
 }
 /**
@@ -3555,20 +3557,21 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
   ): Struct<Simplify<Readonly<To>>>
 }
 
+const structMethods = {
+  mapFields<Fields extends Struct.Fields, To extends Struct.Fields>(
+    this: Struct<Fields>,
+    f: (fields: Fields) => To,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Struct<To> {
+    const fields = f(this.fields)
+    return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
+  }
+}
+
 function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return InternalMake.makeStruct<Fields>(ast, {
-    fields,
-    mapFields<To extends Struct.Fields>(
-      this: Struct<Fields>,
-      f: (fields: Fields) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Struct<To> {
-      const fields = f(this.fields)
-      return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
-    }
-  })
+  return InternalMake.makeStruct<Fields>(ast, { fields, mapFields: structMethods.mapFields })
 }
 /**
  * Defines a struct schema from a map of field schemas.
@@ -4450,20 +4453,21 @@ export interface Tuple<Elements extends Tuple.Elements> extends
   ): Tuple<Simplify<Readonly<To>>>
 }
 
+const tupleMethods = {
+  mapElements<Elements extends Tuple.Elements, To extends Tuple.Elements>(
+    this: Tuple<Elements>,
+    f: (elements: Elements) => To,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Tuple<Simplify<Readonly<To>>> {
+    const elements = f(this.elements)
+    return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
+  }
+}
+
 function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return InternalMake.makeTuple<Elements>(ast, {
-    elements,
-    mapElements<To extends Tuple.Elements>(
-      this: Tuple<Elements>,
-      f: (elements: Elements) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Tuple<Simplify<Readonly<To>>> {
-      const elements = f(this.elements)
-      return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
-    }
-  })
+  return InternalMake.makeTuple<Elements>(ast, { elements, mapElements: tupleMethods.mapElements })
 }
 /**
  * Defines a tuple schema from a fixed-length tuple of element schemas.
@@ -4980,26 +4984,27 @@ export interface Union<Members extends ReadonlyArray<Constraint>> extends
   ): Union<Simplify<Readonly<To>>>
 }
 
+const unionMethods = {
+  mapMembers<Members extends ReadonlyArray<Constraint>, To extends ReadonlyArray<Constraint>>(
+    this: Union<Members>,
+    f: (members: Members) => To,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Union<Simplify<Readonly<To>>> {
+    const members = f(this.members)
+    return makeUnion(
+      SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
+      members
+    )
+  }
+}
+
 function makeUnion<Members extends ReadonlyArray<Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
 ): Union<Members> {
-  return InternalMake.makeUnion<Members>(ast, {
-    members,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Union<Members>,
-      f: (members: Members) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Union<Simplify<Readonly<To>>> {
-      const members = f(this.members)
-      return makeUnion(
-        SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
-        members
-      )
-    }
-  })
+  return InternalMake.makeUnion<Members>(ast, { members, mapMembers: unionMethods.mapMembers })
 }
 /**
  * Creates a union schema from a fixed-length tuple of member schemas. Members
@@ -5101,15 +5106,8 @@ export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   return InternalMake.makeLiterals<L>(new SchemaAST.Union(types), {
     literals,
     getMembers,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Literals<L>,
-      f: (members: Literals<L>["members"]) => To
-    ): Union<Simplify<Readonly<To>>> {
-      return Union(f(this.members))
-    },
-    pick<const L2 extends ReadonlyArray<L[number]>>(literals: L2): Literals<L2> {
-      return Literals(literals)
-    },
+    mapMembers: literalsMethods.mapMembers,
+    pick: literalsMethods.pick,
     transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
       to: L2
     ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
@@ -5117,6 +5115,19 @@ export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(
     }
   })
 }
+
+const literalsMethods = {
+  mapMembers<L extends ReadonlyArray<SchemaAST.LiteralValue>, To extends ReadonlyArray<Constraint>>(
+    this: Literals<L>,
+    f: (members: Literals<L>["members"]) => To
+  ): Union<Simplify<Readonly<To>>> {
+    return Union(f(this.members))
+  },
+  pick<const L2 extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L2): Literals<L2> {
+    return Literals(literals)
+  }
+}
+
 /**
  * Type-level representation returned by {@link NullOr}.
  *

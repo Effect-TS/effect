@@ -3331,14 +3331,13 @@ export function struct<Fields extends Schema.Struct.Fields>(
   checks: Checks | undefined,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
-  return new Objects(
-    InternalRecord.ownEnumerableKeys(fields).map((key) => {
-      return new PropertySignature(key, fields[key].ast)
-    }),
-    [],
-    annotations,
-    checks
-  )
+  // The key list is fresh. Reuse its slots for the signatures in the same order.
+  const properties: Array<string | symbol | PropertySignature> = InternalRecord.ownEnumerableKeys(fields)
+  for (let i = 0; i < properties.length; i++) {
+    const key = properties[i] as string | symbol
+    properties[i] = new PropertySignature(key, fields[key].ast)
+  }
+  return new Objects(properties as Array<PropertySignature>, [], annotations, checks)
 }
 
 /** @internal */
