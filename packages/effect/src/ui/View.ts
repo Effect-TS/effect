@@ -2212,14 +2212,26 @@ const insertLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry): void => {
   map.set(key, entry)
 }
 
-// Takes `entry` off its path. A Map left holding one entry and nothing else returns it, and the Map above holds it
-// in that Map's place, so the paths stay the ones `insertLazy` would build from the entries that remain.
-const dropLazy = (map: Map<unknown, LazySlot>, entry: LazyEntry, depth: number): LazySlot | undefined => {
-  const key = lazyKey(entry.fn, entry.args, depth)
+// Takes `entry` off its path. A Map left holding one entry and nothing else gives it that Map's place: the entry
+// goes into the last Map above that leads to other entries too, so the paths stay the ones `insertLazy` would
+// build from the entries that remain. A loop, since two calls can share thousands of arguments.
+const dropLazy = (map: Map<unknown, LazySlot>, { args, fn }: LazyEntry): void => {
+  let above = map
+  let key = lazyKey(fn, args, 0)
+  let aboveKey = key
   let slot = map.get(key)
-  if (slot === entry) map.delete(key)
-  else if ((slot = dropLazy(slot as Map<unknown, LazySlot>, entry, depth + 1)) !== undefined) map.set(key, slot)
-  return map.size === 1 && !((slot = map.values().next().value) instanceof Map) ? slot : undefined
+  for (let depth = 1; slot instanceof Map; depth++) {
+    if (map.size > 1) {
+      above = map
+      aboveKey = key
+    }
+    map = slot
+    slot = map.get(key = lazyKey(fn, args, depth))
+  }
+  map.delete(key)
+  if (map !== above && map.size === 1 && !((slot = map.values().next().value) instanceof Map)) {
+    above.set(aboveKey, slot!)
+  }
 }
 
 /**
@@ -2251,7 +2263,7 @@ export class Lazies {
     if (this.used.length === this.size) return
     const last = this.last
     for (const entry of last) {
-      if (entry.round !== this.round) dropLazy(this.entries, entry, 0)
+      if (entry.round !== this.round) dropLazy(this.entries, entry)
     }
     // Nothing else holds a dropped entry.
     last.length = 0
