@@ -1367,31 +1367,45 @@ describe("RpcServer", () => {
       assert.strictEqual(closeEvent.code, 1009)
     }))
 
-  it.effect("serves an already upgraded socket with its headers until it disconnects", () =>
+  it.effect("serves an already upgraded socket with its headers and cleans up on disconnect", () =>
     Effect.gen(function*() {
+      const group = RpcGroup.make(Rpc.make("session", { success: Schema.String }))
       const frames = yield* Queue.unbounded<string, Socket.SocketError>()
-      const requests = yield* Queue.unbounded<RpcMessage.FromClientEncoded>()
+      const response = yield* Deferred.make<unknown>()
+      const disconnected = yield* Deferred.make<number>()
       const socket = Socket.make({
         reader: Effect.succeed({
           pull: Queue.takeAll(frames),
           upgrade: () => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketUpgradeError({}) }))
         }),
-        writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void })
+        writer: Effect.succeed({
+          write: (chunk) =>
+            Socket.isCloseEvent(chunk) ? Effect.void : Deferred.succeed(response, JSON.parse(String(chunk))),
+          writeAll: () => Effect.void
+        })
       })
+
       const { onSocket, protocol } = yield* RpcServer.makeSocketProtocol().pipe(
         Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
       )
-      yield* Effect.forkScoped(protocol.run((_, message) => Queue.offer(requests, message)))
-      yield* Effect.forkScoped(Effect.scoped(onSocket(socket, [["x-session", "abc"]])))
+      yield* RpcServer.make(group, { onDisconnect: (clientId) => Deferred.succeed(disconnected, clientId) }).pipe(
+        Effect.provideService(RpcServer.Protocol, protocol),
+        Effect.provide(group.toLayer({ session: (_, { headers }) => Effect.succeed(headers["x-session"]) })),
+        Effect.forkScoped
+      )
+      const connection = yield* Effect.forkScoped(Effect.scoped(onSocket(socket, [["x-session", "abc"]])))
 
       yield* Queue.offer(frames, `{"_tag":"Request","id":"1","tag":"session","payload":null,"headers":[]}\n`)
-      const request = yield* Queue.take(requests)
-      assert(request._tag === "Request")
-      assert.deepStrictEqual(request.headers, [["x-session", "abc"]])
+      assert.deepStrictEqual(yield* Deferred.await(response), {
+        _tag: "Exit",
+        requestId: "1",
+        exit: { _tag: "Success", value: "abc" }
+      })
       assert.deepStrictEqual(Array.from(yield* protocol.clientIds), [0])
 
       yield* Queue.fail(frames, new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
-      assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+      yield* Fiber.join(connection)
+      assert.strictEqual(yield* Deferred.await(disconnected), 0)
       assert.strictEqual((yield* protocol.clientIds).size, 0)
     }))
 
