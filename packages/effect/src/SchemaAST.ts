@@ -697,10 +697,10 @@ interface ASTNode {
 abstract class ASTNodeImpl implements ASTNode {
   readonly [TypeId] = TypeId
   abstract readonly _tag: string
-  readonly annotations: Schema.Annotations.Annotations | undefined
-  readonly checks: Checks | undefined
-  readonly encoding: Encoding | undefined
-  readonly context: Context | undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
 
   constructor(
     annotations: Schema.Annotations.Annotations | undefined = undefined,
@@ -708,10 +708,11 @@ abstract class ASTNodeImpl implements ASTNode {
     encoding: Encoding | undefined = undefined,
     context: Context | undefined = undefined
   ) {
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
+    // The fields already exist with value undefined. Avoid redundant stores shared by all node kinds.
+    if (annotations !== undefined) this.annotations = annotations
+    if (checks !== undefined) this.checks = checks
+    if (encoding !== undefined) this.encoding = encoding
+    if (context !== undefined) this.context = context
   }
   toString() {
     return `<${this._tag}>`

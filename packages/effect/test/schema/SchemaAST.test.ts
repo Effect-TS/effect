@@ -30,6 +30,25 @@ describe("SchemaAST", () => {
   })
 
   describe("AST updates", () => {
+    it("keeps the same own fields with and without node metadata", () => {
+      const annotations = { title: "Amount" }
+      const checks: SchemaAST.Checks = [Schema.isGreaterThan(0)]
+      const encoding = Schema.NumberFromString.ast.encoding
+      const context = new SchemaAST.Context(true, false)
+      const plain = new SchemaAST.Number()
+      const annotated = new SchemaAST.Number(annotations, checks, encoding, context)
+
+      deepStrictEqual(Object.keys(plain), Object.keys(annotated))
+      for (const key of ["annotations", "checks", "encoding", "context"] as const) {
+        strictEqual(Object.hasOwn(plain, key), true)
+        strictEqual(plain[key], undefined)
+      }
+      strictEqual(annotated.annotations, annotations)
+      strictEqual(annotated.checks, checks)
+      strictEqual(annotated.encoding, encoding)
+      strictEqual(annotated.context, context)
+    })
+
     it("preserves the prototype, children and enumerable symbols when updating a frozen node", () => {
       const marker = Symbol("marker")
       class Objects extends SchemaAST.Objects {
