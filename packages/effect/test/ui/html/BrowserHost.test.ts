@@ -1577,27 +1577,18 @@ describe("BrowserHost", { concurrent: false }, () => {
     })
 
     it("drops a call that shares thousands of arguments with another", () => {
-      const DeepDef = Html.component({ name: "LazyDeep", model: Schema.Array(Schema.String), message: Schema.Never })
+      const lazies = new View.Lazies()
+      const h = View.makeHelper<never, {}>({}, undefined, undefined, undefined, { lazy: lazies })
       const shared = Array.from({ length: 20_000 }, (_, index) => index)
-      const built: Array<unknown> = []
-      const cell = (h: Component.Helper<typeof DeepDef>, ...args: ReadonlyArray<unknown>) => {
-        built.push(args.at(-1))
-        return h.span()
-      }
-      const Deep = DeepDef.make({
-        init: () => [],
-        update: ($) => $.model,
-        view: (h, labels) => h.div(labels.map((label) => h.lazy(cell, ...shared, label)))
-      })
-      const store: View.LazyStore = { lazy: undefined }
-      const render = (...labels: Array<string>) => {
-        built.length = 0
-        Deep.view(labels, {}, undefined, undefined, undefined, undefined, store)
-        return [...built]
-      }
-      assert.deepStrictEqual(render("a", "b"), ["a", "b"])
-      assert.deepStrictEqual(render("a"), [])
-      assert.deepStrictEqual(render("a", "b"), ["b"])
+      const cell = (_h: unknown, ...args: ReadonlyArray<unknown>) => View.text(String(args.at(-1)))
+      const a = h.lazy(cell, ...shared, "a")
+      const b = h.lazy(cell, ...shared, "b")
+      lazies.begin()
+      assert.strictEqual(h.lazy(cell, ...shared, "a"), a)
+      lazies.end()
+      lazies.begin()
+      assert.strictEqual(h.lazy(cell, ...shared, "a"), a)
+      assert.notStrictEqual(h.lazy(cell, ...shared, "b"), b)
     })
 
     it("builds a call exactly when neither the last render nor this one made it, and keeps only this render's, wherever the calls move", () => {
