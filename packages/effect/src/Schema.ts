@@ -7781,6 +7781,7 @@ function encodeNumberPayload(number: number): number {
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
   makeIsGreaterThan({
     order: Order.Number,
+    formatter: globalThis.String,
     annotate: (exclusiveMinimum) => ({
       representation: {
         id: "effect/schema/isGreaterThan",
@@ -7811,6 +7812,7 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
 export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
   makeIsGreaterThanOrEqualTo({
     order: Order.Number,
+    formatter: globalThis.String,
     annotate: (minimum) => ({
       representation: {
         id: "effect/schema/isGreaterThanOrEqualTo",
@@ -7841,6 +7843,7 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
 export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
   makeIsLessThan({
     order: Order.Number,
+    formatter: globalThis.String,
     annotate: (exclusiveMaximum) => ({
       representation: {
         id: "effect/schema/isLessThan",
@@ -7871,6 +7874,7 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
 export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
   makeIsLessThanOrEqualTo({
     order: Order.Number,
+    formatter: globalThis.String,
     annotate: (maximum) => ({
       representation: {
         id: "effect/schema/isLessThanOrEqualTo",
@@ -7908,6 +7912,7 @@ export const isBetween: (options: {
   readonly exclusiveMaximum?: boolean | undefined
 }, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = makeIsBetween({
   order: Order.Number,
+  formatter: globalThis.String,
   annotate: (options) => {
     const exclusiveMinimum = options.exclusiveMinimum ? true : undefined
     const exclusiveMaximum = options.exclusiveMaximum ? true : undefined

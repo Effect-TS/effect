@@ -1670,6 +1670,13 @@ Expected a string including "c"`
     })
 
     describe("Number checks", () => {
+      it("formats negative zero and small limits in range errors", async () => {
+        const schema = Schema.Number.check(Schema.isBetween({ minimum: -0, maximum: 1e-8 }))
+        const asserts = new TestSchema.Asserts(schema)
+        await asserts.decoding().fail(-1, "Expected a value between 0 and 1e-8")
+        await asserts.encoding().fail(1, "Expected a value between 0 and 1e-8")
+      })
+
       it("isGreaterThan", async () => {
         const schema = Schema.Number.check(Schema.isGreaterThan(1))
         const asserts = new TestSchema.Asserts(schema)
