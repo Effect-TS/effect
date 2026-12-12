@@ -1401,6 +1401,7 @@ describe("RpcServer", () => {
         requestId: "1",
         exit: { _tag: "Success", value: "abc" }
       })
+      assert.deepStrictEqual(Array.from(yield* protocol.clientIds), [0])
 
       yield* Queue.fail(frames, new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) }))
       yield* Fiber.join(connection)
