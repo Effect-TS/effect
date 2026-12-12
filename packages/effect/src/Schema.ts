@@ -2741,7 +2741,7 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  const out = make<Literal<L>>(new SchemaAST.Literal(literal), {
+  const out = InternalMake.makeLiteral<L>(new SchemaAST.Literal(literal), {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -4447,7 +4447,7 @@ export interface Tuple<Elements extends Tuple.Elements> extends
 }
 
 function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return make(ast, {
+  return InternalMake.makeTuple<Elements>(ast, {
     elements,
     mapElements<To extends Tuple.Elements>(
       this: Tuple<Elements>,
@@ -4705,7 +4705,7 @@ interface ArrayLambda extends Lambda {
  * @since 4.0.0
  */
 const ArraySchema: ArrayLambda = Struct_.lambda<ArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [], [schema.ast]), { value: schema })
+  InternalMake.makeArray(new SchemaAST.Arrays(false, [], [schema.ast]), schema)
 )
 export {
   /**
@@ -4980,7 +4980,7 @@ function makeUnion<Members extends ReadonlyArray<Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
 ): Union<Members> {
-  return make(ast, {
+  return InternalMake.makeUnion<Members>(ast, {
     members,
     mapMembers<To extends ReadonlyArray<Constraint>>(
       this: Union<Members>,
@@ -5742,16 +5742,14 @@ export function decodeTo<To extends Constraint, From extends Constraint, RD = ne
   } | undefined
 ) {
   return (from: From) => {
-    return make(
+    return InternalMake.makeDecodeTo<To, From, RD, RE>(
       SchemaAST.decodeTo(
         from.ast,
         to.ast,
         transformation ? SchemaTransformation.makeTransformation(transformation) : SchemaTransformation.passthrough()
       ),
-      {
-        from,
-        to
-      }
+      from,
+      to
     )
   }
 }

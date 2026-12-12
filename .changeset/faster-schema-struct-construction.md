@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up construction of `Schema.Struct` schemas.
+Speed up schema construction with `Schema.Struct`, `Schema.Literal`, `Schema.Array`, `Schema.Tuple`, `Schema.Union`, and `Schema.decodeTo`.

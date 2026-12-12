@@ -47,18 +47,75 @@ function createSchema() {
   return Object.setPrototypeOf(Schema, SchemaProto)
 }
 
+function finish<S extends Schema.Constraint>(self: any, ast: S["ast"], options?: object): S {
+  self[RebuildOptions] = options
+  self.ast = ast
+  return self
+}
+
+// Built-in constructors know their option keys. Keep the options for rebuilds without
+// checking for reserved function properties or enumerating the keys on every construction.
+/** @internal */
+export function makeLiteral<L extends SchemaAST.LiteralValue>(
+  ast: SchemaAST.Literal,
+  options: Pick<Schema.Literal<L>, "literal" | "transform">
+): Schema.Literal<L> {
+  const self = createSchema()
+  self.literal = options.literal
+  self.transform = options.transform
+  return finish(self, ast, options)
+}
+
 /** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
   options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">
 ): Schema.Struct<Fields> {
   const self = createSchema()
-  // Struct has fixed option keys. Only the general constructor needs to handle arbitrary property names.
   self.fields = options.fields
   self.mapFields = options.mapFields
-  self[RebuildOptions] = options
-  self.ast = ast
-  return self
+  return finish(self, ast, options)
+}
+
+/** @internal */
+export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
+  const self = createSchema()
+  self.value = value
+  return finish(self, ast, { value })
+}
+
+/** @internal */
+export function makeTuple<Elements extends Schema.Tuple.Elements>(
+  ast: SchemaAST.Arrays,
+  options: Pick<Schema.Tuple<Elements>, "elements" | "mapElements">
+): Schema.Tuple<Elements> {
+  const self = createSchema()
+  self.elements = options.elements
+  self.mapElements = options.mapElements
+  return finish(self, ast, options)
+}
+
+/** @internal */
+export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
+  ast: SchemaAST.Union<Members[number]["ast"]>,
+  options: Pick<Schema.Union<Members>, "members" | "mapMembers">
+): Schema.Union<Members> {
+  const self = createSchema()
+  self.members = options.members
+  self.mapMembers = options.mapMembers
+  return finish(self, ast, options)
+}
+
+/** @internal */
+export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.Constraint, RD, RE>(
+  ast: To["ast"],
+  from: From,
+  to: To
+): Schema.decodeTo<To, From, RD, RE> {
+  const self = createSchema()
+  self.from = from
+  self.to = to
+  return finish<Schema.decodeTo<To, From, RD, RE>>(self, ast, { from, to })
 }
 
 /** @internal */
@@ -72,7 +129,5 @@ export function make<S extends Schema.Constraint>(ast: S["ast"], options?: objec
   } else {
     Object.assign(self, options)
   }
-  self[RebuildOptions] = options
-  self.ast = ast
-  return self
+  return finish(self, ast, options)
 }

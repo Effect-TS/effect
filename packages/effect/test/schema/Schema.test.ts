@@ -271,7 +271,11 @@ Missing key
     it("should expose the literal", () => {
       const schema = Schema.Literal("a")
       strictEqual(schema.literal, "a")
-      strictEqual(schema.annotate({}).literal, "a")
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.literal, "a")
+      const transformed = rebuilt.transform("b")
+      strictEqual(Schema.decodeSync(transformed)("a"), "b")
+      strictEqual(Schema.encodeSync(transformed)("b"), "a")
     })
 
     it(`"a"`, async () => {
@@ -1081,6 +1085,14 @@ Missing key
   })
 
   describe("Tuple", () => {
+    it("keeps the original elements and mapElements when rebuilt", () => {
+      const elements = [Schema.String, Schema.Number] as const
+      const rebuilt = Schema.Tuple(elements).annotate({})
+      strictEqual(rebuilt.elements, elements)
+      const extended = rebuilt.mapElements(Tuple.appendElement(Schema.Boolean))
+      assert.deepStrictEqual(Schema.decodeUnknownSync(extended)(["a", 1, true]), ["a", 1, true])
+    })
+
     it("A required element cannot follow an optional element", () => {
       throws(
         () => Schema.Tuple([Schema.optionalKey(Schema.String), Schema.String]),
@@ -2450,6 +2462,9 @@ Expected a value between -2147483648 and 2147483647`
 
       strictEqual(schema.from.ast._tag, "String")
       strictEqual(schema.to, Schema.Finite)
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.from, schema.from)
+      strictEqual(rebuilt.to, schema.to)
     })
 
     it("required to required", async () => {
@@ -9524,6 +9539,9 @@ Expected a value between -2147483648 and 2147483647`
       const options: SchemaAST.UnionOptions = { mode: "oneOf" }
       const schema = Schema.Union([Schema.String, Schema.Number], options)
 
+      const rebuilt = schema.annotate({})
+      strictEqual(rebuilt.members, schema.members)
+      strictEqual(rebuilt.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
       strictEqual(schema.mapMembers(Tuple.appendElement(Schema.Boolean)).ast.options, options)
       const flipped = Schema.flip(schema).ast
       assertTrue(SchemaAST.isUnion(flipped))
