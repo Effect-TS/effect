@@ -189,7 +189,9 @@ const declarations: Record<string, DeclarationRule> = {
     type: "globalThis.Error",
     runtime: "Schema.ErrorInstance",
     arity: 0,
-    argument: options((key, value) => (key === "includeStack" || key === "excludeCause") && value === true)
+    argument: options((key, value) =>
+      (key === "includeStack" || key === "excludeCause" || key === "includeProperties") && value === true
+    )
   },
   "effect/schema/RegExp": { type: "globalThis.RegExp" },
   "effect/schema/URL": { type: "globalThis.URL" },
