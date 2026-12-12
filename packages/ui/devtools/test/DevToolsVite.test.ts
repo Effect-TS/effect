@@ -92,6 +92,25 @@ describe("DevToolsVite", () => {
     )
   })
 
+  it("forwards panel and bridge options in the Vite overlay client", () => {
+    const plugin = DevToolsVite.plugin({
+      overlay: { panel: false, bridge: { dispatch: true } }
+    })
+    plugin.configResolved({ base: "/" })
+    const entry = plugin.load(plugin.resolveId("/@effect-ui/devtools")!) ?? ""
+    assert.include(entry, "\"panel\":false")
+    assert.include(entry, "\"bridge\":{\"dispatch\":true}")
+
+    const withWorkbench = DevToolsVite.plugin({
+      overlay: { panel: false, bridge: true },
+      workbench: { cases: "/src/**/*.cases.ts" }
+    })
+    withWorkbench.configResolved({ base: "/" })
+    const wbEntry = withWorkbench.load(withWorkbench.resolveId("/@effect-ui/devtools")!) ?? ""
+    assert.include(wbEntry, "panel: false")
+    assert.include(wbEntry, "\"bridge\":true")
+  })
+
   it("keeps the DevTools server running when Vite restarts", async () => {
     const freePort = () =>
       new Promise<number>((resolve) => {

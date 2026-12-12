@@ -157,6 +157,35 @@ Tool names are prefixed with `effect_ui_` (`effect_ui_list_sessions`, `effect_ui
 
 Unlike the Node server, the in-page tools only see the current page load and answer from the overlay's inspector (so Clear empties the timeline). Both can run at the same time and share the same pause.
 
+### Browser bridge (Bombadil / Playwright)
+
+For browser property-based testing tools such as [Antithesis Bombadil](https://github.com/antithesishq/bombadil) (whose `extract` runs synchronously inside the page) or Playwright `page.evaluate`, disable the overlay iframe and enable the synchronous in-page bridge:
+
+```ts
+DevTools.layer({ panel: false, bridge: true })
+DevTools.layer({ panel: false, bridge: { dispatch: true } })
+DevToolsVite.plugin({ overlay: { panel: false, bridge: true } })
+```
+
+`panel: false` keeps the `MessageLog`, `Inspector` and `Controllables` active without mounting the overlay iframe, so a fuzzer does not click the DevTools launcher. `bridge: true` installs a read-only `DevTools.Bridge` on `globalThis[DevTools.bridgeKey]` (readable with `DevTools.readBridge(window)`), returning JSON-serializable Wire snapshots (`Schema.Redacted` fields stay `{ "~redacted": true }`). The bridge is off by default and removed when the Layer closes:
+
+```ts
+import { always, eventually } from "@antithesishq/bombadil"
+import { extract } from "@antithesishq/bombadil/browser"
+import { DevTools } from "@effect/ui-devtools"
+
+const snapshot = extract((state) => DevTools.readBridge(state.window)?.snapshot() ?? null)
+
+export const noUiFailures = always(() => snapshot.current === null || snapshot.current.failures.length === 0)
+
+export const commandsEventuallySettle = always(() => {
+  const pending = snapshot.current?.pending.filter((r) => r.kind === "command").length ?? 0
+  return pending === 0
+    ? true
+    : eventually(() => (snapshot.current?.pending.filter((r) => r.kind === "command").length ?? 0) === 0)
+})
+```
+
 ## Terminal and native apps
 
 An app with no DOM, such as an OpenTUI or React Native app, sends its log to the server with `DevToolsHeadless.layer`. It isn't in the package's index, so the app never loads the overlay:

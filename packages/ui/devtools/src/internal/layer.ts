@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
 import * as MessageLog from "effect/ui/MessageLog"
 import type * as Inspector from "../Inspector.ts"
+import * as Bridge from "./bridge.ts"
 import * as Control from "./control.ts"
 import * as History from "./history.ts"
 import * as InspectorInternal from "./inspector.ts"
@@ -22,6 +23,8 @@ import * as Tools from "./tools.ts"
 import * as WebMcp from "./webmcp.ts"
 
 export type { Position }
+export type { Bridge, BridgeFailure, BridgeInstance, BridgeOptions, BridgeSnapshot } from "./bridge.ts"
+export { bridgeKey, readBridge } from "./bridge.ts"
 
 export interface WebMcpOptions {
   readonly dispatch?: boolean | undefined
@@ -54,8 +57,10 @@ export interface Options {
   readonly server?: string | undefined
   readonly webMcp?: boolean | WebMcpOptions | undefined
   readonly fields?: ReadonlyArray<string> | undefined
-  /** `false` mounts no overlay iframe. The log, roots, WebMCP and server stay. */
+  /** `false` mounts no overlay iframe. The log, roots, WebMCP, bridge and server stay. */
   readonly panel?: boolean | undefined
+  /** Exposes a synchronous read-only inspector bridge on `globalThis[bridgeKey]`. */
+  readonly bridge?: boolean | Bridge.BridgeOptions | undefined
 }
 
 const corners: { readonly [P in Position]: string } = {
@@ -163,9 +168,13 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
       const modelContext = options.webMcp === false
         ? undefined
         : WebMcp.modelContext()
+      const bridgeEnabled = options.bridge === true ||
+        typeof options.bridge === "object"
       const inspector = InspectorInternal.make({ size })
       const history = History.make(size)
-      const wireHistory = modelContext && History.make(size)
+      const wireHistory = modelContext !== undefined || bridgeEnabled
+        ? History.make(size)
+        : undefined
       const roots = new Map<string, BrowserHost.Controllable>()
       let paused: {
         readonly root: BrowserHost.Controllable
@@ -665,6 +674,16 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           ...controller,
           changes: states
         })
+      }
+      if (bridgeEnabled && wireHistory !== undefined) {
+        const bridge = Bridge.make({
+          inspector,
+          wireHistory,
+          controller,
+          dispatch: typeof options.bridge === "object" &&
+            options.bridge.dispatch === true
+        })
+        yield* Bridge.register(bridge, view)
       }
       if (modelContext !== undefined && wireHistory !== undefined) {
         const handle = Remote.makeHandler(controller)

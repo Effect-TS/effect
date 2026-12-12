@@ -71,6 +71,73 @@ export type Position = internal.Position
 export type WebMcpOptions = internal.WebMcpOptions
 
 /**
+ * Options for the synchronous in-page inspector bridge in `layer`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type BridgeOptions = internal.BridgeOptions
+
+/**
+ * A component instance as exposed by `Bridge`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type BridgeInstance = internal.BridgeInstance
+
+/**
+ * A logged failure entry as exposed by `Bridge`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type BridgeFailure = internal.BridgeFailure
+
+/**
+ * A JSON-serializable snapshot of a session as exposed by `Bridge`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type BridgeSnapshot = internal.BridgeSnapshot
+
+/**
+ * Synchronous in-page inspection handle installed when `bridge` is enabled on
+ * `layer`. Reads Wire frames only, so `Schema.Redacted` values remain
+ * placeholders.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type Bridge = internal.Bridge
+
+/**
+ * The symbol under which `layer` installs the in-page `Bridge` on `globalThis`
+ * when `bridge` is enabled.
+ *
+ * @stability experimental
+ * @category symbols
+ * @since 4.2.0
+ */
+export const bridgeKey: symbol = internal.bridgeKey
+
+/**
+ * Reads the active in-page `Bridge` from `target` (`globalThis` by default),
+ * or returns `undefined` when no bridge is installed.
+ *
+ * @stability experimental
+ * @category getters
+ * @since 4.2.0
+ */
+export const readBridge: (target?: object) => Bridge | undefined = internal.readBridge
+
+/**
  * Provides the `MessageLog` with a log that feeds the inspector overlay, and
  * mounts the overlay for as long as the Layer is built.
  *
@@ -143,6 +210,16 @@ export type WebMcpOptions = internal.WebMcpOptions
  * `webMcp: { dispatch: true }`. Pass `webMcp: false` to disable WebMCP
  * registration.
  *
+ * Pass `panel: false` to keep the log, `Inspector`, `Controllables`, WebMCP,
+ * bridge and server active without mounting the overlay iframe, for example
+ * during automated browser testing.
+ *
+ * Pass `bridge: true` to install a synchronous, JSON-serializable read-only
+ * `Bridge` on `globalThis[bridgeKey]` (readable with `readBridge`), backed by
+ * Wire frames so `Schema.Redacted` values stay placeholders. Pass
+ * `bridge: { dispatch: true }` to also expose schema-validated `dispatch`.
+ * The bridge is off by default and removed when the Layer closes.
+ *
  * Browser only: building the Layer needs `document`.
  *
  * @stability experimental
@@ -156,6 +233,8 @@ export const layer = (options?: {
   readonly server?: string | undefined
   readonly webMcp?: boolean | WebMcpOptions | undefined
   readonly fields?: ReadonlyArray<string> | undefined
+  readonly panel?: boolean | undefined
+  readonly bridge?: boolean | BridgeOptions | undefined
 }): Layer.Layer<never> => internal.make(options ?? {})
 
 /** @internal */
