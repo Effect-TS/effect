@@ -2744,8 +2744,8 @@ export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L
   return makeLiteral(literal)
 }
 
-function makeLiteral<L extends SchemaAST.LiteralValue>(literal: L, ast = new SchemaAST.Literal(literal)): Literal<L> {
-  const out = InternalMake.makeLiteral<L>(ast, {
+function makeLiteral<L extends SchemaAST.LiteralValue>(literal: L, ast?: SchemaAST.Literal): Literal<L> {
+  const out = InternalMake.makeLiteral<L>(ast ?? new SchemaAST.Literal(literal), {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -7790,16 +7790,19 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
   exclusiveMinimum,
   annotations
 ) =>
-  makeFilter<number>((input) => Order.Number(input, exclusiveMinimum) === 1, {
-    expected: `a value greater than ${exclusiveMinimum}`,
-    arbitraryConstraint: { order: Order.Number, minimum: exclusiveMinimum, exclusiveMinimum: true },
-    representation: {
-      id: "effect/schema/isGreaterThan",
-      payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
-    },
-    toJsonSchema: () => ({ exclusiveMinimum }),
-    ...annotations
-  })
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMinimum) === 1, input, options),
+    {
+      expected: `a value greater than ${exclusiveMinimum}`,
+      arbitraryConstraint: { order: Order.Number, minimum: exclusiveMinimum, exclusiveMinimum: true },
+      representation: {
+        id: "effect/schema/isGreaterThan",
+        payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
+      },
+      toJsonSchema: () => ({ exclusiveMinimum }),
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7823,16 +7826,19 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
   minimum,
   annotations
 ) =>
-  makeFilter<number>((input) => Order.Number(input, minimum) !== -1, {
-    expected: `a value greater than or equal to ${minimum}`,
-    arbitraryConstraint: { order: Order.Number, minimum },
-    representation: {
-      id: "effect/schema/isGreaterThanOrEqualTo",
-      payload: { minimum: encodeNumberPayload(minimum) }
-    },
-    toJsonSchema: () => ({ minimum }),
-    ...annotations
-  })
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, minimum) !== -1, input, options),
+    {
+      expected: `a value greater than or equal to ${minimum}`,
+      arbitraryConstraint: { order: Order.Number, minimum },
+      representation: {
+        id: "effect/schema/isGreaterThanOrEqualTo",
+        payload: { minimum: encodeNumberPayload(minimum) }
+      },
+      toJsonSchema: () => ({ minimum }),
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7856,16 +7862,19 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
   exclusiveMaximum,
   annotations
 ) =>
-  makeFilter<number>((input) => Order.Number(input, exclusiveMaximum) === -1, {
-    expected: `a value less than ${exclusiveMaximum}`,
-    arbitraryConstraint: { order: Order.Number, maximum: exclusiveMaximum, exclusiveMaximum: true },
-    representation: {
-      id: "effect/schema/isLessThan",
-      payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
-    },
-    toJsonSchema: () => ({ exclusiveMaximum }),
-    ...annotations
-  })
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMaximum) === -1, input, options),
+    {
+      expected: `a value less than ${exclusiveMaximum}`,
+      arbitraryConstraint: { order: Order.Number, maximum: exclusiveMaximum, exclusiveMaximum: true },
+      representation: {
+        id: "effect/schema/isLessThan",
+        payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
+      },
+      toJsonSchema: () => ({ exclusiveMaximum }),
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7889,16 +7898,19 @@ export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Fi
   maximum,
   annotations
 ) =>
-  makeFilter<number>((input) => Order.Number(input, maximum) !== 1, {
-    expected: `a value less than or equal to ${maximum}`,
-    arbitraryConstraint: { order: Order.Number, maximum },
-    representation: {
-      id: "effect/schema/isLessThanOrEqualTo",
-      payload: { maximum: encodeNumberPayload(maximum) }
-    },
-    toJsonSchema: () => ({ maximum }),
-    ...annotations
-  })
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, maximum) !== 1, input, options),
+    {
+      expected: `a value less than or equal to ${maximum}`,
+      arbitraryConstraint: { order: Order.Number, maximum },
+      representation: {
+        id: "effect/schema/isLessThanOrEqualTo",
+        payload: { maximum: encodeNumberPayload(maximum) }
+      },
+      toJsonSchema: () => ({ maximum }),
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -8515,8 +8527,8 @@ export function isMinLength(minLength: number, annotations?: Annotations.Filter)
 }
 
 function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length >= minLength,
+  return new SchemaAST.Filter<{ readonly length: number }>(
+    (input, _, options) => SchemaIssue.makeSingle(input.length >= minLength, input, options),
     {
       expected: `a value with a length of at least ${minLength}`,
       representation: {
@@ -8589,8 +8601,8 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   maxLength = normalizeCardinality(maxLength)
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length <= maxLength,
+  return new SchemaAST.Filter<{ readonly length: number }>(
+    (input, _, options) => SchemaIssue.makeSingle(input.length <= maxLength, input, options),
     {
       expected: `a value with a length of at most ${maxLength}`,
       representation: {

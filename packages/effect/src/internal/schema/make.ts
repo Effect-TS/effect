@@ -7,7 +7,7 @@ import * as SchemaParser from "../../SchemaParser.ts"
 export const TypeId = "~effect/Schema/Schema"
 
 const RebuildOptions = Symbol()
-const Rebuild = Symbol()
+const RebuildLiterals = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -40,11 +40,13 @@ const SchemaProto = {
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
     const options = (this as any)[RebuildOptions]
-    if (options === undefined) {
-      return finish(createSchema(), ast)
+    if (options !== undefined) {
+      return make(ast, options)
     }
-    const rebuild = (this as any)[Rebuild] ?? make
-    return rebuild(ast, options)
+    const literals = (this as any)[RebuildLiterals]
+    return literals === undefined
+      ? finish(createSchema(), ast)
+      : makeLiterals(ast as SchemaAST.Union<SchemaAST.Literal>, literals)
   }
 }
 
@@ -77,7 +79,7 @@ const literalMembers = {
   enumerable: true,
   configurable: true,
   get(this: any) {
-    return this[RebuildOptions].getMembers()
+    return this[RebuildLiterals].getMembers()
   },
   set(this: any, value: unknown) {
     Object.defineProperty(this, "members", { value, writable: true, enumerable: true, configurable: true })
@@ -98,8 +100,9 @@ export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   self.pick = options.pick
   self.transform = options.transform
   // A generic rebuild would copy getMembers instead of exposing members.
-  self[Rebuild] = makeLiterals
-  return finish(self, ast, options)
+  self[RebuildLiterals] = options
+  self.ast = ast
+  return self
 }
 
 /** @internal */

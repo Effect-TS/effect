@@ -79,10 +79,12 @@ describe("SchemaAST", () => {
     })
 
     it("adds checks to the primitive singletons without changing the source", () => {
-      for (const [source, check] of [
-        [SchemaAST.string, Schema.isMinLength(1)],
-        [SchemaAST.number, Schema.isGreaterThan(0)]
-      ] as const) {
+      for (
+        const [source, check] of [
+          [SchemaAST.string, Schema.isMinLength(1)],
+          [SchemaAST.number, Schema.isGreaterThan(0)]
+        ] as const
+      ) {
         const checks: SchemaAST.Checks = [check]
         const updated = SchemaAST.replaceChecks(source, checks)
         strictEqual(Object.getPrototypeOf(updated), Object.getPrototypeOf(source))

@@ -362,6 +362,14 @@ Missing key
       deepStrictEqual(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
     })
 
+    it("retains extra options when a literal schema is spread into Schema.make", () => {
+      const schema = Schema.Literals([0, 1])
+      const options = { ...schema, description: "Choices" }
+      const copy = Schema.make<typeof schema>(schema.ast, options).annotate({ title: "Test" })
+      strictEqual(Reflect.get(copy, "description"), "Choices")
+      strictEqual(copy.members, schema.members)
+    })
+
     it("keeps a replacement local to the schema", () => {
       const schema = Schema.Literals([0, 1])
       const replacement = [Schema.Literal(2)]
