@@ -7778,17 +7778,19 @@ function encodeNumberPayload(number: number): number {
  * @category validation
  * @since 4.0.0
  */
-export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThan({
-    order: Order.Number,
-    formatter: globalThis.String,
-    annotate: (exclusiveMinimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThan",
-        payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
-      },
-      toJsonSchema: () => ({ exclusiveMinimum })
-    })
+export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  exclusiveMinimum,
+  annotations
+) =>
+  makeFilter<number>((input) => Order.Number(input, exclusiveMinimum) === 1, {
+    expected: `a value greater than ${exclusiveMinimum}`,
+    arbitraryConstraint: { order: Order.Number, minimum: exclusiveMinimum, exclusiveMinimum: true },
+    representation: {
+      id: "effect/schema/isGreaterThan",
+      payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
+    },
+    toJsonSchema: () => ({ exclusiveMinimum }),
+    ...annotations
   })
 /**
  * Validates that a number is greater than or equal to the specified value
@@ -7809,17 +7811,19 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
  * @category validation
  * @since 4.0.0
  */
-export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThanOrEqualTo({
-    order: Order.Number,
-    formatter: globalThis.String,
-    annotate: (minimum) => ({
-      representation: {
-        id: "effect/schema/isGreaterThanOrEqualTo",
-        payload: { minimum: encodeNumberPayload(minimum) }
-      },
-      toJsonSchema: () => ({ minimum })
-    })
+export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  minimum,
+  annotations
+) =>
+  makeFilter<number>((input) => Order.Number(input, minimum) !== -1, {
+    expected: `a value greater than or equal to ${minimum}`,
+    arbitraryConstraint: { order: Order.Number, minimum },
+    representation: {
+      id: "effect/schema/isGreaterThanOrEqualTo",
+      payload: { minimum: encodeNumberPayload(minimum) }
+    },
+    toJsonSchema: () => ({ minimum }),
+    ...annotations
   })
 /**
  * Validates that a number is less than the specified value (exclusive).
@@ -7840,17 +7844,19 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
  * @category validation
  * @since 4.0.0
  */
-export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThan({
-    order: Order.Number,
-    formatter: globalThis.String,
-    annotate: (exclusiveMaximum) => ({
-      representation: {
-        id: "effect/schema/isLessThan",
-        payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
-      },
-      toJsonSchema: () => ({ exclusiveMaximum })
-    })
+export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  exclusiveMaximum,
+  annotations
+) =>
+  makeFilter<number>((input) => Order.Number(input, exclusiveMaximum) === -1, {
+    expected: `a value less than ${exclusiveMaximum}`,
+    arbitraryConstraint: { order: Order.Number, maximum: exclusiveMaximum, exclusiveMaximum: true },
+    representation: {
+      id: "effect/schema/isLessThan",
+      payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
+    },
+    toJsonSchema: () => ({ exclusiveMaximum }),
+    ...annotations
   })
 /**
  * Validates that a number is less than or equal to the specified value
@@ -7871,17 +7877,19 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
  * @category validation
  * @since 4.0.0
  */
-export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThanOrEqualTo({
-    order: Order.Number,
-    formatter: globalThis.String,
-    annotate: (maximum) => ({
-      representation: {
-        id: "effect/schema/isLessThanOrEqualTo",
-        payload: { maximum: encodeNumberPayload(maximum) }
-      },
-      toJsonSchema: () => ({ maximum })
-    })
+export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  maximum,
+  annotations
+) =>
+  makeFilter<number>((input) => Order.Number(input, maximum) !== 1, {
+    expected: `a value less than or equal to ${maximum}`,
+    arbitraryConstraint: { order: Order.Number, maximum },
+    representation: {
+      id: "effect/schema/isLessThanOrEqualTo",
+      payload: { maximum: encodeNumberPayload(maximum) }
+    },
+    toJsonSchema: () => ({ maximum }),
+    ...annotations
   })
 /**
  * Validates that a number is within a specified range. The range boundaries can

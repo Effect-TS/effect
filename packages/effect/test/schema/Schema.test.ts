@@ -1682,6 +1682,27 @@ Expected a string including "c"`
     })
 
     describe("Number checks", () => {
+      it("preserves numeric ordering, finite bounds and custom annotations", () => {
+        for (
+          const [check, compare] of [
+            [Schema.isGreaterThan, Order.isGreaterThan(Order.Number)],
+            [Schema.isGreaterThanOrEqualTo, Order.isGreaterThanOrEqualTo(Order.Number)],
+            [Schema.isLessThan, Order.isLessThan(Order.Number)],
+            [Schema.isLessThanOrEqualTo, Order.isLessThanOrEqualTo(Order.Number)]
+          ] as const
+        ) {
+          const filter = check(-0, { expected: "custom bound" })
+          strictEqual(filter.annotations?.expected, "custom bound")
+          const is = Schema.is(Schema.Number.check(filter))
+          for (const value of [NaN, -Infinity, -1, -0, 0, 1, Infinity]) {
+            strictEqual(is(value), compare(value, -0))
+          }
+          for (const bound of [NaN, -Infinity, Infinity]) {
+            assert.throws(() => check(bound), RangeError)
+          }
+        }
+      })
+
       it("formats negative zero and small limits in range errors", async () => {
         const schema = Schema.Number.check(Schema.isBetween({ minimum: -0, maximum: 1e-8 }))
         const asserts = new TestSchema.Asserts(schema)
