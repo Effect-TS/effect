@@ -17,6 +17,40 @@ const fileSearchOutcomes = [
   { status: "incomplete", isFailure: true, results: [{ file_id: "file_123", text: "Matching text" }] }
 ] as const
 
+const handlerRequiredToolCalls = [
+  {
+    tool: OpenAiTool.ApplyPatch({}),
+    item: {
+      type: "apply_patch_call",
+      id: "item_123",
+      call_id: "call_123",
+      status: "completed",
+      operation: { type: "delete_file", path: "src/example.ts" }
+    }
+  },
+  {
+    tool: OpenAiTool.LocalShell({}),
+    item: {
+      type: "local_shell_call",
+      id: "item_123",
+      call_id: "call_123",
+      status: "completed",
+      action: { type: "exec", command: ["ls"], env: {} }
+    }
+  },
+  {
+    tool: OpenAiTool.Shell({}),
+    item: {
+      type: "shell_call",
+      id: "item_123",
+      call_id: "call_123",
+      status: "completed",
+      environment: null,
+      action: { commands: ["ls"], timeout_ms: null, max_output_length: null }
+    }
+  }
+] as const
+
 describe("OpenAiLanguageModel", () => {
   describe("make", () => {
     it.effect("sends correct model in request", () =>
@@ -2213,6 +2247,20 @@ describe("OpenAiLanguageModel", () => {
           ])
         ))
 
+      it.effect.each(handlerRequiredToolCalls)(
+        "sets finish reason to tool-calls for $item.type",
+        ({ tool, item }) =>
+          Effect.gen(function*() {
+            const result = yield* LanguageModel.generateText({
+              prompt: "Use the tool",
+              toolkit: Toolkit.make(tool),
+              disableToolCallResolution: true
+            }).pipe(Effect.provide(OpenAiLanguageModel.model("gpt-5.1")))
+
+            strictEqual(result.finishReason, "tool-calls")
+          }).pipe(Effect.provide(makeTestLayer({ body: { output: [item] } })))
+      )
+
       it.effect("extracts url citations as source parts", () =>
         Effect.gen(function*() {
           const result = yield* LanguageModel.generateText({
@@ -2314,6 +2362,32 @@ describe("OpenAiLanguageModel", () => {
         assert.isDefined(call)
         deepStrictEqual([call.id, call.metadata.openai?.itemId], [item.call_id, item.id])
       }))
+
+    it.effect.each(handlerRequiredToolCalls)(
+      "finishes a streamed $item.type with tool-calls",
+      ({ tool, item }) =>
+        Effect.gen(function*() {
+          const parts = yield* LanguageModel.streamText({
+            prompt: "Use the tool",
+            toolkit: Toolkit.make(tool),
+            disableToolCallResolution: true
+          }).pipe(
+            Stream.runCollect,
+            Effect.provide(OpenAiLanguageModel.model("gpt-5.1")),
+            Effect.provide(makeStreamTestLayer([
+              { type: "response.output_item.added", sequence_number: 1, output_index: 0, item },
+              { type: "response.output_item.done", sequence_number: 2, output_index: 0, item },
+              {
+                type: "response.completed",
+                sequence_number: 3,
+                response: makeDefaultResponse({ output: [item] })
+              }
+            ]))
+          )
+
+          strictEqual(parts.find((part) => part.type === "finish")?.reason, "tool-calls")
+        })
+    )
 
     it.effect.each(
       [

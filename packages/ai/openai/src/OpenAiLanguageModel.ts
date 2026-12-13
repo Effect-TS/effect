@@ -1465,6 +1465,7 @@ const makeResponse = Effect.fnUntraced(
     for (const part of rawResponse.output) {
       switch (part.type) {
         case "apply_patch_call": {
+          hasToolCalls = true
           const toolName = toolNameMapper.getCustomName("apply_patch")
           parts.push({
             type: "tool-call",
@@ -1575,6 +1576,7 @@ const makeResponse = Effect.fnUntraced(
         }
 
         case "local_shell_call": {
+          hasToolCalls = true
           const toolName = toolNameMapper.getCustomName("local_shell")
           parts.push({
             type: "tool-call",
@@ -1783,6 +1785,7 @@ const makeResponse = Effect.fnUntraced(
         }
 
         case "shell_call": {
+          hasToolCalls = true
           const toolName = toolNameMapper.getCustomName("shell")
           parts.push({
             type: "tool-call",
@@ -2234,6 +2237,7 @@ const makeStreamResponse = Effect.fnUntraced(
                 }
                 // Emit the final tool call with the complete diff when the status is completed
                 if (Predicate.isNotUndefined(toolCall) && event.item.status === "completed") {
+                  hasToolCalls = true
                   const toolName = toolNameMapper.getCustomName("apply_patch")
                   parts.push({
                     type: "tool-call",
@@ -2365,6 +2369,7 @@ const makeStreamResponse = Effect.fnUntraced(
               }
 
               case "local_shell_call": {
+                hasToolCalls = true
                 const toolName = toolNameMapper.getCustomName("local_shell")
                 parts.push({
                   type: "tool-call",
@@ -2491,6 +2496,7 @@ const makeStreamResponse = Effect.fnUntraced(
 
               case "shell_call": {
                 delete activeToolCalls[event.output_index]
+                hasToolCalls = true
                 const toolName = toolNameMapper.getCustomName("shell")
                 parts.push({
                   type: "tool-call",
