@@ -9,8 +9,6 @@ export const TypeId = "~effect/Schema/Schema"
 const RebuildOptions = Symbol()
 const Rebuild = Symbol()
 const RebuildInput = Symbol()
-const RebuildArray = Symbol()
-const RebuildWrapper = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -44,21 +42,29 @@ const SchemaProto = {
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
     // Generic options take precedence over private symbols copied via object spread.
     const options = (this as any)[RebuildOptions]
-    if (!options) {
-      const value = (this as any)[RebuildArray]
-      if (value) return makeArray(ast as SchemaAST.Arrays, value)
-      const schema = (this as any)[RebuildWrapper]
-      if (schema) return makeWrapper(ast, schema)
-      const build = (this as any)[Rebuild]
-      if (build) return build(ast, (this as any)[RebuildInput])
-    }
-    return make(ast, options)
+    const build = (this as any)[Rebuild]
+    return build && !options ? build(ast, (this as any)[RebuildInput]) : make(ast, options)
   }
 }
 
-function createSchema() {
+// Arrays and wrappers share their builder so each schema only needs to store
+// its original input. The common rebuild method need not reference either builder.
+const ArrayProto = {
+  __proto__: SchemaProto,
+  rebuild(this: { readonly [RebuildInput]: Schema.Constraint }, ast: SchemaAST.Arrays) {
+    return makeArray(ast, this[RebuildInput])
+  }
+}
+const WrapperProto = {
+  __proto__: SchemaProto,
+  rebuild(this: { readonly [RebuildInput]: Schema.Constraint }, ast: SchemaAST.AST) {
+    return makeWrapper(ast, this[RebuildInput])
+  }
+}
+
+function createSchema(proto: object = SchemaProto) {
   function Schema() {}
-  return Object.setPrototypeOf(Schema, SchemaProto)
+  return Object.setPrototypeOf(Schema, proto)
 }
 
 // Keep the original constructor and input together. Inherited rebuilds must ignore
@@ -118,18 +124,18 @@ export function makeWrapper<S extends Schema.Constraint & { readonly schema: Sch
   ast: S["ast"],
   schema: S["schema"]
 ): S {
-  const self = createSchema()
+  const self = createSchema(WrapperProto)
   self.schema = schema
-  self[RebuildWrapper] = schema
+  self[RebuildInput] = schema
   self.ast = ast
   return self
 }
 
 /** @internal */
 export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
-  const self = createSchema()
+  const self = createSchema(ArrayProto)
   self.value = value
-  self[RebuildArray] = value
+  self[RebuildInput] = value
   self.ast = ast
   return self
 }
