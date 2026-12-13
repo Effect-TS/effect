@@ -27,6 +27,10 @@ export const caseNames = [
   "checked",
   "checked-changing",
   "checked-custom",
+  "chained-number",
+  "annotated-string",
+  "checked-conversion",
+  "annotated-item",
   "array-rebuild",
   "annotate-struct",
   "annotate-union",
@@ -35,6 +39,14 @@ export const caseNames = [
   "shipment-ready",
   "transformed"
 ]
+
+function quantity() {
+  return Schema.Number.check(Schema.isGreaterThanOrEqualTo(1)).check(Schema.isLessThan(9)).annotate({ title: "Quantity" })
+}
+
+function displayName() {
+  return Schema.String.check(Schema.isMinLength(1)).annotate({ title: "Display name" })
+}
 
 function shipmentFields() {
   const contact = Schema.Struct({ name: Schema.String, email: Schema.String })
@@ -124,6 +136,38 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: -1
+    }
+  }
+  if (name === "chained-number") {
+    const value = () => 3
+    return { build: quantity, input: value, output: value, invalid: 9 }
+  }
+  if (name === "annotated-string") {
+    const value = () => "Ada"
+    return { build: displayName, input: value, output: value, invalid: "" }
+  }
+  if (name === "checked-conversion") {
+    return {
+      build: () =>
+        Schema.String.pipe(Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString))
+          .check(Schema.isGreaterThan(0)).annotate({ title: "Amount" }),
+      input: () => "3",
+      output: () => 3,
+      invalid: "-1"
+    }
+  }
+  if (name === "annotated-item") {
+    const value = () => ({ quantity: 2, name: "Ada" })
+    return {
+      build: () =>
+        Schema.Struct({
+          quantity: quantity(),
+          name: displayName(),
+          active: Schema.optionalKey(Schema.Boolean)
+        }).annotate({ title: "Item" }),
+      input: value,
+      output: value,
+      invalid: { quantity: 10, name: "" }
     }
   }
   if (name === "array-rebuild") {
@@ -334,6 +378,10 @@ export const instanceOf = benchmark("instance-of")
 export const checked = benchmark("checked")
 export const checkedChanging = benchmark("checked-changing")
 export const checkedCustom = benchmark("checked-custom")
+export const chainedNumber = benchmark("chained-number")
+export const annotatedString = benchmark("annotated-string")
+export const checkedConversion = benchmark("checked-conversion")
+export const annotatedItem = benchmark("annotated-item")
 export const arrayRebuild = benchmark("array-rebuild")
 export const annotateStruct = benchmark("annotate-struct")
 export const annotateUnion = benchmark("annotate-union")

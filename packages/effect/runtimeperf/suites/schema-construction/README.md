@@ -20,6 +20,11 @@ The `annotate-struct` and `annotate-union` cases add a title to a prepared schem
 `annotated-message` case constructs a fresh struct with an annotated union, string and tuple,
 then annotates the enclosing struct. These cases leave the smoke preset unchanged.
 
+Use `chained-number` for two successive checks followed by an annotation, `annotated-string` for a
+check followed by an annotation, and `checked-conversion` for a fresh string-to-number conversion
+with a check and an annotation. The `annotated-item` case combines the first two chains in a fresh
+struct with an optional field. These cases measure repeated updates to the same schema during construction.
+
 Compare `shipment` and `shipment-ready` to distinguish the cost of building child schemas from
 the cost of reading them while constructing their parent. Both create a new struct with six fields.
 The sender and recipient share one contact schema, and both addresses share another schema.

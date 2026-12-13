@@ -1863,6 +1863,34 @@
               "size": 1
             },
             {
+              "name": "chained-number",
+              "export": "chainedNumber",
+              "scenario": "schema-construction-chained-number",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "annotated-string",
+              "export": "annotatedString",
+              "scenario": "schema-construction-annotated-string",
+              "astTags": ["String"],
+              "size": 1
+            },
+            {
+              "name": "checked-conversion",
+              "export": "checkedConversion",
+              "scenario": "schema-construction-checked-conversion",
+              "astTags": ["String", "Number"],
+              "size": 1
+            },
+            {
+              "name": "annotated-item",
+              "export": "annotatedItem",
+              "scenario": "schema-construction-annotated-item",
+              "astTags": ["Objects", "Number", "String", "Boolean"],
+              "size": 3
+            },
+            {
               "name": "array-rebuild",
               "export": "arrayRebuild",
               "scenario": "schema-construction-array-rebuild",
