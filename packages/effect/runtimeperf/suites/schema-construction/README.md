@@ -20,6 +20,12 @@ The `annotate-struct` and `annotate-union` cases add a title to a prepared schem
 `annotated-message` case constructs a fresh struct with an annotated union, string and tuple,
 then annotates the enclosing struct. These cases leave the smoke preset unchanged.
 
+Compare `shipment` and `shipment-ready` to distinguish the cost of building child schemas from
+the cost of reading them while constructing their parent. Both create a new struct with six fields.
+The sender and recipient share one contact schema, and both addresses share another schema.
+The remaining fields describe dimensions and tracking. Only `shipment-ready` prepares all four
+child schemas and the field map before timing starts.
+
 Each call builds a fresh schema. The `checked` case reuses the same minimum, `checked-changing`
 increments it on each call and `checked-custom` supplies an annotation. The other cases use index
 zero. Validation of decoding, encoding, making a value and rejecting invalid input happens outside

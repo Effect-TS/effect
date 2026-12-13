@@ -1884,6 +1884,20 @@
               "size": 2
             },
             {
+              "name": "shipment",
+              "export": "shipment",
+              "scenario": "schema-construction-shipment",
+              "astTags": ["Objects", "Arrays", "String", "Number"],
+              "size": 6
+            },
+            {
+              "name": "shipment-ready",
+              "export": "shipmentReady",
+              "scenario": "schema-construction-shipment-ready",
+              "astTags": ["Objects", "Arrays", "String", "Number"],
+              "size": 6
+            },
+            {
               "name": "annotated-message",
               "export": "annotatedMessage",
               "scenario": "schema-construction-annotated-message",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { Profiler, Runtime } from "node:inspector"
 import { describe, it } from "node:test"
-import { annotatedMessage, annotateStruct, annotateUnion, caseNames, checkedChanging, checkedCustom, validate } from "../suites/schema-construction/fixtures.mts"
+import { annotatedMessage, annotateStruct, annotateUnion, caseNames, checkedChanging, checkedCustom, shipment, shipmentReady, validate } from "../suites/schema-construction/fixtures.mts"
 import { analyzeProfile, classify, shareInterval } from "../suites/schema-construction/profile.mts"
 import { loadRegistry } from "../utils.mts"
 
@@ -21,6 +21,21 @@ const ast = frame("Objects", "src/SchemaAST.ts")
 describe("schema construction fixtures", () => {
   it("checks both directions and rejects invalid input for every profile case", () => {
     for (const name of caseNames) validate(name)
+  })
+
+  it("builds the same shipment with fresh or shared child schemas", () => {
+    for (const create of [shipment, shipmentReady]) {
+      const { run } = create()
+      const a = run().ast
+      const b = run().ast
+      assert.ok(a._tag === "Objects" && b._tag === "Objects")
+      assert.notEqual(a, b)
+      assert.equal(a.propertySignatures.length, 6)
+      assert.equal(a.propertySignatures[0].type, a.propertySignatures[1].type)
+      for (let i = 0; i < a.propertySignatures.length; i++) {
+        assert.equal(a.propertySignatures[i].type === b.propertySignatures[i].type, create === shipmentReady)
+      }
+    }
   })
 
   it("measures annotations on prepared schemas and on newly constructed messages", () => {

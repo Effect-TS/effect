@@ -31,8 +31,23 @@ export const caseNames = [
   "annotate-struct",
   "annotate-union",
   "annotated-message",
+  "shipment",
+  "shipment-ready",
   "transformed"
 ]
+
+function shipmentFields() {
+  const contact = Schema.Struct({ name: Schema.String, email: Schema.String })
+  const address = Schema.Struct({ city: Schema.String, postalCode: Schema.String })
+  return {
+    sender: contact,
+    recipient: contact,
+    origin: address,
+    destination: address,
+    dimensions: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
+    tracking: Schema.Struct({ carrier: Schema.String, code: Schema.String })
+  }
+}
 
 export function fixture(name: string) {
   if (name === "literal") {
@@ -153,6 +168,23 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: { id: 1, label: "Ada", position: [1] }
+    }
+  }
+  if (name === "shipment" || name === "shipment-ready") {
+    const fields = name === "shipment-ready" ? shipmentFields() : undefined
+    const value = (index: number) => ({
+      sender: { name: "Ada", email: "ada@example.com" },
+      recipient: { name: "Lin", email: "lin@example.com" },
+      origin: { city: "Rome", postalCode: "00100" },
+      destination: { city: "Milan", postalCode: "20100" },
+      dimensions: [10, 20, 30],
+      tracking: { carrier: "Post", code: String(index) }
+    })
+    return {
+      build: () => Schema.Struct(fields ?? shipmentFields()),
+      input: value,
+      output: value,
+      invalid: { ...value(0), dimensions: [10, 20] }
     }
   }
   if (name === "transformed") {
@@ -306,6 +338,8 @@ export const arrayRebuild = benchmark("array-rebuild")
 export const annotateStruct = benchmark("annotate-struct")
 export const annotateUnion = benchmark("annotate-union")
 export const annotatedMessage = benchmark("annotated-message")
+export const shipment = benchmark("shipment")
+export const shipmentReady = benchmark("shipment-ready")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")
 export const union8 = benchmark("union-8")
