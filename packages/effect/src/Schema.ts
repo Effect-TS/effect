@@ -3571,7 +3571,7 @@ const structMethods = {
 }
 
 function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return InternalMake.makeStruct<Fields>(ast, { fields, mapFields: structMethods.mapFields })
+  return InternalMake.makeStruct<Fields>(ast, fields, structMethods.mapFields, makeStruct)
 }
 /**
  * Defines a struct schema from a map of field schemas.
@@ -4467,7 +4467,7 @@ const tupleMethods = {
 }
 
 function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return InternalMake.makeTuple<Elements>(ast, { elements, mapElements: tupleMethods.mapElements })
+  return InternalMake.makeTuple<Elements>(ast, elements, tupleMethods.mapElements, makeTuple)
 }
 /**
  * Defines a tuple schema from a fixed-length tuple of element schemas.
@@ -5004,7 +5004,7 @@ function makeUnion<Members extends ReadonlyArray<Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
 ): Union<Members> {
-  return InternalMake.makeUnion<Members>(ast, { members, mapMembers: unionMethods.mapMembers })
+  return InternalMake.makeUnion<Members>(ast, members, unionMethods.mapMembers, makeUnion)
 }
 /**
  * Creates a union schema from a fixed-length tuple of member schemas. Members

@@ -772,6 +772,23 @@ Missing key
       assert.deepStrictEqual(Schema.encodeSync(extended)(value), input)
     })
 
+    it("preserves the original collection arguments through inherited rebuilds", () => {
+      const fields = { a: Schema.Number }
+      const elements = [Schema.String, Schema.Number] as const
+      class RecordSchema extends Schema.Struct(fields) {
+        static override readonly fields = { a: Schema.Number.annotate({ title: "Override" }) }
+      }
+      class TupleSchema extends Schema.Tuple(elements) {
+        static override readonly elements = [Schema.String.annotate({ title: "Override" }), Schema.Number] as const
+      }
+      class UnionSchema extends Schema.Union(elements) {
+        static override readonly members = [Schema.String.annotate({ title: "Override" }), Schema.Number] as const
+      }
+      strictEqual(RecordSchema.annotate({}).fields, fields)
+      strictEqual(TupleSchema.annotate({}).elements, elements)
+      strictEqual(UnionSchema.annotate({}).members, elements)
+    })
+
     it("discovers only enumerable own string and symbol field definitions", () => {
       const key = Symbol("key")
       const schema = Schema.Struct(withIgnoredProperties({ a: Schema.Number, [key]: Schema.String }))

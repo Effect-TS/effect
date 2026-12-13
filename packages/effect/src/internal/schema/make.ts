@@ -10,6 +10,8 @@ const RebuildOptions = Symbol()
 const RebuildLiterals = Symbol()
 const RebuildArray = Symbol()
 const RebuildWrapper = Symbol()
+const RebuildCollection = Symbol()
+const CollectionInput = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -50,6 +52,8 @@ const SchemaProto = {
     if (value !== undefined) return makeArray(ast as SchemaAST.Arrays, value)
     const schema = (this as any)[RebuildWrapper]
     if (schema !== undefined) return makeWrapper(ast, schema)
+    const rebuild = (this as any)[RebuildCollection]
+    if (rebuild !== undefined) return rebuild(ast, (this as any)[CollectionInput])
     const literals = (this as any)[RebuildLiterals]
     return literals === undefined
       ? finish(createSchema(), ast)
@@ -115,12 +119,17 @@ export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
 /** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
-  options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">
+  fields: Fields,
+  mapFields: Schema.Struct<Fields>["mapFields"],
+  rebuild: (ast: SchemaAST.Objects, fields: Fields) => Schema.Struct<Fields>
 ): Schema.Struct<Fields> {
   const self = createSchema()
-  self.fields = options.fields
-  self.mapFields = options.mapFields
-  return finish(self, ast, options)
+  self.fields = fields
+  self.mapFields = mapFields
+  self[CollectionInput] = fields
+  self[RebuildCollection] = rebuild
+  self.ast = ast
+  return self
 }
 
 /** @internal */
@@ -147,23 +156,33 @@ export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, va
 /** @internal */
 export function makeTuple<Elements extends Schema.Tuple.Elements>(
   ast: SchemaAST.Arrays,
-  options: Pick<Schema.Tuple<Elements>, "elements" | "mapElements">
+  elements: Elements,
+  mapElements: Schema.Tuple<Elements>["mapElements"],
+  rebuild: (ast: SchemaAST.Arrays, elements: Elements) => Schema.Tuple<Elements>
 ): Schema.Tuple<Elements> {
   const self = createSchema()
-  self.elements = options.elements
-  self.mapElements = options.mapElements
-  return finish(self, ast, options)
+  self.elements = elements
+  self.mapElements = mapElements
+  self[CollectionInput] = elements
+  self[RebuildCollection] = rebuild
+  self.ast = ast
+  return self
 }
 
 /** @internal */
 export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
-  options: Pick<Schema.Union<Members>, "members" | "mapMembers">
+  members: Members,
+  mapMembers: Schema.Union<Members>["mapMembers"],
+  rebuild: (ast: SchemaAST.Union<Members[number]["ast"]>, members: Members) => Schema.Union<Members>
 ): Schema.Union<Members> {
   const self = createSchema()
-  self.members = options.members
-  self.mapMembers = options.mapMembers
-  return finish(self, ast, options)
+  self.members = members
+  self.mapMembers = mapMembers
+  self[CollectionInput] = members
+  self[RebuildCollection] = rebuild
+  self.ast = ast
+  return self
 }
 
 /** @internal */
