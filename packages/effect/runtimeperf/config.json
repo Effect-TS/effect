@@ -1849,6 +1849,27 @@
               "size": 1
             },
             {
+              "name": "checked-changing",
+              "export": "checkedChanging",
+              "scenario": "schema-construction-checked-changing",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "checked-custom",
+              "export": "checkedCustom",
+              "scenario": "schema-construction-checked-custom",
+              "astTags": ["Number"],
+              "size": 1
+            },
+            {
+              "name": "array-rebuild",
+              "export": "arrayRebuild",
+              "scenario": "schema-construction-array-rebuild",
+              "astTags": ["Arrays", "Number"],
+              "size": 1
+            },
+            {
               "name": "transformed",
               "export": "transformed",
               "scenario": "schema-construction-transformed",

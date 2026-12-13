@@ -25,6 +25,9 @@ export const caseNames = [
   "optional-key",
   "to-type",
   "checked",
+  "checked-changing",
+  "checked-custom",
+  "array-rebuild",
   "transformed"
 ]
 
@@ -84,6 +87,35 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: -1
+    }
+  }
+  if (name === "checked-changing") {
+    let minimum = 0
+    const value = () => Number.MAX_SAFE_INTEGER
+    return {
+      build: () => Schema.Number.check(Schema.isGreaterThanOrEqualTo(minimum++)),
+      input: value,
+      output: value,
+      invalid: -1
+    }
+  }
+  if (name === "checked-custom") {
+    const value = (index: number) => index
+    return {
+      build: () => Schema.Number.check(Schema.isGreaterThanOrEqualTo(0, { expected: "non-negative" })),
+      input: value,
+      output: value,
+      invalid: -1
+    }
+  }
+  if (name === "array-rebuild") {
+    const array = Schema.Array(Schema.Number)
+    const value = (index: number) => [index]
+    return {
+      build: () => array.rebuild(array.ast),
+      input: value,
+      output: value,
+      invalid: ["text"]
     }
   }
   if (name === "transformed") {
@@ -231,6 +263,9 @@ export const toType = benchmark("to-type")
 export const object2 = benchmark("object-2")
 export const instanceOf = benchmark("instance-of")
 export const checked = benchmark("checked")
+export const checkedChanging = benchmark("checked-changing")
+export const checkedCustom = benchmark("checked-custom")
+export const arrayRebuild = benchmark("array-rebuild")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")
 export const union8 = benchmark("union-8")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { Profiler, Runtime } from "node:inspector"
 import { describe, it } from "node:test"
-import { caseNames, validate } from "../suites/schema-construction/fixtures.mts"
+import { caseNames, checkedChanging, checkedCustom, validate } from "../suites/schema-construction/fixtures.mts"
 import { analyzeProfile, classify, shareInterval } from "../suites/schema-construction/profile.mts"
 import { loadRegistry } from "../utils.mts"
 
@@ -21,6 +21,16 @@ const ast = frame("Objects", "src/SchemaAST.ts")
 describe("schema construction fixtures", () => {
   it("checks both directions and rejects invalid input for every profile case", () => {
     for (const name of caseNames) validate(name)
+  })
+
+  it("changes the bound between calls and keeps custom annotations", () => {
+    const { run } = checkedChanging()
+    const first = run()
+    const second = run()
+    assert.equal(first.make(0 as never), 0)
+    assert.throws(() => second.make(0 as never))
+    assert.equal(second.make(1 as never), 1)
+    assert.equal(checkedCustom().run().ast.checks?.[0].annotations?.expected, "non-negative")
   })
 
   it("pairs the Valibot selection by scenario without expanding the smoke preset", () => {

@@ -15,13 +15,17 @@ composed object and a union of eight new tagged structs. The other cases isolate
 tuple from two ready schemas, wrapping an array element, checking for a Date instance, applying
 a numeric check and defining a string-to-number conversion. The optional key and type projection
 cases build new wrappers around the same input schemas so the underlying nodes can be reused after
-warmup.
-Each call builds a fresh schema using index zero. Validation of decoding,
-encoding, making a value and rejecting invalid input happens outside timing.
+warmup. The `array-rebuild` case uses a prepared array schema and its existing AST.
+
+Each call builds a fresh schema. The `checked` case reuses the same minimum, `checked-changing`
+increments it on each call and `checked-custom` supplies an annotation. The other cases use index
+zero. Validation of decoding, encoding, making a value and rejecting invalid input happens outside
+timing.
 
 The profiler below uses the same builders with varying indices and keeps all schemas alive.
 Its default selection is unchanged. Request the additional cases explicitly with
-`union-ready-2,array,tuple-2,object-2,instance-of,optional-key,to-type,checked,transformed` as the fourth argument.
+one or more comma-separated names as the fourth argument, for example
+`union-ready-2,array,tuple-2,object-2,instance-of,optional-key,to-type,checked,checked-changing,checked-custom,array-rebuild,transformed`.
 
 ## Comparing construction with Valibot
 
