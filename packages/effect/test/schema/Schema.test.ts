@@ -706,6 +706,27 @@ Missing key
     strictEqual(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
   })
 
+  it("preserves the original schema when rebuilding defaults, refinements and middleware", () => {
+    const source = Schema.String
+    const wrappers = [
+      source.pipe(Schema.withConstructorDefault(Effect.succeed("default"))),
+      source.pipe(Schema.refine((value): value is "a" => value === "a")),
+      source.pipe(Schema.middlewareDecoding((effect) => effect)),
+      source.pipe(Schema.middlewareEncoding((effect) => effect)),
+      source.pipe(Schema.overrideToCodecIso(source, {
+        decode: SchemaGetter.passthrough(),
+        encode: SchemaGetter.passthrough()
+      }))
+    ]
+    for (const wrapper of wrappers) {
+      strictEqual(wrapper.annotate({ title: "Rebuilt" }).schema, source)
+      strictEqual(wrapper.annotateKey({ title: "Field" }).schema, source)
+    }
+    const tag = Schema.tag("A")
+    const record = Schema.Struct({ _tag: tag.annotate({ title: "Tag" }) })
+    deepStrictEqual(record.make({}), { _tag: "A" })
+  })
+
   it("rebuilds arrays and wrappers with their original arguments through subclasses", () => {
     const source = Schema.String
     const replacement = source.annotate({ title: "Replacement" })

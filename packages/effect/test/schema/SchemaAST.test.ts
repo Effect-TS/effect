@@ -57,6 +57,27 @@ describe("SchemaAST", () => {
       }
     })
 
+    it("initializes structural node metadata as own fields before a subclass can intercept writes", () => {
+      class Objects extends SchemaAST.Objects {}
+      Object.defineProperty(Objects.prototype, "annotations", {
+        set() {
+          throw new Error("inherited setter")
+        }
+      })
+      const annotations = { title: "Record" }
+      const node = new Objects([], [], annotations)
+      strictEqual(node instanceof Objects, true)
+      strictEqual(node instanceof SchemaAST.Objects, true)
+      strictEqual(SchemaAST.isAST(node), true)
+      strictEqual(node.toString(), "<Objects>")
+      deepStrictEqual(Object.getOwnPropertyDescriptor(node, "annotations"), {
+        value: annotations,
+        configurable: true,
+        enumerable: true,
+        writable: true
+      })
+    })
+
     it("preserves the prototype, children and enumerable symbols when updating a frozen node", () => {
       const marker = Symbol("marker")
       class Objects extends SchemaAST.Objects {

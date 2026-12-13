@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up construction of structs, arrays, tuples, unions and literals in `Schema` and reduce memory usage for numeric and length checks.
+Build structs, arrays, tuples, unions and literals faster in `Schema` and `SchemaAST`, and reduce memory usage for numeric and length checks.

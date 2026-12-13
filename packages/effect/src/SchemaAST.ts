@@ -694,6 +694,8 @@ interface ASTNode {
   toString(): string
 }
 
+// Literal, Arrays, Objects and Union initialize the common fields in their own constructors.
+// This lets V8 specialize each field write for one node layout, even when node kinds are mixed.
 abstract class BaseNode {
   abstract readonly _tag: string
 
@@ -717,29 +719,6 @@ abstract class ASTNodeImpl extends BaseNode implements ASTNode {
   ) {
     super()
     // The fields already exist with value undefined. Avoid redundant stores shared by all node kinds.
-    if (annotations !== undefined) this.annotations = annotations
-    if (checks !== undefined) this.checks = checks
-    if (encoding !== undefined) this.encoding = encoding
-    if (context !== undefined) this.context = context
-  }
-}
-
-// Keep field initialization for the frequent literal, array, object and union constructors
-// separate. Sharing the same field definitions across every node kind makes them megamorphic in V8.
-abstract class StructuralNode extends BaseNode implements ASTNode {
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
-
-  constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
-  ) {
-    super()
     if (annotations !== undefined) this.annotations = annotations
     if (checks !== undefined) this.checks = checks
     if (encoding !== undefined) this.encoding = encoding
@@ -1823,7 +1802,12 @@ export const Literal: new(
   checks?: Checks,
   encoding?: Encoding,
   context?: Context
-) => Literal = class extends StructuralNode {
+) => Literal = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "Literal"
   declare readonly literal: LiteralValue
 
@@ -1834,7 +1818,11 @@ export const Literal: new(
     encoding?: Encoding,
     context?: Context
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) {
       throw new Error(`A numeric literal must be finite, got ${format(literal)}`)
     }
@@ -2387,7 +2375,12 @@ export const Arrays: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Arrays = class extends StructuralNode {
+) => Arrays = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "Arrays"
   readonly isMutable: boolean
   readonly elements: ReadonlyArray<AST>
@@ -2404,7 +2397,11 @@ export const Arrays: new(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     this.isMutable = isMutable
     this.elements = elements
     this.rest = rest
@@ -2918,7 +2915,12 @@ export const Objects: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Objects = class extends StructuralNode {
+) => Objects = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "Objects"
   readonly propertySignatures: ReadonlyArray<PropertySignature>
   readonly indexSignatures: ReadonlyArray<IndexSignature>
@@ -2933,7 +2935,11 @@ export const Objects: new(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     this.propertySignatures = propertySignatures
     this.indexSignatures = indexSignatures
     this.encodingChecks = encodingChecks
@@ -3784,7 +3790,12 @@ export const Union: new<A extends AST = AST>(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Union<A> = class<A extends AST = AST> extends StructuralNode {
+) => Union<A> = class<A extends AST = AST> extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "Union"
   readonly types: ReadonlyArray<A>
   readonly options: UnionOptions | undefined
@@ -3799,7 +3810,11 @@ export const Union: new<A extends AST = AST>(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     this.types = types
     this.options = options
     this.encodingChecks = encodingChecks

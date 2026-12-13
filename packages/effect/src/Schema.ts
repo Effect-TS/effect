@@ -5314,7 +5314,10 @@ export function refine<S extends Constraint, T extends S["Type"]>(
   annotations?: Annotations.Filter
 ): (schema: S) => refine<T, S> {
   return (schema: S): refine<T, S> =>
-    make(SchemaAST.appendChecks(schema.ast, [SchemaAST.makeFilterByGuard(refinement, annotations)]), { schema })
+    InternalMake.makeWrapper(
+      SchemaAST.appendChecks(schema.ast, [SchemaAST.makeFilterByGuard(refinement, annotations)]),
+      schema
+    )
 }
 // A concrete key requires a property; broad and open template keys do not.
 type EnsureSingleBrandKey<K extends PropertyKey> = IsUnion<K> extends false
@@ -5475,9 +5478,9 @@ export function middlewareDecoding<S extends Constraint, RD>(
   ) => Effect.Effect<Option_.Option<S["Type"]>, SchemaIssue.Issue, RD>
 ) {
   return (schema: S): middlewareDecoding<S, RD> =>
-    make(
+    InternalMake.makeWrapper(
       SchemaAST.middlewareDecoding(schema.ast, new SchemaTransformation.Middleware(decode, identity)),
-      { schema }
+      schema
     )
 }
 /**
@@ -5544,9 +5547,9 @@ export function middlewareEncoding<S extends Constraint, RE>(
   ) => Effect.Effect<Option_.Option<S["Encoded"]>, SchemaIssue.Issue, RE>
 ) {
   return (schema: S): middlewareEncoding<S, RE> =>
-    make(
+    InternalMake.makeWrapper(
       SchemaAST.middlewareEncoding(schema.ast, new SchemaTransformation.Middleware(identity, encode)),
-      { schema }
+      schema
     )
 }
 /**
@@ -6009,7 +6012,7 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
   defaultValue: Effect.Effect<S["~type.make.in"], SchemaIssue.Issue>
 ) {
   return (schema: S): withConstructorDefault<S> =>
-    make(SchemaAST.withConstructorDefault(schema.ast, defaultValue), { schema })
+    InternalMake.makeWrapper(SchemaAST.withConstructorDefault(schema.ast, defaultValue), schema)
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultKey}.
@@ -18521,11 +18524,11 @@ export function overrideToCodecIso<S extends Constraint, Iso>(
   }
 ) {
   return (schema: S): overrideToCodecIso<S, Iso> => {
-    return make(
+    return InternalMake.makeWrapper(
       SchemaAST.annotate(schema.ast, {
         toCodecIso: () => new SchemaAST.Link(to.ast, SchemaTransformation.makeTransformation(transformation))
       }),
-      { schema }
+      schema
     )
   }
 }
