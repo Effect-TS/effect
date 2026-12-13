@@ -191,6 +191,36 @@ describe("SchemaAST", () => {
       strictEqual(Schema.encodeUnknownSync(bounded)(1), "1")
     })
 
+    it("keeps updated primitive nodes independent across successive checks and annotations", () => {
+      const positive = Schema.isGreaterThan(0)
+      const amount = Schema.NumberFromString.check(positive)
+      const annotated = amount.annotate({ title: "Amount" })
+      const bounded = annotated.check(Schema.isLessThan(9))
+      strictEqual(amount.ast.checks?.[0], positive)
+      strictEqual(positive.annotations?.title, undefined)
+      strictEqual(annotated.ast.checks?.length, 1)
+      strictEqual(annotated.ast.checks?.[0].annotations?.title, "Amount")
+      strictEqual(bounded.ast.checks?.[0], annotated.ast.checks?.[0])
+      strictEqual(bounded.ast.encoding, Schema.NumberFromString.ast.encoding)
+      strictEqual(Schema.decodeUnknownSync(bounded)("3"), 3)
+      strictEqual(Schema.encodeUnknownSync(bounded)(3), "3")
+      throws(() => Schema.decodeUnknownSync(bounded)("0"))
+      throws(() => Schema.decodeUnknownSync(bounded)("9"))
+    })
+
+    it("retains own extensions on user-created primitives after multiple updates", () => {
+      const key = Symbol()
+      for (const source of [new SchemaAST.String(), new SchemaAST.Number(), new SchemaAST.BigInt()]) {
+        const original = Object.assign(source, { [key]: {}, extra: "custom" })
+        const first = SchemaAST.annotate(original, { title: "First" })
+        const next = SchemaAST.annotate(first, { description: "Second" })
+        strictEqual(next[key], original[key])
+        strictEqual(next.extra, "custom")
+        strictEqual(Object.getPrototypeOf(next), Object.getPrototypeOf(original))
+        deepStrictEqual(next.annotations, { title: "First", description: "Second" })
+      }
+    })
+
     it("keeps identity for unchanged checks, encoding and context", () => {
       const ast = Schema.NumberFromString.check(Schema.isGreaterThan(0)).ast
 

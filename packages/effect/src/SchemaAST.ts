@@ -694,9 +694,9 @@ interface ASTNode {
   toString(): string
 }
 
-// Only the original, unmodified nodes can be recreated without inspecting their fields.
-// Keep this path local to the primitive types with built-in string and numeric checks.
-// Referencing their constructors in clone would pull them into unrelated bundles.
+// Only the built-in primitives and copies made here have a known set of fields.
+// Leave user-created nodes and subclasses to the generic copy, including extensions.
+// Keeping the copy methods local lets bundlers drop unused constructors.
 const Fresh = globalThis.Symbol()
 
 // Initialize fields in each hot constructor so V8 sees one layout per write site.
@@ -1903,7 +1903,8 @@ export const String: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => String = class extends BaseNode {
+) => String = class String extends BaseNode {
+  #copied = false
   readonly [TypeId] = TypeId
   readonly annotations: Schema.Annotations.Annotations | undefined = undefined
   readonly checks: Checks | undefined = undefined
@@ -1925,7 +1926,11 @@ export const String: new(
   }
 
   [Fresh](): String | undefined {
-    return this === string ? new String() : undefined
+    if (this === string || (#copied in this && this.#copied)) {
+      const out = new String(this.annotations, this.checks, this.encoding, this.context)
+      out.#copied = true
+      return out
+    }
   }
 
   /** @internal */
@@ -2016,7 +2021,8 @@ export const Number: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => Number = class extends BaseNode {
+) => Number = class Number extends BaseNode {
+  #copied = false
   readonly [TypeId] = TypeId
   readonly annotations: Schema.Annotations.Annotations | undefined = undefined
   readonly checks: Checks | undefined = undefined
@@ -2038,7 +2044,11 @@ export const Number: new(
   }
 
   [Fresh](): Number | undefined {
-    return this === number ? new Number() : undefined
+    if (this === number || (#copied in this && this.#copied)) {
+      const out = new Number(this.annotations, this.checks, this.encoding, this.context)
+      out.#copied = true
+      return out
+    }
   }
 
   /** @internal */
@@ -2303,7 +2313,8 @@ export const BigInt: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => BigInt = class extends BaseNode {
+) => BigInt = class BigInt extends BaseNode {
+  #copied = false
   readonly [TypeId] = TypeId
   readonly annotations: Schema.Annotations.Annotations | undefined = undefined
   readonly checks: Checks | undefined = undefined
@@ -2325,7 +2336,11 @@ export const BigInt: new(
   }
 
   [Fresh](): BigInt | undefined {
-    return this === bigInt ? new BigInt() : undefined
+    if (this === bigInt || (#copied in this && this.#copied)) {
+      const out = new BigInt(this.annotations, this.checks, this.encoding, this.context)
+      out.#copied = true
+      return out
+    }
   }
 
   /** @internal */
