@@ -693,7 +693,7 @@ function toScientificInteger(n: number): readonly [coefficient: bigint, exponent
  *
  * **When to use**
  *
- * Use when you need exact IEEE 754 `%` semantics in pipelines or higher-order functions, including binary floating-point remainders and preserving the dividend for infinite divisors.
+ * Use when a pipeline or higher-order function needs JavaScript's `%` behavior, including binary floating-point remainders and returning a finite dividend unchanged when the divisor is infinite.
  *
  * **Example** (Calculating native remainders)
  *
