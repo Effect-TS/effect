@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import {
@@ -2549,6 +2549,376 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Effect.provide(LoadPerson.layer),
       Effect.provide(LoadExtra.layer),
       Effect.provide(Router.memory({ routes: HeldRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("delivers a prefetched typed failure to the mounted page without refetching or flashing loading", () => {
+    const HeldRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    type HeldRoutes = typeof HeldRoutes.Type
+    const pending = new Map<number, Deferred.Deferred<string, string>>()
+    let fetches = 0
+    class LoadPerson extends Query.Service<LoadPerson>()("test/AwaitPrefetchFailurePerson", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "5 seconds"
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => {
+          fetches++
+          const gate = Deferred.makeUnsafe<string, string>()
+          pending.set(id, gate)
+          return Deferred.await(gate)
+        })
+      )
+    }
+    class LoadEphemeral extends Query.Service<LoadEphemeral>()("test/AwaitPrefetchFailureEphemeral", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "5 seconds",
+      idleTimeToLive: 0
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => {
+          fetches++
+          const gate = Deferred.makeUnsafe<string, string>()
+          pending.set(id + 1000, gate)
+          return Deferred.await(gate)
+        })
+      )
+    }
+    const views: Array<string> = []
+    const renderPerson = (result: AsyncResult.AsyncResult<string, string>): string =>
+      AsyncResult.isSuccess(result)
+        ? result.value
+        : AsyncResult.isFailure(result)
+        ? `error:${String(Cause.squash(result.cause))}${
+          Option.isSome(result.previousSuccess) ? `(${result.previousSuccess.value.value})` : ""
+        }${result.waiting ? ":waiting" : ""}`
+        : "loading"
+    const PersonPage = Component.define({
+      name: "HeldFailPerson",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        person: { query: LoadPerson, args: ({ props }) => ({ id: props.id }) },
+        ephemeral: {
+          query: LoadEphemeral,
+          args: ({ props }) => props.id === 6 ? { id: props.id } : undefined
+        }
+      }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => {
+        const text = h.props.id === 6
+          ? `${renderPerson(h.queries.person)}|${renderPerson(h.queries.ephemeral)}`
+          : renderPerson(h.queries.person)
+        views.push(text)
+        return h.el("p", text)
+      }
+    })
+    const Msg = UiSchema.TaggedEnum({
+      Requested: { route: HeldRoutes },
+      Loaded: { route: HeldRoutes, outcome: Router.PrefetchOutcome }
+    })
+    const HeldApp = Component.define({
+      name: "HeldFailApp",
+      props: Schema.Struct({ route: HeldRoutes }),
+      model: Schema.Struct({
+        route: HeldRoutes,
+        next: Schema.NullOr(HeldRoutes),
+        outcomes: Schema.Array(Router.PrefetchOutcome)
+      }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route, next: null, outcomes: [] }),
+      update: ($, message) =>
+        Msg.match(message, {
+          Requested: ({ route }) =>
+            $.evolve({ next: () => route }).run(
+              Router.awaitPrefetch(HeldRoutes, route, { timeout: "1 second" }).pipe(
+                Command.map((outcome) => Msg.Loaded({ route, outcome }))
+              )
+            ),
+          Loaded: ({ outcome, route }) =>
+            $.model.next === null || HeldRoutes.print($.model.next) !== HeldRoutes.print(route)
+              ? $.model
+              : { route, next: null, outcomes: [...$.model.outcomes, outcome] }
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(HeldRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
+        model.next !== null && Router.unsettled,
+        Router.prefetch(HeldRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(PersonPage, { id: params.id })]
+        })
+      ],
+      view: (h, model) =>
+        HeldRoutes.match(model.route, {
+          Home: () => h.el("p", "Home"),
+          Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
+        })
+    })
+    const settledTexts: Array<string> = []
+    let currentRoot: TestHost.TestRoot<any, any, any> | undefined
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const cache = Query.internals(yield* Query.Cache)
+      const root = currentRoot = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
+      yield* TestHost.settle
+
+      // 1. Push to a route whose query fails with a typed error.
+      yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.strictEqual(fetches, 1)
+      // Clear views recorded during Router.prefetch's unmounted walk; mount must never render loading.
+      views.length = 0
+      yield* Deferred.fail(pending.get(2)!, "NotFound")
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 1)
+      assert.strictEqual(root.text(), "error:NotFound")
+      assert.deepStrictEqual(views, ["error:NotFound"])
+      assert.strictEqual(settledTexts.at(-1), "error:NotFound")
+      assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+
+      // 2. Navigating away drops the bare Failure from the cache, so revisiting fetches fresh.
+      yield* router.push(HeldRoutes.Home({}))
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.isUndefined(cache.inspect(Query.defOf(LoadPerson), { id: 2 }))
+
+      yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      yield* Deferred.succeed(pending.get(2)!, "Recovered")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Recovered")
+
+      // 3. Superseding a held navigation drops its unwatched prefetched bare Failure.
+      yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 3)
+      const beforeHome = fetches
+      yield* Deferred.fail(pending.get(3)!, "Missing")
+      yield* router.push(HeldRoutes.Home({}))
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+      assert.strictEqual(fetches, beforeHome)
+      assert.isUndefined(cache.inspect(Query.defOf(LoadPerson), { id: 3 }))
+
+      // 4. Hover intent followed by click while in flight delivers the failure without refetching.
+      yield* router.intent("/people/4")
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 4)
+      yield* router.push(HeldRoutes.Person({ params: { id: 4 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 4)
+      views.length = 0
+      yield* Deferred.fail(pending.get(4)!, "Forbidden")
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 4)
+      assert.strictEqual(root.text(), "error:Forbidden")
+      assert.deepStrictEqual(views, ["error:Forbidden"])
+
+      // 5. router.back to a stale route whose refetch fails delivers the failure with previousSuccess without refetching.
+      yield* router.push(HeldRoutes.Person({ params: { id: 5 } }))
+      yield* TestHost.settle
+      yield* Deferred.succeed(pending.get(5)!, "Alice")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Alice")
+
+      yield* router.push(HeldRoutes.Home({}))
+      yield* TestHost.settle
+      yield* TestClock.adjust("5 seconds")
+      const beforeBack = fetches
+      yield* router.back
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeBack + 1)
+      views.length = 0
+      yield* Deferred.fail(pending.get(5)!, "Gone")
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeBack + 1)
+      assert.strictEqual(root.text(), "error:Gone(Alice)")
+      assert.deepStrictEqual(views, ["error:Gone(Alice)"])
+
+      // 6. A failing query with idleTimeToLive: 0 is not evicted before the page mounts, and drops on leave.
+      const beforeEphemeral = fetches
+      yield* router.push(HeldRoutes.Person({ params: { id: 6 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeEphemeral + 2)
+      views.length = 0
+      yield* Deferred.fail(pending.get(6)!, "NotFound")
+      yield* Deferred.fail(pending.get(1006)!, "EphemeralFail")
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeEphemeral + 2)
+      assert.strictEqual(root.text(), "error:NotFound|error:EphemeralFail")
+      assert.deepStrictEqual(views, ["error:NotFound|error:EphemeralFail"])
+      yield* router.push(HeldRoutes.Home({}))
+      yield* TestHost.settle
+      assert.isUndefined(cache.inspect(Query.defOf(LoadEphemeral), { id: 6 }))
+      assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+    }).pipe(
+      Effect.provide(LoadPerson.layer),
+      Effect.provide(LoadEphemeral.layer),
+      Effect.provide(Query.layer()),
+      Effect.provide(Router.make({
+        routes: HeldRoutes,
+        history: Router.memoryHistory("/"),
+        onSettled: () => {
+          if (currentRoot !== undefined) settledTexts.push(currentRoot.text())
+        }
+      })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("delivers a prefetched typed failure for a lazy page and its lazy child without refetching", () => {
+    const LazyRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    type LazyRoutes = typeof LazyRoutes.Type
+    const pending = new Map<number, Deferred.Deferred<string, string>>()
+    let fetches = 0
+    class LazyFailPerson extends Query.Service<LazyFailPerson>()("test/AwaitLazyFailPerson", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.String,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ id }) =>
+        Effect.suspend(() => {
+          fetches++
+          const gate = Deferred.makeUnsafe<string, string>()
+          pending.set(id, gate)
+          return Deferred.await(gate)
+        })
+      )
+    }
+    const pageGate = gated()
+    const childGate = gated()
+    const showResult = (result: AsyncResult.AsyncResult<string, string>) =>
+      AsyncResult.isSuccess(result)
+        ? result.value
+        : AsyncResult.isFailure(result)
+        ? `err:${String(Cause.squash(result.cause))}`
+        : "loading"
+    const ChildComp = Component.define({
+      name: "AwaitLazyFailChild",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: LazyFailPerson, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.el("span", showResult(h.queries.person))
+    })
+    const LazyChild = Component.lazy("AwaitLazyFailChild", () => childGate.gate.then(() => ChildComp))
+    const PageComp = Component.define({
+      name: "AwaitLazyFailPage",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: LazyFailPerson, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        h.el(
+          "div",
+          showResult(h.queries.person),
+          "|",
+          LazyChild(h, { key: "child", props: { id: h.props.id + 100 }, fallback: () => h.text("fallback") })
+        )
+    })
+    const LazyPage = Component.lazy("AwaitLazyFailPage", () => pageGate.gate.then(() => PageComp))
+    const Msg = UiSchema.TaggedEnum({
+      Requested: { route: LazyRoutes },
+      Loaded: { route: LazyRoutes, outcome: Router.PrefetchOutcome }
+    })
+    const HeldLazyApp = Component.define({
+      name: "HeldLazyFailApp",
+      props: Schema.Struct({ route: LazyRoutes }),
+      model: Schema.Struct({
+        route: LazyRoutes,
+        next: Schema.NullOr(LazyRoutes)
+      }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route, next: null }),
+      update: ($, message) =>
+        Msg.match(message, {
+          Requested: ({ route }) =>
+            $.evolve({ next: () => route }).run(
+              Router.awaitPrefetch(LazyRoutes, route, { timeout: "1 second" }).pipe(
+                Command.map((outcome) => Msg.Loaded({ route, outcome }))
+              )
+            ),
+          Loaded: ({ route }) =>
+            $.model.next === null || LazyRoutes.print($.model.next) !== LazyRoutes.print(route)
+              ? $.model
+              : { route, next: null }
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(LazyRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
+        model.next !== null && Router.unsettled,
+        Router.prefetch(LazyRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(LazyPage, { id: params.id })]
+        })
+      ],
+      view: (h, model) =>
+        LazyRoutes.match(model.route, {
+          Home: () => h.el("p", "Home"),
+          Person: ({ params }) =>
+            LazyPage(h, { key: `p-${params.id}`, props: { id: params.id }, fallback: () => h.text("fallback") })
+        })
+    })
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const cache = Query.internals(yield* Query.Cache)
+      const root = yield* TestHost.mount(HeldLazyApp, Router.props(LazyRoutes))
+      yield* TestHost.settle
+
+      yield* router.push(LazyRoutes.Person({ params: { id: 1 } }))
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Home")
+
+      pageGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 1)
+      yield* Deferred.fail(pending.get(1)!, "NoPage")
+      yield* TestHost.settle
+
+      childGate.release()
+      yield* macrotask
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      yield* Deferred.fail(pending.get(101)!, "NoChild")
+      yield* TestHost.settle
+
+      assert.strictEqual(fetches, 2)
+      assert.strictEqual(root.text(), "err:NoPage|err:NoChild")
+
+      // Leaving drops both bare failures.
+      yield* router.push(LazyRoutes.Home({}))
+      yield* TestHost.settle
+      assert.isUndefined(cache.inspect(Query.defOf(LazyFailPerson), { id: 1 }))
+      assert.isUndefined(cache.inspect(Query.defOf(LazyFailPerson), { id: 101 }))
+    }).pipe(
+      Effect.provide(LazyFailPerson.layer),
+      Effect.provide(Query.layer()),
+      Effect.provide(Router.memory({ routes: LazyRoutes, url: "/" })),
       Effect.provide(TestHost.layer())
     )
   })

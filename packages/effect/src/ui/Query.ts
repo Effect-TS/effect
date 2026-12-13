@@ -3314,6 +3314,21 @@ interface CacheInternals {
     awaited?: boolean | undefined
   ) => Effect.Effect<void> | undefined
   /**
+   * Opens a hold for a navigation prefetch walk. Typed failures fetched
+   * through the returned `prefetch` are stored and delivered to mounting
+   * watchers without refetching until `release` runs, which drops any bare
+   * Failures that are still unwatched.
+   */
+  readonly prefetchHold: () => {
+    readonly prefetch: (
+      def: QueryDef,
+      args: unknown,
+      fetcher: Fetcher,
+      awaited?: boolean | undefined
+    ) => Effect.Effect<void> | undefined
+    readonly release: () => void
+  }
+  /**
    * A list's load more. `resume` gets the pages and whether there is more
    * once the walk or append reaching the next page ends. Returns the cancel.
    */
@@ -4212,6 +4227,12 @@ interface PatchRec {
 
 type RawTuple = Dehydrated[string][number]
 
+/** A navigation prefetch walk holding prefetched Failures until it settles or is dropped. */
+interface PrefetchHold {
+  active: boolean
+  readonly entries: Set<Entry>
+}
+
 interface Entry {
   readonly def: QueryDef
   readonly argsKey: string
@@ -4261,6 +4282,13 @@ interface Entry {
   reached: number
   /** Hydrated, and nothing has fetched or written it since. Only means something while the window is open. */
   hydrated: boolean
+  /** Active navigation prefetch holds attached to this entry's fetch or prefetched Failure. */
+  readonly prefetchHolds: Set<PrefetchHold>
+  /**
+   * The current `result` is a Failure stored under a navigation prefetch hold,
+   * and nothing has fetched, invalidated or written the entry since.
+   */
+  prefetchedFailure: boolean
   // -- infinite queries only --
   /** The page count a running or owed walk loads to. */
   target: number | undefined
@@ -5499,6 +5527,8 @@ const buildCache = (
       touched: 0,
       reached: 0,
       hydrated: false,
+      prefetchHolds: new Set(),
+      prefetchedFailure: false,
       target: undefined,
       owed: undefined,
       moreError: undefined,
@@ -5525,6 +5555,7 @@ const buildCache = (
   const removeEntry = (entry: Entry): void => {
     if (entry.removed) return
     entry.removed = true
+    detachPrefetchHolds(entry)
     entry.offReactivity?.()
     dropFetch(entry)
     cancelIdle(entry)
@@ -5609,6 +5640,14 @@ const buildCache = (
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
+  /** Holding a Failure from an active navigation prefetch, until it settles or is dropped. */
+  const hasPrefetchedFailure = (entry: Entry): boolean => entry.prefetchedFailure && entry.prefetchHolds.size > 0
+  const detachPrefetchHolds = (entry: Entry): void => {
+    entry.prefetchedFailure = false
+    if (entry.prefetchHolds.size === 0) return
+    for (const hold of entry.prefetchHolds) hold.entries.delete(entry)
+    entry.prefetchHolds.clear()
+  }
   /** The server value, waiting during a fetch or stream reconnection but not a list append. */
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
     const waiting = entry.fetch !== undefined
@@ -5718,7 +5757,7 @@ const buildCache = (
     !entry.removed && entry.watchers.size === 0 && entry.waiters.size === 0 &&
     entry.moreWaiters.size === 0 &&
     (entry.fetch === undefined || entry.def.live !== undefined) &&
-    !hasLive(entry)
+    !hasLive(entry) && !hasPrefetchedFailure(entry)
   const idleTtl = (entry: Entry): number => entry.def.idleMs ?? defaultIdleMs
   // Built like `RcMap`'s: an `expiresAt` a reset moves, and a sleep that goes round again.
   const startIdle = (entry: Entry): void => {
@@ -5962,6 +6001,8 @@ const buildCache = (
     emitFetch(entry, trigger, restart, true, page, effectiveParent, watcher)
     // A fetch after hydration makes the entry ordinary: a `get` joins it.
     entry.hydrated = false
+    if (restart) entry.prefetchedFailure = false
+    else detachPrefetchHolds(entry)
     // The fetcher never starts inside the call that asked for it, nor before the fetch it replaces has finished
     // its cleanup. The wait is uninterruptible, so a chain of restarts still ends in order.
     const key = drainKey(entry)
@@ -6047,12 +6088,15 @@ const buildCache = (
     entry.heldRestart = false
     entry.interval = undefined
     entry.hydrated = false
+    if (result._tag === "Success") detachPrefetchHolds(entry)
+    else entry.prefetchedFailure = false
     confirmHeld(entry)
     scheduleInterval(entry)
   }
   /**
    * Stores a fetch's Fails over the entry's last Success, and returns whether it did. An unwatched entry never
-   * holds a Failure with no previous Success, except on the server, so that one isn't stored.
+   * holds a Failure with no previous Success, except on the server or while held by a navigation prefetch, so
+   * that one isn't stored.
    */
   const storeFailure = (entry: Entry, cause: Cause.Cause<any>): boolean => {
     const previous = entry.result
@@ -6061,10 +6105,13 @@ const buildCache = (
       : previous._tag === "Success"
       ? Option.some(previous)
       : previous.previousSuccess
+    const heldByPrefetch = entry.prefetchHolds.size > 0
     if (
-      entry.watchers.size === 0 && !settleOnce && Option.isNone(previousSuccess)
+      entry.watchers.size === 0 && !settleOnce && !heldByPrefetch &&
+      Option.isNone(previousSuccess)
     ) return false
     store(entry, AsyncResult.failure(cause, { previousSuccess }))
+    if (heldByPrefetch) entry.prefetchedFailure = true
     return true
   }
   /** A fetcher's defect is never stored: the previous state stays, marked stale, so a remount fetches fresh. */
@@ -6072,6 +6119,7 @@ const buildCache = (
     entry: Entry,
     cause: Cause.Cause<any>
   ): Cause.Cause<never> => {
+    detachPrefetchHolds(entry)
     if (entry.result !== undefined) entry.invalidated = true
     return diesOnly(cause)
   }
@@ -6081,6 +6129,7 @@ const buildCache = (
     stored: boolean,
     defect: Cause.Cause<never> | undefined
   ): void => {
+    if (!entry.prefetchedFailure && !owesRefetch(entry)) detachPrefetchHolds(entry)
     if (defect !== undefined) {
       for (const watcher of Array.from(entry.watchers)) {
         if (watcher.active) watcher.onDefect?.(defect)
@@ -6096,6 +6145,7 @@ const buildCache = (
    */
   const revert = (entry: Entry): void => {
     entry.kept = false
+    detachPrefetchHolds(entry)
     entry.target = undefined
     entry.owed = undefined
     resumeAll(entry.waiters, Exit.interrupt())
@@ -6300,7 +6350,7 @@ const buildCache = (
     const entry = ensureEntry(register(def), args)
     const build = buildOf(fetcher)
     const first = entry.watchers.size === 0
-    const windowed = inWindow(entry)
+    const windowed = inWindow(entry) || hasPrefetchedFailure(entry)
     if (holds > 0) {
       // Decided at release. The window is read now, as the decision would have been.
       held.add(entry)
@@ -6358,7 +6408,10 @@ const buildCache = (
         if (entry.watchers.size > 0) return
         stopInterval(entry)
         entry.moreError = undefined
-        if (isBareFailure(entry.result) && !settleOnce && !inWindow(entry)) {
+        if (
+          isBareFailure(entry.result) && !settleOnce && !inWindow(entry) &&
+          !hasPrefetchedFailure(entry)
+        ) {
           entry.result = undefined
         }
         if (abandon === true) {
@@ -6595,11 +6648,26 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
+  const prefetchEntry = (
+    def: QueryDef,
+    args: unknown,
+    fetcher: Fetcher,
+    awaited?: boolean | undefined,
+    hold?: PrefetchHold | undefined
+  ): Effect.Effect<void> | undefined => {
     if (disposed) return undefined
+    const activeHold = hold !== undefined && hold.active ? hold : undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
     if (hasLive(entry)) return undefined
+    // Already failed under this same navigation walk: don't refetch.
+    if (
+      activeHold !== undefined && entry.prefetchedFailure &&
+      entry.prefetchHolds.has(activeHold)
+    ) {
+      resetIdle(entry)
+      return undefined
+    }
     // A list that holds pages, stale ones included, isn't loaded again.
     if (
       inWindow(entry) || !isStale(entry) ||
@@ -6613,11 +6681,43 @@ const buildCache = (
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
     resetIdle(entry)
     ensureFetch(entry, "prefetch", buildOf(fetcher))
+    if (activeHold !== undefined && owesRefetch(entry)) {
+      entry.prefetchHolds.add(activeHold)
+      activeHold.entries.add(entry)
+    }
     afterQuiet(entry)
     if (awaited !== true || !owesRefetch(entry)) return undefined
     let quiet = prefetchAwaits.get(entry)
     if (quiet === undefined) prefetchAwaits.set(entry, quiet = Deferred.makeUnsafe())
     return Deferred.await(quiet)
+  }
+
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) =>
+    prefetchEntry(def, args, fetcher, awaited)
+
+  const prefetchHold: CacheInternals["prefetchHold"] = () => {
+    const hold: PrefetchHold = { active: true, entries: new Set() }
+    return {
+      prefetch: (def, args, fetcher, awaited) => prefetchEntry(def, args, fetcher, awaited, hold),
+      release: () => {
+        if (!hold.active) return
+        hold.active = false
+        for (const entry of hold.entries) {
+          entry.prefetchHolds.delete(hold)
+          if (entry.prefetchHolds.size > 0) continue
+          if (!entry.prefetchedFailure) continue
+          entry.prefetchedFailure = false
+          if (
+            entry.watchers.size === 0 && isBareFailure(entry.result) &&
+            !settleOnce && !inWindow(entry)
+          ) {
+            entry.result = undefined
+          }
+          afterQuiet(entry)
+        }
+        hold.entries.clear()
+      }
+    }
   }
 
   const loadMore: CacheInternals["loadMore"] = (
@@ -6679,6 +6779,16 @@ const buildCache = (
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
       return replaceFetch(entry, entry.fetch, parent)
+    }
+    if (entry.prefetchedFailure) {
+      detachPrefetchHolds(entry)
+      if (
+        entry.watchers.size === 0 && isBareFailure(entry.result) &&
+        !settleOnce && !inWindow(entry)
+      ) {
+        entry.result = undefined
+      }
+      afterQuiet(entry)
     }
     if (entry.watchers.size > 0 || entry.waiters.size > 0) {
       const build = survivingBuild(entry)
@@ -6764,6 +6874,7 @@ const buildCache = (
       if (entry.fetch === undefined) {
         entry.heldRestart = false
         entry.kept = false
+        if (!entry.prefetchedFailure && !owesRefetch(entry)) detachPrefetchHolds(entry)
       }
     }
     emit(entry)
@@ -7418,6 +7529,7 @@ const buildCache = (
     peek,
     get,
     prefetch,
+    prefetchHold,
     loadMore,
     reset,
     invalidate,
@@ -7512,6 +7624,7 @@ const buildCache = (
     for (const build of attached) build.listeners.delete(buildClosed)
     attached.clear()
     for (const entry of allEntries()) {
+      detachPrefetchHolds(entry)
       entry.offReactivity?.()
       dropFetch(entry)
       resumeAll(entry.waiters, Exit.interrupt())
