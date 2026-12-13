@@ -1623,6 +1623,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly streamBufferSize?: number | "unbounded" | undefined
   } | undefined
 ) => Effect.Effect<
@@ -1642,6 +1643,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
     readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
+    readonly concurrency?: number | "unbounded" | undefined
     readonly streamBufferSize?: number | "unbounded" | undefined
   }
 ) {
