@@ -31,8 +31,8 @@
     "@effect/ui-opentui": "workspace:*",
     "@effect/vitest": "workspace:*",
     "effect": "workspace:*",
-    "hono": "^4.13.23",
-    "nodemailer": "^10.6.1"
+    "hono": "^5.0.2",
+    "nodemailer": "^10.6.6"
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2"

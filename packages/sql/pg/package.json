@@ -64,9 +64,9 @@
   },
   "devDependencies": {
     "@testcontainers/postgresql": "^12.2.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "effect": "workspace:^",
-    "postgres": "^4.1.1",
+    "postgres": "^4.3.0",
     "testcontainers": "^12.2.2",
     "tinybench": "^6.2.5"
   },

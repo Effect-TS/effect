@@ -66,12 +66,12 @@
   },
   "devDependencies": {
     "effect": "workspace:^",
-    "miniflare": "5.20260925.0-alpha"
+    "miniflare": "5.20261208.1"
   },
   "peerDependencies": {
     "effect": "workspace:^"
   },
   "dependencies": {
-    "@cloudflare/workers-types": "^5.20261128.1"
+    "@cloudflare/workers-types": "^5.20261210.1"
   }
 }

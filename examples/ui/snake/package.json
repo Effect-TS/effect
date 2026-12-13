@@ -23,6 +23,6 @@
     "@effect/vitest": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.0"
+    "vite": "^8.4.2"
   }
 }

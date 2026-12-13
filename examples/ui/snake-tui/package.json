@@ -11,12 +11,12 @@
     "@effect/platform-node": "workspace:*",
     "@effect/ui-devtools": "workspace:*",
     "@effect/ui-opentui": "workspace:*",
-    "@opentui/core": "^0.9.12",
+    "@opentui/core": "^0.9.17",
     "effect": "workspace:*",
     "snake": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "workspace:*",
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.12"
   }
 }

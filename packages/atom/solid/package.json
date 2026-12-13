@@ -65,7 +65,7 @@
   },
   "devDependencies": {
     "effect": "workspace:^",
-    "jsdom": "~30.0.1",
-    "solid-js": "^2.0.4"
+    "jsdom": "~31.2.0",
+    "solid-js": "^2.0.5"
   }
 }
