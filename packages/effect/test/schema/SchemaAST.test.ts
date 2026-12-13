@@ -104,7 +104,7 @@ describe("SchemaAST", () => {
       class Amount extends SchemaAST.Number {
         readonly [key] = {}
       }
-      const source = Object.freeze(new Amount({ description: "Value" }))
+      const source = new Amount({ description: "Value" })
       const annotated = SchemaAST.annotate(source, { title: "Amount" })
       const context = new SchemaAST.Context(true, false)
       const optional = SchemaAST.replaceContext(annotated, context)

@@ -43,11 +43,16 @@ const SchemaProto = {
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
     // Generic options take precedence over private symbols copied via object spread.
-    if (RebuildOptions in this) return make(ast, (this as any)[RebuildOptions])
-    if (Rebuild in this) return (this as any)[Rebuild](ast, (this as any)[RebuildInput])
-    if (RebuildArray in this) return makeArray(ast as SchemaAST.Arrays, (this as any)[RebuildArray])
-    if (RebuildWrapper in this) return makeWrapper(ast, (this as any)[RebuildWrapper])
-    return make(ast)
+    const options = (this as any)[RebuildOptions]
+    if (!options) {
+      const value = (this as any)[RebuildArray]
+      if (value) return makeArray(ast as SchemaAST.Arrays, value)
+      const schema = (this as any)[RebuildWrapper]
+      if (schema) return makeWrapper(ast, schema)
+      const build = (this as any)[Rebuild]
+      if (build) return build(ast, (this as any)[RebuildInput])
+    }
+    return make(ast, options)
   }
 }
 
