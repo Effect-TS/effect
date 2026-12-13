@@ -4061,6 +4061,21 @@ Expected a value between -2147483648 and 2147483647`
       strictEqual((rebuilt as any).length, 2)
     })
 
+    it("keeps explicit fields when rebuilding a schema made from another schema's properties", () => {
+      const original = Schema.Struct({ id: Schema.Number })
+      const marker = Symbol()
+      const schema = Schema.make<typeof original>(original.ast, {
+        ...original,
+        name: "Row",
+        [marker]: 1
+      })
+      const rebuilt = schema.annotate({}).annotate({ title: "Record" })
+      strictEqual(Reflect.get(rebuilt, "name"), "Row")
+      strictEqual(Reflect.get(rebuilt, marker), 1)
+      strictEqual(rebuilt.fields, original.fields)
+      strictEqual(rebuilt.ast.annotations?.title, "Record")
+    })
+
     it("assigns options", () => {
       const schema = Schema.make<Schema.String>(Schema.String.ast, {
         custom: "value"

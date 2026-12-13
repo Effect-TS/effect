@@ -6,7 +6,6 @@ import * as SchemaParser from "../../SchemaParser.ts"
 /** @internal */
 export const TypeId = "~effect/Schema/Schema"
 
-const RebuildOptions = Symbol()
 const Rebuild = Symbol()
 const RebuildInput = Symbol()
 
@@ -39,11 +38,21 @@ const SchemaProto = {
   check(this: Schema.Top, ...checks: readonly [SchemaAST.Check<unknown>, ...Array<SchemaAST.Check<unknown>>]) {
     return this.rebuild(SchemaAST.appendChecks(this.ast, checks))
   },
-  rebuild(this: Schema.Top, ast: SchemaAST.AST) {
-    // Generic options take precedence over private symbols copied via object spread.
-    const options = (this as any)[RebuildOptions]
-    const build = (this as any)[Rebuild]
-    return build && !options ? build(ast, (this as any)[RebuildInput]) : make(ast, options)
+  rebuild(this: { readonly [RebuildInput]?: object }, ast: SchemaAST.AST) {
+    return makeSchema(ast, this[RebuildInput])
+  }
+}
+
+// Only schemas with a specialized builder use this method. Schema.make may
+// receive private symbols via object spread, so the prototype selects the method.
+const RebuildProto = {
+  __proto__: SchemaProto,
+  rebuild<A extends SchemaAST.AST, Input>(
+    this: { readonly [Rebuild]: (ast: A, input: Input) => Schema.Constraint; readonly [RebuildInput]: Input },
+    ast: A
+  ) {
+    const build = this[Rebuild]
+    return build(ast, this[RebuildInput])
   }
 }
 
@@ -62,7 +71,7 @@ const WrapperProto = {
   }
 }
 
-function createSchema(proto: object = SchemaProto) {
+function createSchema(proto: object) {
   function Schema() {}
   return Object.setPrototypeOf(Schema, proto)
 }
@@ -86,7 +95,7 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   ast: SchemaAST.Literal,
   options: Pick<Schema.Literal<L>, "literal" | "transform">
 ): Schema.Literal<L> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.literal = options.literal
   self.transform = options.transform
   return finish(self, ast, options, makeLiteral)
@@ -97,7 +106,7 @@ export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   ast: SchemaAST.Union<SchemaAST.Literal>,
   options: Pick<Schema.Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
 ): Schema.Literals<L> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.literals = options.literals
   self.members = options.members
   self.mapMembers = options.mapMembers
@@ -113,7 +122,7 @@ export function makeStruct<Fields extends Schema.Struct.Fields>(
   mapFields: Schema.Struct<Fields>["mapFields"],
   build: (ast: SchemaAST.Objects, fields: Fields) => Schema.Struct<Fields>
 ): Schema.Struct<Fields> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.fields = fields
   self.mapFields = mapFields
   return finish(self, ast, fields, build)
@@ -147,7 +156,7 @@ export function makeTuple<Elements extends Schema.Tuple.Elements>(
   mapElements: Schema.Tuple<Elements>["mapElements"],
   build: (ast: SchemaAST.Arrays, elements: Elements) => Schema.Tuple<Elements>
 ): Schema.Tuple<Elements> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.elements = elements
   self.mapElements = mapElements
   return finish(self, ast, elements, build)
@@ -160,7 +169,7 @@ export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
   mapMembers: Schema.Union<Members>["mapMembers"],
   build: (ast: SchemaAST.Union<Members[number]["ast"]>, members: Members) => Schema.Union<Members>
 ): Schema.Union<Members> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.members = members
   self.mapMembers = mapMembers
   return finish(self, ast, members, build)
@@ -171,23 +180,33 @@ export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.C
   ast: To["ast"],
   options: { readonly from: From; readonly to: To }
 ): Schema.decodeTo<To, From, RD, RE> {
-  const self = createSchema()
+  const self = createSchema(RebuildProto)
   self.from = options.from
   self.to = options.to
   return finish<Schema.decodeTo<To, From, RD, RE>, typeof options>(self, ast, options, makeDecodeTo)
 }
 
 /** @internal */
-export function make<S extends Schema.Constraint>(ast: S["ast"], options?: object): S {
-  const self = createSchema()
-  if (options) {
-    if (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__")) {
-      Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
-    } else {
-      Object.assign(self, options)
-    }
+export function makeSchema<S extends Schema.Constraint>(ast: S["ast"], fields?: object): S {
+  const self = createSchema(SchemaProto)
+  if (fields) {
+    Object.assign(self, fields)
+    self[RebuildInput] = fields
   }
-  self[RebuildOptions] = options
   self.ast = ast
   return self
+}
+
+/** @internal */
+export function make<S extends Schema.Constraint>(ast: S["ast"], options?: object): S {
+  // Only public callers can supply keys that cannot be assigned to a function.
+  if (
+    options &&
+    (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))
+  ) {
+    const self = createSchema(RebuildProto)
+    Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
+    return finish<S, object>(self, ast, options, make)
+  }
+  return makeSchema(ast, options)
 }

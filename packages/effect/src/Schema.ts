@@ -555,10 +555,10 @@ function makeDeclaration<
   annotations?: Annotations.Declaration<S["Type"], P>,
   fields?: object
 ): S {
-  return make(
+  return InternalMake.makeSchema(
     new SchemaAST.Declaration(
       typeParameters.map(SchemaAST.getAST),
-      (typeParameters) => run(typeParameters.map((ast) => make(ast)) as any),
+      (typeParameters) => run(typeParameters.map((ast) => InternalMake.makeSchema(ast)) as any),
       annotations
     ),
     fields
@@ -2344,14 +2344,9 @@ export const encodeSync: <S extends ConstraintEncoder<unknown>>(
  *
  * **Details**
  *
- * This is the fundamental constructor for all schemas in the Effect Schema
- * library. It takes an AST node and wraps it in a fully-typed schema that
- * preserves all type information and provides the complete schema API.
- *
- * The `make` function is used internally to create all primitive schemas like
- * `String`, `Number`, `Boolean`, etc., as well as more complex schemas. It's
- * the bridge between the untyped AST representation and the strongly-typed
- * schema.
+ * Wraps the node with the same schema methods as built-in schemas like
+ * `String`, `Number` and `Boolean`. The optional object supplies additional
+ * fields that are preserved when the schema is rebuilt.
  *
  * @stability stable
  * @category constructors
@@ -2725,7 +2720,7 @@ export function flip<S extends Top>(schema: S): flip<S> {
   if (isFlip$(schema)) {
     return schema.schema.rebuild(SchemaAST.flip(schema.ast))
   }
-  return make(SchemaAST.flip(schema.ast), { [FlipTypeId]: FlipTypeId, schema })
+  return InternalMake.makeSchema(SchemaAST.flip(schema.ast), { [FlipTypeId]: FlipTypeId, schema })
 }
 /**
  * Type-level representation returned by {@link Literal}.
@@ -2893,7 +2888,7 @@ function templateLiteralParts(parts: TemplateLiteral.Parts) {
  * @since 3.10.0
  */
 export function TemplateLiteral<const Parts extends TemplateLiteral.Parts>(parts: Parts): TemplateLiteral<Parts> {
-  return make(new SchemaAST.TemplateLiteral(templateLiteralParts(parts)), { parts })
+  return InternalMake.makeSchema(new SchemaAST.TemplateLiteral(templateLiteralParts(parts)), { parts })
 }
 /**
  * Namespace for {@link TemplateLiteralParser} helper types.
@@ -2984,7 +2979,7 @@ export interface TemplateLiteralParser<Parts extends TemplateLiteral.Parts> exte
 export function TemplateLiteralParser<const Parts extends TemplateLiteral.Parts>(
   parts: Parts
 ): TemplateLiteralParser<Parts> {
-  return make(SchemaAST.templateLiteralParser(templateLiteralParts(parts)), { parts })
+  return InternalMake.makeSchema(SchemaAST.templateLiteralParser(templateLiteralParts(parts)), { parts })
 }
 /**
  * Type-level representation returned by {@link Enum}.
@@ -3025,7 +3020,7 @@ export interface Enum<A extends { [x: string]: string | number }>
  * @since 4.0.0
  */
 export function Enum<const A extends { [x: string]: string | number }>(enums: A): Enum<A> {
-  return make(
+  return InternalMake.makeSchema(
     new SchemaAST.Enum(
       Object.keys(enums).filter(
         (key) => typeof enums[enums[key]] !== "number"
@@ -3049,7 +3044,7 @@ export interface Never extends Bottom<never, never, never, never, SchemaAST.Neve
  * @category schemas
  * @since 3.10.0
  */
-export const Never: Never = make(SchemaAST.never)
+export const Never: Never = InternalMake.makeSchema(SchemaAST.never)
 /**
  * Type-level representation of {@link Any}.
  *
@@ -3066,7 +3061,7 @@ export interface Any extends Bottom<any, any, never, never, SchemaAST.Any, Any> 
  * @category schemas
  * @since 3.10.0
  */
-export const Any: Any = make(SchemaAST.any)
+export const Any: Any = InternalMake.makeSchema(SchemaAST.any)
 /**
  * Type-level representation of {@link Unknown}.
  *
@@ -3088,7 +3083,7 @@ export interface Unknown extends Bottom<unknown, unknown, never, never, SchemaAS
  * @category schemas
  * @since 3.10.0
  */
-export const Unknown: Unknown = make(SchemaAST.unknown)
+export const Unknown: Unknown = InternalMake.makeSchema(SchemaAST.unknown)
 /**
  * Type-level representation of {@link Null}.
  *
@@ -3105,7 +3100,7 @@ export interface Null extends Bottom<null, null, never, never, SchemaAST.Null, N
  * @category schemas
  * @since 3.10.0
  */
-export const Null: Null = make(SchemaAST.null)
+export const Null: Null = InternalMake.makeSchema(SchemaAST.null)
 /**
  * Type-level representation of {@link Undefined}.
  *
@@ -3122,7 +3117,7 @@ export interface Undefined extends Bottom<undefined, undefined, never, never, Sc
  * @category schemas
  * @since 3.10.0
  */
-export const Undefined: Undefined = make(SchemaAST.undefined)
+export const Undefined: Undefined = InternalMake.makeSchema(SchemaAST.undefined)
 /**
  * Type-level representation of {@link String}.
  *
@@ -3138,7 +3133,7 @@ export interface String extends Bottom<string, string, never, never, SchemaAST.S
  * @category schemas
  * @since 4.0.0
  */
-export const String: String = make(SchemaAST.string)
+export const String: String = InternalMake.makeSchema(SchemaAST.string)
 
 /**
  * Type-level representation of {@link StringForLiteralAutocomplete}.
@@ -3216,7 +3211,7 @@ export interface Number extends Bottom<number, number, never, never, SchemaAST.N
  * @category schemas
  * @since 4.0.0
  */
-export const Number: Number = make(SchemaAST.number)
+export const Number: Number = InternalMake.makeSchema(SchemaAST.number)
 /**
  * Type-level representation of {@link Boolean}.
  *
@@ -3238,7 +3233,7 @@ export interface Boolean extends Bottom<boolean, boolean, never, never, SchemaAS
  * @category schemas
  * @since 4.0.0
  */
-export const Boolean: Boolean = make(SchemaAST.boolean)
+export const Boolean: Boolean = InternalMake.makeSchema(SchemaAST.boolean)
 /**
  * Type-level representation of {@link Symbol}.
  *
@@ -3255,7 +3250,7 @@ export interface Symbol extends Bottom<symbol, symbol, never, never, SchemaAST.S
  * @category schemas
  * @since 4.0.0
  */
-export const Symbol: Symbol = make(SchemaAST.symbol)
+export const Symbol: Symbol = InternalMake.makeSchema(SchemaAST.symbol)
 /**
  * Type-level representation of {@link BigInt}.
  *
@@ -3278,7 +3273,7 @@ export interface BigInt extends Bottom<bigint, bigint, never, never, SchemaAST.B
  * @category schemas
  * @since 4.0.0
  */
-export const BigInt: BigInt = make(SchemaAST.bigInt)
+export const BigInt: BigInt = InternalMake.makeSchema(SchemaAST.bigInt)
 /**
  * Type-level representation of {@link Void}.
  *
@@ -3307,7 +3302,7 @@ export interface Void extends Bottom<void, void, never, never, SchemaAST.Void, V
  * @category schemas
  * @since 3.10.0
  */
-export const Void: Void = make(SchemaAST.void)
+export const Void: Void = InternalMake.makeSchema(SchemaAST.void)
 /**
  * Type-level representation of {@link ObjectKeyword}.
  *
@@ -3324,7 +3319,7 @@ export interface ObjectKeyword extends Bottom<object, object, never, never, Sche
  * @category schemas
  * @since 4.0.0
  */
-export const ObjectKeyword: ObjectKeyword = make(SchemaAST.objectKeyword)
+export const ObjectKeyword: ObjectKeyword = InternalMake.makeSchema(SchemaAST.objectKeyword)
 /**
  * Type-level representation returned by {@link UniqueSymbol}.
  *
@@ -3360,7 +3355,7 @@ export interface UniqueSymbol<sym extends symbol>
  * @since 4.0.0
  */
 export function UniqueSymbol<const sym extends symbol>(symbol: sym): UniqueSymbol<sym> {
-  return make(new SchemaAST.UniqueSymbol(symbol))
+  return InternalMake.makeSchema(new SchemaAST.UniqueSymbol(symbol))
 }
 /**
  * Namespace for struct field type utilities.
@@ -4065,7 +4060,7 @@ export function Record<Key extends Record.Key, Value extends Constraint>(
   key: Key,
   value: Value
 ): $Record<Key, Value> {
-  return make(SchemaAST.record(key.ast, value.ast), { key, value })
+  return InternalMake.makeSchema(SchemaAST.record(key.ast, value.ast), { key, value })
 }
 /**
  * Namespace for `StructWithRest` type utilities.
@@ -4298,7 +4293,10 @@ export function StructWithRest<
   schema: S,
   records: Records
 ): StructWithRest<S, Records> {
-  return make(SchemaAST.structWithRest(schema.ast, records.map(SchemaAST.getAST)), { schema, records })
+  return InternalMake.makeSchema(SchemaAST.structWithRest(schema.ast, records.map(SchemaAST.getAST)), {
+    schema,
+    records
+  })
 }
 /**
  * Namespace for `Tuple` type utilities.
@@ -4694,7 +4692,7 @@ export function TupleWithRest<S extends Tuple<Tuple.Elements>, const Rest extend
   schema: S,
   rest: Rest
 ): TupleWithRest<S, Rest> {
-  return make(SchemaAST.tupleWithRest(schema.ast, rest.map(SchemaAST.getAST)), { schema, rest })
+  return InternalMake.makeSchema(SchemaAST.tupleWithRest(schema.ast, rest.map(SchemaAST.getAST)), { schema, rest })
 }
 /**
  * Type-level representation returned by {@link Array}.
@@ -4808,7 +4806,7 @@ interface NonEmptyArrayLambda extends Lambda {
  * @since 3.10.0
  */
 export const NonEmptyArray: NonEmptyArrayLambda = Struct_.lambda<NonEmptyArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), { value: schema })
+  InternalMake.makeSchema(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), { value: schema })
 )
 /**
  * Type-level representation returned by {@link ArrayEnsure}.
@@ -4857,7 +4855,7 @@ export function ArrayEnsure<S extends Constraint>(schema: S): ArrayEnsure<S> {
       encode: ([value]) => value
     })
   )(schema)
-  return make(Union([one, many]).pipe(decodeTo(to)).ast, { from: Union([schema, many]), to })
+  return InternalMake.makeSchema(Union([one, many]).pipe(decodeTo(to)).ast, { from: Union([schema, many]), to })
 }
 /**
  * Type-level representation returned by {@link UniqueArray}.
@@ -5258,7 +5256,7 @@ export interface suspend<S extends Constraint> extends
  * @since 3.10.0
  */
 export function suspend<S extends Constraint>(f: () => S): suspend<S> {
-  return make(new SchemaAST.Suspend(() => f().ast))
+  return InternalMake.makeSchema(new SchemaAST.Suspend(() => f().ast))
 }
 /**
  * Attaches one or more filter checks to a schema without changing the
@@ -5401,7 +5399,7 @@ export interface brand<S extends Constraint, B extends string> extends
  */
 export function brand<B extends string>(identifier: B & EnsureSingleBrandKey<B>) {
   return <S extends ConstraintRebuildable>(schema: S): brand<S["Rebuild"], B> =>
-    make(schema.ast, { schema, identifier })
+    InternalMake.makeSchema(schema.ast, { schema, identifier })
 }
 /**
  * Creates a branded schema from a {@link Brand.Constructor}, applying the
@@ -6675,7 +6673,7 @@ export function TaggedUnion<const CasesByTag extends Record<string, Struct.Field
   }
   const union = Union(members)
   const { tag, guards, isAnyOf, match, matchOrElse } = toTaggedUnion("_tag")(union)
-  return make(union.ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
+  return InternalMake.makeSchema(union.ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
 }
 /**
  * Type-level representation returned by {@link Opaque}.
@@ -7563,7 +7561,7 @@ export interface Finite extends Number {
  * @category schemas
  * @since 3.10.0
  */
-export const Finite: Finite = make(SchemaAST.finite)
+export const Finite: Finite = InternalMake.makeSchema(SchemaAST.finite)
 /**
  * Validates that a number is finite (not `Infinity`, `-Infinity`, or `NaN`).
  *
@@ -10350,7 +10348,7 @@ export interface BigIntFromString extends decodeTo<BigInt, String> {
  * @category schemas
  * @since 4.0.0
  */
-export const BigIntFromString: BigIntFromString = make<String>(SchemaAST.bigIntString).pipe(
+export const BigIntFromString: BigIntFromString = InternalMake.makeSchema<String>(SchemaAST.bigIntString).pipe(
   decodeTo(BigInt, SchemaTransformation.bigintFromString)
 )
 /**
@@ -17484,7 +17482,7 @@ function getClassSchemaFactory<S extends Constraint>(
     const isClassValue: Predicate.Predicate<unknown> = (input) =>
       input instanceof self || Predicate.hasProperty(input, ClassTypeId)
     const transformation = getClassTransformation(self)
-    const to = make<declareConstructor<Self, S["Encoded"], readonly [S]>>(
+    const to = InternalMake.makeSchema<declareConstructor<Self, S["Encoded"], readonly [S]>>(
       new SchemaAST.Declaration(
         [from.ast],
         () => (input, ast, options) => {
@@ -18623,7 +18621,7 @@ export interface JsonObject {
  * @category schemas
  * @since 4.0.0
  */
-export const Json: Codec<Json> = make(SchemaAST.Json)
+export const Json: Codec<Json> = InternalMake.makeSchema(SchemaAST.Json)
 /**
  * Schema for readonly string-keyed records whose values are JSON-compatible.
  *
@@ -18688,7 +18686,7 @@ const JsonError = Struct({
  * @category schemas
  * @since 4.0.0
  */
-export const MutableJson: Codec<MutableJson> = make(SchemaAST.MutableJson)
+export const MutableJson: Codec<MutableJson> = InternalMake.makeSchema(SchemaAST.MutableJson)
 /**
  * Resolves the typed annotations from a schema. The term "resolve" (rather
  * than "get") reflects the lookup strategy: if the schema has checks, the
