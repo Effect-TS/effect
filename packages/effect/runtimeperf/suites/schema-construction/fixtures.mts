@@ -28,6 +28,9 @@ export const caseNames = [
   "checked-changing",
   "checked-custom",
   "array-rebuild",
+  "annotate-struct",
+  "annotate-union",
+  "annotated-message",
   "transformed"
 ]
 
@@ -116,6 +119,40 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: ["text"]
+    }
+  }
+  if (name === "annotate-struct") {
+    const schema = Schema.Struct({ id: Schema.Number, label: Schema.String })
+    const value = (index: number) => ({ id: index, label: "Ada" })
+    return {
+      build: () => schema.annotate({ title: "Item" }),
+      input: value,
+      output: value,
+      invalid: { id: "1", label: "Ada" }
+    }
+  }
+  if (name === "annotate-union") {
+    const schema = Schema.Union([Schema.Number, Schema.String])
+    const value = (index: number) => index % 2 === 0 ? "Ada" : index
+    return {
+      build: () => schema.annotate({ title: "Id" }),
+      input: value,
+      output: value,
+      invalid: false
+    }
+  }
+  if (name === "annotated-message") {
+    const value = (index: number) => ({ id: index, label: "Ada", position: [index, 0] })
+    return {
+      build: () =>
+        Schema.Struct({
+          id: Schema.Union([Schema.Number, Schema.String]).annotate({ title: "Id" }),
+          label: Schema.String.annotate({ description: "Display name" }),
+          position: Schema.Tuple([Schema.Number, Schema.Number]).annotate({ title: "Position" })
+        }).annotate({ title: "Message" }),
+      input: value,
+      output: value,
+      invalid: { id: 1, label: "Ada", position: [1] }
     }
   }
   if (name === "transformed") {
@@ -266,6 +303,9 @@ export const checked = benchmark("checked")
 export const checkedChanging = benchmark("checked-changing")
 export const checkedCustom = benchmark("checked-custom")
 export const arrayRebuild = benchmark("array-rebuild")
+export const annotateStruct = benchmark("annotate-struct")
+export const annotateUnion = benchmark("annotate-union")
+export const annotatedMessage = benchmark("annotated-message")
 export const transformed = benchmark("transformed")
 export const composed = benchmark("composed")
 export const union8 = benchmark("union-8")

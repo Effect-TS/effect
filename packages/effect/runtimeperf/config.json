@@ -1870,6 +1870,27 @@
               "size": 1
             },
             {
+              "name": "annotate-struct",
+              "export": "annotateStruct",
+              "scenario": "schema-construction-annotate-struct",
+              "astTags": ["Objects", "Number", "String"],
+              "size": 2
+            },
+            {
+              "name": "annotate-union",
+              "export": "annotateUnion",
+              "scenario": "schema-construction-annotate-union",
+              "astTags": ["Union", "Number", "String"],
+              "size": 2
+            },
+            {
+              "name": "annotated-message",
+              "export": "annotatedMessage",
+              "scenario": "schema-construction-annotated-message",
+              "astTags": ["Objects", "Union", "Arrays", "String", "Number"],
+              "size": 3
+            },
+            {
               "name": "transformed",
               "export": "transformed",
               "scenario": "schema-construction-transformed",

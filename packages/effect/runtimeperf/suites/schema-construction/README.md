@@ -16,6 +16,9 @@ tuple from two ready schemas, wrapping an array element, checking for a Date ins
 a numeric check and defining a string-to-number conversion. The optional key and type projection
 cases build new wrappers around the same input schemas so the underlying nodes can be reused after
 warmup. The `array-rebuild` case uses a prepared array schema and its existing AST.
+The `annotate-struct` and `annotate-union` cases add a title to a prepared schema. The
+`annotated-message` case constructs a fresh struct with an annotated union, string and tuple,
+then annotates the enclosing struct. These cases leave the smoke preset unchanged.
 
 Each call builds a fresh schema. The `checked` case reuses the same minimum, `checked-changing`
 increments it on each call and `checked-custom` supplies an annotation. The other cases use index

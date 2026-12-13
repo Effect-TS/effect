@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { Profiler, Runtime } from "node:inspector"
 import { describe, it } from "node:test"
-import { caseNames, checkedChanging, checkedCustom, validate } from "../suites/schema-construction/fixtures.mts"
+import { annotatedMessage, annotateStruct, annotateUnion, caseNames, checkedChanging, checkedCustom, validate } from "../suites/schema-construction/fixtures.mts"
 import { analyzeProfile, classify, shareInterval } from "../suites/schema-construction/profile.mts"
 import { loadRegistry } from "../utils.mts"
 
@@ -21,6 +21,21 @@ const ast = frame("Objects", "src/SchemaAST.ts")
 describe("schema construction fixtures", () => {
   it("checks both directions and rejects invalid input for every profile case", () => {
     for (const name of caseNames) validate(name)
+  })
+
+  it("measures annotations on prepared schemas and on newly constructed messages", () => {
+    assert.equal(annotateStruct().run().ast.annotations?.title, "Item")
+    assert.equal(annotateUnion().run().ast.annotations?.title, "Id")
+    const { run } = annotatedMessage()
+    const first = run().ast
+    const second = run().ast
+    assert.equal(first.annotations?.title, "Message")
+    assert.ok(first._tag === "Objects" && second._tag === "Objects")
+    const [id, label, position] = first.propertySignatures
+    assert.notEqual(position.type, second.propertySignatures[2].type)
+    assert.equal(id.type.annotations?.title, "Id")
+    assert.equal(position.type.annotations?.title, "Position")
+    assert.equal(label.type.annotations?.description, "Display name")
   })
 
   it("changes the bound between calls and keeps custom annotations", () => {
