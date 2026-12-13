@@ -95,6 +95,17 @@ export type ErrorSchema<A extends Any> = A["~effect/persistence/Persistable"]["e
 export type Error<A extends Any> = A["~effect/persistence/Persistable"]["error"]["Type"]
 
 /**
+ * Combines the declared error type of a persistable request with the
+ * persistence and schema errors raised while reading or writing its stored
+ * exit.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.2
+ */
+export type RequestError<A extends Any> = Error<A> | PersistenceError | Schema.SchemaError
+
+/**
  * Services required to decode a persisted success or error value for the
  * request.
  *

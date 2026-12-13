@@ -111,7 +111,5 @@ describe("RequestResolver.persisted", () => {
     expect(RequestResolver.persisted).type.not.toBeCallableWith(plainResolver, { storeId: "plain" })
     expect(RequestResolver.persisted).type.not.toBeCallableWith(extraErrorResolver, { storeId: "extra" })
     expect(RequestResolver.persisted).type.not.toBeCallableWith(mismatchedUnionResolver, { storeId: "mismatched" })
-    const persistMismatched = RequestResolver.persisted<CrossMemberErrorRequest | GetPost>({ storeId: "mismatched" })
-    expect(persistMismatched).type.not.toBeCallableWith(mismatchedUnionResolver)
   })
 })

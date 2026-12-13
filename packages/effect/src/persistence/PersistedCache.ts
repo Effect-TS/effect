@@ -14,7 +14,6 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type { Exit } from "../Exit.ts"
 import { constant, identity } from "../Function.ts"
-import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Persistable from "./Persistable.ts"
 import * as Persistence from "./Persistence.ts"
@@ -33,12 +32,12 @@ export interface PersistedCache<K extends Persistable.Any, out R = never> {
   readonly inMemory: Cache.Cache<
     K,
     Persistable.Success<K>,
-    Persistable.Error<K> | Persistence.PersistenceError | Schema.SchemaError,
+    Persistable.RequestError<K>,
     Persistable.Services<K> | R
   >
   readonly get: (key: K) => Effect.Effect<
     Persistable.Success<K>,
-    Persistable.Error<K> | Persistence.PersistenceError | Schema.SchemaError,
+    Persistable.RequestError<K>,
     Persistable.Services<K> | R
   >
   readonly invalidate: (key: K) => Effect.Effect<void, Persistence.PersistenceError>

@@ -30,7 +30,6 @@ import * as Persistence from "./persistence/Persistence.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import type * as Request from "./Request.ts"
-import type * as Schema from "./Schema.ts"
 import type { Scope } from "./Scope.ts"
 import * as Tracer from "./Tracer.ts"
 import type * as Types from "./Types.ts"
@@ -1262,6 +1261,12 @@ export const withCache: {
     })
   }))
 
+// Rejects unions where a member's request error is only covered by another
+// member's error schema.
+type PersistedUnionCheck<A extends Persistable.Any> = [
+  A extends Request.Request<any, Persistable.RequestError<A>, any> ? never : A
+] extends [never] ? unknown : never
+
 /**
  * Wraps a request resolver with persistent storage for persistable requests.
  *
@@ -1288,9 +1293,7 @@ export const withCache: {
  */
 export const persisted: {
   <
-    A extends
-      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
-      & Persistable.Any
+    A extends Request.Request<any, Persistable.RequestError<A>, any> & Persistable.Any
   >(
     options: {
       readonly storeId: string
@@ -1298,30 +1301,16 @@ export const persisted: {
       readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
     }
   ): (
-    self:
-      & RequestResolver<A>
-      & ([
-        A extends Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
-          ? never
-          : A
-      ] extends [never] ? unknown : never)
+    self: RequestResolver<A> & PersistedUnionCheck<A>
   ) => Effect.Effect<
     RequestResolver<A>,
     never,
     Persistence.Persistence | Scope
   >
   <
-    A extends
-      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
-      & Persistable.Any
+    A extends Request.Request<any, Persistable.RequestError<A>, any> & Persistable.Any
   >(
-    self:
-      & RequestResolver<A>
-      & ([
-        A extends Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
-          ? never
-          : A
-      ] extends [never] ? unknown : never),
+    self: RequestResolver<A> & PersistedUnionCheck<A>,
     options: {
       readonly storeId: string
       readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
@@ -1335,9 +1324,7 @@ export const persisted: {
 } = dual(
   2,
   Effect.fnUntraced(function*<
-    A extends
-      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
-      & Persistable.Any
+    A extends Request.Request<any, Persistable.RequestError<A>, any> & Persistable.Any
   >(
     self: RequestResolver<A>,
     options: {
