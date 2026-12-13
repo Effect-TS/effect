@@ -95,6 +95,25 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
       )
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
+  it.effect("fileWebResponse reads a FileLike that is not a Blob from its stream", () =>
+    Effect.gen(function*() {
+      const platform = yield* HttpPlatform.HttpPlatform
+      const file: HttpBody.HttpBody.FileLike = {
+        name: "file.txt",
+        lastModified: 0,
+        size: 4,
+        type: "text/plain",
+        stream: () => new Blob(["ab", "cd"]).stream()
+      }
+      const whole = yield* platform.fileWebResponse(file)
+      const sliced = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 2 })
+
+      assert.deepStrictEqual(
+        { whole: yield* readResponse(whole), sliced: yield* readResponse(sliced) },
+        { whole: { contentLength: "4", body: "abcd" }, sliced: { contentLength: "2", body: "bc" } }
+      )
+    }).pipe(Effect.provide(BunHttpPlatform.layer)))
+
   it.effect("fileWebResponse looks up the content type from the name when File.type is empty", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform

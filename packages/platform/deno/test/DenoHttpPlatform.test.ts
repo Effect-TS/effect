@@ -60,6 +60,23 @@ describe("DenoHttpPlatform", () => {
       }).pipe(Effect.provide(DenoHttpPlatform.layer)))
   }
 
+  it.effect("fileWebResponse reads a FileLike that is not a Blob from its stream", () =>
+    Effect.gen(function*() {
+      const platform = yield* HttpPlatform.HttpPlatform
+      const response = yield* platform.fileWebResponse({
+        name: "file.txt",
+        lastModified: 0,
+        size: 4,
+        type: "text/plain",
+        stream: () => new Blob(["abcd"]).stream()
+      })
+
+      assert.deepStrictEqual(
+        { contentLength: response.headers["content-length"], body: yield* readBody(response.body) },
+        { contentLength: "4", body: "abcd" }
+      )
+    }).pipe(Effect.provide(DenoHttpPlatform.layer)))
+
   it.effect("fileResponse preserves open failures as defects after stat succeeds", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem

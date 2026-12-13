@@ -82,7 +82,7 @@ export const make = Platform.make({
           controller.close()
         }
       })
-    } else if (offset > 0 || options?.bytesToRead !== undefined) {
+    } else if (offset > 0 || options?.bytesToRead !== undefined || !(file instanceof Blob)) {
       body = (file.stream() as ReadableStream<Uint8Array>).pipeThrough(
         new ByteSliceStream(offset, offset + contentLength - 1)
       )

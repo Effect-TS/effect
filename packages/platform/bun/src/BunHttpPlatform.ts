@@ -28,6 +28,31 @@ const compression = NodeHttpCompression.make(Platform.makeCompressionWeb({
   transform: (algorithm) => Platform.compressionTransformWeb(algorithm === "br" ? "brotli" : algorithm)
 }))
 
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
+
+// Reads a byte range from a `FileLike` stream that is not backed by a Blob.
+const sliceStream = (
+  source: ReadableStream<Uint8Array>,
+  offset: number,
+  length: number
+): ReadableStream<Uint8Array> => {
+  let skip = offset
+  let remaining = length
+  return source.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        const start = Math.min(skip, chunk.length)
+        skip -= start
+        const count = Math.min(remaining, chunk.length - start)
+        if (count === 0) return
+        controller.enqueue(chunk.subarray(start, start + count))
+        remaining -= count
+        if (remaining === 0) controller.terminate()
+      }
+    })
+  )
+}
+
 /**
  * @category constructors
  * @since 4.0.0
@@ -51,17 +76,27 @@ const make: Effect.Effect<
     })
   },
   fileWebResponse(file, status, statusText, headers, options) {
+    const contentType = headers["content-type"] ??
+      (file.type === "" ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream") : file.type)
+    if (!(file instanceof Blob)) {
+      const offset = clampBytes(options?.offset ?? 0, file.size)
+      const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+      return Response.raw(
+        length === 0 ? new Blob([]) : sliceStream(file.stream() as ReadableStream<Uint8Array>, offset, length),
+        {
+          headers: { ...headers, "content-type": contentType, "content-length": length.toString() },
+          status,
+          statusText
+        }
+      )
+    }
     const start = options?.offset ?? 0
     const end = options?.bytesToRead !== undefined ? start + options.bytesToRead : undefined
     const body = start > 0 || end !== undefined
       ? (file as File).slice(start, end, file.type)
       : file
     return Response.raw(body, {
-      headers: {
-        ...headers,
-        "content-type": headers["content-type"] ??
-          (file.type === "" ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream") : file.type)
-      },
+      headers: { ...headers, "content-type": contentType },
       status,
       statusText
     })
