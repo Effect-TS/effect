@@ -7772,6 +7772,29 @@ export function makeIsMultipleOf<T>(options: {
   }
 }
 
+// Each operator retains at most 32 built-in templates. A collision bypasses the
+// cache so changing bounds cannot continually evict entries. Never retain user annotations.
+type BoundCache<T> = Record<number, { readonly bound: number; readonly filter: SchemaAST.Filter<T> }>
+
+function boundFilter<T>(
+  bound: number,
+  annotations: Annotations.Filter | undefined,
+  cache: BoundCache<T>,
+  build: (bound: number, annotations?: Annotations.Filter) => SchemaAST.Filter<T>
+): SchemaAST.Filter<T> {
+  // Skip lookups for large changing limits. Zero and -0 have distinct payloads.
+  if (!globalThis.Number.isInteger(bound) || bound >= 1024 || bound < 0 || Object.is(bound, -0)) {
+    return build(bound, annotations)
+  }
+  const entry = cache[bound & 31] ??= { bound, filter: build(bound) }
+  if (entry.bound !== bound) return build(bound, annotations)
+  const template = entry.filter
+  return new SchemaAST.Filter(
+    template.run,
+    annotations === undefined ? template.annotations : { ...template.annotations, ...annotations }
+  )
+}
+
 function encodeNumberPayload(number: number): number {
   if (!globalThis.Number.isFinite(number)) {
     throw new globalThis.RangeError(`Expected a finite number, got ${format(number)}`)
@@ -7800,8 +7823,12 @@ function encodeNumberPayload(number: number): number {
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   exclusiveMinimum,
   annotations
-) =>
-  new SchemaAST.Filter<number>(
+) => boundFilter(exclusiveMinimum, annotations, greaterThanCache, makeNumberGreaterThan)
+
+const greaterThanCache: BoundCache<number> = Object.create(null)
+
+function makeNumberGreaterThan(exclusiveMinimum: number, annotations?: Annotations.Filter) {
+  return new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMinimum) === 1, input, options),
     {
       expected: `a value greater than ${exclusiveMinimum}`,
@@ -7814,6 +7841,7 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
       ...annotations
     }
   )
+}
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7836,8 +7864,12 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
 export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   minimum,
   annotations
-) =>
-  new SchemaAST.Filter<number>(
+) => boundFilter(minimum, annotations, greaterThanOrEqualToCache, makeNumberGreaterThanOrEqualTo)
+
+const greaterThanOrEqualToCache: BoundCache<number> = Object.create(null)
+
+function makeNumberGreaterThanOrEqualTo(minimum: number, annotations?: Annotations.Filter) {
+  return new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, minimum) !== -1, input, options),
     {
       expected: `a value greater than or equal to ${minimum}`,
@@ -7850,6 +7882,7 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
       ...annotations
     }
   )
+}
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7872,8 +7905,12 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
 export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   exclusiveMaximum,
   annotations
-) =>
-  new SchemaAST.Filter<number>(
+) => boundFilter(exclusiveMaximum, annotations, lessThanCache, makeNumberLessThan)
+
+const lessThanCache: BoundCache<number> = Object.create(null)
+
+function makeNumberLessThan(exclusiveMaximum: number, annotations?: Annotations.Filter) {
+  return new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMaximum) === -1, input, options),
     {
       expected: `a value less than ${exclusiveMaximum}`,
@@ -7886,6 +7923,7 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
       ...annotations
     }
   )
+}
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7908,8 +7946,12 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
 export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   maximum,
   annotations
-) =>
-  new SchemaAST.Filter<number>(
+) => boundFilter(maximum, annotations, lessThanOrEqualToCache, makeNumberLessThanOrEqualTo)
+
+const lessThanOrEqualToCache: BoundCache<number> = Object.create(null)
+
+function makeNumberLessThanOrEqualTo(maximum: number, annotations?: Annotations.Filter) {
+  return new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, maximum) !== 1, input, options),
     {
       expected: `a value less than or equal to ${maximum}`,
@@ -7922,6 +7964,7 @@ export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Fi
       ...annotations
     }
   )
+}
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -8533,11 +8576,13 @@ export const isBetweenBigInt: (options: {
  * @since 4.0.0
  */
 export function isMinLength(minLength: number, annotations?: Annotations.Filter) {
-  minLength = normalizeCardinality(minLength)
-  return makeIsMinLength(minLength, Math.ceil(minLength / 2), annotations)
+  return boundFilter(normalizeCardinality(minLength), annotations, minLengthCache, makeIsMinLength)
 }
 
-function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
+const minLengthCache: BoundCache<{ readonly length: number }> = Object.create(null)
+
+function makeIsMinLength(minLength: number, annotations?: Annotations.Filter) {
+  const minCodePoints = Math.ceil(minLength / 2)
   return new SchemaAST.Filter<{ readonly length: number }>(
     (input, _, options) => SchemaIssue.makeSingle(input.length >= minLength, input, options),
     {
@@ -8585,7 +8630,7 @@ function makeIsMinLength(minLength: number, minCodePoints: number, annotations?:
  * @since 4.0.0
  */
 export function isNonEmpty(annotations?: Annotations.Filter) {
-  return makeIsMinLength(1, 1, annotations)
+  return isMinLength(1, annotations)
 }
 /**
  * Validates that a value has at most the specified length. Works with strings
@@ -8611,7 +8656,12 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  * @since 4.0.0
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
-  maxLength = normalizeCardinality(maxLength)
+  return boundFilter(normalizeCardinality(maxLength), annotations, maxLengthCache, makeIsMaxLength)
+}
+
+const maxLengthCache: BoundCache<{ readonly length: number }> = Object.create(null)
+
+function makeIsMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   return new SchemaAST.Filter<{ readonly length: number }>(
     (input, _, options) => SchemaIssue.makeSingle(input.length <= maxLength, input, options),
     {

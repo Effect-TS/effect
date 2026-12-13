@@ -1807,7 +1807,53 @@ Expected a string including "c"`
       })
     })
 
+    it("keeps repeated bounds independent of annotations and aborts", () => {
+      for (
+        const check of [
+          Schema.isGreaterThan,
+          Schema.isGreaterThanOrEqualTo,
+          Schema.isLessThan,
+          Schema.isLessThanOrEqualTo,
+          Schema.isMinLength,
+          Schema.isMaxLength
+        ]
+      ) {
+        const first = check(1)
+        const custom = check(1, { message: "custom", expected: "one" })
+        const annotated = first.annotate({ message: "annotated" }).abort()
+        const next = check(1)
+        assert.notStrictEqual(first, next)
+        strictEqual(custom.annotations?.message, "custom")
+        strictEqual(custom.annotations?.expected, "one")
+        strictEqual(annotated.annotations?.message, "annotated")
+        strictEqual(annotated.aborted, true)
+        strictEqual(next.aborted, false)
+        strictEqual(next.annotations?.message, undefined)
+        strictEqual(next.annotations?.expected, first.annotations?.expected)
+      }
+    })
+
+    it("uses the normalized length for repeated string and array checks", () => {
+      for (const limit of [1, 2.9, 1.5, -1, 128, 1]) {
+        const size = Math.max(0, Math.floor(limit))
+        const min = Schema.isMinLength(limit)
+        const max = Schema.isMaxLength(limit)
+        deepStrictEqual(min.annotations?.representation?.payload, { minLength: size })
+        deepStrictEqual(max.annotations?.representation?.payload, { maxLength: size })
+        strictEqual(Schema.is(Schema.String.check(min))("x"), size <= 1)
+        strictEqual(Schema.is(Schema.Array(Schema.String).check(max))(["x"]), size >= 1)
+      }
+    })
+
     describe("Number checks", () => {
+      it("keeps distinct bounds and preserves signed zero across calls", () => {
+        for (const minimum of [0, -0, 32, 2 ** 32, 0.5, -1, 0]) {
+          const check = Schema.isGreaterThanOrEqualTo(minimum)
+          deepStrictEqual(check.annotations?.representation?.payload, { minimum })
+          strictEqual(Schema.is(Schema.Number.check(check))(0), minimum <= 0)
+        }
+      })
+
       it("preserves numeric ordering, finite bounds and custom annotations", () => {
         for (
           const [check, compare] of [
