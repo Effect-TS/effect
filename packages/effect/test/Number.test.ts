@@ -411,7 +411,7 @@ describe("remainder", () => {
 
 describe("remainderNative", () => {
   it("matches JavaScript % semantics in data-first and data-last forms", () => {
-    const cases: ReadonlyArray<readonly [dividend: number, divisor: number, expected: number]> = [
+    const cases = [
       [3, 2, 1],
       [-5, 2, -1],
       [5, -2, 1],
@@ -428,11 +428,11 @@ describe("remainderNative", () => {
       [5, -0, NaN],
       [NaN, 2, NaN],
       [2, NaN, NaN]
-    ]
+    ] as const
 
     for (const [dividend, divisor, expected] of cases) {
-      assert.strictEqual(Object.is(N.remainderNative(dividend, divisor), expected), true)
-      assert.strictEqual(Object.is(pipe(dividend, N.remainderNative(divisor)), expected), true)
+      assert.strictEqual(N.remainderNative(dividend, divisor), expected)
+      assert.strictEqual(pipe(dividend, N.remainderNative(divisor)), expected)
     }
   })
 })
