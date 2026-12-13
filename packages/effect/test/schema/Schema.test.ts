@@ -700,6 +700,31 @@ Missing key
     strictEqual(Schema.mutable(array).annotate({ title: "Array" }).schema, array)
   })
 
+  it("rebuilds arrays and wrappers with their original arguments through subclasses", () => {
+    const source = Schema.String
+    const replacement = source.annotate({ title: "Replacement" })
+    class Values extends Schema.Array(source) {
+      static override readonly value = replacement
+    }
+    class Field extends Schema.optionalKey(source) {
+      static override readonly schema = replacement
+    }
+    const rebuilt = Values.annotate({ title: "List" }).check(Schema.isMinLength(1))
+    strictEqual(rebuilt.value, source)
+    strictEqual(Field.annotateKey({ title: "Field" }).schema, source)
+    assertTrue(Schema.is(rebuilt)(["a"]))
+    assertFalse(Schema.is(rebuilt)([]))
+    strictEqual(Values.value, replacement)
+    strictEqual(Field.schema, replacement)
+  })
+
+  it("keeps extra Schema.make options when copying an array or wrapper", () => {
+    for (const original of [Schema.Array(Schema.Number), Schema.optionalKey(Schema.Number)]) {
+      const copy = Schema.make<typeof original>(original.ast, { ...original, label: "copy" })
+      strictEqual(Reflect.get(copy.annotate({ title: "Copy" }), "label"), "copy")
+    }
+  })
+
   it("optionalKey & mutableKey", () => {
     const schema = Schema.String.pipe(Schema.optionalKey, Schema.mutableKey)
     strictEqual(schema.ast.context?.isOptional, true)

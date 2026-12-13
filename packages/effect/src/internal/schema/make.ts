@@ -8,6 +8,8 @@ export const TypeId = "~effect/Schema/Schema"
 
 const RebuildOptions = Symbol()
 const RebuildLiterals = Symbol()
+const RebuildArray = Symbol()
+const RebuildWrapper = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -39,10 +41,15 @@ const SchemaProto = {
     return this.rebuild(SchemaAST.appendChecks(this.ast, checks))
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
+    // Generic options take precedence over private symbols copied via object spread.
+    // null marks a plain schema with no options, undefined a specialized constructor.
     const options = (this as any)[RebuildOptions]
-    if (options !== undefined) {
-      return make(ast, options)
-    }
+    if (options === null) return finish(createSchema(), ast)
+    if (options !== undefined) return make(ast, options)
+    const value = (this as any)[RebuildArray]
+    if (value !== undefined) return makeArray(ast as SchemaAST.Arrays, value)
+    const schema = (this as any)[RebuildWrapper]
+    if (schema !== undefined) return makeWrapper(ast, schema)
     const literals = (this as any)[RebuildLiterals]
     return literals === undefined
       ? finish(createSchema(), ast)
@@ -56,7 +63,7 @@ function createSchema() {
 }
 
 function finish<S extends Schema.Constraint>(self: any, ast: S["ast"], options?: object): S {
-  self[RebuildOptions] = options
+  self[RebuildOptions] = options ?? null
   self.ast = ast
   return self
 }
@@ -123,14 +130,18 @@ export function makeWrapper<S extends Schema.Constraint & { readonly schema: Sch
 ): S {
   const self = createSchema()
   self.schema = schema
-  return finish(self, ast, { schema })
+  self[RebuildWrapper] = schema
+  self.ast = ast
+  return self
 }
 
 /** @internal */
 export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
   const self = createSchema()
   self.value = value
-  return finish(self, ast, { value })
+  self[RebuildArray] = value
+  self.ast = ast
+  return self
 }
 
 /** @internal */
