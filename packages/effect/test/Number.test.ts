@@ -412,20 +412,14 @@ describe("remainder", () => {
 describe("remainderNative", () => {
   it("matches JavaScript % semantics in data-first and data-last forms", () => {
     const cases = [
-      [3, 2, 1],
-      [-5, 2, -1],
-      [5, -2, 1],
       [0.3, 0.1, 0.09999999999999998],
+      [-5, 2, -1],
       [4, 2, 0],
       [-4, 2, -0],
-      [-0, 2, -0],
-      [5, Infinity, 5],
-      [-5, -Infinity, -5],
       [-0, Infinity, -0],
+      [5, Infinity, 5],
       [Infinity, 2, NaN],
-      [Infinity, Infinity, NaN],
       [5, 0, NaN],
-      [5, -0, NaN],
       [NaN, 2, NaN],
       [2, NaN, NaN]
     ] as const

@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-Add `Number.remainderNative` for computing remainders with JavaScript's native `%` semantics.
+Add `Number.remainderNative` for remainders with JavaScript's native `%` semantics.
