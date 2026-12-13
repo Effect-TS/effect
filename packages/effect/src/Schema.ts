@@ -535,14 +535,34 @@ export function declareConstructor<T, E = T, Iso = T>() {
     ) => Effect.Effect<T, SchemaIssue.Issue>,
     annotations?: Annotations.Declaration<T, TypeParameters>
   ): declareConstructor<T, E, TypeParameters, Iso> => {
-    return make(
-      new SchemaAST.Declaration(
-        typeParameters.map(SchemaAST.getAST),
-        (typeParameters) => run(typeParameters.map((ast) => make(ast)) as any),
-        annotations
-      )
-    )
+    return makeDeclaration<declareConstructor<T, E, TypeParameters, Iso>>(typeParameters, run, annotations)
   }
+}
+
+// Built-in declarations supply their public fields here so we only construct the final schema.
+function makeDeclaration<
+  S extends Constraint & { readonly ast: SchemaAST.Declaration },
+  P extends ReadonlyArray<Constraint> = S["~type.parameters"]
+>(
+  typeParameters: P,
+  run: (
+    typeParameters: { readonly [K in keyof P]: Codec<P[K]["Type"], P[K]["Encoded"]> }
+  ) => (
+    u: unknown,
+    self: SchemaAST.Declaration,
+    options: SchemaAST.ParseOptions
+  ) => Effect.Effect<S["Type"], SchemaIssue.Issue>,
+  annotations?: Annotations.Declaration<S["Type"], P>,
+  fields?: object
+): S {
+  return make(
+    new SchemaAST.Declaration(
+      typeParameters.map(SchemaAST.getAST),
+      (typeParameters) => run(typeParameters.map((ast) => make(ast)) as any),
+      annotations
+    ),
+    fields
+  )
 }
 /**
  * Type-level representation returned by {@link declare}.
@@ -591,7 +611,7 @@ export function declare<T, Iso = T>(
   is: (u: unknown) => u is T,
   annotations?: Annotations.Declaration<T> | undefined
 ): declare<T, Iso> {
-  return declareConstructor<T, T, Iso>()(
+  return makeDeclaration<declare<T, Iso>>(
     [],
     () => (input, ast, options) =>
       is(input) ?
@@ -9453,11 +9473,7 @@ export function ReadonlyMap<Key extends Constraint, Value extends Constraint>(
   key: Key,
   value: Value
 ): $ReadonlyMap<Key, Value> {
-  const schema = declareConstructor<
-    globalThis.ReadonlyMap<Key["Type"], Value["Type"]>,
-    globalThis.ReadonlyMap<Key["Encoded"], Value["Encoded"]>,
-    ReadonlyMapIso<Key, Value>
-  >()(
+  return makeDeclaration<$ReadonlyMap<Key, Value>>(
     [key, value],
     ([key, value]) => {
       const array = ArraySchema(Tuple([key, value]))
@@ -9488,9 +9504,9 @@ export function ReadonlyMap<Key extends Constraint, Value extends Constraint>(
             encode: (map) => [...map.entries()]
           })
         )
-    }
+    },
+    { key, value }
   )
-  return make(schema.ast, { key, value })
 }
 /**
  * Type-level representation returned by {@link ReadonlySet}.
@@ -9527,11 +9543,7 @@ export type ReadonlySetIso<Value extends Constraint> = ReadonlyArray<Value["Iso"
  * @since 3.10.0
  */
 export function ReadonlySet<Value extends Constraint>(value: Value): $ReadonlySet<Value> {
-  const schema = declareConstructor<
-    globalThis.ReadonlySet<Value["Type"]>,
-    globalThis.ReadonlySet<Value["Encoded"]>,
-    ReadonlySetIso<Value>
-  >()(
+  return makeDeclaration<$ReadonlySet<Value>>(
     [value],
     ([value]) => {
       const array = ArraySchema(value)
@@ -9562,9 +9574,9 @@ export function ReadonlySet<Value extends Constraint>(value: Value): $ReadonlySe
             encode: (set) => [...set.values()]
           })
         )
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 /**
  * Type-level representation of {@link RegExp}.
@@ -11256,11 +11268,7 @@ export function CauseReason<E extends Constraint, D extends Constraint>(
   error: E,
   defect: D
 ): CauseReason<E, D> {
-  const schema = declareConstructor<
-    Cause_.Reason<E["Type"]>,
-    Cause_.Reason<E["Encoded"]>,
-    CauseReasonIso<E, D>
-  >()(
+  return makeDeclaration<CauseReason<E, D>>(
     [error, defect],
     ([error, defect]) => (input, ast, options) => {
       if (!Cause_.isReason(input)) {
@@ -11326,9 +11334,9 @@ export function CauseReason<E extends Constraint, D extends Constraint>(
             }
           })
         )
-    }
+    },
+    { error, defect }
   )
-  return make(schema.ast, { error, defect })
 }
 /**
  * Type-level representation returned by {@link Cause}.
@@ -11389,7 +11397,7 @@ export type CauseIso<E extends Constraint, D extends Constraint> = ReadonlyArray
  * @since 3.10.0
  */
 export function Cause<E extends Constraint, D extends Constraint>(error: E, defect: D): Cause<E, D> {
-  const schema = declareConstructor<Cause_.Cause<E["Type"]>, Cause_.Cause<E["Encoded"]>, CauseIso<E, D>>()(
+  return makeDeclaration<Cause<E, D>>(
     [error, defect],
     ([error, defect]) => {
       const failures = ArraySchema(CauseReason(error, defect))
@@ -11417,9 +11425,9 @@ export function Cause<E extends Constraint, D extends Constraint>(error: E, defe
             encode: ({ reasons: failures }) => failures
           })
         )
-    }
+    },
+    { error, defect }
   )
-  return make(schema.ast, { error, defect })
 }
 
 // -----------------------------------------------------------------------------
@@ -11477,11 +11485,7 @@ export type ChunkIso<Value extends Constraint> = ReadonlyArray<Value["Iso"]>
  * @since 3.10.0
  */
 export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
-  const schema = declareConstructor<
-    Chunk_.Chunk<Value["Type"]>,
-    Chunk_.Chunk<Value["Encoded"]>,
-    ChunkIso<Value>
-  >()(
+  return makeDeclaration<Chunk<Value>>(
     [value],
     ([value]) => {
       const values = ArraySchema(value)
@@ -11514,9 +11518,9 @@ export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
           )
         ),
       toEquivalence: ([value]) => Chunk_.makeEquivalence(value)
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 
 // -----------------------------------------------------------------------------
@@ -15511,11 +15515,7 @@ export function Exit<
   error: E,
   defect: D
 ): Exit<A, E, D> {
-  const schema = declareConstructor<
-    Exit_.Exit<A["Type"], E["Type"]>,
-    Exit_.Exit<A["Encoded"], E["Encoded"]>,
-    ExitIso<A, E, D>
-  >()(
+  return makeDeclaration<Exit<A, E, D>>(
     [value, error, defect],
     ([value, error, defect]) => {
       const cause = Cause(error, defect)
@@ -15567,9 +15567,9 @@ export function Exit<
                 : { _tag: "Failure", cause: exit.cause } as const
           })
         )
-    }
+    },
+    { value, error, defect }
   )
-  return make(schema.ast, { value, error, defect })
 }
 
 // -----------------------------------------------------------------------------
@@ -15802,11 +15802,7 @@ export function Graph<T extends Graph_.Kind, Node extends Constraint, Edge exten
   node: Node,
   edge: Edge
 ): Graph<T, Node, Edge> {
-  const schema = declareConstructor<
-    Graph_.Graph<Node["Type"], Edge["Type"], T>,
-    Graph_.Graph<Node["Encoded"], Edge["Encoded"], T>,
-    GraphIso<T, Node, Edge>
-  >()(
+  return makeDeclaration<Graph<T, Node, Edge>>(
     [node, edge],
     ([node, edge]) => {
       const encoded = graphEncodedSchema(type, node, edge)
@@ -15836,9 +15832,9 @@ export function Graph<T extends Graph_.Kind, Node extends Constraint, Edge exten
         ),
       toCodecArbitrary: ({ typeParameters: [node, edge] }) => graphToArbitrary(type, node, edge),
       toEquivalence: ([node, edge]) => graphToEquivalence(node, edge)
-    }
+    },
+    { type, node, edge }
   )
-  return make(schema.ast, { type, node, edge })
 }
 
 // -----------------------------------------------------------------------------
@@ -15892,11 +15888,7 @@ export type HashMapIso<Key extends Constraint, Value extends Constraint> = Reado
  * @since 3.10.0
  */
 export function HashMap<Key extends Constraint, Value extends Constraint>(key: Key, value: Value): HashMap<Key, Value> {
-  const schema = declareConstructor<
-    HashMap_.HashMap<Key["Type"], Value["Type"]>,
-    HashMap_.HashMap<Key["Encoded"], Value["Encoded"]>,
-    HashMapIso<Key, Value>
-  >()(
+  return makeDeclaration<HashMap<Key, Value>>(
     [key, value],
     ([key, value]) => {
       const entries = ArraySchema(Tuple([key, value]))
@@ -15929,9 +15921,9 @@ export function HashMap<Key extends Constraint, Value extends Constraint>(key: K
           )
         ),
       toEquivalence: ([key, value]) => Equal.makeCompareMap(key, value)
-    }
+    },
+    { key, value }
   )
-  return make(schema.ast, { key, value })
 }
 
 // -----------------------------------------------------------------------------
@@ -15982,11 +15974,7 @@ export type HashSetIso<Value extends Constraint> = ReadonlyArray<Value["Iso"]>
  * @since 3.10.0
  */
 export function HashSet<Value extends Constraint>(value: Value): HashSet<Value> {
-  const schema = declareConstructor<
-    HashSet_.HashSet<Value["Type"]>,
-    HashSet_.HashSet<Value["Encoded"]>,
-    HashSetIso<Value>
-  >()(
+  return makeDeclaration<HashSet<Value>>(
     [value],
     ([value]) => {
       const values = ArraySchema(value)
@@ -16019,9 +16007,9 @@ export function HashSet<Value extends Constraint>(value: Value): HashSet<Value> 
           )
         ),
       toEquivalence: ([value]) => Equal.makeCompareSet(value)
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 
 // -----------------------------------------------------------------------------
@@ -16072,11 +16060,7 @@ export type OptionIso<A extends Constraint> = {
  * @since 3.10.0
  */
 export function Option<A extends Constraint>(value: A): Option<A> {
-  const schema = declareConstructor<
-    Option_.Option<A["Type"]>,
-    Option_.Option<A["Encoded"]>,
-    OptionIso<A>
-  >()(
+  return makeDeclaration<Option<A>>(
     [value],
     ([value]) => (input, ast, options) => {
       if (Option_.isOption(input)) {
@@ -16110,9 +16094,9 @@ export function Option<A extends Constraint>(value: A): Option<A> {
             encode: (o) => (Option_.isSome(o) ? { _tag: "Some", value: o.value } as const : { _tag: "None" } as const)
           })
         )
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 /**
  * Type-level representation returned by {@link OptionFromNullOr}.
@@ -16862,7 +16846,7 @@ export function Redacted<S extends Constraint>(value: S, options?: {
   const decodeLabel = label !== undefined
     ? SchemaParser.decodeUnknownEffect(Literal(label))
     : undefined
-  const schema = declareConstructor<Redacted_.Redacted<S["Type"]>, Redacted_.Redacted<S["Encoded"]>>()(
+  return makeDeclaration<Redacted<S>>(
     [value],
     ([value]) => (input, ast, poptions) => {
       if (Redacted_.isRedacted(input)) {
@@ -16918,9 +16902,9 @@ export function Redacted<S extends Constraint>(value: S, options?: {
           }
         ),
       toEquivalence: ([value]) => Redacted_.makeEquivalence(value)
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 /**
  * Type-level representation returned by {@link RedactedFromValue}.
@@ -17016,11 +17000,7 @@ export function Result<A extends Constraint, E extends Constraint>(
   success: A,
   failure: E
 ): Result<A, E> {
-  const schema = declareConstructor<
-    Result_.Result<A["Type"], E["Type"]>,
-    Result_.Result<A["Encoded"], E["Encoded"]>,
-    ResultIso<A, E>
-  >()(
+  return makeDeclaration<Result<A, E>>(
     [success, failure],
     ([success, failure]) => (input, ast, options) => {
       if (!Result_.isResult(input)) {
@@ -17060,9 +17040,9 @@ export function Result<A extends Constraint, E extends Constraint>(
                 : { _tag: "Failure", failure: r.failure } as const
           })
         )
-    }
+    },
+    { success, failure }
   )
-  return make(schema.ast, { success, failure })
 }
 
 // -----------------------------------------------------------------------------

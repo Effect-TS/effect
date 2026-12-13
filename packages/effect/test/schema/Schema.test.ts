@@ -3448,6 +3448,25 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("initializes a declaration with the parameter codecs for each direction", () => {
+    const parameters: Array<SchemaAST.AST> = []
+    const schema = Schema.declareConstructor<number, string>()(
+      [Schema.FiniteFromString],
+      ([value]) => {
+        parameters.push(value.ast)
+        return (input, _ast, options) => SchemaParser.decodeUnknownEffect(value)(input, options)
+      },
+      { title: "Amount" }
+    )
+    strictEqual(parameters.length, 0)
+    strictEqual(schema.ast.typeParameters[0], Schema.FiniteFromString.ast)
+    strictEqual(schema.ast.annotations?.title, "Amount")
+    strictEqual(Schema.decodeUnknownSync(schema)("2"), 2)
+    strictEqual(Schema.encodeUnknownSync(schema)(3), "3")
+    strictEqual(parameters[0], Schema.FiniteFromString.ast)
+    strictEqual(parameters[1], SchemaAST.flip(Schema.FiniteFromString.ast))
+  })
+
   describe("Option", () => {
     it("should expose the value", () => {
       const schema = Schema.Option(Schema.String)
