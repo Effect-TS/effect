@@ -1287,21 +1287,41 @@ export const withCache: {
  * @since 4.0.0
  */
 export const persisted: {
-  <A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any>(
+  <
+    A extends
+      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
+      & Persistable.Any
+  >(
     options: {
       readonly storeId: string
       readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
       readonly staleWhileRevalidate?: ((exit: Request.Result<A>, request: A) => boolean) | undefined
     }
-  ): (self: RequestResolver<A>) => Effect.Effect<
+  ): (
+    self:
+      & RequestResolver<A>
+      & ([
+        A extends Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
+          ? never
+          : A
+      ] extends [never] ? unknown : never)
+  ) => Effect.Effect<
     RequestResolver<A>,
     never,
     Persistence.Persistence | Scope
   >
   <
-    A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any
+    A extends
+      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
+      & Persistable.Any
   >(
-    self: RequestResolver<A>,
+    self:
+      & RequestResolver<A>
+      & ([
+        A extends Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
+          ? never
+          : A
+      ] extends [never] ? unknown : never),
     options: {
       readonly storeId: string
       readonly timeToLive?: ((exit: Request.Result<A>, request: A) => Duration.Input) | undefined
@@ -1315,7 +1335,9 @@ export const persisted: {
 } = dual(
   2,
   Effect.fnUntraced(function*<
-    A extends Request.Request<any, Persistence.PersistenceError | Schema.SchemaError, any> & Persistable.Any
+    A extends
+      & Request.Request<any, Persistable.Error<A> | Persistence.PersistenceError | Schema.SchemaError, any>
+      & Persistable.Any
   >(
     self: RequestResolver<A>,
     options: {

@@ -790,6 +790,37 @@ describe("Request", { concurrent: false }, () => {
       assert.strictEqual(calls, 1)
     }).pipe(Effect.provide(Persistence.layerMemory)))
 
+  it.effect("persisted stores and replays typed error schema failures", () =>
+    Effect.gen(function*() {
+      class NotFound extends Schema.TaggedError<NotFound>()("NotFound", { id: Schema.String }) {}
+      class GetUser extends Persistable.Class<{ payload: { id: string } }>()("GetUser", {
+        primaryKey: ({ id }) => id,
+        success: Schema.String,
+        error: NotFound
+      }) {}
+      let calls = 0
+      const resolver = Resolver.make<GetUser>((entries) =>
+        Effect.sync(() => {
+          calls++
+          for (const entry of entries) {
+            entry.completeUnsafe(Exit.fail(new NotFound({ id: entry.request.id })))
+          }
+        })
+      )
+      const persisted = yield* Resolver.persisted(resolver, { storeId: "typed-error-replay" })
+      const request = new GetUser({ id: "u1" })
+
+      assert.deepStrictEqual(
+        yield* Effect.exit(Effect.request(request, persisted)),
+        Exit.fail(new NotFound({ id: "u1" }))
+      )
+      assert.deepStrictEqual(
+        yield* Effect.exit(Effect.request(request, persisted)),
+        Exit.fail(new NotFound({ id: "u1" }))
+      )
+      assert.strictEqual(calls, 1)
+    }).pipe(Effect.provide(Persistence.layerMemory)))
+
   it.effect(
     "batching preserves individual & identical requests",
     Effect.fnUntraced(function*() {
