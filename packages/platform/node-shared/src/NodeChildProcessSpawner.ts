@@ -172,6 +172,37 @@ const ownsProcessGroup = (command: ChildProcess.StandardCommand): boolean =>
 const isUnsignallableProcessGroup = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === "EPERM"
 
+const retiredGroups = new WeakSet<SpawnedProcess>()
+
+const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH"
+
+// Node has reaped the leader before reporting its exit. A new process with
+// the same PID means the original group has already disappeared.
+const isPidInUse = (pid: number): boolean => {
+  try {
+    globalThis.process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return !isMissing(error)
+  }
+}
+
+const signalProcessGroup = (child: SpawnedProcess, signal: NodeJS.Signals | 0): void => {
+  const exited = hasExited(child)
+  if (retiredGroups.has(child) || (exited && isPidInUse(child.pid!))) {
+    retiredGroups.add(child)
+    throw Object.assign(new globalThis.Error("kill ESRCH"), { code: "ESRCH" })
+  }
+  try {
+    globalThis.process.kill(-child.pid!, signal)
+  } catch (error) {
+    if (exited && isMissing(error)) {
+      retiredGroups.add(child)
+    }
+    throw error
+  }
+}
+
 /**
  * The leader has not exited, or a member of its process group still exists. A
  * process whose exit status can no longer be observed is not reported alive,
@@ -191,7 +222,7 @@ const isProcessAlive = (
     return false
   }
   try {
-    globalThis.process.kill(-childProcess.pid!, 0)
+    signalProcessGroup(childProcess, 0)
     return true
   } catch (error) {
     return isUnsignallableProcessGroup(error)
@@ -609,6 +640,10 @@ const makeWith = Effect.fnUntraced(function*(
       }
       handle.on("error", onError)
       handle.on("exit", (...args: ExitCodeWithSignal) => {
+        // Record an empty group before waking anyone waiting for the exit.
+        if (ownsProcessGroup(command)) {
+          isProcessAlive(command, handle)
+        }
         Deferred.doneUnsafe(deferred, Exit.succeed(args))
       })
       handle.on("lost", (error: Error) => {
@@ -640,7 +675,7 @@ const makeWith = Effect.fnUntraced(function*(
     }
     return Effect.try({
       try: () => {
-        globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
+        signalProcessGroup(childProcess, signal as NodeJS.Signals)
       },
       catch: (error) => toPlatformError("kill", toError(error), command)
     })
@@ -651,7 +686,7 @@ const makeWith = Effect.fnUntraced(function*(
     signal: ChildProcess.Signal
   ): void => {
     try {
-      globalThis.process.kill(-childProcess.pid!, signal as NodeJS.Signals)
+      signalProcessGroup(childProcess, signal as NodeJS.Signals)
     } catch {
       // ignore errors during best-effort cleanup
     }
