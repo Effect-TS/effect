@@ -7,6 +7,8 @@ import * as SchemaParser from "../../SchemaParser.ts"
 export const TypeId = "~effect/Schema/Schema"
 
 const RebuildOptions = Symbol()
+const Rebuild = Symbol()
+const RebuildInput = Symbol()
 const RebuildArray = Symbol()
 const RebuildWrapper = Symbol()
 
@@ -41,14 +43,11 @@ const SchemaProto = {
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
     // Generic options take precedence over private symbols copied via object spread.
-    const options = (this as any)[RebuildOptions]
-    if (!options) {
-      const value = (this as any)[RebuildArray]
-      if (value) return makeArray(ast as SchemaAST.Arrays, value)
-      const schema = (this as any)[RebuildWrapper]
-      if (schema) return makeWrapper(ast, schema)
-    }
-    return make(ast, options)
+    if (RebuildOptions in this) return make(ast, (this as any)[RebuildOptions])
+    if (Rebuild in this) return (this as any)[Rebuild](ast, (this as any)[RebuildInput])
+    if (RebuildArray in this) return makeArray(ast as SchemaAST.Arrays, (this as any)[RebuildArray])
+    if (RebuildWrapper in this) return makeWrapper(ast, (this as any)[RebuildWrapper])
+    return make(ast)
   }
 }
 
@@ -57,14 +56,20 @@ function createSchema() {
   return Object.setPrototypeOf(Schema, SchemaProto)
 }
 
-function finish<S extends Schema.Constraint>(self: any, ast: S["ast"], options?: object): S {
-  self[RebuildOptions] = options
+// Keep the original constructor and input together. Inherited rebuilds must ignore
+// fields overridden by subclasses and retain the original mapping methods.
+function finish<S extends Schema.Constraint, Input>(
+  self: any,
+  ast: S["ast"],
+  input: Input,
+  build: (ast: S["ast"], input: Input) => S
+): S {
+  self[Rebuild] = build
+  self[RebuildInput] = input
   self.ast = ast
   return self
 }
 
-// Built-in constructors know their option keys. Keep the options for rebuilds without
-// checking for reserved function properties or enumerating the keys on every construction.
 /** @internal */
 export function makeLiteral<L extends SchemaAST.LiteralValue>(
   ast: SchemaAST.Literal,
@@ -73,7 +78,7 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   const self = createSchema()
   self.literal = options.literal
   self.transform = options.transform
-  return finish(self, ast, options)
+  return finish(self, ast, options, makeLiteral)
 }
 
 /** @internal */
@@ -87,18 +92,20 @@ export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   self.mapMembers = options.mapMembers
   self.pick = options.pick
   self.transform = options.transform
-  return finish(self, ast, options)
+  return finish(self, ast, options, makeLiterals)
 }
 
 /** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
-  options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">
+  fields: Fields,
+  mapFields: Schema.Struct<Fields>["mapFields"],
+  build: (ast: SchemaAST.Objects, fields: Fields) => Schema.Struct<Fields>
 ): Schema.Struct<Fields> {
   const self = createSchema()
-  self.fields = options.fields
-  self.mapFields = options.mapFields
-  return finish(self, ast, options)
+  self.fields = fields
+  self.mapFields = mapFields
+  return finish(self, ast, fields, build)
 }
 
 /** @internal */
@@ -125,35 +132,38 @@ export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, va
 /** @internal */
 export function makeTuple<Elements extends Schema.Tuple.Elements>(
   ast: SchemaAST.Arrays,
-  options: Pick<Schema.Tuple<Elements>, "elements" | "mapElements">
+  elements: Elements,
+  mapElements: Schema.Tuple<Elements>["mapElements"],
+  build: (ast: SchemaAST.Arrays, elements: Elements) => Schema.Tuple<Elements>
 ): Schema.Tuple<Elements> {
   const self = createSchema()
-  self.elements = options.elements
-  self.mapElements = options.mapElements
-  return finish(self, ast, options)
+  self.elements = elements
+  self.mapElements = mapElements
+  return finish(self, ast, elements, build)
 }
 
 /** @internal */
 export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
-  options: Pick<Schema.Union<Members>, "members" | "mapMembers">
+  members: Members,
+  mapMembers: Schema.Union<Members>["mapMembers"],
+  build: (ast: SchemaAST.Union<Members[number]["ast"]>, members: Members) => Schema.Union<Members>
 ): Schema.Union<Members> {
   const self = createSchema()
-  self.members = options.members
-  self.mapMembers = options.mapMembers
-  return finish(self, ast, options)
+  self.members = members
+  self.mapMembers = mapMembers
+  return finish(self, ast, members, build)
 }
 
 /** @internal */
 export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.Constraint, RD, RE>(
   ast: To["ast"],
-  from: From,
-  to: To
+  options: { readonly from: From; readonly to: To }
 ): Schema.decodeTo<To, From, RD, RE> {
   const self = createSchema()
-  self.from = from
-  self.to = to
-  return finish<Schema.decodeTo<To, From, RD, RE>>(self, ast, { from, to })
+  self.from = options.from
+  self.to = options.to
+  return finish<Schema.decodeTo<To, From, RD, RE>, typeof options>(self, ast, options, makeDecodeTo)
 }
 
 /** @internal */
@@ -166,5 +176,7 @@ export function make<S extends Schema.Constraint>(ast: S["ast"], options?: objec
       Object.assign(self, options)
     }
   }
-  return finish(self, ast, options)
+  self[RebuildOptions] = options
+  self.ast = ast
+  return self
 }

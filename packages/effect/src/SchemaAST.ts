@@ -4408,14 +4408,14 @@ export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annota
 // All other fields describe the body itself, including child contexts.
 const bodyOwners = new WeakMap<AST, AST>()
 
-function copy<A extends AST>(ast: A, changes: Partial<AST>): A {
-  return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes) as A
+// Update one field directly on a fresh node. The shallow copy also keeps enumerable
+// extensions and the prototype of subclasses without invoking their constructors.
+function clone<A extends AST>(ast: A): Types.Mutable<A> {
+  return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast)
 }
 
-function copyBody<A extends AST>(ast: A, changes: Pick<Partial<AST>, "context" | "encoding">): A {
-  const out = copy(ast, changes)
-  bodyOwners.set(out, getContextOwner(ast))
-  return out
+function copy<A extends AST>(ast: A, changes: Partial<AST>): A {
+  return Object.assign(clone(ast), changes) as A
 }
 
 /** @internal */
@@ -4424,14 +4424,19 @@ export function getContextOwner<A extends AST>(ast: A): A {
   if (existing !== undefined) return existing as A
   if (ast.encoding === undefined) return ast
   // A body representative must not expose or retain the node's own codec.
-  const owner = copy(ast, { encoding: undefined })
-  bodyOwners.set(ast, owner)
+  const owner = clone(ast)
+  owner.encoding = undefined
+  bodyOwners.set(ast, owner as A)
   return owner
 }
 
 /** @internal */
 export function replaceEncoding<A extends AST>(ast: A, encoding: Encoding | undefined): A {
-  return ast.encoding === encoding ? ast : copyBody(ast, { encoding })
+  if (ast.encoding === encoding) return ast
+  const out = clone(ast)
+  out.encoding = encoding
+  bodyOwners.set(out as A, getContextOwner(ast))
+  return out
 }
 
 /** @internal */
@@ -4443,7 +4448,10 @@ export function replaceContext<A extends AST>(ast: A, context: Context | undefin
   if (owner.context === context && owner.encoding === ast.encoding) {
     return owner
   }
-  return copyBody(ast, { context })
+  const out = clone(ast)
+  out.context = context
+  bodyOwners.set(out as A, owner)
+  return out
 }
 
 /** @internal */
@@ -4456,7 +4464,10 @@ export function annotate<A extends AST>(ast: A, annotations: Schema.Annotations.
   if (ast.checks) {
     return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)))
   }
-  return copy(ast, { annotations: { ...ast.annotations, ...annotations } })
+  const merged = { ...ast.annotations, ...annotations }
+  const out = clone(ast)
+  out.annotations = merged
+  return out
 }
 
 /** @internal */
@@ -4467,7 +4478,9 @@ export function replaceChecks<A extends AST>(ast: A, checks: Checks | undefined)
   if (ast.checks === checks) {
     return ast
   }
-  return copy(ast, { checks })
+  const out = clone(ast)
+  out.checks = checks
+  return out
 }
 
 /** @internal */

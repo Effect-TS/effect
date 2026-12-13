@@ -99,6 +99,29 @@ describe("SchemaAST", () => {
       })
     })
 
+    it("preserves extensions and the body owner across context and encoding changes", () => {
+      const key = Symbol("extension")
+      class Amount extends SchemaAST.Number {
+        readonly [key] = {}
+      }
+      const source = Object.freeze(new Amount({ description: "Value" }))
+      const annotated = SchemaAST.annotate(source, { title: "Amount" })
+      const context = new SchemaAST.Context(true, false)
+      const optional = SchemaAST.replaceContext(annotated, context)
+      const encoded = SchemaAST.replaceEncoding(optional, Schema.NumberFromString.ast.encoding)
+      for (const node of [annotated, optional, encoded]) {
+        strictEqual(node instanceof Amount, true)
+        strictEqual(node[key], source[key])
+        deepStrictEqual(node.annotations, { description: "Value", title: "Amount" })
+        strictEqual(SchemaAST.getContextOwner(node), annotated)
+      }
+      strictEqual(encoded.context, context)
+      strictEqual(SchemaAST.replaceContext(optional, undefined), annotated)
+      strictEqual(optional.encoding, undefined)
+      strictEqual(annotated.context, undefined)
+      deepStrictEqual(source.annotations, { description: "Value" })
+    })
+
     it("adds checks to the primitive singletons without changing the source", () => {
       for (
         const [source, check] of [

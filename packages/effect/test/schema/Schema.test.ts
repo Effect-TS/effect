@@ -745,11 +745,34 @@ Missing key
     strictEqual(Field.schema, replacement)
   })
 
-  it("keeps extra Schema.make options when copying an array or wrapper", () => {
-    for (const original of [Schema.Array(Schema.Number), Schema.optionalKey(Schema.Number)]) {
+  it("keeps explicit Schema.make options when copying built-in schemas", () => {
+    for (
+      const original of [
+        Schema.Array(Schema.Number),
+        Schema.optionalKey(Schema.Number),
+        Schema.Literal("a"),
+        Schema.Literals(["x", "y"]),
+        Schema.Struct({ a: Schema.Number }),
+        Schema.Tuple([Schema.Number]),
+        Schema.Union([Schema.Number, Schema.String]),
+        Schema.NumberFromString
+      ]
+    ) {
       const copy = Schema.make<typeof original>(original.ast, { ...original, label: "copy" })
       strictEqual(Reflect.get(copy.annotate({ title: "Copy" }), "label"), "copy")
     }
+  })
+
+  it("reuses the original conversion through multiple inherited rebuilds", () => {
+    class Amount extends Schema.NumberFromString {
+      static override readonly from = Schema.String.annotate({ title: "Other" })
+    }
+    const positive = Amount.annotate({ title: "Amount" }).check(Schema.isGreaterThan(0))
+    strictEqual(positive.from, Schema.NumberFromString.from)
+    strictEqual(positive.to, Schema.NumberFromString.to)
+    strictEqual(Schema.decodeUnknownSync(positive)("1"), 1)
+    strictEqual(Schema.encodeSync(positive)(1), "1")
+    throws(() => Schema.decodeUnknownSync(positive)("0"))
   })
 
   it("optionalKey & mutableKey", () => {
