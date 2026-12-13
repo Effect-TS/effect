@@ -25,6 +25,10 @@ check followed by an annotation, and `checked-conversion` for a fresh string-to-
 with a check and an annotation. The `annotated-item` case combines the first two chains in a fresh
 struct with an optional field. These cases measure repeated updates to the same schema during construction.
 
+The `option`, `result` and `readonly-map` cases wrap existing child schemas. The `page` case builds
+a result containing a chunk of rows and an optional cursor. All four exercise a string-to-number
+conversion during validation, outside the timed construction.
+
 Compare `shipment` and `shipment-ready` to distinguish the cost of building child schemas from
 the cost of reading them while constructing their parent. Both create a new struct with six fields.
 The sender and recipient share one contact schema, and both addresses share another schema.

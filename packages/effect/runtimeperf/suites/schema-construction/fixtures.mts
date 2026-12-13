@@ -1,3 +1,6 @@
+import * as Chunk from "effect/Chunk"
+import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import assert from "node:assert/strict"
@@ -22,6 +25,10 @@ export const caseNames = [
   "tuple-2",
   "object-2",
   "instance-of",
+  "option",
+  "result",
+  "readonly-map",
+  "page",
   "optional-key",
   "to-type",
   "checked",
@@ -108,6 +115,50 @@ export function fixture(name: string) {
       input: value,
       output: value,
       invalid: 0
+    }
+  }
+  if (name === "option") {
+    return {
+      build: () => Schema.Option(Schema.FiniteFromString),
+      input: (index: number) => Option.some(String(index)),
+      output: (index: number) => Option.some(index),
+      invalid: Option.some("bad")
+    }
+  }
+  if (name === "result") {
+    return {
+      build: () => Schema.Result(Schema.FiniteFromString, Schema.String),
+      input: (index: number) => Result.succeed(String(index)),
+      output: (index: number) => Result.succeed(index),
+      invalid: Result.succeed("bad")
+    }
+  }
+  if (name === "readonly-map") {
+    return {
+      build: () => Schema.ReadonlyMap(Schema.String, Schema.FiniteFromString),
+      input: (index: number) => new Map([["count", String(index)]]),
+      output: (index: number) => new Map([["count", index]]),
+      invalid: new Map([["count", "bad"]])
+    }
+  }
+  if (name === "page") {
+    const page = (id: number | string) =>
+      Result.succeed({
+        rows: Chunk.make({ id, name: "Ada" }, { id, name: "Eve" }),
+        cursor: Option.some("next")
+      })
+    return {
+      build: () =>
+        Schema.Result(
+          Schema.Struct({
+            rows: Schema.Chunk(Schema.Struct({ id: Schema.FiniteFromString, name: Schema.String })),
+            cursor: Schema.Option(Schema.String)
+          }),
+          Schema.String
+        ),
+      input: (index: number) => page(String(index)),
+      output: page,
+      invalid: page("bad")
     }
   }
   if (name === "checked") {
@@ -375,6 +426,10 @@ export const optionalKey = benchmark("optional-key")
 export const toType = benchmark("to-type")
 export const object2 = benchmark("object-2")
 export const instanceOf = benchmark("instance-of")
+export const option = benchmark("option")
+export const result = benchmark("result")
+export const readonlyMap = benchmark("readonly-map")
+export const page = benchmark("page")
 export const checked = benchmark("checked")
 export const checkedChanging = benchmark("checked-changing")
 export const checkedCustom = benchmark("checked-custom")

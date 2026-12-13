@@ -1842,6 +1842,34 @@
               "size": 1
             },
             {
+              "name": "option",
+              "export": "option",
+              "scenario": "schema-construction-option",
+              "astTags": ["Declaration", "Number", "String"],
+              "size": 1
+            },
+            {
+              "name": "result",
+              "export": "result",
+              "scenario": "schema-construction-result",
+              "astTags": ["Declaration", "Number", "String"],
+              "size": 2
+            },
+            {
+              "name": "readonly-map",
+              "export": "readonlyMap",
+              "scenario": "schema-construction-readonly-map",
+              "astTags": ["Declaration", "String", "Number"],
+              "size": 2
+            },
+            {
+              "name": "page",
+              "export": "page",
+              "scenario": "schema-construction-page",
+              "astTags": ["Declaration", "Objects", "Number", "String"],
+              "size": 2
+            },
+            {
               "name": "checked",
               "export": "checked",
               "scenario": "schema-construction-checked",
