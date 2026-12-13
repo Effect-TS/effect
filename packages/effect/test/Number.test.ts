@@ -409,6 +409,34 @@ describe("remainder", () => {
   })
 })
 
+describe("remainderNative", () => {
+  it("matches JavaScript % semantics in data-first and data-last forms", () => {
+    const cases: ReadonlyArray<readonly [dividend: number, divisor: number, expected: number]> = [
+      [3, 2, 1],
+      [-5, 2, -1],
+      [5, -2, 1],
+      [0.3, 0.1, 0.09999999999999998],
+      [4, 2, 0],
+      [-4, 2, -0],
+      [-0, 2, -0],
+      [5, Infinity, 5],
+      [-5, -Infinity, -5],
+      [-0, Infinity, -0],
+      [Infinity, 2, NaN],
+      [Infinity, Infinity, NaN],
+      [5, 0, NaN],
+      [5, -0, NaN],
+      [NaN, 2, NaN],
+      [2, NaN, NaN]
+    ]
+
+    for (const [dividend, divisor, expected] of cases) {
+      assert.strictEqual(Object.is(N.remainderNative(dividend, divisor), expected), true)
+      assert.strictEqual(Object.is(pipe(dividend, N.remainderNative(divisor)), expected), true)
+    }
+  })
+})
+
 describe("nextPow2", () => {
   it("rounds non-powers of two up to the next power of two", () => {
     assert.strictEqual(N.nextPow2(5), 8)
