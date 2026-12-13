@@ -694,8 +694,12 @@ interface ASTNode {
   toString(): string
 }
 
-// Literal, Arrays, Objects and Union initialize the common fields in their own constructors.
-// This lets V8 specialize each field write for one node layout, even when node kinds are mixed.
+// Only the original, unmodified nodes can be recreated without inspecting their fields.
+// Keep this path local to the primitive types with built-in string and numeric checks.
+// Referencing their constructors in clone would pull them into unrelated bundles.
+const Fresh = globalThis.Symbol()
+
+// Initialize fields in each hot constructor so V8 sees one layout per write site.
 abstract class BaseNode {
   abstract readonly _tag: string
 
@@ -1899,8 +1903,31 @@ export const String: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => String = class extends ASTNodeImpl {
+) => String = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "String"
+
+  constructor(
+    annotations: Schema.Annotations.Annotations | undefined = undefined,
+    checks: Checks | undefined = undefined,
+    encoding: Encoding | undefined = undefined,
+    context: Context | undefined = undefined
+  ) {
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
+  }
+
+  [Fresh](): String | undefined {
+    return this === string ? new String() : undefined
+  }
+
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isString)
@@ -1989,8 +2016,31 @@ export const Number: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => Number = class extends ASTNodeImpl {
+) => Number = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "Number"
+
+  constructor(
+    annotations: Schema.Annotations.Annotations | undefined = undefined,
+    checks: Checks | undefined = undefined,
+    encoding: Encoding | undefined = undefined,
+    context: Context | undefined = undefined
+  ) {
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
+  }
+
+  [Fresh](): Number | undefined {
+    return this === number ? new Number() : undefined
+  }
+
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isNumber)
@@ -2253,8 +2303,31 @@ export const BigInt: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => BigInt = class extends ASTNodeImpl {
+) => BigInt = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
+  readonly checks: Checks | undefined = undefined
+  readonly encoding: Encoding | undefined = undefined
+  readonly context: Context | undefined = undefined
   readonly _tag = "BigInt"
+
+  constructor(
+    annotations: Schema.Annotations.Annotations | undefined = undefined,
+    checks: Checks | undefined = undefined,
+    encoding: Encoding | undefined = undefined,
+    context: Context | undefined = undefined
+  ) {
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
+  }
+
+  [Fresh](): BigInt | undefined {
+    return this === bigInt ? new BigInt() : undefined
+  }
+
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isBigInt)
@@ -4411,7 +4484,8 @@ const bodyOwners = new WeakMap<AST, AST>()
 // Update one field directly on a fresh node. The shallow copy also keeps enumerable
 // extensions and the prototype of subclasses without invoking their constructors.
 function clone<A extends AST>(ast: A): Types.Mutable<A> {
-  return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast)
+  const fresh = (ast as A & { [Fresh]?(): A })[Fresh]?.()
+  return fresh ?? Object.assign(Object.create(Object.getPrototypeOf(ast)), ast)
 }
 
 function copy<A extends AST>(ast: A, changes: Partial<AST>): A {

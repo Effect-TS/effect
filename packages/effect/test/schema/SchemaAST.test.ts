@@ -38,7 +38,9 @@ describe("SchemaAST", () => {
       const metadata = [annotations, checks, encoding, context] as const
       for (
         const [plain, annotated] of [
+          [new SchemaAST.String(), new SchemaAST.String(...metadata)],
           [new SchemaAST.Number(), new SchemaAST.Number(...metadata)],
+          [new SchemaAST.BigInt(), new SchemaAST.BigInt(...metadata)],
           [new SchemaAST.Literal(1), new SchemaAST.Literal(1, ...metadata)],
           [new SchemaAST.Arrays(false, [], []), new SchemaAST.Arrays(false, [], [], ...metadata)],
           [new SchemaAST.Objects([], []), new SchemaAST.Objects([], [], ...metadata)],
@@ -136,6 +138,37 @@ describe("SchemaAST", () => {
         strictEqual(updated.checks, checks)
         strictEqual(source.checks, undefined)
         strictEqual(SchemaAST.replaceChecks(updated, checks), updated)
+      }
+    })
+
+    it("creates independent annotations on each built-in primitive", () => {
+      for (
+        const source of [
+          SchemaAST.null,
+          SchemaAST.undefined,
+          SchemaAST.void,
+          SchemaAST.never,
+          SchemaAST.any,
+          SchemaAST.unknown,
+          SchemaAST.objectKeyword,
+          SchemaAST.string,
+          SchemaAST.number,
+          SchemaAST.boolean,
+          SchemaAST.symbol,
+          SchemaAST.bigInt
+        ]
+      ) {
+        const first = SchemaAST.annotate(source, { title: "First" })
+        const second = SchemaAST.annotate(source, { title: "Second" })
+        const extended = SchemaAST.annotate(first, { description: "Description" })
+        strictEqual(Object.getPrototypeOf(first), Object.getPrototypeOf(source))
+        deepStrictEqual(Reflect.ownKeys(first), Reflect.ownKeys(source))
+        strictEqual(first._tag, source._tag)
+        strictEqual(SchemaAST.isAST(first), true)
+        strictEqual(source.annotations, undefined)
+        deepStrictEqual(first.annotations, { title: "First" })
+        deepStrictEqual(second.annotations, { title: "Second" })
+        deepStrictEqual(extended.annotations, { title: "First", description: "Description" })
       }
     })
 
