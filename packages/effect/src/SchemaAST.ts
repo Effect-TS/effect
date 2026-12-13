@@ -747,24 +747,6 @@ abstract class StructuralNode extends BaseNode implements ASTNode {
   }
 }
 
-// String and Number are also constructed on every first check. Keep these
-// stores separate from the structural nodes and the other primitive kinds.
-abstract class PrimitiveNode extends BaseNode implements ASTNode {
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined
-  readonly checks: Checks | undefined
-  readonly encoding: Encoding | undefined
-  readonly context: Context | undefined
-
-  constructor(annotations?: Schema.Annotations.Annotations, checks?: Checks, encoding?: Encoding, context?: Context) {
-    super()
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
-  }
-}
-
 function flipChecks<A extends Declaration | Arrays | Objects | Union>(ast: A): A {
   return ast.checks === ast.encodingChecks ? ast : copy(ast, {
     checks: ast.encodingChecks,
@@ -1929,7 +1911,7 @@ export const String: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => String = class extends PrimitiveNode {
+) => String = class extends ASTNodeImpl {
   readonly _tag = "String"
   /** @internal */
   getParser() {
@@ -2019,7 +2001,7 @@ export const Number: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => Number = class extends PrimitiveNode {
+) => Number = class extends ASTNodeImpl {
   readonly _tag = "Number"
   /** @internal */
   getParser() {
@@ -3331,13 +3313,14 @@ export function struct<Fields extends Schema.Struct.Fields>(
   checks: Checks | undefined,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
-  // The key list is fresh. Reuse its slots for the signatures in the same order.
-  const properties: Array<string | symbol | PropertySignature> = InternalRecord.ownEnumerableKeys(fields)
-  for (let i = 0; i < properties.length; i++) {
-    const key = properties[i] as string | symbol
-    properties[i] = new PropertySignature(key, fields[key].ast)
-  }
-  return new Objects(properties as Array<PropertySignature>, [], annotations, checks)
+  return new Objects(
+    InternalRecord.ownEnumerableKeys(fields).map((key) => {
+      return new PropertySignature(key, fields[key].ast)
+    }),
+    [],
+    annotations,
+    checks
+  )
 }
 
 /** @internal */
@@ -4469,10 +4452,6 @@ export function replaceChecks<A extends AST>(ast: A, checks: Checks | undefined)
   if (ast.checks === checks) {
     return ast
   }
-  // The unrefined string and number singletons have no other metadata to copy.
-  // Check identity so annotated nodes and subclasses still take the general path.
-  if (ast === string) return new String(undefined, checks) as A
-  if (ast === number) return new Number(undefined, checks) as A
   return copy(ast, { checks })
 }
 

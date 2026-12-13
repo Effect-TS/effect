@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up building and rebuilding schemas with `Schema`, including structs, arrays, tuples, unions, checks, literals, declarations and `Schema.decodeTo` conversions.
+Speed up construction of structs, arrays, tuples, unions and literals in `Schema` and reduce memory usage for numeric and length checks.

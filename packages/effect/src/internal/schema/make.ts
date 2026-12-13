@@ -7,11 +7,8 @@ import * as SchemaParser from "../../SchemaParser.ts"
 export const TypeId = "~effect/Schema/Schema"
 
 const RebuildOptions = Symbol()
-const RebuildLiterals = Symbol()
 const RebuildArray = Symbol()
 const RebuildWrapper = Symbol()
-const RebuildCollection = Symbol()
-const CollectionInput = Symbol()
 
 const SchemaProto = {
   [TypeId]: TypeId,
@@ -44,20 +41,14 @@ const SchemaProto = {
   },
   rebuild(this: Schema.Top, ast: SchemaAST.AST) {
     // Generic options take precedence over private symbols copied via object spread.
-    // null marks a plain schema with no options, undefined a specialized constructor.
     const options = (this as any)[RebuildOptions]
-    if (options === null) return finish(createSchema(), ast)
-    if (options !== undefined) return make(ast, options)
-    const value = (this as any)[RebuildArray]
-    if (value !== undefined) return makeArray(ast as SchemaAST.Arrays, value)
-    const schema = (this as any)[RebuildWrapper]
-    if (schema !== undefined) return makeWrapper(ast, schema)
-    const rebuild = (this as any)[RebuildCollection]
-    if (rebuild !== undefined) return rebuild(ast, (this as any)[CollectionInput])
-    const literals = (this as any)[RebuildLiterals]
-    return literals === undefined
-      ? finish(createSchema(), ast)
-      : makeLiterals(ast as SchemaAST.Union<SchemaAST.Literal>, literals)
+    if (!options) {
+      const value = (this as any)[RebuildArray]
+      if (value) return makeArray(ast as SchemaAST.Arrays, value)
+      const schema = (this as any)[RebuildWrapper]
+      if (schema) return makeWrapper(ast, schema)
+    }
+    return make(ast, options)
   }
 }
 
@@ -67,7 +58,7 @@ function createSchema() {
 }
 
 function finish<S extends Schema.Constraint>(self: any, ast: S["ast"], options?: object): S {
-  self[RebuildOptions] = options ?? null
+  self[RebuildOptions] = options
   self.ast = ast
   return self
 }
@@ -85,51 +76,29 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   return finish(self, ast, options)
 }
 
-// Keep members enumerable and assignable without allocating a getter per schema.
-const literalMembers = {
-  enumerable: true,
-  configurable: true,
-  get(this: any) {
-    return this[RebuildLiterals].getMembers()
-  },
-  set(this: any, value: unknown) {
-    Object.defineProperty(this, "members", { value, writable: true, enumerable: true, configurable: true })
-  }
-}
-
 /** @internal */
 export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   ast: SchemaAST.Union<SchemaAST.Literal>,
-  options: Pick<Schema.Literals<L>, "literals" | "mapMembers" | "pick" | "transform"> & {
-    readonly getMembers: () => Schema.Literals<L>["members"]
-  }
+  options: Pick<Schema.Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
 ): Schema.Literals<L> {
   const self = createSchema()
   self.literals = options.literals
-  Object.defineProperty(self, "members", literalMembers)
+  self.members = options.members
   self.mapMembers = options.mapMembers
   self.pick = options.pick
   self.transform = options.transform
-  // A generic rebuild would copy getMembers instead of exposing members.
-  self[RebuildLiterals] = options
-  self.ast = ast
-  return self
+  return finish(self, ast, options)
 }
 
 /** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
-  fields: Fields,
-  mapFields: Schema.Struct<Fields>["mapFields"],
-  rebuild: (ast: SchemaAST.Objects, fields: Fields) => Schema.Struct<Fields>
+  options: Pick<Schema.Struct<Fields>, "fields" | "mapFields">
 ): Schema.Struct<Fields> {
   const self = createSchema()
-  self.fields = fields
-  self.mapFields = mapFields
-  self[CollectionInput] = fields
-  self[RebuildCollection] = rebuild
-  self.ast = ast
-  return self
+  self.fields = options.fields
+  self.mapFields = options.mapFields
+  return finish(self, ast, options)
 }
 
 /** @internal */
@@ -156,33 +125,23 @@ export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, va
 /** @internal */
 export function makeTuple<Elements extends Schema.Tuple.Elements>(
   ast: SchemaAST.Arrays,
-  elements: Elements,
-  mapElements: Schema.Tuple<Elements>["mapElements"],
-  rebuild: (ast: SchemaAST.Arrays, elements: Elements) => Schema.Tuple<Elements>
+  options: Pick<Schema.Tuple<Elements>, "elements" | "mapElements">
 ): Schema.Tuple<Elements> {
   const self = createSchema()
-  self.elements = elements
-  self.mapElements = mapElements
-  self[CollectionInput] = elements
-  self[RebuildCollection] = rebuild
-  self.ast = ast
-  return self
+  self.elements = options.elements
+  self.mapElements = options.mapElements
+  return finish(self, ast, options)
 }
 
 /** @internal */
 export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
-  members: Members,
-  mapMembers: Schema.Union<Members>["mapMembers"],
-  rebuild: (ast: SchemaAST.Union<Members[number]["ast"]>, members: Members) => Schema.Union<Members>
+  options: Pick<Schema.Union<Members>, "members" | "mapMembers">
 ): Schema.Union<Members> {
   const self = createSchema()
-  self.members = members
-  self.mapMembers = mapMembers
-  self[CollectionInput] = members
-  self[RebuildCollection] = rebuild
-  self.ast = ast
-  return self
+  self.members = options.members
+  self.mapMembers = options.mapMembers
+  return finish(self, ast, options)
 }
 
 /** @internal */
@@ -200,13 +159,12 @@ export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.C
 /** @internal */
 export function make<S extends Schema.Constraint>(ast: S["ast"], options?: object): S {
   const self = createSchema()
-  if (
-    options &&
-    (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))
-  ) {
-    Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
-  } else {
-    Object.assign(self, options)
+  if (options) {
+    if (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__")) {
+      Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
+    } else {
+      Object.assign(self, options)
+    }
   }
   return finish(self, ast, options)
 }

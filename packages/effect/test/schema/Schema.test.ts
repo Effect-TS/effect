@@ -346,9 +346,15 @@ Missing key
       }
     })
 
-    it("shares the literal nodes when members are first read through a rebuild", () => {
+    it("exposes members as an own data property and reuses them on rebuild", () => {
       const values = ["a", "b", "a"] as const
       const schema = Schema.Literals(values)
+      deepStrictEqual(Object.getOwnPropertyDescriptor(schema, "members"), {
+        value: schema.members,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      })
       const rebuilt = schema.annotate({ title: "Choices" })
       Object.freeze(schema)
       const members = rebuilt.members
@@ -378,7 +384,7 @@ Missing key
       strictEqual(schema.annotate({}).members[0].literal, 0)
     })
 
-    it("can transform before reading the members", () => {
+    it("uses the original members in a detached transform", () => {
       const schema = Schema.Literals([0, 1])
       const transform = schema.transform
       const converted = transform(["a", "b"])
@@ -1823,6 +1829,7 @@ Expected a string including "c"`
         const annotated = first.annotate({ message: "annotated" }).abort()
         const next = check(1)
         assert.notStrictEqual(first, next)
+        assert.notStrictEqual(first.annotations, next.annotations)
         strictEqual(custom.annotations?.message, "custom")
         strictEqual(custom.annotations?.expected, "one")
         strictEqual(annotated.annotations?.message, "annotated")

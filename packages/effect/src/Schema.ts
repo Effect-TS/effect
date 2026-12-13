@@ -591,15 +591,13 @@ export function declare<T, Iso = T>(
   is: (u: unknown) => u is T,
   annotations?: Annotations.Declaration<T> | undefined
 ): declare<T, Iso> {
-  return make(
-    new SchemaAST.Declaration(
-      [],
-      (_typeParameters) => (input, ast, options) =>
-        is(input) ?
-          Effect.succeed(input) :
-          Effect.fail(new SchemaIssue.InvalidType(ast, input, options)),
-      annotations
-    )
+  return declareConstructor<T, T, Iso>()(
+    [],
+    () => (input, ast, options) =>
+      is(input) ?
+        Effect.succeed(input) :
+        Effect.fail(new SchemaIssue.InvalidType(ast, input, options)),
+    annotations
   )
 }
 /**
@@ -2743,11 +2741,7 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  return makeLiteral(literal)
-}
-
-function makeLiteral<L extends SchemaAST.LiteralValue>(literal: L, ast?: SchemaAST.Literal): Literal<L> {
-  const out = InternalMake.makeLiteral<L>(ast ?? new SchemaAST.Literal(literal), {
+  const out = InternalMake.makeLiteral<L>(new SchemaAST.Literal(literal), {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -3571,7 +3565,7 @@ const structMethods = {
 }
 
 function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return InternalMake.makeStruct<Fields>(ast, fields, structMethods.mapFields, makeStruct)
+  return InternalMake.makeStruct<Fields>(ast, { fields, mapFields: structMethods.mapFields })
 }
 /**
  * Defines a struct schema from a map of field schemas.
@@ -4467,7 +4461,7 @@ const tupleMethods = {
 }
 
 function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return InternalMake.makeTuple<Elements>(ast, elements, tupleMethods.mapElements, makeTuple)
+  return InternalMake.makeTuple<Elements>(ast, { elements, mapElements: tupleMethods.mapElements })
 }
 /**
  * Defines a tuple schema from a fixed-length tuple of element schemas.
@@ -5004,7 +4998,7 @@ function makeUnion<Members extends ReadonlyArray<Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
 ): Union<Members> {
-  return InternalMake.makeUnion<Members>(ast, members, unionMethods.mapMembers, makeUnion)
+  return InternalMake.makeUnion<Members>(ast, { members, mapMembers: unionMethods.mapMembers })
 }
 /**
  * Creates a union schema from a fixed-length tuple of member schemas. Members
@@ -5098,20 +5092,16 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
  * @since 4.0.0
  */
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
-  // Validate the values now. Parsing needs only the AST, while
-  // members and transform share the same literal schemas across rebuilds.
-  const types = literals.map((value) => new SchemaAST.Literal(value))
-  let members: Literals<L>["members"] | undefined
-  const getMembers = () => members ??= types.map((ast) => makeLiteral(ast.literal, ast)) as Literals<L>["members"]
-  return InternalMake.makeLiterals<L>(new SchemaAST.Union(types), {
+  const members = literals.map(Literal) as Literals<L>["members"]
+  return InternalMake.makeLiterals<L>(SchemaAST.union(members, undefined, undefined), {
     literals,
-    getMembers,
+    members,
     mapMembers: literalsMethods.mapMembers,
     pick: literalsMethods.pick,
     transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
       to: L2
     ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
-      return Union(getMembers().map((member, index) => member.transform(to[index]))) as any
+      return Union(members.map((member, index) => member.transform(to[index]))) as any
     }
   })
 }
@@ -7772,29 +7762,6 @@ export function makeIsMultipleOf<T>(options: {
   }
 }
 
-// Each operator retains at most 32 built-in templates. A collision bypasses the
-// cache so changing bounds cannot continually evict entries. Never retain user annotations.
-type BoundCache<T> = Record<number, { readonly bound: number; readonly filter: SchemaAST.Filter<T> }>
-
-function boundFilter<T>(
-  bound: number,
-  annotations: Annotations.Filter | undefined,
-  cache: BoundCache<T>,
-  build: (bound: number, annotations?: Annotations.Filter) => SchemaAST.Filter<T>
-): SchemaAST.Filter<T> {
-  // Skip lookups for large changing limits. Zero and -0 have distinct payloads.
-  if (!globalThis.Number.isInteger(bound) || bound >= 1024 || bound < 0 || Object.is(bound, -0)) {
-    return build(bound, annotations)
-  }
-  const entry = cache[bound & 31] ??= { bound, filter: build(bound) }
-  if (entry.bound !== bound) return build(bound, annotations)
-  const template = entry.filter
-  return new SchemaAST.Filter(
-    template.run,
-    annotations === undefined ? template.annotations : { ...template.annotations, ...annotations }
-  )
-}
-
 function encodeNumberPayload(number: number): number {
   if (!globalThis.Number.isFinite(number)) {
     throw new globalThis.RangeError(`Expected a finite number, got ${format(number)}`)
@@ -7823,12 +7790,8 @@ function encodeNumberPayload(number: number): number {
 export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   exclusiveMinimum,
   annotations
-) => boundFilter(exclusiveMinimum, annotations, greaterThanCache, makeNumberGreaterThan)
-
-const greaterThanCache: BoundCache<number> = Object.create(null)
-
-function makeNumberGreaterThan(exclusiveMinimum: number, annotations?: Annotations.Filter) {
-  return new SchemaAST.Filter<number>(
+) =>
+  new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMinimum) === 1, input, options),
     {
       expected: `a value greater than ${exclusiveMinimum}`,
@@ -7841,7 +7804,6 @@ function makeNumberGreaterThan(exclusiveMinimum: number, annotations?: Annotatio
       ...annotations
     }
   )
-}
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7864,12 +7826,8 @@ function makeNumberGreaterThan(exclusiveMinimum: number, annotations?: Annotatio
 export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   minimum,
   annotations
-) => boundFilter(minimum, annotations, greaterThanOrEqualToCache, makeNumberGreaterThanOrEqualTo)
-
-const greaterThanOrEqualToCache: BoundCache<number> = Object.create(null)
-
-function makeNumberGreaterThanOrEqualTo(minimum: number, annotations?: Annotations.Filter) {
-  return new SchemaAST.Filter<number>(
+) =>
+  new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, minimum) !== -1, input, options),
     {
       expected: `a value greater than or equal to ${minimum}`,
@@ -7882,7 +7840,6 @@ function makeNumberGreaterThanOrEqualTo(minimum: number, annotations?: Annotatio
       ...annotations
     }
   )
-}
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7905,12 +7862,8 @@ function makeNumberGreaterThanOrEqualTo(minimum: number, annotations?: Annotatio
 export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   exclusiveMaximum,
   annotations
-) => boundFilter(exclusiveMaximum, annotations, lessThanCache, makeNumberLessThan)
-
-const lessThanCache: BoundCache<number> = Object.create(null)
-
-function makeNumberLessThan(exclusiveMaximum: number, annotations?: Annotations.Filter) {
-  return new SchemaAST.Filter<number>(
+) =>
+  new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMaximum) === -1, input, options),
     {
       expected: `a value less than ${exclusiveMaximum}`,
@@ -7923,7 +7876,6 @@ function makeNumberLessThan(exclusiveMaximum: number, annotations?: Annotations.
       ...annotations
     }
   )
-}
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7946,12 +7898,8 @@ function makeNumberLessThan(exclusiveMaximum: number, annotations?: Annotations.
 export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
   maximum,
   annotations
-) => boundFilter(maximum, annotations, lessThanOrEqualToCache, makeNumberLessThanOrEqualTo)
-
-const lessThanOrEqualToCache: BoundCache<number> = Object.create(null)
-
-function makeNumberLessThanOrEqualTo(maximum: number, annotations?: Annotations.Filter) {
-  return new SchemaAST.Filter<number>(
+) =>
+  new SchemaAST.Filter<number>(
     (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, maximum) !== 1, input, options),
     {
       expected: `a value less than or equal to ${maximum}`,
@@ -7964,7 +7912,6 @@ function makeNumberLessThanOrEqualTo(maximum: number, annotations?: Annotations.
       ...annotations
     }
   )
-}
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -7994,7 +7941,6 @@ export const isBetween: (options: {
   readonly exclusiveMaximum?: boolean | undefined
 }, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = makeIsBetween({
   order: Order.Number,
-  formatter: globalThis.String,
   annotate: (options) => {
     const exclusiveMinimum = options.exclusiveMinimum ? true : undefined
     const exclusiveMaximum = options.exclusiveMaximum ? true : undefined
@@ -8576,13 +8522,11 @@ export const isBetweenBigInt: (options: {
  * @since 4.0.0
  */
 export function isMinLength(minLength: number, annotations?: Annotations.Filter) {
-  return boundFilter(normalizeCardinality(minLength), annotations, minLengthCache, makeIsMinLength)
+  minLength = normalizeCardinality(minLength)
+  return makeIsMinLength(minLength, Math.ceil(minLength / 2), annotations)
 }
 
-const minLengthCache: BoundCache<{ readonly length: number }> = Object.create(null)
-
-function makeIsMinLength(minLength: number, annotations?: Annotations.Filter) {
-  const minCodePoints = Math.ceil(minLength / 2)
+function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
   return new SchemaAST.Filter<{ readonly length: number }>(
     (input, _, options) => SchemaIssue.makeSingle(input.length >= minLength, input, options),
     {
@@ -8630,7 +8574,7 @@ function makeIsMinLength(minLength: number, annotations?: Annotations.Filter) {
  * @since 4.0.0
  */
 export function isNonEmpty(annotations?: Annotations.Filter) {
-  return isMinLength(1, annotations)
+  return makeIsMinLength(1, 1, annotations)
 }
 /**
  * Validates that a value has at most the specified length. Works with strings
@@ -8656,12 +8600,7 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  * @since 4.0.0
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
-  return boundFilter(normalizeCardinality(maxLength), annotations, maxLengthCache, makeIsMaxLength)
-}
-
-const maxLengthCache: BoundCache<{ readonly length: number }> = Object.create(null)
-
-function makeIsMaxLength(maxLength: number, annotations?: Annotations.Filter) {
+  maxLength = normalizeCardinality(maxLength)
   return new SchemaAST.Filter<{ readonly length: number }>(
     (input, _, options) => SchemaIssue.makeSingle(input.length <= maxLength, input, options),
     {
