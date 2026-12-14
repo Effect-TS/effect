@@ -509,6 +509,23 @@ describe("isIterable", () => {
   })
 })
 
+describe("isIterator", () => {
+  it("detects iterator values with a callable next method", () => {
+    function* gen() {
+      yield 1
+    }
+    assert.equal(Predicate.isIterator([1, 2][Symbol.iterator]()), true)
+    assert.equal(Predicate.isIterator(gen()), true)
+    assert.equal(Predicate.isIterator({ next: () => ({ value: 1, done: false }) }), true)
+
+    assert.equal(Predicate.isIterator([]), false)
+    assert.equal(Predicate.isIterator(""), false)
+    assert.equal(Predicate.isIterator({ next: 1 }), false)
+    assert.equal(Predicate.isIterator(null), false)
+    assert.equal(Predicate.isIterator({}), false)
+  })
+})
+
 describe("isPromise", () => {
   it("detects promise-like values with then and catch", () => {
     assert.equal(Predicate.isPromise(Promise.resolve("ok")), true)
