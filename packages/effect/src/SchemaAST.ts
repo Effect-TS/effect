@@ -694,7 +694,7 @@ interface ASTNode {
   toString(): string
 }
 
-// Initialize fields in each hot constructor so V8 sees one layout per write site.
+// Literal, Objects and Union each initialize their own fields so V8 sees one layout per write site.
 abstract class BaseNode {
   abstract readonly _tag: string
 
@@ -2373,12 +2373,7 @@ export const Arrays: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Arrays = class extends BaseNode {
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined
-  readonly checks: Checks | undefined
-  readonly encoding: Encoding | undefined
-  readonly context: Context | undefined
+) => Arrays = class extends ASTNodeImpl {
   readonly _tag = "Arrays"
   readonly isMutable: boolean
   readonly elements: ReadonlyArray<AST>
@@ -2395,11 +2390,7 @@ export const Arrays: new(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super()
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
+    super(annotations, checks, encoding, context)
     this.isMutable = isMutable
     this.elements = elements
     this.rest = rest
@@ -3316,7 +3307,7 @@ const emptyChildren: ReadonlyArray<never> = []
 /** @internal */
 export function struct<Fields extends Schema.Struct.Fields>(
   fields: Fields,
-  checks: Checks | undefined,
+  checks?: Checks,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
   return new Objects(
@@ -3337,16 +3328,16 @@ export function getAST<S extends { readonly ast: AST }>(self: S): S["ast"] {
 /** @internal */
 export function tuple<Elements extends Schema.Tuple.Elements>(
   elements: Elements,
-  checks: Checks | undefined = undefined
+  checks?: Checks
 ): Arrays {
-  return new Arrays(false, elements.map((e) => e.ast), emptyChildren, undefined, checks)
+  return new Arrays(false, elements.map(getAST), emptyChildren, undefined, checks)
 }
 
 /** @internal */
 export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   members: Members,
-  options: UnionOptions | undefined,
-  checks: Checks | undefined
+  options?: UnionOptions,
+  checks?: Checks
 ): Union<Members[number]["ast"]> {
   return new Union(members.map(getAST), options, undefined, checks)
 }
@@ -4296,7 +4287,7 @@ export function makeFilterByGuard<T extends E, E>(
   annotations?: Schema.Annotations.Filter
 ): Filter<any> {
   return new Filter(
-    (input: E, _ast, options) => is(input) ? undefined : new SchemaIssue.InvalidValue(undefined, input, options),
+    (input: E, _ast, options) => SchemaIssue.fromBoolean(is(input), input, options),
     annotations,
     true // after a guard, we always want to abort
   )
@@ -4304,8 +4295,8 @@ export function makeFilterByGuard<T extends E, E>(
 
 /** @internal */
 export function isFinite(annotations?: Schema.Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isFinite(n),
+  return new Filter<number>(
+    (n, _, options) => SchemaIssue.fromBoolean(globalThis.Number.isFinite(n), n, options),
     {
       expected: "a finite number",
       representation: {
@@ -4376,10 +4367,10 @@ const numberToJson = new Link(
 export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annotations.Filter) {
   const copy = new globalThis.RegExp(regExp)
   const payload = { source: copy.source, flags: copy.flags }
-  return makeFilter(
-    (s: string) => {
+  return new Filter<string>(
+    (s, _, options) => {
       copy.lastIndex = 0
-      return copy.test(s)
+      return SchemaIssue.fromBoolean(copy.test(s), s, options)
     },
     {
       expected: `a string matching the RegExp ${payload.source}`,

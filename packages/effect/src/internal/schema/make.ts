@@ -7,7 +7,6 @@ import type { Simplify } from "../../Struct.ts"
 /** @internal */
 export const TypeId = "~effect/Schema/Schema"
 
-const Rebuild = Symbol()
 const RebuildInput = Symbol()
 
 const SchemaProto = {
@@ -38,71 +37,39 @@ const SchemaProto = {
   },
   check(this: Schema.Top, ...checks: readonly [SchemaAST.Check<unknown>, ...Array<SchemaAST.Check<unknown>>]) {
     return this.rebuild(SchemaAST.appendChecks(this.ast, checks))
-  },
-  rebuild(this: { readonly [RebuildInput]?: object }, ast: SchemaAST.AST) {
-    return makeSchema(ast, this[RebuildInput])
   }
 }
 
-// Only schemas with a specialized builder use this method. Schema.make may
-// receive private symbols via object spread, so the prototype selects the method.
-const RebuildProto = {
-  __proto__: SchemaProto,
-  rebuild<A extends SchemaAST.AST, Input>(
-    this: { readonly [Rebuild]: (ast: A, input: Input) => Schema.Constraint; readonly [RebuildInput]: Input },
-    ast: A
-  ) {
-    const build = this[Rebuild]
-    return build(ast, this[RebuildInput])
+// Keep the rebuild method on the prototype for each kind of schema. The saved
+// input belongs to the defining schema, even when a subclass overrides a field.
+function makeBuilder<Input>(initialize: (self: any, input: Input) => Input) {
+  const proto = {
+    __proto__: SchemaProto,
+    rebuild(this: { readonly [RebuildInput]?: Input }, ast: SchemaAST.AST) {
+      return make(ast, this[RebuildInput])
+    }
   }
-}
 
-// Arrays and wrappers share their builder so each schema only needs to store
-// its original input. The common rebuild method need not reference either builder.
-const ArrayProto = {
-  __proto__: SchemaProto,
-  rebuild(this: { readonly [RebuildInput]: Schema.Constraint }, ast: SchemaAST.Arrays) {
-    return makeArray(ast, this[RebuildInput])
+  function make(ast: SchemaAST.AST, input?: Input) {
+    function Schema() {}
+    const self = Object.setPrototypeOf(Schema, proto)
+    if (input != null) self[RebuildInput] = initialize(self, input)
+    self.ast = ast
+    return self
   }
-}
-const WrapperProto = {
-  __proto__: SchemaProto,
-  rebuild(this: { readonly [RebuildInput]: Schema.Constraint }, ast: SchemaAST.AST) {
-    return makeWrapper(ast, this[RebuildInput])
-  }
-}
 
-function createSchema(proto: object) {
-  function Schema() {}
-  return Object.setPrototypeOf(Schema, proto)
-}
-
-// Keep the original constructor and input together. Inherited rebuilds must ignore
-// fields overridden by subclasses and retain the original mapping methods.
-// Literal and decodeTo can use the defining schema itself as input. They only
-// read the fixed fields they copied, so retaining the options object is redundant.
-function finish<S extends Schema.Constraint, Input>(
-  self: any,
-  ast: S["ast"],
-  input: Input,
-  build: (ast: S["ast"], input: Input) => S
-): S {
-  self[Rebuild] = build
-  self[RebuildInput] = input
-  self.ast = ast
-  return self
+  return make
 }
 
 /** @internal */
-export function makeLiteral<L extends SchemaAST.LiteralValue>(
+export const makeLiteral: <L extends SchemaAST.LiteralValue>(
   ast: SchemaAST.Literal,
   options: Pick<Schema.Literal<L>, "literal" | "transform">
-): Schema.Literal<L> {
-  const self = createSchema(RebuildProto)
+) => Schema.Literal<L> = makeBuilder((self, options) => {
   self.literal = options.literal
   self.transform = options.transform
-  return finish(self, ast, self, makeLiteral)
-}
+  return self
+})
 
 function mapFields<Fields extends Schema.Struct.Fields, To extends Schema.Struct.Fields>(
   this: Schema.Struct<Fields>,
@@ -116,27 +83,23 @@ function mapFields<Fields extends Schema.Struct.Fields, To extends Schema.Struct
 }
 
 /** @internal */
-export function makeStruct<Fields extends Schema.Struct.Fields>(
+export const makeStruct: <Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
   fields: Fields
-): Schema.Struct<Fields> {
-  const self = createSchema(RebuildProto)
+) => Schema.Struct<Fields> = makeBuilder((self, fields) => {
   self.fields = fields
   self.mapFields = mapFields
-  return finish(self, ast, fields, makeStruct)
-}
+  return fields
+})
 
 /** @internal */
-export function makeWrapper<S extends Schema.Constraint & { readonly schema: Schema.Constraint }>(
+export const makeWrapper: <S extends Schema.Constraint & { readonly schema: Schema.Constraint }>(
   ast: S["ast"],
   schema: S["schema"]
-): S {
-  const self = createSchema(WrapperProto)
+) => S = makeBuilder((self, schema) => {
   self.schema = schema
-  self[RebuildInput] = schema
-  self.ast = ast
-  return self
-}
+  return schema
+})
 
 interface LazySchema<A, Input, S> {
   readonly ast: A
@@ -157,27 +120,24 @@ const schemaDescriptor = {
 }
 
 /** @internal */
-export function makeLazyWrapper<
+export const makeLazyWrapper: <
   S extends Schema.Constraint & { readonly schema: Schema.Constraint },
   A extends SchemaAST.AST,
   Input
 >(
   ast: S["ast"],
   state: LazySchema<A, Input, S["schema"]>
-): S {
-  const self = createSchema(RebuildProto)
+) => S = makeBuilder((self, state) => {
   Object.defineProperty(self, "schema", schemaDescriptor)
-  return finish(self, ast, state, makeLazyWrapper)
-}
+  return state
+})
 
 /** @internal */
-export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
-  const self = createSchema(ArrayProto)
-  self.value = value
-  self[RebuildInput] = value
-  self.ast = ast
-  return self
-}
+export const makeArray: <S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S) => Schema.$Array<S> =
+  makeBuilder((self, value) => {
+    self.value = value
+    return value
+  })
 
 function mapElements<Elements extends Schema.Tuple.Elements, To extends Schema.Tuple.Elements>(
   this: Schema.Tuple<Elements>,
@@ -191,15 +151,14 @@ function mapElements<Elements extends Schema.Tuple.Elements, To extends Schema.T
 }
 
 /** @internal */
-export function makeTuple<Elements extends Schema.Tuple.Elements>(
+export const makeTuple: <Elements extends Schema.Tuple.Elements>(
   ast: SchemaAST.Arrays,
   elements: Elements
-): Schema.Tuple<Elements> {
-  const self = createSchema(RebuildProto)
+) => Schema.Tuple<Elements> = makeBuilder((self, elements) => {
   self.elements = elements
   self.mapElements = mapElements
-  return finish(self, ast, elements, makeTuple)
-}
+  return elements
+})
 
 function mapMembers<Members extends ReadonlyArray<Schema.Constraint>, To extends ReadonlyArray<Schema.Constraint>>(
   this: Schema.Union<Members>,
@@ -216,48 +175,40 @@ function mapMembers<Members extends ReadonlyArray<Schema.Constraint>, To extends
 }
 
 /** @internal */
-export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
+export const makeUnion: <Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
-): Schema.Union<Members> {
-  const self = createSchema(RebuildProto)
+) => Schema.Union<Members> = makeBuilder((self, members) => {
   self.members = members
   self.mapMembers = mapMembers
-  return finish(self, ast, members, makeUnion)
-}
+  return members
+})
 
 /** @internal */
-export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.Constraint, RD, RE>(
+export const makeDecodeTo: <To extends Schema.Constraint, From extends Schema.Constraint, RD, RE>(
   ast: To["ast"],
   options: { readonly from: From; readonly to: To }
-): Schema.decodeTo<To, From, RD, RE> {
-  const self = createSchema(RebuildProto)
+) => Schema.decodeTo<To, From, RD, RE> = makeBuilder((self, options) => {
   self.from = options.from
   self.to = options.to
-  return finish<Schema.decodeTo<To, From, RD, RE>, typeof options>(self, ast, self, makeDecodeTo)
-}
-
-/** @internal */
-export function makeSchema<S extends Schema.Constraint>(ast: S["ast"], fields?: object): S {
-  const self = createSchema(SchemaProto)
-  if (fields) {
-    Object.assign(self, fields)
-    self[RebuildInput] = fields
-  }
-  self.ast = ast
   return self
-}
+})
 
 /** @internal */
-export function make<S extends Schema.Constraint>(ast: S["ast"], options?: object): S {
-  // Only public callers can supply keys that cannot be assigned to a function.
-  if (
-    options &&
-    (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))
-  ) {
-    const self = createSchema(RebuildProto)
-    Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
-    return finish<S, object>(self, ast, options, make)
+export const makeSchema: <S extends Schema.Constraint>(ast: S["ast"], fields?: object) => S = makeBuilder(
+  (self, fields) => {
+    Object.assign(self, fields)
+    return fields
   }
-  return makeSchema(ast, options)
-}
+)
+
+/** @internal */
+export const make: typeof makeSchema = makeBuilder((self, options) => {
+  // Only public callers can supply keys that cannot be assigned to a function.
+  if (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__")) {
+    Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }))
+  } else {
+    Object.assign(self, options)
+  }
+  return options
+})

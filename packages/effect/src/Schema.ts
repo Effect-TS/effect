@@ -3614,7 +3614,7 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
  * @since 3.10.0
  */
 export function Struct<const Fields extends Struct.Fields>(fields: Fields): Struct<Fields> {
-  return InternalMake.makeStruct(SchemaAST.struct(fields, undefined), fields)
+  return InternalMake.makeStruct(SchemaAST.struct(fields), fields)
 }
 interface fieldsAssign<NewFields extends Struct.Fields> extends Lambda {
   <Fields extends Struct.Fields>(
@@ -5007,7 +5007,7 @@ export function Union<const Members extends ReadonlyArray<Constraint>>(
   members: Members,
   options?: SchemaAST.UnionOptions
 ): Union<Members> {
-  return InternalMake.makeUnion(SchemaAST.union(members, options, undefined), members)
+  return InternalMake.makeUnion(SchemaAST.union(members, options), members)
 }
 /**
  * Type-level representation returned by {@link Literals}.
@@ -5066,7 +5066,7 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
   const members = literals.map(Literal) as Literals<L>["members"]
   return InternalMake.makeSchema(
-    SchemaAST.union(members, undefined, undefined),
+    SchemaAST.union(members),
     {
       literals,
       members,
@@ -6518,32 +6518,25 @@ function taggedUnionInfo<Tag extends PropertyKey>(
       return schema.members.forEach(walk)
     }
 
-    const sentinels = SchemaAST.collectSentinels(ast)
-    if (sentinels.length > 0) {
-      const literal = sentinels.find((s) => s.key === tag)?.literal
-      if (Predicate.isPropertyKey(literal)) {
-        if (Object.hasOwn(guards, literal)) {
-          throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
-        }
-        // TaggedUnion supplies its own cases, keyed by the original field names.
-        if (discriminants) {
-          discriminants.push(literal)
-          InternalRecord.assignProperty(cases, literal, schema)
-        }
-        InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
-        return
-      }
+    const literal = SchemaAST.collectSentinels(ast).find((s) => s.key === tag)?.literal
+    if (!Predicate.isPropertyKey(literal)) {
+      throw new globalThis.Error("No literal or unique symbol found")
     }
-
-    throw new globalThis.Error("No literal or unique symbol found")
+    if (Object.hasOwn(guards, literal)) {
+      throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
+    }
+    // TaggedUnion supplies its own cases, keyed by the original field names.
+    if (discriminants) {
+      discriminants.push(literal)
+      InternalRecord.assignProperty(cases, literal, schema)
+    }
+    InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
   }
 
   function match() {
     if (arguments.length === 1) {
       const cases = arguments[0]
-      return function(value: any) {
-        return matchTag(value, tag, cases)
-      }
+      return (value: any) => matchTag(value, tag, cases)
     }
     return matchTag(arguments[0], tag, arguments[1])
   }
@@ -6552,9 +6545,7 @@ function taggedUnionInfo<Tag extends PropertyKey>(
     if (arguments.length === 2) {
       const cases = arguments[0]
       const orElse = arguments[1]
-      return function(value: any) {
-        return matchTag(value, tag, cases, orElse)
-      }
+      return (value: any) => matchTag(value, tag, cases, orElse)
     }
     return matchTag(arguments[0], tag, arguments[1], arguments[2])
   }
@@ -6632,7 +6623,7 @@ export function TaggedUnion<const CasesByTag extends Record<string, Struct.Field
     InternalRecord.assignProperty(cases, key, member)
     members.push(member)
   }
-  const ast = SchemaAST.union(members, undefined, undefined)
+  const ast = SchemaAST.union(members)
   return InternalMake.makeSchema(ast, taggedUnionInfo("_tag", members, cases))
 }
 /**
@@ -7772,7 +7763,7 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
   annotations
 ) =>
   new SchemaAST.Filter<number>(
-    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMinimum) === 1, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, exclusiveMinimum) === 1, input, options),
     {
       expected: `a value greater than ${exclusiveMinimum}`,
       arbitraryConstraint: { order: Order.Number, minimum: exclusiveMinimum, exclusiveMinimum: true },
@@ -7808,7 +7799,7 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
   annotations
 ) =>
   new SchemaAST.Filter<number>(
-    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, minimum) !== -1, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, minimum) !== -1, input, options),
     {
       expected: `a value greater than or equal to ${minimum}`,
       arbitraryConstraint: { order: Order.Number, minimum },
@@ -7844,7 +7835,7 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
   annotations
 ) =>
   new SchemaAST.Filter<number>(
-    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, exclusiveMaximum) === -1, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, exclusiveMaximum) === -1, input, options),
     {
       expected: `a value less than ${exclusiveMaximum}`,
       arbitraryConstraint: { order: Order.Number, maximum: exclusiveMaximum, exclusiveMaximum: true },
@@ -7880,7 +7871,7 @@ export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Fi
   annotations
 ) =>
   new SchemaAST.Filter<number>(
-    (input, _, options) => SchemaIssue.makeSingle(Order.Number(input, maximum) !== 1, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, maximum) !== 1, input, options),
     {
       expected: `a value less than or equal to ${maximum}`,
       arbitraryConstraint: { order: Order.Number, maximum },
@@ -8508,7 +8499,7 @@ export function isMinLength(minLength: number, annotations?: Annotations.Filter)
 
 function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
   return new SchemaAST.Filter<{ readonly length: number }>(
-    (input, _, options) => SchemaIssue.makeSingle(input.length >= minLength, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(input.length >= minLength, input, options),
     {
       expected: `a value with a length of at least ${minLength}`,
       representation: {
@@ -8582,7 +8573,7 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   maxLength = normalizeCardinality(maxLength)
   return new SchemaAST.Filter<{ readonly length: number }>(
-    (input, _, options) => SchemaIssue.makeSingle(input.length <= maxLength, input, options),
+    (input, _, options) => SchemaIssue.fromBoolean(input.length <= maxLength, input, options),
     {
       expected: `a value with a length of at most ${maxLength}`,
       representation: {
