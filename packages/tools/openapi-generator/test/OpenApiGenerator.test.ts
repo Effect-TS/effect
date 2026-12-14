@@ -4700,13 +4700,13 @@ export const withString: UploadRequestFormData = { files: ["upload.txt"] }
         "/items": {
           get: {
             operationId: "listItems",
+            tags: ["Items"],
+            security: [],
             parameters: [
               {
                 name: "proxy",
                 in: "query",
-                ...(required === undefined ? {} : { required }),
-                style: "deepObject",
-                explode: true,
+                ...(required === undefined ? {} : { required }) as { readonly required: boolean },
                 schema: {
                   type: "object",
                   required: ["host", "port"],

@@ -122,13 +122,13 @@ describe("HttpClient generation", () => {
             "/items": {
               get: {
                 operationId: "listItems",
+                tags: ["Items"],
+                security: [],
                 parameters: [
                   {
                     name: "proxy",
                     in: "query",
                     required: false,
-                    style: "deepObject",
-                    explode: true,
                     schema: {
                       type: "object",
                       required: ["host", "port"],
