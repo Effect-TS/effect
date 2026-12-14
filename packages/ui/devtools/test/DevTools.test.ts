@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DevTools } from "@effect/ui-devtools"
+import { DevTools, Inspector } from "@effect/ui-devtools"
 import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Command, Component, Feature, MessageLog, UiSchema } from "effect/ui"
@@ -1793,5 +1793,37 @@ describe("DevTools overlay", { concurrent: false }, () => {
         instance(root, "Editor[n1]").getAttribute("aria-pressed"),
         "false"
       )
+    }).pipe(Effect.scoped))
+
+  it.live("feeds a caller-supplied Inspector without mounting the overlay when panel is false", () =>
+    Effect.gen(function*() {
+      localStorage.clear()
+      const inspector = Inspector.make()
+      const services = yield* Layer.build(
+        DevTools.layer({ panel: false, inspector })
+      )
+      const app = yield* play("open").pipe(Effect.provide(services))
+      yield* settle
+
+      assert.isNull(document.querySelector("iframe[data-effect-ui-devtools]"))
+      const sessions = inspector.sessions()
+      assert.lengthOf(sessions, 1)
+      const session = sessions[0]!
+      const editor = session.instances().find((inst) => inst.path === "/Workspace/Editor[n2]")
+      assert.isDefined(editor)
+      const mounted = session.resolve(editor!.mounted!)
+      assert.strictEqual(mounted._tag, "Mounted")
+      if (mounted._tag === "Mounted") {
+        assert.deepStrictEqual(
+          (mounted.props as { readonly token?: unknown }).token,
+          { "~redacted": true }
+        )
+        assert.notInclude(JSON.stringify(mounted), token)
+      }
+
+      const before = session.entries().length
+      HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Save n1" }))
+      yield* settle
+      assert.isAbove(session.entries().length, before)
     }).pipe(Effect.scoped))
 })
