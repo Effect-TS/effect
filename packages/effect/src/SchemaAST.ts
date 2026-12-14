@@ -694,27 +694,33 @@ interface ASTNode {
   toString(): string
 }
 
-abstract class ASTNodeImpl implements ASTNode {
-  readonly [TypeId] = TypeId
+// Literal, Objects and Union each initialize their own fields so V8 sees one layout per write site.
+abstract class BaseNode {
   abstract readonly _tag: string
+
+  toString() {
+    return `<${this._tag}>`
+  }
+}
+
+abstract class ASTNodeImpl extends BaseNode implements ASTNode {
+  readonly [TypeId] = TypeId
   readonly annotations: Schema.Annotations.Annotations | undefined
   readonly checks: Checks | undefined
   readonly encoding: Encoding | undefined
   readonly context: Context | undefined
 
   constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
+    annotations?: Schema.Annotations.Annotations,
+    checks?: Checks,
+    encoding?: Encoding,
+    context?: Context
   ) {
+    super()
     this.annotations = annotations
     this.checks = checks
     this.encoding = encoding
     this.context = context
-  }
-  toString() {
-    return `<${this._tag}>`
   }
 }
 
@@ -1794,7 +1800,12 @@ export const Literal: new(
   checks?: Checks,
   encoding?: Encoding,
   context?: Context
-) => Literal = class extends ASTNodeImpl {
+) => Literal = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Literal"
   declare readonly literal: LiteralValue
 
@@ -1805,7 +1816,11 @@ export const Literal: new(
     encoding?: Encoding,
     context?: Context
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) {
       throw new Error(`A numeric literal must be finite, got ${format(literal)}`)
     }
@@ -2889,7 +2904,12 @@ export const Objects: new(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Objects = class extends ASTNodeImpl {
+) => Objects = class extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Objects"
   readonly propertySignatures: ReadonlyArray<PropertySignature>
   readonly indexSignatures: ReadonlyArray<IndexSignature>
@@ -2904,7 +2924,11 @@ export const Objects: new(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     this.propertySignatures = propertySignatures
     this.indexSignatures = indexSignatures
     this.encodingChecks = encodingChecks
@@ -3278,17 +3302,19 @@ function combineChecks(a: Checks | undefined, b: Checks | undefined): Checks | u
   return [...a, ...b]
 }
 
+const emptyChildren: ReadonlyArray<never> = []
+
 /** @internal */
 export function struct<Fields extends Schema.Struct.Fields>(
   fields: Fields,
-  checks: Checks | undefined,
+  checks?: Checks,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
   return new Objects(
     InternalRecord.ownEnumerableKeys(fields).map((key) => {
       return new PropertySignature(key, fields[key].ast)
     }),
-    [],
+    emptyChildren,
     annotations,
     checks
   )
@@ -3302,16 +3328,16 @@ export function getAST<S extends { readonly ast: AST }>(self: S): S["ast"] {
 /** @internal */
 export function tuple<Elements extends Schema.Tuple.Elements>(
   elements: Elements,
-  checks: Checks | undefined = undefined
+  checks?: Checks
 ): Arrays {
-  return new Arrays(false, elements.map((e) => e.ast), [], undefined, checks)
+  return new Arrays(false, elements.map(getAST), emptyChildren, undefined, checks)
 }
 
 /** @internal */
 export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   members: Members,
-  options: UnionOptions | undefined,
-  checks: Checks | undefined
+  options?: UnionOptions,
+  checks?: Checks
 ): Union<Members[number]["ast"]> {
   return new Union(members.map(getAST), options, undefined, checks)
 }
@@ -3453,6 +3479,15 @@ function getCandidateTypes(ast: AST): ReadonlyArray<Type> {
   }
 }
 
+function appendSentinel(out: Array<Sentinel>, key: PropertyKey, type: AST) {
+  if (isOptional(type)) return
+  if (isLiteral(type)) {
+    out.push({ key, literal: type.literal })
+  } else if (isUniqueSymbol(type)) {
+    out.push({ key, literal: type.symbol })
+  }
+}
+
 /** @internal */
 export function collectSentinels(ast: AST): ReadonlyArray<Sentinel> {
   switch (ast._tag) {
@@ -3462,31 +3497,16 @@ export function collectSentinels(ast: AST): ReadonlyArray<Sentinel> {
       const s = ast.annotations?.[InternalAnnotations.SENTINELS_ANNOTATION_KEY]
       return Array.isArray(s) ? s : []
     }
-    case "Objects":
-      return ast.propertySignatures.flatMap((ps): Array<Sentinel> => {
-        const type = ps.type
-        if (!isOptional(type)) {
-          if (isLiteral(type)) {
-            return [{ key: ps.name, literal: type.literal }]
-          }
-          if (isUniqueSymbol(type)) {
-            return [{ key: ps.name, literal: type.symbol }]
-          }
-        }
-        return []
-      })
-    case "Arrays":
-      return ast.elements.flatMap((e, i): Array<Sentinel> => {
-        if (!isOptional(e)) {
-          if (isLiteral(e)) {
-            return [{ key: i, literal: e.literal }]
-          }
-          if (isUniqueSymbol(e)) {
-            return [{ key: i, literal: e.symbol }]
-          }
-        }
-        return []
-      })
+    case "Objects": {
+      const out: Array<Sentinel> = []
+      ast.propertySignatures.forEach((ps) => appendSentinel(out, ps.name, ps.type))
+      return out
+    }
+    case "Arrays": {
+      const out: Array<Sentinel> = []
+      ast.elements.forEach((element, i) => appendSentinel(out, i, element))
+      return out
+    }
     case "Union": {
       if (ast.types.length === 0) return []
       const members = ast.types.map((type) => collectSentinels(toCandidate(type)))
@@ -3755,7 +3775,12 @@ export const Union: new<A extends AST = AST>(
   encoding?: Encoding,
   context?: Context,
   encodingChecks?: Checks
-) => Union<A> = class<A extends AST = AST> extends ASTNodeImpl {
+) => Union<A> = class<A extends AST = AST> extends BaseNode {
+  readonly [TypeId] = TypeId
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Union"
   readonly types: ReadonlyArray<A>
   readonly options: UnionOptions | undefined
@@ -3770,7 +3795,11 @@ export const Union: new<A extends AST = AST>(
     context?: Context,
     encodingChecks?: Checks
   ) {
-    super(annotations, checks, encoding, context)
+    super()
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
     this.types = types
     this.options = options
     this.encodingChecks = encodingChecks
@@ -4258,7 +4287,7 @@ export function makeFilterByGuard<T extends E, E>(
   annotations?: Schema.Annotations.Filter
 ): Filter<any> {
   return new Filter(
-    (input: E, _ast, options) => is(input) ? undefined : new SchemaIssue.InvalidValue(undefined, input, options),
+    (input: E, _ast, options) => SchemaIssue.fromBoolean(is(input), input, options),
     annotations,
     true // after a guard, we always want to abort
   )
@@ -4266,8 +4295,8 @@ export function makeFilterByGuard<T extends E, E>(
 
 /** @internal */
 export function isFinite(annotations?: Schema.Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isFinite(n),
+  return new Filter<number>(
+    (n, _, options) => SchemaIssue.fromBoolean(globalThis.Number.isFinite(n), n, options),
     {
       expected: "a finite number",
       representation: {
@@ -4338,10 +4367,10 @@ const numberToJson = new Link(
 export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annotations.Filter) {
   const copy = new globalThis.RegExp(regExp)
   const payload = { source: copy.source, flags: copy.flags }
-  return makeFilter(
-    (s: string) => {
+  return new Filter<string>(
+    (s, _, options) => {
       copy.lastIndex = 0
-      return copy.test(s)
+      return SchemaIssue.fromBoolean(copy.test(s), s, options)
     },
     {
       expected: `a string matching the RegExp ${payload.source}`,
@@ -4572,6 +4601,14 @@ export const optionalKey: <A extends AST>(ast: A) => A = setContextFlag("isOptio
 export const optional = memoize(<A extends AST>(ast: A): Union<A | Undefined> =>
   optionalKey(new Union([ast, undefined_]))
 )
+
+/** @internal */
+export function tag(inner: Literal): Literal {
+  const context = new Context(false, false, Effect.succeed(inner.literal))
+  const out = new Literal(inner.literal, undefined, undefined, undefined, context)
+  bodyOwners.set(out, inner)
+  return out
+}
 
 /** @internal */
 export const mutableKey = setContextFlag("isMutable")
