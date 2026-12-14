@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest"
-import { Effect, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
+import { Effect, Exit, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
 import { runInNewContext } from "node:vm"
 import { describe, it } from "vitest"
 import { deepStrictEqual, doesNotThrow, strictEqual, throws } from "../utils/assert.ts"
@@ -1181,6 +1181,66 @@ describe("SchemaAST", () => {
       // A missing sentinel key does not exclude: the member still owes the error.
       deepStrictEqual(index({ kind: "a" }, false), [0, 1])
       deepStrictEqual(index({ kind: "a", variant: undefined }, true), [0, 1])
+    })
+
+    it("should select candidates by several sentinels in unions of more than 30 members", () => {
+      const size = 40
+      const all = Array.from({ length: size + 1 }, (_, i) => i)
+      const schema = Schema.Union([
+        ...Array.from({ length: size }, (_, i) =>
+          Schema.Struct({
+            kind: Schema.Literal("shared"),
+            variant: Schema.Literal(`v${i}`),
+            value: Schema.String
+          })),
+        Schema.Struct({ value: Schema.String })
+      ])
+      const index = SchemaAST.getCandidateIndex(schema.ast.types)
+      const selected = index({ kind: "shared", variant: "v3" }, false)
+      deepStrictEqual(selected, [3, size])
+      strictEqual(Object.isFrozen(selected), true)
+      strictEqual(index({ variant: "v3", kind: "shared", value: "" }, false), selected)
+      // An observed key rejects the candidates it contradicts.
+      deepStrictEqual(index({ kind: "other", variant: "v3" }, false), [size])
+      deepStrictEqual(index({ kind: undefined, variant: "v3" }, false), [size])
+      // A missing key is neutral.
+      deepStrictEqual(index({ variant: "v3" }, false), [3, size])
+      deepStrictEqual(index({ kind: "shared", variant: "missing" }, false), [size])
+      deepStrictEqual(index({ kind: "shared" }, false), all)
+      deepStrictEqual(index({ kind: "shared" }, true), all)
+      deepStrictEqual(index({ value: "" }, false), [size])
+      deepStrictEqual(index({ value: "" }, true), all)
+      deepStrictEqual(index("shared", false), [])
+    })
+
+    it("should match the decoded member of a multi-sentinel union of more than 30 members", () => {
+      const schema = Schema.Union(Array.from({ length: 100 }, (_, i) =>
+        Schema.Struct({
+          kind: Schema.Literal("shared"),
+          variant: Schema.Literal(`variant${i}`),
+          value: Schema.String
+        })))
+      const decode = SchemaParser.decodeUnknownExit(schema)
+      const valid = { kind: "shared", variant: "variant42", value: "value" }
+      deepStrictEqual(decode(valid), Exit.succeed(valid))
+      strictEqual(decode({ kind: "other", variant: "variant42", value: "value" })._tag, "Failure")
+      strictEqual(decode({ kind: "shared", variant: "missing", value: "value" })._tag, "Failure")
+      strictEqual(decode({ kind: "shared", variant: "variant42", value: 1 })._tag, "Failure")
+    })
+
+    it("should decode literal unions like their members", () => {
+      const anyOf = SchemaParser.decodeUnknownExit(
+        Schema.Union([Schema.Literal("a"), Schema.Literal("b"), Schema.Literal("a")])
+      )
+      deepStrictEqual(anyOf("a"), Exit.succeed("a"))
+      deepStrictEqual(anyOf("b"), Exit.succeed("b"))
+      strictEqual(anyOf("c")._tag, "Failure")
+      const oneOf = Schema.Union([Schema.Literal("a"), Schema.Literal("b"), Schema.Literal("a")], { mode: "oneOf" })
+      const decodeOneOf = SchemaParser.decodeUnknownExit(oneOf)
+      deepStrictEqual(decodeOneOf("b"), Exit.succeed("b"))
+      strictEqual(decodeOneOf("c")._tag, "Failure")
+      // Two members accept "a".
+      throws(() => Schema.decodeUnknownSync(oneOf)("a"))
     })
   })
 

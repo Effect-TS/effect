@@ -52,6 +52,7 @@ import { effectIsExit } from "./internal/effect.ts"
 import * as InternalGraph from "./internal/graph.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
+import * as CompilerRegistry from "./internal/schema/compilerRegistry.ts"
 import * as InternalMake from "./internal/schema/make.ts"
 import * as InternalStandardSchema from "./internal/schema/standardSchema.ts"
 import * as InternalToCodec from "./internal/schema/toCodec.ts"
@@ -1219,15 +1220,21 @@ export interface Optic<out T, out Iso> extends Schema<T> {
 export class SchemaError extends Data.TaggedError("SchemaError")<{
   readonly issue: SchemaIssue.Issue
 }> {
-  readonly [SchemaErrorTypeId]: typeof SchemaErrorTypeId = SchemaErrorTypeId
   constructor(issue: SchemaIssue.Issue) {
     const stackTraceLimit = getStackTraceLimit()
     setStackTraceLimit(0)
     try {
-      super({ issue })
+      // Without arguments the base class skips its generic copy of the fields,
+      // which `toJSON` below does not use.
+      super(undefined as never)
     } finally {
       setStackTraceLimit(stackTraceLimit)
     }
+    ;(this as { issue: SchemaIssue.Issue }).issue = issue
+  }
+  // On the prototype, so that construction does not define it.
+  get [SchemaErrorTypeId](): typeof SchemaErrorTypeId {
+    return SchemaErrorTypeId
   }
   override get message() {
     return SchemaIssue.defaultFormatter(this.issue)
@@ -2338,6 +2345,163 @@ export const encodeSync: <S extends ConstraintEncoder<unknown>>(
  * @since 3.10.0
  */
 export const make: <S extends Constraint>(ast: S["ast"], options?: object) => S = InternalMake.make
+
+// -----------------------------------------------------------------------------
+// Schema kinds with a shared prototype
+// -----------------------------------------------------------------------------
+
+// The common kinds below keep their methods and `rebuild` on a prototype, so
+// that a schema carries only its data properties. `rebuild` keeps the data of
+// the rebuilt schema, as `make` does with its options.
+
+/** Schemas that wrap the schema they were derived from, as `schema`. */
+const WrapperProto = InternalMake.makeProto({
+  rebuild(this: { readonly schema: Constraint }, ast: SchemaAST.AST): Top {
+    return makeWrapper(ast, this.schema)
+  }
+})
+
+function makeWrapper<S extends Constraint>(ast: S["ast"], schema: Constraint): S {
+  const self = InternalMake.makeWithProto<S>(WrapperProto, ast)
+  ;(self as { schema?: Constraint }).schema = schema
+  return self
+}
+
+/** Schemas of a collection, such as arrays, of `value` elements. */
+const ValueProto = InternalMake.makeProto({
+  rebuild(this: { readonly value: Constraint }, ast: SchemaAST.AST): Top {
+    return makeValue(ast, this.value)
+  }
+})
+
+function makeValue<S extends Constraint>(ast: S["ast"], value: Constraint): S {
+  const self = InternalMake.makeWithProto<S>(ValueProto, ast)
+  ;(self as { value?: Constraint }).value = value
+  return self
+}
+
+const RecordProto = InternalMake.makeProto({
+  rebuild(this: $Record<Record.Key, Constraint>, ast: SchemaAST.Objects): Top {
+    return makeRecord(ast, this.key, this.value)
+  }
+})
+
+function makeRecord<Key extends Record.Key, Value extends Constraint>(
+  ast: SchemaAST.Objects,
+  key: Key,
+  value: Value
+): $Record<Key, Value> {
+  const self = InternalMake.makeWithProto<$Record<Key, Value>>(RecordProto, ast)
+  ;(self as Mutable<$Record<Key, Value>>).key = key
+  ;(self as Mutable<$Record<Key, Value>>).value = value
+  return self
+}
+
+const LiteralProto = InternalMake.makeProto({
+  transform(this: Literal<SchemaAST.LiteralValue>, to: SchemaAST.LiteralValue) {
+    const literal = this.literal
+    return this.pipe(decodeTo(Literal(to), {
+      decode: SchemaGetter.transform(() => to),
+      encode: SchemaGetter.transform(() => literal)
+    }))
+  },
+  rebuild(this: Literal<SchemaAST.LiteralValue>, ast: SchemaAST.Literal): Top {
+    return makeLiteral(ast, this.literal)
+  }
+})
+
+function makeLiteral<L extends SchemaAST.LiteralValue>(ast: SchemaAST.Literal, literal: L): Literal<L> {
+  const self = InternalMake.makeWithProto<Literal<L>>(LiteralProto, ast)
+  ;(self as Mutable<Literal<L>>).literal = literal
+  return self
+}
+
+const LiteralsMembers = globalThis.Symbol()
+
+/**
+ * The members of a `Literals` schema, created on first use from the literal
+ * nodes of its union. Rebuilt schemas share them, as they share `members`.
+ */
+class LiteralsMembersCell {
+  readonly types: ReadonlyArray<SchemaAST.Literal>
+  members: ReadonlyArray<Literal<SchemaAST.LiteralValue>> | undefined = undefined
+  constructor(types: ReadonlyArray<SchemaAST.Literal>) {
+    this.types = types
+  }
+  get(): ReadonlyArray<Literal<SchemaAST.LiteralValue>> {
+    return this.members ??= this.types.map((ast) => makeLiteral(ast, ast.literal))
+  }
+}
+
+const LiteralsProto = InternalMake.makeProto({
+  get members(): ReadonlyArray<Literal<SchemaAST.LiteralValue>> {
+    return ((this as any)[LiteralsMembers] as LiteralsMembersCell).get()
+  },
+  mapMembers(
+    this: Literals<ReadonlyArray<SchemaAST.LiteralValue>>,
+    f: (members: ReadonlyArray<Literal<SchemaAST.LiteralValue>>) => ReadonlyArray<Constraint>
+  ): Union<ReadonlyArray<Constraint>> {
+    return Union(f(this.members))
+  },
+  pick(literals: ReadonlyArray<SchemaAST.LiteralValue>): Literals<ReadonlyArray<SchemaAST.LiteralValue>> {
+    return Literals(literals)
+  },
+  transform(
+    this: Literals<ReadonlyArray<SchemaAST.LiteralValue>>,
+    to: ReadonlyArray<SchemaAST.LiteralValue>
+  ): Union<ReadonlyArray<Constraint>> {
+    return Union(this.members.map((member, index) => member.transform(to[index])))
+  },
+  rebuild(this: Literals<ReadonlyArray<SchemaAST.LiteralValue>>, ast: SchemaAST.Union<SchemaAST.Literal>): Top {
+    return makeLiterals(ast, this.literals, (this as any)[LiteralsMembers])
+  }
+})
+
+function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
+  ast: SchemaAST.Union<SchemaAST.Literal>,
+  literals: L,
+  members: LiteralsMembersCell
+): Literals<L> {
+  const self = InternalMake.makeWithProto<Literals<L>>(LiteralsProto, ast)
+  ;(self as Mutable<Literals<L>>).literals = literals
+  ;(self as any)[LiteralsMembers] = members
+  return self
+}
+
+const LazySchema = globalThis.Symbol()
+
+/**
+ * The `schema` of a kind that derives it on first use. Rebuilt schemas share
+ * it, as they share `schema`.
+ */
+class LazySchemaCell<A> {
+  readonly source: A
+  readonly derive: (source: A) => Constraint
+  schema: Constraint | undefined = undefined
+  constructor(source: A, derive: (source: A) => Constraint) {
+    this.source = source
+    this.derive = derive
+  }
+  get(): Constraint {
+    return this.schema ??= this.derive(this.source)
+  }
+}
+
+/** Schemas such as `optional(S)`, whose `schema`, `UndefinedOr(S)`, is lazy. */
+const LazyWrapperProto = InternalMake.makeProto({
+  get schema(): Constraint {
+    return ((this as any)[LazySchema] as LazySchemaCell<unknown>).get()
+  },
+  rebuild(ast: SchemaAST.AST): Top {
+    return makeLazyWrapper(ast, (this as any)[LazySchema])
+  }
+})
+
+function makeLazyWrapper<S extends Constraint>(ast: S["ast"], cell: LazySchemaCell<any>): S {
+  const self = InternalMake.makeWithProto<S>(LazyWrapperProto, ast)
+  ;(self as any)[LazySchema] = cell
+  return self
+}
 /**
  * Checks whether a value is a `Schema`.
  *
@@ -2404,7 +2568,7 @@ interface optionalKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const optionalKey: optionalKeyLambda = Struct_.lambda<optionalKeyLambda>((schema) =>
-  make(SchemaAST.optionalKey(schema.ast), { schema })
+  makeWrapper(SchemaAST.optionalKey(schema.ast), schema)
 )
 interface requiredKeyLambda extends Lambda {
   <S extends Constraint>(self: optionalKey<S>): S
@@ -2468,10 +2632,15 @@ interface optionalLambda extends Lambda {
  * @category combinators
  * @since 3.10.0
  */
-export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) => {
-  const schema = UndefinedOr(self)
-  return make(SchemaAST.optional(self.ast), { schema })
-})
+export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) =>
+  // `SchemaAST.optional` builds the union node itself, so `schema` is only
+  // needed on access.
+  makeLazyWrapper(SchemaAST.optional(self.ast), new LazySchemaCell(self, deriveUndefinedOr))
+)
+
+function deriveUndefinedOr(self: Constraint): Constraint {
+  return UndefinedOr(self)
+}
 interface requiredLambda extends Lambda {
   <S extends Constraint>(self: optional<S>): S
   readonly "~lambda.out": this["~lambda.in"] extends optional<Constraint> ? this["~lambda.in"]["schema"]["members"][0]
@@ -2535,7 +2704,7 @@ interface mutableKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const mutableKey: mutableKeyLambda = Struct_.lambda<mutableKeyLambda>((schema) =>
-  make(SchemaAST.mutableKey(schema.ast), { schema })
+  makeWrapper(SchemaAST.mutableKey(schema.ast), schema)
 )
 interface readonlyKeyLambda extends Lambda {
   <S extends Constraint>(self: mutableKey<S>): S
@@ -2596,7 +2765,7 @@ interface toTypeLambda extends Lambda {
  * @since 4.0.0
  */
 export const toType: toTypeLambda = Struct_.lambda<toTypeLambda>((schema) =>
-  make(SchemaAST.toType(schema.ast), { schema })
+  makeWrapper(SchemaAST.toType(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link toEncoded}.
@@ -2639,7 +2808,7 @@ interface toEncodedLambda extends Lambda {
  * @since 4.0.0
  */
 export const toEncoded: toEncodedLambda = Struct_.lambda<toEncodedLambda>((schema) =>
-  make(SchemaAST.toEncoded(schema.ast), { schema })
+  makeWrapper(SchemaAST.toEncoded(schema.ast), schema)
 )
 const FlipTypeId = "~effect/Schema/flip"
 /**
@@ -2741,16 +2910,7 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  const out = make<Literal<L>>(new SchemaAST.Literal(literal), {
-    literal,
-    transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
-      return out.pipe(decodeTo(Literal(to), {
-        decode: SchemaGetter.transform(() => to),
-        encode: SchemaGetter.transform(() => literal)
-      }))
-    }
-  })
-  return out
+  return makeLiteral(new SchemaAST.Literal(literal), literal)
 }
 /**
  * Namespace for {@link TemplateLiteral} helper types.
@@ -3551,20 +3711,26 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
   ): Struct<Simplify<Readonly<To>>>
 }
 
+const StructProto = InternalMake.makeProto({
+  mapFields(
+    this: Struct<Struct.Fields>,
+    f: (fields: Struct.Fields) => Struct.Fields,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Struct<Struct.Fields> {
+    const fields = f(this.fields)
+    return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
+  },
+  rebuild(this: Struct<Struct.Fields>, ast: SchemaAST.Objects): Struct<Struct.Fields> {
+    return makeStruct(ast, this.fields)
+  }
+})
+
 function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return make(ast, {
-    fields,
-    mapFields<To extends Struct.Fields>(
-      this: Struct<Fields>,
-      f: (fields: Fields) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Struct<To> {
-      const fields = f(this.fields)
-      return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
-    }
-  })
+  const self = InternalMake.makeWithProto<Struct<Fields>>(StructProto, ast)
+  ;(self as Mutable<Struct<Fields>>).fields = fields
+  return self
 }
 /**
  * Defines a struct schema from a map of field schemas.
@@ -4044,7 +4210,7 @@ export function Record<Key extends Record.Key, Value extends Constraint>(
   key: Key,
   value: Value
 ): $Record<Key, Value> {
-  return make(SchemaAST.record(key.ast, value.ast), { key, value })
+  return makeRecord(SchemaAST.record(key.ast, value.ast), key, value)
 }
 /**
  * Namespace for `StructWithRest` type utilities.
@@ -4446,20 +4612,26 @@ export interface Tuple<Elements extends Tuple.Elements> extends
   ): Tuple<Simplify<Readonly<To>>>
 }
 
+const TupleProto = InternalMake.makeProto({
+  mapElements(
+    this: Tuple<Tuple.Elements>,
+    f: (elements: Tuple.Elements) => Tuple.Elements,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Tuple<Tuple.Elements> {
+    const elements = f(this.elements)
+    return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
+  },
+  rebuild(this: Tuple<Tuple.Elements>, ast: SchemaAST.Arrays): Tuple<Tuple.Elements> {
+    return makeTuple(ast, this.elements)
+  }
+})
+
 function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return make(ast, {
-    elements,
-    mapElements<To extends Tuple.Elements>(
-      this: Tuple<Elements>,
-      f: (elements: Elements) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Tuple<Simplify<Readonly<To>>> {
-      const elements = f(this.elements)
-      return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
-    }
-  })
+  const self = InternalMake.makeWithProto<Tuple<Elements>>(TupleProto, ast)
+  ;(self as Mutable<Tuple<Elements>>).elements = elements
+  return self
 }
 /**
  * Defines a tuple schema from a fixed-length tuple of element schemas.
@@ -4705,7 +4877,7 @@ interface ArrayLambda extends Lambda {
  * @since 4.0.0
  */
 const ArraySchema: ArrayLambda = Struct_.lambda<ArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [], [schema.ast]), { value: schema })
+  makeValue(new SchemaAST.Arrays(false, [], [schema.ast]), schema)
 )
 export {
   /**
@@ -4786,7 +4958,7 @@ interface NonEmptyArrayLambda extends Lambda {
  * @since 3.10.0
  */
 export const NonEmptyArray: NonEmptyArrayLambda = Struct_.lambda<NonEmptyArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), { value: schema })
+  makeValue(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), schema)
 )
 /**
  * Type-level representation returned by {@link ArrayEnsure}.
@@ -4928,7 +5100,7 @@ interface mutableLambda extends Lambda {
  * @since 3.10.0
  */
 export const mutable: mutableLambda = Struct_.lambda<mutableLambda>((schema) =>
-  make(SchemaAST.mutable(schema.ast), { schema })
+  makeWrapper(SchemaAST.mutable(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link Union}.
@@ -4976,26 +5148,32 @@ export interface Union<Members extends ReadonlyArray<Constraint>> extends
   ): Union<Simplify<Readonly<To>>>
 }
 
+const UnionProto = InternalMake.makeProto({
+  mapMembers(
+    this: Union<ReadonlyArray<Constraint>>,
+    f: (members: ReadonlyArray<Constraint>) => ReadonlyArray<Constraint>,
+    options?: {
+      readonly unsafePreserveChecks?: boolean | undefined
+    } | undefined
+  ): Union<ReadonlyArray<Constraint>> {
+    const members = f(this.members)
+    return makeUnion(
+      SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
+      members
+    )
+  },
+  rebuild(this: Union<ReadonlyArray<Constraint>>, ast: SchemaAST.Union): Union<ReadonlyArray<Constraint>> {
+    return makeUnion(ast, this.members)
+  }
+})
+
 function makeUnion<Members extends ReadonlyArray<Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
   members: Members
 ): Union<Members> {
-  return make(ast, {
-    members,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Union<Members>,
-      f: (members: Members) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Union<Simplify<Readonly<To>>> {
-      const members = f(this.members)
-      return makeUnion(
-        SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
-        members
-      )
-    }
-  })
+  const self = InternalMake.makeWithProto<Union<Members>>(UnionProto, ast)
+  ;(self as Mutable<Union<Members>>).members = members
+  return self
 }
 /**
  * Creates a union schema from a fixed-length tuple of member schemas. Members
@@ -5089,25 +5267,9 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
  * @since 4.0.0
  */
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
-  const members = literals.map(Literal) as { readonly [K in keyof L]: Literal<L[K]> }
-  return make(SchemaAST.union(members, undefined, undefined), {
-    literals,
-    members,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Literals<L>,
-      f: (members: Literals<L>["members"]) => To
-    ): Union<Simplify<Readonly<To>>> {
-      return Union(f(this.members))
-    },
-    pick<const L2 extends ReadonlyArray<L[number]>>(literals: L2): Literals<L2> {
-      return Literals(literals)
-    },
-    transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
-      to: L2
-    ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
-      return Union(members.map((member, index) => member.transform(to[index]))) as any
-    }
-  })
+  // The member schemas are created on first use of `members`.
+  const types = literals.map((literal) => new SchemaAST.Literal(literal))
+  return makeLiterals(new SchemaAST.Union(types), literals, new LiteralsMembersCell(types))
 }
 /**
  * Type-level representation returned by {@link NullOr}.
@@ -6002,7 +6164,7 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
   defaultValue: Effect.Effect<S["~type.make.in"], SchemaIssue.Issue>
 ) {
   return (schema: S): withConstructorDefault<S> =>
-    make(SchemaAST.withConstructorDefault(schema.ast, defaultValue), { schema })
+    makeWrapper(SchemaAST.withConstructorDefault(schema.ast, defaultValue), schema)
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultKey}.
@@ -6282,7 +6444,16 @@ export interface tag<Tag extends SchemaAST.LiteralValue> extends withConstructor
  * @since 3.10.0
  */
 export function tag<Tag extends SchemaAST.LiteralValue>(literal: Tag): tag<Tag> {
-  return Literal(literal).pipe(withConstructorDefault(Effect.succeed(literal)))
+  // The node `withConstructorDefault` would derive from `Literal(literal)`. The
+  // `Literal` schema itself is created on first use of `schema`.
+  const ast = new SchemaAST.Literal(
+    literal,
+    undefined,
+    undefined,
+    undefined,
+    new SchemaAST.Context(false, false, Effect.succeed(literal))
+  )
+  return makeLazyWrapper(ast, new LazySchemaCell(literal, Literal))
 }
 /**
  * Creates a literal `_tag` schema that is omitted from encoded output.
@@ -9569,16 +9740,22 @@ export const RegExp: RegExp = instanceOf(
           flags: String
         }),
         SchemaTransformation.transformEffect({
-          decode: (e, options) =>
-            Effect.try({
-              try: () => new globalThis.RegExp(e.source, e.flags),
-              catch: () =>
+          decode: (e, options) => {
+            // Eager, so that the parser stays synchronous.
+            let regExp: globalThis.RegExp
+            try {
+              regExp = new globalThis.RegExp(e.source, e.flags)
+            } catch {
+              return Effect.fail(
                 new SchemaIssue.InvalidValue(
                   { expected: "valid RegExp source and flags" },
                   e,
                   options
                 )
-            }),
+              )
+            }
+            return Effect.succeed(regExp)
+          },
           encode: (regExp) =>
             Effect.succeed({
               source: regExp.source,
@@ -17344,6 +17521,12 @@ function makeClass<
 ): any {
   const getClassSchema = getClassSchemaFactory(struct, identifier, annotations)
   const ClassTypeId = getClassTypeId(identifier) // HMR support
+  // `getClassSchema` returns one schema for every caller, so one adapter serves
+  // while the registry keeps the entry it resolved, like `make`, which resolves
+  // its entry on every call.
+  let makeOption: ((input: unknown, options?: MakeOptions) => Option_.Option<unknown>) | undefined
+  let makeOptionAST: SchemaAST.AST | undefined
+  let makeOptionEntry: CompilerRegistry.Entry | undefined
 
   const out = class extends Inherited {
     constructor(...[input, options]: ReadonlyArray<any>) {
@@ -17384,7 +17567,13 @@ function makeClass<
       )
     }
     static makeOption(input: S["~type.make.in"], options?: MakeOptions): Option_.Option<Self> {
-      return SchemaParser.makeOption(getClassSchema(this) as any)(input ?? {}, options) as any
+      const schema = getClassSchema(this)
+      const entry = CompilerRegistry.resolve(makeOptionAST ??= SchemaAST.toType(schema.ast))
+      if (makeOption === undefined || entry !== makeOptionEntry) {
+        makeOptionEntry = entry
+        makeOption = SchemaParser.makeOption(schema as any)
+      }
+      return makeOption(input ?? {}, options) as any
     }
     static makeEffect(input: S["~type.make.in"], options?: MakeOptions): Effect.Effect<Self, SchemaIssue.Issue> {
       return (getClassSchema(this) as any).makeEffect(input ?? {}, options)
@@ -17471,6 +17660,8 @@ function getClassSchemaFactory<S extends Constraint>(
     const isClassValue: Predicate.Predicate<unknown> = (input) =>
       input instanceof self || Predicate.hasProperty(input, ClassTypeId)
     const transformation = getClassTransformation(self)
+    // Constructors read the descriptor on every call: keep the last one.
+    let descriptor: SchemaAST.ConstructorDescriptor | undefined
     const to = make<declareConstructor<Self, S["Encoded"], readonly [S]>>(
       new SchemaAST.Declaration(
         [from.ast],
@@ -17483,10 +17674,11 @@ function getClassSchemaFactory<S extends Constraint>(
           identifier,
           [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: (
             [from]: readonly [SchemaAST.AST]
-          ): SchemaAST.ConstructorDescriptor => ({
-            isConstructed: isClassValue,
-            link: new SchemaAST.Link(from, transformation)
-          }),
+          ): SchemaAST.ConstructorDescriptor =>
+            descriptor !== undefined && descriptor.link.to === from ? descriptor : descriptor = {
+              isConstructed: isClassValue,
+              link: new SchemaAST.Link(from, transformation)
+            },
           toCodec: ([from]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
             new SchemaAST.Link(from.ast, transformation),
           toEquivalence: ([from]: readonly [Equivalence.Equivalence<S["Type"]>]) => from,

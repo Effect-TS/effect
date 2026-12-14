@@ -58,3 +58,27 @@ export function make<S extends Schema.Constraint>(ast: S["ast"], options?: objec
   self.ast = ast
   return self
 }
+
+/**
+ * Creates a prototype for one kind of schema. It inherits the schema protocol
+ * and adds `properties`, whose methods are shared by every schema of the kind.
+ * The kind must provide `rebuild`, since its schemas carry no rebuild options.
+ *
+ * @internal
+ */
+export function makeProto<P extends { readonly rebuild: Function }>(properties: P): P {
+  return Object.setPrototypeOf(properties, SchemaProto)
+}
+
+/**
+ * Creates a schema with a prototype from {@link makeProto}. The caller assigns
+ * the kind's data properties, in a fixed order, to the returned schema.
+ *
+ * @internal
+ */
+export function makeWithProto<S extends Schema.Constraint>(proto: object, ast: S["ast"]): S {
+  function Schema() {}
+  const self = Object.setPrototypeOf(Schema, proto)
+  self.ast = ast
+  return self
+}
