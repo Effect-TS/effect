@@ -1,5 +1,5 @@
 import * as HtmlSubscription from "../../html/HtmlSubscription.ts"
-import { composedParent, isElement, isHTMLElement, perDocument, saved } from "./dom.ts"
+import { composedParent, fence, isElement, isHTMLElement, perDocument, saved } from "./dom.ts"
 
 // A dialog drawn in place, with `topLayer: false`, is never modal.
 export const modalOf = (props: {
@@ -51,8 +51,12 @@ const within = (outer: Node, node: Node | null): boolean => {
 // `timer` and `marquee` are left out, as their implicit `aria-live` is off.
 const exposed = "[aria-live],[role=\"alert\"],[role=\"status\"],[role=\"log\"],output,[data-effect-ui-devtools]"
 
-// A trap-focus layer above an inert layer hides the underlying popup with
-// `aria-hidden`, so it still receives presses. The page outside stays inert.
+const frames = "iframe,frame,object,embed"
+
+// Everything outside is hidden with `aria-hidden`, not `inert`, as changing
+// `inert` restyles the whole subtree. Below the `inert` layer, the blocker takes
+// presses, `blocks` and `fence` keep focus out, and only frames and popovers
+// opening above the blocker are `inert`.
 const hide = (
   { also, inside }: Layer,
   inert: Element | undefined,
@@ -71,6 +75,8 @@ const hide = (
     if (before === null) element.removeAttribute(name)
     else element.setAttribute(name, before)
   }
+  let fenced = new Set<Element>()
+  const raised = new Set<HTMLElement>()
   let keep = new Set<Node>()
   let stops = new Set<Node>()
   let shadows: Array<ShadowRoot> = []
@@ -98,6 +104,7 @@ const hide = (
     ;[inside, ...also, ...kept].forEach(stop)
     roots.forEach((root) => root.querySelectorAll(exposed).forEach(stop))
     const next = new Map<Element, string>()
+    const nextFenced = new Set<Element>()
     const walk = (parent: ParentNode) => {
       // A walked host's light children show through its slots, so they take
       // the marks of where they are slotted, in the flat tree.
@@ -106,12 +113,13 @@ const hide = (
         if (child.localName === "script") continue
         if (!keep.has(child)) {
           if (host) continue
-          // `inert` applies to HTML elements only, so the others are hidden,
-          // and `blocks` covers their focus.
-          next.set(
-            child,
-            inertFor(child) && isHTMLElement(child) ? "inert" : "aria-hidden"
-          )
+          if (!inertFor(child)) next.set(child, "aria-hidden")
+          else if (isHTMLElement(child) && child.matches(frames)) next.set(child, "inert")
+          else {
+            next.set(child, "aria-hidden")
+            nextFenced.add(child)
+            child.querySelectorAll(frames).forEach((frame) => next.set(frame, "inert"))
+          }
         } else if (!stops.has(child)) walk(child)
       }
     }
@@ -119,6 +127,9 @@ const hide = (
     for (const [element, mark] of marks) {
       if (next.get(element) !== mark[0]) unmark(element, mark)
     }
+    fenced.forEach((element) => nextFenced.has(element) || element.removeAttribute(fence))
+    nextFenced.forEach((element) => fenced.has(element) || element.setAttribute(fence, ""))
+    fenced = nextFenced
     for (const [element, name] of next) {
       if (marks.has(element) || element.hasAttribute("inert")) continue
       const before = element.getAttribute(name)
@@ -134,8 +145,9 @@ const hide = (
       })
     )
   }
-  // Only a change beside a kept path, a marked element moving, a live region
-  // arriving, or an element gaining or losing a live role can change the marks.
+  // Only a change beside a kept path, a marked element moving, a live region or
+  // frame arriving, or an element gaining or losing a live role can change the
+  // marks.
   const sync = (records: ReadonlyArray<MutationRecord>) => {
     if (
       records.some(({ addedNodes, target, type }) =>
@@ -144,8 +156,8 @@ const hide = (
           keep.has(target) && !stops.has(target) ||
           Array.from(addedNodes).some((node) =>
             isElement(node) &&
-            (marks.has(node) || node.matches(exposed) ||
-              node.querySelector(exposed) !== null)
+            (marks.has(node) || node.matches(`${exposed},${frames}`) ||
+              node.querySelector(`${exposed},${frames}`) !== null)
           )
       )
     ) mark()
@@ -162,28 +174,44 @@ const hide = (
     }
     return parent
   }
+  const blocks = (target: Node): boolean => {
+    sync(observer.takeRecords())
+    // Keep walking past the first kept ancestor: an enclosing live region
+    // may allow focus throughout its subtree.
+    let at: Node | null = null
+    for (
+      let node: Node | null = target, child = target;
+      node !== null;
+      child = node, node = flatParent(node)
+    ) {
+      if (stops.has(node)) return false
+      if (keep.has(node)) at ??= child
+    }
+    // Focus on `body` is no focus at all.
+    return at !== body && isElement(at) && inertFor(at)
+  }
+  const onBeforeToggle = (event: Event) => {
+    const target = event.target
+    if (!isHTMLElement(target)) return
+    if ((event as ToggleEvent).newState !== "open") {
+      if (raised.delete(target)) target.inert = false
+    } else if (!target.inert && !keep.has(target) && blocks(target)) {
+      raised.add(target)
+      target.inert = true
+    }
+  }
+  const document = inside.ownerDocument
+  document.addEventListener("beforetoggle", onBeforeToggle, true)
   mark()
   return {
     undo: () => {
       observer.disconnect()
+      document.removeEventListener("beforetoggle", onBeforeToggle, true)
+      raised.forEach((element) => (element.inert = false))
+      fenced.forEach((element) => element.removeAttribute(fence))
       marks.forEach((mark, element) => unmark(element, mark))
     },
-    blocks: (target) => {
-      sync(observer.takeRecords())
-      // Keep walking past the first kept ancestor: an enclosing live region
-      // may allow focus throughout its subtree.
-      let at: Node | null = null
-      for (
-        let node: Node | null = target, child = target;
-        node !== null;
-        child = node, node = flatParent(node)
-      ) {
-        if (stops.has(node)) return false
-        if (keep.has(node)) at ??= child
-      }
-      // Focus on `body` is no focus at all.
-      return at !== body && isElement(at) && inertFor(at)
-    }
+    blocks
   }
 }
 
@@ -241,9 +269,7 @@ export const hideOthers = (
   }
 }
 
-// Whether focus on `target` escapes the inert page behind `inside`: on an
-// SVG element, an element added this task, or an ancestor of `inside` that
-// can't be inert without disabling the dialog too.
+// Whether focus on `target` is on the page behind `inside`.
 export const blocked = (inside: Element, target: Node): boolean => {
   const stack = stackOf(inside.ownerDocument)
   return stack.marked[1]?.inside === inside &&
