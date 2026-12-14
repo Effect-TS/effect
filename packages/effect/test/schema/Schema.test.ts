@@ -376,12 +376,13 @@ Missing key
       strictEqual(copy.members, schema.members)
     })
 
-    it("keeps a replacement local to the schema", () => {
-      const schema = Schema.Literals([0, 1])
-      const replacement = [Schema.Literal(2)]
-      Object.assign(schema, { members: replacement })
-      strictEqual(schema.members, replacement)
-      strictEqual(schema.annotate({}).members[0].literal, 0)
+    it("rebuilds with the original literal members through a subclass", () => {
+      const original = Schema.Literals([0, 1])
+      class Derived extends original {
+        static override readonly members = Schema.Literals([0, 1]).members
+      }
+      assert.notStrictEqual(Derived.members, original.members)
+      strictEqual(Derived.annotate({}).members, original.members)
     })
 
     it("uses the original members in a detached transform", () => {
@@ -399,7 +400,8 @@ Missing key
       strictEqual(rebuilt.literals, original.literals)
       strictEqual(rebuilt.members, original.members)
       strictEqual(rebuilt.mapMembers((members) => members).members, original.members)
-      deepStrictEqual(rebuilt.pick([1]).literals, [1])
+      const pick = rebuilt.pick
+      deepStrictEqual(pick([1]).literals, [1])
       const transform = rebuilt.transform
       strictEqual(Schema.decodeUnknownSync(transform(["a", "b"]))(1), "b")
     })
@@ -10439,7 +10441,14 @@ pointed message
         assertTrue(Object.hasOwn(schema.cases, "__proto__"))
         strictEqual(schema.cases["__proto__"], member)
         assertTrue(Object.hasOwn(schema.guards, "__proto__"))
-        assertTrue(schema.guards["__proto__"]({ event: "__proto__", value: "a" }))
+        const value = { event: "__proto__", value: "a" } as const
+        assertTrue(schema.guards["__proto__"](value))
+        strictEqual(schema.matchOrElse(value, {}, () => "fallback"), "fallback")
+        strictEqual(schema.match({ ["__proto__"]: (x) => x.value })(value), "a")
+        throws(
+          () => Schema.Union([member, member]).pipe(Schema.toTaggedUnion("event")),
+          "Duplicate discriminant: __proto__"
+        )
       })
 
       it("should augment a union of classes", () => {
@@ -10461,6 +10470,13 @@ pointed message
     })
 
     describe("TaggedUnion", () => {
+      it("keeps the public case key when a field overrides the tag", () => {
+        const schema = Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") } })
+        deepStrictEqual(Object.keys(schema.cases), ["Original"])
+        deepStrictEqual(Object.keys(schema.guards), ["Override"])
+        deepStrictEqual(Schema.decodeUnknownSync(schema)({ _tag: "Override" }), { _tag: "Override" })
+      })
+
       it("should create a tagged union", () => {
         const schema = Schema.TaggedUnion({
           A: { a: Schema.String },

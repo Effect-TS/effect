@@ -370,7 +370,7 @@ function acceptsNull(ast: SchemaAST.AST): boolean {
     case "Unknown":
     case "Any":
     case "Declaration":
-      return SchemaParser.is(InternalMake.makeSchema(SchemaAST.replaceContext(encoded, undefined)))(null)
+      return SchemaParser._is(SchemaAST.replaceContext(encoded, undefined))(null)
   }
   return false
 }

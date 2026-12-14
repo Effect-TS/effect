@@ -5061,29 +5061,27 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
  */
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
   const members = literals.map(Literal) as Literals<L>["members"]
-  return InternalMake.makeLiterals<L>(SchemaAST.union(members, undefined, undefined), {
-    literals,
-    members,
-    mapMembers: literalsMethods.mapMembers,
-    pick: literalsMethods.pick,
-    transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
-      to: L2
-    ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
-      return Union(members.map((member, index) => member.transform(to[index]))) as any
-    }
-  })
+  return InternalMake.makeSchema(
+    SchemaAST.union(members, undefined, undefined),
+    {
+      literals,
+      members,
+      mapMembers: mapLiterals,
+      pick: Literals,
+      transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
+        to: L2
+      ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
+        return Union(members.map((member, index) => member.transform(to[index]))) as any
+      }
+    } satisfies Pick<Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
+  )
 }
 
-const literalsMethods = {
-  mapMembers<L extends ReadonlyArray<SchemaAST.LiteralValue>, To extends ReadonlyArray<Constraint>>(
-    this: Literals<L>,
-    f: (members: Literals<L>["members"]) => To
-  ): Union<Simplify<Readonly<To>>> {
-    return Union(f(this.members))
-  },
-  pick<const L2 extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L2): Literals<L2> {
-    return Literals(literals)
-  }
+function mapLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>, To extends ReadonlyArray<Constraint>>(
+  this: Literals<L>,
+  f: (members: Literals<L>["members"]) => To
+): Union<Simplify<Readonly<To>>> {
+  return Union(f(this.members))
 }
 
 /**
@@ -6487,7 +6485,6 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
 function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArray<Constraint>) {
   const cases: Record<PropertyKey, unknown> = {}
   const discriminants: Array<PropertyKey> = []
-  const discriminantKeys = new Set<string | symbol>()
   const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
   const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: { readonly [K in Tag]: PropertyKey }) =>
     keys.includes(value[tag])
@@ -6510,11 +6507,9 @@ function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArr
     if (sentinels.length > 0) {
       const literal = sentinels.find((s) => s.key === tag)?.literal
       if (Predicate.isPropertyKey(literal)) {
-        const key = typeof literal === "number" ? globalThis.String(literal) : literal
-        if (discriminantKeys.has(key)) {
+        if (Object.hasOwn(cases, literal)) {
           throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
         }
-        discriminantKeys.add(key)
         discriminants.push(literal)
         InternalRecord.assignProperty(cases, literal, schema)
         InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
@@ -6529,16 +6524,10 @@ function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArr
     if (arguments.length === 1) {
       const cases = arguments[0]
       return function(value: any) {
-        const key = value[tag]
-        const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-        return handler(value)
+        return matchTag(value, tag, cases)
       }
     }
-    const value = arguments[0]
-    const cases = arguments[1]
-    const key = value[tag]
-    const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-    return handler(value)
+    return matchTag(arguments[0], tag, arguments[1])
   }
 
   function matchOrElse() {
@@ -6546,18 +6535,17 @@ function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArr
       const cases = arguments[0]
       const orElse = arguments[1]
       return function(value: any) {
-        const key = value[tag]
-        const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-        return handler(value)
+        return matchTag(value, tag, cases, orElse)
       }
     }
-    const value = arguments[0]
-    const cases = arguments[1]
-    const orElse = arguments[2]
-    const key = value[tag]
-    const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-    return handler(value)
+    return matchTag(arguments[0], tag, arguments[1], arguments[2])
   }
+}
+
+function matchTag(value: any, tag: PropertyKey, cases: Record<PropertyKey, any>, orElse?: (value: any) => any) {
+  const key = value[tag]
+  const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
+  return handler(value)
 }
 /**
  * Type-level representation returned by {@link TaggedUnion}.
@@ -17371,13 +17359,13 @@ function makeClass<
         schema: Struct.Fields | Struct<Struct.Fields>,
         annotations?: Annotations.Declaration<any, readonly [any]>
       ) => {
-        const extension = isStruct(schema)
-        const fields = { ...struct.fields, ...(extension ? schema.fields : schema) }
+        const isStructExtension = isStruct(schema)
+        const fields = { ...struct.fields, ...(isStructExtension ? schema.fields : schema) }
         const ast = SchemaAST.struct(fields, struct.ast.checks, { identifier })
         return makeClass(
           this,
           identifier,
-          InternalMake.makeStruct(extension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
+          InternalMake.makeStruct(isStructExtension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
           annotations,
           proto
         )

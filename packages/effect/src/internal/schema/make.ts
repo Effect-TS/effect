@@ -104,20 +104,6 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   return finish(self, ast, self, makeLiteral)
 }
 
-/** @internal */
-export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
-  ast: SchemaAST.Union<SchemaAST.Literal>,
-  options: Pick<Schema.Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
-): Schema.Literals<L> {
-  const self = createSchema(RebuildProto)
-  self.literals = options.literals
-  self.members = options.members
-  self.mapMembers = options.mapMembers
-  self.pick = options.pick
-  self.transform = options.transform
-  return finish(self, ast, options, makeLiterals)
-}
-
 function mapFields<Fields extends Schema.Struct.Fields, To extends Schema.Struct.Fields>(
   this: Schema.Struct<Fields>,
   f: (fields: Fields) => To,
