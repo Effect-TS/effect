@@ -2485,10 +2485,13 @@ interface optionalLambda extends Lambda {
  */
 export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) => {
   const ast = SchemaAST.optional(self.ast)
-  // Removing the key context recovers the original union without rebuilding it.
-  const schema = InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), [self, Undefined] as const)
-  return InternalMake.makeWrapper(ast, schema)
+  return InternalMake.makeLazyWrapper(ast, { ast, input: self, make: makeOptionalUnion, value: undefined })
 })
+
+function makeOptionalUnion(ast: SchemaAST.Union, self: Constraint): UndefinedOr<Constraint> {
+  return InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), [self, Undefined] as const)
+}
+
 interface requiredLambda extends Lambda {
   <S extends Constraint>(self: optional<S>): S
   readonly "~lambda.out": this["~lambda.in"] extends optional<Constraint> ? this["~lambda.in"]["schema"]["members"][0]
@@ -2758,7 +2761,11 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  const out = InternalMake.makeLiteral<L>(new SchemaAST.Literal(literal), {
+  return makeLiteral(new SchemaAST.Literal(literal), literal)
+}
+
+function makeLiteral<L extends SchemaAST.LiteralValue>(ast: SchemaAST.Literal, literal: L): Literal<L> {
+  const out = InternalMake.makeLiteral<L>(ast, {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -6254,7 +6261,13 @@ export interface tag<Tag extends SchemaAST.LiteralValue> extends withConstructor
  * @since 3.10.0
  */
 export function tag<Tag extends SchemaAST.LiteralValue>(literal: Tag): tag<Tag> {
-  return Literal(literal).pipe(withConstructorDefault(Effect.succeed(literal)))
+  const inner = new SchemaAST.Literal(literal)
+  return InternalMake.makeLazyWrapper(SchemaAST.tag(inner), {
+    ast: inner,
+    input: literal,
+    make: makeLiteral,
+    value: undefined
+  })
 }
 /**
  * Creates a literal `_tag` schema that is omitted from encoded output.

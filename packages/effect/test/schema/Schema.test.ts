@@ -718,6 +718,17 @@ Missing key
     deepStrictEqual(record.make({}), { _tag: "A" })
   })
 
+  it("shares the inner schema when a rebuilt tag or optional field is read first", () => {
+    for (const field of [Schema.tag("A"), Schema.optional(Schema.String)]) {
+      const rebuilt = field.annotateKey({ title: "Field" })
+      Object.freeze(field)
+      const inner = rebuilt.schema
+      strictEqual(field.schema, inner)
+      strictEqual({ ...field }.schema, inner)
+      strictEqual(SchemaAST.replaceContext(field.ast, undefined), inner.ast)
+    }
+  })
+
   it("rebuilds arrays and wrappers with their original arguments through subclasses", () => {
     const source = Schema.String
     const replacement = source.annotate({ title: "Replacement" })

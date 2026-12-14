@@ -138,6 +138,38 @@ export function makeWrapper<S extends Schema.Constraint & { readonly schema: Sch
   return self
 }
 
+interface LazySchema<A, Input, S> {
+  readonly ast: A
+  readonly input: Input
+  readonly make: (ast: A, input: Input) => S
+  value: S | undefined
+}
+
+// Keep schema enumerable. Cache on the shared input so a rebuilt or frozen
+// wrapper sees the same inner schema, regardless of which one is read first.
+const schemaDescriptor = {
+  configurable: true,
+  enumerable: true,
+  get<A, Input, S>(this: { readonly [RebuildInput]: LazySchema<A, Input, S> }) {
+    const state = this[RebuildInput]
+    return state.value ??= state.make(state.ast, state.input)
+  }
+}
+
+/** @internal */
+export function makeLazyWrapper<
+  S extends Schema.Constraint & { readonly schema: Schema.Constraint },
+  A extends SchemaAST.AST,
+  Input
+>(
+  ast: S["ast"],
+  state: LazySchema<A, Input, S["schema"]>
+): S {
+  const self = createSchema(RebuildProto)
+  Object.defineProperty(self, "schema", schemaDescriptor)
+  return finish(self, ast, state, makeLazyWrapper)
+}
+
 /** @internal */
 export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, value: S): Schema.$Array<S> {
   const self = createSchema(ArrayProto)

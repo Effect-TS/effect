@@ -4612,6 +4612,14 @@ export const optional = memoize(<A extends AST>(ast: A): Union<A | Undefined> =>
 )
 
 /** @internal */
+export function tag(inner: Literal): Literal {
+  const context = new Context(false, false, Effect.succeed(inner.literal))
+  const out = new Literal(inner.literal, undefined, undefined, undefined, context)
+  bodyOwners.set(out, inner)
+  return out
+}
+
+/** @internal */
 export const mutableKey = setContextFlag("isMutable")
 
 /** @internal */
