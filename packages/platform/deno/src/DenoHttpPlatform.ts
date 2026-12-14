@@ -33,6 +33,8 @@ const compression = NodeHttpCompression.make(Platform.makeCompressionWeb({
       : NodeHttpCompression.compressTransformWeb(algorithm, options)
 }))
 
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
+
 /**
  * Creates the Deno `HttpPlatform`, serving file responses from resource-backed
  * readable streams and adding content type and content length headers.
@@ -70,11 +72,8 @@ export const make = Platform.make({
     })
   },
   fileWebResponse(file, status, statusText, headers, options) {
-    const offset = options?.offset ?? 0
-    const available = Math.max(0, file.size - offset)
-    const contentLength = options?.bytesToRead === undefined
-      ? available
-      : Math.min(available, Math.max(0, options.bytesToRead))
+    const offset = clampBytes(options?.offset ?? 0, file.size)
+    const contentLength = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
     let body: Blob | ReadableStream<Uint8Array>
     if (contentLength === 0) {
       body = new ReadableStream<Uint8Array>({
