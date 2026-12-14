@@ -53,6 +53,7 @@ import * as InternalGraph from "./internal/graph.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
 import * as InternalMake from "./internal/schema/make.ts"
+import * as InternalParser from "./internal/schema/parser.ts"
 import * as InternalStandardSchema from "./internal/schema/standardSchema.ts"
 import * as InternalToCodec from "./internal/schema/toCodec.ts"
 import * as InternalToDifferJsonPatch from "./internal/schema/toDifferJsonPatch.ts"
@@ -17476,7 +17477,7 @@ function getClassSchemaFactory<S extends Constraint>(
         [from.ast],
         () => (input, ast, options) => {
           return isClassValue(input) ?
-            Effect.succeed(input) :
+            InternalParser.sameExit :
             Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
         },
         {
