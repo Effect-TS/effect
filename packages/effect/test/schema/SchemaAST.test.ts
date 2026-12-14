@@ -29,6 +29,29 @@ describe("SchemaAST", () => {
     })
   })
 
+  it("reads each present union member once in order and preserves holes", () => {
+    const reads: Array<number> = []
+    const members = new Array<{ readonly ast: SchemaAST.AST }>(3)
+    members[0] = {
+      get ast() {
+        reads.push(0)
+        return SchemaAST.string
+      }
+    }
+    members[2] = {
+      get ast() {
+        reads.push(2)
+        return SchemaAST.number
+      }
+    }
+    const union = SchemaAST.union(members, undefined, undefined)
+    deepStrictEqual(reads, [0, 2])
+    strictEqual(union.types.length, 3)
+    strictEqual(union.types[0], SchemaAST.string)
+    strictEqual(1 in union.types, false)
+    strictEqual(union.types[2], SchemaAST.number)
+  })
+
   describe("AST updates", () => {
     it("keeps the same own fields with and without node metadata", () => {
       const annotations = { title: "Amount" }

@@ -4716,6 +4716,8 @@ export interface $Array<S extends Constraint> extends
   readonly "Iso": ReadonlyArray<S["Iso"]>
   readonly value: S
 }
+const noElements: ReadonlyArray<never> = []
+
 interface ArrayLambda extends Lambda {
   <S extends Constraint>(self: S): $Array<S>
   readonly "~lambda.out": this["~lambda.in"] extends Constraint ? $Array<this["~lambda.in"]> : never
@@ -4725,7 +4727,7 @@ interface ArrayLambda extends Lambda {
  * @since 4.0.0
  */
 const ArraySchema: ArrayLambda = Struct_.lambda<ArrayLambda>((schema) =>
-  InternalMake.makeArray(new SchemaAST.Arrays(false, [], [schema.ast]), schema)
+  InternalMake.makeArray(new SchemaAST.Arrays(false, noElements, [schema.ast]), schema)
 )
 export {
   /**

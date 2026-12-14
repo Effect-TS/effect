@@ -3401,20 +3401,21 @@ function combineChecks(a: Checks | undefined, b: Checks | undefined): Checks | u
   return [...a, ...b]
 }
 
+const emptyChildren: ReadonlyArray<never> = []
+
 /** @internal */
 export function struct<Fields extends Schema.Struct.Fields>(
   fields: Fields,
   checks: Checks | undefined,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
-  return new Objects(
-    InternalRecord.ownEnumerableKeys(fields).map((key) => {
-      return new PropertySignature(key, fields[key].ast)
-    }),
-    [],
-    annotations,
-    checks
-  )
+  const keys = InternalRecord.ownEnumerableKeys(fields)
+  const properties = new Array<PropertySignature>(keys.length)
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    properties[i] = new PropertySignature(key, fields[key].ast)
+  }
+  return new Objects(properties, emptyChildren, annotations, checks)
 }
 
 /** @internal */
@@ -3427,7 +3428,7 @@ export function tuple<Elements extends Schema.Tuple.Elements>(
   elements: Elements,
   checks: Checks | undefined = undefined
 ): Arrays {
-  return new Arrays(false, elements.map((e) => e.ast), [], undefined, checks)
+  return new Arrays(false, elements.map((e) => e.ast), emptyChildren, undefined, checks)
 }
 
 /** @internal */
@@ -3436,7 +3437,11 @@ export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   options: UnionOptions | undefined,
   checks: Checks | undefined
 ): Union<Members[number]["ast"]> {
-  return new Union(members.map(getAST), options, undefined, checks)
+  const types = new Array<Members[number]["ast"]>(members.length)
+  for (let i = 0; i < types.length; i++) {
+    if (i in members) types[i] = members[i].ast
+  }
+  return new Union(types, options, undefined, checks)
 }
 
 // Compare JavaScript property keys without changing the stored names.
