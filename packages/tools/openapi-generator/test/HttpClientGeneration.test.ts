@@ -108,6 +108,105 @@ describe("HttpClient generation", () => {
       ))
   )
 
+  it.effect.each(["httpclient", "httpclient-type-only"] as const)(
+    "omits an optional object query parameter with inner required properties in %s",
+    (format) =>
+      Effect.gen(function*() {
+        const spec: OpenAPISpec = {
+          openapi: "3.1.0",
+          info: { title: "Optional object query parameter", version: "1.0.0" },
+          components: { schemas: {}, securitySchemes: {} },
+          security: [],
+          tags: [],
+          paths: {
+            "/items": {
+              get: {
+                operationId: "listItems",
+                parameters: [
+                  {
+                    name: "proxy",
+                    in: "query",
+                    required: false,
+                    style: "deepObject",
+                    explode: true,
+                    schema: {
+                      type: "object",
+                      required: ["host", "port"],
+                      properties: {
+                        host: { type: "string" },
+                        port: { type: "integer" },
+                        username: { type: "string" }
+                      }
+                    }
+                  },
+                  {
+                    name: "limit",
+                    in: "query",
+                    required: false,
+                    schema: { type: "integer" }
+                  }
+                ],
+                responses: {
+                  "200": {
+                    description: "OK",
+                    content: {
+                      "application/json": {
+                        schema: {
+                          type: "object",
+                          properties: { ok: { type: "boolean" } }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        const generator = yield* OpenApiGenerator.OpenApiGenerator
+        const source = yield* generator.generate(spec, { name: "TestClient", format })
+        const make = yield* Effect.promise(() =>
+          loadClient<{
+            listItems: (options?: {
+              params?: {
+                "proxy[host]"?: string
+                "proxy[port]"?: number
+                "proxy[username]"?: string
+                limit?: number
+              }
+            }) => Effect.Effect<{ ok?: boolean }>
+          }>(source)
+        )
+        const searches: Array<string> = []
+        const client = make(
+          HttpClient.make((request, url) => {
+            searches.push(url.search)
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ ok: true }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" }
+                })
+              )
+            )
+          }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
+        )
+        yield* client.listItems(undefined)
+        yield* client.listItems({})
+        yield* client.listItems({ params: { limit: 10 } })
+        yield* client.listItems({ params: { "proxy[host]": "example.com", "proxy[port]": 8080 } })
+        assert.deepStrictEqual(searches, [
+          "",
+          "",
+          "?limit=10",
+          "?proxy%5Bhost%5D=example.com&proxy%5Bport%5D=8080"
+        ])
+      }).pipe(Effect.provide(
+        format === "httpclient" ? OpenApiGenerator.layerTransformerSchema : OpenApiGenerator.layerTransformerTs
+      ))
+  )
+
   it.effect("returns only the body when a nullable response config is undefined", () =>
     Effect.gen(function*() {
       const spec: OpenAPISpec = {
