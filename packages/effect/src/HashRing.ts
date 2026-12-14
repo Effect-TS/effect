@@ -164,7 +164,7 @@ export const addMany: {
     if (toRemove) {
       self.ring = self.ring.filter(([, n]) => !toRemove.has(n))
     }
-    addNodesToRing(self, keys, Math.round(weight * self.baseWeight))
+    addNodesToRing(self, keys, Math.max(1, Math.round(weight * self.baseWeight)))
     updateTotalWeight(self)
     return self
   }

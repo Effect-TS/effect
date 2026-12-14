@@ -125,6 +125,35 @@ describe("HashRing", () => {
       [4, 3, 0, 2, 2, 4, 3, 4, 1, 2, 2, 4, 1, 4, 4, 0].map((i) => nodes[i])
     )
   })
+
+  it("adds at least one virtual point when weight * baseWeight rounds to zero", () => {
+    const low = makeNode("node-low")
+    const ring = HashRing.make<Node>({ baseWeight: 1 })
+    HashRing.add(ring, low, { weight: 0.1 })
+
+    assert.strictEqual(ring.ring.length, 1)
+    assert.strictEqual(HashRing.get(ring, "request"), low)
+    assert.deepStrictEqual(HashRing.getShards(ring, 2), [low, low])
+
+    const a = makeNode("node-a")
+    const b = makeNode("node-b")
+    HashRing.addMany(ring, [a, b], { weight: 1.25 })
+    assert.strictEqual(ring.ring.length, 3)
+    assert.isTrue(HashRing.getShards(ring, 3)?.includes(low))
+
+    const keys = Array.from({ length: 20 }, (_, i) => `request-${i}`)
+    const routedAtLow = keys.map((key) => HashRing.get(ring, key))
+    HashRing.add(ring, low, { weight: 1 })
+    assert.deepStrictEqual(keys.map((key) => HashRing.get(ring, key)), routedAtLow)
+  })
+
+  it("keeps rounded virtual-point counts when weight * baseWeight is at least 0.5", () => {
+    const ring = HashRing.make<Node>({ baseWeight: 2 })
+    HashRing.add(ring, makeNode("node-low"), { weight: 0.6 })
+    assert.strictEqual(ring.ring.length, 1)
+    HashRing.add(ring, makeNode("node-high"), { weight: 1.25 })
+    assert.strictEqual(ring.ring.length, 4)
+  })
 })
 
 interface Node extends PrimaryKey.PrimaryKey {}
