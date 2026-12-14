@@ -506,6 +506,53 @@ describe("OtlpMetrics", () => {
         Effect.provideService(Metric.MetricRegistry, new Map())
       ))
   })
+
+  describe("fromSnapshot", () => {
+    it.effect("converts counters, gauges, histograms, frequencies, and summaries in cumulative form", () =>
+      Effect.gen(function*() {
+        const counter = Metric.counter("snap_counter", { description: "counts" })
+        const gauge = Metric.gauge("snap_gauge")
+        const histogram = Metric.histogram("snap_hist", { boundaries: [10, 50] })
+        const frequency = Metric.frequency("snap_freq")
+        const summary = Metric.summary("snap_summary", {
+          maxAge: "1 minute",
+          maxSize: 10,
+          quantiles: [0.5, 0.9]
+        })
+
+        yield* Metric.update(counter, 4)
+        yield* Metric.update(gauge, 12)
+        yield* Metric.update(histogram, 5)
+        yield* Metric.update(histogram, 25)
+        yield* Metric.update(frequency, "hit")
+        yield* Metric.update(frequency, "hit")
+        yield* Metric.update(summary, 10)
+        yield* Metric.update(summary, 20)
+
+        const snap = yield* Metric.snapshot
+        const metrics = OtlpMetrics.fromSnapshot(snap, {
+          startTimeUnixNano: 1000n,
+          timeUnixNano: 2000n
+        })
+
+        const byName = new Map(metrics.map((m) => [m.name, m]))
+        assert.strictEqual(byName.get("snap_counter")?.sum?.dataPoints[0].asDouble, 4)
+        assert.strictEqual(
+          byName.get("snap_counter")?.sum?.aggregationTemporality,
+          OtlpMetrics.EAggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE
+        )
+        assert.strictEqual(byName.get("snap_counter")?.description, "counts")
+        assert.isFalse("description" in byName.get("snap_gauge")!)
+        assert.strictEqual(byName.get("snap_gauge")?.gauge?.dataPoints[0].asDouble, 12)
+        assert.strictEqual(byName.get("snap_hist")?.histogram?.dataPoints[0].count, 2)
+        assert.strictEqual(byName.get("snap_hist")?.histogram?.dataPoints[0].sum, 30)
+        assert.deepStrictEqual(byName.get("snap_hist")?.histogram?.dataPoints[0].bucketCounts, [1, 1, 0])
+        assert.strictEqual(byName.get("snap_freq")?.sum?.dataPoints[0].asInt, 2)
+        assert.strictEqual(byName.get("snap_summary")?.summary?.dataPoints[0].count, 2)
+        assert.strictEqual(byName.get("snap_counter")?.sum?.dataPoints[0].startTimeUnixNano, "1000")
+        assert.strictEqual(byName.get("snap_counter")?.sum?.dataPoints[0].timeUnixNano, "2000")
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+  })
 })
 
 interface OtlpExportRequest {
