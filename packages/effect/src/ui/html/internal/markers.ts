@@ -45,3 +45,12 @@ export const parse = (
     )
   }
 }
+
+/**
+ * The window global `documentStream`'s scripts push to. They run before the
+ * client bundle, so they queue into an array until `HtmlHydrate` swaps in its
+ * receiver.
+ *
+ * @internal
+ */
+export const streamed = "__effectUiState"
