@@ -17301,12 +17301,14 @@ export const fnUntracedEager: fn.Untraced = internal.fnUntracedEager
  *
  * **Details**
  *
- * `deadline` is the absolute clock time, in milliseconds, at which the timeout
- * expires. `remaining` reads the current clock and returns the time left,
- * never less than zero, for example to pass a deadline to downstream calls.
+ * `duration` is the duration passed to that timeout and does not change as
+ * time passes. `deadline` is the absolute clock time, in milliseconds, at
+ * which the timeout expires. `remaining` reads the current clock and returns
+ * the time left, never less than zero, for example to pass a deadline to
+ * downstream calls.
  *
- * Outside of any timeout, `deadline` is `Infinity` and `remaining` is
- * `Duration.infinity`.
+ * Outside of any timeout, `duration` and `remaining` are `Duration.infinity`
+ * and `deadline` is `Infinity`.
  *
  * **Example** (Reading the time left inside a timeout)
  *
@@ -17325,6 +17327,7 @@ export const fnUntracedEager: fn.Untraced = internal.fnUntracedEager
  * @since 4.0.0
  */
 export interface TimeoutMetadata {
+  readonly duration: Duration.Duration
   readonly deadline: number
   readonly remaining: Effect<Duration.Duration>
 }

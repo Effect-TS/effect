@@ -2,7 +2,7 @@
 "effect": minor
 ---
 
-`Effect.timeout`, `Effect.timeoutOption` and `Effect.timeoutOrElse` now provide an `Effect.TimeoutMetadata` reference to the source effect, exposing the timeout's `deadline` and `remaining` time. Outside of any timeout the deadline is `Infinity` and the remaining time is `Duration.infinity`.
+`Effect.timeout`, `Effect.timeoutOption` and `Effect.timeoutOrElse` now provide an `Effect.TimeoutMetadata` reference to the source effect, exposing the timeout's `duration`, `deadline`, and `remaining` time. Outside of any timeout the duration and remaining time are `Duration.infinity` and the deadline is `Infinity`.
 
 This lets an effect skip expensive work it cannot finish in time and fail with its own error instead of being interrupted midway:
 
