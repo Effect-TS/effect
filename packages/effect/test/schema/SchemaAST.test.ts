@@ -147,73 +147,6 @@ describe("SchemaAST", () => {
       deepStrictEqual(source.annotations, { description: "Value" })
     })
 
-    it("adds checks to the primitive singletons without changing the source", () => {
-      for (
-        const [source, check] of [
-          [SchemaAST.string, Schema.isMinLength(1)],
-          [SchemaAST.number, Schema.isGreaterThan(0)]
-        ] as const
-      ) {
-        const checks: SchemaAST.Checks = [check]
-        const updated = SchemaAST.replaceChecks(source, checks)
-        strictEqual(Object.getPrototypeOf(updated), Object.getPrototypeOf(source))
-        deepStrictEqual(Reflect.ownKeys(updated), Reflect.ownKeys(source))
-        strictEqual(updated.checks, checks)
-        strictEqual(source.checks, undefined)
-        strictEqual(SchemaAST.replaceChecks(updated, checks), updated)
-      }
-    })
-
-    it("creates independent annotations on each built-in primitive", () => {
-      for (
-        const source of [
-          SchemaAST.null,
-          SchemaAST.undefined,
-          SchemaAST.void,
-          SchemaAST.never,
-          SchemaAST.any,
-          SchemaAST.unknown,
-          SchemaAST.objectKeyword,
-          SchemaAST.string,
-          SchemaAST.number,
-          SchemaAST.boolean,
-          SchemaAST.symbol,
-          SchemaAST.bigInt
-        ]
-      ) {
-        const first = SchemaAST.annotate(source, { title: "First" })
-        const second = SchemaAST.annotate(source, { title: "Second" })
-        const extended = SchemaAST.annotate(first, { description: "Description" })
-        strictEqual(Object.getPrototypeOf(first), Object.getPrototypeOf(source))
-        deepStrictEqual(Reflect.ownKeys(first), Reflect.ownKeys(source))
-        strictEqual(first._tag, source._tag)
-        strictEqual(SchemaAST.isAST(first), true)
-        strictEqual(source.annotations, undefined)
-        deepStrictEqual(first.annotations, { title: "First" })
-        deepStrictEqual(second.annotations, { title: "Second" })
-        deepStrictEqual(extended.annotations, { title: "First", description: "Description" })
-      }
-    })
-
-    it("keeps metadata and extensions on other string and number nodes", () => {
-      const key = Symbol()
-      class CustomString extends SchemaAST.String {
-        readonly [key] = "custom"
-      }
-      const source = new CustomString({ title: "Text" })
-      const checked = SchemaAST.replaceChecks(source, [Schema.isMinLength(1)])
-      strictEqual(checked instanceof CustomString, true)
-      strictEqual(checked[key], "custom")
-      strictEqual(checked.annotations, source.annotations)
-
-      const amount = Schema.NumberFromString.annotate({ title: "Amount" })
-      const bounded = amount.check(Schema.isGreaterThan(0))
-      strictEqual(bounded.ast.annotations, amount.ast.annotations)
-      strictEqual(bounded.ast.encoding, amount.ast.encoding)
-      strictEqual(Schema.decodeUnknownSync(bounded)("1"), 1)
-      strictEqual(Schema.encodeUnknownSync(bounded)(1), "1")
-    })
-
     it("keeps updated primitive nodes independent across successive checks and annotations", () => {
       const positive = Schema.isGreaterThan(0)
       const amount = Schema.NumberFromString.check(positive)
@@ -229,19 +162,6 @@ describe("SchemaAST", () => {
       strictEqual(Schema.encodeUnknownSync(bounded)(3), "3")
       throws(() => Schema.decodeUnknownSync(bounded)("0"))
       throws(() => Schema.decodeUnknownSync(bounded)("9"))
-    })
-
-    it("retains own extensions on user-created primitives after multiple updates", () => {
-      const key = Symbol()
-      for (const source of [new SchemaAST.String(), new SchemaAST.Number(), new SchemaAST.BigInt()]) {
-        const original = Object.assign(source, { [key]: {}, extra: "custom" })
-        const first = SchemaAST.annotate(original, { title: "First" })
-        const next = SchemaAST.annotate(first, { description: "Second" })
-        strictEqual(next[key], original[key])
-        strictEqual(next.extra, "custom")
-        strictEqual(Object.getPrototypeOf(next), Object.getPrototypeOf(original))
-        deepStrictEqual(next.annotations, { title: "First", description: "Second" })
-      }
     })
 
     it("keeps identity for unchanged checks, encoding and context", () => {

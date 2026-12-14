@@ -2484,8 +2484,10 @@ interface optionalLambda extends Lambda {
  * @since 3.10.0
  */
 export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) => {
-  const schema = UndefinedOr(self)
-  return InternalMake.makeWrapper(SchemaAST.optional(self.ast), schema)
+  const ast = SchemaAST.optional(self.ast)
+  // Removing the key context recovers the original union without rebuilding it.
+  const schema = InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), [self, Undefined] as const)
+  return InternalMake.makeWrapper(ast, schema)
 })
 interface requiredLambda extends Lambda {
   <S extends Constraint>(self: optional<S>): S
@@ -3670,8 +3672,6 @@ export interface encodeKeys<
   >
 {}
 
-const canonicalPropertyKey = (key: PropertyKey): string | symbol =>
-  typeof key === "symbol" ? key : globalThis.String(key)
 /**
  * Renames struct keys in the encoded form without changing the decoded type.
  *
@@ -3711,16 +3711,13 @@ export function encodeKeys<
     const fields: any = {}
     const appliedMapping: any = Object.create(null)
     const reverseMapping: any = Object.create(null)
-    const seenEncodedKeys = new Set<string | symbol>()
     for (const k of InternalRecord.ownEnumerableKeys(self.fields)) {
       const encoded = toEncoded(self.fields[k])
       const hasMapping = Object.hasOwn(mapping, k)
       const encodedKey = hasMapping ? (mapping as any)[k] as PropertyKey : k
-      const canonical = canonicalPropertyKey(encodedKey)
-      if (seenEncodedKeys.has(canonical)) {
+      if (Object.hasOwn(fields, encodedKey)) {
         throw new globalThis.Error(`Duplicate encoded keys: ${formatPropertyKey(encodedKey)}`)
       }
-      seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
         appliedMapping[k] = encodedKey
@@ -6478,20 +6475,25 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    return Object.assign(self, taggedUnionInfo(tag, self.members)) as any
+    return Object.assign(self, taggedUnionInfo(tag, self.members, {}, [])) as any
   }
 }
 
-function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArray<Constraint>) {
-  const cases: Record<PropertyKey, unknown> = {}
-  const discriminants: Array<PropertyKey> = []
+function taggedUnionInfo<Tag extends PropertyKey>(
+  tag: Tag,
+  members: ReadonlyArray<Constraint>,
+  cases: Record<PropertyKey, unknown>,
+  discriminants?: Array<PropertyKey>
+) {
   const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
   const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: { readonly [K in Tag]: PropertyKey }) =>
     keys.includes(value[tag])
 
   members.forEach(walk)
 
-  return { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }
+  return discriminants
+    ? { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }
+    : { tag, cases, isAnyOf, guards, match, matchOrElse }
 
   function walk(schema: Constraint) {
     const ast = schema.ast
@@ -6507,11 +6509,14 @@ function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArr
     if (sentinels.length > 0) {
       const literal = sentinels.find((s) => s.key === tag)?.literal
       if (Predicate.isPropertyKey(literal)) {
-        if (Object.hasOwn(cases, literal)) {
+        if (Object.hasOwn(guards, literal)) {
           throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
         }
-        discriminants.push(literal)
-        InternalRecord.assignProperty(cases, literal, schema)
+        // TaggedUnion supplies its own cases, keyed by the original field names.
+        if (discriminants) {
+          discriminants.push(literal)
+          InternalRecord.assignProperty(cases, literal, schema)
+        }
         InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
         return
       }
@@ -6615,8 +6620,7 @@ export function TaggedUnion<const CasesByTag extends Record<string, Struct.Field
     members.push(member)
   }
   const ast = SchemaAST.union(members, undefined, undefined)
-  const { tag, guards, isAnyOf, match, matchOrElse } = taggedUnionInfo("_tag", members)
-  return InternalMake.makeSchema(ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
+  return InternalMake.makeSchema(ast, taggedUnionInfo("_tag", members, cases))
 }
 /**
  * Type-level representation returned by {@link Opaque}.

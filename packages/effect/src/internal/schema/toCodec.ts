@@ -10,7 +10,7 @@ import * as InternalMake from "./make.ts"
 
 /** @internal */
 export function toCodecJson<S extends PublicSchema.Constraint>(schema: S): PublicSchema.toCodecJson<S> {
-  return InternalMake.makeSchema(toCodecJsonAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecJsonAST(schema.ast), schema)
 }
 
 /** @internal */
@@ -163,7 +163,7 @@ function toCodecIsoASTStep(ast: SchemaAST.AST, recur: (ast: SchemaAST.AST) => Sc
 export function toCodecStringTree<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.toCodecStringTree<S> {
-  return InternalMake.makeSchema(toCodecStringTreeAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecStringTreeAST(schema.ast), schema)
 }
 
 /** @internal */
@@ -309,7 +309,7 @@ const toCodecArrayFromSingleAST = SchemaAST.applyToSelfOrLastLinkEncodingIdempot
 export function toCodecGoJson<S extends PublicSchema.Constraint>(
   schema: S
 ): PublicSchema.toCodecGoJson<S> {
-  return InternalMake.makeSchema(toCodecGoJsonAST(schema.ast), { schema })
+  return InternalMake.makeWrapper(toCodecGoJsonAST(schema.ast), schema)
 }
 
 // Keep the canonical member first to preserve accepted nulls and union branch

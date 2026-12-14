@@ -705,16 +705,16 @@ abstract class BaseNode {
 
 abstract class ASTNodeImpl extends BaseNode implements ASTNode {
   readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
 
   constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
+    annotations?: Schema.Annotations.Annotations,
+    checks?: Checks,
+    encoding?: Encoding,
+    context?: Context
   ) {
     super()
     this.annotations = annotations
@@ -1802,10 +1802,10 @@ export const Literal: new(
   context?: Context
 ) => Literal = class extends BaseNode {
   readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Literal"
   declare readonly literal: LiteralValue
 
@@ -2375,10 +2375,10 @@ export const Arrays: new(
   encodingChecks?: Checks
 ) => Arrays = class extends BaseNode {
   readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Arrays"
   readonly isMutable: boolean
   readonly elements: ReadonlyArray<AST>
@@ -2915,10 +2915,10 @@ export const Objects: new(
   encodingChecks?: Checks
 ) => Objects = class extends BaseNode {
   readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Objects"
   readonly propertySignatures: ReadonlyArray<PropertySignature>
   readonly indexSignatures: ReadonlyArray<IndexSignature>
@@ -3786,10 +3786,10 @@ export const Union: new<A extends AST = AST>(
   encodingChecks?: Checks
 ) => Union<A> = class<A extends AST = AST> extends BaseNode {
   readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+  readonly annotations: Schema.Annotations.Annotations | undefined
+  readonly checks: Checks | undefined
+  readonly encoding: Encoding | undefined
+  readonly context: Context | undefined
   readonly _tag = "Union"
   readonly types: ReadonlyArray<A>
   readonly options: UnionOptions | undefined

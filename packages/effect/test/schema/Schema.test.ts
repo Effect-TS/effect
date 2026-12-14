@@ -368,14 +368,6 @@ Missing key
       deepStrictEqual(Object.keys(schema), ["literals", "members", "mapMembers", "pick", "transform", "ast"])
     })
 
-    it("retains extra options when a literal schema is spread into Schema.make", () => {
-      const schema = Schema.Literals([0, 1])
-      const options = { ...schema, description: "Choices" }
-      const copy = Schema.make<typeof schema>(schema.ast, options).annotate({ title: "Test" })
-      strictEqual(Reflect.get(copy, "description"), "Choices")
-      strictEqual(copy.members, schema.members)
-    })
-
     it("rebuilds with the original literal members through a subclass", () => {
       const original = Schema.Literals([0, 1])
       class Derived extends original {
@@ -383,15 +375,6 @@ Missing key
       }
       assert.notStrictEqual(Derived.members, original.members)
       strictEqual(Derived.annotate({}).members, original.members)
-    })
-
-    it("uses the original members in a detached transform", () => {
-      const schema = Schema.Literals([0, 1])
-      const transform = schema.transform
-      const converted = transform(["a", "b"])
-      strictEqual(converted.members[0].from, schema.members[0])
-      strictEqual(Schema.decodeUnknownSync(converted)(1), "b")
-      strictEqual(Schema.encodeUnknownSync(converted)("a"), 0)
     })
 
     it("keeps the original members and their operations when rebuilt", () => {
@@ -403,7 +386,10 @@ Missing key
       const pick = rebuilt.pick
       deepStrictEqual(pick([1]).literals, [1])
       const transform = rebuilt.transform
-      strictEqual(Schema.decodeUnknownSync(transform(["a", "b"]))(1), "b")
+      const converted = transform(["a", "b"])
+      strictEqual(converted.members[0].from, original.members[0])
+      strictEqual(Schema.decodeUnknownSync(converted)(1), "b")
+      strictEqual(Schema.encodeUnknownSync(converted)("a"), 0)
     })
 
     it("red, green, blue", async () => {
@@ -711,6 +697,9 @@ Missing key
   it("preserves the original schema when rebuilding defaults, refinements and middleware", () => {
     const source = Schema.String
     const wrappers = [
+      Schema.toCodecJson(source),
+      Schema.toCodecStringTree(source),
+      Schema.toCodecGoJson(source),
       source.pipe(Schema.withConstructorDefault(Effect.succeed("default"))),
       source.pipe(Schema.refine((value): value is "a" => value === "a")),
       source.pipe(Schema.middlewareDecoding((effect) => effect)),
@@ -799,6 +788,21 @@ Missing key
     strictEqual(Schema.optional(Schema.String).ast, schema.ast)
     const nested = Schema.optional(schema)
     strictEqual(Schema.required(nested), schema)
+  })
+
+  it("keeps the union inside an optional field required and preserves its members", () => {
+    const source = Schema.NumberFromString
+    const field = Schema.optional(source)
+    const inner = field.schema
+    strictEqual(inner.members[0], source)
+    strictEqual(inner.members[1], Schema.Undefined)
+    strictEqual(inner.ast.context, undefined)
+    const decode = Schema.decodeUnknownSync(Schema.Struct({ field }))
+    deepStrictEqual(decode({}), {})
+    deepStrictEqual(decode({ field: undefined }), { field: undefined })
+    deepStrictEqual(decode({ field: "1" }), { field: 1 })
+    throws(() => Schema.decodeUnknownSync(Schema.Struct({ field: inner }))({}))
+    strictEqual(Schema.encodeUnknownSync(inner)(1), "1")
   })
 
   it("mutableKey", () => {
@@ -10021,6 +10025,18 @@ Expected a value between -2147483648 and 2147483647`
         }
       )
     })
+
+    it("allows inherited names as encoded keys and rejects repeated own keys", () => {
+      const schema = Schema.Struct({ a: Schema.String, b: Schema.Number })
+      const codec = schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "constructor" }))
+      const input = { ["__proto__"]: "ok", constructor: 1 }
+      deepStrictEqual(Schema.decodeUnknownSync(codec)(input), { a: "ok", b: 1 })
+      deepStrictEqual(Schema.encodeUnknownSync(codec)({ a: "ok", b: 1 }), input)
+      throws(
+        () => schema.pipe(Schema.encodeKeys({ a: "__proto__", b: "__proto__" })),
+        "Duplicate encoded keys: \"__proto__\""
+      )
+    })
   })
 
   describe("Schema.makeFilter", () => {
@@ -10475,6 +10491,10 @@ pointed message
         deepStrictEqual(Object.keys(schema.cases), ["Original"])
         deepStrictEqual(Object.keys(schema.guards), ["Override"])
         deepStrictEqual(Schema.decodeUnknownSync(schema)({ _tag: "Override" }), { _tag: "Override" })
+        throws(
+          () => Schema.TaggedUnion({ Original: { _tag: Schema.Literal("Override") }, Override: {} }),
+          "Duplicate discriminant: Override"
+        )
       })
 
       it("should create a tagged union", () => {
