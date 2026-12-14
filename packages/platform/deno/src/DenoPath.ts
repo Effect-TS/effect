@@ -28,7 +28,10 @@ import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
 
 const fileUrlOps = (impl: {
+  readonly SEPARATOR: string
   readonly fromFileUrl: typeof DenoPath.fromFileUrl
+  readonly normalize: typeof DenoPath.normalize
+  readonly resolve: typeof DenoPath.resolve
   readonly toFileUrl: typeof DenoPath.toFileUrl
 }) => ({
   fromFileUrl: (url: URL): Effect.Effect<string, PlatformError.BadArgument> =>
@@ -43,7 +46,14 @@ const fileUrlOps = (impl: {
     }),
   toFileUrl: (path: string): Effect.Effect<URL, PlatformError.BadArgument> =>
     Effect.try({
-      try: (): URL => impl.toFileUrl(path),
+      try: (): URL => {
+        const resolved = impl.resolve(path)
+        return impl.toFileUrl(
+          impl.normalize(path).endsWith(impl.SEPARATOR) && !resolved.endsWith(impl.SEPARATOR)
+            ? resolved + impl.SEPARATOR
+            : resolved
+        )
+      },
       catch: (cause): PlatformError.BadArgument =>
         new PlatformError.BadArgument({
           module: "Path",
