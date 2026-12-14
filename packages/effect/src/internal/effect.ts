@@ -430,8 +430,10 @@ const cleanErrorStack = (
 ): string => {
   const message = `${error.name}: ${error.message}`
   for (const header of [message, error.toString()]) {
-    if (stack === header || stack.startsWith(header + "\n")) {
-      stack = stack.slice(header.length + 1)
+    if (!stack.startsWith(header)) continue
+    const end = header.length
+    if (stack.length === end || stack[end] === "\n" || stack.startsWith("\r\n", end)) {
+      stack = stack.slice(end + (stack[end] === "\r" ? 2 : 1))
       break
     }
   }

@@ -595,6 +595,12 @@ describe("Cause", () => {
       }
     })
 
+    it("strips a V8 header followed by CRLF", () => {
+      const error = new Error("boom")
+      error.stack = "Error: boom\r\n    at throwsHere (app.js:10:5)"
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, "Error: boom\n    at throwsHere (app.js:10:5)")
+    })
+
     it("strips a name-only V8 header when the message is empty", () => {
       const error = new Error()
       error.stack = "Error\n    at throwsHere (app.js:10:5)"
