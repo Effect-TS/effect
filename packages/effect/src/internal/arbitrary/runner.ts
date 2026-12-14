@@ -16,7 +16,6 @@ import type {
   SchemaOptions,
   unfold as unfoldArbitrary
 } from "../../Arbitrary.ts"
-import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as Option from "../../Option.ts"
@@ -43,27 +42,14 @@ export const configureGlobal = (options: GlobalOptions) => {
   globalOptions = { check: { ...options.check }, sample: { ...options.sample } }
 }
 
-// A model can distinguish failures more precisely than PropertyError. Keep the
-// existing replay format for ordinary properties. Only the token needs the key.
-/** @internal */
-export const failureKeys = new WeakMap<object, string>()
-
-function failureTag(outcome: PropertyFailure<unknown>): string {
-  if (outcome._tag !== "PropertyError") return outcome._tag
-  let error = outcome.error
-  // TestProperty preserves the whole cause, while checkEffect sees the typed error.
-  if (Cause.isCause(error) && error.reasons.length === 1 && error.reasons[0]._tag === "Fail") {
-    error = error.reasons[0].error
-  }
-  return typeof error === "object" && error !== null ? failureKeys.get(error) ?? outcome._tag : outcome._tag
-}
+type FailureTag = PropertyFailure<unknown>["_tag"]
 
 interface ReplayData {
   readonly seed: string | number
   readonly attempt: number
   readonly size: number
   readonly path: ReadonlyArray<number>
-  readonly failureTag: string
+  readonly failureTag: FailureTag
 }
 
 const ArbitraryProto = {
@@ -73,8 +59,7 @@ const ArbitraryProto = {
   }
 }
 
-/** @internal */
-export function make<A>(generator: Model.Generator<A>): Arbitrary<A> {
+function make<A>(generator: Model.Generator<A>): Arbitrary<A> {
   return Object.create(ArbitraryProto, {
     gen: { value: generator }
   })
@@ -92,7 +77,7 @@ function makeReplay(data: ReplayData): Replay {
 }
 
 function replayData(replay: Replay): ReplayData {
-  const encoded = JSON.parse(replay) as [0 | 1, string, number, number, ReadonlyArray<number>, string]
+  const encoded = JSON.parse(replay) as [0 | 1, string, number, number, ReadonlyArray<number>, FailureTag]
   return {
     seed: encoded[0] === 0 ? globalThis.Number(encoded[1]) : encoded[1],
     attempt: encoded[2],
@@ -303,16 +288,21 @@ export function filterMap<A, B, X>(
   ))
 }
 
-/** @internal */
-export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+function lengthBounds(name: string, options?: ArrayOptions) {
   const minimum = options?.minLength ?? 0
   const maximum = options?.maxLength ?? 0xffffffff
   if (
     !Number.isInteger(minimum) || minimum < 0 || minimum > 0xffffffff ||
     !Number.isInteger(maximum) || maximum < minimum || maximum > 0xffffffff
   ) {
-    throw new RangeError("Arbitrary.array: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths")
+    throw new RangeError(`Arbitrary.${name}: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths`)
   }
+  return { minimum, maximum }
+}
+
+/** @internal */
+export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+  const { minimum, maximum } = lengthBounds("array", options)
   const child = item.gen
   const minCost = minimum === 0 ? 0 : minimum * child.minCost
   return make(Model.makeGenerator(minCost, (state) => {
@@ -345,11 +335,7 @@ export function unfold<S, A>(
   options: Parameters<typeof unfoldArbitrary<S, A>>[0]
 ): Arbitrary<Array<A>> {
   const { initial, generate, next, requires } = options
-  const minimum = natural(options.minLength, 0, "minLength")
-  const maximum = natural(options.maxLength, 0xffffffff, "maxLength")
-  if (minimum > maximum || maximum > 0xffffffff) {
-    throw new RangeError("Expected 0 <= minLength <= maxLength <= 4294967295")
-  }
+  const { minimum, maximum } = lengthBounds("unfold", options)
 
   const repair = (items: ReadonlyArray<Model.Retained<A>>) => {
     const valid: Array<Model.Retained<A>> = []
@@ -373,12 +359,13 @@ export function unfold<S, A>(
         const element = generate(current, index)
         if (element === undefined) break
         const child = element.gen
+        const residual = state.budget.remaining
         for (let retry = 0; retry < 100; retry++) {
-          const attempt = yield* Model.toEffectGeneration(child.generate({
-            ...state,
-            budget: { remaining: child.minCost + state.size }
-          }))
-          if (attempt._tag === "Discarded" || (requires !== undefined && !requires(current, attempt.value))) continue
+          const childState = makeGenerationState(state, state.random, residual + child.minCost)
+          const attempt = yield* Model.toEffectGeneration(child.generate(childState))
+          if (attempt._tag === "Discarded") return attempt
+          if (requires !== undefined && !requires(current, attempt.value)) continue
+          state.budget.remaining = Math.min(residual, childState.budget.remaining)
           items.push(attempt)
           current = next(current, attempt.value)
           break
@@ -627,7 +614,6 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
   // (MIT).
   // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/runner/RunnerIterator.ts
   // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/runner/utils/PathWalker.ts
-  const target = failureTag(initialFailure)
   let current = initial
   let failure = initialFailure
   let inspected = 0
@@ -643,7 +629,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
       const attempt = candidate
       if (attempt._tag === "Discarded") continue
       const outcome = yield* evaluateProperty(property, attempt.value)
-      if (outcome._tag !== "Passed" && failureTag(outcome) === target) {
+      if (outcome._tag === initialFailure._tag) {
         found = attempt
         failure = outcome
         path.push(index)
@@ -663,7 +649,6 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
   path: ReadonlyArray<number>,
   property: (value: A) => boolean | Effect.Effect<boolean, E, R>
 ) {
-  const target = failureTag(initialFailure)
   let current = initial
   let failure = initialFailure
   for (const targetIndex of path) {
@@ -678,7 +663,7 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
       index++
     }
     const outcome = yield* evaluateProperty(property, selected!.value)
-    if (outcome._tag === "Passed" || failureTag(outcome) !== target) {
+    if (outcome._tag !== initialFailure._tag) {
       return { _tag: "ReplayMismatch", reason: "ShrinkPassed" } as const
     }
     current = selected!
@@ -831,7 +816,7 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
     if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
     const outcome = yield* evaluateProperty(property, attempt.value)
     if (outcome._tag === "Passed") return { _tag: "ReplayMismatch", reason: "PropertyPassed" }
-    if (failureTag(outcome) !== data.failureTag) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" }
+    if (outcome._tag !== data.failureTag) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" }
     const replayed = yield* followReplay(attempt, outcome, data.path, property)
     if (replayed._tag === "ReplayMismatch") return replayed
     return {
@@ -878,7 +863,7 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
       attempt: result.attempt,
       size: result.size,
       path: minimized.path,
-      failureTag: failureTag(result.failure)
+      failureTag: result.failure._tag
     })
   }
 })

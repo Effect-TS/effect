@@ -20,10 +20,10 @@ describe("Arbitrary.unfold", () => {
     Effect.gen(function*() {
       const input = Arbitrary.unfold({
         initial: () => false,
-        generate: (_, index) => Arbitrary.Constant(["open", "read", "reset", "fail"][index]),
+        generate: (_, index) => Arbitrary.Constant(["open", "read", "fail"][index]),
         next: (open, step) => open || step === "open",
         requires: (open, step) => step !== "read" || open,
-        maxLength: 4
+        maxLength: 3
       })
       const check = (steps: ReadonlyArray<string>) => {
         assert.isTrue(!steps.includes("read") || steps.includes("open"))
@@ -55,6 +55,48 @@ describe("Arbitrary.unfold", () => {
       if (result._tag !== "Falsified") return
       assert.isAtLeast(result.shrunkInput[0], 4)
       assert.strictEqual(result.shrunkInput.length, 2)
+    }))
+
+  it.effect("reports the longest valid prefix when the minimum is unreachable", () =>
+    Effect.gen(function*() {
+      const input = Arbitrary.unfold({
+        initial: () => 0,
+        generate: (n) => n === 0 ? Arbitrary.schema(Schema.Boolean) : Arbitrary.Constant(false),
+        requires: (n) => n < 2,
+        next: (_, extend) => extend ? 1 : 2,
+        minLength: 3
+      })
+      const result = yield* Arbitrary.checkEffect(input, () => true, { maxDiscards: 8, seed: 42 })
+      assert.strictEqual(result._tag, "Exhausted")
+      if (result._tag !== "Exhausted") return
+      assert.deepStrictEqual(result.diagnostics, [
+        { _tag: "InsufficientLength", path: [], minimum: 3, length: 2 }
+      ])
+      assert.include(Arbitrary.formatCheckFailure(result)!, "2 element(s) before the minimum of 3")
+    }))
+
+  it.effect("propagates a nested discard without retrying the inner sequence", () =>
+    Effect.gen(function*() {
+      let draws = 0
+      const inner = Arbitrary.unfold({
+        initial: () => 0,
+        generate: () => Arbitrary.Constant(0),
+        requires: () => {
+          draws++
+          return false
+        },
+        next: (n) => n,
+        minLength: 1
+      })
+      const outer = Arbitrary.unfold({
+        initial: () => 0,
+        generate: () => inner,
+        next: (n) => n,
+        minLength: 1
+      })
+      const result = yield* Arbitrary.checkEffect(outer, () => true, { maxDiscards: 0, seed: 42 })
+      assert.strictEqual(result._tag, "Exhausted")
+      assert.strictEqual(draws, 100)
     }))
 
   it("rejects inconsistent length bounds", () => {

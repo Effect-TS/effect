@@ -76,7 +76,7 @@ export interface SchemaOptions<A> {
 }
 
 /**
- * Configures the lengths generated and preserved during shrinking by {@link array}.
+ * Configures the lengths generated and preserved during shrinking by {@link array} and {@link unfold}.
  *
  * **Details**
  *
@@ -133,6 +133,7 @@ export interface SampleOptions {
  * Use `_tag` to distinguish diagnostic variants and access their specific fields.
  *
  * @see {@link UnsupportedPatternDiagnostic}
+ * @see {@link InsufficientLengthDiagnostic}
  * @stability unstable
  * @category models
  * @since 4.1.5
@@ -141,7 +142,7 @@ export type GenerationDiagnostic = UnsupportedPatternDiagnostic | InsufficientLe
 
 /**
  * Describes an {@link unfold} sequence that ended before reaching its required minimum length.
- * The path identifies the generator and `length` is the longest prefix reached on a discarded attempt.
+ * `length` is the longest prefix reached for this minimum across discarded attempts.
  *
  * @stability unstable
  * @category models
@@ -209,7 +210,7 @@ export interface SampleError {
  * **Details**
  *
  * The token records whether the property returned `false` or failed its Effect, but does not record a typed error value
- * or input fingerprint. Model checks also record the failing phase, command name and kind of failure.
+ * or input fingerprint.
  *
  * **Gotchas**
  *
@@ -471,7 +472,7 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
 function formatGenerationDiagnostic(diagnostic: GenerationDiagnostic): string {
   switch (diagnostic._tag) {
     case "InsufficientLength":
-      return `\n\nSequence generation stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. Check availability and preconditions.`
+      return `\n\nSequence generation stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. Check generate, requires and minLength.`
     case "UnsupportedPattern":
       return `\n\nPattern unavailable for constructive generation at ${
         diagnostic.path.length === 0 ? "<root>" : Formatter.formatPath(diagnostic.path)
@@ -588,8 +589,9 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * **Details**
  *
  * Each sequence starts with `initial()`. Returning `undefined` from `generate` ends the sequence.
- * At each position up to 100 draws are tried before stopping. The length grows with size, bounded by
- * `minLength` (default zero) and `maxLength`. Shorter sequences are discarded.
+ * A discarded element discards the sequence. If `requires` rejects 100 consecutive draws at one
+ * position, generation stops at the current prefix. The length grows with size, bounded by
+ * `minLength` (default zero) and `maxLength`. Sequences shorter than `minLength` are discarded.
  *
  * Shrinking removes blocks and shrinks individual elements. It replays `next` from the initial state,
  * dropping elements rejected by `requires` and stopping at terminal states. Callbacks must be pure
