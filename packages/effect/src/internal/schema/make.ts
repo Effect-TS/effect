@@ -108,7 +108,7 @@ interface LazySchema<A, Input, S> {
   value: S | undefined
 }
 
-// Keep schema enumerable. Cache on the shared input so a rebuilt or frozen
+// Keep the field enumerable. Cache on the shared input so a rebuilt or frozen
 // wrapper sees the same inner schema, regardless of which one is read first.
 const schemaDescriptor = {
   configurable: true,
@@ -192,6 +192,16 @@ export const makeDecodeTo: <To extends Schema.Constraint, From extends Schema.Co
   self.from = options.from
   self.to = options.to
   return self
+})
+
+/** @internal */
+export const makeLazyTo: <To extends Schema.Constraint, From extends Schema.Constraint, Input>(
+  ast: To["ast"],
+  state: LazySchema<To["ast"], Input, To> & { readonly from: From }
+) => Schema.decodeTo<To, From> = makeBuilder((self, state) => {
+  self.from = state.from
+  Object.defineProperty(self, "to", schemaDescriptor)
+  return state
 })
 
 /** @internal */

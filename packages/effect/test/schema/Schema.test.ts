@@ -3534,6 +3534,22 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  it("shares the Option target when a rebuilt schema is read first", () => {
+    const schema = Schema.OptionFromNullOr(Schema.FiniteFromString)
+    const rebuilt = schema.annotate({ title: "Amount" })
+    Object.freeze(schema)
+    const target = rebuilt.to
+    strictEqual(schema.to, target)
+    strictEqual({ ...schema }.to, target)
+    strictEqual(rebuilt.from, schema.from)
+    strictEqual(schema.from.ast, schema.ast.encoding?.[0].to)
+    strictEqual(target.ast, SchemaAST.toType(schema.ast))
+    strictEqual(target.value.schema, Schema.FiniteFromString)
+    strictEqual(target.value.ast, target.ast.typeParameters[0])
+    deepStrictEqual(Schema.decodeUnknownSync(target)(Option.some(1)), Option.some(1))
+    deepStrictEqual(Schema.decodeUnknownSync(rebuilt)("1"), Option.some(1))
+  })
+
   it("OptionFromNullOr", async () => {
     const schema = Schema.OptionFromNullOr(Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)

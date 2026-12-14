@@ -6065,7 +6065,7 @@ export function withDecodingDefaultKey<S extends Constraint, R = never>(
   )
   const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
   return (self: S): withDecodingDefaultKey<S, R> =>
-    optionalKey(toEncoded(self)).pipe(decodeTo(self, { decode, encode }))
+    decodeTo<S, optionalKey<toEncoded<S>>, R>(self, { decode, encode })(optionalKey(toEncoded(self)))
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultTypeKey}.
@@ -6111,10 +6111,8 @@ export function withDecodingDefaultTypeKey<S extends Constraint, R = never>(
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultTypeKey<S, R> {
   return (self: S): withDecodingDefaultTypeKey<S, R> => {
-    return toType(self).pipe(
-      withDecodingDefaultKey<toType<S>, R>(defaultValue, options),
-      encodeTo(optionalKey(self))
-    )
+    const to = withDecodingDefaultKey<toType<S>, R>(defaultValue, options)(toType(self))
+    return decodeTo(to)(optionalKey(self))
   }
 }
 /**
@@ -6172,10 +6170,10 @@ export function withDecodingDefault<S extends Constraint, R = never>(
 ): (self: S) => withDecodingDefault<S, R> {
   const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
   return (self: S): withDecodingDefault<S, R> => {
-    return optional(toEncoded(self)).pipe(decodeTo(self, {
+    return decodeTo<S, optional<toEncoded<S>>, R>(self, {
       decode: SchemaGetter.withDefault(toIssueEffect(defaultValue)),
       encode
-    }))
+    })(optional(toEncoded(self)))
   }
 }
 /**
@@ -6223,10 +6221,8 @@ export function withDecodingDefaultType<S extends Constraint, R = never>(
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultType<S, R> {
   return (self: S): withDecodingDefaultType<S, R> => {
-    return toType(self).pipe(
-      withDecodingDefault<toType<S>, R>(defaultValue, options),
-      encodeTo(optional(self))
-    )
+    const to = withDecodingDefault<toType<S>, R>(defaultValue, options)(toType(self))
+    return decodeTo(to)(optional(self))
   }
 }
 /**
@@ -16014,22 +16010,32 @@ export type OptionIso<A extends Constraint> = {
  * @since 3.10.0
  */
 export function Option<A extends Constraint>(value: A): Option<A> {
-  return makeDeclaration<Option<A>>(
-    [value],
-    ([value]) => (input, ast, options) => {
-      if (Option_.isOption(input)) {
-        if (Option_.isNone(input)) {
-          return Effect.succeedNone
-        }
-        return Effect.mapBothEager(
-          SchemaParser.decodeUnknownEffect(value)(input.value, options),
-          {
-            onSuccess: Option_.some,
-            onFailure: (issue) => SchemaIssue.makeCompositeAtKey(ast, "value", issue, input, options)
+  return InternalMake.makeSchema(makeOptionAST<A>(value.ast), { value })
+}
+
+function makeOptionAST<A extends Constraint>(
+  child: SchemaAST.AST,
+  encoding?: SchemaAST.Encoding
+): SchemaAST.Declaration {
+  return new SchemaAST.Declaration(
+    [child],
+    ([field]) => {
+      const value = InternalMake.makeSchema<Codec<A["Type"], A["Encoded"]>>(field)
+      return (input, ast, options) => {
+        if (Option_.isOption(input)) {
+          if (Option_.isNone(input)) {
+            return Effect.succeedNone
           }
-        )
+          return Effect.mapBothEager(
+            SchemaParser.decodeUnknownEffect(value)(input.value, options),
+            {
+              onSuccess: Option_.some,
+              onFailure: (issue) => SchemaIssue.makeCompositeAtKey(ast, "value", issue, input, options)
+            }
+          )
+        }
+        return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
       }
-      return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
     },
     {
       representation: {
@@ -16037,7 +16043,7 @@ export function Option<A extends Constraint>(value: A): Option<A> {
         payload: null
       },
       expected: "Option",
-      toCodec: ([value]) =>
+      toCodec: ([value]: readonly [ConstraintCodec<A["Encoded"], A["Encoded"]>]) =>
         link<Option_.Option<A["Encoded"]>>()(
           Union([
             Struct({ _tag: Literal("Some"), value }),
@@ -16049,9 +16055,38 @@ export function Option<A extends Constraint>(value: A): Option<A> {
           })
         )
     },
-    { value }
+    undefined,
+    encoding
   )
 }
+
+// Parsing only needs the declaration. Build Option(toType(schema)) on the first read of .to.
+function optionFrom<S extends Constraint, From extends Constraint>(
+  schema: S,
+  from: From,
+  transformation: SchemaTransformation.Transformation<Option_.Option<NoInfer<S["Type"]>>, NoInfer<From["Type"]>>
+): decodeTo<Option<toType<S>>, From> {
+  const ast = makeOptionAST<toType<S>>(SchemaAST.toType(schema.ast), [new SchemaAST.Link(from.ast, transformation)])
+  return InternalMake.makeLazyTo<Option<toType<S>>, From, S>(ast, {
+    from,
+    ast,
+    input: schema,
+    make: makeOptionTarget,
+    value: undefined
+  })
+}
+
+function makeOptionTarget<S extends Constraint>(ast: SchemaAST.Declaration, schema: S): Option<toType<S>> {
+  return InternalMake.makeSchema(SchemaAST.getContextOwner(ast), {
+    value: InternalMake.makeWrapper<toType<S>>(ast.typeParameters[0], schema)
+  })
+}
+
+// These transformations depend on neither the value schema nor user options.
+let optionFromNullOr: ReturnType<typeof SchemaTransformation.optionFromNullOr> | undefined
+let optionFromUndefinedOr: ReturnType<typeof SchemaTransformation.optionFromUndefinedOr> | undefined
+let optionFromOptionalKey: ReturnType<typeof SchemaTransformation.optionFromOptionalKey> | undefined
+let optionFromOptional: ReturnType<typeof SchemaTransformation.optionFromOptional> | undefined
 /**
  * Type-level representation returned by {@link OptionFromNullOr}.
  *
@@ -16075,10 +16110,7 @@ export interface OptionFromNullOr<S extends Constraint> extends decodeTo<Option<
  * @since 3.10.0
  */
 export function OptionFromNullOr<S extends Constraint>(schema: S): OptionFromNullOr<S> {
-  return NullOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromNullOr()
-  ))
+  return optionFrom(schema, NullOr(schema), optionFromNullOr ??= SchemaTransformation.optionFromNullOr())
 }
 /**
  * Type-level representation returned by {@link OptionFromUndefinedOr}.
@@ -16104,10 +16136,11 @@ export interface OptionFromUndefinedOr<S extends Constraint> extends decodeTo<Op
  * @since 3.10.0
  */
 export function OptionFromUndefinedOr<S extends Constraint>(schema: S): OptionFromUndefinedOr<S> {
-  return UndefinedOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromUndefinedOr()
-  ))
+  return optionFrom(
+    schema,
+    UndefinedOr(schema),
+    optionFromUndefinedOr ??= SchemaTransformation.optionFromUndefinedOr()
+  )
 }
 /**
  * Type-level representation returned by {@link OptionFromNullishOr}.
@@ -16139,10 +16172,7 @@ export function OptionFromNullishOr<S extends Constraint>(
     onNoneEncoding: null | undefined
   }
 ): OptionFromNullishOr<S> {
-  return NullishOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromNullishOr(options)
-  ))
+  return optionFrom(schema, NullishOr(schema), SchemaTransformation.optionFromNullishOr(options))
 }
 
 /**
@@ -16657,10 +16687,11 @@ export interface OptionFromOptionalKey<S extends Constraint> extends decodeTo<Op
  * @since 4.0.0
  */
 export function OptionFromOptionalKey<S extends Constraint>(schema: S): OptionFromOptionalKey<S> {
-  return optionalKey(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromOptionalKey()
-  ))
+  return optionFrom(
+    schema,
+    optionalKey(schema),
+    optionFromOptionalKey ??= SchemaTransformation.optionFromOptionalKey()
+  )
 }
 /**
  * Type-level representation returned by {@link OptionFromOptional}.
@@ -16687,10 +16718,7 @@ export interface OptionFromOptional<S extends Constraint> extends decodeTo<Optio
  * @since 4.0.0
  */
 export function OptionFromOptional<S extends Constraint>(schema: S): OptionFromOptional<S> {
-  return optional(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromOptional<any>()
-  ))
+  return optionFrom(schema, optional(schema), optionFromOptional ??= SchemaTransformation.optionFromOptional())
 }
 /**
  * Type-level representation returned by {@link OptionFromOptionalNullOr}.
@@ -16729,15 +16757,16 @@ export function OptionFromOptionalNullOr<S extends Constraint>(
   const noneValue = onNoneEncoding === null
     ? null as S["Type"] | null | undefined
     : undefined as S["Type"] | null | undefined
-  return optional(NullOr(schema)).pipe(decodeTo(
-    Option(toType(schema)),
+  return optionFrom(
+    schema,
+    optional(NullOr(schema)),
     SchemaTransformation.transformOptional<Option_.Option<S["Type"]>, S["Type"] | null | undefined>({
       decode: (oe) => oe.pipe(Option_.filter(Predicate.isNotNullish), Option_.some),
       encode: onNoneEncoding === "omit"
         ? Option_.flatten
         : (ot) => Option_.some(Option_.getOrElse(Option_.flatten(ot), () => noneValue))
     })
-  ))
+  )
 }
 
 // -----------------------------------------------------------------------------
