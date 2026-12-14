@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
-import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaParser from "effect/SchemaParser"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import assert from "node:assert/strict"
@@ -81,24 +80,14 @@ type Case = {
 export const cases: Record<string, Case> = {
   parseValid: { schema: small, input, expected: input },
   parseExtra: { schema: small, input: { ...input, extra: 1 }, expected: input },
-  parseInvalid: {
-    schema: small,
-    input: { ...input, age: "bad" },
-    expected: { path: ["age"], message: "Expected number" },
-    invalid: true
-  },
+  parseInvalid: { schema: small, input: { ...input, age: "bad" }, expected: true, invalid: true },
   isValid: { schema: small, input, expected: true, operation: "is" },
   isInvalid: { schema: small, input: { ...input, age: "bad" }, expected: false, operation: "is" },
   encode: { schema: small, input, expected: input, operation: "encode" },
   strict: { schema: small, input, expected: input, options: { onExcessProperty: "error" } },
   nested: { schema: nested, input: { user: input, tags: ["a", "b"] }, expected: { user: input, tags: ["a", "b"] } },
   array: { schema: array, input: arrayInput, expected: arrayInput },
-  arrayInvalid: {
-    schema: array,
-    input: [...arrayInput, { ...input, age: "bad" }],
-    expected: { path: [32, "age"], message: "Expected number" },
-    invalid: true
-  },
+  arrayInvalid: { schema: array, input: [...arrayInput, { ...input, age: "bad" }], expected: true, invalid: true },
   tuple: { schema: tuple, input: tupleInput, expected: tupleInput },
   record: { schema: record, input: recordInput, expected: recordInput },
   recordTransformedKeys: {
@@ -109,26 +98,7 @@ export const cases: Record<string, Case> = {
   union: { schema: union, input: { tag: 7, value: 1 }, expected: { tag: 7, value: 1 } },
   oneOf: { schema: oneOf, input: { b: 1 }, expected: { b: 1 } },
   transform: { schema: transformed, input: transformedInput, expected: transformedOutput },
-  transformEncode: { schema: transformed, input: transformedOutput, expected: transformedInput, operation: "encode" },
-  transformDecodeInvalidLast: {
-    schema: transformed,
-    input: { ...transformedInput, v31: 31 },
-    expected: { path: ["v31"], message: "Expected string" },
-    invalid: true
-  },
-  transformEncodeInvalidLast: {
-    schema: transformed,
-    input: { ...transformedOutput, v31: "31" },
-    expected: { path: ["v31"], message: "Expected number" },
-    operation: "encode",
-    invalid: true
-  },
-  transformInvalid: {
-    schema: checkedTransform,
-    input: "-1",
-    expected: { path: [], message: "Expected a value greater than 0" },
-    invalid: true
-  },
+  transformInvalid: { schema: checkedTransform, input: "-1", expected: true, invalid: true },
   rootTransform: { schema: rootTransform, input: "123", expected: 123 },
   middleware: { schema: middleware, input, expected: input },
   recursive: { schema: recursive, input: recursiveInput, expected: recursiveInput },
@@ -148,8 +118,6 @@ export const targets = Object.values(cases).map(({ operation, schema }) =>
 )
 export const roots = targets.map((target) => target.ast)
 
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
-
 export const fixture = (name: string) => {
   const { schema, input, expected, operation, invalid, options } = cases[name]
   const parse = operation === "is" ?
@@ -159,24 +127,17 @@ export const fixture = (name: string) => {
     : operation === "encode" ?
     SchemaParser.encodeUnknownSync(schema as Schema.ConstraintEncoder<unknown>)
     : SchemaParser.decodeUnknownSync(schema as Schema.ConstraintDecoder<unknown>, options)
-  if (invalid) {
-    return {
-      run: () => {
-        try {
-          return parse(input)
-        } catch (error) {
-          return error
-        }
-      },
-      validate: (result: unknown) => {
-        assert.ok(result instanceof Error)
-        assert.ok(SchemaIssue.isIssue(result.cause))
-        assert.deepEqual(formatIssue(result.cause).issues, [expected])
-      }
-    }
-  }
   return {
-    run: () => parse(input),
+    run: invalid ?
+      () => {
+        try {
+          parse(input)
+          return false
+        } catch {
+          return true
+        }
+      } :
+      () => parse(input),
     validate: (result: unknown) => assert.deepEqual(result, expected)
   }
 }

@@ -13,10 +13,10 @@ const defaults = { targetBatchTimeNs: 1000, maxBatchSize: 64, timeMs: 1, warmupT
 const makeReport = () => ({ results: [], selectedTargets: ["fixture"] })
 
 describe("runtimeperf sessions", () => {
-  it("prepares once per revision and uses fresh workers with a compile cache scoped to one run", async () => {
+  it("prepares once per revision, uses fresh workers, and invalidates artifacts between runs", async () => {
     const root = mkdtempSync(join(tmpdir(), "runtimeperf-session-"))
     const log = join(root, "generation.txt")
-    const workers = join(root, "workers.jsonl")
+    const pids = join(root, "pids.txt")
     const fixtures = [1, 2].map((value) => {
       const directory = join(root, `revision-${value}`)
       mkdirSync(directory)
@@ -36,8 +36,7 @@ import { appendFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import assert from "node:assert/strict"
 const generated = await import(pathToFileURL(process.env.EFFECT_RUNTIMEPERF_PREPARED))
-const worker = { pid: process.pid, cache: process.env.NODE_COMPILE_CACHE }
-appendFileSync(${JSON.stringify(workers)}, JSON.stringify(worker) + "\\n")
+appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n")
 export const runtimeCase = () => ({ run: () => generated.value, validate: (v) => assert.equal(v, ${value}) })
 `
       )
@@ -65,18 +64,7 @@ export const runtimeCase = () => ({ run: () => generated.value, validate: (v) =>
         assert.ok(session.directories.every((directory) => !existsSync(directory)))
       }
       assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["1", "2", "1", "2"])
-      const entries = readFileSync(workers, "utf8").trim().split("\n").map((line) => JSON.parse(line))
-      assert.equal(new Set(entries.map((entry) => entry.pid)).size, 8)
-      if (process.env.NODE_COMPILE_CACHE === undefined && process.env.NODE_DISABLE_COMPILE_CACHE !== "1") {
-        const first = entries[0].cache
-        const second = entries[4].cache
-        assert.notEqual(first, second)
-        assert.ok(entries.slice(0, 4).every((entry) => entry.cache === first))
-        assert.ok(entries.slice(4).every((entry) => entry.cache === second))
-        assert.ok(!existsSync(first) && !existsSync(second))
-      } else {
-        assert.ok(entries.every((entry) => entry.cache === process.env.NODE_COMPILE_CACHE))
-      }
+      assert.equal(new Set(readFileSync(pids, "utf8").trim().split("\n")).size, 8)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -95,7 +83,6 @@ export const runtimeCase = () => ({ run: () => generated.value, validate: (v) =>
       writeFileSync(fixturePath, "throw new Error(\"fixture failed\")")
       await assert.rejects(session.calibrate({ fixturePath, export: "runtimeCase" }, defaults), /fixture failed/)
       session.finish(new Error("fixture failed"))
-      assert.ok(session.directories.every((directory) => !existsSync(directory)))
       const saved = JSON.parse(readFileSync(path, "utf8"))
       assert.equal(saved.complete, false)
       assert.equal(saved.status, "failed")

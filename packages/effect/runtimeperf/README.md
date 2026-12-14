@@ -82,14 +82,6 @@ The [schema-codegen suite](suites/schema-codegen/README.md) includes focused
 optimization cases, fallback controls and invalid-input cases for checking
 later compiler simplifications.
 
-For [matching decode and encode cases](suites/compiler-rebuild/README.md#compare-decoding-and-encoding),
-select `codec` for successful conversions or `codec-errors` for a failure in the
-last field. Omit `--family` to include the interpreter and both compilers.
-
-```sh
-pnpm runtimeperf-compare compiler-rebuild --preset codec --family interpreted --quick
-```
-
 Only `--fail-on-regression` turns a statistically classified regression into a
 non-zero comparison exit code. Worker, fixture, configuration and Git errors
 always fail.
@@ -177,19 +169,6 @@ repository root. Each rerun writes a new report and leaves the original intact.
 
 ## Preparation and runner overhead
 
-Workers start in fresh Node processes. Within a run, Node can reuse the compiled
-code of imported modules from a temporary directory. Calibration populates this
-cache before measurement. Each revision has its own module paths. Every worker
-still executes module initialization, constructs and validates its fixture, and
-runs its own warmup and measurement. The cache holds no parser instances,
-inputs or timing results. The runner removes its temporary cache on completion,
-failure or handled interruption.
-
-The report records the requested policy in `workerCompileCache`. It defaults to
-`per-run`. Set `NODE_DISABLE_COMPILE_CACHE=1` for `disabled` when investigating
-startup or checking a surprising result. If you already set `NODE_COMPILE_CACHE`,
-the runner respects that directory (`inherited`) and leaves its cleanup to you.
-
 Ahead-of-time compiler fixtures declare a preparation script. The runner invokes
 it once per fixture module per revision per run. Fresh workers load that generated
 module instead of compiling it again. Generated files stay inside the target
@@ -234,10 +213,6 @@ another filter narrows them. For example:
   "fixtures": []
 }
 ```
-
-Use `pnpm runtimeperf-compare schema-construction --preset smoke --quick` to screen construction changes
-on a single literal, a composed object and a union of eight freshly built structs. See the
-[construction suite](suites/schema-construction/README.md) for individual constructors and retained schemas.
 
 The `schema` suite is Effect-only and retains targeted diagnostics for scaling,
 template literals, unions, records, transformations, optional properties,

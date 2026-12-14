@@ -1,12 +1,14 @@
 # Compiler rebuild comparison
 
-The `compiler-rebuild` suite measures 28 public SchemaParser cases with the
+The `compiler-rebuild` suite measures 25 public SchemaParser operations with the
 interpreter, selective JIT and generated AOT modules. Nineteen cases also run
-against `z.compile(schema, { strict: true })`. Eleven representative cases run
+against `z.compile(schema, { strict: true })`; eleven representative cases run
 against Valibot and Zod with `{ jitless: true }`. The fixture families name the
-execution mode. Cases cover simple and nested Structs, Arrays, tuples, Records, transformed Record
+execution mode. Cases
+cover simple and nested Structs, Arrays, tuples, Records, transformed Record
 keys, anyOf/oneOf Unions, transformations, middleware, recursive and suspended
-schemas, Declarations, construction, and successful and failing validation.
+schemas, Declarations, construction,
+and successful and failing validation.
 
 The Effect tuple has a trailing element after its rest element, Zod compilation
 does not support recursive schemas or `z.xor`, and Zod has no equivalent
@@ -31,30 +33,6 @@ The standard paired harness records five alternating rounds, validates every
 fixture before and after measurement, uses a common batch within each pair, and
 reports bootstrap confidence intervals. Cross-mode rankings are descriptive;
 the paired base/head comparison is the regression evidence.
-
-## Compare decoding and encoding
-
-The `codec` preset measures both directions of the same 32-field Struct. Decoding
-converts strings to numbers with `Schema.NumberFromString`. Encoding converts
-the numbers back to strings. Each case checks every output field. The existing
-`compiler-rebuild-encode` scenario covers an object with unchanged values.
-
-The `codec-errors` preset changes only the last field, `v31`. Decoding receives
-the number `31` where a string is required. Encoding receives the string `"31"`
-where a number is required. Each operation converts 31 fields before failing.
-The timed call includes throwing and catching the error. Validation outside
-the timer checks that its cause is a Schema issue with the expected field path
-and message. An unrelated exception fails the benchmark.
-
-Each preset selects two cases per Effect execution mode. Start with one mode
-for quick feedback and run all three to confirm a change.
-
-```sh
-pnpm runtimeperf-compare compiler-rebuild --preset codec --family interpreted --quick
-pnpm runtimeperf-compare compiler-rebuild --preset codec-errors --family jit --quick
-pnpm runtimeperf-compare compiler-rebuild --preset codec
-pnpm runtimeperf-compare compiler-rebuild --preset codec-errors
-```
 
 ## Retained heap and first use
 
