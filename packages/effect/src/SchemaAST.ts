@@ -694,11 +694,6 @@ interface ASTNode {
   toString(): string
 }
 
-// Only the built-in primitives and copies made here have a known set of fields.
-// Leave user-created nodes and subclasses to the generic copy, including extensions.
-// Keeping the copy methods local lets bundlers drop unused constructors.
-const Fresh = globalThis.Symbol()
-
 // Initialize fields in each hot constructor so V8 sees one layout per write site.
 abstract class BaseNode {
   abstract readonly _tag: string
@@ -722,11 +717,10 @@ abstract class ASTNodeImpl extends BaseNode implements ASTNode {
     context: Context | undefined = undefined
   ) {
     super()
-    // The fields already exist with value undefined. Avoid redundant stores shared by all node kinds.
-    if (annotations !== undefined) this.annotations = annotations
-    if (checks !== undefined) this.checks = checks
-    if (encoding !== undefined) this.encoding = encoding
-    if (context !== undefined) this.context = context
+    this.annotations = annotations
+    this.checks = checks
+    this.encoding = encoding
+    this.context = context
   }
 }
 
@@ -1903,36 +1897,8 @@ export const String: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => String = class String extends BaseNode {
-  #copied = false
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+) => String = class extends ASTNodeImpl {
   readonly _tag = "String"
-
-  constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
-  ) {
-    super()
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
-  }
-
-  [Fresh](): String | undefined {
-    if (this === string || (#copied in this && this.#copied)) {
-      const out = new String(this.annotations, this.checks, this.encoding, this.context)
-      out.#copied = true
-      return out
-    }
-  }
-
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isString)
@@ -2021,36 +1987,8 @@ export const Number: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => Number = class Number extends BaseNode {
-  #copied = false
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+) => Number = class extends ASTNodeImpl {
   readonly _tag = "Number"
-
-  constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
-  ) {
-    super()
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
-  }
-
-  [Fresh](): Number | undefined {
-    if (this === number || (#copied in this && this.#copied)) {
-      const out = new Number(this.annotations, this.checks, this.encoding, this.context)
-      out.#copied = true
-      return out
-    }
-  }
-
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isNumber)
@@ -2313,36 +2251,8 @@ export const BigInt: new(
   checks?: Checks | undefined,
   encoding?: Encoding | undefined,
   context?: Context | undefined
-) => BigInt = class BigInt extends BaseNode {
-  #copied = false
-  readonly [TypeId] = TypeId
-  readonly annotations: Schema.Annotations.Annotations | undefined = undefined
-  readonly checks: Checks | undefined = undefined
-  readonly encoding: Encoding | undefined = undefined
-  readonly context: Context | undefined = undefined
+) => BigInt = class extends ASTNodeImpl {
   readonly _tag = "BigInt"
-
-  constructor(
-    annotations: Schema.Annotations.Annotations | undefined = undefined,
-    checks: Checks | undefined = undefined,
-    encoding: Encoding | undefined = undefined,
-    context: Context | undefined = undefined
-  ) {
-    super()
-    this.annotations = annotations
-    this.checks = checks
-    this.encoding = encoding
-    this.context = context
-  }
-
-  [Fresh](): BigInt | undefined {
-    if (this === bigInt || (#copied in this && this.#copied)) {
-      const out = new BigInt(this.annotations, this.checks, this.encoding, this.context)
-      out.#copied = true
-      return out
-    }
-  }
-
   /** @internal */
   getParser() {
     return fromRefinement(this, Predicate.isBigInt)
@@ -3409,13 +3319,14 @@ export function struct<Fields extends Schema.Struct.Fields>(
   checks: Checks | undefined,
   annotations?: Schema.Annotations.Annotations
 ): Objects {
-  const keys = InternalRecord.ownEnumerableKeys(fields)
-  const properties = new Array<PropertySignature>(keys.length)
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i]
-    properties[i] = new PropertySignature(key, fields[key].ast)
-  }
-  return new Objects(properties, emptyChildren, annotations, checks)
+  return new Objects(
+    InternalRecord.ownEnumerableKeys(fields).map((key) => {
+      return new PropertySignature(key, fields[key].ast)
+    }),
+    emptyChildren,
+    annotations,
+    checks
+  )
 }
 
 /** @internal */
@@ -3437,11 +3348,7 @@ export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   options: UnionOptions | undefined,
   checks: Checks | undefined
 ): Union<Members[number]["ast"]> {
-  const types = new Array<Members[number]["ast"]>(members.length)
-  for (let i = 0; i < types.length; i++) {
-    if (i in members) types[i] = members[i].ast
-  }
-  return new Union(types, options, undefined, checks)
+  return new Union(members.map(getAST), options, undefined, checks)
 }
 
 // Compare JavaScript property keys without changing the stored names.
@@ -4495,15 +4402,14 @@ export function isPattern(regExp: globalThis.RegExp, annotations?: Schema.Annota
 // All other fields describe the body itself, including child contexts.
 const bodyOwners = new WeakMap<AST, AST>()
 
-// Update one field directly on a fresh node. The shallow copy also keeps enumerable
-// extensions and the prototype of subclasses without invoking their constructors.
-function clone<A extends AST>(ast: A): Types.Mutable<A> {
-  const fresh = (ast as A & { [Fresh]?(): A })[Fresh]?.()
-  return fresh ?? Object.assign(Object.create(Object.getPrototypeOf(ast)), ast)
+function copy<A extends AST>(ast: A, changes: Partial<AST>): A {
+  return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes) as A
 }
 
-function copy<A extends AST>(ast: A, changes: Partial<AST>): A {
-  return Object.assign(clone(ast), changes) as A
+function copyBody<A extends AST>(ast: A, changes: Pick<Partial<AST>, "context" | "encoding">): A {
+  const out = copy(ast, changes)
+  bodyOwners.set(out, getContextOwner(ast))
+  return out
 }
 
 /** @internal */
@@ -4512,19 +4418,14 @@ export function getContextOwner<A extends AST>(ast: A): A {
   if (existing !== undefined) return existing as A
   if (ast.encoding === undefined) return ast
   // A body representative must not expose or retain the node's own codec.
-  const owner = clone(ast)
-  owner.encoding = undefined
-  bodyOwners.set(ast, owner as A)
+  const owner = copy(ast, { encoding: undefined })
+  bodyOwners.set(ast, owner)
   return owner
 }
 
 /** @internal */
 export function replaceEncoding<A extends AST>(ast: A, encoding: Encoding | undefined): A {
-  if (ast.encoding === encoding) return ast
-  const out = clone(ast)
-  out.encoding = encoding
-  bodyOwners.set(out as A, getContextOwner(ast))
-  return out
+  return ast.encoding === encoding ? ast : copyBody(ast, { encoding })
 }
 
 /** @internal */
@@ -4536,10 +4437,7 @@ export function replaceContext<A extends AST>(ast: A, context: Context | undefin
   if (owner.context === context && owner.encoding === ast.encoding) {
     return owner
   }
-  const out = clone(ast)
-  out.context = context
-  bodyOwners.set(out as A, owner)
-  return out
+  return copyBody(ast, { context })
 }
 
 /** @internal */
@@ -4552,10 +4450,7 @@ export function annotate<A extends AST>(ast: A, annotations: Schema.Annotations.
   if (ast.checks) {
     return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)))
   }
-  const merged = { ...ast.annotations, ...annotations }
-  const out = clone(ast)
-  out.annotations = merged
-  return out
+  return copy(ast, { annotations: { ...ast.annotations, ...annotations } })
 }
 
 /** @internal */
@@ -4566,9 +4461,7 @@ export function replaceChecks<A extends AST>(ast: A, checks: Checks | undefined)
   if (ast.checks === checks) {
     return ast
   }
-  const out = clone(ast)
-  out.checks = checks
-  return out
+  return copy(ast, { checks })
 }
 
 /** @internal */
