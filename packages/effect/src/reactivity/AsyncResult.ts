@@ -1025,7 +1025,9 @@ export interface Schema<
   Schema_.declareConstructor<
     AsyncResult<Success["Type"], Error["Type"]>,
     AsyncResult<Success["Encoded"], Error["Encoded"]>,
-    readonly [Success, Schema_.Cause<Error, Schema_.Defect>]
+    readonly [Success, Schema_.Cause<Error, Schema_.Defect>],
+    AsyncResult<Success["Type"], Error["Type"]>,
+    AsyncResult<Success["~type.make"], Error["~type.make"]>
   >
 {
   readonly success: Success

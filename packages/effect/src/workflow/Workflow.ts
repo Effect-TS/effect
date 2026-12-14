@@ -552,7 +552,9 @@ export interface CompleteSchema<
   Schema.declareConstructor<
     Complete<Success["Type"], Error["Type"]>,
     Complete<Success["Encoded"], Error["Encoded"]>,
-    readonly [Schema.Exit<Success, Error, Schema.Defect>]
+    readonly [Schema.Exit<Success, Error, Schema.Defect>],
+    Complete<Success["Type"], Error["Type"]>,
+    Complete<Success["~type.make"], Error["~type.make"]>
   >
 {
   readonly success: Success
