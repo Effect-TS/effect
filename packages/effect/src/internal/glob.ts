@@ -352,11 +352,17 @@ const parseClass = (
   return undefined
 }
 
-type BraceSequence = ReadonlyArray<string | ReadonlyArray<BraceSequence>>
+interface BraceRange {
+  readonly start: bigint
+  readonly end: bigint
+}
+
+type BraceSequence = ReadonlyArray<string | Array<BraceSequence> | BraceRange>
 
 interface BraceGroup {
   readonly commas: ReadonlyArray<number>
   readonly close: number
+  readonly range: BraceRange | undefined
 }
 
 const expandBraces = (pattern: string): Array<string> => {
@@ -371,6 +377,11 @@ const expandBraces = (pattern: string): Array<string> => {
   }
   const count = countExpansions(sequence)
   return count > maxExpansions || count * pattern.length > maxExpandedLength ? [pattern] : expandSequence(sequence)
+}
+
+const parseBraceRange = (chars: ReadonlyArray<string>, start: number, end: number): BraceRange | undefined => {
+  const match = /^(0|[1-9]\d*)\.\.(0|[1-9]\d*)$/.exec(chars.slice(start, end).join(""))
+  return match === null ? undefined : { start: BigInt(match[1]), end: BigInt(match[2]) }
 }
 
 // Index expandable brace groups by opening position, ignoring bracket classes.
@@ -397,8 +408,11 @@ const matchBraceGroups = (chars: ReadonlyArray<string>): Map<number, BraceGroup>
       stack[stack.length - 1]?.commas.push(i)
     } else if (char === "}") {
       const group = stack.pop()
-      if (group !== undefined && group.commas.length > 0) {
-        groups.set(group.open, { commas: group.commas, close: i })
+      if (group !== undefined) {
+        const range = group.commas.length === 0 ? parseBraceRange(chars, group.open + 1, i) : undefined
+        if (group.commas.length > 0 || range !== undefined) {
+          groups.set(group.open, { commas: group.commas, close: i, range })
+        }
       }
     }
   }
@@ -415,7 +429,7 @@ const parseBraceSequence = (
   if (depth > maxBraceDepth) {
     return undefined
   }
-  const parts: Array<string | ReadonlyArray<BraceSequence>> = []
+  const parts: Array<string | Array<BraceSequence> | BraceRange> = []
   let text = ""
   for (let i = start; i < end; i++) {
     const group = groups.get(i)
@@ -424,6 +438,15 @@ const parseBraceSequence = (
         text += chars[i++]
       }
       text += chars[i]
+      continue
+    }
+    if (group.range !== undefined) {
+      if (text !== "") {
+        parts.push(text)
+        text = ""
+      }
+      parts.push(group.range)
+      i = group.close
       continue
     }
     const alternatives: Array<BraceSequence> = []
@@ -452,15 +475,21 @@ const parseBraceSequence = (
 const countExpansions = (sequence: BraceSequence): number => {
   let count = 1
   for (const part of sequence) {
-    if (typeof part !== "string") {
+    if (Array.isArray(part)) {
       let sum = 0
       for (const alternative of part) {
         sum += countExpansions(alternative)
       }
       count *= sum
-      if (count > maxExpansions) {
+    } else if (typeof part !== "string") {
+      const span = part.start <= part.end ? part.end - part.start : part.start - part.end
+      if (span >= BigInt(maxExpansions)) {
         return Infinity
       }
+      count *= Number(span) + 1
+    }
+    if (count > maxExpansions) {
+      return Infinity
     }
   }
   return count
@@ -471,8 +500,18 @@ const expandSequence = (sequence: BraceSequence): Array<string> => {
   for (const part of sequence) {
     if (typeof part === "string") {
       out = out.map((prefix) => prefix + part)
-    } else {
+    } else if (Array.isArray(part)) {
       const alternatives = part.flatMap(expandSequence)
+      out = out.flatMap((prefix) => alternatives.map((alternative) => prefix + alternative))
+    } else {
+      const step = part.start <= part.end ? BigInt(1) : BigInt(-1)
+      const alternatives: Array<string> = []
+      for (let value = part.start;; value += step) {
+        alternatives.push(value.toString())
+        if (value === part.end) {
+          break
+        }
+      }
       out = out.flatMap((prefix) => alternatives.map((alternative) => prefix + alternative))
     }
   }
