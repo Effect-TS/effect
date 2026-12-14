@@ -17,6 +17,8 @@
  * submissions alone; the host still cancels handled and `dialog` forms.
  * Add `rel="external"` to an anchor or GET form for a full page load even
  * when the routes parse its URL. These anchors also skip route intent.
+ * Add `data-scroll="false"` to an anchor or GET form, or an ancestor, to
+ * keep the scroll position. The nearest `data-scroll` wins.
  * Following a link or form to the current route sends a
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
@@ -478,7 +480,7 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll) {
+      if (scroll && settled.scroll) {
         if (action === "pop") restoreScroll(savedPosition())
         else scrollTo(inFragment ? "" : hash)
       }
@@ -655,7 +657,7 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    const follow = (event: Event, url: URL | undefined, external: boolean) => {
+    const follow = (event: Event, url: URL | undefined, external: boolean, scrolls: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
         // Report native navigation attempts as absolute URLs.
@@ -665,7 +667,15 @@ const make = (
           : undefined)
       if (href === undefined) return
       event.preventDefault()
-      Effect.runSync(router.navigate(href))
+      Effect.runSync(router.navigate(href, { scroll: scrolls }))
+    }
+    const scrollsFrom = (event: Event, element: Element) => {
+      const path = event.composedPath()
+      for (const node of path.slice(path.indexOf(element))) {
+        const value = "localName" in node ? submit.attribute(node as Element, "data-scroll") : null
+        if (value !== null) return value !== "false"
+      }
+      return true
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -703,7 +713,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor), isExternal(anchor))
+      follow(event, urlOf(anchor), isExternal(anchor), scrollsFrom(event, anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -778,7 +788,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url, external)
+      follow(event, url, external, scrollsFrom(event, form))
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

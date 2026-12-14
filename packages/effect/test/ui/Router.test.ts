@@ -1266,6 +1266,42 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("keeps the scroll position for navigate, push, replace and Retry given scroll: false", () => {
+    const { layer, settled } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* mount
+        yield* TestHost.settle
+        yield* router.navigate("/people/1", { scroll: false })
+        yield* TestHost.settle
+        const attempts: Array<Router.Attempt> = []
+        const scope = yield* Scope.make()
+        yield* router.block("draft", (attempt) => attempts.push(attempt)).pipe(Scope.provide(scope))
+        yield* router.navigate("/people/2", { scroll: false })
+        yield* Scope.close(scope, Exit.void)
+        assert.deepStrictEqual(attempts, [{ _tag: "Navigate", href: "/people/2", replace: false, scroll: false }])
+        yield* router.retry(attempts[0]!)
+        yield* TestHost.settle
+        yield* Router.push(AppRoute, AppRoute.Card({ params: { id: 1 } }), { scroll: false }).effect
+        yield* TestHost.settle
+        yield* Router.navigable(AppRoute).Card.push({ params: { id: 2 } }, { scroll: false }).effect
+        yield* TestHost.settle
+        yield* Router.replace(AppRoute, AppRoute.Home(), { scroll: false }).effect
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled.map((done) => [done.location.url, done.quiet, done.scroll]), [
+          ["/", true, false],
+          ["/people/1", false, false],
+          ["/people/2", false, false],
+          ["/cards/1", false, false],
+          ["/cards/2", false, false],
+          ["/", false, false]
+        ])
+      })
+    )
+  })
+
   it.effect("canonicalises redirects and trailing slashes, and loads what the routes don't parse", () => {
     const { history, layer, settled } = setup("/old/2/")
     return run(

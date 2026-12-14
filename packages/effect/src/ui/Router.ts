@@ -229,7 +229,8 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * new entry only when the hash changes. A replace updates the current entry
  * and `location().url`: `replace(route)` uses the printed route, removing
  * undeclared search parameters; `navigate(href, { replace: true })` uses the
- * canonicalized href.
+ * canonicalized href. `{ scroll: false }` on `navigate`, `push` or
+ * `replace` keeps the scroll position.
  *
  * Following an href to the current route emits the current location again on
  * `changes`. Typed `push` and `replace` calls emit nothing unless a push
@@ -251,10 +252,19 @@ export interface Router {
   readonly settled: Stream.Stream<Settled>
   readonly navigate: (
     href: string,
-    options?: { readonly replace?: boolean | undefined }
+    options?: {
+      readonly replace?: boolean | undefined
+      readonly scroll?: boolean | undefined
+    }
   ) => Effect.Effect<Outcome>
-  readonly push: (route: { readonly _tag: string }) => Effect.Effect<Outcome>
-  readonly replace: (route: { readonly _tag: string }) => Effect.Effect<Outcome>
+  readonly push: (
+    route: { readonly _tag: string },
+    options?: { readonly scroll?: boolean | undefined } | undefined
+  ) => Effect.Effect<Outcome>
+  readonly replace: (
+    route: { readonly _tag: string },
+    options?: { readonly scroll?: boolean | undefined } | undefined
+  ) => Effect.Effect<Outcome>
   /**
    * Applies `patch` to the current route's search, if the Router's path still
    * matches `route`'s: see `Router.patchSearch`. `history` defaults to
@@ -338,7 +348,13 @@ const RouteValue = Schema.declare(
   (u: unknown): u is { readonly _tag: string } => Predicate.hasProperty(u, "_tag") && typeof u._tag === "string"
 )
 
-const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route }) => router.push(route)
+const navigationArgs = (
+  route: { readonly _tag: string },
+  options: NavigableOptions
+) => options?.scroll === false ? { route, scroll: false } : { route }
+
+const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, scroll }) =>
+  router.push(route, { scroll })
 
 /**
  * The Command behind `push`. Use `push`, which types the route value; the
@@ -351,14 +367,15 @@ const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ r
 export class Push extends Command.Service<Push>()(
   "effect/ui/Router/Push",
   {
-    args: { route: RouteValue },
+    args: { route: RouteValue, scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
   static readonly layer = this.toLayer(Effect.map(Router, pushHandler))
 }
 
-const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route }) => router.replace(route)
+const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route, scroll }) =>
+  router.replace(route, { scroll })
 
 /**
  * The Command behind `replace`. Use `replace`, which types the route value;
@@ -371,7 +388,7 @@ const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> =
 export class Replace extends Command.Service<Replace>()(
   "effect/ui/Router/Replace",
   {
-    args: { route: RouteValue },
+    args: { route: RouteValue, scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
@@ -390,7 +407,8 @@ export class Replace extends Command.Service<Replace>()(
  * `Router.blocked` Subscription holds a block. Map the outcome to a message
  * with `Command.map`, or end it with no message with `Command.asNoop`, which
  * also hides a `"blocked"` outcome. The component requires `Push`. For a
- * route whose tag is known, `navigable` is shorter.
+ * route whose tag is known, `navigable` is shorter. `{ scroll: false }`
+ * keeps the scroll position.
  *
  * @stability experimental
  * @category commands
@@ -398,8 +416,9 @@ export class Replace extends Command.Service<Replace>()(
  */
 export const push = <U extends Routes>(
   _routes: U,
-  route: U["Type"]
-): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make({ route })
+  route: U["Type"],
+  options?: { readonly scroll?: boolean | undefined } | undefined
+): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make(navigationArgs(route, options))
 
 /**
  * Replaces the current history entry with a route value of the given union.
@@ -413,7 +432,8 @@ export const push = <U extends Routes>(
  *
  * Use `patchSearch` to update search parameters as the user types while
  * preserving undeclared parameters. The component requires `Replace`.
- * For a route whose tag is known, `navigable` is shorter.
+ * For a route whose tag is known, `navigable` is shorter. `{ scroll: false }`
+ * keeps the scroll position when the replace leaves the page.
  *
  * @stability experimental
  * @category commands
@@ -421,8 +441,9 @@ export const push = <U extends Routes>(
  */
 export const replace = <U extends Routes>(
   _routes: U,
-  route: U["Type"]
-): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make({ route })
+  route: U["Type"],
+  options?: { readonly scroll?: boolean | undefined } | undefined
+): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make(navigationArgs(route, options))
 
 /**
  * A route union whose constructors, and those of its subsets, also have
@@ -448,17 +469,19 @@ export type Navigable<Routes extends Record<string, Route.Any>> =
 type NavigableConstructor<C extends (...args: any) => any> = C & {
   /** Pushes a history entry for the route, as `push` does. */
   readonly push: (
-    ...args: Parameters<C>
+    ...args: [...Parameters<C>, options?: NavigableOptions]
   ) => Command.Issued<Outcome, Push, Outcome, "Effect">
   /** Replaces the current history entry with the route, as `replace` does. */
   readonly replace: (
-    ...args: Parameters<C>
+    ...args: [...Parameters<C>, options?: NavigableOptions]
   ) => Command.Issued<Outcome, Replace, Outcome, "Effect">
 }
 
+type NavigableOptions = { readonly scroll?: boolean | undefined } | undefined
+
 /**
  * Wraps a route union so each constructor also has `push` and `replace`,
- * which take the constructor's argument.
+ * which take the constructor's argument, then the options of `Router.push`.
  *
  * **When to use**
  *
@@ -507,8 +530,8 @@ export const navigable = <Routes extends Record<string, Route.Any>>(
     const make = (routes as any)[tag]
     members[tag] = {
       value: Object.assign((args?: object) => make(args), make, {
-        push: (args?: object) => Push.make({ route: make(args) }),
-        replace: (args?: object) => Replace.make({ route: make(args) })
+        push: (args?: object, options?: NavigableOptions) => Push.make(navigationArgs(make(args), options)),
+        replace: (args?: object, options?: NavigableOptions) => Replace.make(navigationArgs(make(args), options))
       })
     }
   }
@@ -686,7 +709,8 @@ export class Load extends Command.Service<Load>()(
 export const Attempt = Schema.Union([
   Schema.TaggedStruct("Navigate", {
     href: Schema.String,
-    replace: Schema.Boolean
+    replace: Schema.Boolean,
+    scroll: Schema.optional(Schema.Boolean)
   }),
   Schema.TaggedStruct("Load", { href: Schema.String }),
   Schema.TaggedStruct("Go", { index: Schema.Int })
@@ -694,8 +718,9 @@ export const Attempt = Schema.Union([
 
 /**
  * A navigation a block stopped, which `Router.Retry` runs: an href to
- * navigate to (a push, replace, link or GET form), a full page load, or a
- * move through history to the entry at `index`.
+ * navigate to (a push, replace, link or GET form), with `scroll: false` for
+ * one that keeps the scroll position, a full page load, or a move through
+ * history to the entry at `index`.
  *
  * @stability experimental
  * @category models
@@ -1747,9 +1772,9 @@ export interface Settled {
   /** Whether the navigation stayed on the page, so it isn't announced and focus stays. */
   readonly quiet: boolean
   /**
-   * Whether the host scrolls: always for a loud navigation and for back and
-   * forward, and for a quiet push or replace only when `patchSearch` was given
-   * `{ scroll: true }`.
+   * Whether the host scrolls: for a loud navigation unless it was given
+   * `{ scroll: false }`, always for back and forward, and for a quiet push or
+   * replace only when `patchSearch` was given `{ scroll: true }`.
    */
   readonly scroll: boolean
 }
@@ -2479,10 +2504,11 @@ const build = (
     const navigate = (
       href: string,
       replace: boolean,
-      source: "href" | "route"
+      source: "href" | "route",
+      scroll = true
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
-      if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace })
+      if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace, ...(scroll ? {} : { scroll }) })
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
@@ -2525,7 +2551,7 @@ const build = (
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash }, replace, { quiet, scroll: !quiet })
+      go({ route, url: printed, hash }, replace, { quiet, scroll: !quiet && scroll })
       return "navigated"
     }
 
@@ -2769,9 +2795,12 @@ const build = (
       location: () => current,
       changes,
       settled,
-      navigate: (href, navigateOptions) => Effect.sync(() => navigate(href, navigateOptions?.replace === true, "href")),
-      push: (route) => Effect.sync(() => navigate(routes.print(route) as string, false, "route")),
-      replace: (route) => Effect.sync(() => navigate(routes.print(route) as string, true, "route")),
+      navigate: (href, navigateOptions) =>
+        Effect.sync(() => navigate(href, navigateOptions?.replace === true, "href", navigateOptions?.scroll !== false)),
+      push: (route, pushOptions) =>
+        Effect.sync(() => navigate(routes.print(route) as string, false, "route", pushOptions?.scroll !== false)),
+      replace: (route, replaceOptions) =>
+        Effect.sync(() => navigate(routes.print(route) as string, true, "route", replaceOptions?.scroll !== false)),
       patchSearch: (route, search, patchOptions) =>
         Effect.sync(() =>
           patch(
@@ -2787,7 +2816,7 @@ const build = (
       retry: (attempt) =>
         Effect.sync(() =>
           attempt._tag === "Navigate"
-            ? navigate(attempt.href, attempt.replace, "href")
+            ? navigate(attempt.href, attempt.replace, "href", attempt.scroll !== false)
             : attempt._tag === "Load"
             ? load(attempt.href)
             // A direct call skips the Schema, and a fractional delta reloads in the browser.
