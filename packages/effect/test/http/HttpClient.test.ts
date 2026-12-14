@@ -12,6 +12,7 @@ import {
   Hash,
   Layer,
   Option,
+  Predicate,
   Redacted,
   Ref,
   Schedule,
@@ -1073,6 +1074,32 @@ Missing key
         const retryClient = client.pipe(HttpClient.retryTransient({ retryOn: "errors-and-responses", times: 2 }))
         yield* retryClient.get("http://test/").pipe(Effect.ignore)
         strictEqual(yield* Ref.get(attempts), 3)
+      }))
+
+    it.effect("feeds the schedule the response itself in errors-and-responses mode", () =>
+      Effect.gen(function*() {
+        const attempts = yield* Ref.make(0)
+        const client = HttpClient.make((request) =>
+          Effect.gen(function*() {
+            const n = yield* Ref.getAndUpdate(attempts, (count) => count + 1)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: n < 3 ? 503 : 200 }))
+          })
+        )
+        // A schedule that gives up as soon as it observes a 503 response must
+        // see the response, not an HttpClientError wrapper around it.
+        const stopOn503 = Schedule.forever.pipe(
+          Schedule.while(({ input }) =>
+            !(Predicate.hasProperty(input, HttpClientResponse.TypeId) &&
+              (input as HttpClientResponse.HttpClientResponse).status === 503)
+          )
+        )
+        const retryClient = client.pipe(
+          HttpClient.retryTransient({ retryOn: "errors-and-responses", schedule: stopOn503 })
+        )
+        const response = yield* retryClient.get("http://test/")
+
+        strictEqual(yield* Ref.get(attempts), 1)
+        strictEqual(response.status, 503)
       }))
 
     it.effect("shares one attempt budget across alternating transient responses and errors", () =>
