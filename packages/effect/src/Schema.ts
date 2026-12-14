@@ -6801,6 +6801,18 @@ export const makeFilter: <T>(
   annotations?: Annotations.Filter | undefined,
   abort?: boolean
 ) => SchemaAST.Filter<T> = SchemaAST.makeFilter
+
+// Boolean checks do not need the code for normalizing custom filter issues.
+function makeFilterByPredicate<T>(
+  predicate: Predicate.Predicate<T>,
+  annotations: Annotations.Filter
+): SchemaAST.Filter<T> {
+  return new SchemaAST.Filter(
+    (input, _, options) => SchemaIssue.fromBoolean(predicate(input), input, options),
+    annotations
+  )
+}
+
 /**
  * A single failure reported by a filter predicate. Used as the element type
  * of the array arm of {@link FilterOutput}, and also accepted on its own.
@@ -6887,7 +6899,7 @@ const TRIMMED_PATTERN = "^\\S[\\s\\S]*\\S$|^\\S$|^$"
  */
 export function isTrimmed(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(TRIMMED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.trim() === s,
     {
       expected: "a string with no leading or trailing whitespace",
@@ -7193,7 +7205,7 @@ export function isBase64(annotations?: Annotations.Filter) {
   const pattern = "^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$"
   // `pattern` overflows the V8 stack on large inputs
   const regExp = /^[0-9a-zA-Z+/]*={0,2}$/
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.length % 4 === 0 && regExp.test(s),
     {
       expected: "a base64 encoded string",
@@ -7233,7 +7245,7 @@ export function isBase64Url(annotations?: Annotations.Filter) {
   const pattern = "^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$"
   // `pattern` overflows the V8 stack on large inputs
   const regExp = /^[0-9a-zA-Z-_]*={0,2}$/
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => regExp.test(s) && (s.endsWith("=") ? s.length % 4 === 0 : s.length % 4 !== 1),
     {
       expected: "a base64url encoded string",
@@ -7277,7 +7289,7 @@ export function isStartingWith(startsWith: string, annotations?: Annotations.Fil
   const formatted = JSON.stringify(startsWith)
   const regExp = new globalThis.RegExp(`^${RegExp_.escape(startsWith)}`)
   const jsonSchemaLiteral = startsWith.replace(/[\uD800-\uDBFF]$/, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.startsWith(startsWith),
     {
       expected: `a string starting with ${formatted}`,
@@ -7310,7 +7322,7 @@ export function isEndingWith(endsWith: string, annotations?: Annotations.Filter)
   const formatted = JSON.stringify(endsWith)
   const regExp = new globalThis.RegExp(`${RegExp_.escape(endsWith)}$`)
   const jsonSchemaLiteral = endsWith.replace(/^[\uDC00-\uDFFF]/, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.endsWith(endsWith),
     {
       expected: `a string ending with ${formatted}`,
@@ -7344,7 +7356,7 @@ export function isIncluding(includes: string, annotations?: Annotations.Filter) 
   const formatted = JSON.stringify(includes)
   const regExp = new globalThis.RegExp(RegExp_.escape(includes))
   const jsonSchemaLiteral = includes.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.includes(includes),
     {
       expected: `a string including ${formatted}`,
@@ -7377,7 +7389,7 @@ const UPPERCASED_PATTERN = "^[^a-z]*$"
  */
 export function isUppercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(UPPERCASED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.toUpperCase() === s,
     {
       expected: "a string with all characters in uppercase",
@@ -7410,7 +7422,7 @@ const LOWERCASED_PATTERN = "^[^A-Z]*$"
  */
 export function isLowercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(LOWERCASED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.toLowerCase() === s,
     {
       expected: "a string with all characters in lowercase",
@@ -7442,7 +7454,7 @@ const CAPITALIZED_PATTERN = "^(?:[^a-z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isCapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => {
       const [first = ""] = s
       return first.toUpperCase() === first
@@ -7477,7 +7489,7 @@ const UNCAPITALIZED_PATTERN = "^(?:[^A-Z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isUncapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => {
       const [first = ""] = s
       return first.toLowerCase() === first
@@ -7549,7 +7561,7 @@ export function makeIsGreaterThan<T>(options: {
   const gt = Order.isGreaterThan(options.order)
   const formatter = options.formatter ?? format
   return (exclusiveMinimum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gt(input, exclusiveMinimum),
       {
         expected: `a value greater than ${formatter(exclusiveMinimum)}`,
@@ -7580,7 +7592,7 @@ export function makeIsGreaterThanOrEqualTo<T>(options: {
   const gte = Order.isGreaterThanOrEqualTo(options.order)
   const formatter = options.formatter ?? format
   return (minimum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gte(input, minimum),
       {
         expected: `a value greater than or equal to ${formatter(minimum)}`,
@@ -7610,7 +7622,7 @@ export function makeIsLessThan<T>(options: {
   const lt = Order.isLessThan(options.order)
   const formatter = options.formatter ?? format
   return (exclusiveMaximum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => lt(input, exclusiveMaximum),
       {
         expected: `a value less than ${formatter(exclusiveMaximum)}`,
@@ -7641,7 +7653,7 @@ export function makeIsLessThanOrEqualTo<T>(options: {
   const lte = Order.isLessThanOrEqualTo(options.order)
   const formatter = options.formatter ?? format
   return (maximum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => lte(input, maximum),
       {
         expected: `a value less than or equal to ${formatter(maximum)}`,
@@ -7688,7 +7700,7 @@ export function makeIsBetween<T>(deriveOptions: {
   }, annotations?: Annotations.Filter) => {
     const gte = options.exclusiveMinimum ? greaterThan : greaterThanOrEqualTo
     const lte = options.exclusiveMaximum ? lessThan : lessThanOrEqualTo
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gte(input, options.minimum) && lte(input, options.maximum),
       {
         expected: `a value between ${formatter(options.minimum)}${options.exclusiveMinimum ? " (excluded)" : ""} and ${
@@ -7723,7 +7735,7 @@ export function makeIsMultipleOf<T>(options: {
 }) {
   return (divisor: T, annotations?: Annotations.Filter) => {
     const formatter = options.formatter ?? format
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => options.remainder(input, divisor) === options.zero,
       {
         expected: `a value that is a multiple of ${formatter(divisor)}`,
@@ -7961,7 +7973,7 @@ export function isMultipleOf(
     throw new globalThis.RangeError(`Expected a finite non-zero number, got ${globalThis.String(divisor)}`)
   }
   divisor = globalThis.Math.abs(divisor)
-  return makeFilter(
+  return makeFilterByPredicate(
     (input: number) => remainder(input, divisor) === 0,
     {
       expected: `a value that is a multiple of ${divisor}`,
@@ -7994,8 +8006,8 @@ export function isMultipleOf(
  * @since 4.0.0
  */
 export function isInt(annotations?: Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isSafeInteger(n),
+  return makeFilterByPredicate<number>(
+    globalThis.Number.isSafeInteger,
     {
       expected: "an integer",
       representation: {
@@ -8624,7 +8636,7 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
 export function isBetweenLength(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly length: number }>(
+  return makeFilterByPredicate<{ readonly length: number }>(
     (input) => input.length >= minimum && input.length <= maximum,
     {
       expected: minimum === maximum
@@ -8683,7 +8695,7 @@ export function isBetweenLength(minimum: number, maximum: number, annotations?: 
  */
 export function isMinCodePoints(minCodePoints: number, annotations?: Annotations.Filter) {
   minCodePoints = normalizeCardinality(minCodePoints)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => countCodePointsUpTo(input, minCodePoints) >= minCodePoints,
     {
       expected: `a string with at least ${minCodePoints} code points`,
@@ -8721,7 +8733,7 @@ export function isMinCodePoints(minCodePoints: number, annotations?: Annotations
  */
 export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations.Filter) {
   maxCodePoints = normalizeCardinality(maxCodePoints)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => countCodePointsUpTo(input, maxCodePoints + 1) <= maxCodePoints,
     {
       expected: `a string with at most ${maxCodePoints} code points`,
@@ -8760,7 +8772,7 @@ export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations
 export function isBetweenCodePoints(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => {
       const count = countCodePointsUpTo(input, maximum + 1)
       return count >= minimum && count <= maximum
@@ -8819,7 +8831,7 @@ function normalizeCardinality(value: number): number {
  */
 export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
   minSize = normalizeCardinality(minSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size >= minSize,
     {
       expected: `a value with a size of at least ${minSize}`,
@@ -8859,7 +8871,7 @@ export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
  */
 export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
   maxSize = normalizeCardinality(maxSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size <= maxSize,
     {
       expected: `a value with a size of at most ${maxSize}`,
@@ -8900,7 +8912,7 @@ export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
 export function isBetweenSize(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size >= minimum && input.size <= maximum,
     {
       expected: minimum === maximum
@@ -8946,7 +8958,7 @@ export function isBetweenSize(minimum: number, maximum: number, annotations?: An
  */
 export function isMinProperties(minProperties: number, annotations?: Annotations.Filter) {
   minProperties = normalizeCardinality(minProperties)
-  return makeFilter<object>(
+  return makeFilterByPredicate<object>(
     (input) => InternalRecord.ownEnumerableKeys(input).length >= minProperties,
     {
       expected: `a value with at least ${minProperties === 1 ? "1 entry" : `${minProperties} entries`}`,
@@ -8988,7 +9000,7 @@ export function isMinProperties(minProperties: number, annotations?: Annotations
  */
 export function isMaxProperties(maxProperties: number, annotations?: Annotations.Filter) {
   maxProperties = normalizeCardinality(maxProperties)
-  return makeFilter<object>(
+  return makeFilterByPredicate<object>(
     (input) => InternalRecord.ownEnumerableKeys(input).length <= maxProperties,
     {
       expected: `a value with at most ${maxProperties === 1 ? "1 entry" : `${maxProperties} entries`}`,
@@ -9031,7 +9043,7 @@ export function isMaxProperties(maxProperties: number, annotations?: Annotations
 export function isBetweenProperties(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<object>(
+  return makeFilterByPredicate<object>(
     (input) => {
       const size = InternalRecord.ownEnumerableKeys(input).length
       return size >= minimum && size <= maximum
@@ -9080,7 +9092,7 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
 export function isPropertyNames(keySchema: Constraint, annotations?: Annotations.Filter) {
   const propertyNames = toEncoded(keySchema)
   const parser = SchemaParser._issue(propertyNames.ast)
-  return makeFilter<object>(
+  return new SchemaAST.Filter<object>(
     (input, ast, options) => {
       const keys = InternalRecord.ownEnumerableKeys(input)
       const issues: Array<SchemaIssue.Issue> = []
@@ -9091,10 +9103,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
           if (options.errors === "first") break
         }
       }
-      if (Arr.isArrayNonEmpty(issues)) {
-        return new SchemaIssue.Composite(ast, issues, input, options)
-      }
-      return true
+      return Arr.isArrayNonEmpty(issues) ? new SchemaIssue.Composite(ast, issues, input, options) : undefined
     },
     {
       expected: "an object with property names matching the schema",
@@ -9127,7 +9136,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
  * @since 4.0.0
  */
 export function isUnique<T>(annotations?: Annotations.Filter) {
-  return makeFilter<ReadonlyArray<T>>(
+  return makeFilterByPredicate<ReadonlyArray<T>>(
     (input) => Arr.dedupe(input).length === input.length,
     {
       expected: "an array with unique items",
@@ -9160,7 +9169,7 @@ export function isUnique<T>(annotations?: Annotations.Filter) {
  * @since 4.0.0
  */
 export function isUniqueKey<Key, Value>(annotations?: Annotations.Filter) {
-  return makeFilter<ReadonlyArray<readonly [Key, Value]>>(
+  return makeFilterByPredicate<ReadonlyArray<readonly [Key, Value]>>(
     (input) => Arr.dedupe(input.map(([key]) => key)).length === input.length,
     {
       expected: "an array with unique keys",
@@ -13496,7 +13505,7 @@ export interface DomainName extends brand<String, "~effect/net/Host/DomainName">
  * @since 4.0.0
  */
 export const DomainName: DomainName = String.check(
-  makeFilter(Host_.isDomainName, { expected: "a normalized domain name" })
+  makeFilterByPredicate(Host_.isDomainName, { expected: "a normalized domain name" })
 ).pipe(brand("~effect/net/Host/DomainName")).annotate({ identifier: "DomainName" })
 
 /**
@@ -13544,7 +13553,7 @@ export interface ScopedIpv6Literal extends brand<String, "~effect/net/NetAddress
  * @since 4.0.0
  */
 export const ScopedIpv6Literal: ScopedIpv6Literal = String.check(
-  makeFilter(NetAddress_.isScopedIpv6Literal, { expected: "a canonical scoped IPv6 literal" })
+  makeFilterByPredicate(NetAddress_.isScopedIpv6Literal, { expected: "a canonical scoped IPv6 literal" })
 ).pipe(brand("~effect/net/NetAddress/ScopedIpv6Literal")).annotate({ identifier: "ScopedIpv6Literal" })
 
 /**
@@ -16371,7 +16380,7 @@ export const RetryAfter: RetryAfter = Union([
   Struct({
     _tag: tag("Duration"),
     duration: Duration.check(
-      makeFilter((d) => Duration_.isFinite(d) && !Duration_.isNegative(d), {
+      makeFilterByPredicate((d) => Duration_.isFinite(d) && !Duration_.isNegative(d), {
         expected: "a finite, non-negative duration"
       })
     )
