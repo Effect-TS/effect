@@ -429,13 +429,20 @@ const cleanErrorStack = (
   annotations: ReadonlyMap<string, unknown> | undefined
 ): string => {
   const message = `${error.name}: ${error.message}`
-  const lines = (stack.startsWith(message) ? stack.slice(message.length) : stack).split("\n")
-  const out: Array<string> = [message]
-  for (let i = 1; i < lines.length; i++) {
-    if (/Generator\.next|~effect\/(?:Effect|Utils)/.test(lines[i])) {
+  for (const header of [message, error.toString()]) {
+    if (!stack.startsWith(header)) continue
+    const end = header.length
+    if (stack.length === end || stack[end] === "\n" || stack.startsWith("\r\n", end)) {
+      stack = stack.slice(end + (stack[end] === "\r" ? 2 : 1))
       break
     }
-    out.push(lines[i])
+  }
+  const out: Array<string> = [message]
+  for (const line of stack ? stack.split("\n") : []) {
+    if (/Generator\.next|~effect\/(?:Effect|Utils)/.test(line)) {
+      break
+    }
+    out.push(line)
   }
   return annotations ? addStackAnnotations(out.join("\n"), annotations) : out.join("\n")
 }
