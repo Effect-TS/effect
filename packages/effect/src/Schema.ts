@@ -6530,7 +6530,12 @@ function taggedUnionInfo<Tag extends PropertyKey>(
       discriminants.push(literal)
       InternalRecord.assignProperty(cases, literal, schema)
     }
-    InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
+    // Matching on the tag alone does not require the decoded type of each case.
+    let guard: ((input: unknown) => boolean) | undefined
+    InternalRecord.assignProperty(guards, literal, (input: unknown) => {
+      guard ??= SchemaParser.makeIs(SchemaAST.toType(ast))
+      return guard(input)
+    })
   }
 
   function match() {
@@ -17304,8 +17309,23 @@ function makeClass<
   annotations: Annotations.Declaration<Self, readonly [S]> | undefined,
   proto: ((identifier: string) => object) | undefined
 ): any {
-  const getClassSchema = getClassSchemaFactory(struct, identifier, annotations)
-  const ClassTypeId = getClassTypeId(identifier) // HMR support
+  const ClassTypeId = `~effect/Schema/Class/${identifier}` // HMR support
+  type To = declareConstructor<Self, S["Encoded"], readonly [S]>
+  let node: SchemaAST.Declaration | undefined
+  let schema: decodeTo<To, S> | undefined
+
+  // Embedding a class in another schema only requires its declaration.
+  function getClassAST(self: typeof out): SchemaAST.Declaration {
+    return node ??= makeClassAST(self, struct, identifier, ClassTypeId, annotations)
+  }
+
+  function getClassSchema(self: typeof out): decodeTo<To, S> {
+    const ast = getClassAST(self)
+    return schema ??= InternalMake.makeDecodeTo(ast, {
+      from: struct,
+      to: InternalMake.makeSchema<To>(SchemaAST.getContextOwner(ast))
+    })
+  }
 
   const out = class extends Inherited {
     constructor(...[input, options]: ReadonlyArray<any>) {
@@ -17329,7 +17349,7 @@ function makeClass<
     static readonly fields = struct.fields
 
     static get ast(): SchemaAST.Declaration {
-      return getClassSchema(this).ast
+      return getClassAST(this)
     }
     static pipe() {
       return Pipeable.pipeArguments(this, arguments)
@@ -17339,7 +17359,7 @@ function makeClass<
     }
     static make(input: S["~type.make.in"], options?: MakeOptions): Self {
       return SchemaParser.makeClassSync(
-        SchemaAST.toType(getClassSchema(this).ast),
+        SchemaAST.toType(getClassAST(this)),
         input ?? {},
         options,
         (fields) => makeClassTrusted(this, fields)
@@ -17413,53 +17433,41 @@ function getClassTransformation(self: new(...args: ReadonlyArray<any>) => any) {
   )
 }
 
-function getClassTypeId(identifier: string) {
-  return `~effect/Schema/Class/${identifier}`
-}
-
-function getClassSchemaFactory<S extends Constraint>(
+function makeClassAST<S extends Constraint>(
+  self: (new(...args: ReadonlyArray<any>) => any) & { readonly identifier: string },
   from: S,
   identifier: string,
+  ClassTypeId: string,
   annotations: Annotations.Declaration<any, readonly [S]> | undefined
-) {
-  let memo: decodeTo<declareConstructor<any, S["Encoded"], readonly [S]>, S> | undefined
-  return <Self extends (new(...args: ReadonlyArray<any>) => any) & { readonly identifier: string }>(
-    self: Self
-  ): decodeTo<declareConstructor<Self, S["Encoded"], readonly [S]>, S> => {
-    if (memo !== undefined) {
-      return memo
-    }
-    const ClassTypeId = getClassTypeId(identifier)
-    const isClassValue: Predicate.Predicate<unknown> = (input) =>
-      input instanceof self || Predicate.hasProperty(input, ClassTypeId)
-    const transformation = getClassTransformation(self)
-    const to = InternalMake.makeSchema<declareConstructor<Self, S["Encoded"], readonly [S]>>(
-      new SchemaAST.Declaration(
-        [from.ast],
-        () => (input, ast, options) => {
-          return isClassValue(input) ?
-            Effect.succeed(input) :
-            Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-        },
-        {
-          identifier,
-          [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: (
-            [from]: readonly [SchemaAST.AST]
-          ): SchemaAST.ConstructorDescriptor => ({
-            isConstructed: isClassValue,
-            link: new SchemaAST.Link(from, transformation)
-          }),
-          toCodec: ([from]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
-            new SchemaAST.Link(from.ast, transformation),
-          toEquivalence: ([from]: readonly [Equivalence.Equivalence<S["Type"]>]) => from,
-          toFormatter: ([from]: readonly [Formatter<S["Type"]>]) => (t: Self) => `${self.identifier}(${from(t)})`,
-          [InternalAnnotations.SENTINELS_ANNOTATION_KEY]: SchemaAST.collectSentinels(from.ast),
-          ...annotations
-        }
-      )
-    )
-    return memo = decodeTo<declareConstructor<Self, S["Encoded"], readonly [S]>, S>(to, transformation)(from)
-  }
+): SchemaAST.Declaration {
+  const isClassValue: Predicate.Predicate<unknown> = (input) =>
+    input instanceof self || Predicate.hasProperty(input, ClassTypeId)
+  const transformation = getClassTransformation(self)
+  return new SchemaAST.Declaration(
+    [from.ast],
+    () => (input, ast, options) => {
+      return isClassValue(input) ?
+        Effect.succeed(input) :
+        Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+    },
+    {
+      identifier,
+      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: (
+        [from]: readonly [SchemaAST.AST]
+      ): SchemaAST.ConstructorDescriptor => ({
+        isConstructed: isClassValue,
+        link: new SchemaAST.Link(from, transformation)
+      }),
+      toCodec: ([from]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
+        new SchemaAST.Link(from.ast, transformation),
+      toEquivalence: ([from]: readonly [Equivalence.Equivalence<S["Type"]>]) => from,
+      toFormatter: ([from]: readonly [Formatter<S["Type"]>]) => (t: S["Type"]) => `${self.identifier}(${from(t)})`,
+      [InternalAnnotations.SENTINELS_ANNOTATION_KEY]: SchemaAST.collectSentinels(from.ast),
+      ...annotations
+    },
+    undefined,
+    [new SchemaAST.Link(from.ast, transformation)]
+  )
 }
 
 function isStruct(schema: Struct.Fields | Struct<Struct.Fields>): schema is Struct<Struct.Fields> {

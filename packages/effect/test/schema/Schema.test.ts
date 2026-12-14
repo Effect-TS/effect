@@ -7756,11 +7756,20 @@ Expected a value between -2147483648 and 2147483647`
       await decoding.succeed(new A({ a: "a" }))
     })
 
-    it("should memoize the ast", () => {
+    it("shares the class declaration and its original schemas across rebuilds", () => {
       class A extends Schema.Class<A>("A")({
-        a: Schema.String
+        a: Schema.FiniteFromString
       }) {}
-      assertTrue(A.ast === A.ast)
+      const nested = Schema.Struct({ value: A })
+      const annotated = A.annotate({ title: "Annotated" })
+      const rebuilt = A.rebuild(A.ast)
+      strictEqual(nested.ast.propertySignatures[0].type, A.ast)
+      strictEqual(annotated.from, rebuilt.from)
+      strictEqual(annotated.to, rebuilt.to)
+      strictEqual(rebuilt.to.ast.encoding, undefined)
+      const value = Schema.decodeUnknownSync(annotated)({ a: "1" })
+      assertTrue(value instanceof A)
+      strictEqual(value.a, 1)
     })
 
     it("should set the identifier annotation", () => {
@@ -10535,7 +10544,9 @@ pointed message
 
         // guards
         assertTrue(schema.guards.A({ _tag: "A", a: "a" }))
-        assertTrue(schema.guards.B({ _tag: "B", b: 1 }))
+        const isB = schema.guards.B
+        assertFalse(isB({ _tag: "B", b: "1" }))
+        assertTrue(isB({ _tag: "B", b: 1 }))
         assertTrue(schema.guards.C({ _tag: "C", c: true }))
         assertFalse(schema.guards.A({ _tag: "A", b: 1 }))
         assertFalse(schema.guards.B({ _tag: "B", a: "a" }))
