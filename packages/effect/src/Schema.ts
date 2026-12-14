@@ -4848,14 +4848,16 @@ export interface ArrayEnsure<S extends Constraint> extends decodeTo<$Array<toTyp
 export function ArrayEnsure<S extends Constraint>(schema: S): ArrayEnsure<S> {
   const many = ArraySchema(schema)
   const to = ArraySchema(toType(schema))
-  const one = decodeTo(
-    Tuple([Unknown]),
-    SchemaTransformation.transform({
-      decode: (value) => [value] as const,
+  const one = SchemaAST.decodeTo(
+    schema.ast,
+    SchemaAST.tuple([Unknown]),
+    SchemaTransformation.transform<readonly [S["Type"]], S["Type"]>({
+      decode: (value) => [value],
       encode: ([value]) => value
     })
-  )(schema)
-  return InternalMake.makeSchema(Union([one, many]).pipe(decodeTo(to)).ast, { from: Union([schema, many]), to })
+  )
+  const ast = SchemaAST.decodeTo(new SchemaAST.Union([one, many.ast]), to.ast, SchemaTransformation.passthrough())
+  return InternalMake.makeSchema(ast, { from: Union([schema, many]), to })
 }
 /**
  * Type-level representation returned by {@link UniqueArray}.
@@ -6530,78 +6532,83 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    const cases: Record<PropertyKey, unknown> = {}
-    const discriminants: Array<PropertyKey> = []
-    const discriminantKeys = new Set<string | symbol>()
-    const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
-    const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: Members[number]["Type"]) => keys.includes(value[tag])
+    return Object.assign(self, taggedUnionInfo(tag, self.members)) as any
+  }
+}
 
-    walk(self)
+function taggedUnionInfo<Tag extends PropertyKey>(tag: Tag, members: ReadonlyArray<Constraint>) {
+  const cases: Record<PropertyKey, unknown> = {}
+  const discriminants: Array<PropertyKey> = []
+  const discriminantKeys = new Set<string | symbol>()
+  const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
+  const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: { readonly [K in Tag]: PropertyKey }) =>
+    keys.includes(value[tag])
 
-    return Object.assign(self, { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }) as any
+  members.forEach(walk)
 
-    function walk(schema: Constraint) {
-      const ast = schema.ast
+  return { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }
 
-      if (
-        SchemaAST.isUnion(ast) && "members" in schema && globalThis.Array.isArray(schema.members) &&
-        schema.members.every(isSchema)
-      ) {
-        return schema.members.forEach(walk)
-      }
+  function walk(schema: Constraint) {
+    const ast = schema.ast
 
-      const sentinels = SchemaAST.collectSentinels(ast)
-      if (sentinels.length > 0) {
-        const literal = sentinels.find((s) => s.key === tag)?.literal
-        if (Predicate.isPropertyKey(literal)) {
-          const key = typeof literal === "number" ? globalThis.String(literal) : literal
-          if (discriminantKeys.has(key)) {
-            throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
-          }
-          discriminantKeys.add(key)
-          discriminants.push(literal)
-          InternalRecord.assignProperty(cases, literal, schema)
-          InternalRecord.assignProperty(guards, literal, SchemaParser.is(toType(schema)))
-          return
-        }
-      }
-
-      throw new globalThis.Error("No literal or unique symbol found")
+    if (
+      SchemaAST.isUnion(ast) && "members" in schema && globalThis.Array.isArray(schema.members) &&
+      schema.members.every(isSchema)
+    ) {
+      return schema.members.forEach(walk)
     }
 
-    function match() {
-      if (arguments.length === 1) {
-        const cases = arguments[0]
-        return function(value: any) {
-          const key = value[tag]
-          const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-          return handler(value)
+    const sentinels = SchemaAST.collectSentinels(ast)
+    if (sentinels.length > 0) {
+      const literal = sentinels.find((s) => s.key === tag)?.literal
+      if (Predicate.isPropertyKey(literal)) {
+        const key = typeof literal === "number" ? globalThis.String(literal) : literal
+        if (discriminantKeys.has(key)) {
+          throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
         }
+        discriminantKeys.add(key)
+        discriminants.push(literal)
+        InternalRecord.assignProperty(cases, literal, schema)
+        InternalRecord.assignProperty(guards, literal, SchemaParser._is(ast))
+        return
       }
-      const value = arguments[0]
-      const cases = arguments[1]
-      const key = value[tag]
-      const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-      return handler(value)
     }
 
-    function matchOrElse() {
-      if (arguments.length === 2) {
-        const cases = arguments[0]
-        const orElse = arguments[1]
-        return function(value: any) {
-          const key = value[tag]
-          const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-          return handler(value)
-        }
+    throw new globalThis.Error("No literal or unique symbol found")
+  }
+
+  function match() {
+    if (arguments.length === 1) {
+      const cases = arguments[0]
+      return function(value: any) {
+        const key = value[tag]
+        const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
+        return handler(value)
       }
-      const value = arguments[0]
-      const cases = arguments[1]
-      const orElse = arguments[2]
-      const key = value[tag]
-      const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-      return handler(value)
     }
+    const value = arguments[0]
+    const cases = arguments[1]
+    const key = value[tag]
+    const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
+    return handler(value)
+  }
+
+  function matchOrElse() {
+    if (arguments.length === 2) {
+      const cases = arguments[0]
+      const orElse = arguments[1]
+      return function(value: any) {
+        const key = value[tag]
+        const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
+        return handler(value)
+      }
+    }
+    const value = arguments[0]
+    const cases = arguments[1]
+    const orElse = arguments[2]
+    const key = value[tag]
+    const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
+    return handler(value)
   }
 }
 /**
@@ -6671,9 +6678,9 @@ export function TaggedUnion<const CasesByTag extends Record<string, Struct.Field
     InternalRecord.assignProperty(cases, key, member)
     members.push(member)
   }
-  const union = Union(members)
-  const { tag, guards, isAnyOf, match, matchOrElse } = toTaggedUnion("_tag")(union)
-  return InternalMake.makeSchema(union.ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
+  const ast = SchemaAST.union(members, undefined, undefined)
+  const { tag, guards, isAnyOf, match, matchOrElse } = taggedUnionInfo("_tag", members)
+  return InternalMake.makeSchema(ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
 }
 /**
  * Type-level representation returned by {@link Opaque}.
@@ -17416,13 +17423,13 @@ function makeClass<
         schema: Struct.Fields | Struct<Struct.Fields>,
         annotations?: Annotations.Declaration<any, readonly [any]>
       ) => {
-        const extension = isStruct(schema) ? schema : Struct(schema)
-        const fields = { ...struct.fields, ...extension.fields }
+        const extension = isStruct(schema)
+        const fields = { ...struct.fields, ...(extension ? schema.fields : schema) }
         const ast = SchemaAST.struct(fields, struct.ast.checks, { identifier })
         return makeClass(
           this,
           identifier,
-          makeStruct(SchemaAST.appendChecks(ast, extension.ast.checks), fields),
+          makeStruct(extension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
           annotations,
           proto
         )

@@ -3576,6 +3576,15 @@ function getCandidateTypes(ast: AST): ReadonlyArray<Type> {
   }
 }
 
+function appendSentinel(out: Array<Sentinel>, key: PropertyKey, type: AST) {
+  if (isOptional(type)) return
+  if (isLiteral(type)) {
+    out.push({ key, literal: type.literal })
+  } else if (isUniqueSymbol(type)) {
+    out.push({ key, literal: type.symbol })
+  }
+}
+
 /** @internal */
 export function collectSentinels(ast: AST): ReadonlyArray<Sentinel> {
   switch (ast._tag) {
@@ -3585,31 +3594,16 @@ export function collectSentinels(ast: AST): ReadonlyArray<Sentinel> {
       const s = ast.annotations?.[InternalAnnotations.SENTINELS_ANNOTATION_KEY]
       return Array.isArray(s) ? s : []
     }
-    case "Objects":
-      return ast.propertySignatures.flatMap((ps): Array<Sentinel> => {
-        const type = ps.type
-        if (!isOptional(type)) {
-          if (isLiteral(type)) {
-            return [{ key: ps.name, literal: type.literal }]
-          }
-          if (isUniqueSymbol(type)) {
-            return [{ key: ps.name, literal: type.symbol }]
-          }
-        }
-        return []
-      })
-    case "Arrays":
-      return ast.elements.flatMap((e, i): Array<Sentinel> => {
-        if (!isOptional(e)) {
-          if (isLiteral(e)) {
-            return [{ key: i, literal: e.literal }]
-          }
-          if (isUniqueSymbol(e)) {
-            return [{ key: i, literal: e.symbol }]
-          }
-        }
-        return []
-      })
+    case "Objects": {
+      const out: Array<Sentinel> = []
+      ast.propertySignatures.forEach((ps) => appendSentinel(out, ps.name, ps.type))
+      return out
+    }
+    case "Arrays": {
+      const out: Array<Sentinel> = []
+      ast.elements.forEach((element, i) => appendSentinel(out, i, element))
+      return out
+    }
     case "Union": {
       if (ast.types.length === 0) return []
       const members = ast.types.map((type) => collectSentinels(toCandidate(type)))

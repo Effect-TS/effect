@@ -1466,6 +1466,9 @@ Expected no excess property
 
   it("ArrayEnsure", async () => {
     const schema = Schema.ArrayEnsure(Schema.FiniteFromString)
+    strictEqual(schema.from.members[0], Schema.FiniteFromString)
+    strictEqual(schema.from.members[1].value, Schema.FiniteFromString)
+    strictEqual(schema.to.value.schema, Schema.FiniteFromString)
     const asserts = new TestSchema.Asserts(schema)
 
     const decoding = asserts.decoding()
@@ -10258,6 +10261,19 @@ pointed message
 
   describe("Tagged unions", () => {
     describe("toTaggedUnion", () => {
+      it("uses the decoded tuple type for guards", () => {
+        const tag = Symbol("tag")
+        const member = Schema.Tuple([Schema.UniqueSymbol(tag), Schema.FiniteFromString])
+        const union = Schema.Union([member, Schema.Tuple([Schema.Literal("other"), Schema.Boolean])])
+        const schema = union.pipe(Schema.toTaggedUnion(0))
+
+        strictEqual(schema, union)
+        strictEqual(schema.cases[tag], member)
+        deepStrictEqual(schema.discriminants, [tag, "other"])
+        assertTrue(schema.guards[tag]([tag, 1]))
+        assertFalse(schema.guards[tag]([tag, "1"]))
+      })
+
       it("should augment a union of structs", () => {
         const b = Symbol.for("B")
         const schema = Schema.Union([
