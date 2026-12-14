@@ -102,6 +102,7 @@ import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Command from "./Command.ts"
 import type * as Component from "./Component.ts"
+import { maskedUrl, stateKey } from "./internal/historyState.ts"
 import * as prefetchWalk from "./internal/prefetch.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import * as routeRun from "./internal/routeRun.ts"
@@ -132,6 +133,8 @@ export interface Location {
    * push, the same after a replace.
    */
   readonly index: number
+  /** The URL the address bar shows in place of `url`, when the navigation was given a `mask`. */
+  readonly mask?: string | undefined
 }
 
 /**
@@ -234,8 +237,11 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  *
  * Following an href to the current route emits the current location again on
  * `changes`. Typed `push` and `replace` calls emit nothing unless a push
- * writes a new entry for a hash change. Back and forward to another entry of
- * the same route also emit the current location with that entry's `index`.
+ * writes a new entry for a hash change or another mask. Back and forward to
+ * another entry of the same route also emit the current location with that
+ * entry's `index`.
+ *
+ * `push`, `replace` and `patchSearch` take a `mask`: see `Router.push`.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -259,11 +265,17 @@ export interface Router {
   ) => Effect.Effect<Outcome>
   readonly push: (
     route: { readonly _tag: string },
-    options?: { readonly scroll?: boolean | undefined } | undefined
+    options?: {
+      readonly mask?: { readonly _tag: string } | undefined
+      readonly scroll?: boolean | undefined
+    } | undefined
   ) => Effect.Effect<Outcome>
   readonly replace: (
     route: { readonly _tag: string },
-    options?: { readonly scroll?: boolean | undefined } | undefined
+    options?: {
+      readonly mask?: { readonly _tag: string } | undefined
+      readonly scroll?: boolean | undefined
+    } | undefined
   ) => Effect.Effect<Outcome>
   /**
    * Applies `patch` to the current route's search, if the Router's path still
@@ -276,6 +288,7 @@ export interface Router {
     options?: {
       readonly history?: "push" | "replace" | undefined
       readonly scroll?: boolean | undefined
+      readonly mask?: { readonly _tag: string } | undefined
     } | undefined
   ) => Effect.Effect<PatchOutcome>
   readonly back: Effect.Effect<Outcome>
@@ -350,11 +363,15 @@ const RouteValue = Schema.declare(
 
 const navigationArgs = (
   route: { readonly _tag: string },
-  options: NavigableOptions
-) => options?.scroll === false ? { route, scroll: false } : { route }
+  options: NavigableOptions<{ readonly _tag: string }>
+) => ({
+  route,
+  ...(options?.mask === undefined ? {} : { mask: options.mask }),
+  ...(options?.scroll === false ? { scroll: false } : {})
+})
 
-const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ route, scroll }) =>
-  router.push(route, { scroll })
+const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ mask, route, scroll }) =>
+  router.push(route, { mask, scroll })
 
 /**
  * The Command behind `push`. Use `push`, which types the route value; the
@@ -367,15 +384,15 @@ const pushHandler = (router: Router): Context.Service.Shape<typeof Push> => ({ r
 export class Push extends Command.Service<Push>()(
   "effect/ui/Router/Push",
   {
-    args: { route: RouteValue, scroll: Schema.optional(Schema.Boolean) },
+    args: { route: RouteValue, mask: Schema.optional(RouteValue), scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
   static readonly layer = this.toLayer(Effect.map(Router, pushHandler))
 }
 
-const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ route, scroll }) =>
-  router.replace(route, { scroll })
+const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> => ({ mask, route, scroll }) =>
+  router.replace(route, { mask, scroll })
 
 /**
  * The Command behind `replace`. Use `replace`, which types the route value;
@@ -388,7 +405,7 @@ const replaceHandler = (router: Router): Context.Service.Shape<typeof Replace> =
 export class Replace extends Command.Service<Replace>()(
   "effect/ui/Router/Replace",
   {
-    args: { route: RouteValue, scroll: Schema.optional(Schema.Boolean) },
+    args: { route: RouteValue, mask: Schema.optional(RouteValue), scroll: Schema.optional(Schema.Boolean) },
     success: Outcome
   }
 ) {
@@ -410,6 +427,20 @@ export class Replace extends Command.Service<Replace>()(
  * route whose tag is known, `navigable` is shorter. `{ scroll: false }`
  * keeps the scroll position.
  *
+ * With `{ mask }`, a route of `routes`, the address bar shows the mask's URL
+ * while the Router is at `route`, as for an item opened in a drawer over a
+ * list. Everything else follows `route`, and `location.mask` holds the mask's
+ * URL. Back and forward keep the mask. A reload drops it and the entry's saved
+ * state and starts at the mask's route, as a server render does. A navigation
+ * without a `mask` unmasks the entry, and another mask on the current route
+ * only rewrites the address.
+ *
+ * **Gotchas**
+ *
+ * Relative hrefs, bare `#hash` links and GET forms without an `action`
+ * resolve against the address bar, which shows the mask. Print them from the
+ * route.
+ *
  * @stability experimental
  * @category commands
  * @since 4.2.0
@@ -417,7 +448,10 @@ export class Replace extends Command.Service<Replace>()(
 export const push = <U extends Routes>(
   _routes: U,
   route: U["Type"],
-  options?: { readonly scroll?: boolean | undefined } | undefined
+  options?: {
+    readonly mask?: U["Type"] | undefined
+    readonly scroll?: boolean | undefined
+  } | undefined
 ): Command.Issued<Outcome, Push, Outcome, "Effect"> => Push.make(navigationArgs(route, options))
 
 /**
@@ -435,6 +469,8 @@ export const push = <U extends Routes>(
  * For a route whose tag is known, `navigable` is shorter. `{ scroll: false }`
  * keeps the scroll position when the replace leaves the page.
  *
+ * `{ mask }` works as with `push`.
+ *
  * @stability experimental
  * @category commands
  * @since 4.2.0
@@ -442,7 +478,10 @@ export const push = <U extends Routes>(
 export const replace = <U extends Routes>(
   _routes: U,
   route: U["Type"],
-  options?: { readonly scroll?: boolean | undefined } | undefined
+  options?: {
+    readonly mask?: U["Type"] | undefined
+    readonly scroll?: boolean | undefined
+  } | undefined
 ): Command.Issued<Outcome, Replace, Outcome, "Effect"> => Replace.make(navigationArgs(route, options))
 
 /**
@@ -456,7 +495,8 @@ export const replace = <U extends Routes>(
 export type Navigable<Routes extends Record<string, Route.Any>> =
   & {
     readonly [K in keyof Routes & string]: NavigableConstructor<
-      Route.Union.Constructors<Routes>[K]
+      Route.Union.Constructors<Routes>[K],
+      Route.Union.Base<Routes>["Type"]
     >
   }
   & {
@@ -466,18 +506,21 @@ export type Navigable<Routes extends Record<string, Route.Any>> =
   }
   & Route.Union.Base<Routes>
 
-type NavigableConstructor<C extends (...args: any) => any> = C & {
+type NavigableConstructor<C extends (...args: any) => any, A> = C & {
   /** Pushes a history entry for the route, as `push` does. */
   readonly push: (
-    ...args: [...Parameters<C>, options?: NavigableOptions]
+    ...args: [...Parameters<C>, options?: NavigableOptions<A>]
   ) => Command.Issued<Outcome, Push, Outcome, "Effect">
   /** Replaces the current history entry with the route, as `replace` does. */
   readonly replace: (
-    ...args: [...Parameters<C>, options?: NavigableOptions]
+    ...args: [...Parameters<C>, options?: NavigableOptions<A>]
   ) => Command.Issued<Outcome, Replace, Outcome, "Effect">
 }
 
-type NavigableOptions = { readonly scroll?: boolean | undefined } | undefined
+type NavigableOptions<A> = {
+  readonly mask?: A | undefined
+  readonly scroll?: boolean | undefined
+} | undefined
 
 /**
  * Wraps a route union so each constructor also has `push` and `replace`,
@@ -530,8 +573,10 @@ export const navigable = <Routes extends Record<string, Route.Any>>(
     const make = (routes as any)[tag]
     members[tag] = {
       value: Object.assign((args?: object) => make(args), make, {
-        push: (args?: object, options?: NavigableOptions) => Push.make(navigationArgs(make(args), options)),
-        replace: (args?: object, options?: NavigableOptions) => Replace.make(navigationArgs(make(args), options))
+        push: (args?: object, options?: NavigableOptions<{ readonly _tag: string }>) =>
+          Push.make(navigationArgs(make(args), options)),
+        replace: (args?: object, options?: NavigableOptions<{ readonly _tag: string }>) =>
+          Replace.make(navigationArgs(make(args), options))
       })
     }
   }
@@ -544,8 +589,8 @@ const SearchPatchValue = Schema.declare(
 )
 
 const patchSearchHandler =
-  (router: Router): Context.Service.Shape<typeof PatchSearch> => ({ history, patch, route, scroll }) =>
-    router.patchSearch(route, patch, { history, scroll })
+  (router: Router): Context.Service.Shape<typeof PatchSearch> => ({ history, mask, patch, route, scroll }) =>
+    router.patchSearch(route, patch, { history, scroll, mask })
 
 /**
  * The Command behind `patchSearch`. Use `patchSearch`, which types the patch;
@@ -562,7 +607,8 @@ export class PatchSearch extends Command.Service<PatchSearch>()(
       route: RouteValue,
       patch: SearchPatchValue,
       history: Schema.Literals(["push", "replace"]),
-      scroll: Schema.Boolean
+      scroll: Schema.Boolean,
+      mask: Schema.optional(RouteValue)
     },
     success: PatchOutcome
   }
@@ -598,6 +644,9 @@ export class PatchSearch extends Command.Service<PatchSearch>()(
  * the `Router.prefetch` declarations. `Router.blocked` doesn't block it.
  * The component requires `PatchSearch`.
  *
+ * `{ mask }` works as with `push`. Pass it with every patch of a masked
+ * entry, since a patch without one unmasks it.
+ *
  * **Gotchas**
  *
  * Key the page by `printPath`, not `print`: a page keyed by its search
@@ -620,6 +669,27 @@ export class PatchSearch extends Command.Service<PatchSearch>()(
  *   Router.patchSearch(AppRoute, route, { q: text || undefined }).pipe(Command.asNoop)
  * ```
  *
+ * **Example** (Opening a post in a drawer over the list)
+ *
+ * ```ts
+ * import { Command, Route, Router } from "effect/ui"
+ * import { Schema } from "effect"
+ *
+ * const AppRoute = Route.union({
+ *   Posts: Route.make("/posts", { search: { open: Schema.optional(Schema.String) } }),
+ *   Post: Route.make("/posts/:id", { params: { id: Schema.String } }),
+ *   NotFound: Route.make("/*")
+ * })
+ * const PostsRoute = AppRoute.subset(["Posts"])
+ *
+ * // Back closes the drawer. A reload opens the post's page.
+ * const open = (route: typeof PostsRoute.Type, id: string) =>
+ *   Router.patchSearch(AppRoute, route, { open: id }, {
+ *     history: "push",
+ *     mask: AppRoute.Post({ params: { id } })
+ *   }).pipe(Command.asNoop)
+ * ```
+ *
  * @see {@link replace} to navigate to a whole route value instead
  * @stability experimental
  * @category commands
@@ -632,13 +702,15 @@ export const patchSearch = <U extends Routes, R extends U["Type"]>(
   options?: {
     readonly history?: "push" | "replace" | undefined
     readonly scroll?: boolean | undefined
+    readonly mask?: U["Type"] | undefined
   } | undefined
 ): Command.Issued<PatchOutcome, PatchSearch, PatchOutcome, "Effect"> =>
   PatchSearch.make({
     route,
     patch: patch as Readonly<Record<string, unknown>>,
     history: options?.history ?? "replace",
-    scroll: options?.scroll === true
+    scroll: options?.scroll === true,
+    ...(options?.mask === undefined ? {} : { mask: options.mask })
   })
 
 const backHandler = (router: Router): Context.Service.Shape<typeof Back> => () => router.back
@@ -710,7 +782,8 @@ export const Attempt = Schema.Union([
   Schema.TaggedStruct("Navigate", {
     href: Schema.String,
     replace: Schema.Boolean,
-    scroll: Schema.optional(Schema.Boolean)
+    scroll: Schema.optional(Schema.Boolean),
+    mask: Schema.optional(Schema.String)
   }),
   Schema.TaggedStruct("Load", { href: Schema.String }),
   Schema.TaggedStruct("Go", { index: Schema.Int })
@@ -719,8 +792,8 @@ export const Attempt = Schema.Union([
 /**
  * A navigation a block stopped, which `Router.Retry` runs: an href to
  * navigate to (a push, replace, link or GET form), with `scroll: false` for
- * one that keeps the scroll position, a full page load, or a move through
- * history to the entry at `index`.
+ * one that keeps the scroll position and the printed `mask` it was given, a
+ * full page load, or a move through history to the entry at `index`.
  *
  * @stability experimental
  * @category models
@@ -1688,9 +1761,10 @@ export class PrefetchEntryNotWatched extends Data.TaggedClass("PrefetchEntryNotW
  * entry it landed on to the listener given to `listen`, as the browser's
  * `popstate` does. Pass `true` as the callback's third argument when the
  * host already animated the traversal to suppress a second view transition.
- * `state` is opaque to the history; the Router stores the entry's index and
- * its history-restore snapshot in it. An entry reported without Router state
- * is taken as one the host pushed after the current entry.
+ * `state` is opaque to the history; the Router stores the entry's index, its
+ * history-restore snapshot and, when the entry's URL is a mask, its route's
+ * URL in it. An entry reported without Router state is taken as one the host
+ * pushed after the current entry.
  *
  * @stability experimental
  * @category models
@@ -1868,6 +1942,8 @@ interface Engine {
 interface EntryState {
   readonly index: number
   readonly snapshot?: Record<string, unknown> | undefined
+  /** The URL of the route the entry is at, when its URL is a mask. */
+  readonly url?: string | undefined
 }
 
 /**
@@ -1887,8 +1963,6 @@ export class HistoryWriteFailed extends Data.TaggedClass("HistoryWriteFailed")<{
   readonly error: unknown
 }> {}
 
-const stateKey = "effect/ui"
-
 const readState = (state: unknown): EntryState | undefined => {
   if (typeof state !== "object" || state === null) return undefined
   const value = (state as Record<string, unknown>)[stateKey]
@@ -1899,6 +1973,18 @@ const readState = (state: unknown): EntryState | undefined => {
 }
 
 const writeState = (entry: EntryState): unknown => ({ [stateKey]: entry })
+
+const addressOf = (location: Pick<Location, "url" | "hash" | "mask">): string =>
+  (location.mask ?? location.url) + location.hash
+
+/** Adds the route's URL to a masked entry's state, and removes it from an unmasked one. */
+const entryOf = (location: Pick<Location, "url" | "mask">, { url: _, ...entry }: EntryState): EntryState =>
+  location.mask === undefined ? entry : { ...entry, url: location.url }
+
+const withMask = <L extends Pick<Location, "url" | "mask">>(location: L, mask: string | undefined): L => {
+  const { mask: _, ...unmasked } = location
+  return (mask === undefined ? unmasked : { ...unmasked, mask }) as L
+}
 
 /**
  * Writing the instances' saved state (each Model, plus its query results) into
@@ -1976,6 +2062,9 @@ const routerContext = (router: Router): Context.Context<Services> =>
  * a `"/*"` route covers URLs under the route base. The Router implements
  * blocking, history restore and the settle timing; a host adds scroll,
  * announcements and focus in `onSettled`.
+ *
+ * A masked entry keeps the route's URL in its `state`. A Router built on it,
+ * as after a reload, starts at the mask's URL without the saved state.
  *
  * History restore: unless `restore` is `false`, before leaving an entry,
  * the Router saves the encoded state of every mounted instance by path: its
@@ -2072,9 +2161,11 @@ const build = (
     const fallbackReport = yield* queryCore.Problems
     let index = readState(start.state)?.index ?? 0
     const initialUrl = canonical(routes, resolved.value, startUrl)
+    // A reload of a masked entry starts at the mask, which is what the server renders.
+    const unmasked = maskedUrl(start.state) !== undefined
     if (
       resolved.value.redirected || readState(start.state) === undefined ||
-      initialUrl !== startUrl
+      unmasked || initialUrl !== startUrl
     ) {
       history.replace(initialUrl + startHash, writeState({ index }))
     }
@@ -2104,7 +2195,7 @@ const build = (
     }
     const snapshots = new Map<number, Record<string, unknown>>()
     const roots = new Set<services.RootHandle>()
-    let restoring: Record<string, unknown> | undefined = restore
+    let restoring: Record<string, unknown> | undefined = restore && !unmasked
       ? readState(start.state)?.snapshot
       : undefined
     restoring &&= { ...restoring }
@@ -2230,14 +2321,15 @@ const build = (
         flush()
       })
     )
-    /** Writes the entry being left with its snapshot, so it survives a reload. A throw keeps the index only. */
+    /** Writes the entry being left with its snapshot, so it survives a reload. A throw drops the snapshot. */
     const writeSnapshot = (url: string, entry: EntryState) => {
       // The current URL with the entry's snapshot: it supersedes a queued replace.
       queued = undefined
       try {
         history.replace(url, writeState(entry))
       } catch (error) {
-        replaceNow(url, writeState({ index: entry.index }))
+        const { snapshot: _, ...kept } = entry
+        replaceNow(url, writeState(kept))
         report(
           new SnapshotWriteFailed({
             error,
@@ -2456,7 +2548,7 @@ const build = (
       publish(next, mode.animated === true)
     }
 
-    /** Writes `url` as a new or the current entry, and moves to it. */
+    /** Writes the location's address as a new or the current entry, and moves to it. */
     const go = (
       location: Omit<Location, "action" | "seq" | "index">,
       replace: boolean,
@@ -2467,25 +2559,25 @@ const build = (
       }
     ) => {
       const seq = current.seq + 1
-      const href = location.url + location.hash
+      const href = addressOf(location)
       if (replace) {
         snapshots.delete(index)
         // A quiet replace stays on the page, so its path is the current one.
-        if (mode.quiet) replaceQuiet(href, writeState({ index }))
-        else replaceNow(href, writeState({ index }))
+        if (mode.quiet) replaceQuiet(href, writeState(entryOf(location, { index })))
+        else replaceNow(href, writeState(entryOf(location, { index })))
       } else {
         leave()
         // The Model snapshot also goes into the entry itself, so it survives a reload. A copy: the one in
         // memory gains the states that encode later, and a history that keeps its state by reference would too.
         if (restore) {
-          writeSnapshot((queued ?? history.current()).url, {
-            index,
-            snapshot: { ...snapshots.get(index) }
-          })
+          writeSnapshot(
+            (queued ?? history.current()).url,
+            entryOf(current, { index, snapshot: { ...snapshots.get(index) } })
+          )
         } else flush()
         index++
         prune(index)
-        history.push(href, writeState({ index }))
+        history.push(href, writeState(entryOf(location, { index })))
       }
       set(
         { ...location, action: replace ? "replace" : "push", seq, index },
@@ -2505,10 +2597,19 @@ const build = (
       href: string,
       replace: boolean,
       source: "href" | "route",
-      scroll = true
+      scroll = true,
+      mask?: string | undefined
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
-      if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace, ...(scroll ? {} : { scroll }) })
+      if (holds.length > 0) {
+        return stopped({
+          _tag: "Navigate",
+          href,
+          replace,
+          ...(scroll ? {} : { scroll }),
+          ...(mask === undefined ? {} : { mask })
+        })
+      }
       const [url, hash] = split(href)
       // An absolute URL, such as another site's, leaves the app.
       const found = scheme.test(href) ? Option.none() : routes.resolve(url)
@@ -2516,29 +2617,41 @@ const build = (
       syncHash()
       const route = found.value.route
       const printed = canonical(routes, found.value, url)
-      // URL and hash updates within the current route don't start a navigation.
+      // URL, hash and mask updates within the current route don't start a navigation.
       if (
         printed === current.url ||
         (route._tag === current.route._tag &&
           routes.print(route) === routes.print(current.route))
       ) {
+        // A link carries no mask, so it keeps the current one.
+        const next = withMask(
+          { ...current, url: replace ? printed : current.url, hash },
+          mask ?? (source === "href" ? current.mask : undefined)
+        )
         const changed = hash !== current.hash
-        const next = replace ? printed : current.url
-        const rewritten = next !== current.url
+        const rewritten = next.url !== current.url || next.mask !== current.mask
         if (changed || rewritten) {
           if (replace) {
             // Keep the entry's saved state, so its snapshot still survives a reload.
             const state = (queued ?? history.current()).state
-            replaceNow(next + hash, readState(state)?.index === index ? state : writeState({ index }))
+            const entry = readState(state)
+            replaceNow(
+              addressOf(next),
+              entry?.index === index
+                ? { ...(state as object), [stateKey]: entryOf(next, entry) }
+                : writeState(entryOf(next, { index }))
+            )
             // A pending navigation may belong to an earlier entry of the same route.
-            if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next } }
+            if (pending?.index === index) {
+              pending = { ...pending, location: withMask({ ...pending.location, url: next.url }, next.mask) }
+            }
           } else {
             flush()
             leave()
             index++
-            history.push(next + hash, writeState({ index }))
+            history.push(addressOf(next), writeState(entryOf(next, { index })))
           }
-          current = { ...current, url: next, hash, index }
+          current = { ...next, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
         if (changed || (!rewritten && source === "href" && hash !== "")) {
@@ -2546,12 +2659,12 @@ const build = (
         }
         // A followed href, or a new entry, delivers the location again with the same sequence: a
         // navigation that is still settling is left as it is.
-        if (source === "href" || (changed && !replace)) publish(current)
+        if (source === "href" || ((changed || rewritten) && !replace)) publish(current)
         return "navigated"
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash }, replace, { quiet, scroll: !quiet && scroll })
+      go(withMask({ route, url: printed, hash }, mask), replace, { quiet, scroll: !quiet && scroll })
       return "navigated"
     }
 
@@ -2559,7 +2672,8 @@ const build = (
       held: { readonly _tag: string },
       patch: Readonly<Record<string, unknown>>,
       replace: boolean,
-      scroll: boolean
+      scroll: boolean,
+      mask: string | undefined
     ): PatchOutcome => {
       const at = current.route as {
         readonly _tag: string
@@ -2587,8 +2701,8 @@ const build = (
         routes.print(route),
         pairsWithout(current.url, declared)
       )
-      if (url === current.url) return "navigated"
-      go({ route, url, hash: current.hash }, replace, {
+      if (url === current.url && mask === current.mask) return "navigated"
+      go(withMask({ route, url, hash: current.hash }, mask), replace, {
         quiet: true,
         scroll,
         blocks: holds.map((hold) => hold.key)
@@ -2633,7 +2747,11 @@ const build = (
         prune(target)
         replaceNow(href, writeState({ index: target }))
       }
-      const [url, hash] = split(href)
+      const [address, hash] = split(href)
+      // A masked entry's state holds the route's URL.
+      const masked = maskedUrl(state)
+      const url = masked ?? address
+      const mask = masked === undefined ? undefined : address
       const found = routes.resolve(url)
       const printed = Option.isSome(found)
         ? canonical(routes, found.value, url)
@@ -2664,7 +2782,7 @@ const build = (
         if (pushed) leave()
         else if (moved) options.onLeave?.(index)
         index = target
-        current = { ...current, hash, index, action }
+        current = withMask({ ...current, hash, index, action }, mask)
         if (moved) options.onHash?.(hash, action, target)
         publish(current)
         return
@@ -2680,7 +2798,8 @@ const build = (
         hash,
         action,
         seq: current.seq + 1,
-        index
+        index,
+        ...(mask === undefined ? {} : { mask })
       }, {
         quiet,
         scroll: true,
@@ -2790,6 +2909,11 @@ const build = (
       }
     }
 
+    const maskOf = (
+      navigationOptions: { readonly mask?: { readonly _tag: string } | undefined } | undefined
+    ): string | undefined =>
+      navigationOptions?.mask === undefined ? undefined : routes.print(navigationOptions.mask) as string
+
     const router: Router = {
       routes,
       location: () => current,
@@ -2798,16 +2922,27 @@ const build = (
       navigate: (href, navigateOptions) =>
         Effect.sync(() => navigate(href, navigateOptions?.replace === true, "href", navigateOptions?.scroll !== false)),
       push: (route, pushOptions) =>
-        Effect.sync(() => navigate(routes.print(route) as string, false, "route", pushOptions?.scroll !== false)),
+        Effect.sync(() =>
+          navigate(routes.print(route) as string, false, "route", pushOptions?.scroll !== false, maskOf(pushOptions))
+        ),
       replace: (route, replaceOptions) =>
-        Effect.sync(() => navigate(routes.print(route) as string, true, "route", replaceOptions?.scroll !== false)),
+        Effect.sync(() =>
+          navigate(
+            routes.print(route) as string,
+            true,
+            "route",
+            replaceOptions?.scroll !== false,
+            maskOf(replaceOptions)
+          )
+        ),
       patchSearch: (route, search, patchOptions) =>
         Effect.sync(() =>
           patch(
             route,
             search,
             patchOptions?.history !== "push",
-            patchOptions?.scroll === true
+            patchOptions?.scroll === true,
+            maskOf(patchOptions)
           )
         ),
       back: Effect.sync(() => move(index - 1)),
@@ -2816,7 +2951,7 @@ const build = (
       retry: (attempt) =>
         Effect.sync(() =>
           attempt._tag === "Navigate"
-            ? navigate(attempt.href, attempt.replace, "href", attempt.scroll !== false)
+            ? navigate(attempt.href, attempt.replace, "href", attempt.scroll !== false, attempt.mask)
             : attempt._tag === "Load"
             ? load(attempt.href)
             // A direct call skips the Schema, and a fractional delta reloads in the browser.
@@ -2968,7 +3103,9 @@ export const memoryHistory = (url: string = "/"): History & {
  *
  * It needs no DOM. Pass your own `memoryHistory` as `history` to inspect the
  * entries, or to move through them as the back button would. A full page
- * load is recorded by the history instead of leaving the page.
+ * load is recorded by the history instead of leaving the page. The entries
+ * are the URLs the address bar would show, a mask in place of its route's.
+ * Another Router built on the same history starts as after a reload.
  *
  * @stability experimental
  * @category layers

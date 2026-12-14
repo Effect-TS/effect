@@ -31,7 +31,8 @@
  * finish, and all `Router.unsettled` holds to release. A push goes to the top
  * or to its `#hash` element, and back and forward restore the saved position,
  * also from another document or after a reload, unless the reader interacts
- * first. Positions are kept in `sessionStorage`, under a key the router adds
+ * first. A masked entry (see `Router.push`) starts at the top there instead,
+ * since it then shows the mask's route. Positions are kept in `sessionStorage`, under a key the router adds
  * to each entry's `history.state`. If loading web fonts leave the page too
  * short to reach a saved position, it is restored again once they load,
  * unless the reader, the page or a navigation moves on.
@@ -118,6 +119,7 @@ import * as Layer from "../../Layer.ts"
 import * as Option from "../../Option.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as base from "../internal/base.ts"
+import { maskedUrl } from "../internal/historyState.ts"
 import * as services from "../internal/services.ts"
 import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
@@ -313,7 +315,7 @@ const make = (
     // The Router's start-up replace keeps the key.
     if (scroll) track()
     /** The position a reloaded entry goes back to once it settles, unless the reader interacts first. */
-    let reloaded = savedPosition()
+    let reloaded = maskedUrl(history.state) === undefined ? savedPosition() : undefined
     const reloading = new view.AbortController()
     const dropReloaded = () => {
       reloaded = undefined

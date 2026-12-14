@@ -1043,6 +1043,20 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(0)
     }))
 
+  it.effect("starts a reload of a masked entry at the mask's route, at the top", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/")
+      const { router } = yield* reload
+      yield* router.push(AppRoute.Search({ search: { q: "ada" } }), { mask: AppRoute.Person({ params: { id: 1 } }) })
+      yield* tick
+      expect(window.location.pathname).toBe("/people/1")
+      window.scrollTo(0, 300)
+      const { root } = yield* reload
+      expect(root.model()?.route._tag).toBe("Person")
+      expect(window.scrollY).toBe(0)
+    }))
+
   it.effect("restores the scroll position on back when sessionStorage is blocked", () =>
     Effect.gen(function*() {
       const blocked = new Proxy(window, {

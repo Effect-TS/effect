@@ -98,3 +98,24 @@ describe("Router.patchSearch", () => {
     expect<Component.Requirements<typeof Box>>().type.toBe<Router.PatchSearch>()
   })
 })
+
+describe("Router masks", () => {
+  it("take a mask that is a route value of the union", () => {
+    const Other = Route.union({
+      Search: Route.make("/search", { search: { q: Schema.Number } })
+    })
+    const home = AppRoute.Home()
+    const other = Other.Search({ search: { q: 1 } })
+    expect(Router.push).type.toBeCallableWith(AppRoute, home, { mask: search })
+    expect(Router.push).type.not.toBeCallableWith(AppRoute, home, { mask: other })
+    expect(Router.replace).type.toBeCallableWith(AppRoute, home, { mask: search })
+    expect(Router.replace).type.not.toBeCallableWith(AppRoute, home, { mask: other })
+    expect(Router.patchSearch).type.toBeCallableWith(AppRoute, search, { q: "a" }, { mask: home })
+    expect(Router.patchSearch).type.not.toBeCallableWith(AppRoute, search, { q: "a" }, { mask: other })
+    const Navigation = Router.navigable(AppRoute)
+    expect(Navigation.Search.push).type.toBeCallableWith({ search: {} }, { mask: home, scroll: false })
+    expect(Navigation.Search.replace).type.not.toBeCallableWith({ search: {} }, { mask: other })
+    expect(Navigation.subset(["Home"]).Home.push).type.toBeCallableWith(undefined, { mask: home })
+    expect(Navigation.subset(["Home"]).Home.push).type.not.toBeCallableWith(undefined, { mask: search })
+  })
+})
