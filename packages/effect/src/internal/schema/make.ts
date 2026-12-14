@@ -40,8 +40,7 @@ const SchemaProto = {
   }
 }
 
-// Keep the rebuild method on the prototype for each kind of schema. The saved
-// input belongs to the defining schema, even when a subclass overrides a field.
+// Rebuild from the defining schema's input even when a subclass overrides a field.
 function makeBuilder<Input>(initialize: (self: any, input: Input) => Input) {
   const proto = {
     __proto__: SchemaProto,
@@ -108,8 +107,7 @@ interface LazySchema<A, Input, S> {
   value: S | undefined
 }
 
-// Keep the field enumerable. Cache on the shared input so a rebuilt or frozen
-// wrapper sees the same inner schema, regardless of which one is read first.
+// Cache on the shared input so rebuilt and frozen wrappers see the same inner schema.
 const schemaDescriptor = {
   configurable: true,
   enumerable: true,

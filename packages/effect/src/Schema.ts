@@ -16060,7 +16060,6 @@ function makeOptionAST<A extends Constraint>(
   )
 }
 
-// Parsing only needs the declaration. Build Option(toType(schema)) on the first read of .to.
 function optionFrom<S extends Constraint, From extends Constraint>(
   schema: S,
   from: From,
@@ -16071,13 +16070,17 @@ function optionFrom<S extends Constraint, From extends Constraint>(
     from,
     ast,
     input: schema,
-    make: makeOptionTarget,
+    make: makeValueTarget,
     value: undefined
   })
 }
 
-function makeOptionTarget<S extends Constraint>(ast: SchemaAST.Declaration, schema: S): Option<toType<S>> {
-  return InternalMake.makeSchema(SchemaAST.getContextOwner(ast), {
+// Parsing only needs the declaration. Reading .to also needs the original value schema.
+function makeValueTarget<S extends Constraint, T extends Option<toType<S>> | Redacted<toType<S>>>(
+  ast: SchemaAST.Declaration,
+  schema: S
+): T {
+  return InternalMake.makeSchema<T>(SchemaAST.getContextOwner(ast), {
     value: InternalMake.makeWrapper<toType<S>>(ast.typeParameters[0], schema)
   })
 }
@@ -16819,6 +16822,14 @@ export function Redacted<S extends Constraint>(value: S, options?: {
   readonly label?: string | undefined
   readonly disallowJsonEncode?: boolean | undefined
 }): Redacted<S> {
+  return InternalMake.makeSchema(makeRedactedAST<S>(value.ast, options), { value })
+}
+
+function makeRedactedAST<S extends Constraint>(
+  child: SchemaAST.AST,
+  options: Parameters<typeof Redacted>[1],
+  encoding?: SchemaAST.Encoding
+): SchemaAST.Declaration {
   const label = typeof options?.label === "string" ? options.label : undefined
   const disallowJsonEncode = options?.disallowJsonEncode === true
   const normalizedOptions: NormalizedRedactedOptions | undefined = label !== undefined
@@ -16826,44 +16837,47 @@ export function Redacted<S extends Constraint>(value: S, options?: {
     : disallowJsonEncode
     ? { disallowJsonEncode: true }
     : undefined
-  const decodeLabel = label !== undefined
-    ? SchemaParser.decodeUnknownEffect(Literal(label))
-    : undefined
-  return makeDeclaration<Redacted<S>>(
-    [value],
-    ([value]) => (input, ast, poptions) => {
-      if (Redacted_.isRedacted(input)) {
-        const label: Effect.Effect<void, SchemaIssue.Issue, never> = decodeLabel !== undefined
-          ? Effect.mapErrorEager(
-            decodeLabel(input.label, poptions),
-            (issue) => new SchemaIssue.Pointer(["label"], issue)
-          )
-          : Effect.void
-        return Effect.flatMapEager(
-          label,
-          () =>
-            Effect.mapBothEager(
-              SchemaParser.decodeUnknownEffect(value)(Redacted_.value(input), poptions),
-              {
-                onSuccess: (value) => Redacted_.make(value, { label: input.label }),
-                onFailure: () => {
-                  return new SchemaIssue.Composite(
-                    ast,
-                    [
-                      new SchemaIssue.Pointer(
-                        ["value"],
-                        new SchemaIssue.InvalidValue(undefined, input, poptions)
-                      )
-                    ],
-                    input,
-                    poptions
-                  )
-                }
-              }
+  return new SchemaAST.Declaration(
+    [child],
+    ([field]) => {
+      const decodeValue = SchemaParser.run<S["Type"], never>(field)
+      const decodeLabel = label !== undefined
+        ? SchemaParser.run<string, never>(new SchemaAST.Literal(label))
+        : undefined
+      return (input, ast, poptions) => {
+        if (Redacted_.isRedacted(input)) {
+          const checkLabel: Effect.Effect<void, SchemaIssue.Issue, never> = decodeLabel !== undefined
+            ? Effect.mapErrorEager(
+              decodeLabel(input.label, poptions),
+              (issue) => new SchemaIssue.Pointer(["label"], issue)
             )
-        )
+            : Effect.void
+          return Effect.flatMapEager(
+            checkLabel,
+            () =>
+              Effect.mapBothEager(
+                decodeValue(Redacted_.value(input), poptions),
+                {
+                  onSuccess: (value) => Redacted_.make(value, { label: input.label }),
+                  onFailure: () => {
+                    return new SchemaIssue.Composite(
+                      ast,
+                      [
+                        new SchemaIssue.Pointer(
+                          ["value"],
+                          new SchemaIssue.InvalidValue(undefined, input, poptions)
+                        )
+                      ],
+                      input,
+                      poptions
+                    )
+                  }
+                }
+              )
+          )
+        }
+        return Effect.fail(new SchemaIssue.InvalidType(ast, input, poptions))
       }
-      return Effect.fail(new SchemaIssue.InvalidType(ast, input, poptions))
     },
     {
       representation: {
@@ -16871,7 +16885,7 @@ export function Redacted<S extends Constraint>(value: S, options?: {
         payload: normalizedOptions ?? null
       },
       expected: "Redacted",
-      toCodecJson: ([value]) =>
+      toCodecJson: ([value]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
         link<Redacted_.Redacted<S["Encoded"]>>()(
           value,
           {
@@ -16884,9 +16898,10 @@ export function Redacted<S extends Constraint>(value: S, options?: {
               SchemaGetter.transform(Redacted_.value)
           }
         ),
-      toEquivalence: ([value]) => Redacted_.makeEquivalence(value)
+      toEquivalence: ([value]: readonly [Equivalence.Equivalence<S["Type"]>]) => Redacted_.makeEquivalence(value)
     },
-    { value }
+    undefined,
+    encoding
   )
 }
 /**
@@ -16913,21 +16928,27 @@ export function RedactedFromValue<S extends Constraint>(value: S, options?: {
   readonly label?: string | undefined
   readonly disallowEncode?: boolean | undefined
 }): RedactedFromValue<S> {
-  return decodeTo<Redacted<toType<S>>, S>(
-    Redacted(toType(value), {
-      label: options?.label,
-      disallowJsonEncode: options?.disallowEncode
-    }),
-    {
-      decode: SchemaGetter.transform((t) => Redacted_.make(t, { label: options?.label })),
-      encode: options?.disallowEncode ?
-        SchemaGetter.forbidden((oe) =>
-          "Cannot encode Redacted" +
-          (Option_.isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")
-        ) :
-        SchemaGetter.transform(Redacted_.value)
-    }
-  )(value)
+  const transformation = SchemaTransformation.makeTransformation<Redacted_.Redacted<S["Type"]>, S["Type"]>({
+    decode: SchemaGetter.transform((t) => Redacted_.make(t, { label: options?.label })),
+    encode: options?.disallowEncode ?
+      SchemaGetter.forbidden((oe) =>
+        "Cannot encode Redacted" +
+        (Option_.isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")
+      ) :
+      SchemaGetter.transform(Redacted_.value)
+  })
+  const ast = makeRedactedAST<toType<S>>(
+    SchemaAST.toType(value.ast),
+    { label: options?.label, disallowJsonEncode: options?.disallowEncode },
+    [new SchemaAST.Link(value.ast, transformation)]
+  )
+  return InternalMake.makeLazyTo<Redacted<toType<S>>, S, S>(ast, {
+    from: value,
+    ast,
+    input: value,
+    make: makeValueTarget,
+    value: undefined
+  })
 }
 
 // -----------------------------------------------------------------------------

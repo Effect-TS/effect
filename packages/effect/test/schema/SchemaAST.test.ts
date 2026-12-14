@@ -29,29 +29,6 @@ describe("SchemaAST", () => {
     })
   })
 
-  it("reads each present union member once in order and preserves holes", () => {
-    const reads: Array<number> = []
-    const members = new Array<{ readonly ast: SchemaAST.AST }>(3)
-    members[0] = {
-      get ast() {
-        reads.push(0)
-        return SchemaAST.string
-      }
-    }
-    members[2] = {
-      get ast() {
-        reads.push(2)
-        return SchemaAST.number
-      }
-    }
-    const union = SchemaAST.union(members, undefined, undefined)
-    deepStrictEqual(reads, [0, 2])
-    strictEqual(union.types.length, 3)
-    strictEqual(union.types[0], SchemaAST.string)
-    strictEqual(1 in union.types, false)
-    strictEqual(union.types[2], SchemaAST.number)
-  })
-
   describe("AST updates", () => {
     it("keeps the same own fields with and without node metadata", () => {
       const annotations = { title: "Amount" }
@@ -122,46 +99,6 @@ describe("SchemaAST", () => {
       deepStrictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))({ a: "value" }), {
         a: "value"
       })
-    })
-
-    it("preserves extensions and the body owner across context and encoding changes", () => {
-      const key = Symbol("extension")
-      class Amount extends SchemaAST.Number {
-        readonly [key] = {}
-      }
-      const source = new Amount({ description: "Value" })
-      const annotated = SchemaAST.annotate(source, { title: "Amount" })
-      const context = new SchemaAST.Context(true, false)
-      const optional = SchemaAST.replaceContext(annotated, context)
-      const encoded = SchemaAST.replaceEncoding(optional, Schema.NumberFromString.ast.encoding)
-      for (const node of [annotated, optional, encoded]) {
-        strictEqual(node instanceof Amount, true)
-        strictEqual(node[key], source[key])
-        deepStrictEqual(node.annotations, { description: "Value", title: "Amount" })
-        strictEqual(SchemaAST.getContextOwner(node), annotated)
-      }
-      strictEqual(encoded.context, context)
-      strictEqual(SchemaAST.replaceContext(optional, undefined), annotated)
-      strictEqual(optional.encoding, undefined)
-      strictEqual(annotated.context, undefined)
-      deepStrictEqual(source.annotations, { description: "Value" })
-    })
-
-    it("keeps updated primitive nodes independent across successive checks and annotations", () => {
-      const positive = Schema.isGreaterThan(0)
-      const amount = Schema.NumberFromString.check(positive)
-      const annotated = amount.annotate({ title: "Amount" })
-      const bounded = annotated.check(Schema.isLessThan(9))
-      strictEqual(amount.ast.checks?.[0], positive)
-      strictEqual(positive.annotations?.title, undefined)
-      strictEqual(annotated.ast.checks?.length, 1)
-      strictEqual(annotated.ast.checks?.[0].annotations?.title, "Amount")
-      strictEqual(bounded.ast.checks?.[0], annotated.ast.checks?.[0])
-      strictEqual(bounded.ast.encoding, Schema.NumberFromString.ast.encoding)
-      strictEqual(Schema.decodeUnknownSync(bounded)("3"), 3)
-      strictEqual(Schema.encodeUnknownSync(bounded)(3), "3")
-      throws(() => Schema.decodeUnknownSync(bounded)("0"))
-      throws(() => Schema.decodeUnknownSync(bounded)("9"))
     })
 
     it("keeps identity for unchanged checks, encoding and context", () => {

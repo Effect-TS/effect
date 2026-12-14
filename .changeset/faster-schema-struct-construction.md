@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Speed up construction and annotation of schemas in `Schema` and `SchemaAST` and reduce memory usage for numeric and length checks.
+Schemas built with `Schema.Struct`, `Schema.Union`, and related constructors take less time to create and retain less memory.

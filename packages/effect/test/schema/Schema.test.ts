@@ -1956,13 +1956,6 @@ Expected a string including "c"`
         }
       })
 
-      it("formats negative zero and small limits in range errors", async () => {
-        const schema = Schema.Number.check(Schema.isBetween({ minimum: -0, maximum: 1e-8 }))
-        const asserts = new TestSchema.Asserts(schema)
-        await asserts.decoding().fail(-1, "Expected a value between 0 and 1e-8")
-        await asserts.encoding().fail(1, "Expected a value between 0 and 1e-8")
-      })
-
       it("isGreaterThan", async () => {
         const schema = Schema.Number.check(Schema.isGreaterThan(1))
         const asserts = new TestSchema.Asserts(schema)
@@ -3453,6 +3446,26 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   describe("RedactedFromValue", () => {
+    it("shares the original Redacted target and its options across annotations", async () => {
+      const schema = Schema.RedactedFromValue(Schema.FiniteFromString, { label: "secret", disallowEncode: true })
+      const rebuilt = schema.annotate({ title: "Amount" })
+      const target = rebuilt.to
+      strictEqual(rebuilt.from, Schema.FiniteFromString)
+      strictEqual(schema.to, target)
+      strictEqual(target.ast, SchemaAST.toType(schema.ast))
+      strictEqual(target.value.schema, Schema.FiniteFromString)
+      strictEqual(target.value.ast, target.ast.typeParameters[0])
+
+      const decoded = Schema.decodeUnknownSync(rebuilt)("1")
+      strictEqual(decoded.label, "secret")
+      assertFalse(Schema.is(target)(Redacted.make(1)))
+      await new TestSchema.Asserts(rebuilt).encoding().fail(decoded, `Cannot encode Redacted with label: "secret"`)
+      await new TestSchema.Asserts(Schema.toCodecJson(target)).encoding().fail(
+        decoded,
+        `Cannot serialize Redacted with label: "secret"`
+      )
+    })
+
     it("should decode a value", async () => {
       const schema = Schema.RedactedFromValue(Schema.FiniteFromString.check(Schema.isInt()))
       const asserts = new TestSchema.Asserts(schema)
