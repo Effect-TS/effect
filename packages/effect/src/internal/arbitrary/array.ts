@@ -12,11 +12,29 @@ export interface Shape {
   readonly minimum: number
 }
 
+type Repair<A> = (children: ReadonlyArray<Model.Retained<A>>) => ReadonlyArray<Model.Retained<A>>
+
 function rebuild<A>(
   children: ReadonlyArray<Model.Retained<A>>,
   shape: Shape,
-  elementStart = 0
+  elementStart = 0,
+  repair?: Repair<A>
 ): Model.Sample<Array<A>> {
+  // An edit to a prefix can invalidate later elements of a dependent sequence.
+  // Continue shrinking the repaired sequence so deleted steps cannot reappear.
+  const candidate = (items: ReadonlyArray<Model.Retained<A>>, start = 0): Model.Attempt<Array<A>> => {
+    const valid = repair === undefined ? items : repair(items)
+    if (valid.length < shape.minimum) return Model.discarded
+    return rebuild(
+      valid,
+      valid.length === children.length ? shape : {
+        ...shape,
+        repeatCount: shape.repeatCount - (children.length - valid.length)
+      },
+      start,
+      repair
+    )
+  }
   let index = 0
   let removable: number | undefined
   let itemShrinks: Model.ShrinkPull<Model.Retained<A> | Model.Discarded> | undefined
@@ -47,10 +65,7 @@ function rebuild<A>(
         if (removable > 0) {
           const count = removable
           removable = Math.floor(removable / 2)
-          return Effect.succeed(rebuild(children.slice(0, index).concat(children.slice(index + count)), {
-            ...shape,
-            repeatCount: shape.repeatCount - count
-          }))
+          return Effect.succeed(candidate(children.slice(0, index).concat(children.slice(index + count))))
         }
         if (index >= elementStart) itemShrinks ??= children[index].shrinks?.()
         if (itemShrinks !== undefined) {
@@ -63,7 +78,7 @@ function rebuild<A>(
             }),
             onSuccess: (item): Effect.Effect<Model.Attempt<Array<A>>> => {
               if (item._tag === "Discarded") return Effect.succeed(item)
-              return Effect.succeed(rebuild(InternalArray.replaceAt(children, index, item), shape, index))
+              return Effect.succeed(candidate(InternalArray.replaceAt(children, index, item), index))
             }
           })
         }
@@ -79,12 +94,15 @@ function rebuild<A>(
 export function sample<A>(
   children: ReadonlyArray<Model.Sample<A>>,
   shape: Shape,
-  shrinks = true
+  shrinks = true,
+  repair?: Repair<A>
 ): Model.Sample<Array<A>> {
   const value = children.map((child) => child.value)
   if (!shrinks) return Model.makeSample(value)
-  if (children.length <= shape.minimum || shape.repeatCount === 0 && shape.optionalCount === 0) {
+  if (
+    repair === undefined && (children.length <= shape.minimum || shape.repeatCount === 0 && shape.optionalCount === 0)
+  ) {
     return Model.productSample(children, (children) => children.map((child) => child.value))
   }
-  return Model.makeSampleWithLazyShrinks(value, () => rebuild(children.map(Model.retain), shape).shrinks)
+  return Model.makeSampleWithLazyShrinks(value, () => rebuild(children.map(Model.retain), shape, 0, repair).shrinks)
 }

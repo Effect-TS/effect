@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Arbitrary, Cause, Context, Data, Effect, Exit, Fiber, Option, Schema } from "effect"
+import { TestModel } from "effect/testing"
 
 const int = (minimum: number, maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })))
@@ -7,24 +8,24 @@ const int = (minimum: number, maximum: number) =>
 const element = <A>(values: ReadonlyArray<A>) =>
   values.length === 0 ? undefined : Arbitrary.map(int(0, values.length - 1), (index) => values[index])
 
-const sampleOne = <M, R>(commands: Arbitrary.Arbitrary<Arbitrary.Commands<M, R>>, minimumLength: number) =>
+const sampleOne = <M, R>(commands: Arbitrary.Arbitrary<TestModel.Commands<M, R>>, minimumLength: number) =>
   Arbitrary.sampleEffect(commands.pipe(Arbitrary.filter((sequence) => sequence.steps.length >= minimumLength)), {
     count: 1,
     size: 10,
     seed: "commands"
   }).pipe(Effect.map(([sequence]) => sequence))
 
-describe("Arbitrary.commands", () => {
+describe("TestModel.commands", () => {
   it.effect("rechecks availability and preconditions while shrinking", () =>
     Effect.gen(function*() {
       // `fail` always fails and is only allowed after `open`. Removing `open` must also remove `fail`.
       const gates = [
-        Arbitrary.command({
+        TestModel.command({
           name: "fail",
           args: (model: number) => model === 0 ? undefined : int(0, 3),
           run: () => Effect.fail("failed")
         }),
-        Arbitrary.command({
+        TestModel.command({
           name: "fail",
           args: (_: number) => int(0, 3),
           precondition: (model, value) => value < model,
@@ -32,16 +33,16 @@ describe("Arbitrary.commands", () => {
         })
       ]
       for (const fail of gates) {
-        const commands = Arbitrary.commands({
+        const commands = TestModel.commands({
           initial: 0,
           commands: [
-            Arbitrary.command({ name: "open", next: (model: number) => model + 1, run: () => Effect.void }),
+            TestModel.command({ name: "open", next: (model: number) => model + 1, run: () => Effect.void }),
             fail
           ]
         })
         const result = yield* Arbitrary.checkEffect(
           commands,
-          (sequence) => Arbitrary.runCommands(sequence).pipe(Effect.as(true)),
+          (sequence) => TestModel.run(sequence).pipe(Effect.as(true)),
           { seed: "availability", size: 20 }
         )
         assert.strictEqual(result._tag, "Falsified")
@@ -55,44 +56,61 @@ describe("Arbitrary.commands", () => {
 
   it.effect("keeps references in scope wherever the arguments hold them", () =>
     Effect.gen(function*() {
+      class Box extends Data.Class<{ handle: TestModel.Reference<number> }> {}
       const shapes: ReadonlyArray<{
         readonly name: string
-        readonly wrap: (handle: Arbitrary.Reference<number>) => unknown
-        readonly unwrap: (args: any) => Arbitrary.Reference<number>
+        readonly wrap: (handle: TestModel.Reference<number>) => unknown
+        readonly unwrap: (args: any) => TestModel.Reference<number>
       }> = [
         { name: "nested object", wrap: (handle) => ({ at: [{ handle }] }), unwrap: (args) => args.at[0].handle },
+        { name: "Data class", wrap: (handle) => new Box({ handle }), unwrap: (args) => args.handle },
+        { name: "Map property", wrap: (handle) => Object.assign(new Map(), { handle }), unwrap: (args) => args.handle },
+        { name: "Set property", wrap: (handle) => Object.assign(new Set(), { handle }), unwrap: (args) => args.handle },
+        {
+          name: "View property",
+          wrap: (handle) => Object.assign(new Uint8Array(), { handle }),
+          unwrap: (args) => args.handle
+        },
         { name: "Option", wrap: Option.some, unwrap: Option.getOrThrow },
         { name: "Map value", wrap: (handle) => new Map([["handle", handle]]), unwrap: (args) => args.get("handle") },
         { name: "Set", wrap: (handle) => new Set([handle]), unwrap: (args) => [...args][0] }
       ]
       for (const { name, unwrap, wrap } of shapes) {
         // The system fails to use the second handle it created.
-        type Model = ReadonlyArray<Arbitrary.Reference<number>>
+        type Model = ReadonlyArray<TestModel.Reference<number>>
         class Handles extends Context.Service<Handles, { next: number }>()("Handles") {}
-        const commands = Arbitrary.commands({
+        let dangling = false
+        const commands = TestModel.commands({
           initial: [] as Model,
           commands: [
-            Arbitrary.command({
+            TestModel.command({
               name: "create",
               next: (model: Model, _, handle) => [...model, handle],
               run: () => Handles.useSync((handles) => handles.next++)
             }),
-            Arbitrary.command({
+            TestModel.command({
               name: "use",
               args: (model: Model) => element(model)?.pipe(Arbitrary.map(wrap)),
-              run: (args, resolve) => resolve(unwrap(args)) === 1 ? Effect.fail("unusable") : Effect.void
+              run: (args, resolve) => {
+                try {
+                  return resolve(unwrap(args)) === 1 ? Effect.fail("unusable") : Effect.void
+                } catch (error) {
+                  dangling = true
+                  throw error
+                }
+              }
             })
           ]
         })
         const result = yield* Arbitrary.checkEffect(
           commands,
-          (sequence) =>
-            Arbitrary.runCommands(sequence).pipe(Effect.as(true), Effect.provideService(Handles, { next: 0 })),
+          (sequence) => TestModel.run(sequence).pipe(Effect.as(true), Effect.provideService(Handles, { next: 0 })),
           { seed: "scope", size: 20 }
         )
         assert.strictEqual(result._tag, "Falsified", name)
         if (result._tag !== "Falsified") return
-        // Without the scope check, shrinking would remove both `create` commands and fail on a dangling reference.
+        // Even rejected shrink candidates must never execute with dangling references.
+        assert.isFalse(dangling, name)
         const [, second, use] = result.shrunkInput.steps
         assert.deepStrictEqual(result.shrunkInput.steps.map((step) => step.command), ["create", "create", "use"], name)
         assert.strictEqual(unwrap(use.args), second.reference, name)
@@ -101,7 +119,7 @@ describe("Arbitrary.commands", () => {
 
   it.effect("lets postconditions resolve values returned by earlier commands", () =>
     Effect.gen(function*() {
-      type Model = ReadonlyArray<Arbitrary.Reference<string>>
+      type Model = ReadonlyArray<TestModel.Reference<string>>
       class Registry extends Context.Service<Registry, {
         readonly register: Effect.Effect<string>
         readonly list: Effect.Effect<ReadonlyArray<string>>
@@ -118,15 +136,15 @@ describe("Arbitrary.commands", () => {
           list: Effect.sync(() => forgetFirst && ids.length >= 3 ? ids.slice(1) : ids.slice())
         })
       }
-      const commands = Arbitrary.commands({
+      const commands = TestModel.commands({
         initial: [] as Model,
         commands: [
-          Arbitrary.command({
+          TestModel.command({
             name: "register",
             next: (model: Model, _, id) => [...model, id],
             run: () => Registry.use((registry) => registry.register)
           }),
-          Arbitrary.command({
+          TestModel.command({
             name: "list",
             run: () => Registry.use((registry) => registry.list),
             postcondition: (model: Model, _, exit, resolve) =>
@@ -138,7 +156,7 @@ describe("Arbitrary.commands", () => {
         Arbitrary.checkEffect(
           commands,
           (sequence) =>
-            Arbitrary.runCommands(sequence).pipe(
+            TestModel.run(sequence).pipe(
               Effect.as(true),
               Effect.provideService(Registry, makeRegistry(forgetFirst))
             ),
@@ -171,7 +189,7 @@ describe("Arbitrary.commands", () => {
           | boolean
           | Effect.Effect<boolean, string>
         readonly invariant?: (model: number) => boolean
-        readonly reason?: Arbitrary.CommandsFailure<number>["reason"]
+        readonly reason?: TestModel.CommandsFailure<number>["reason"]
         readonly cause?: Cause.Cause<unknown>
       }> = [
         // Without a postcondition the command must succeed.
@@ -188,10 +206,10 @@ describe("Arbitrary.commands", () => {
         { name: "invariant", postcondition: () => true, invariant: (model) => model < 2, reason: "Invariant" }
       ]
       for (const { cause, invariant, name, postcondition, reason } of cases) {
-        const commands = Arbitrary.commands({
+        const commands = TestModel.commands({
           initial: 0,
           commands: [
-            Arbitrary.command({
+            TestModel.command({
               name: "step",
               next: (model: number) => model + 1,
               run: () => Effect.fail("failed"),
@@ -200,7 +218,7 @@ describe("Arbitrary.commands", () => {
           ],
           invariant
         })
-        const exit = yield* Effect.exit(Arbitrary.runCommands(yield* sampleOne(commands, 3)))
+        const exit = yield* Effect.exit(TestModel.run(yield* sampleOne(commands, 3)))
         if (reason === undefined) {
           assert.isTrue(Exit.isSuccess(exit), name)
           continue
@@ -223,12 +241,12 @@ describe("Arbitrary.commands", () => {
   it.effect("checks the invariant before the first command", () =>
     Effect.gen(function*() {
       let runs = 0
-      const commands = Arbitrary.commands({
+      const commands = TestModel.commands({
         initial: 0,
-        commands: [Arbitrary.command({ name: "step", run: () => Effect.sync(() => runs++) })],
+        commands: [TestModel.command({ name: "step", run: () => Effect.sync(() => runs++) })],
         invariant: () => false
       })
-      const failure = yield* Effect.flip(Arbitrary.runCommands(yield* sampleOne(commands, 1)))
+      const failure = yield* Effect.flip(TestModel.run(yield* sampleOne(commands, 1)))
       assert.strictEqual(failure.reason, "Invariant")
       assert.deepStrictEqual(failure.steps, [])
       assert.strictEqual(failure.model, 0)
@@ -238,18 +256,18 @@ describe("Arbitrary.commands", () => {
   it.effect("propagates interruption of a command or postcondition instead of reporting a result", () =>
     Effect.gen(function*() {
       const interrupting = [
-        Arbitrary.command({ name: "command", run: () => Effect.interrupt }),
-        Arbitrary.command({ name: "postcondition", run: () => Effect.void, postcondition: () => Effect.interrupt })
+        TestModel.command({ name: "command", run: () => Effect.interrupt }),
+        TestModel.command({ name: "postcondition", run: () => Effect.void, postcondition: () => Effect.interrupt })
       ]
       for (const command of interrupting) {
-        const commands = Arbitrary.commands({ initial: undefined, commands: [command] })
-        const fiber = yield* Effect.forkChild(Arbitrary.runCommands(yield* sampleOne(commands, 1)))
+        const commands = TestModel.commands({ initial: undefined, commands: [command] })
+        const fiber = yield* Effect.forkChild(TestModel.run(yield* sampleOne(commands, 1)))
         assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)), command.name)
       }
     }))
 
   it("omits callbacks passed as undefined", () => {
-    const command = Arbitrary.command({
+    const command = TestModel.command({
       name: "step",
       args: undefined,
       precondition: undefined,
@@ -261,7 +279,7 @@ describe("Arbitrary.commands", () => {
   })
 })
 
-describe("Arbitrary.commands bank account model", () => {
+describe("TestModel.commands bank account model", () => {
   class InsufficientFunds extends Data.TaggedError("InsufficientFunds") {}
 
   class Bank extends Context.Service<Bank, {
@@ -292,25 +310,25 @@ describe("Arbitrary.commands bank account model", () => {
     })
   }
 
-  type Model = ReadonlyMap<Arbitrary.Reference<string>, number>
+  type Model = ReadonlyMap<TestModel.Reference<string>, number>
   const transfer = (model: Model) =>
     model.size === 0 ? undefined : Arbitrary.all({ account: element([...model.keys()])!, amount: int(1, 20) })
 
-  const commands = Arbitrary.commands({
+  const commands = TestModel.commands({
     initial: new Map() as Model,
     commands: [
-      Arbitrary.command({
+      TestModel.command({
         name: "open",
         next: (model: Model, _, account) => new Map(model).set(account, 0),
         run: () => Bank.use((bank) => bank.open)
       }),
-      Arbitrary.command({
+      TestModel.command({
         name: "deposit",
         args: transfer,
         next: (model: Model, { account, amount }) => new Map(model).set(account, model.get(account)! + amount),
         run: ({ account, amount }, resolve) => Bank.use((bank) => bank.deposit(resolve(account), amount))
       }),
-      Arbitrary.command({
+      TestModel.command({
         name: "withdraw",
         args: transfer,
         next: (model: Model, { account, amount }) =>
@@ -329,8 +347,8 @@ describe("Arbitrary.commands bank account model", () => {
       )
   })
 
-  const property = (sequence: Arbitrary.Commands<Model, Bank>) =>
-    Arbitrary.runCommands(sequence).pipe(Effect.as(true), Effect.provideService(Bank, makeBank()))
+  const property = (sequence: TestModel.Commands<Model, Bank>) =>
+    TestModel.run(sequence).pipe(Effect.as(true), Effect.provideService(Bank, makeBank()))
 
   it.effect("shrinks to the minimal overdraft and replays it", () =>
     Effect.gen(function*() {
@@ -352,5 +370,85 @@ describe("Arbitrary.commands bank account model", () => {
         yield* Arbitrary.checkEffect(commands, property, { replay: result.replay }),
         { ...result, runs: 1, discards: 0 }
       )
+    }))
+})
+
+describe("model checks", () => {
+  it.effect("exhausts an impossible model unless empty sequences are requested", () =>
+    Effect.gen(function*() {
+      const options = {
+        initial: 0,
+        commands: [
+          TestModel.command({ name: "disabled", precondition: () => false, run: () => Effect.die("disabled") })
+        ]
+      }
+      const result = yield* Arbitrary.checkEffect(TestModel.commands(options), () => true, { runs: 1, maxDiscards: 2 })
+      assert.strictEqual(result._tag, "Exhausted")
+      assert.include(Arbitrary.formatCheckFailure(result)!, "Check availability and preconditions")
+      const empty = TestModel.commands({ ...options, minCommands: 0, maxCommands: 0 })
+      const passed = yield* Arbitrary.checkEffect(empty, (s) => s.steps.length === 0, { runs: 1 })
+      assert.strictEqual(passed._tag, "Passed")
+    }))
+
+  it.effect("preserves argument generation diagnostics on exhaustion", () =>
+    Effect.gen(function*() {
+      const pattern = /^(?!0{32})[0-9a-f]{32}$/
+      const args = Arbitrary.schema(Schema.String.check(Schema.isPattern(pattern)))
+      const commands = TestModel.commands({
+        initial: 0,
+        commands: [TestModel.command({ name: "id", args: () => args, run: () => Effect.void })]
+      })
+      const result = yield* Arbitrary.checkEffect(commands, () => true, { seed: 119120, runs: 1, maxDiscards: 1 })
+      assert.strictEqual(result._tag, "Exhausted")
+      if (result._tag === "Exhausted") {
+        assert.deepStrictEqual(result.diagnostics, [{
+          _tag: "UnsupportedPattern",
+          source: pattern.source,
+          flags: "",
+          path: []
+        }, { _tag: "InsufficientLength", minimum: 1, length: 0, path: [] }])
+      }
+    }))
+
+  it.effect("closes command resources before returning from a failed run", () =>
+    Effect.gen(function*() {
+      let released = 0
+      const commands = TestModel.commands({
+        initial: 0,
+        commands: [TestModel.command({
+          name: "acquire",
+          run: () => Effect.acquireRelease(Effect.void, () => Effect.sync(() => released++)),
+          postcondition: () => false
+        })]
+      })
+      const sequence = yield* sampleOne(commands, 1)
+      yield* Effect.flip(TestModel.run(sequence))
+      assert.strictEqual(released, 1)
+      yield* Effect.flip(TestModel.run(sequence))
+      assert.strictEqual(released, 2)
+    }))
+
+  it.effect("retains the failing command when a smaller program fails elsewhere", () =>
+    Effect.gen(function*() {
+      const commands = TestModel.commands({
+        initial: 0,
+        commands: ["a", "b"].map((name) => TestModel.command({ name, run: () => Effect.fail(name) }))
+      })
+      const property = (sequence: TestModel.Commands<unknown, never>) => Effect.as(TestModel.run(sequence), true)
+      const result = yield* Arbitrary.checkEffect(commands, property, { seed: 0, runs: 1, size: 20 })
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.isAbove(result.initialInput.steps.length, 1)
+      assert.strictEqual(result.shrunkInput.steps[0].command, result.initialInput.steps[0].command)
+      assert.strictEqual(result.shrunkInput.steps.length, 1)
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(commands, property, { replay: result.replay }), result)
+      const other = TestModel.commands({
+        initial: 0,
+        commands: [TestModel.command({ name: "other", run: () => Effect.fail("other") })]
+      })
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(other, property, { replay: result.replay }), {
+        _tag: "ReplayMismatch",
+        reason: "ShrinkPassed"
+      })
     }))
 })

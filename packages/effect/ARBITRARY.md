@@ -675,11 +675,34 @@ The property compares two things:
 When this test fails, Effect simplifies the command list and its values. The final counterexample is often a short
 history that clearly shows which state change the implementation handled incorrectly.
 
+### Generating dependent sequences
+
+Use `Arbitrary.unfold` when the current state determines which element can come next.
+For example, generate a walk that stays at or above zero.
+
+```ts
+import { Arbitrary, Schema } from "effect"
+
+const direction = Arbitrary.schema(Schema.Literals([-1, 1]))
+const walk = Arbitrary.unfold({
+  initial: () => 0,
+  generate: (position) => position === 0 ? Arbitrary.Constant(1) : direction,
+  next: (position, delta) => position + delta,
+  requires: (position, delta) => position + delta >= 0,
+  minLength: 1,
+  maxLength: 50
+})
+```
+
+Shrinking removes blocks and simplifies individual elements. After each edit the generator walks
+the remaining sequence from the beginning. The `requires` predicate above drops any downward step
+that would now cross zero. Returning `undefined` from `generate` ends the walk.
+
 ### Testing a Stateful System with Commands
 
 The command list above is generated without looking at the model, so every command must make sense in every state.
 When commands depend on the state, such as withdrawing only from an account that was opened, use
-`Arbitrary.commands`. Each `Arbitrary.command` describes one operation:
+`TestModel.commands`. Each `TestModel.command` describes one operation:
 
 - `args` returns the Arbitrary for its arguments in the current model, or `undefined` when the command is not
   available;
@@ -696,13 +719,14 @@ actual values, or whose Effect fails, reports that error as the cause of the fai
 own `Exit`.
 
 `next` receives a reference to the command's result, such as a new account id. Store it in the model and use it in
-later arguments. While `Arbitrary.runCommands` executes the sequence, `run`, `postcondition`, and `invariant` receive a
+later arguments. While `TestModel.run` executes the sequence, `run`, `postcondition`, and `invariant` receive a
 `resolve` function that returns the real value behind a reference.
 
 ```ts
 import { Arbitrary, Effect, Exit, Schema } from "effect"
+import { TestModel } from "effect/testing"
 
-type Model = ReadonlyMap<Arbitrary.Reference<string>, number>
+type Model = ReadonlyMap<TestModel.Reference<string>, number>
 
 const account = (model: Model) =>
   model.size === 0
@@ -718,15 +742,15 @@ const transfer = (model: Model) => {
   return id === undefined ? undefined : Arbitrary.all({ id, amount })
 }
 
-const commands = Arbitrary.commands({
+const commands = TestModel.commands({
   initial: new Map() as Model,
   commands: [
-    Arbitrary.command({
+    TestModel.command({
       name: "open",
       next: (model: Model, _, id) => new Map(model).set(id, 0),
       run: () => Bank.use((bank) => bank.open)
     }),
-    Arbitrary.command({
+    TestModel.command({
       name: "deposit",
       args: transfer,
       // Simplification can keep a deposit into an account that an earlier `close` removed.
@@ -734,7 +758,7 @@ const commands = Arbitrary.commands({
       next: (model: Model, { amount, id }) => new Map(model).set(id, model.get(id)! + amount),
       run: ({ amount, id }, resolve) => Bank.use((bank) => bank.deposit(resolve(id), amount))
     }),
-    Arbitrary.command({
+    TestModel.command({
       name: "withdraw",
       args: transfer,
       precondition: (model: Model, { id }) => model.has(id),
@@ -745,7 +769,7 @@ const commands = Arbitrary.commands({
       postcondition: (model, { amount, id }, exit) =>
         amount <= model.get(id)! ? Exit.isSuccess(exit) : Exit.isFailure(exit)
     }),
-    Arbitrary.command({
+    TestModel.command({
       name: "close",
       args: account,
       // Only an empty account may be closed. Simplification rechecks this after removing a withdrawal.
@@ -763,7 +787,7 @@ const commands = Arbitrary.commands({
 })
 
 const program = Arbitrary.checkEffect(commands, (sequence) =>
-  Arbitrary.runCommands(sequence).pipe(
+  TestModel.run(sequence).pipe(
     Effect.as(true),
     // A fresh system for every evaluation.
     Effect.provide(BankLive)
@@ -771,7 +795,7 @@ const program = Arbitrary.checkEffect(commands, (sequence) =>
 ```
 
 Sequences grow with `size`, up to the `maxCommands` option. When a postcondition or the invariant fails,
-`runCommands` fails with a `CommandsFailure` holding the executed steps, each with its command, arguments, model
+`TestModel.run` fails with a `CommandsFailure` holding the executed steps, each with its command, arguments, model
 before it, and `Exit`. Simplification removes commands and simplifies their arguments, then replays the model and drops
 every command that is no longer available, whose precondition no longer holds, or whose reference disappeared, so the
 counterexample is a short program such as `$0 = open()`, `$1 = withdraw({"id":$0,"amount":1})`. It does not check
@@ -1142,7 +1166,7 @@ the allowed inputs and a rule that comes from the requirement:
   program;
 - write laws directly and remember the limits of JavaScript numbers;
 - when two values are considered equal, check that public operations treat them the same way;
-- use command sequences and a simple model for stateful behavior, and `Arbitrary.commands` when commands depend on
+- use command sequences and a simple model for stateful behavior, and `TestModel.commands` when commands depend on
   the state;
 - pay attention to rejected values, simplification, and replay because they affect what the test actually checks.
 
@@ -1455,12 +1479,13 @@ can alter generated values, simplification, replay, performance, or bundle size 
   position no longer exists or no longer fails in the same way. It does not compare the exact final input or Effect
   error. Malformed tokens may fail with a defect, and tokens need not work across releases while the module is unstable.
   Replay follows the recorded positions directly, so it ignores `maxShrinks`.
-- `Arbitrary.commands` keeps the model symbolic: `next` runs during generation and simplification, and sees references
+- `TestModel.commands` keeps the model symbolic: `next` runs during generation and simplification, and sees references
   instead of results. A reference's id is the position of its command in the generated sequence, so it stays stable
   while commands are removed. Commands resolve references themselves through `resolve`; arguments are never rewritten.
   The scope check while simplifying finds references in arrays, `Map` and `Set` entries, and own enumerable
-  properties, but not in closures or private fields. Each position draws at most 100 candidates; when none is accepted,
-  the sequence ends early instead of being discarded, so frequent precondition rejections shorten sequences without
-  counting as discards.
+  properties. References hidden inside closures or private fields cannot be checked. Each position tries
+  up to 100 candidates before ending the sequence. Sequences shorter than `minCommands` (default one)
+  are discarded. If generation exhausts, the diagnostic reports the longest prefix reached.
+  During shrinking and replay the failing phase, command name and kind of failure must match.
 - Long synchronous generation loops occasionally yield control according to `Scheduler.MaxOpsBeforeYield`. Generation
   that uses Effects, declaration conversion, property evaluation, and simplification can all be interrupted normally.
