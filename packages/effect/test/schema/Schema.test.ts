@@ -763,6 +763,16 @@ Missing key
     }
   })
 
+  it("keeps the defining literal's transform across inherited rebuilds", () => {
+    const original = Schema.Literal("a")
+    class Derived extends original {
+      static override readonly transform = Schema.Literal("a").transform
+    }
+    const rebuilt = Derived.annotate({ title: "First" }).annotate({ title: "Second" })
+    strictEqual(rebuilt.transform, original.transform)
+    strictEqual(rebuilt.transform("b").from, original)
+  })
+
   it("reuses the original conversion through multiple inherited rebuilds", () => {
     class Amount extends Schema.NumberFromString {
       static override readonly from = Schema.String.annotate({ title: "Other" })

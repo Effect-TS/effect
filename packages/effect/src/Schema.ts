@@ -3566,22 +3566,6 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
   ): Struct<Simplify<Readonly<To>>>
 }
 
-const structMethods = {
-  mapFields<Fields extends Struct.Fields, To extends Struct.Fields>(
-    this: Struct<Fields>,
-    f: (fields: Fields) => To,
-    options?: {
-      readonly unsafePreserveChecks?: boolean | undefined
-    } | undefined
-  ): Struct<To> {
-    const fields = f(this.fields)
-    return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
-  }
-}
-
-function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return InternalMake.makeStruct<Fields>(ast, fields, structMethods.mapFields, makeStruct)
-}
 /**
  * Defines a struct schema from a map of field schemas.
  *
@@ -3621,7 +3605,7 @@ function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, 
  * @since 3.10.0
  */
 export function Struct<const Fields extends Struct.Fields>(fields: Fields): Struct<Fields> {
-  return makeStruct(SchemaAST.struct(fields, undefined), fields)
+  return InternalMake.makeStruct(SchemaAST.struct(fields, undefined), fields)
 }
 interface fieldsAssign<NewFields extends Struct.Fields> extends Lambda {
   <Fields extends Struct.Fields>(
@@ -4465,22 +4449,6 @@ export interface Tuple<Elements extends Tuple.Elements> extends
   ): Tuple<Simplify<Readonly<To>>>
 }
 
-const tupleMethods = {
-  mapElements<Elements extends Tuple.Elements, To extends Tuple.Elements>(
-    this: Tuple<Elements>,
-    f: (elements: Elements) => To,
-    options?: {
-      readonly unsafePreserveChecks?: boolean | undefined
-    } | undefined
-  ): Tuple<Simplify<Readonly<To>>> {
-    const elements = f(this.elements)
-    return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
-  }
-}
-
-function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return InternalMake.makeTuple<Elements>(ast, elements, tupleMethods.mapElements, makeTuple)
-}
 /**
  * Defines a tuple schema from a fixed-length tuple of element schemas.
  *
@@ -4504,7 +4472,7 @@ function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, eleme
  * @since 3.10.0
  */
 export function Tuple<const Elements extends ReadonlyArray<Constraint>>(elements: Elements): Tuple<Elements> {
-  return makeTuple(SchemaAST.tuple(elements), elements)
+  return InternalMake.makeTuple(SchemaAST.tuple(elements), elements)
 }
 /**
  * Namespace for `TupleWithRest` type utilities.
@@ -5000,28 +4968,6 @@ export interface Union<Members extends ReadonlyArray<Constraint>> extends
   ): Union<Simplify<Readonly<To>>>
 }
 
-const unionMethods = {
-  mapMembers<Members extends ReadonlyArray<Constraint>, To extends ReadonlyArray<Constraint>>(
-    this: Union<Members>,
-    f: (members: Members) => To,
-    options?: {
-      readonly unsafePreserveChecks?: boolean | undefined
-    } | undefined
-  ): Union<Simplify<Readonly<To>>> {
-    const members = f(this.members)
-    return makeUnion(
-      SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
-      members
-    )
-  }
-}
-
-function makeUnion<Members extends ReadonlyArray<Constraint>>(
-  ast: SchemaAST.Union<Members[number]["ast"]>,
-  members: Members
-): Union<Members> {
-  return InternalMake.makeUnion<Members>(ast, members, unionMethods.mapMembers, makeUnion)
-}
 /**
  * Creates a union schema from a fixed-length tuple of member schemas. Members
  * are tested in order; the first match is returned.
@@ -5057,7 +5003,7 @@ export function Union<const Members extends ReadonlyArray<Constraint>>(
   members: Members,
   options?: SchemaAST.UnionOptions
 ): Union<Members> {
-  return makeUnion(SchemaAST.union(members, options, undefined), members)
+  return InternalMake.makeUnion(SchemaAST.union(members, options, undefined), members)
 }
 /**
  * Type-level representation returned by {@link Literals}.
@@ -17431,7 +17377,7 @@ function makeClass<
         return makeClass(
           this,
           identifier,
-          makeStruct(extension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
+          InternalMake.makeStruct(extension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
           annotations,
           proto
         )

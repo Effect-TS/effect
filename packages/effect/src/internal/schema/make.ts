@@ -2,6 +2,7 @@ import * as Pipeable from "../../Pipeable.ts"
 import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
+import type { Simplify } from "../../Struct.ts"
 
 /** @internal */
 export const TypeId = "~effect/Schema/Schema"
@@ -78,6 +79,8 @@ function createSchema(proto: object) {
 
 // Keep the original constructor and input together. Inherited rebuilds must ignore
 // fields overridden by subclasses and retain the original mapping methods.
+// Literal and decodeTo can use the defining schema itself as input. They only
+// read the fixed fields they copied, so retaining the options object is redundant.
 function finish<S extends Schema.Constraint, Input>(
   self: any,
   ast: S["ast"],
@@ -98,7 +101,7 @@ export function makeLiteral<L extends SchemaAST.LiteralValue>(
   const self = createSchema(RebuildProto)
   self.literal = options.literal
   self.transform = options.transform
-  return finish(self, ast, options, makeLiteral)
+  return finish(self, ast, self, makeLiteral)
 }
 
 /** @internal */
@@ -115,17 +118,26 @@ export function makeLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>>(
   return finish(self, ast, options, makeLiterals)
 }
 
+function mapFields<Fields extends Schema.Struct.Fields, To extends Schema.Struct.Fields>(
+  this: Schema.Struct<Fields>,
+  f: (fields: Fields) => To,
+  options?: {
+    readonly unsafePreserveChecks?: boolean | undefined
+  } | undefined
+): Schema.Struct<To> {
+  const fields = f(this.fields)
+  return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
+}
+
 /** @internal */
 export function makeStruct<Fields extends Schema.Struct.Fields>(
   ast: SchemaAST.Objects,
-  fields: Fields,
-  mapFields: Schema.Struct<Fields>["mapFields"],
-  build: (ast: SchemaAST.Objects, fields: Fields) => Schema.Struct<Fields>
+  fields: Fields
 ): Schema.Struct<Fields> {
   const self = createSchema(RebuildProto)
   self.fields = fields
   self.mapFields = mapFields
-  return finish(self, ast, fields, build)
+  return finish(self, ast, fields, makeStruct)
 }
 
 /** @internal */
@@ -149,30 +161,51 @@ export function makeArray<S extends Schema.Constraint>(ast: SchemaAST.Arrays, va
   return self
 }
 
+function mapElements<Elements extends Schema.Tuple.Elements, To extends Schema.Tuple.Elements>(
+  this: Schema.Tuple<Elements>,
+  f: (elements: Elements) => To,
+  options?: {
+    readonly unsafePreserveChecks?: boolean | undefined
+  } | undefined
+): Schema.Tuple<Simplify<Readonly<To>>> {
+  const elements = f(this.elements)
+  return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
+}
+
 /** @internal */
 export function makeTuple<Elements extends Schema.Tuple.Elements>(
   ast: SchemaAST.Arrays,
-  elements: Elements,
-  mapElements: Schema.Tuple<Elements>["mapElements"],
-  build: (ast: SchemaAST.Arrays, elements: Elements) => Schema.Tuple<Elements>
+  elements: Elements
 ): Schema.Tuple<Elements> {
   const self = createSchema(RebuildProto)
   self.elements = elements
   self.mapElements = mapElements
-  return finish(self, ast, elements, build)
+  return finish(self, ast, elements, makeTuple)
+}
+
+function mapMembers<Members extends ReadonlyArray<Schema.Constraint>, To extends ReadonlyArray<Schema.Constraint>>(
+  this: Schema.Union<Members>,
+  f: (members: Members) => To,
+  options?: {
+    readonly unsafePreserveChecks?: boolean | undefined
+  } | undefined
+): Schema.Union<Simplify<Readonly<To>>> {
+  const members = f(this.members)
+  return makeUnion(
+    SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
+    members
+  )
 }
 
 /** @internal */
 export function makeUnion<Members extends ReadonlyArray<Schema.Constraint>>(
   ast: SchemaAST.Union<Members[number]["ast"]>,
-  members: Members,
-  mapMembers: Schema.Union<Members>["mapMembers"],
-  build: (ast: SchemaAST.Union<Members[number]["ast"]>, members: Members) => Schema.Union<Members>
+  members: Members
 ): Schema.Union<Members> {
   const self = createSchema(RebuildProto)
   self.members = members
   self.mapMembers = mapMembers
-  return finish(self, ast, members, build)
+  return finish(self, ast, members, makeUnion)
 }
 
 /** @internal */
@@ -183,7 +216,7 @@ export function makeDecodeTo<To extends Schema.Constraint, From extends Schema.C
   const self = createSchema(RebuildProto)
   self.from = options.from
   self.to = options.to
-  return finish<Schema.decodeTo<To, From, RD, RE>, typeof options>(self, ast, options, makeDecodeTo)
+  return finish<Schema.decodeTo<To, From, RD, RE>, typeof options>(self, ast, self, makeDecodeTo)
 }
 
 /** @internal */
