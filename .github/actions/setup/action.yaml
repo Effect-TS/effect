@@ -10,6 +10,10 @@ inputs:
   bun-version:
     description: The version of Bun to install
     required: false
+  rust:
+    description: Install the Rust toolchain that builds @effect/dprint
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -43,6 +47,18 @@ runs:
       if: ${{ inputs.bun-version != '' }}
       with:
         bun-version: ${{ inputs.bun-version }}
+    - name: Install Rust
+      if: ${{ inputs.rust == 'true' }}
+      shell: bash
+      # Installs the toolchain and target pinned in rust-toolchain.toml.
+      working-directory: packages/tools/dprint
+      run: |
+        if ! command -v rustup > /dev/null; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        rustup toolchain install
     - name: Install dependencies
       shell: bash
       run: pnpm install

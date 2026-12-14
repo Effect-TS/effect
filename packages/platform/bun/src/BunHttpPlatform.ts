@@ -16,7 +16,9 @@ import type { FileSystem } from "effect/FileSystem"
 import * as Etag from "effect/http/Etag"
 import * as Platform from "effect/http/HttpPlatform"
 import * as Response from "effect/http/HttpServerResponse"
+import * as Mime from "effect/http/Mime"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as BunFileSystem from "./BunFileSystem.ts"
 
 // Bun's CompressionStream supports an extended format set covering brotli and
@@ -25,6 +27,21 @@ const compression = NodeHttpCompression.make(Platform.makeCompressionWeb({
   algorithms: ["gzip", "deflate", "br", "zstd"],
   transform: (algorithm) => Platform.compressionTransformWeb(algorithm === "br" ? "brotli" : algorithm)
 }))
+
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
+
+const sliceStream = (skip: number, remaining: number) =>
+  new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const start = Math.min(skip, chunk.length)
+      skip -= start
+      const count = Math.min(remaining, chunk.length - start)
+      if (count === 0) return
+      controller.enqueue(chunk.subarray(start, start + count))
+      remaining -= count
+      if (remaining === 0) controller.terminate()
+    }
+  })
 
 /**
  * @category constructors
@@ -49,12 +66,29 @@ const make: Effect.Effect<
     })
   },
   fileWebResponse(file, status, statusText, headers, options) {
-    const start = options?.offset ?? 0
-    const end = options?.bytesToRead !== undefined ? start + options.bytesToRead : undefined
-    const body = start > 0 || end !== undefined
-      ? (file as File).slice(start, end, file.type)
-      : file
-    return Response.raw(body, { headers, status, statusText })
+    const offset = clampBytes(options?.offset ?? 0, file.size)
+    const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+    let body: Blob | ReadableStream<Uint8Array>
+    if (file instanceof Blob) {
+      body = length === file.size ? file : file.slice(offset, offset + length, file.type)
+    } else if (length === 0) {
+      body = new Blob([])
+    } else {
+      body = file.stream() as ReadableStream<Uint8Array>
+      if (length < file.size) {
+        body = body.pipeThrough(sliceStream(offset, length))
+      }
+    }
+    return Response.raw(body, {
+      headers: {
+        ...headers,
+        "content-length": length.toString(),
+        "content-type": headers["content-type"] ??
+          (file.type === "" ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream") : file.type)
+      },
+      status,
+      statusText
+    })
   }
 })
 

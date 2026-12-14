@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime"
 import * as HashMap from "effect/HashMap"
 import * as HashSet from "effect/HashSet"
 import * as Scheduler from "effect/Scheduler"
+import { withIgnoredProperties } from "../utils/structFields.ts"
 
 const makeSuspendChain = (count: number): Schema.Codec<unknown> => {
   let schema: Schema.Codec<unknown> = Schema.Null
@@ -51,7 +52,8 @@ const verifySchemaCatalog = Effect.fnUntraced(function*(entries: ReadonlyArray<S
   }
 })
 
-describe("Arbitrary", () => {
+// The suite is CPU-bound, so concurrency only stretches each test's wall-clock time
+describe("Arbitrary", { concurrent: false }, () => {
   describe("mixed causes", () => {
     const annotations = Context.make(Context.Service<string>("test/Arbitrary/Diagnostic"), "original diagnostic")
     const causes = [
@@ -1003,6 +1005,7 @@ describe("Arbitrary", () => {
         if (Result.isFailure(result)) {
           assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
+            diagnostics: [{ _tag: "UnsupportedPattern", path: [], source: "^(?=a)b$", flags: "" }],
             generated: 0,
             discards: 3,
             seed: "unsupported-pattern"
@@ -1047,6 +1050,7 @@ describe("Arbitrary", () => {
           if (Result.isFailure(result)) {
             assert.deepStrictEqual(result.failure, {
               _tag: "SampleError",
+              diagnostics: [],
               generated: 0,
               discards: 3,
               seed: "incompatible-pattern-length"
@@ -1073,6 +1077,30 @@ describe("Arbitrary", () => {
         if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.length, 4)
       }))
 
+    it.effect("does not build String shrink candidates for passing properties", () =>
+      Effect.gen(function*() {
+        const text = Schema.String.check(Schema.isMaxLength(64))
+        const cases = Arbitrary.array(Arbitrary.schema(text), { maxLength: 4 })
+        const fromCharCode = vi.spyOn(String, "fromCharCode")
+        const fromCodePoint = vi.spyOn(String, "fromCodePoint")
+        let generatedUnits = 0
+        try {
+          const result = yield* Arbitrary.checkEffect(cases, (values) => {
+            for (const value of values) generatedUnits += value.length
+            return Effect.succeed(true)
+          }, { seed: 119120, runs: 20, size: 64 })
+          const constructedCharacters = fromCharCode.mock.calls.length + fromCodePoint.mock.calls.length
+
+          assert.deepStrictEqual(result, { _tag: "Passed", runs: 20, discards: 0 })
+          assert.isAbove(generatedUnits, 0)
+          // Passing checks only need to construct the generated strings, not shrink candidates.
+          assert.isAtMost(constructedCharacters, generatedUnits)
+        } finally {
+          fromCharCode.mockRestore()
+          fromCodePoint.mockRestore()
+        }
+      }), { concurrent: false })
+
     it.effect("shrinks fixed-length String code units toward null", () =>
       Effect.gen(function*() {
         const schema = Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(3))
@@ -1086,6 +1114,158 @@ describe("Arbitrary", () => {
         if (result._tag === "Falsified") {
           assert.notStrictEqual(result.initialInput, "\0\0\0")
           assert.strictEqual(result.shrunkInput, "\0\0\0")
+        }
+      }))
+
+    for (
+      const [name, base, pattern, expected] of [
+        ["code units", Schema.String, /^a{64}$/, "a".repeat(64)],
+        ["code points", Schema.String.check(Schema.isMinCodePoints(1)), /^a{64}$/, "a".repeat(64)],
+        ["astral code points", Schema.String.check(Schema.isMinCodePoints(1)), /^\u{1F600}{8}$/u, "😀".repeat(8)]
+      ] as const
+    ) {
+      it.effect(`does not test deletions below a pattern's minimum length (${name})`, () =>
+        Effect.gen(function*() {
+          const schema = base.check(Schema.isPattern(pattern))
+          const test = RegExp.prototype.test
+          let shorterCandidates = 0
+          const spy = vi.spyOn(RegExp.prototype, "test").mockImplementation(function(this: RegExp, value) {
+            if (this.source === pattern.source && value.length < expected.length) shorterCandidates++
+            return test.call(this, value)
+          })
+          try {
+            const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), () => false, {
+              runs: 1,
+              seed: 123,
+              size: expected.length,
+              maxShrinks: 1
+            })
+
+            assert.strictEqual(result._tag, "Falsified")
+            if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, expected)
+          } finally {
+            spy.mockRestore()
+          }
+          assert.strictEqual(shorterCandidates, 0)
+        }), { concurrent: false })
+    }
+
+    describe("deletes failure-irrelevant String units anywhere", () => {
+      const cases: ReadonlyArray<{
+        readonly name: string
+        readonly schema: Schema.Codec<string>
+        readonly property: (value: string) => boolean
+        readonly expected: string | RegExp
+      }> = [
+        { name: "two spaces", schema: Schema.String, property: (s) => s.split(" ").length < 3, expected: "  " },
+        {
+          name: "a leading digit and a trailing lowercase letter within a minimum length",
+          schema: Schema.String.check(Schema.isMinLength(3)),
+          property: (s) => !/^\d.*[a-z]$/.test(s),
+          expected: "0\0a"
+        },
+        {
+          name: "two x within a pattern",
+          schema: Schema.String.check(Schema.isPattern(/^[a-z]*$/)),
+          property: (s) => s.split("x").length < 3,
+          expected: "xx"
+        },
+        {
+          name: "a surrogate pair",
+          schema: Schema.String.check(Schema.isMinCodePoints(1)),
+          property: (s) => !/[\u{10000}-\u{10FFFF}]/u.test(s),
+          expected: /^[\u{10000}-\u{10FFFF}]$/u
+        }
+      ]
+      for (const { expected, name, property, schema } of cases) {
+        it.effect(name, () =>
+          Effect.gen(function*() {
+            const evaluated: Array<string> = []
+            const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), (value) => {
+              evaluated.push(value)
+              return property(value)
+            }, { seed: `string-deletion:${name}`, size: 100 })
+
+            assert.strictEqual(result._tag, "Falsified")
+            assert.isTrue(evaluated.every(Schema.is(schema)))
+            if (result._tag === "Falsified") {
+              if (typeof expected === "string") {
+                assert.isFalse(result.initialInput.startsWith(expected))
+                assert.strictEqual(result.shrunkInput, expected)
+              } else {
+                assert.notMatch(result.initialInput, expected)
+                assert.match(result.shrunkInput, expected)
+              }
+            }
+          }))
+      }
+    })
+
+    it.effect("keeps narrowing String deletions after suffix truncations", () =>
+      Effect.gen(function*() {
+        const result = yield* Arbitrary.checkEffect(
+          Arbitrary.schema(Schema.String),
+          (s) => s[Math.floor(s.length / 2)] !== "a",
+          { runs: 1, seed: 135, size: 100, maxShrinks: 150 }
+        )
+
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") {
+          assert.notStrictEqual(result.initialInput, "a")
+          assert.strictEqual(result.shrunkInput, "a")
+        }
+      }))
+
+    it.effect("simplifies whole code points within code point bounds", () =>
+      Effect.gen(function*() {
+        const schema = Schema.String.check(Schema.isMinLength(2), Schema.isMaxCodePoints(1))
+        const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), () => false, {
+          runs: 1,
+          seed: "astral-regression",
+          size: 100
+        })
+
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") {
+          assert.notStrictEqual(result.initialInput, "\u{10000}")
+          assert.strictEqual(result.shrunkInput, "\u{10000}")
+        }
+      }))
+
+    it.effect("simplifies code points formed by joining surrogate units", () =>
+      Effect.gen(function*() {
+        const schema = Schema.String.check(Schema.isMaxCodePoints(2))
+        // Keep the leading high surrogate while the second code point shrinks
+        // into a low surrogate, joining them into one code point.
+        const property = (s: string) => !(/^[\uD800-\uDBFF][\s\S]{2,}$/.test(s) || /^[\u{10000}-\u{103FF}]$/u.test(s))
+        const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), property, {
+          runs: 1,
+          seed: 55,
+          size: 4,
+          maxShrinks: 1_000
+        })
+
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput, "\u{10000}")
+      }))
+
+    it.effect("keeps shrinking after deletions join surrogate units", () =>
+      Effect.gen(function*() {
+        const schema = Schema.String.check(
+          Schema.isPattern(/^(?:[ax]*|\uD800a?\uDC00x)$/),
+          Schema.isMaxCodePoints(4),
+          Schema.isMaxLength(4)
+        )
+        const arbitrary = Arbitrary.schema(schema)
+        const failures = ["\uD800a\uDC00x", "\u{10000}x", "x"]
+        const property = (s: string) => !failures.includes(s)
+        const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed: 9, size: 4 })
+
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") {
+          assert.strictEqual(result.initialInput, failures[0])
+          assert.strictEqual(result.shrunkInput, "x")
+          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
 
@@ -1966,6 +2146,7 @@ describe("Arbitrary", () => {
         if (Result.isFailure(result)) {
           assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
+            diagnostics: [],
             generated: 0,
             discards: 3,
             seed: "structural-unique"
@@ -2153,6 +2334,7 @@ describe("Arbitrary", () => {
         if (Result.isFailure(result)) {
           assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
+            diagnostics: [],
             generated: 0,
             discards: 3,
             seed: "uninhabited-one-of"
@@ -2690,6 +2872,46 @@ describe("Arbitrary", () => {
         assert.isTrue(values.every(Schema.is(Node)))
       }))
 
+    it.effect("generates the encoded form of a recursive schema with renamed keys", () =>
+      Effect.gen(function*() {
+        interface Node {
+          readonly value: number
+          readonly kids: ReadonlyArray<Node>
+        }
+        interface EncodedNode {
+          readonly node_value: string
+          readonly kids: ReadonlyArray<EncodedNode>
+        }
+        const Node = Schema.Struct({
+          value: Schema.NumberFromString,
+          kids: Schema.Array(Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node))
+        }).pipe(Schema.encodeKeys({ value: "node_value" }))
+        const encoded = Schema.toEncoded(Node)
+        const input = { node_value: "1", kids: [{ node_value: "2", kids: [] }] }
+        const decoded = { value: 1, kids: [{ value: 2, kids: [] }] }
+
+        assert.deepStrictEqual(Schema.decodeUnknownSync(Node)(input), decoded)
+        assert.deepStrictEqual(Schema.encodeSync(Node)(decoded), input)
+
+        // Check that schema traversal terminates before starting generator derivation.
+        const document = Schema.toJsonSchemaDocument(encoded)
+        assert.match(JSON.stringify(document.definitions), /"\$ref"/)
+        const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(encoded), {
+          count: 30,
+          seed: "recursive-encoded-keys",
+          size: 5
+        })
+        assert.lengthOf(values, 30)
+        function assertEncodedNode(node: EncodedNode): void {
+          assert.hasAllKeys(node, ["node_value", "kids"])
+          assert.isString(node.node_value)
+          assert.isArray(node.kids)
+          node.kids.forEach(assertEncodedNode)
+        }
+        values.forEach(assertEncodedNode)
+        assert.isTrue(values.some((node) => node.kids.length > 0))
+      }))
+
     it.effect("uses the same recursive value for sampling and a single-run check", () =>
       Effect.gen(function*() {
         interface Node {
@@ -2931,6 +3153,7 @@ describe("Arbitrary", () => {
         if (Result.isFailure(result)) {
           assert.deepStrictEqual(result.failure, {
             _tag: "SampleError",
+            diagnostics: [],
             generated: 0,
             discards: 3,
             seed: "exhaustion"
@@ -3091,6 +3314,7 @@ describe("Arbitrary", () => {
         if (Result.isFailure(sampled)) {
           assert.deepStrictEqual(sampled.failure, {
             _tag: "SampleError",
+            diagnostics: [],
             generated: 0,
             discards: 3,
             seed: "filter-exhaustion"
@@ -3098,6 +3322,7 @@ describe("Arbitrary", () => {
         }
         assert.deepStrictEqual(checked, {
           _tag: "Exhausted",
+          diagnostics: [],
           runs: 0,
           discards: 3,
           seed: "filter-exhaustion"
@@ -3299,6 +3524,7 @@ describe("Arbitrary", () => {
           if (Result.isFailure(sampled)) {
             assert.deepStrictEqual(sampled.failure, {
               _tag: "SampleError",
+              diagnostics: [],
               generated: 0,
               discards: 3,
               seed: "flat-map-discard"
@@ -3306,6 +3532,7 @@ describe("Arbitrary", () => {
           }
           assert.deepStrictEqual(checked, {
             _tag: "Exhausted",
+            diagnostics: [],
             runs: 0,
             discards: 3,
             seed: "flat-map-discard"
@@ -3506,6 +3733,18 @@ describe("Arbitrary", () => {
         assert.deepStrictEqual(emptyRecord, [{}])
       }))
 
+    it.effect("all generates enumerable symbol fields and ignores hidden or inherited Arbitraries", () =>
+      Effect.gen(function*() {
+        const key = Symbol("value")
+        const arbitrary = Arbitrary.all(withIgnoredProperties({
+          name: Arbitrary.Constant("value"),
+          [key]: Arbitrary.Constant(1)
+        }))
+        const [sample] = yield* Arbitrary.sampleEffect(arbitrary, { count: 1, seed: "all-symbol" })
+
+        assert.deepStrictEqual({ ...sample }, { name: "value", [key]: 1 })
+      }))
+
     it.effect("shrinks all members independently and replays the product", () =>
       Effect.gen(function*() {
         const member = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })))
@@ -3614,6 +3853,7 @@ describe("Arbitrary", () => {
       })
       const exhausted = Arbitrary.formatCheckFailure({
         _tag: "Exhausted",
+        diagnostics: [],
         runs: 0,
         discards: 1,
         seed: "seed"
@@ -3678,7 +3918,151 @@ describe("Arbitrary", () => {
         assert.deepStrictEqual(effectfulInputs, pureInputs)
       }))
 
-    it.effect("grows size across successful runs without advancing on discards", () =>
+    it.effect("checks nonblank strings even though the first candidate is empty", () =>
+      Effect.gen(function*() {
+        const nonblank = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0))
+        const arbitrary = Arbitrary.schema(nonblank)
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => true, { seed: 1 })
+        assert.strictEqual(result._tag, "Passed")
+
+        const capped = yield* Arbitrary.checkEffect(arbitrary, () => true, { size: 0, maxDiscards: 2, seed: 1 })
+        assert.deepStrictEqual(capped, { _tag: "Exhausted", runs: 0, discards: 3, seed: 1, diagnostics: [] })
+      }))
+
+    it.effect("finds and replays a null-prototype object with a nonempty string on a larger retry", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.Struct({ name: Schema.String })).pipe(
+          Arbitrary.filter((record) => Object.getPrototypeOf(record) === null && record.name.length > 0)
+        )
+        const sequential = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1 })
+        assert.strictEqual(sequential._tag, "Falsified")
+        if (sequential._tag === "Falsified") {
+          const concurrent = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 1, concurrency: 4 })
+          assert.deepStrictEqual(concurrent, sequential)
+          const replay = yield* Arbitrary.checkEffect(arbitrary, () => false, { size: 0, replay: sequential.replay })
+          assert.deepStrictEqual(replay, { ...sequential, runs: 1, discards: 0 })
+        }
+      }))
+
+    it.effect("retries small inputs when a rejection is unrelated to size", () =>
+      Effect.gen(function*() {
+        const record = Schema.Struct({
+          enabled: Schema.Boolean,
+          first: Schema.String,
+          last: Schema.String,
+          city: Schema.String,
+          phone: Schema.String
+        })
+        const arbitrary = Arbitrary.schema(record).pipe(
+          Arbitrary.filter((r) => r.enabled && r.first === "" && r.last === "" && r.city === "" && r.phone === "")
+        )
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { seed: 2 })
+        assert.strictEqual(result._tag, "Falsified")
+        if (result._tag === "Falsified") assert.strictEqual(result.discards, 1)
+      }))
+
+    it.effect("uses each seeded candidate once when a larger retry is accepted", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null)
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const candidates = () => generate.mock.calls.map(([state]) => state.random.snapshot())
+        yield* Arbitrary.checkEffect(arbitrary, () => true, { seed: 0, runs: 8 })
+        const expected = candidates()
+
+        generate.mockClear()
+        const rejectFirstFour = arbitrary.pipe(Arbitrary.filter(() => generate.mock.calls.length > 4))
+        const result = yield* Arbitrary.checkEffect(rejectFirstFour, () => true, { seed: 0, runs: 4 })
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 4, discards: 4 })
+        assert.sameDeepMembers(candidates(), expected)
+      }))
+
+    it.effect("can interrupt a check while a synchronous filter keeps rejecting inputs", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => {
+          Deferred.doneUnsafe(started, Effect.void)
+          return false
+        }))
+        const check = Arbitrary.checkEffect(arbitrary, () => true, { seed: 1, maxDiscards: 10_000 })
+        const fiber = yield* Effect.forkChild(Effect.provideService(check, Scheduler.MaxOpsBeforeYield, 16))
+        yield* Deferred.await(started)
+        yield* Fiber.interrupt(fiber)
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      }))
+
+    it.effect("repeats larger retry sizes every fourth discard, including at the configured maximum", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const options = { runs: 2, size: 5, maxDiscards: 20, seed: 1 }
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
+        assert.deepStrictEqual(result, { _tag: "Exhausted", runs: 0, discards: 21, seed: 1, diagnostics: [] })
+        const largerRetries = generate.mock.calls.flatMap(([state], discards) =>
+          state.size > 0 ? [[discards, state.size]] : []
+        )
+        assert.deepStrictEqual(largerRetries, [
+          [2, 1],
+          [4, 2],
+          [8, 4],
+          [12, 4],
+          [16, 5],
+          [20, 5]
+        ])
+      }))
+
+    it.effect("uses the configured size on every attempt of a single-run check", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 1, size: 3, maxDiscards: 4, seed: 1 })
+        assert.deepStrictEqual(generate.mock.calls.map(([state]) => state.size), [3, 3, 3, 3, 3])
+      }))
+
+    it.effect("uses the exact configured size on the final run for large safe integers", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.Constant(null)
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        for (const size of [Number.MAX_SAFE_INTEGER - 5, Number.MAX_SAFE_INTEGER - 1]) {
+          generate.mockClear()
+          yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 4, size, seed: 1 })
+          assert.strictEqual(generate.mock.calls[3][0].size, size)
+        }
+      }))
+
+    it.effect("finds strings of at least 512 characters with a maximum size of 512 or 513", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter((s) => s.length >= 512))
+        for (const size of [512, 513]) {
+          const result = yield* Arbitrary.checkEffect(arbitrary, () => true, {
+            runs: 2,
+            size,
+            maxDiscards: 2_000,
+            seed: 100
+          })
+          assert.strictEqual(result._tag, "Passed", `size ${size}`)
+        }
+      }))
+
+    it.effect("starts each run at its scheduled size and retries at the smallest size that worked", () =>
+      Effect.gen(function*() {
+        const arbitrary = Arbitrary.schema(Schema.String).pipe(Arbitrary.filter((s) => s.length >= 3))
+        const generate = vi.spyOn(arbitrary.gen, "generate")
+        const attempts: Array<Array<number>> = []
+        const result = yield* Arbitrary.checkEffect(arbitrary, () => {
+          attempts.push(generate.mock.calls.map(([state]) => state.size))
+          generate.mockClear()
+          return true
+        }, { runs: 41, size: 4, seed: 1 })
+
+        assert.strictEqual(result._tag, "Passed")
+        assert.deepStrictEqual(attempts[1].slice(0, 2), [0, 4])
+        assert.isTrue(attempts.some((sizes) => sizes[0] === 3 && sizes[1] === 3))
+        for (const [run, sizes] of attempts.entries()) {
+          assert.strictEqual(sizes[0], Math.round(run * 4 / 40))
+        }
+      }))
+
+    it.effect("grows size across successful runs", () =>
       Effect.gen(function*() {
         type Node = null | { readonly next: Node }
         const Node: Schema.Codec<Node> = Schema.Union([

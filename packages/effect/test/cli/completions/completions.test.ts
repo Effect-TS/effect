@@ -1,11 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Argument, Command, Flag } from "effect/cli"
+import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
 import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -129,6 +132,13 @@ const emptyCmd = Command.make("noop").pipe(
   Command.withDescription("Does nothing")
 )
 
+const withColonSubcommand = Command.make("tool").pipe(
+  Command.withSubcommands([
+    Command.make("test:unit").pipe(Command.withDescription("Run unit tests")),
+    Command.make("build")
+  ])
+)
+
 const leaf = (name: string, flag: string): Completions.CommandDescriptor => ({
   name,
   description: undefined,
@@ -150,14 +160,18 @@ const linesWith = (script: string, needle: string): string =>
 const scriptArgs = (command: string): Array<string> =>
   process.platform === "linux" ? ["-qec", command, "/dev/null"] : ["-q", "/dev/null", ...command.split(" ")]
 
-const hasReadline = spawnSync("bash", ["--noprofile", "--norc", "-c", "compgen -W x"]).status === 0 &&
+const hasBash = spawnSync("bash", ["--noprofile", "--norc", "-c", "complete -F _x x && compgen -W x"]).status === 0
+const hasReadline = hasBash &&
   spawnSync("script", scriptArgs("bash --noprofile --norc -c true")).status === 0
 
 /**
  * Type `line`, a tab and Enter into interactive Bash in a directory of
- * `process` fixtures, and return the arguments `process` receives.
+ * `process` fixtures, and return the arguments the command receives.
  */
-const replayBashCompletion = (line: string): Array<string> => {
+const replayBashCompletion = (
+  line: string,
+  descriptor: Completions.CommandDescriptor = fromCommand(withPaths)
+): Array<string> => {
   const directory = mkdtempSync(join(tmpdir(), "effect-cli-bash-"))
   try {
     mkdirSync(join(directory, "project files"))
@@ -166,8 +180,11 @@ const replayBashCompletion = (line: string): Array<string> => {
     writeFileSync(join(directory, "report.txt"), "")
     writeFileSync(
       join(directory, "rc.bash"),
-      [Bash.generate("process", fromCommand(withPaths)), `process() { printf '<%s>\\n' "$@"; }`, `PS1='$ ' TMOUT=1`]
-        .join("\n")
+      [
+        Bash.generate(descriptor.name, descriptor),
+        `${descriptor.name}() { printf '<%s>\\n' "$@"; }`,
+        `PS1='$ ' TMOUT=1`
+      ].join("\n")
     )
     // Ctrl-D exits, or ends a quote left open; TMOUT exits once input runs out.
     return spawnSync("script", scriptArgs("bash --noprofile --rcfile rc.bash -i"), {
@@ -294,6 +311,10 @@ describe("Bash completions", () => {
   it.skipIf(!hasReadline)("keeps an expandable or quoted directory as typed", () => {
     assert.deepStrictEqual(replayBashCompletion("process --input $HOME/report\\ d"), ["--input", "~/report data.txt"])
     assert.deepStrictEqual(replayBashCompletion(`process --input "./"rep`), ["--input", "./report"])
+  })
+
+  it.skipIf(!hasReadline)("completes subcommand names containing a colon", () => {
+    assert.deepStrictEqual(replayBashCompletion("tool test:u", fromCommand(withColonSubcommand)), ["test:unit"])
   })
 
   it("inlines choice values for choice flags", () => {
@@ -458,6 +479,11 @@ describe("Zsh completions", () => {
     assert.include(script, "_describe")
     assert.include(script, "Start the server")
     assert.include(script, "Stop the server")
+  })
+
+  it("escapes colons in subcommand names for _describe", () => {
+    const script = Zsh.generate("tool", fromCommand(withColonSubcommand))
+    assert.include(script, `'test\\:unit:Run unit tests'`)
   })
 
   it("generates --no-<flag> for boolean flags", () => {
@@ -1163,4 +1189,224 @@ describe("Boolean flags with a custom or disabled negation", () => {
     assert.include(completions, "--force")
     assert.notInclude(completions, "--validate")
   }, 20_000)
+})
+
+describe("Repeatable flags", () => {
+  const descriptor = Completions.fromCommand(Command.make("app", {
+    tag: Flag.String("tag").pipe(Flag.withAlias("t"), Flag.atLeast(1)),
+    pair: Flag.String("pair").pipe(Flag.between(1, 2)),
+    label: Flag.String("label").pipe(Flag.atMost(1)),
+    env: Flag.KeyValuePair("env").pipe(Flag.optional),
+    verbose: Flag.Boolean("verbose"),
+    source: Flag.String("repo").pipe(Flag.atLeast(1), Flag.orElse(() => Flag.String("file"))),
+    target: Flag.String("url").pipe(Flag.orElse(() => Flag.String("host").pipe(Flag.atLeast(1))))
+  }))
+
+  it("are flags that accept more than one occurrence", () => {
+    assert.deepStrictEqual(descriptor.flags.map((flag) => [flag.name, flag.repeatable === true]), [
+      ["tag", true],
+      ["pair", true],
+      ["label", false],
+      ["env", true],
+      ["verbose", false],
+      ["repo", true],
+      ["file", false],
+      ["url", false],
+      ["host", true]
+    ])
+  })
+
+  it("stay offered after they are used", () => {
+    const zsh = Completions.generate("app", "zsh", descriptor)
+    assert.include(zsh, "'*--tag:value:'")
+    assert.include(zsh, "'*-t:value:'")
+    assert.include(zsh, "'(--label)--label:value:'")
+
+    const bash = Completions.generate("app", "bash", descriptor)
+    assert.strictEqual(linesWith(bash, `_filtered_flags+=" --tag -t"`), `_filtered_flags+=" --tag -t"`)
+    assert.match(linesWith(bash, `_filtered_flags+=" --label"`), /^\[\[ -n "\$_used_\d+" \]\] \|\| /)
+
+    const fish = Completions.generate("app", "fish", descriptor).split("\n")
+    const tagEntries = fish.filter((line) => line.includes("-l tag") || line.includes("-a '--tag'"))
+    assert.strictEqual(tagEntries.length, 2)
+    for (const entry of tagEntries) assert.notInclude(entry, "__fish_contains_opt")
+    const labelEntries = fish.filter((line) => line.includes("-l label") || line.includes("-a '--label'"))
+    assert.strictEqual(labelEntries.length, 2)
+    for (const entry of labelEntries) assert.include(entry, "__fish_contains_opt")
+
+    const powershell = Completions.generate("app", "powershell", descriptor)
+    assert.include(linesWith(powershell, "name = 'tag'"), "repeatable = $true;")
+    assert.notInclude(linesWith(powershell, "name = 'label'"), "repeatable")
+  })
+
+  it.skipIf(!hasPwsh)("PowerShell replay offers a repeatable flag again", () => {
+    const completions = replayPowerShell(descriptor, "app --tag x --label y -")
+    assert.include(completions, "--tag")
+    assert.notInclude(completions, "--label")
+  }, 20_000)
+})
+
+describe("Built-in global flags", () => {
+  const CliTestLayer = Layer.mergeAll(
+    TestConsole.layer,
+    FileSystem.layerNoop({}),
+    Path.layer,
+    TestTerminal.layer(),
+    Stdio.layerTest({}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
+    )
+  )
+
+  it.effect("--completions offers the active CliConfig.builtIns on every command", () =>
+    Effect.gen(function*() {
+      const app = Command.make("demo").pipe(Command.withSubcommands([Command.make("sub")]))
+      yield* Command.runWith(app, { version: "0.0.0" })(["--completions", "bash"]).pipe(
+        Effect.provide(CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }))
+      )
+      const script = (yield* TestConsole.logLines).join("\n")
+      const root = script.indexOf("_demo()")
+      const sub = script.indexOf("_demo_sub()")
+      for (const section of [script.slice(root, sub), script.slice(sub)]) {
+        assert.include(section, "--help")
+        assert.include(section, "--completions")
+        assert.notInclude(section, "--version")
+      }
+    }).pipe(Effect.provide(CliTestLayer)))
+
+  it("offers a global flag spelling only where the parser resolves it to that flag", () => {
+    const tag = Flag.String("tag").pipe(Flag.optional)
+    const release = Command.make("release", {
+      version: Flag.String("version"),
+      cache: Flag.String("cache"),
+      tag
+    }).pipe(Command.withGlobalFlags([
+      GlobalFlag.Setting("cache")({
+        flag: Flag.Boolean("cache").pipe(Flag.withNegation("x"), Flag.withDefault(true))
+      }),
+      GlobalFlag.Setting("source")({
+        flag: Flag.String("file").pipe(Flag.orElse(() => Flag.String("url")), Flag.optional)
+      }),
+      GlobalFlag.Setting("tag")({ flag: tag })
+    ]))
+    const app = Command.make("app", {
+      verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v")),
+      debug: Flag.Boolean("debug").pipe(Flag.withHidden)
+    }).pipe(Command.withSubcommands([release]))
+
+    const root = Completions.fromCommand(app, { builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
+    const forms = (descriptor: Completions.CommandDescriptor) =>
+      descriptor.flags.map((flag) => [flag.name, flag.aliases, flag.negation, flag.short] as const)
+
+    // --verbose takes -v from the built-in --version flag at the root.
+    assert.deepStrictEqual(forms(root), [
+      ["verbose", ["v"], undefined, undefined],
+      ["help", ["h"], undefined, undefined],
+      ["version", [], undefined, undefined]
+    ])
+
+    // Local --version leaves the built-in -v and --no-version available.
+    // Local --cache leaves only the global flag's negation, --x.
+    const releaseDesc = root.subcommands[0]
+    assert.deepStrictEqual(forms(releaseDesc), [
+      ["version", [], undefined, undefined],
+      ["cache", [], undefined, undefined],
+      ["tag", [], undefined, undefined],
+      ["help", ["h"], undefined, undefined],
+      ["v", [], "no-version", true],
+      ["x", [], false, undefined],
+      ["file", [], undefined, undefined],
+      ["url", [], undefined, undefined]
+    ])
+
+    for (const shell of ["bash", "zsh", "fish", "powershell"] as const) {
+      const script = Completions.generate("release", shell, releaseDesc)
+      assert.match(script, shell === "fish" ? /-s v\b/ : /(?<![-\w])-v\b/, shell)
+      assert.notMatch(script, shell === "fish" ? /-l v\b/ : /--v\b/, shell)
+    }
+  })
+})
+
+const hasZsh = spawnSync("zsh", ["--version"]).status === 0
+
+describe("Renamed executables", () => {
+  const descriptor = Completions.fromCommand(
+    Command.make("app", { rootOnly: Flag.Boolean("root-only") }).pipe(
+      Command.withSubcommands([
+        Command.make("sub").pipe(
+          Command.withSubcommands([
+            Command.make("leaf", { leafOnly: Flag.Boolean("leaf-only") })
+          ])
+        )
+      ])
+    )
+  )
+
+  it.skipIf(!hasBash)("Bash offers root and nested subcommand candidates under the executable name", () => {
+    const script = Completions.generate("company-app", "bash", descriptor)
+    const output = execFileSync("bash", [
+      "--noprofile",
+      "--norc",
+      "-c",
+      [
+        `eval "$1"`,
+        `[[ "$(complete -p company-app)" =~ -F[[:space:]]+([^[:space:]]+) ]] || exit 1`,
+        `handler="\${BASH_REMATCH[1]}"`,
+        `for line in "company-app --" "company-app sub leaf --"; do`,
+        `  read -ra COMP_WORDS <<< "$line"`,
+        `  COMP_CWORD=$(( \${#COMP_WORDS[@]} - 1 ))`,
+        `  COMP_LINE="$line"`,
+        `  COMPREPLY=()`,
+        `  "$handler" "\${COMP_WORDS[0]}" "\${COMP_WORDS[COMP_CWORD]}" "\${COMP_WORDS[COMP_CWORD-1]}" || exit $?`,
+        `  printf '%s\\n' "---" "\${COMPREPLY[@]}"`,
+        `done`
+      ].join("\n"),
+      "bash",
+      script
+    ], { encoding: "utf8" })
+
+    const sections = output.split("---\n").slice(1)
+    assert.strictEqual(sections.length, 2)
+    assert.include(sections[0], "--root-only")
+    assert.include(sections[1], "--leaf-only")
+  })
+
+  it.skipIf(!hasZsh)("Zsh offers root and nested subcommand candidates across repeated autoloaded requests", () => {
+    const directory = mkdtempSync(join(tmpdir(), "effect-cli-zsh-"))
+    try {
+      writeFileSync(join(directory, "_company-app"), Completions.generate("company-app", "zsh", descriptor))
+      const output = execFileSync("zsh", [
+        "-fc",
+        [
+          `fpath=("$1" $fpath)`,
+          `autoload -Uz compinit`,
+          `compinit -D -i`,
+          `_arguments() {`,
+          `  if [[ "$1" == "-C" && \${#words} -gt 2 ]]; then`,
+          `    state=args`,
+          `    words=("\${words[@]:1}")`,
+          `    return`,
+          `  fi`,
+          `  print -rl -- "$@"`,
+          `}`,
+          `for line in "company-app --" "company-app --" "company-app sub leaf --"; do`,
+          `  words=(\${=line})`,
+          `  print -r -- "---"`,
+          `  "\${_comps[company-app]}" || exit $?`,
+          `done`
+        ].join("\n"),
+        "zsh",
+        directory
+      ], { encoding: "utf8" })
+
+      const sections = output.split("---\n").slice(1)
+      assert.strictEqual(sections.length, 3)
+      assert.include(sections[0], "--root-only")
+      assert.include(sections[1], "--root-only")
+      assert.include(sections[2], "--leaf-only")
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
 })

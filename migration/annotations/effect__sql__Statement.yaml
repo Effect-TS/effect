@@ -44,3 +44,6 @@
   include: true
   replacement: "effect/sql/Statement#Constructor"
   note: "Moved to core Effect. sql.updateValues now escapes its alias as an identifier without applying name transforms; pass a bare alias such as \"data\" rather than pre-quoted SQL, and quote mixed-case PostgreSQL aliases where the query references them. sql.insert and sql.updateValues now require a non-empty array of rows; narrow array inputs with Array.isReadonlyArrayNonEmpty first."
+"@effect/sql/Statement#Segment":
+  replacement: "effect/sql/Statement#Segment"
+  note: "Moved with the same segment kinds; the Custom member is now Custom<any, any, any, any> instead of Custom with its default type parameters."

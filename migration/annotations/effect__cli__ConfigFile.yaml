@@ -10,3 +10,6 @@
 "@effect/cli/ConfigFile#makeProvider":
   replacement: "none"
   note: "V4 has no API that discovers, parses, and composes config files; use FileSystem, a format parser, and ConfigProvider.fromUnknown explicitly."
+"@effect/cli/ConfigFile#Kind":
+  replacement: "none"
+  note: "V4 has no format enum. Parse the file with JSON.parse or an effect/encoding parser such as Yaml, Toml or Ini, and pass the value to ConfigProvider.fromUnknown. Yaml.parse and Toml.parse return a Result, so unwrap it first, for example with Effect.fromResult."

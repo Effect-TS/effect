@@ -34,3 +34,6 @@
 "@effect/sql/Model#fields":
   replacement: "effect/schema/Model#fields"
   note: "Moved with the variant-model helpers into core Effect's unstable schema package."
+"@effect/sql/Model#Field":
+  replacement: "effect/schema/Model#Field"
+  note: "Moved with the model variant helpers; the variant keys are unchanged."

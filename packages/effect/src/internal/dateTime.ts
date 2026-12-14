@@ -75,10 +75,12 @@ const ProtoTimeZoneNamed = {
   ...ProtoTimeZone,
   _tag: "Named",
   [Hash.symbol](this: DateTime.TimeZone.Named) {
-    return Hash.string(`Named:${this.id}`)
+    return Hash.string(`Named:${this.resolvedId}`)
   },
   [Equal.symbol](this: DateTime.TimeZone.Named, that: unknown) {
-    return isTimeZone(that) && that._tag === "Named" && this.id === that.id
+    // Zones from older copies of effect have no `resolvedId`; their `id` is the resolved one
+    return isTimeZone(that) && that._tag === "Named" &&
+      this.resolvedId === (that.resolvedId ?? that.id)
   },
   toString(this: DateTime.TimeZone.Named) {
     return `TimeZone.Named(${this.id})`
@@ -254,24 +256,44 @@ export const makeUnsafe = <A extends DateTime.DateTime.Input>(input: A): DateTim
     const date = new Date(0)
     setPartsDate(date, input)
     return fromDateUnsafe(date) as DateTime.DateTime.PreserveZone<A>
-  } else if (typeof input === "string" && !hasZone(input)) {
-    return fromDateUnsafe(new Date(input + "Z")) as DateTime.DateTime.PreserveZone<A>
+  } else if (typeof input === "string" && !hasZone(input) && !dateOnlyRegExp.test(input)) {
+    const date = new Date(input + "Z")
+    // `Date.parse` rejects "Z" after a 12-hour time ("1/15/2024 10:00 PMZ")
+    const utc = isNaN(date.getTime()) ? new Date(input + " UTC") : date
+    return fromDateUnsafe(utc) as DateTime.DateTime.PreserveZone<A>
   }
   return fromDateUnsafe(new Date(input)) as DateTime.DateTime.PreserveZone<A>
 }
 
-/**
- * Detects whether a date string already contains timezone info.
- * Without a zone, `new Date("2024-01-01T12:00:00")` is parsed as local time,
- * so `makeUnsafe` appends "Z" to force UTC interpretation.
- * This check prevents appending "Z" to strings that already have a zone
- * (e.g. "2024-01-01T12:00:00Z", "...+05:30", "...GMT"), which would produce invalid dates.
- * `Date.parse` also accepts a trailing `z` or `gmt` in any case. Only that trailing
- * match is case-insensitive, so lowercase letters in a comment like "(xyz)" do not
- * count as a zone.
- */
-const hasZone = (input: string): boolean =>
-  /Z|GMT|[+-]\d{2}$|[+-]\d{2}:?\d{2}$|\]$/.test(input) || /z$|gmt$/i.test(input)
+// ECMA-262 date-only strings already parse as UTC.
+const dateOnlyRegExp = /^(?:[+-]\d{6}|\d{4})(?:-\d{2}(?:-\d{2})?)?$/
+
+const withoutComments = (input: string): string => {
+  const first = input.indexOf("(")
+  if (first === -1) return input
+  let result = input.slice(0, first) + " "
+  let depth = 1
+  for (let i = first + 1; i < input.length; i++) {
+    const c = input[i]
+    if (c === "(") {
+      if (depth++ === 0) result += " "
+    } else if (depth === 0) result += c
+    else if (c === ")") depth--
+  }
+  return result
+}
+
+// Distinguish date hyphens (2024-1-15) from offset signs (12:00-0500).
+const offsetSignRegExp = /\+|(?<![a-z\d])-|[ap]m-|\d:\D*\d+(?:\.\d+)?-/i
+
+const hasZone = (input: string): boolean => {
+  const text = withoutComments(input).trimEnd()
+  if (text.endsWith("]")) return true
+  const firstNumber = text.search(/\d/)
+  if (firstNumber === -1) return false
+  const date = text.slice(firstNumber)
+  return offsetSignRegExp.test(date) || /(?:^|[^a-z])(?:z|gmt|utc?|[ecmp][sd]t)(?![a-z])/i.test(date)
+}
 
 const minEpochMillis = -8640000000000000 + (12 * 60 * 60 * 1000)
 const maxEpochMillis = 8640000000000000 - (14 * 60 * 60 * 1000)
@@ -315,14 +337,22 @@ export const makeZonedUnsafe = (input: DateTime.DateTime.Input, options?: {
 }
 
 /** @internal */
-export const makeZoned: (
+export const makeZoned = (
   input: DateTime.DateTime.Input,
   options?: {
     readonly timeZone?: number | string | DateTime.TimeZone | undefined
     readonly adjustForTimeZone?: boolean | undefined
     readonly disambiguation?: DateTime.Disambiguation | undefined
   }
-) => Option.Option<DateTime.Zoned> = Option.liftThrowable(makeZonedUnsafe)
+): Option.Option<DateTime.Zoned> => {
+  // Do not pass `makeZonedUnsafe` to a top-level call such as `Option.liftThrowable`,
+  // or AOT compilers that prune per function treat `Intl` as reachable whenever this module loads.
+  try {
+    return Option.some(makeZonedUnsafe(input, options))
+  } catch {
+    return Option.none()
+  }
+}
 
 /** @internal */
 export const make: <A extends DateTime.DateTime.Input>(input: A) => Option.Option<DateTime.DateTime.PreserveZone<A>> =
@@ -405,16 +435,20 @@ const formatOptions: Intl.DateTimeFormatOptions = {
   hourCycle: "h23"
 }
 
-const zoneMakeIntl = (format: Intl.DateTimeFormat): DateTime.TimeZone.Named => {
-  const zoneId = format.resolvedOptions().timeZone
-  const cached = validZoneCache.get(zoneId)
+const zoneMakeIntl = (
+  format: Intl.DateTimeFormat,
+  resolvedId: string,
+  id: string = resolvedId
+): DateTime.TimeZone.Named => {
+  const cached = validZoneCache.get(id)
   if (cached !== undefined) {
     return cached
   }
   const zone = Object.create(ProtoTimeZoneNamed)
-  zone.id = zoneId
+  zone.id = id
+  zone.resolvedId = resolvedId
   zone.format = format
-  validZoneCache.set(zoneId, zone)
+  validZoneCache.set(id, zone)
   return zone
 }
 
@@ -425,11 +459,17 @@ export const zoneMakeNamedUnsafe = (zoneId: string): DateTime.TimeZone.Named => 
     return cached
   }
   try {
+    const format = new Intl.DateTimeFormat("en-US", {
+      ...formatOptions,
+      timeZone: zoneId
+    })
+    // Intl may resolve a zone to an older alias ("Asia/Kolkata" to "Asia/Calcutta"),
+    // so keep the supplied name and take only its casing from Intl
+    const resolvedId = format.resolvedOptions().timeZone
     const zone = zoneMakeIntl(
-      new Intl.DateTimeFormat("en-US", {
-        ...formatOptions,
-        timeZone: zoneId
-      })
+      format,
+      resolvedId,
+      resolvedId.toLowerCase() === zoneId.toLowerCase() ? resolvedId : zoneId
     )
     validZoneCache.set(zoneId, zone)
     return zone
@@ -446,9 +486,14 @@ export const zoneMakeOffset = (offset: number): DateTime.TimeZone.Offset => {
 }
 
 /** @internal */
-export const zoneMakeNamed: (zoneId: string) => Option.Option<DateTime.TimeZone.Named> = Option.liftThrowable(
-  zoneMakeNamedUnsafe
-)
+export const zoneMakeNamed = (zoneId: string): Option.Option<DateTime.TimeZone.Named> => {
+  // Plain function for the same reason as `makeZoned`.
+  try {
+    return Option.some(zoneMakeNamedUnsafe(zoneId))
+  } catch {
+    return Option.none()
+  }
+}
 
 /** @internal */
 export const zoneMakeNamedEffect = (zoneId: string): Effect.Effect<DateTime.TimeZone.Named, IllegalArgumentError> =>
@@ -458,15 +503,18 @@ export const zoneMakeNamedEffect = (zoneId: string): Effect.Effect<DateTime.Time
   })
 
 /** @internal */
-export const zoneMakeLocal = (): DateTime.TimeZone.Named =>
-  zoneMakeIntl(new Intl.DateTimeFormat("en-US", formatOptions))
+export const zoneMakeLocal = (): DateTime.TimeZone.Named => {
+  const format = new Intl.DateTimeFormat("en-US", formatOptions)
+  return zoneMakeIntl(format, format.resolvedOptions().timeZone)
+}
 
 const offsetZoneRegExp = /^(?:GMT)?[+-]/
+const standaloneOffsetRegExp = /^(?:GMT)?([+-])([01]\d|2[0-3]):?([0-5]\d)$/
 
 /** @internal */
 export const zoneFromString = (zone: string): Option.Option<DateTime.TimeZone> => {
   if (offsetZoneRegExp.test(zone)) {
-    const offset = parseOffset(zone)
+    const offset = parseOffset(zone, standaloneOffsetRegExp)
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset))
   }
   return zoneMakeNamed(zone)
@@ -747,7 +795,7 @@ export const setParts: {
 } = dual(
   2,
   (self: DateTime.DateTime, parts: Partial<DateTime.DateTime.PartsWithWeekday>): DateTime.DateTime =>
-    mutate(self, (date) => setPartsDate(date, parts))
+    mutateWithOffset(self, (date) => setPartsDate(date, parts))
 )
 
 /** @internal */
@@ -771,36 +819,47 @@ export const setPartsUtc: {
 
 const constDayMillis = 24 * 60 * 60 * 1000
 
+const clampBeforeGap = (
+  adjustedMillis: number,
+  lo: number,
+  hi: number,
+  zone: DateTime.TimeZone.Named
+): DateTime.Zoned => {
+  while (lo + 1 < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    if (toDate(makeZonedProto(mid, zone)).getTime() <= adjustedMillis) {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  return makeZonedProto(lo, zone)
+}
+
 const makeZonedFromAdjusted = (
   adjustedMillis: number,
   zone: DateTime.TimeZone,
-  disambiguation: DateTime.Disambiguation
+  disambiguation: DateTime.Disambiguation | "endOf"
 ): DateTime.Zoned => {
   if (zone._tag === "Offset") {
     return makeZonedProto(adjustedMillis - zone.offset, zone)
   }
   const beforeOffset = calculateNamedOffset(
     adjustedMillis - constDayMillis,
-    adjustedMillis,
     zone
   )
   const afterOffset = calculateNamedOffset(
     adjustedMillis + constDayMillis,
-    adjustedMillis,
     zone
   )
-  // If there is no transition, we can return early
   if (beforeOffset === afterOffset) {
     return makeZonedProto(adjustedMillis - beforeOffset, zone)
   }
   const isForwards = beforeOffset < afterOffset
   const transitionMillis = beforeOffset - afterOffset
-  // If the transition is forwards, we only need to check if we should move the
-  // local wall clock time forward if it is inside the gap
   if (isForwards) {
     const currentAfterOffset = calculateNamedOffset(
       adjustedMillis - afterOffset,
-      adjustedMillis,
       zone
     )
     if (currentAfterOffset === afterOffset) {
@@ -808,7 +867,7 @@ const makeZonedFromAdjusted = (
     }
     const before = makeZonedProto(adjustedMillis - beforeOffset, zone)
     const beforeAdjustedMillis = toDate(before).getTime()
-    // If the wall clock time has changed, we are inside the gap
+    // A failed round trip identifies a wall-clock time skipped by the transition.
     if (adjustedMillis !== beforeAdjustedMillis) {
       switch (disambiguation) {
         case "reject": {
@@ -818,48 +877,50 @@ const makeZonedFromAdjusted = (
         case "earlier":
           return makeZonedProto(adjustedMillis - afterOffset, zone)
 
+        case "endOf":
+          return clampBeforeGap(
+            adjustedMillis,
+            adjustedMillis - afterOffset,
+            adjustedMillis - beforeOffset,
+            zone
+          )
+
         case "compatible":
         case "later":
           return before
       }
     }
-    // The wall clock time is in the earlier offset, so we use that
     return before
   }
 
   const currentBeforeOffset = calculateNamedOffset(
     adjustedMillis - beforeOffset,
-    adjustedMillis,
     zone
   )
-  // The wall clock time is in the earlier offset, so we use that
   if (currentBeforeOffset === beforeOffset) {
     if (disambiguation === "earlier" || disambiguation === "compatible") {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
     const laterOffset = calculateNamedOffset(
       adjustedMillis - beforeOffset + transitionMillis,
-      adjustedMillis + transitionMillis,
       zone
     )
     if (laterOffset === beforeOffset) {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
-    // If the offset changed in this period, then we are inside the period where
-    // the wall clock time occurs twice, once in the earlier offset and once in
-    // the later offset.
+    // Both offsets map to the requested wall-clock time.
     if (disambiguation === "reject") {
       const formatted = new Date(adjustedMillis).toISOString()
       throw new RangeError(`Ambiguous time: ${formatted} occurs twice in time zone ${zone.id}`)
     }
-    // If the disambiguation is "later", we return the later offset below
+    // Calendar ends select the later occurrence of a repeated wall-clock time.
   }
   return makeZonedProto(adjustedMillis - afterOffset, zone)
 }
 
-const offsetRegExp = /([+-])(\d{2}):?(\d{2})$/
-const parseOffset = (offset: string): number | null => {
-  const match = offsetRegExp.exec(offset)
+const offsetRegExp = /([+-])([01]\d|2[0-3]):?([0-5]\d)$/
+const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | null => {
+  const match = regExp.exec(offset)
   if (match === null) {
     return null
   }
@@ -869,7 +930,6 @@ const parseOffset = (offset: string): number | null => {
 
 const calculateNamedOffset = (
   utcMillis: number,
-  adjustedMillis: number,
   zone: DateTime.TimeZone.Named
 ): number => {
   const offset = zone.format.formatToParts(utcMillis).find((_) => _.type === "timeZoneName")?.value ?? ""
@@ -878,10 +938,24 @@ const calculateNamedOffset = (
   }
   const result = parseOffset(offset)
   if (result === null) {
-    // fallback to using the adjusted date
-    return zonedOffset(makeZonedProto(adjustedMillis, zone))
+    return zonedOffset(makeZonedProto(utcMillis, zone))
   }
   return result
+}
+
+const mutateInternal = (
+  self: DateTime.DateTime,
+  f: (date: Date) => void,
+  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
+): DateTime.DateTime => {
+  if (self._tag === "Utc") {
+    const date = toDateUtc(self)
+    f(date)
+    return makeUtc(date.getTime())
+  }
+  const date = toDate(self)
+  f(date)
+  return makeZonedFromAdjusted(date.getTime(), self.zone, disambiguation)
 }
 
 /** @internal */
@@ -894,17 +968,26 @@ export const mutate: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, f: (date: Date) => void, options?: {
   readonly disambiguation?: DateTime.Disambiguation | undefined
-}): DateTime.DateTime => {
-  if (self._tag === "Utc") {
-    const date = toDateUtc(self)
-    f(date)
-    return makeUtc(date.getTime())
+}): DateTime.DateTime => mutateInternal(self, f, options?.disambiguation))
+
+// Preserve the input offset when valid so rounding stays in the same occurrence of a repeated hour.
+const mutateWithOffset = (
+  self: DateTime.DateTime,
+  f: (date: Date) => void,
+  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
+): DateTime.DateTime => {
+  if (self._tag === "Utc" || self.zone._tag === "Offset") {
+    return mutateInternal(self, f, disambiguation)
   }
-  const adjustedDate = toDate(self)
-  const newAdjustedDate = new Date(adjustedDate.getTime())
-  f(newAdjustedDate)
-  return makeZonedFromAdjusted(newAdjustedDate.getTime(), self.zone, options?.disambiguation ?? "compatible")
-})
+  const date = toDate(self)
+  const offset = date.getTime() - Math.trunc(self.epochMilliseconds)
+  f(date)
+  const adjustedMillis = date.getTime()
+  const result = makeZonedProto(adjustedMillis - offset, self.zone)
+  return zonedOffset(result) === offset
+    ? result
+    : makeZonedFromAdjusted(adjustedMillis, self.zone, disambiguation)
+}
 
 /** @internal */
 export const mutateUtc: {
@@ -1058,24 +1141,11 @@ const mutateRounding = (
   self: DateTime.DateTime,
   part: DateTime.DateTime.UnitSingular,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation = "compatible"
-): DateTime.DateTime => {
-  if (
-    self._tag === "Utc" || self.zone._tag === "Offset" ||
-    part === "day" || part === "week" || part === "month" || part === "year"
-  ) {
-    return mutate(self, f, { disambiguation })
-  }
-  // keep the input's offset so rounding stays in the same occurrence of a repeated hour
-  const date = toDate(self)
-  const offset = date.getTime() - Math.trunc(self.epochMilliseconds)
-  f(date)
-  const adjustedMillis = date.getTime()
-  const result = makeZonedProto(adjustedMillis - offset, self.zone)
-  return zonedOffset(result) === offset
-    ? result
-    : makeZonedFromAdjusted(adjustedMillis, self.zone, disambiguation)
-}
+  disambiguation?: DateTime.Disambiguation | "endOf"
+): DateTime.DateTime =>
+  part === "day" || part === "week" || part === "month" || part === "year"
+    ? mutateInternal(self, f, disambiguation)
+    : mutateWithOffset(self, f, disambiguation)
 
 const startOfDate = (date: Date, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
@@ -1181,7 +1251,7 @@ export const endOf: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
-}): DateTime.DateTime => mutateRounding(self, part, (date) => endOfDate(date, part, options), "later"))
+}): DateTime.DateTime => mutateRounding(self, part, (date) => endOfDate(date, part, options), "endOf"))
 
 /** @internal */
 export const nearest: {
@@ -1216,13 +1286,6 @@ export const nearest: {
 // formatting
 // =============================================================================
 
-const intlTimeZone = (self: DateTime.TimeZone): string => {
-  if (self._tag === "Named") {
-    return self.id
-  }
-  return offsetToString(self.offset)
-}
-
 /** @internal */
 export const format: {
   (
@@ -1248,15 +1311,17 @@ export const format: {
     }
     | undefined
 ): string => {
+  const timeZone = options?.timeZone
   try {
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone),
-      ...options
+      ...options,
+      timeZone: timeZone !== undefined ? timeZone : self._tag === "Utc" ? "UTC" : zoneToString(self.zone)
     }).format(self.epochMilliseconds)
   } catch {
+    // runtimes without fixed-offset support format the adjusted date in UTC
     return new Intl.DateTimeFormat(options?.locale, {
-      timeZone: "UTC",
-      ...options
+      ...options,
+      timeZone: timeZone === undefined ? "UTC" : timeZone
     }).format(toDate(self))
   }
 })

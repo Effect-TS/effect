@@ -77,7 +77,7 @@ export const layer: Layer.Layer<
   | RunnerHealth
 > = RunnerServer.layerWithClients.pipe(
   withLogAddress,
-  Layer.provide(RpcServer.layerProtocolSocketServer)
+  Layer.provide(RpcServer.layerProtocolSocketServer())
 )
 
 /**

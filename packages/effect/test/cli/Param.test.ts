@@ -1,16 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Stdio } from "effect"
+import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema, Stdio } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole } from "effect/testing"
-import * as MockTerminal from "./services/MockTerminal.ts"
+import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
+const TerminalLayer = TestTerminal.layer()
 const StdioLayer = Stdio.layerTest({})
 const TerminalCapabilitiesLayer = Layer.succeed(TerminalCapabilities.TerminalCapabilities, {
   canColor: false,
@@ -105,6 +104,40 @@ describe("Param", () => {
       assert.deepStrictEqual(parsed.flags["config-url"], ["https://example.com"])
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("reports rejected values for the selected alternative flag", () =>
+    Effect.gen(function*() {
+      const port = Flag.Int("port").pipe(Flag.orElse(() => Flag.Int("listen-port")))
+      const positive = (port: number) => {
+        if (port > 0) return port
+        throw `got ${port}`
+      }
+      const cases = [
+        [
+          Flag.filter(port, (port) => port > 0, (port) => `Expected a positive port, got ${port}`),
+          "Expected a positive port, got 0"
+        ],
+        [
+          Flag.mapTryCatch(port, positive, (error) => `Expected a positive port, ${error}`),
+          "Expected a positive port, got 0"
+        ],
+        [
+          Flag.withSchema(port, Schema.Int.check(Schema.isGreaterThan(0))),
+          "Schema validation failed: Expected a value greater than 0"
+        ]
+      ] as const
+
+      for (const [flag, message] of cases) {
+        const run = Command.runWith(Command.make("app", { port: flag }), { version: "1.0.0" })
+        for (const args of [["--port", "0", "--listen-port", "5"], ["--listen-port", "0"]]) {
+          const error = yield* Effect.flip(run(args))
+          assert.instanceOf(error, CliError.ShowHelp)
+          assert.lengthOf(error.errors, 1)
+          assert.instanceOf(error.errors[0], CliError.ValidationError)
+          assert.strictEqual(error.errors[0].message, message)
+        }
+      }
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("registers and parses the alternate flag declared by orElseResult", () =>
     Effect.gen(function*() {
       const flag = Flag.String("config").pipe(
@@ -119,6 +152,31 @@ describe("Param", () => {
       })
 
       assert.deepStrictEqual(result, Result.fail("https://example.com"))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("orElse and orElseResult keep the primary error when the alternate is absent", () =>
+    Effect.gen(function*() {
+      const port = Flag.Int("port")
+      const listenPort = () => Flag.Int("listen-port")
+      for (
+        const flag of [
+          Flag.orElse(port, listenPort).pipe(Flag.withDefault(8080)),
+          Flag.orElseResult(port, listenPort).pipe(Flag.map(Result.merge), Flag.withDefault(8080))
+        ]
+      ) {
+        const parse = (flags: Record<string, Array<string>>) => flag.parse({ flags, arguments: [] })
+
+        const invalid = yield* Effect.flip(parse({ port: ["wrong"] }))
+        assert.instanceOf(invalid, CliError.InvalidValue)
+        assert.strictEqual(invalid.option, "port")
+
+        const bothInvalid = yield* Effect.flip(parse({ port: ["wrong"], "listen-port": ["bad"] }))
+        assert.instanceOf(bothInvalid, CliError.InvalidValue)
+        assert.strictEqual(bothInvalid.option, "listen-port")
+
+        assert.strictEqual((yield* parse({}))[1], 8080)
+        assert.strictEqual((yield* parse({ port: ["wrong"], "listen-port": ["13"] }))[1], 13)
+      }
     }).pipe(Effect.provide(TestLayer)))
 
   it("preserves __proto__ as an own makeSingle option", () => {
@@ -203,8 +261,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "Name" })
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputText("Chandra")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Chandra\n")
 
         const [remaining, value] = yield* flag.parse({
           flags: {},
@@ -233,8 +290,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "File" })
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputText("notes.txt")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("notes.txt\n")
 
         const [remaining, value] = yield* argument.parse({
           flags: {},
@@ -262,8 +318,7 @@ describe("Param", () => {
         assert.strictEqual(provided, "Ava")
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* MockTerminal.inputText("Mia")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Mia\n")
 
         const [remaining, prompted] = yield* flag.parse({
           flags: {},
@@ -293,8 +348,7 @@ describe("Param", () => {
         assert.deepStrictEqual(providedRemaining, ["tail"])
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* MockTerminal.inputText("draft.md")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("draft.md\n")
 
         const [promptedRemaining, prompted] = yield* argument.parse({
           flags: {},
@@ -376,7 +430,7 @@ describe("Param", () => {
         const prompt = Prompt.Confirm({ message: "Verbose" })
         const flag = Flag.Boolean("verbose").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("y")
+        yield* TestTerminal.inputKey("y")
 
         const [, value] = yield* flag.parse({
           flags: {},
@@ -404,7 +458,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "Name" })
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const error = yield* Effect.flip(
           flag.parse({
@@ -421,7 +475,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "File" })
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const error = yield* Effect.flip(
           argument.parse({
@@ -443,8 +497,7 @@ describe("Param", () => {
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        // Ends terminal input so a prompt that runs anyway quits instead of waiting
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const flagError = yield* Effect.flip(flag.parse({ flags: {}, arguments: [] }))
         const argumentError = yield* Effect.flip(argument.parse({ flags: {}, arguments: [] }))
@@ -452,7 +505,7 @@ describe("Param", () => {
         assert.instanceOf(flagError, CliError.MissingOption)
         assert.instanceOf(argumentError, CliError.MissingArgument)
         assert.strictEqual(yield* Ref.get(calls), 0)
-        assert.deepStrictEqual(yield* MockTerminal.displayLines, [])
+        assert.deepStrictEqual(yield* TestTerminal.output, [])
       }).pipe(
         Effect.provideService(TerminalCapabilities.TerminalCapabilities, {
           canColor: false,

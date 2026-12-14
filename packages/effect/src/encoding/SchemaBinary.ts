@@ -6,7 +6,8 @@
  * back-reference repeated strings, so both stay off the wire on later rows.
  * Fingerprint mode uses positional layouts and rejects mismatches for smaller
  * frames; its row shapes are presence masks instead of field id lists. Encoded
- * results are arena-backed views; see {@link toCodec} for ownership details.
+ * results may be views into a shared buffer; see {@link toCodec} for ownership
+ * details.
  *
  * @stability unstable
  * @since 4.0.0
@@ -26,6 +27,8 @@ import * as HashMap from "../HashMap.ts"
 import * as HashSet from "../HashSet.ts"
 import { assignProperty } from "../internal/record.ts"
 import * as InternalParserProtocol from "../internal/schema/parser.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
+import * as Utf8 from "../internal/utf8.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Pull from "../Pull.ts"
@@ -91,7 +94,7 @@ const strictCodecCache = new WeakMap<Schema.Constraint, toCodec<any>>()
  * encode/decode handles exactly one frame; use {@link parser} for streams.
  * Derived codecs are memoized by schema identity and wire mode.
  *
- * Encoded results are arena-backed views and may share a larger buffer. Use
+ * Encoded results may be views into a larger shared buffer. Use
  * `bytes.slice()` when independent ownership is required.
  *
  * **Gotchas**
@@ -101,6 +104,11 @@ const strictCodecCache = new WeakMap<Schema.Constraint, toCodec<any>>()
  * mode requires an identical encoded layout. Most union codecs prefix values
  * with a member selector, so they cannot read bytes written by a member's own
  * codec.
+ *
+ * `Uint8Array` values of 16 KiB or more are copied when the encode call
+ * returns, not when they are reached, so they must not change until then. If
+ * such a value's length changes before then, for example because its buffer
+ * is detached, the encode fails with a `SchemaError`.
  *
  * **Example** (Deriving a binary codec)
  *
@@ -220,35 +228,53 @@ function assembleCodec<S extends Schema.Constraint>(
  */
 export function encodeUnknownSync<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options
+  options?: SchemaAST.ParseOptions & Options & { readonly maxFrameSize?: number | undefined }
 ): (value: unknown) => Uint8Array<ArrayBuffer> {
   const { exact, exitSuccess, layout } = compileTarget(schema)
   const mode = compileMode(layout, options?.fingerprint)
   const parseOptions: SchemaAST.ParseOptions = options ?? SchemaAST.defaultParseOptions
-  if (!exact || parseOptions.onExcessProperty === "error") {
-    const fallback = Schema.encodeUnknownSync(
-      toCodec(schema, options) as unknown as Schema.ConstraintEncoder<unknown, never>,
-      options
-    ) as (value: unknown) => Uint8Array<ArrayBuffer>
-    // The binary layer drops excess keys instead of reporting them.
-    if (!exitSuccess || parseOptions.onExcessProperty === "error") return fallback
-    return (value) => {
-      if (!isSuccessExit(value)) return fallback(value)
-      try {
-        return encodeFrame(layout, value, parseOptions, mode)
-      } catch (e) {
-        throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
-      }
-    }
-  }
-  return (value) => {
+  const maxFrameSize = options?.maxFrameSize
+  const direct = (value: unknown) => {
     try {
-      return encodeFrame(layout, value, parseOptions, mode)
+      return encodeFrame(layout, value, parseOptions, mode, undefined, maxFrameSize)
     } catch (e) {
       throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
     }
   }
+  if (!exact || parseOptions.onExcessProperty === "error") {
+    const encode = Schema.encodeUnknownSync(
+      toCodec(schema, options) as unknown as Schema.ConstraintEncoder<unknown, never>,
+      options
+    ) as (value: unknown) => Uint8Array<ArrayBuffer>
+    // A frame's length grows with its body, so this matches the body limit.
+    const maxLength = maxFrameSize === undefined || maxFrameSize === Infinity
+      ? undefined
+      : maxFrameSize + uvarintSize(maxFrameSize)
+    const fallback = maxLength === undefined ? encode : (value: unknown) => {
+      const frame = encode(value)
+      if (frame.length > maxLength) {
+        throw new Schema.SchemaError(
+          new SchemaIssue.InvalidValue({ expected: frameSizeExpected }, frame.length, parseOptions)
+        )
+      }
+      return frame
+    }
+    // The binary layer drops excess keys instead of reporting them.
+    if (!exitSuccess || parseOptions.onExcessProperty === "error") return fallback
+    return (value) => isSuccessExit(value) ? direct(value) : fallback(value)
+  }
+  return direct
 }
+
+const frameSizeExpected = "frame within maxFrameSize"
+
+/**
+ * Whether an error is a frame over `maxFrameSize`, from a parser or encoder.
+ *
+ * @internal
+ */
+export const isFrameSizeError = (e: unknown): boolean =>
+  Schema.isSchemaError(e) && e.issue._tag === "InvalidValue" && e.issue.annotations?.expected === frameSizeExpected
 
 /**
  * Encodes concatenated frames in one writer pass, so a batch costs no more
@@ -260,7 +286,7 @@ export function encodeUnknownSync<S extends Schema.Constraint>(
  */
 export function encodeManyUnknownSync<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options
+  options?: SchemaAST.ParseOptions & Options & { readonly maxFrameSize?: number | undefined }
 ): (values: ReadonlyArray<unknown>) => Uint8Array<ArrayBuffer> {
   const { exact, layout } = compileTarget(schema)
   const parseOptions: SchemaAST.ParseOptions = options ?? SchemaAST.defaultParseOptions
@@ -271,7 +297,7 @@ export function encodeManyUnknownSync<S extends Schema.Constraint>(
   const mode = compileMode(layout, options?.fingerprint)
   return (values) => {
     try {
-      return encodeFrames(layout, values, parseOptions, mode)
+      return encodeFrames(layout, values, parseOptions, mode, undefined, options?.maxFrameSize)
     } catch (e) {
       throw e instanceof IssueError ? new Schema.SchemaError(e.issue) : e
     }
@@ -392,13 +418,24 @@ function requireDictionary(exact: boolean, options: StreamOptions | undefined): 
  * dictionary that the matching {@link parser} rebuilds as it reads them, so the
  * two have to be created from the same schema and the same options.
  *
+ * **Details**
+ *
+ * With `maxFrameSize`, a frame the matching {@link parser} would reject
+ * throws a `Schema.SchemaError`, and a failed `encodeMany` writes nothing.
+ *
+ * **Gotchas**
+ *
+ * As with {@link toCodec}, `Uint8Array` values of 16 KiB or more are copied
+ * when the call returns. For `encodeMany`, that is after the whole batch is
+ * written, so no value in the batch may change until the call returns.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export function encoder<S extends Schema.Constraint>(
   schema: S,
-  options?: SchemaAST.ParseOptions & Options & StreamOptions
+  options?: SchemaAST.ParseOptions & Options & StreamOptions & { readonly maxFrameSize?: number | undefined }
 ): Encoder {
   const { exact, layout, target } = compileTarget(schema)
   const dictionary = requireDictionary(exact, options)
@@ -414,6 +451,7 @@ export function encoder<S extends Schema.Constraint>(
     ) as (value: unknown) => unknown
     : undefined
   const dict = makeDictWrite()
+  const maxFrameSize = options?.maxFrameSize
   const run = <A>(f: () => A): A => {
     try {
       return f()
@@ -423,7 +461,9 @@ export function encoder<S extends Schema.Constraint>(
   }
   return {
     encode: (value) =>
-      run(() => encodeFrame(layout, validate === undefined ? value : validate(value), parseOptions, mode, dict)),
+      run(() =>
+        encodeFrame(layout, validate === undefined ? value : validate(value), parseOptions, mode, dict, maxFrameSize)
+      ),
     encodeMany: (values) =>
       run(() =>
         encodeFrames(
@@ -431,7 +471,8 @@ export function encoder<S extends Schema.Constraint>(
           validate === undefined ? values : values.map(validate),
           parseOptions,
           mode,
-          dict
+          dict,
+          maxFrameSize
         )
       )
   }
@@ -585,7 +626,7 @@ function makeParser<T>(
         }
         if (frameLen === 0) return fail("nonzero frame length", frameLen)
         if (maxFrameSize !== undefined && frameLen > maxFrameSize) {
-          return fail("frame within maxFrameSize", frameLen)
+          return fail(frameSizeExpected, frameLen)
         }
         if (headerLen + frameLen > buffered) return done()
         const savedPathLen = issuePathLen
@@ -1095,7 +1136,6 @@ const BIGINT_U32_MASK = BigInt(0xFFFFFFFF)
 const BIGINT_THIRTY_TWO = BigInt(32)
 
 const utf8Encode = new TextEncoder()
-const utf8DecodeFatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 // General numbers use up to seven varint bytes, a varint mantissa with a
 // decimal scale byte, or an eight-byte f64.
@@ -1229,10 +1269,17 @@ function pushU64(out: Array<number>, n: bigint) {
   }
 }
 
+// Every entry point catches and converts this error, so its stack is never read.
 class IssueError extends Error {
   readonly issue: SchemaIssue.Issue
   constructor(issue: SchemaIssue.Issue) {
-    super("SchemaBinary failure")
+    const stackTraceLimit = getStackTraceLimit()
+    setStackTraceLimit(0)
+    try {
+      super("SchemaBinary failure")
+    } finally {
+      setStackTraceLimit(stackTraceLimit)
+    }
     this.issue = issue
   }
 }
@@ -1271,92 +1318,22 @@ function uvarintSize(n: number): number {
   return size
 }
 
-// Avoid TextDecoder's fixed cost for short strings.
-const UTF8_INLINE_LIMIT = 32
-
 function decodeUtf8(
   buf: Uint8Array,
   start: number,
   end: number,
   options: SchemaAST.ParseOptions | undefined
 ): string {
-  const len = end - start
-  if (len === 0) return ""
-  if (len <= UTF8_INLINE_LIMIT) {
-    const ascii = decodeAscii(buf, start, end)
-    if (ascii !== undefined) return ascii
-  }
-  try {
-    return utf8DecodeFatal.decode(buf.subarray(start, end))
-  } catch {
-    invalid("utf-8", undefined, options)
-  }
-}
-
-// Sixteen and eight code unit blocks, checking their high bits together and
-// giving up on the first non-ASCII byte, then one call for the 0-7 tail.
-function decodeAscii(buf: Uint8Array, start: number, end: number): string | undefined {
-  let out = ""
-  let i = start
-  for (; i + 16 <= end; i += 16) {
-    const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3]
-    const e = buf[i + 4], f = buf[i + 5], g = buf[i + 6], h = buf[i + 7]
-    const a2 = buf[i + 8], b2 = buf[i + 9], c2 = buf[i + 10], d2 = buf[i + 11]
-    const e2 = buf[i + 12], f2 = buf[i + 13], g2 = buf[i + 14], h2 = buf[i + 15]
-    if ((a | b | c | d | e | f | g | h | a2 | b2 | c2 | d2 | e2 | f2 | g2 | h2) > 0x7F) return undefined
-    out += String.fromCharCode(a, b, c, d, e, f, g, h, a2, b2, c2, d2, e2, f2, g2, h2)
-  }
-  if (i + 8 <= end) {
-    const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3]
-    const e = buf[i + 4], f = buf[i + 5], g = buf[i + 6], h = buf[i + 7]
-    if ((a | b | c | d | e | f | g | h) > 0x7F) return undefined
-    out += String.fromCharCode(a, b, c, d, e, f, g, h)
-    i += 8
-  }
-  switch (end - i) {
-    case 0:
-      return out
-    case 1: {
-      const a = buf[i]
-      if (a > 0x7F) return undefined
-      return out + String.fromCharCode(a)
-    }
-    case 2: {
-      const a = buf[i], b = buf[i + 1]
-      if ((a | b) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b)
-    }
-    case 3: {
-      const a = buf[i], b = buf[i + 1], c = buf[i + 2]
-      if ((a | b | c) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b, c)
-    }
-    case 4: {
-      const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3]
-      if ((a | b | c | d) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b, c, d)
-    }
-    case 5: {
-      const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3], e = buf[i + 4]
-      if ((a | b | c | d | e) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b, c, d, e)
-    }
-    case 6: {
-      const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3]
-      const e = buf[i + 4], f = buf[i + 5]
-      if ((a | b | c | d | e | f) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b, c, d, e, f)
-    }
-    default: {
-      const a = buf[i], b = buf[i + 1], c = buf[i + 2], d = buf[i + 3]
-      const e = buf[i + 4], f = buf[i + 5], g = buf[i + 6]
-      if ((a | b | c | d | e | f | g) > 0x7F) return undefined
-      return out + String.fromCharCode(a, b, c, d, e, f, g)
-    }
-  }
+  const out = Utf8.decode(buf, start, end)
+  if (out === undefined) invalid("utf-8", undefined, options)
+  return out
 }
 
 const OUTPUT_ARENA_SIZE = 64 * 1024
+
+// Payloads this large are referenced instead of copied into the arena, then
+// copied once when the frame is assembled, however deeply they are nested.
+const DEFERRED_BYTES_MIN = 16 * 1024
 
 // Bound attacker-controlled keys retained between parser feeds.
 const PARSER_INDEX_SIGNATURE_CACHE_SIZE = 256
@@ -1379,6 +1356,14 @@ function makeOutputArena(size: number): OutputArena {
 
 let outputArena = makeOutputArena(OUTPUT_ARENA_SIZE)
 
+interface DeferredBytes {
+  readonly bytes: Uint8Array
+  // Length when written. Length prefixes count this value, so `assemble`
+  // rejects a payload whose length has since changed.
+  readonly length: number
+  at: number
+}
+
 class Writer {
   buf: Uint8Array<ArrayBuffer> = new Uint8Array(0)
   view = new DataView(this.buf.buffer)
@@ -1386,6 +1371,8 @@ class Writer {
   start = 0
   limit = 0
   len = 0
+  // Large payloads and their arena positions, in write order.
+  readonly deferred: Array<DeferredBytes> = []
   reset() {
     let arena = outputArena
     // Nested codecs cannot share the active arena tail.
@@ -1422,6 +1409,10 @@ class Writer {
     this.buf[this.start + this.len++] = b
   }
   bytes(b: Uint8Array) {
+    if (b.length >= DEFERRED_BYTES_MIN) {
+      this.deferred.push({ bytes: b, length: b.length, at: this.len })
+      return
+    }
     this.ensure(b.length)
     this.buf.set(b, this.start + this.len)
     this.len += b.length
@@ -1508,16 +1499,24 @@ class Writer {
     this.ensure(1)
     return this.len++
   }
-  endSized(mark: number) {
-    const code = this.len - mark - 1
+  endSized(mark: number): number {
+    const code = this.sizeAfter(mark)
     if (code < 0x80) this.buf[this.start + mark] = code
     else this.growSized(mark, code)
+    return code
   }
   // Row-run regions prefix `length * 2`; odd codes are back-references.
   endSizedRun(mark: number) {
-    const code = (this.len - mark - 1) * 2
+    const code = this.sizeAfter(mark) * 2
     if (code < 0x80) this.buf[this.start + mark] = code
     else this.growSized(mark, code)
+  }
+  // Bytes written after the reserved prefix at `mark`, deferred ones included.
+  private sizeAfter(mark: number): number {
+    let size = this.len - mark - 1
+    const deferred = this.deferred
+    for (let k = deferred.length - 1; k >= 0 && deferred[k].at > mark; k--) size += deferred[k].length
+    return size
   }
   private growSized(mark: number, code: number) {
     const size = uvarintSize(code)
@@ -1526,6 +1525,8 @@ class Writer {
     const absoluteMark = this.start + mark
     this.buf.copyWithin(absoluteMark + size, absoluteMark + 1, this.start + this.len)
     this.len += extra
+    const deferred = this.deferred
+    for (let k = deferred.length - 1; k >= 0 && deferred[k].at > mark; k--) deferred[k].at += extra
     let n = code
     let p = absoluteMark
     while (n > 0x7F) {
@@ -1566,6 +1567,12 @@ class Writer {
     this.len = p - this.start
   }
   out(): Uint8Array<ArrayBuffer> {
+    // An assembled frame owns its bytes, so the arena is released as if unused.
+    if (this.deferred.length > 0) {
+      const out = this.assemble()
+      this.abort()
+      return out
+    }
     const arena = this.arena!
     const out = new Uint8Array(arena.buf.buffer, this.start, this.len)
     if (arena === outputArena) arena.offset = this.start + this.len
@@ -1573,7 +1580,32 @@ class Writer {
     this.arena = undefined
     return out
   }
+  private assemble(): Uint8Array<ArrayBuffer> {
+    const deferred = this.deferred
+    let size = this.len
+    for (let k = 0; k < deferred.length; k++) {
+      const { bytes, length } = deferred[k]
+      if (bytes.length !== length) invalid("Uint8Array whose length does not change during encoding")
+      size += length
+    }
+    const out = new Uint8Array(size)
+    const buf = this.buf
+    const start = this.start
+    let from = 0
+    let to = 0
+    for (let k = 0; k < deferred.length; k++) {
+      const { at, bytes, length } = deferred[k]
+      out.set(buf.subarray(start + from, start + at), to)
+      to += at - from
+      out.set(bytes, to)
+      to += length
+      from = at
+    }
+    out.set(buf.subarray(start + from, start + this.len), to)
+    return out
+  }
   abort() {
+    if (this.deferred.length > 0) this.deferred.length = 0
     const arena = this.arena
     if (arena === undefined) return
     if (arena === outputArena) arena.offset = this.start
@@ -1741,12 +1773,16 @@ class Reader {
     this.pos += n
     return out
   }
-  // Decoded bytes outlive the parser's buffer, so they are copied, not viewed.
+  // Decoded bytes outlive the input buffer, so they are copied, not viewed.
   takeCopy(n: number): Uint8Array<ArrayBuffer> {
     if (this.pos + n > this.end) invalid("complete value", undefined, this.options)
-    const out = this.buf.slice(this.pos, this.pos + n) as Uint8Array<ArrayBuffer>
+    const buf = this.buf
+    const start = this.pos
     this.pos += n
-    return out
+    // Buffer.prototype.slice returns a view, so only plain arrays use it.
+    return (buf.constructor === Uint8Array
+      ? buf.slice(start, this.pos)
+      : new Uint8Array(buf.subarray(start, this.pos))) as Uint8Array<ArrayBuffer>
   }
   // Decode a bounded child value without allocating another reader.
   enter(len: number): number {
@@ -4325,12 +4361,21 @@ function encodeValue(ctx: EncodeContext, layout: Layout, value: unknown, w: Writ
 // Reuse one top-level writer while allowing nested codecs to allocate their own.
 let pooledWriter: Writer | undefined = new Writer()
 
-function writeFrame(ctx: EncodeContext, layout: Layout, value: unknown, mode: Mode, w: Writer) {
+function writeFrame(
+  ctx: EncodeContext,
+  layout: Layout,
+  value: unknown,
+  mode: Mode,
+  w: Writer,
+  maxFrameSize: number | undefined
+) {
   const mark = w.beginSized()
   w.byte(mode.envelope)
   if (mode.positional) w.bytes(mode.fingerprint)
   encodeValue(ctx, layout, value, w)
-  w.endSized(mark)
+  const size = w.endSized(mark)
+  // Checked before deferred payloads are copied.
+  if (maxFrameSize !== undefined && size > maxFrameSize) invalid(frameSizeExpected, size, ctx.options)
 }
 
 // One context and one writer across a batch, so the caches built for the
@@ -4343,7 +4388,8 @@ function runFrames(
   values: ReadonlyArray<unknown> | undefined,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict: DictWrite | undefined
+  dict: DictWrite | undefined,
+  maxFrameSize: number | undefined
 ): Uint8Array<ArrayBuffer> {
   const ctx: EncodeContext = {
     options,
@@ -4364,11 +4410,11 @@ function runFrames(
   try {
     if (values === undefined) {
       issuePathLen = 0
-      writeFrame(ctx, layout, value, mode, w)
+      writeFrame(ctx, layout, value, mode, w, maxFrameSize)
     } else {
       for (let i = 0; i < values.length; i++) {
         issuePathLen = 0
-        writeFrame(ctx, layout, values[i], mode, w)
+        writeFrame(ctx, layout, values[i], mode, w, maxFrameSize)
       }
     }
     const out = w.out()
@@ -4390,9 +4436,10 @@ function encodeFrames(
   values: ReadonlyArray<unknown>,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict?: DictWrite | undefined
+  dict?: DictWrite | undefined,
+  maxFrameSize?: number | undefined
 ): Uint8Array<ArrayBuffer> {
-  return runFrames(layout, undefined, values, options, mode, dict)
+  return runFrames(layout, undefined, values, options, mode, dict, maxFrameSize)
 }
 
 function encodeFrame(
@@ -4400,9 +4447,10 @@ function encodeFrame(
   value: unknown,
   options: SchemaAST.ParseOptions,
   mode: Mode,
-  dict?: DictWrite | undefined
+  dict?: DictWrite | undefined,
+  maxFrameSize?: number | undefined
 ): Uint8Array<ArrayBuffer> {
-  return runFrames(layout, value, undefined, options, mode, dict)
+  return runFrames(layout, value, undefined, options, mode, dict, maxFrameSize)
 }
 
 // The direct paths bypass the schema pass for values the binary layer fully
@@ -5426,11 +5474,16 @@ function bypassPass(
   const run = (
     accept: (input: unknown, options: SchemaAST.ParseOptions) => boolean
   ): SchemaAST.Declaration["run"] =>
-  () =>
-  (input, _ast, options) => accept(input, options) ? InternalParserProtocol.sameExit : parse(input, options)
+  ([parameter]) => {
+    // The bypass relies on the binary layer around this declaration. `toType`
+    // removes that layer and strips the parameter's encoding with it.
+    const bypass = parameter.encoding !== undefined
+    return (input, _ast, options) =>
+      bypass && accept(input, options) ? InternalParserProtocol.sameExit : parse(input, options)
+  }
   return Schema.make(
     new SchemaAST.Declaration(
-      [type.ast],
+      [Schema.encodeTo(Schema.Unknown)(type).ast],
       run(decodeAccept),
       { identifier: "binary value" },
       undefined,
@@ -5494,8 +5547,7 @@ function withExitSuccessDecode(target: Schema.Constraint, trusted: Trusted): Sch
 }
 
 // An exact schema is fully validated by the binary layer in both directions, so
-// this target adds nothing, except under `onExcessProperty: "error"`. It is not
-// a sound `Schema.is` guard, which is why only {@link toCodecDirect} uses it.
+// this target adds nothing, except under `onExcessProperty: "error"`.
 function passThrough(target: Schema.Constraint): Schema.Constraint {
   return bypassPass(target, reportsExcess, reportsExcess)
 }

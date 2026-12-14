@@ -1,8 +1,69 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Layer, Schema } from "effect"
 import { AsyncResult, Atom, AtomRegistry, Hydration } from "effect/reactivity"
 
 describe("Hydration", () => {
+  it.each([false, true])("runs a hydrated waiting seed with skipInitialRun (refresh before mount: %s)", (refresh) => {
+    const options = { key: "count", schema: AsyncResult.Schema({ success: Schema.Number }), skipInitialRun: true }
+    const server = AtomRegistry.make()
+    const client = AtomRegistry.make()
+    try {
+      const seed = Atom.make<AsyncResult.AsyncResult<number>>(AsyncResult.success(10, { waiting: true }))
+      server.mount(seed.pipe(Atom.serializable(options)))
+      Hydration.hydrate(client, Hydration.dehydrate(server))
+      const atom = Atom.make(Effect.succeed(20)).pipe(Atom.serializable(options))
+      if (refresh) client.refresh(atom)
+      client.mount(atom)
+      const result = client.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 20)
+      assert.isFalse(result.waiting)
+    } finally {
+      server.dispose()
+      client.dispose()
+    }
+  })
+
+  it("keeps a seeded success while a pre-mount refresh waits for the runtime", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const runtime = Atom.runtime(Layer.effectDiscard(Effect.promise(() => promise)))
+    const atom = runtime.atom(Effect.succeed(20))
+    const client = AtomRegistry.make({
+      initialValues: [Atom.initialValue(atom, AsyncResult.success(10), { skipInitialRun: true })]
+    })
+    try {
+      client.refresh(atom)
+      client.mount(atom)
+
+      const pending = client.get(atom)
+      assert(AsyncResult.isSuccess(pending))
+      assert.strictEqual(pending.value, 10)
+      assert.isTrue(pending.waiting)
+
+      resolve()
+      assert.strictEqual(await Effect.runPromise(AtomRegistry.getResult(client, atom, { suspendOnWaiting: true })), 20)
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it("publishes runtime acquisition failure over a waiting seed", () => {
+    const runtime = Atom.runtime(Layer.effectDiscard(Effect.fail("offline")))
+    const atom = runtime.atom(Effect.succeed(20))
+    const registry = AtomRegistry.make({
+      initialValues: [Atom.initialValue(atom, AsyncResult.success(10, { waiting: true }), { skipInitialRun: true })]
+    })
+    try {
+      registry.mount(atom)
+      const result = registry.get(atom)
+      assert(AsyncResult.isFailure(result))
+      assert.deepStrictEqual(result.cause, Cause.fail("offline"))
+      assert.isFalse(result.waiting)
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it("runs a plain hydrated effect atom on mount and tracks factory dependencies", () => {
     const dependency = Atom.make(1)
     let runs = 0
@@ -227,6 +288,73 @@ describe("Hydration", () => {
     } finally {
       server.dispose()
       client.dispose()
+    }
+  })
+
+  it("withServerValue can check registry.has without evaluating missing atoms", () => {
+    const schema = AsyncResult.Schema({ success: Schema.String })
+    let runs = 0
+    const query = (key: string) =>
+      Atom.make(Effect.sync(() => {
+        runs++
+        return key
+      })).pipe(
+        Atom.serializable({ key, schema, skipInitialRun: true }),
+        Atom.withServerValue((get, self) => {
+          if (!get.registry.has(self)) throw new Error(`Not hydrated: ${key}`)
+          return get(self)
+        })
+      )
+    const read = (atom: Atom.Atom<AsyncResult.AsyncResult<string>>) => {
+      const result = Atom.getServerValue(atom, render)
+      assert(AsyncResult.isSuccess(result))
+      return result.value
+    }
+
+    const server = AtomRegistry.make()
+    const render = AtomRegistry.make()
+    try {
+      server.get(query("item:1"))
+      Hydration.hydrate(render, Hydration.dehydrate(server))
+
+      const hydrated = query("item:1")
+      assert.isTrue(render.has("item:1"))
+      assert.strictEqual(render.getNodes().size, 0)
+      assert.strictEqual(read(hydrated), "item:1")
+      assert.strictEqual(read(hydrated), "item:1")
+
+      const missing = query("item:2")
+      assert.throws(() => Atom.getServerValue(missing, render), "Not hydrated: item:2")
+      assert.isFalse(render.getNodes().has("item:2"))
+      render.ensureNode(missing)
+      assert.isFalse(render.has(missing))
+      assert.strictEqual(runs, 1)
+    } finally {
+      server.dispose()
+      render.dispose()
+    }
+  })
+
+  it("has follows wrapped serializable atoms", () => {
+    const makeCount = () =>
+      Atom.make(0).pipe(
+        Atom.withRefresh("1 hour"),
+        Atom.serializable({ key: "count", schema: Schema.Number })
+      )
+    const first = makeCount()
+    const debounced = first.pipe(Atom.debounce("1 second"))
+    const registry = AtomRegistry.make()
+    try {
+      registry.setSerializable("count", 42)
+      assert.isTrue(registry.has(debounced))
+      assert.strictEqual(registry.getNodes().size, 0)
+
+      registry.ensureNode(first)
+      const second = makeCount()
+      assert.isTrue(registry.has(second))
+      assert.strictEqual(registry.get(second), 42)
+    } finally {
+      registry.dispose()
     }
   })
 })

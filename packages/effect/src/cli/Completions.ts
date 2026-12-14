@@ -8,6 +8,7 @@
  * @since 4.0.0
  */
 import type { Command } from "./Command.ts"
+import type * as GlobalFlag from "./GlobalFlag.ts"
 import * as Bash from "./internal/completions/bash.ts"
 import * as Descriptor from "./internal/completions/descriptor.ts"
 import * as Fish from "./internal/completions/fish.ts"
@@ -56,10 +57,21 @@ export interface FlagDescriptor {
    */
   readonly optionalValue?: boolean | undefined
   /**
+   * Whether the flag can be given more than once, so completion keeps offering
+   * it after it is used.
+   */
+  readonly repeatable?: boolean | undefined
+  /**
    * Long name that sets a boolean flag to `false`. Defaults to `no-<name>`;
    * `false` means the flag has no negated form.
    */
   readonly negation?: string | false | undefined
+  /**
+   * Whether `name` is a single-dash short option (`-v`) rather than a long
+   * option (`--name`), used when a flag's long name is shadowed and a short
+   * alias remains.
+   */
+  readonly short?: boolean | undefined
 }
 
 /**
@@ -120,9 +132,11 @@ export type ArgumentType =
  *
  * **Details**
  *
- * Reads the command's flags, arguments, and subcommands, including flags
- * shared with subcommands and aliases. Hidden flags and unlisted subcommands
- * are omitted, matching `--help`. Command handlers are never run.
+ * Reads the command's flags, arguments, and subcommands, including shared
+ * flags, declared global flags, and aliases. Pass `options.builtIns` (for
+ * example `GlobalFlag.BuiltIns` or the active `CliConfig.builtIns`) to include
+ * runner built-in global flags. Hidden flags and unlisted subcommands are
+ * omitted, matching `--help`. Command handlers are never run.
  *
  * **Example** (Generating a Zsh completion script at build time)
  *
@@ -155,7 +169,12 @@ export type ArgumentType =
  * @category constructors
  * @since 4.0.7
  */
-export const fromCommand = (command: Command.Any): CommandDescriptor => Descriptor.fromCommand(command)
+export const fromCommand = (
+  command: Command.Any,
+  options?: {
+    readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any>> | undefined
+  } | undefined
+): CommandDescriptor => Descriptor.fromCommand(command, options?.builtIns)
 
 /**
  * Generates a shell completion script for a command descriptor.

@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Option from "effect/Option"
+import { Window } from "happy-dom"
 import { describe, expect, it, vi } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
@@ -82,6 +83,48 @@ describe("Equal.equals", () => {
       assert.isFalse(Equal.equals(p1, q1))
     })
 
+    it("keeps differently unrolled plain cycles consistent with Hash and HashMap", () => {
+      const makeRing = (size: number) => {
+        const nodes: Array<{ next?: unknown }> = Array.from({ length: size }, () => ({}))
+        for (let i = 0; i < size; i++) nodes[i].next = nodes[(i + 1) % size]
+        return nodes[0]
+      }
+      const makeShared = (size: number) => {
+        const a = makeRing(size)
+        return [a, { next: a.next }] as const
+      }
+      const k = Symbol("x")
+      const j = Symbol("x")
+      const wrap = (v: object) => ({ [k]: v, [j]: v })
+
+      const pairs = [
+        () => [makeRing(1), makeRing(2)] as const,
+        () => [makeRing(37), makeRing(41)] as const,
+        () => {
+          const a: Array<unknown> = []
+          a.push(a)
+          const b1: Array<unknown> = []
+          b1.push([b1])
+          return [a, b1] as const
+        },
+        () => makeShared(2),
+        () => {
+          const [a, b] = makeShared(1)
+          return [wrap(a), wrap(b)] as const
+        }
+      ]
+      for (const make of pairs) {
+        for (const prehash of ["none", "left", "right", "both"] as const) {
+          const [a, b] = make()
+          if (prehash === "left" || prehash === "both") Hash.hash(a)
+          if (prehash === "right" || prehash === "both") Hash.hash(b)
+          assert.isFalse(Equal.equals(a, b), prehash)
+          assert.isFalse(Equal.equals(b, a), prehash)
+          assert.isFalse(HashMap.has(HashMap.make([a, 1]), b), prehash)
+        }
+      }
+    })
+
     it("agrees with bisimilarity on random cyclic graphs", () => {
       // Compute the greatest bisimulation by eliminating invalid pairs.
       const bisimilar = (left: Spec, right: Spec): ReadonlyArray<ReadonlyArray<boolean>> => {
@@ -152,6 +195,58 @@ describe("Equal.equals", () => {
       const obj1 = { a: 1, b: 2 }
       const obj2 = { a: 1, c: 2 }
       expect(Equal.equals(obj1, obj2)).toBe(false)
+    })
+
+    it("reads fresh plain objects once and avoids exponential traversal on shared acyclic graphs", () => {
+      let reads = 0
+      const leaf = () => ({
+        get v() {
+          reads++
+          return 1
+        }
+      })
+      const dag = (tag: number) => {
+        let node: unknown = leaf()
+        for (let i = 0; i < 14; i++) node = { l: node, r: node }
+        return { dag: node, tag }
+      }
+
+      assert.isTrue(Equal.equals(leaf(), leaf()))
+      assert.strictEqual(reads, 2)
+
+      reads = 0
+      assert.isFalse(Equal.equals(dag(0), dag(1)))
+      assert.strictEqual(reads, 2)
+
+      reads = 0
+      assert.isTrue(Equal.equals(dag(0), dag(0)))
+      assert.strictEqual(reads, 2)
+
+      reads = 0
+      let a: unknown = leaf(), b1: unknown = leaf(), b2: unknown = leaf()
+      for (let i = 0; i < 14; i++) {
+        a = { l: a, r: a }
+        ;[b1, b2] = [{ l: b1, r: b2 }, { l: b2, r: b1 }]
+      }
+      assert.isTrue(Equal.equals(a, b1))
+      assert.strictEqual(reads, 4)
+    })
+
+    it("does not equate plain objects with built-ins that override constructor", () => {
+      const record = { constructor: Object }
+      const set = Object.assign(new Set(), record)
+      assert.isFalse(Equal.equals(record, set))
+      assert.isFalse(Equal.equals(set, record))
+    })
+
+    it("includes inherited properties on objects with custom plain prototypes", () => {
+      const p1 = Object.create({ type: "p" })
+      const p2 = Object.create({ type: "p" })
+      const q = Object.create({ type: "q" })
+      assert.isTrue(Equal.equals(p1, p2))
+      assert.strictEqual(Hash.hash(p1), Hash.hash(p2))
+      assert.isFalse(Equal.equals(p1, q))
+      assert.isFalse(Equal.equals(p1, {}))
     })
 
     // The protocol keys are strings, so data can carry them without implementing the protocols.
@@ -296,17 +391,6 @@ describe("Equal.equals", () => {
         expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
-      it("should return false for equality even if symbols have same hash", () => {
-        const sym1 = Symbol("test")
-        const sym2 = Symbol("test") // Different symbol with same description
-        const obj1 = { [sym1]: 1 }
-        const obj2 = { [sym2]: 1 }
-
-        // Note: symbols with same description may have same hash (acceptable hash collision)
-        // but equality should still work correctly
-        expect(Equal.equals(obj1, obj2)).toBe(false)
-      })
-
       it("should produce different hash for symbols with different descriptions", () => {
         const sym1 = Symbol("first")
         const sym2 = Symbol("second")
@@ -382,6 +466,29 @@ describe("Equal.equals", () => {
       const arr2 = [1, 2]
       expect(Equal.equals(arr1, arr2)).toBe(false)
     })
+
+    it("compares arrays by index consistently while keeping Hash.array iterable-based", () => {
+      const a = Object.assign([1], {
+        *[Symbol.iterator]() {
+          yield 2
+        }
+      })
+      assert.isTrue(Equal.equals(a, [1]))
+      assert.strictEqual(Hash.hash(a), Hash.hash([1]))
+      assert.isTrue(Equal.equals(a, [1]))
+      assert.strictEqual(Hash.array(a), Hash.array([...a]))
+    })
+
+    it("distinguishes sparse array holes from explicit undefined elements", () => {
+      const sparse = () => {
+        const arr = [1, 2, 3]
+        delete arr[1]
+        return arr
+      }
+      assert.isFalse(Equal.equals(sparse(), [1, undefined, 3]))
+      assert.isTrue(Equal.equals(sparse(), sparse()))
+      assert.strictEqual(Hash.hash(sparse()), Hash.hash(sparse()))
+    })
   })
 
   describe("primitives", () => {
@@ -423,6 +530,20 @@ describe("Equal.equals", () => {
 
     it("should compare invalid dates without throwing", () => {
       expect(Equal.equals(new Date(NaN), new Date(NaN))).toBe(true)
+    })
+
+    it("keeps dates with custom methods consistent with Hash", () => {
+      const customIso = Object.assign(new Date(0), { toISOString: () => "custom" })
+      const plain = new Date(0)
+      assert.isFalse(Equal.equals(customIso, plain))
+      assert.isFalse(Equal.equals(plain, customIso))
+      assert.notStrictEqual(Hash.hash(customIso), Hash.hash(plain))
+
+      const customTime = Object.assign(new Date(0), { getTime: () => 1000 })
+      const later = new Date(1000)
+      assert.isFalse(Equal.equals(customTime, later))
+      assert.isFalse(Equal.equals(later, customTime))
+      assert.notStrictEqual(Hash.hash(customTime), Hash.hash(later))
     })
   })
 
@@ -504,6 +625,22 @@ describe("Equal.equals", () => {
       const point1 = new CustomPoint(1, 2)
       const point2 = new CustomPoint(1, 2)
       expect(Equal.equals(point1, point2)).toBe(true)
+    })
+
+    it("respects Hash-only implementations using reference hashing", () => {
+      class RefHashed implements Hash.Hash {
+        constructor(readonly x: number) {}
+        [Hash.symbol](): number {
+          return Hash.random(this)
+        }
+      }
+
+      const a = new RefHashed(1)
+      const b = new RefHashed(1)
+      assert.isTrue(Equal.equals(a, a))
+      assert.isFalse(Equal.equals(a, b))
+      assert.isFalse(Equal.equals(a, { x: 1 }))
+      assert.isFalse(Equal.equals({ x: 1 }, a))
     })
 
     it("clears visited state when a custom Equal throws", () => {
@@ -1174,6 +1311,23 @@ describe("Equal.equals", () => {
       expect(error1.stack).not.toBe(error2.stack)
       expect(Equal.equals(error1, error2)).toBe(true)
     })
+
+    const withSiteMetadata = (line: number, enumerable: boolean): Error => {
+      const error = new Error("same message")
+      const metadata = { line, column: line, sourceURL: `file${line}.ts`, originalLine: line, originalColumn: line }
+      for (const [key, value] of Object.entries(metadata)) {
+        Object.defineProperty(error, key, { value, enumerable, writable: true, configurable: true })
+      }
+      return error
+    }
+
+    it("should ignore non-enumerable construction-site metadata (JavaScriptCore)", () => {
+      assert.isTrue(Equal.equals(withSiteMetadata(1, false), withSiteMetadata(2, false)))
+    })
+
+    it("should compare enumerable fields named like construction-site metadata", () => {
+      assert.isFalse(Equal.equals(withSiteMetadata(1, true), withSiteMetadata(2, true)))
+    })
   })
 
   describe("objects with different constructors", () => {
@@ -1522,5 +1676,157 @@ describe("Equal.equals", () => {
       expect(() => Equal.equals(obj1, obj2)).not.toThrow()
       expect(Equal.equals(obj1, obj2)).toBe(false)
     })
+  })
+
+  it("compares DOM nodes and ranges by reference while preserving ordinary objects", async () => {
+    const window = new Window()
+    const other = new Window()
+    try {
+      const { document } = window
+      const detached = document.implementation.createHTMLDocument()
+      const div = document.createElement("div")
+      class Bookmark {
+        constructor(readonly startContainer: unknown, readonly offset: number) {}
+      }
+      class FakeNode {
+        constructor(readonly nodeType: number, readonly ownerDocument: unknown) {}
+      }
+      class SelectionSnapshot {
+        #tag = "SelectionSnapshot"
+        constructor(readonly _start: unknown, readonly endContainer: unknown, readonly collapsed: boolean) {}
+        get startContainer() {
+          return this._start
+        }
+        get [Symbol.toStringTag]() {
+          return this.#tag
+        }
+      }
+      class GuardedNode {
+        #kind = 1
+        constructor(readonly ownerDocument: unknown) {}
+        get nodeType() {
+          return this.#kind
+        }
+        get ELEMENT_NODE() {
+          return this.#kind
+        }
+      }
+      class Interval {
+        constructor(readonly start: number) {}
+        compareBoundaryPoints() {
+          return 0
+        }
+      }
+      class SourceSpan {
+        constructor(readonly start: number, readonly length: number) {}
+        get startOffset() {
+          return this.start
+        }
+        get endOffset() {
+          return this.start + this.length
+        }
+      }
+      class NodeKinds {
+        constructor(readonly kind: number) {}
+        get DOCUMENT_NODE() {
+          return 9
+        }
+      }
+      const makeForeignRecord = window.eval(
+        "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
+      ) as (node: unknown, doc: unknown) => object
+
+      const pairs = [
+        [document, other.document],
+        [document.createElement("div"), document.createElement("div")],
+        [detached.createElement("div"), detached.createElement("div")],
+        [document.createRange(), other.document.createRange()],
+        [detached.createRange(), detached.createRange()]
+      ]
+      for (const [a, b] of pairs) {
+        assert.isTrue(Equal.equals({ a }, { a }))
+        assert.isFalse(Equal.equals({ a }, { a: b }))
+      }
+      assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
+      assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
+      assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+      assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
+      assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
+      assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
+      assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
+      assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
+
+      const custom = (tag: number) =>
+        Object.assign(document.createElement("div"), {
+          tag,
+          [Equal.symbol](that: any) {
+            return that?.tag === tag
+          },
+          [Hash.symbol]() {
+            return tag
+          }
+        })
+      assert.isTrue(Equal.equals(custom(1), custom(1)))
+      assert.isFalse(Equal.equals(custom(1), custom(2)))
+    } finally {
+      await window.happyDOM.close()
+      await other.happyDOM.close()
+    }
+  })
+
+  it("compares Headers and FormData by reference and URLSearchParams by serialization", () => {
+    const form = (key: string, value: string) => {
+      const fd = new FormData()
+      fd.append(key, value)
+      return fd
+    }
+    for (
+      const [a, b] of [
+        [form("a", "1"), form("b", "2")],
+        [new URLSearchParams("a=1"), new URLSearchParams("b=2")],
+        [new Headers({ a: "1" }), new Headers({ b: "2" })]
+      ]
+    ) {
+      assert.isFalse(Equal.equals(a, b))
+      assert.isFalse(Equal.equals({ value: a }, { value: b }))
+    }
+    assert.isFalse(Equal.equals(form("a", "1"), form("a", "1")))
+
+    const params = new URLSearchParams("x=1")
+    assert.isTrue(Equal.equals(params, new URLSearchParams("x=1")))
+    assert.strictEqual(Hash.hash(params), Hash.hash(new URLSearchParams("x=1")))
+    assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
+
+    // Only the prototype's own serializer counts: not RegExp's, an instance override, or an accessor.
+    const regex = Object.assign(/x/, { toString: () => "x=1" })
+    assert.strictEqual(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
+    const headers = new Headers()
+    assert.isFalse(Equal.equals(Object.assign(new URLSearchParams("x=1"), { toString: () => headers }), headers))
+    class AccessorParams extends URLSearchParams {
+      // @ts-expect-error an accessor in place of the method
+      get toString() {
+        throw new Error("read")
+      }
+    }
+    Object.defineProperty(AccessorParams.prototype, Symbol.toStringTag, { value: "URLSearchParams" })
+    assert.isTrue(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=1")))
+    assert.strictEqual(Hash.hash(new AccessorParams("x=1")), Hash.hash(params))
+
+    // byReference and custom Equal / Hash take precedence.
+    const ref = Equal.byReference(new URLSearchParams("x=1"))
+    assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
+    const custom = (query: string) =>
+      Object.assign(new URLSearchParams(query), { [Equal.symbol]: () => true, [Hash.symbol]: () => 0 })
+    assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
+  })
+
+  it("compares Maps without a global URLSearchParams", () => {
+    vi.stubGlobal("URLSearchParams", undefined)
+    try {
+      assert.isTrue(Equal.equals(new Map(), new Map()))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

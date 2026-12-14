@@ -20,6 +20,7 @@ import * as Data from "../Data.ts"
 import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Base64 from "../encoding/Base64.ts"
 import * as ErrorReporter from "../ErrorReporter.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
@@ -31,6 +32,7 @@ import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import * as HttpTraceContext from "../http/HttpTraceContext.ts"
 import type * as JsonSchema from "../JsonSchema.ts"
+import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -94,6 +96,8 @@ import type {
   ReadResourceResult,
   ServerCapabilities
 } from "./McpSchema.ts"
+import * as AiPrompt from "./Prompt.ts"
+import * as Skill from "./Skill.ts"
 import * as Tool from "./Tool.ts"
 import * as Toolkit from "./Toolkit.ts"
 
@@ -106,21 +110,30 @@ interface QueuedServerNotification {
   readonly delivered: Deferred.Deferred<void>
   readonly requestContext?: McpRequestContext["Service"] | undefined
   readonly requestHeaders?: Headers.Headers | undefined
+  readonly requestLiveness?: { active: boolean } | undefined
 }
 
-const internalState = new WeakMap<object, {
+// An enumerable symbol lets object spread and `Object.create` wrappers share state.
+const stateKey = Symbol()
+interface ServerState {
   readonly core: McpCore.McpCore
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
   readonly notifications: Queue.Dequeue<QueuedServerNotification>
   readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
-}>()
+}
+type WithState = McpServer["Service"] & { [stateKey]: ServerState }
+const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
 
 // Request-scoped HTTP servers deliver a request's own notifications through
 // that request's server instead of the shared notification queue.
 const RequestNotificationQueue = Context.Reference<Queue.Queue<QueuedServerNotification> | undefined>(
   "effect/ai/McpServer/RequestNotificationQueue",
+  { defaultValue: () => undefined }
+)
+const RequestLiveness = Context.Reference<{ active: boolean } | undefined>(
+  "effect/ai/McpServer/RequestLiveness",
   { defaultValue: () => undefined }
 )
 // Progress and logs belong to the request that emitted them.
@@ -190,14 +203,27 @@ const requestServiceKeys = new Set<string>([
   Tracer.ParentSpan.key
 ])
 
-const omitRequestServices = <Services>(context: Context.Context<Services>): Context.Context<Services> => {
-  const services = new Map<string, any>()
-  for (const [key, value] of context.mapUnsafe) {
-    if (!requestServiceKeys.has(key) && !key.startsWith(middlewareKeyPrefix)) {
-      services.set(key, value)
+// A registration's services without request services, and its middleware.
+// Contexts are immutable, so this is derived once per context: every tool of a
+// toolkit registers from one context that holds all of the toolkit's handlers.
+const preparedContexts = new WeakMap<Context.Context<never>, {
+  readonly services: Context.Context<never>
+  readonly localMiddleware: ReadonlyArray<AnyMiddlewareFn>
+}>()
+
+const prepareContext = (context: Context.Context<never>) => {
+  let prepared = preparedContexts.get(context)
+  if (prepared === undefined) {
+    const services = new Map<string, any>()
+    for (const [key, value] of context.mapUnsafe) {
+      if (!requestServiceKeys.has(key) && !key.startsWith(middlewareKeyPrefix)) {
+        services.set(key, value)
+      }
     }
+    prepared = { services: Context.makeUnsafe(services), localMiddleware: getMiddleware(context) }
+    preparedContexts.set(context, prepared)
   }
-  return Context.makeUnsafe(services)
+  return prepared
 }
 
 const provideInvocationContext = <A, E, R>(
@@ -334,14 +360,16 @@ export type MiddlewareMethod =
  * resource template being completed. For `skills/get` it is the URI of the
  * skill's `SKILL.md`. `payload` holds the request parameters.
  *
- * On list requests, middleware runs only when it wraps a {@link visibility},
- * once for each registration it wraps. `target` is then the tool name, the
- * resource URI, the URI template or the prompt name of that registration, and
- * `payload` is `undefined`. `skills/list` and `resources/directory/read` are
- * list requests whose `target` is the `SKILL.md` URI of each skill; a
- * directory read checks only the skills that have the directory. A skill's
- * files are resources, checked as `resources/list` and `resources/read` with
- * their own URIs.
+ * On list requests, middleware runs when it wraps a {@link visibility} (once
+ * per registration) or a {@link toolSource}. For visibility checks, `target`
+ * is the tool name, resource URI, URI template, or prompt name, and `payload`
+ * is `undefined`. For a tool source's `list`, non-visibility middleware runs
+ * once with `target: ""` and `payload: undefined`, then visibility checks and
+ * the middleware outside them run per returned tool. `skills/list` and
+ * `resources/directory/read` are list requests whose `target` is the
+ * `SKILL.md` URI of each skill; a directory read checks only the skills that
+ * have the directory. A skill's files are resources, checked as
+ * `resources/list` and `resources/read` with their own URIs.
  *
  * `headers` are the HTTP request headers. They are empty on stdio, on custom
  * transports and for in-process calls. `sessionId` is the `Mcp-Session-Id`
@@ -439,7 +467,8 @@ export interface Middleware<Config extends MiddlewareConfig> {
  * Local middleware runs inside global middleware, and middleware provided both
  * locally and globally runs once. Middleware never runs for `initialize`. It
  * runs for list requests only when it wraps a {@link visibility}, so that the
- * visibility check can read the services it provides.
+ * visibility check can read the services it provides, or when it is provided
+ * to a {@link toolSource}, around its `list`.
  *
  * **Example** (Resolving the current user per request)
  *
@@ -558,7 +587,9 @@ export declare namespace middleware {
  * On a list request, the check and the middleware outside the innermost
  * visibility run once for each registration. Middleware inside it does not
  * run. A failure of that middleware or of a check fails the whole list
- * request. It never hides a registration.
+ * request. It never hides a registration. For a {@link toolSource} they run
+ * once for each tool its `list` returns, after all of its other middleware
+ * has run once around `list`.
  *
  * Unlike `EnabledWhen`, a visibility runs the middleware around it on list
  * requests, and middleware sees requests for hidden registrations.
@@ -645,9 +676,10 @@ export declare namespace visibility {
 
 type AnyVisibilityCheck = visibility.Check<any, any>
 
-// Raised by a visibility gate. It is left out of the types because `makeInvoke`
-// replaces it with the not-found error of the request. It still has the shape
-// of an MCP error, since middleware outside the gate sees it as one.
+// Raised by a visibility gate, and by a tool source that does not know a tool.
+// It is left out of the types because `makeInvoke` replaces it with the
+// not-found error of the request. It still has the shape of an MCP error,
+// since the middleware around it sees it as one.
 class Hidden extends Data.TaggedError("effect/ai/McpServer/Hidden")<{
   readonly code: number
   readonly message: string
@@ -715,7 +747,7 @@ class MiddlewareImpl {
         yield* Effect.context<never>(),
         contextKey as any
       )!
-      const { globalMiddleware } = internalState.get(yield* McpServer)!
+      const { globalMiddleware } = serverState(yield* McpServer)
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           globalMiddleware.push(...stack)
@@ -908,8 +940,13 @@ const makeInvoke = (
   context: Context.Context<never> | undefined,
   globalMiddleware: ReadonlyArray<AnyMiddlewareFn>
 ) => {
-  const services = context === undefined ? Context.empty() : omitRequestServices(context)
-  const localMiddleware = context === undefined ? [] : getMiddleware(context)
+  const { localMiddleware, services } = context === undefined
+    ? { services: Context.empty(), localMiddleware: [] }
+    : prepareContext(context)
+  const provideServices = <A, E>(handler: Effect.Effect<A, E, any>): Effect.Effect<A, E, any> =>
+    services.mapUnsafe.size === 0
+      ? handler
+      : Effect.updateContext(handler, (context: Context.Context<any>) => Context.merge(services, context))
   const invoke = <A, E, M extends CallMethod>(
     handler: Effect.Effect<A, E, any>,
     invocation: McpCore.McpInvocation,
@@ -920,15 +957,27 @@ const makeInvoke = (
     }
   ): Effect.Effect<A, E | NotFoundErrors[M] | McpCore.RequestRejected> =>
     runMiddleware(
-      services.mapUnsafe.size === 0
-        ? handler
-        : Effect.updateContext(handler, (context: Context.Context<any>) => Context.merge(services, context)),
+      provideServices(handler),
       middlewareStack(localMiddleware, globalMiddleware),
       invocation,
       request
     ).pipe(
       catchHidden(() => Effect.fail(notFound(request.method, request.target) as NotFoundErrors[M]))
     ) as Effect.Effect<A, E | NotFoundErrors[M] | McpCore.RequestRejected>
+  // Runs a tool source's `list` inside non-visibility middleware; visibility
+  // gates check each returned tool by name instead of an empty target.
+  const invokeList = <A>(
+    handler: Effect.Effect<A, McpErrorBase, any>,
+    invocation: McpCore.McpInvocation
+  ): Effect.Effect<A, McpCore.RequestRejected> =>
+    runMiddleware(
+      provideServices(handler),
+      middlewareStack(localMiddleware, globalMiddleware).filter((fn) => !gates.has(fn)),
+      invocation,
+      { method: "tools/list", target: "", payload: undefined }
+    ).pipe(
+      Effect.catch((error) => error instanceof McpCore.RequestRejected ? Effect.fail(error) : rejectWith(error))
+    )
   // On list requests only the middleware outside the innermost visibility runs.
   const visible = (method: ListMethod, target: string): McpCore.Visible => (invocation) => {
     const middleware = middlewareStack(localMiddleware, globalMiddleware)
@@ -942,7 +991,7 @@ const makeInvoke = (
         catchHidden(() => Effect.succeed(false))
       )
   }
-  return { invoke, visible }
+  return { invoke, invokeList, visible }
 }
 
 // Applies the `EnabledWhen` annotation of a registration.
@@ -958,6 +1007,40 @@ const isEnabled = (annotations: Context.Context<never>) => {
 
 const rejectedError = (rejected: McpCore.RequestRejected) => Effect.fail(rejected.error)
 
+const withAnnotationTitle = (tool: McpTool): McpTool => {
+  const title = tool.title ?? tool.annotations?.title
+  // Reuse a validated descriptor whose title is already resolved.
+  return tool instanceof McpTool && title === tool.title
+    ? tool
+    : new McpTool({ ...tool, title })
+}
+
+const toolOutcome = (
+  self: Effect.Effect<
+    CallToolResult | McpSchema.InputRequired,
+    InternalError | InvalidParams | McpCore.ToolNotFound | McpCore.RequestRejected
+  >,
+  name: string,
+  invocation: McpCore.McpInvocation
+): Effect.Effect<McpCore.OperationOutcome<CallToolResult>, McpCore.ToolError> =>
+  self.pipe(
+    Effect.catchTags({
+      InternalError: (error) => Effect.fail(new McpCore.ToolExecutionError({ name, message: error.message })),
+      InvalidParams: (error) =>
+        Effect.fail(
+          new (invocation.requestContext.requestState === undefined &&
+              invocation.requestContext.inputResponses === undefined
+            ? McpCore.InvalidToolInput
+            : McpCore.InvalidToolContinuation)({ name, message: error.message })
+        )
+    }),
+    Effect.map((result) =>
+      Predicate.isTagged(result, "InputRequired")
+        ? McpCore.OperationOutcome.InputRequired(result)
+        : McpCore.OperationOutcome.Complete(result)
+    )
+  )
+
 /**
  * Service that stores and serves an MCP server's registered tools, resources,
  * prompts, completions, and outgoing notifications.
@@ -966,6 +1049,10 @@ const rejectedError = (rejected: McpCore.RequestRejected) => Effect.fail(rejecte
  *
  * Handlers use this service to register capabilities and resolve incoming MCP
  * requests.
+ *
+ * Wrap this service with object spread or `Object.create` to override `addTool`
+ * or `addToolSource`. Toolkit and tool source registration call these members.
+ * Global middleware, skills, and transports use the wrapped server's shared state.
  *
  * @stability unstable
  * @category services
@@ -993,6 +1080,11 @@ export class McpServer extends Context.Service<McpServer, {
       McpRequestContext
     >
   }) => Effect.Effect<void>
+  readonly addToolSource: (
+    options: ToolSourceOptions<McpRequestContext, McpRequestContext> & {
+      readonly services?: Context.Context<never> | undefined
+    }
+  ) => Effect.Effect<void>
   readonly callTool: (
     requests: typeof CallTool.payloadSchema.Type
   ) => Effect.Effect<CallToolResult, McpErrorBase | InternalError | InvalidParams, McpServerClient>
@@ -1079,6 +1171,7 @@ export class McpServer extends Context.Service<McpServer, {
    */
   static readonly make = Effect.gen(function*() {
     const internalCore = yield* McpCore.make
+    const toolIndex = new Map<string, number>()
     const tools = Arr.empty<{
       readonly tool: McpTool
       readonly annotations: Context.Context<never>
@@ -1119,6 +1212,7 @@ export class McpServer extends Context.Service<McpServer, {
             const queued: QueuedServerNotification = {
               notification,
               delivered,
+              requestLiveness: Context.get(fiber.context, RequestLiveness),
               requestContext: Context.getOrUndefined(fiber.context, McpRequestContext),
               requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
             }
@@ -1201,7 +1295,7 @@ export class McpServer extends Context.Service<McpServer, {
         })
         return notifications.client["notifications/resources/list_changed"]({})
       })
-    const service = McpServer.of({
+    const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
         withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
@@ -1221,50 +1315,53 @@ export class McpServer extends Context.Service<McpServer, {
         return tools
       },
       addTool: Effect.fnUntraced(function*(options) {
-        const existingIndex = tools.findIndex(({ tool }) => tool.name === options.tool.name)
-        if (existingIndex === -1) {
+        const existingIndex = toolIndex.get(options.tool.name)
+        if (existingIndex === undefined) {
+          toolIndex.set(options.tool.name, tools.length)
           tools.push(options)
         } else {
           tools[existingIndex] = options
         }
         const { invoke, visible } = makeInvoke(options.services, globalMiddleware)
         yield* internalCore.tools.register({
-          descriptor: new McpTool({
-            ...options.tool,
-            title: options.tool.title ?? options.tool.annotations?.title
-          }),
+          descriptor: withAnnotationTitle(options.tool),
           visible: visible("tools/list", options.tool.name),
           isVisible: isEnabled(options.annotations),
-          handle: (call, invocation) =>
-            invoke(options.handle(call.arguments), invocation, {
-              method: "tools/call",
-              target: call.name,
-              payload: call
-            }).pipe(
-              Effect.catchTags({
-                InternalError: (error) =>
-                  Effect.fail(
-                    new McpCore.ToolExecutionError({
-                      name: options.tool.name,
-                      message: error.message
-                    })
-                  ),
-                InvalidParams: (error) =>
-                  Effect.fail(
-                    new (invocation.requestContext.requestState === undefined &&
-                        invocation.requestContext.inputResponses === undefined
-                      ? McpCore.InvalidToolInput
-                      : McpCore.InvalidToolContinuation)({
-                      name: options.tool.name,
-                      message: error.message
-                    })
-                  )
+          handle: (call, invocation, beforeHandle) =>
+            toolOutcome(
+              invoke(Effect.andThen(beforeHandle, () => options.handle(call.arguments)), invocation, {
+                method: "tools/call",
+                target: call.name,
+                payload: call
               }),
-              Effect.map((result) =>
-                Predicate.isTagged(result, "InputRequired")
-                  ? McpCore.OperationOutcome.InputRequired(result)
-                  : McpCore.OperationOutcome.Complete(result)
-              )
+              options.tool.name,
+              invocation
+            )
+        })
+        yield* notifications.client["notifications/tools/list_changed"]({})
+      }),
+      addToolSource: Effect.fnUntraced(function*(options) {
+        const { invoke, invokeList, visible } = makeInvoke(options.services, globalMiddleware)
+        yield* internalCore.tools.registerSource({
+          owns: options.owns ?? (() => true),
+          list: (invocation) =>
+            invokeList(options.list, invocation).pipe(
+              Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
+              Effect.map(Arr.map(withAnnotationTitle))
+            ),
+          handle: (call, invocation) =>
+            toolOutcome(
+              invoke(
+                Effect.catchTag(
+                  Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
+                  "NoSuchElementError",
+                  () => failHidden
+                ),
+                invocation,
+                { method: "tools/call", target: call.name, payload: call }
+              ),
+              call.name,
+              invocation
             )
         })
         yield* notifications.client["notifications/tools/list_changed"]({})
@@ -1450,16 +1547,16 @@ export class McpServer extends Context.Service<McpServer, {
             hasMore: result.hasMore
           }
         }
-      })
-    })
-    internalState.set(service, {
-      core: internalCore,
-      addSkillFile: (options) => addResource(options, false),
-      notifications: notificationsQueue,
-      notificationDelivery,
-      globalMiddleware
-    })
-    return service
+      }),
+      [stateKey]: {
+        core: internalCore,
+        addSkillFile: (options) => addResource(options, false),
+        notifications: notificationsQueue,
+        notificationDelivery,
+        globalMiddleware
+      }
+    }
+    return McpServer.of(service)
   })
 
   /**
@@ -1487,6 +1584,7 @@ const requestKey = (requestId: string | number): string => `${typeof requestId}:
 interface ActiveRequest {
   readonly requestId: RpcMessage.RequestId
   readonly prepared: McpRuntime.PreparedRequest
+  readonly liveness: { active: boolean }
   readonly cancelled: boolean
   readonly httpPost: { expected: number } | undefined
 }
@@ -1513,6 +1611,7 @@ const requestSpanOptions = (
     readonly networkTransport: string | undefined
     readonly sessionId: string | undefined
     readonly recordToolArguments: boolean
+    readonly server: McpServer["Service"]
   }
 ): Tracer.SpanOptionsNoTrace & { readonly name: string } => {
   const params = Predicate.isReadonlyObject(request.payload)
@@ -1529,18 +1628,20 @@ const requestSpanOptions = (
   switch (method) {
     case "tools/call": {
       attributes["gen_ai.operation.name"] = "execute_tool"
-      if (typeof params?.name === "string") {
-        target = params.name
+      const registered = options.server.tools.find(({ tool }) => tool.name === params?.name)
+      if (registered !== undefined) {
+        target = registered.tool.name
         attributes["gen_ai.tool.name"] = target
-      }
-      if (options.recordToolArguments && params?.arguments !== undefined) {
-        attributes["gen_ai.tool.call.arguments"] = Toolkit.stringifyToolArguments(params.arguments)
+        if (options.recordToolArguments && params?.arguments !== undefined) {
+          attributes["gen_ai.tool.call.arguments"] = Toolkit.stringifyToolArguments(params.arguments)
+        }
       }
       break
     }
     case "prompts/get": {
-      if (typeof params?.name === "string") {
-        target = params.name
+      const registered = options.server.prompts.find(({ prompt }) => prompt.name === params?.name)
+      if (registered !== undefined) {
+        target = registered.prompt.name
         attributes["gen_ai.prompt.name"] = target
       }
       break
@@ -1548,8 +1649,9 @@ const requestSpanOptions = (
     case "resources/read":
     case "resources/subscribe":
     case "resources/unsubscribe": {
-      // Resource URIs can be unbounded and sensitive, so they stay out of the span name.
-      if (typeof params?.uri === "string") attributes["mcp.resource.uri"] = params.uri
+      // Resource URIs stay out of span names; only registered static URIs are bounded enough to record.
+      const registered = options.server.resources.find(({ resource }) => resource.uri === params?.uri)
+      if (registered !== undefined) attributes["mcp.resource.uri"] = registered.resource.uri
       break
     }
   }
@@ -1698,11 +1800,12 @@ const normalizeCacheHints = (
  *
  * Each request handled by the server runs in a server span that follows the
  * OpenTelemetry MCP semantic conventions. Spans are named after the JSON-RPC
- * method, with the tool or prompt name appended for `tools/call` and
- * `prompts/get` (for example `tools/call get_weather`). A W3C `traceparent` in
- * `params._meta` becomes the span's parent, and the transport span (such as
- * the HTTP server span) is linked. Tool arguments are recorded only when
- * `Toolkit.RecordToolArguments` is `true`.
+ * method, with the tool or prompt name appended for registered `tools/call`
+ * and `prompts/get` targets (for example `tools/call get_weather`).
+ * `mcp.resource.uri` is recorded only for registered static resources. A W3C
+ * `traceparent` in `params._meta` becomes the span's parent, and the transport
+ * span (such as the HTTP server span) is linked. Tool arguments are recorded
+ * only for registered tools when `Toolkit.RecordToolArguments` is `true`.
  *
  * @stability unstable
  * @category running
@@ -1781,7 +1884,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
         sessionId: isHttp
           ? Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers[MCP_SESSION_ID_HEADER]
           : undefined,
-        recordToolArguments: fiber.getRef(Toolkit.RecordToolArguments)
+        recordToolArguments: fiber.getRef(Toolkit.RecordToolArguments),
+        server
       })
       const ambientParent = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
       return Effect.flatMap(
@@ -1808,8 +1912,12 @@ const runWithRuntime = Effect.fnUntraced(function*(
     sessionHeaders: Headers.Headers | undefined
   }>()
   const activeRequests = new Map<number, Map<string, ActiveRequest>>()
+  // Stdio has a single client whose session ends with stdin, so one latch is
+  // enough; built-in subscriptions complete on it while finite requests drain.
+  const stdioEnd = transport === "stdio" ? Latch.makeUnsafe() : undefined
   const reverseRequestClients = new Map<string, Array<McpClientKey>>()
   const disconnectClient = (clientId: number) => {
+    for (const request of activeRequests.get(clientId)?.values() ?? []) request.liveness.active = false
     activeRequests.delete(clientId)
     clientStates.delete(clientId)
     runtime.disconnect(clientId)
@@ -1872,6 +1980,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     if (request === undefined) {
       return false
     }
+    request.liveness.active = false
     requests!.set(key, { ...request, cancelled: true })
     return true
   }
@@ -1893,13 +2002,16 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     })
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
-  const { core, notificationDelivery, notifications } = internalState.get(server)!
+  // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
+  let stdioStopped = false
+  const { core, notificationDelivery, notifications } = serverState(server)
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
     getListChangeRevision: () => notificationDelivery.listChangeRevision,
     ...(!protocol.supportsNotifications || options.allowSubscriptions === false ? {} : {
       sendNotification,
+      awaitClientEnd: stdioEnd?.await,
       markSubscriptionCancelled: (clientId: number, requestId: RpcMessage.RequestId) =>
         Effect.sync(() => {
           cancelRequest(clientId, requestId)
@@ -1960,8 +2072,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
   })
 
   const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, rpc }) => {
-    const session = runtime.resolveRequest(client.id, headers)
     const isInitialize = rpc._tag.endsWith("/initialize")
+    const session = isInitialize ? undefined : runtime.resolveRequest(client.id, headers)
     if (!isInitialize && !session) {
       const fiber = Fiber.getCurrent()!
       appendPreResponseHandlerUnsafe(
@@ -2039,12 +2151,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
         const requests = activeRequests.get(clientId)
         const key = requestKey(response.requestId)
         const active = requests?.get(key)
+        if (active !== undefined) active.liveness.active = false
         if (requests !== undefined && requests.delete(key) && requests.size === 0) {
           activeRequests.delete(clientId)
         }
-        if (active?.cancelled === true) {
+        if (
+          active?.cancelled === true ||
+          (stdioStopped && response.exit._tag === "Failure" && response.exit.cause.length > 0 &&
+            response.exit.cause.every((failure) => failure._tag === "Interrupt"))
+        ) {
           if (transport === "custom") return Effect.void
-          if (active.httpPost !== undefined) active.httpPost.expected--
+          if (active?.httpPost !== undefined) active.httpPost.expected--
           cancelledResponses.set(response, response.requestId)
           return protocol.send(clientId, response)
         }
@@ -2176,14 +2293,17 @@ const runWithRuntime = Effect.fnUntraced(function*(
                       if (session === undefined) {
                         return
                       }
-                      // Each HTTP POST has its own transport ID, but cancellation belongs to the session.
-                      const owner = Array.from(activeRequests).find(([, requests]) =>
-                        requests.get(key)?.prepared.binding === session
-                      )
-                      if (owner === undefined) {
-                        return
+                      // Each HTTP POST has its own transport ID, but cancellation belongs to the
+                      // session. Without sessions it only reaches requests in its own POST.
+                      if (runtime.httpSessions) {
+                        const owner = Array.from(activeRequests).find(([, requests]) =>
+                          requests.get(key)?.prepared.binding === session
+                        )
+                        if (owner === undefined) {
+                          return
+                        }
+                        ownerClientId = owner[0]
                       }
-                      ownerClientId = owner[0]
                     }
                     if (!cancelRequest(ownerClientId, cancellation.requestId)) {
                       return
@@ -2198,6 +2318,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
                     ? handler.handler(payload, {
                       rpc,
                       requestId: RpcMessage.RequestId(request.id),
+                      remoteParentSpan: undefined,
                       client: new Rpc.ServerClient(clientId),
                       headers
                     }) as any as Effect.Effect<void>
@@ -2223,17 +2344,19 @@ const runWithRuntime = Effect.fnUntraced(function*(
                   ? Effect.void
                   : sendRequestError(clientId, request.id, new InvalidParams({ message: "Invalid method parameters" }))
               }
+              const liveness = { active: true }
               if (request.isNotification !== true) {
                 const requests = activeRequests.get(clientId) ?? new Map<string, ActiveRequest>()
                 requests.set(requestKey(request.id), {
                   requestId: RpcMessage.RequestId(request.id),
                   prepared,
+                  liveness,
                   cancelled: false,
                   httpPost: httpRequest === undefined ? undefined : httpPostResponses.get(httpRequest)
                 })
                 activeRequests.set(clientId, requests)
               }
-              const handled = f(clientId, routedRequest)
+              const handled = Effect.provideService(f(clientId, routedRequest), RequestLiveness, liveness)
               return yield* prepared.requestContext === undefined
                 ? handled
                 : Effect.provideService(handled, McpRequestContext, prepared.requestContext)
@@ -2257,6 +2380,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
             return f(clientId, request)
           case "Eof":
             if (!isHttp) {
+              stdioEnd?.openUnsafe()
               disconnectClient(clientId)
             }
             return f(clientId, request)
@@ -2268,7 +2392,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
             const requestId = request._tag === "Exit"
               ? requestKey(request.requestId)
               : undefined
-            const session = isHttp
+            // Only a session ties an HTTP reply to a reverse request sent from another POST.
+            const session = isHttp && runtime.httpSessions
               ? runtime.resolveRequest(
                 clientId,
                 Context.getUnsafe(Fiber.getCurrent()!.context, HttpServerRequest.HttpServerRequest).headers
@@ -2304,7 +2429,9 @@ const runWithRuntime = Effect.fnUntraced(function*(
             )
           }
         }
-      })
+      }).pipe(Effect.ensuring(Effect.sync(() => {
+        stdioStopped = transport === "stdio"
+      })))
     }
   })
   if (isHttp) {
@@ -2425,6 +2552,12 @@ const runWithRuntime = Effect.fnUntraced(function*(
             return
           }
           const encoded = yield* selectedProtocol.payloadCodecs(rpc).encode(projected.payload)
+          // Projection and encoding can suspend after the request has ended.
+          if (notification._tag === "Progress") {
+            // The disconnect hook may still be scheduled when an interrupted handler resumes delivery.
+            if (!(yield* patchedProtocol.clientIds).has(clientId)) return
+            if (queued.requestLiveness?.active === false) return
+          }
           yield* patchedProtocol.send(clientId, {
             _tag: "Request",
             id: "",
@@ -2455,6 +2588,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
   return yield* RpcServer.make(runtime.clientRpcs, {
     disableTracing: true,
     disableFatalDefects: true,
+    onDisconnect: (clientId) => Effect.sync(() => disconnectClient(clientId)),
     // Wrapped so `RpcServer.make` infers the group's rpcs from `clientRpcs`
     // rather than from `traceRequest`'s parameter type.
     onRequest: (effect, request) => traceRequest(effect, request)
@@ -2513,6 +2647,9 @@ type RegistrationServices<RR> = Exclude<McpRequest.Without<RR>, McpServer>
  * The returned layer forks `run(options)` in the layer scope and merges
  * `McpServer.layer`, so registration layers can use the `McpServer` service
  * while the server is running.
+ *
+ * Core lists return one complete page; supplying a cursor, including an empty
+ * string, fails with `InvalidParams`.
  *
  * Pass registration layers as `registrations` to build them before the server
  * reads its first request. The transport discharges the request-level
@@ -2602,6 +2739,26 @@ const layerWithRuntime = (options: {
  * dependencies it supplies (see `ProvidedServices`); any other `McpRequest`
  * marker stays in the layer's requirements and must be met by MCP middleware.
  *
+ * Each call builds its own `RpcServer.Protocol`, so several stdio servers can
+ * live in one layer graph as long as each is provided its own `Stdio`. They
+ * still share the memoized `McpServer` registry.
+ *
+ * `onStdinEnd` controls shutdown when the client closes stdin. With
+ * `"drain"`, the default, active requests run to completion and their
+ * responses are written before the server exits. With `"interrupt"`, queued
+ * output is flushed and stdout closes, then the server stops and interrupts
+ * active requests, including tool handlers. Shutdown waits for their
+ * finalizers without sending further responses or remote cancellation
+ * notifications. Cleanup belongs in handler finalizers or the layer scope;
+ * stopping the server does not report a client disconnect. In either mode,
+ * stopping the server abandons the requests it interrupts without replying.
+ *
+ * **Gotchas**
+ *
+ * With the default `"drain"`, a tool handler that never completes keeps the
+ * process alive after the client closes stdin. Use `onStdinEnd: "interrupt"`
+ * to stop the server when the client goes away.
+ *
  * @see {@link layer} for running over an existing `RpcServer.Protocol`
  * @see {@link layerHttp} for the single-endpoint HTTP transport
  *
@@ -2625,6 +2782,7 @@ export const layerStdio = <
   readonly extensions?: ServerExtensions | undefined
   readonly cacheHints?: CacheHints | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
+  readonly onStdinEnd?: "drain" | "interrupt" | undefined
 }): Layer.Layer<
   McpServer | McpRequest.From<"Requires", ProvidedServices<Protocols>>,
   Cause.IllegalArgumentError | RE,
@@ -2634,7 +2792,7 @@ export const layerStdio = <
 > =>
   layerWithRuntime(options, "stdio").pipe(
     Layer.provide(McpRuntime.layer(options.protocols)),
-    Layer.provide(RpcServer.layerProtocolStdio),
+    Layer.provide(RpcServer.layerProtocolStdio({ onStdinEnd: options.onStdinEnd })),
     Layer.provide(Layer.succeed(
       RpcSerialization.RpcSerialization,
       mcpStdioSerialization(options.protocols)
@@ -2651,9 +2809,10 @@ const mcpStdioSerialization = (
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
-    makeUnsafe: () => {
-      const frames = RpcSerialization.ndjson.makeUnsafe()
-      const parser = serialization.makeUnsafe()
+    supportsControlMessages: serialization.supportsControlMessages,
+    makeUnsafe: (options) => {
+      const frames = RpcSerialization.ndjson.makeUnsafe(options)
+      const parser = serialization.makeUnsafe(options)
       let selectedProtocol: McpProtocol.ProtocolAdapter | undefined
       return {
         decode: (data) => {
@@ -2732,6 +2891,27 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
+ * Set `sessionMode: "stateless"` to serve legacy protocols without sessions,
+ * so consecutive POSTs may reach different processes. `initialize` returns no
+ * `Mcp-Session-Id` and advertises neither `logging` nor list changes. Later
+ * POSTs use the version in `MCP-Protocol-Version`, or `2025-03-26` when the
+ * header is absent (a `400` if that version is not configured, which affects
+ * `v2024_11_05` clients). Handlers see empty client capabilities and unknown
+ * client info, so legacy reverse requests fail as unsupported. Log and
+ * list-change notifications are not sent, `logging/setLevel` and resource
+ * subscriptions return Method not found, a cancellation only reaches requests
+ * in its own POST, requests carrying `Mcp-Session-Id` get `404`, and DELETE
+ * returns `405`. `v2026_07_28` is unaffected.
+ *
+ * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
+ * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
+ * recently used idle sessions to make room. Requests with evicted ids receive `404`.
+ * Active POSTs protect their sessions until the response stream ends, including
+ * initialize responses. If no idle sessions remain, initialization can exceed
+ * the limit. Later `initialize` calls trim the surplus as sessions become idle.
+ * Numeric limits must be positive safe integers; other numbers fail layer
+ * construction with `IllegalArgumentError`.
+ *
  * Set `allowSubscriptions: false` to disable `v2026_07_28` subscriptions.
  * Discovery advertises `listChanged: false`, and `subscriptions/listen` returns
  * Method not found. Request-scoped progress and logs, legacy protocols, and
@@ -2751,7 +2931,7 @@ const mcpStdioSerialization = (
  * `layerHttp` always implements the single-endpoint Streamable HTTP topology.
  * Using `v2024_11_05` here is a custom compatibility transport for that
  * revision's schema. It does not implement the historical two-endpoint
- * HTTP+SSE transport, GET SSE, event resumption, or session expiry.
+ * HTTP+SSE transport, GET SSE, event resumption, or time-based session expiry.
  *
  * **Gotchas**
  *
@@ -2783,6 +2963,8 @@ export const layerHttp = <
   readonly cacheHints?: CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
+  readonly sessionMode?: "stateful" | "stateless" | undefined
+  readonly maxSessions?: number | "unbounded" | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
 }): Layer.Layer<
@@ -2792,7 +2974,7 @@ export const layerHttp = <
   | RegistrationServices<RR>
   | HttpRouter.Request.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols, true>>>
 > => {
-  const runtime = McpRuntime.layer(options.protocols)
+  const runtime = McpRuntime.layer(options.protocols, options)
   return layerWithRuntime(options, "http").pipe(
     Layer.provide(layerMcpProtocolHttp(options)),
     Layer.provide(runtime),
@@ -2812,10 +2994,12 @@ export const layerHttp = <
  *
  * Each POST runs its own server in the request scope, with no background
  * fiber, timer, or queue consumer left after the response body completes.
- * Only sessionless protocols such as `v2026_07_28` are accepted. Tools,
- * resources, prompts, completions, multi round-trip input requests, and the
- * request's own progress and log notifications are supported. Legacy reverse
- * requests through `McpServer.elicit` are not available.
+ * Tools, resources, prompts, completions, multi round-trip input requests, and
+ * the request's own progress notifications are supported, as are its log
+ * notifications for `v2026_07_28`. Legacy protocols are served as with
+ * `layerHttp` and `sessionMode: "stateless"`. Legacy reverse requests through
+ * `McpServer.elicit` typecheck but fail as unsupported, because the client's
+ * capabilities are unknown.
  *
  * Discovery advertises `listChanged: false`, `subscriptions/listen` returns
  * Method not found, and DELETE returns `405`. Request-scoped clients receive
@@ -2825,8 +3009,6 @@ export const layerHttp = <
  * subscriptions, or legacy reverse requests.
  *
  * HTTP admission, origin checks, and JSON-RPC errors follow `layerHttp`.
- * Configuring a sessionful protocol through an untyped caller fails layer
- * construction with `IllegalArgumentError`.
  *
  * Registrations passed as `registrations` are built once, before the routes
  * are added, and shared by every POST. Remaining `McpRequest` markers become
@@ -2839,9 +3021,7 @@ export const layerHttp = <
  * @since 4.0.0
  */
 export const layerHttpRequestScoped = <
-  const Protocols extends Arr.NonEmptyReadonlyArray<
-    McpProtocol.ProtocolAdapter<McpProtocol.ProtocolVersion, McpProtocol.StatelessRuntimeDescriptor>
-  >,
+  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
   RA = never,
   RE = never,
   RR = never
@@ -2867,15 +3047,9 @@ export const layerHttpRequestScoped = <
 > =>
   Layer.effectDiscard(Effect.gen(function*() {
     const runtime = yield* McpRuntime.ServerRuntime
-    const stateful = runtime.protocols.find((protocol) => protocol.runtime._tag === "Stateful")
-    if (stateful !== undefined) {
-      return yield* new Cause.IllegalArgumentError(
-        `McpServer.layerHttpRequestScoped does not support the sessionful MCP protocol ${stateful.protocolVersion}`
-      )
-    }
     const serverOptions = { ...options, cacheHints: yield* normalizeCacheHints(options.cacheHints) }
     const server = yield* McpServer
-    const { core, notificationDelivery } = internalState.get(server)!
+    const { core, notificationDelivery } = serverState(server)
     // Subscriptions are disabled, so handlers hold no per-request state and
     // read registrations from the shared core on every call. Request services
     // still take precedence over the layer context captured here.
@@ -2915,7 +3089,8 @@ export const layerHttpRequestScoped = <
   })).pipe(
     Layer.provide(options.registrations ?? Layer.empty),
     Layer.provideMerge(McpServer.layer),
-    Layer.provide(McpRuntime.layer(options.protocols))
+    // Nothing outlives the request, so legacy protocols are served without sessions.
+    Layer.provide(McpRuntime.layer(options.protocols, { sessionMode: "stateless" }))
   ) as any
 
 const layerMcpProtocolHttp = (options: {
@@ -2949,14 +3124,20 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
 ) {
   const runtime = yield* McpRuntime.ServerRuntime
   const router = yield* HttpRouter.HttpRouter
-  const allowSessionTermination = options.allowSessionTermination === true &&
-    runtime.protocols.some((protocol) => protocol.runtime._tag === "Stateful")
-  const forbidden = Effect.succeed(HttpServerResponse.empty({ status: 403 }))
-  const withAllowedOrigin = (
-    handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse>
+  const allowSessionTermination = options.allowSessionTermination === true && runtime.httpSessions
+  const unsupportedContentType = Effect.succeed(mcpTransportRejection(415, "Content-Type must be application/json"))
+  const notAcceptable = Effect.succeed(
+    mcpTransportRejection(406, "Accept header must include both application/json and text/event-stream")
+  )
+  const withAllowedOrigin = <R>(
+    handler: (
+      request: HttpServerRequest.HttpServerRequest
+    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
   ) =>
   (request: HttpServerRequest.HttpServerRequest) =>
-    isAllowedMcpOrigin(request, options.allowedOrigins) ? handler(request) : forbidden
+    isAllowedMcpOrigin(request, options.allowedOrigins)
+      ? handler(request)
+      : Effect.succeed(mcpTransportRejection(403, `Origin '${request.headers["origin"]}' is not allowed`))
   const methodNotAllowedResponse = Effect.succeed(HttpServerResponse.empty({
     status: 405,
     headers: { allow: allowSessionTermination ? "POST, DELETE" : "POST" }
@@ -2972,51 +3153,52 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
       ? withAllowedOrigin((request) => runtime.terminateHttpSession(request.headers))
       : methodNotAllowed
   )
-  yield* router.add("POST", options.path, (request) => {
-    if (!isAllowedMcpOrigin(request, options.allowedOrigins)) {
-      return Effect.succeed(HttpServerResponse.empty({ status: 403 }))
-    }
-    if (mcpMediaTypes(request.headers["content-type"])[0] !== "application/json") {
-      return Effect.succeed(HttpServerResponse.empty({ status: 415 }))
-    }
-    const accepted = mcpMediaTypes(request.headers["accept"])
-    if (!accepted.includes("application/json") || !accepted.includes("text/event-stream")) {
-      return Effect.succeed(HttpServerResponse.empty({ status: 406 }))
-    }
-    return Effect.gen(function*() {
-      const parsed = yield* Effect.result(
-        Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
-      )
-      const admission = runtime.admitHttp(request.headers, parsed)
-      if (admission._tag === "Rejected") {
-        return admission.response
+  yield* router.add(
+    "POST",
+    options.path,
+    withAllowedOrigin((request) => {
+      if (mcpMediaTypes(request.headers["content-type"])[0] !== "application/json") {
+        return unsupportedContentType
       }
-      const toResponse = (response: HttpServerResponse.HttpServerResponse) => {
-        // Completed responses may already contain notifications followed by the result.
-        const hasMultipleMessages = response.body._tag === "Uint8Array" &&
-          response.body.body.subarray(0, -1).includes(10)
-        return admission.isSubscription || response.body._tag === "Stream" || hasMultipleMessages
-          ? toServerSentEvents(response, admission.isSubscription)
-          : response
+      const accepted = mcpMediaTypes(request.headers["accept"])
+      if (!accepted.includes("application/json") || !accepted.includes("text/event-stream")) {
+        return notAcceptable
       }
-      if (admission.acknowledge) {
-        return yield* Effect.catchCause(
-          Effect.map(httpEffect, toResponse),
-          () => Effect.succeed(HttpServerResponse.empty({ status: 202 }))
+      return Effect.gen(function*() {
+        const parsed = yield* Effect.result(
+          Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
         )
-      }
-      return yield* Effect.flatMap(httpEffect, (response) => {
-        if (response.body._tag !== "Uint8Array" || response.body.body.length > 0) {
-          return Effect.succeed(toResponse(response))
+        const admission = yield* runtime.admitHttp(request, parsed)
+        if (admission._tag === "Rejected") {
+          return admission.response
         }
-        // Only fully cancelled request POSTs may return an empty SSE response.
-        // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#sending-messages-to-the-server
-        return httpPostResponses.get(request)?.expected === 0
-          ? Effect.succeed(HttpServerResponse.stream(Stream.empty, { contentType: "text/event-stream" }))
-          : Effect.die(new Error("MCP request ended without writing its response"))
+        const toResponse = (response: HttpServerResponse.HttpServerResponse) => {
+          // Completed responses may already contain notifications followed by the result.
+          const hasMultipleMessages = response.body._tag === "Uint8Array" &&
+            response.body.body.subarray(0, -1).includes(10)
+          return admission.isSubscription || response.body._tag === "Stream" || hasMultipleMessages
+            ? toServerSentEvents(response, admission.isSubscription)
+            : response
+        }
+        if (admission.acknowledge) {
+          return yield* Effect.catchCause(
+            Effect.map(httpEffect, toResponse),
+            () => Effect.succeed(HttpServerResponse.empty({ status: 202 }))
+          )
+        }
+        return yield* Effect.flatMap(httpEffect, (response) => {
+          if (response.body._tag !== "Uint8Array" || response.body.body.length > 0) {
+            return Effect.succeed(toResponse(response))
+          }
+          // Only fully cancelled request POSTs may return an empty SSE response.
+          // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#sending-messages-to-the-server
+          return httpPostResponses.get(request)?.expected === 0
+            ? Effect.succeed(HttpServerResponse.stream(Stream.empty, { contentType: "text/event-stream" }))
+            : Effect.die(new Error("MCP request ended without writing its response"))
+        })
       })
     })
-  })
+  )
 })
 
 const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() => {
@@ -3025,6 +3207,7 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
     contentType: serialization.contentType,
     includesFraming: true,
     codecFor: serialization.codecFor,
+    supportsControlMessages: serialization.supportsControlMessages,
     makeUnsafe: () => {
       const parser = serialization.makeUnsafe()
       return {
@@ -3039,32 +3222,14 @@ const mcpHttpSerialization: RpcSerialization.RpcSerialization["Service"] = (() =
   })
 })()
 
-const isEncodedMcpFailureCause = Schema.is(Schema.TaggedStruct("Cause", {
-  data: Schema.Tuple([Schema.TaggedStruct("Fail", {
-    error: Schema.toEncoded(McpSchema.McpError)
-  })])
-}))
-
-const normalizeMcpJsonRpcResponse = (response: unknown): unknown => {
-  if (Array.isArray(response)) {
-    return response.map(normalizeMcpJsonRpcResponse)
-  }
-  if (!Predicate.isReadonlyObject(response) || !Predicate.hasProperty(response, "error")) {
-    return response
-  }
-  return isEncodedMcpFailureCause(response.error)
-    ? { ...response, error: response.error.data[0].error }
-    : response
-}
-
 function mcpJsonRpcSerialization(options?: {
   readonly contentType?: string | undefined
 }): RpcSerialization.RpcSerialization["Service"] {
-  const serialization = RpcSerialization.jsonRpc({ ...options, controlMessages: false })
+  const serialization = RpcSerialization.jsonRpc({ ...options, strict: true })
   return RpcSerialization.RpcSerialization.of({
     ...serialization,
-    makeUnsafe: () => {
-      const parser = serialization.makeUnsafe()
+    makeUnsafe: (options) => {
+      const parser = serialization.makeUnsafe(options)
       const cancelledIds = new Set<string | number>()
       return {
         decode: parser.decode,
@@ -3078,23 +3243,18 @@ function mcpJsonRpcSerialization(options?: {
           }
           const encoded = parser.encode(response)
           if (typeof encoded !== "string") return encoded
-          if (cancelledIds.size === 0 && !encoded.includes("\"_tag\":\"Cause\"")) return encoded
-          let message: unknown = JSON.parse(encoded)
-          if (cancelledIds.size > 0) {
-            // Count cancelled completions toward the batch, but never write their responses.
-            // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
-            const keep = (message: unknown) =>
-              !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
-                (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
-            if (Array.isArray(message)) {
-              const remaining = message.filter(keep)
-              if (remaining.length === 0) return undefined
-              message = remaining
-            } else if (!keep(message)) {
-              return undefined
-            }
+          if (cancelledIds.size === 0) return encoded
+          // Count cancelled completions toward the batch, but never write their responses.
+          // https://modelcontextprotocol.io/specification/2025-03-26/basic/utilities/cancellation
+          const keep = (message: unknown) =>
+            !(Predicate.isReadonlyObject(message) && !Predicate.hasProperty(message, "method") &&
+              (typeof message.id === "string" || typeof message.id === "number") && cancelledIds.delete(message.id))
+          const message: unknown = JSON.parse(encoded)
+          if (Array.isArray(message)) {
+            const remaining = message.filter(keep)
+            return remaining.length === 0 ? undefined : JSON.stringify(remaining)
           }
-          return JSON.stringify(normalizeMcpJsonRpcResponse(message))
+          return keep(message) ? encoded : undefined
         }
       }
     }
@@ -3139,6 +3299,9 @@ const isAllowedMcpOrigin = (
   return origin === undefined || (allowedOrigins ?? []).includes(origin)
 }
 
+const mcpTransportRejection = (status: 403 | 406 | 415, message: string): HttpServerResponse.HttpServerResponse =>
+  McpRuntime.jsonRpcError(status, { code: McpSchema.INVALID_REQUEST_ERROR_CODE, message })
+
 const mcpMediaTypes = (header: string | undefined): ReadonlyArray<string> =>
   header === undefined
     ? []
@@ -3176,14 +3339,47 @@ const getJsonRpcProtocolVersion = (message: unknown): string | undefined => {
 
 const INTERNAL_TOOL_ERROR_MESSAGE = "Tool execution failed due to an internal server error."
 
-const toolErrorResult = (message: string): CallToolResult =>
-  new CallToolResult({
-    isError: true,
-    content: [{ type: "text", text: message }]
-  })
+const failureResult = (failure: unknown, content: CallToolResult["content"]): CallToolResult =>
+  McpProtocolInternal.toolErrorResult(
+    content,
+    Predicate.hasProperty(failure, "_tag") && Predicate.isString(failure._tag) && failure._tag !== ""
+      ? { kind: "failure", tag: failure._tag }
+      : { kind: "failure" }
+  )
 
 const toolResultContent = (encoded: unknown): CallToolResult["content"] =>
   encoded === undefined ? [] : [{ type: "text", text: JSON.stringify(encoded) }]
+
+const modelOutputContent = (
+  parts: ReadonlyArray<AiPrompt.ToolModelOutputPart>,
+  protocolVersion: string
+): CallToolResult["content"] =>
+  parts.map((part) => {
+    if (part.type === "text") {
+      return { type: "text", text: part.text }
+    }
+    const { data, mediaType } = part
+    if (!(data instanceof Uint8Array) && /^https?:\/\//i.test(String(data))) {
+      const uri = String(data)
+      return protocolVersion >= "2025-06-18"
+        ? { type: "resource_link", uri, name: part.fileName ?? uri, mimeType: mediaType }
+        : { type: "text", text: uri }
+    }
+    const type = mediaType.startsWith("image/")
+      ? "image"
+      : mediaType.startsWith("audio/") && protocolVersion >= "2025-03-26"
+      ? "audio"
+      : undefined
+    if (type !== undefined) {
+      const bytes = data instanceof Uint8Array
+        ? data
+        : Result.getOrUndefined(Base64.decode(String(data).replace(/^data:[^,]*;base64,/i, "")))
+      if (bytes !== undefined) {
+        return { type, data: bytes, mimeType: mediaType }
+      }
+    }
+    return { type: "text", text: AiPrompt.toolModelOutputToText([part]) }
+  })
 
 /**
  * The requirements of a toolkit registration.
@@ -3210,6 +3406,12 @@ type RegistrationRequirements<SchemaServices, RequestServices> =
   | Exclude<SchemaServices, RequestServices | McpRequestContext>
   | McpRequest.From<"Requires", Exclude<RequestServices, McpRequestContext>>
 
+type ToolkitOptions<Tools extends Record<string, Tool.Any>, Names extends keyof Tools> = {
+  readonly content?:
+    | { readonly [Name in Names]?: ((success: Tool.Success<Tools[Name]>) => CallToolResult["content"]) | undefined }
+    | undefined
+} | undefined
+
 /**
  * Registers a `Toolkit` with the `McpServer`.
  *
@@ -3218,18 +3420,50 @@ type RegistrationRequirements<SchemaServices, RequestServices> =
  * The MCP middleware in the current context, provided with
  * `Effect.provide(middleware.layer)`, runs around every call to the toolkit.
  *
+ * A handler that fails with a declared `McpSchema.InputRequired` asks the
+ * client for input with an `input_required` result. Protocols without client
+ * input reject it, as they do for `addTool`.
+ *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
+ * A tool's `toModelOutput` supplies the `content` of successful calls while
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
+ *
+ * **Example** (Registering an image tool)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { McpServer, Tool, Toolkit } from "effect/ai"
+ *
+ * const images = Toolkit.make(Tool.make("preview", { success: Schema.Uint8ArrayFromBase64 }))
+ * const registration = McpServer.registerToolkit(images, {
+ *   content: { preview: (data) => [{ type: "image", data, mimeType: "image/png" }] }
+ * })
+ * ```
+ *
  * @see {@link ToolkitRequirements} for which services are request-level
  *
  * @stability unstable
  * @category handlers
  * @since 4.0.0
  */
-export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
-  toolkit: Toolkit.Toolkit<Tools>
+export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names extends keyof Tools = keyof Tools>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  options?: ToolkitOptions<Tools, Names>
 ) => Effect.Effect<void, never, ToolkitRequirements<Tools>> = Effect.fnUntraced(function*<
-  Tools extends Record<string, Tool.Any>
+  Tools extends Record<string, Tool.Any>,
+  Names extends keyof Tools
 >(
-  toolkit: Toolkit.Toolkit<Tools>
+  toolkit: Toolkit.Toolkit<Tools>,
+  options?: ToolkitOptions<Tools, Names>
 ) {
   const registry = yield* McpServer
   const built = yield* (toolkit as any as Effect.Effect<
@@ -3242,7 +3476,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
     for (const tool of Object.values(toolkit.tools)) {
       const handler = services.get(tool.id) as Tool.Handler<string> | undefined
       if (handler !== undefined) {
-        services.set(tool.id, { ...handler, context: omitRequestServices(handler.context) })
+        services.set(tool.id, { ...handler, context: prepareContext(handler.context).services })
       }
     }
     return Context.makeUnsafe(services)
@@ -3255,7 +3489,11 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
       ? Effect.failCause(failure.failure)
       : Effect.logError(cause).pipe(
         Effect.andThen(ErrorReporter.report(cause)),
-        Effect.as(toolErrorResult(INTERNAL_TOOL_ERROR_MESSAGE))
+        Effect.as(
+          McpProtocolInternal.toolErrorResult([{ type: "text", text: INTERNAL_TOOL_ERROR_MESSAGE }], {
+            kind: "internal"
+          })
+        )
       )
   }
   const registrations: Array<Parameters<typeof registry.addTool>[0]> = []
@@ -3274,41 +3512,38 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
     const annotations = tool.annotations
     const toolMeta = Context.getOrUndefined(annotations, Tool.Meta)
     const isDeclaredFailure = Schema.is(tool.failureSchema)
-    // MCP content is JSON, so results and declared failures go through their JSON codec.
-    const encodeJson = (schema: Schema.Constraint) => {
-      const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(schema)) as (
-        value: unknown
-      ) => Effect.Effect<unknown, Schema.SchemaError, Tool.HandlerServices<Tools[keyof Tools]>>
-      return (toolResult: unknown) =>
-        Effect.mapError(encode(toolResult), (cause) =>
-          AiError.make({
-            module: "McpServer",
-            method: "registerToolkit",
-            reason: new AiError.ToolResultEncodingError({
-              toolName: tool.name,
-              toolResult,
-              description: cause.message
-            })
-          }))
-    }
-    const encodeFailure = encodeJson(tool.failureSchema)
-    // Successes and "return"-mode failures arrive already encoded by the Toolkit; only their JSON conversion runs here.
-    const encodeReturnedFailure = encodeJson(Schema.toEncoded(tool.failureSchema))
-    const encodeStructured = encodeJson(Schema.toEncoded(tool.successSchema))
-    const failureResult = (encoded: unknown) =>
-      new CallToolResult({ isError: true, content: toolResultContent(encoded) })
+    // MCP content is JSON. Failures raised in "error" mode skip the Toolkit's encoding, so they use the JSON codec here.
+    const encodeFailureJson = Schema.encodeUnknownEffect(Schema.toCodecJson(tool.failureSchema)) as (
+      value: unknown
+    ) => Effect.Effect<unknown, Schema.SchemaError, Tool.HandlerServices<Tools[keyof Tools]>>
+    const encodeFailure = (toolResult: unknown) =>
+      Effect.mapError(encodeFailureJson(toolResult), (cause) =>
+        AiError.make({
+          module: "McpServer",
+          method: "registerToolkit",
+          reason: new AiError.ToolResultEncodingError({
+            toolName: tool.name,
+            toolResult,
+            description: cause.message
+          })
+        }))
     const declaredFailureResult = (error: unknown) =>
       error instanceof Error && error.message !== ""
-        ? Effect.succeed(toolErrorResult(error.message))
-        : Effect.map(encodeFailure(error), failureResult)
-    const successResult = (result: unknown) =>
-      Effect.map(encodeStructured(result), (structuredContent) =>
-        new CallToolResult({
-          isError: false,
-          structuredContent,
-          content: toolResultContent(structuredContent)
-        }))
-    const handleCause = (cause: Cause.Cause<unknown>) => {
+        ? Effect.succeed(failureResult(error, [{ type: "text", text: error.message }]))
+        : Effect.map(encodeFailure(error), (encoded) => failureResult(error, toolResultContent(encoded)))
+    const successResult = (structuredContent: unknown) =>
+      new CallToolResult({
+        isError: false,
+        structuredContent,
+        content: toolResultContent(structuredContent)
+      })
+    const handleCause = (
+      cause: Cause.Cause<unknown>
+    ): Effect.Effect<
+      CallToolResult | McpSchema.InputRequired,
+      InvalidParams,
+      Tool.HandlerServices<Tools[keyof Tools]>
+    > => {
       const failure = Cause.findFail(cause)
       if (Result.isSuccess(failure)) {
         const error = failure.success.error
@@ -3316,45 +3551,64 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
         if (origin === "parameters" && isParameterValidationError(error)) {
           return Effect.fail(new InvalidParams({ message: error.reason.message }))
         }
+        if (origin === "handler" && isInvalidParams(error)) {
+          return Effect.fail(error)
+        }
         if (origin === "handler" && isDeclaredFailure(error)) {
-          return Effect.catchCause(declaredFailureResult(error), internalToolError)
+          return isInputRequired(error)
+            ? Effect.succeed(error)
+            : Effect.catchCause(declaredFailureResult(error), internalToolError)
         }
       }
       return internalToolError(cause)
     }
-    const outputSchema = yield* Schema.decodeUnknownEffect(McpSchema.ToolOutputJson)(
-      toolJsonSchema(tool.successSchema, false)
-    ).pipe(Effect.orDie)
-    const inputSchema = yield* Schema.decodeUnknownEffect(ToolJson)(
-      rawJsonSchema ?? toolJsonSchema(tool.parametersSchema, strict)
-    ).pipe(
-      Effect.catchTag("SchemaError", (error) =>
+    const content = options?.content
+    const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
+    const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
+    const successJsonSchema = mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false)
+    const textResult = successJsonSchema?.type === "string"
+    // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
+    const inputSchema = rawJsonSchema === undefined
+      ? toolJsonSchema(tool.parametersSchema, strict)
+      : yield* Effect.catch(Schema.decodeUnknownEffect(ToolJson)(rawJsonSchema), (cause) =>
         Effect.die(
-          rawJsonSchema !== undefined
-            ? `McpServer cannot register tool '${tool.name}': its raw JSON Schema must have an object root ` +
-              `(type: "object").\n\n${error.message}`
-            : `McpServer cannot register tool '${tool.name}': its parameters must encode to a JSON Schema with an ` +
-              `object root (type: "object"), such as a Schema.Struct. Use Tool.EmptyParams for a tool without ` +
-              `parameters.\n\n${error.message}`
+          `McpServer cannot register tool '${tool.name}': its raw JSON Schema must have an object root ` +
+            `(type: "object").\n\n${cause.message}`
         ))
-    )
-    const mcpTool = new McpTool({
+    const title = Context.getOrUndefined(tool.annotations, Tool.Title)
+    const readOnlyHint = Context.get(tool.annotations, Tool.Readonly)
+    const fields = {
       name: tool.name,
+      title,
       description: Tool.getDescription(tool),
-      inputSchema,
-      outputSchema,
+      inputSchema: inputSchema as McpSchema.ToolJson,
+      outputSchema: textResult ? undefined : successJsonSchema,
       annotations: {
-        ...(Context.getOption(tool.annotations, Tool.Title).pipe(
-          Option.map((title) => ({ title })),
-          Option.getOrUndefined
-        )),
-        readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-        destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+        ...(title !== undefined ? { title } : undefined),
+        readOnlyHint,
+        destructiveHint: Context.getOrUndefined(tool.annotations, Tool.Destructive) ?? !readOnlyHint,
         idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
         openWorldHint: Context.get(tool.annotations, Tool.OpenWorld)
       },
-      _meta: toolMeta
-    })
+      _meta: Predicate.isReadonlyObject(toolMeta) ? { ...toolMeta } : toolMeta
+    }
+    let mcpTool: McpTool
+    if (isValidTool(fields)) {
+      mcpTool = Schema.makeClassTrusted(McpTool, fields)
+    } else {
+      try {
+        mcpTool = new McpTool(fields)
+      } catch (error) {
+        // Name the tool when the input schema lacks an object root; rethrow anything else.
+        yield* Effect.catch(Schema.decodeUnknownEffect(ToolJson)(inputSchema), (cause) =>
+          Effect.die(
+            `McpServer cannot register tool '${tool.name}': its parameters must encode to a JSON Schema with an ` +
+              `object root (type: "object"), such as a Schema.Struct. Use Tool.EmptyParams for a tool without ` +
+              `parameters.\n\n${cause.message}`
+          ))
+        throw error
+      }
+    }
     registrations.push({
       tool: mcpTool,
       annotations,
@@ -3364,26 +3618,56 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
           Stream.runLast,
           Effect.flatMap(Effect.fromOption),
           Effect.flatMap((result): Effect.Effect<
-            CallToolResult,
+            CallToolResult | McpSchema.InputRequired,
             unknown,
-            Tool.HandlerServices<Tools[keyof Tools]>
+            Tool.HandlerServices<Tools[keyof Tools]> | McpRequestContext
           > => {
+            // The Toolkit encodes successes and "return"-mode failures with their JSON codec.
             if (!result.isFailure) {
-              // An absent result, such as `Schema.Void`, has no structured form.
-              return result.encodedResult === undefined
-                ? Effect.succeed(new CallToolResult({ isError: false, content: [] }))
-                : successResult(result.encodedResult)
+              if (mapper) {
+                return Effect.sync(() =>
+                  new CallToolResult({
+                    isError: false,
+                    content: mapper(result.result as Tool.Success<Tools[keyof Tools]>)
+                  })
+                )
+              }
+              const encoded = absentResult ? undefined : result.encodedResult
+              if (result.modelOutput !== undefined) {
+                const parts = result.modelOutput
+                return McpRequestContext.useSync(({ protocolVersion }) =>
+                  new CallToolResult({
+                    isError: false,
+                    // Revisions that drop string structuredContent would also unquote a matching text block.
+                    structuredContent: textResult || encoded === undefined ||
+                        (typeof encoded === "string" && protocolVersion < "2026-07-28")
+                      ? undefined
+                      : encoded,
+                    content: modelOutputContent(parts, protocolVersion)
+                  })
+                )
+              }
+              return Effect.succeed(
+                encoded === undefined
+                  ? new CallToolResult({ isError: false, content: [] })
+                  : textResult && typeof encoded === "string"
+                  ? new CallToolResult({ isError: false, content: [{ type: "text", text: encoded }] })
+                  : successResult(encoded)
+              )
             }
-            // Declared failures return their encoded payload; anything else is classified by origin.
-            return result.failureOrigin === "handler"
-              ? Effect.map(encodeReturnedFailure(result.encodedResult), failureResult)
-              : Effect.failCause(Cause.annotate(
+            // The Toolkit also encodes undeclared AiError failures; route them through handleCause for scrubbing.
+            if (result.failureOrigin !== "handler" || !isDeclaredFailure(result.result)) {
+              return Effect.failCause(Cause.annotate(
                 Cause.fail(result.result),
                 Context.make(Toolkit.FailureOrigin, result.failureOrigin ?? "result")
               ))
+            }
+            return isInputRequired(result.result)
+              ? Effect.succeed(result.result)
+              : Effect.succeed(failureResult(result.result, toolResultContent(result.encodedResult)))
           }),
           Effect.catchCause(handleCause)
-        ) as Effect.Effect<CallToolResult, InvalidParams, never>
+        ) as Effect.Effect<CallToolResult | McpSchema.InputRequired, InvalidParams, never>
       },
       services
     })
@@ -3393,10 +3677,64 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>>(
   }
 })
 
+const isInvalidParams = Schema.is(InvalidParams)
+
 const isParameterValidationError = (
   error: unknown
 ): error is AiError.AiError & { readonly reason: AiError.ToolParameterValidationError } =>
   AiError.isAiError(error) && error.reason._tag === "ToolParameterValidationError"
+
+const isInputRequired = (u: unknown): u is McpSchema.InputRequired => Predicate.isTagged(u, "InputRequired")
+
+// Shallow check of the `McpTool` fields `registerToolkit` sets. Passing descriptors
+// skip schema validation; the rest go through the checked constructor.
+const isValidTool = (fields: {
+  readonly name: unknown
+  readonly title: unknown
+  readonly description: unknown
+  readonly inputSchema: unknown
+  readonly outputSchema: unknown
+  readonly annotations: { readonly [x: string]: unknown }
+  readonly _meta: unknown
+}): boolean => {
+  const { annotations, inputSchema } = fields
+  if (!Predicate.isReadonlyObject(inputSchema)) return false
+  const { properties, required } = inputSchema
+  return typeof fields.name === "string" &&
+    (fields.title === undefined || typeof fields.title === "string") &&
+    (fields.description === undefined || typeof fields.description === "string") &&
+    inputSchema.type === "object" &&
+    (properties === undefined || (Predicate.isReadonlyObject(properties) &&
+      Object.values(properties).every((value) => typeof value === "boolean" || Predicate.isReadonlyObject(value)))) &&
+    (required === undefined || (Array.isArray(required) && isStringArray(required))) &&
+    (fields.outputSchema === undefined || Predicate.isReadonlyObject(fields.outputSchema)) &&
+    typeof annotations.readOnlyHint === "boolean" &&
+    typeof annotations.destructiveHint === "boolean" &&
+    typeof annotations.idempotentHint === "boolean" &&
+    typeof annotations.openWorldHint === "boolean" &&
+    (fields._meta === undefined || Predicate.isReadonlyObject(fields._meta))
+}
+
+// Unlike `Array.prototype.every`, this also rejects holes in sparse arrays.
+const isStringArray = (array: ReadonlyArray<unknown>): boolean => {
+  for (let i = 0; i < array.length; i++) {
+    if (typeof array[i] !== "string") return false
+  }
+  return true
+}
+
+const isAbsentAst = (ast: SchemaAST.AST, seen?: Set<SchemaAST.AST>): boolean => {
+  if (SchemaAST.isVoid(ast) || SchemaAST.isUndefined(ast)) return true
+  if (SchemaAST.isSuspend(ast)) {
+    const visited = seen ?? new Set<SchemaAST.AST>()
+    if (visited.has(ast)) return false
+    visited.add(ast)
+    const absent = isAbsentAst(ast.thunk(), visited)
+    visited.delete(ast)
+    return absent
+  }
+  return SchemaAST.isUnion(ast) && ast.types.length > 0 && ast.types.every((member) => isAbsentAst(member, seen))
+}
 
 // MCP requires an object root. A non-recursive root is compiled inline rather
 // than as a definition; a recursive root keeps its definition and the top-level
@@ -3422,15 +3760,141 @@ const toolJsonSchema = (schema: Schema.Constraint, strict: boolean): JsonSchema.
  * The layer requires `McpServer`. Pass it to a transport through the
  * `registrations` option, or provide the transport layer to it.
  *
+ * A handler that fails with a declared `McpSchema.InputRequired` asks the
+ * client for input with an `input_required` result. Protocols without client
+ * input reject it, as they do for `addTool`.
+ *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
+ * A tool's `toModelOutput` supplies the `content` of successful calls while
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
+ *
+ * **Example** (Providing an image tool as a layer)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { McpServer, Tool, Toolkit } from "effect/ai"
+ *
+ * const images = Toolkit.make(Tool.make("preview", { success: Schema.Uint8ArrayFromBase64 }))
+ * const registration = McpServer.toolkit(images, {
+ *   content: { preview: (data) => [{ type: "image", data, mimeType: "image/png" }] }
+ * })
+ * ```
+ *
  * @see {@link ToolkitRequirements} for which services are request-level
  *
  * @stability unstable
  * @category layers
  * @since 4.0.0
  */
-export const toolkit = <Tools extends Record<string, Tool.Any>>(
-  toolkit: Toolkit.Toolkit<Tools>
-): Layer.Layer<never, never, ToolkitRequirements<Tools>> => Layer.effectDiscard(registerToolkit(toolkit))
+export const toolkit = <Tools extends Record<string, Tool.Any>, Names extends keyof Tools = keyof Tools>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  options?: ToolkitOptions<Tools, Names>
+): Layer.Layer<never, never, ToolkitRequirements<Tools>> => Layer.effectDiscard(registerToolkit(toolkit, options))
+
+/**
+ * Request-level requirements of a tool source: services read by `list` and
+ * `call`, other than `McpRequestContext`, become `McpRequest` markers.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ToolSourceRequirements<R> = RegistrationRequirements<never, R>
+
+/**
+ * Options for {@link registerToolSource} and {@link toolSource}.
+ *
+ * **Details**
+ *
+ * - `list`: runs on every `tools/list` (uncached). Failures fail the list
+ *   request as JSON-RPC errors. A name returned more than once is listed once.
+ * - `call`: handles unregistered tool names accepted by `owns`. Fail with
+ *   `Cause.NoSuchElementError` to report an unknown tool. Middleware sees that
+ *   failure as an error with code `-32602`, as it does for a hidden tool.
+ * - `owns`: selects which unregistered names this source handles (defaults to
+ *   all).
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface ToolSourceOptions<RList = never, RCall = never> {
+  readonly list: Effect.Effect<ReadonlyArray<McpTool>, McpErrorBase, RList>
+  readonly call: (
+    name: string,
+    payload: Readonly<Record<string, unknown>>
+  ) => Effect.Effect<
+    CallToolResult | McpSchema.InputRequired,
+    InternalError | InvalidParams | Cause.NoSuchElementError,
+    RCall
+  >
+  readonly owns?: ((name: string) => boolean) | undefined
+}
+
+/**
+ * Registers a per-request tool source with the `McpServer`.
+ *
+ * **Details**
+ *
+ * Registered tools always take precedence over sourced tools (even when
+ * hidden). Each listed tool appears only from the first source whose `owns`
+ * accepts its name, matching `tools/call` routing without a prior list.
+ *
+ * Non-visibility middleware wraps `list` with `target: ""`. Visibility checks
+ * then filter each returned tool by name, and the middleware outside a check
+ * runs again for each of those tools. Because the server has no input schema
+ * at call time, argument and `2026-07-28` parameter-header validation are
+ * skipped; the source validates its own inputs.
+ *
+ * @see {@link toolSource} for the layer-based registration wrapper
+ *
+ * @stability unstable
+ * @category handlers
+ * @since 4.2.0
+ */
+export const registerToolSource = <RList = never, RCall = never>(
+  options: ToolSourceOptions<RList, RCall>
+): Effect.Effect<void, never, ToolSourceRequirements<RList | RCall>> =>
+  Effect.gen(function*() {
+    const services = yield* Effect.context<never>()
+    const registry = yield* McpServer
+    // Preserve prototype methods and their original receiver.
+    yield* registry.addToolSource({
+      list: options.list as ToolSourceOptions<any>["list"],
+      call: (name, payload) => options.call(name, payload) as ReturnType<ToolSourceOptions<any, any>["call"]>,
+      owns: options.owns && ((name) => options.owns!(name)),
+      services
+    })
+  })
+
+/**
+ * Creates a layer that registers a per-request tool source with the
+ * `McpServer`.
+ *
+ * **Details**
+ *
+ * Services read by `list` and `call` are request-level; provide them with MCP
+ * middleware and close over construction-time services via `Layer.unwrap`.
+ *
+ * @see {@link registerToolSource} for the Effect-level registration API
+ * @see {@link middleware} for providing request-level dependencies
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.2.0
+ */
+export const toolSource = <RList = never, RCall = never>(
+  options: ToolSourceOptions<RList, RCall>
+): Layer.Layer<never, never, ToolSourceRequirements<RList | RCall>> => Layer.effectDiscard(registerToolSource(options))
 
 /**
  * Utility type that validates a completion-handler record against the allowed
@@ -3634,7 +4098,7 @@ export const registerResource: {
         }),
         services,
         handle: options.content.pipe(
-          Effect.map((content) => resolveResourceContent(options.uri, content)),
+          Effect.map((content) => resolveResourceContent(options.uri, options.mimeType, content)),
           Effect.catchCause(handlerFailureToInternalError)
         ),
         annotations: options.annotations ?? Context.empty()
@@ -3698,7 +4162,7 @@ export const registerResource: {
           Effect.mapError((error) => new InvalidParams({ message: error.message })),
           Effect.flatMap((params: any) =>
             options.content(uri, ...params).pipe(
-              Effect.map((content) => resolveResourceContent(uri, content)),
+              Effect.map((content) => resolveResourceContent(uri, options.mimeType, content)),
               Effect.catchCause(handlerFailureToInternalError)
             )
           )
@@ -3800,6 +4264,16 @@ export interface SkillOptions {
   readonly annotations?: Context.Context<never> | undefined
 }
 
+/**
+ * Options for registering a {@link Skill.Skill} with {@link registerSkill} or
+ * {@link skill}: {@link SkillOptions} without `files`, which come from the skill.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.6
+ */
+export type SkillRegistration = Omit<SkillOptions, "files">
+
 const skillFileEncoder = new TextEncoder()
 
 // Bytes are copied so that later changes by the caller cannot alter what is
@@ -3813,6 +4287,9 @@ const toSkillSourceFile = (path: string, file: SkillFile): McpSkills.SourceFile 
     mimeType
   }
 }
+
+const toSkillOptions = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration): SkillOptions =>
+  skillOrOptions instanceof Skill.Skill ? { ...registration!, files: Skill.toFiles(skillOrOptions) } : skillOrOptions
 
 /**
  * Registers an Agent Skill under the MCP Skills extension (SEP-2640).
@@ -3841,15 +4318,21 @@ const toSkillSourceFile = (path: string, file: SkillFile): McpSkills.SourceFile 
  * @category handlers
  * @since 4.1.1
  */
-export const registerSkill: (options: SkillOptions) => Effect.Effect<void, Cause.IllegalArgumentError, McpServer> =
-  Effect.fnUntraced(function*(options: SkillOptions) {
+export const registerSkill: {
+  (skill: Skill.Skill, options: SkillRegistration): Effect.Effect<void, Cause.IllegalArgumentError, McpServer>
+  (options: SkillOptions): Effect.Effect<void, Cause.IllegalArgumentError, McpServer>
+} = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
+  registerSkillFiles(toSkillOptions(skillOrOptions, registration))
+
+const registerSkillFiles: (options: SkillOptions) => Effect.Effect<void, Cause.IllegalArgumentError, McpServer> = Effect
+  .fnUntraced(function*(options: SkillOptions) {
     const files = Object.entries(options.files).map(([path, file]) => toSkillSourceFile(path, file))
     const skill = yield* McpSkills.makeStaticSkill({ uri: options.uri, files }).pipe(
       Effect.provide(Digest.layerWebCrypto)
     )
 
     const registry = yield* McpServer
-    const { addSkillFile, core, globalMiddleware } = internalState.get(registry)!
+    const { addSkillFile, core, globalMiddleware } = serverState(registry)
     const services = yield* Effect.context<never>()
     const annotations = options.annotations ?? Context.empty()
     const { invoke, visible } = makeInvoke(services, globalMiddleware)
@@ -3920,8 +4403,11 @@ export const registerSkill: (options: SkillOptions) => Effect.Effect<void, Cause
  * @category layers
  * @since 4.1.1
  */
-export const skill = (options: SkillOptions): Layer.Layer<never, Cause.IllegalArgumentError, McpServer> =>
-  Layer.effectDiscard(registerSkill(options))
+export const skill: {
+  (skill: Skill.Skill, options: SkillRegistration): Layer.Layer<never, Cause.IllegalArgumentError, McpServer>
+  (options: SkillOptions): Layer.Layer<never, Cause.IllegalArgumentError, McpServer>
+} = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
+  Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)))
 
 /**
  * Registers an MCP prompt from an Effect program.
@@ -4188,21 +4674,16 @@ const compileUriTemplate = (segments: TemplateStringsArray, ...schemas: Readonly
 
 const resolveResourceContent = (
   uri: string,
+  mimeType: string | undefined,
   content: ReadResourceResult | string | Uint8Array
 ): ReadResourceResult => {
   if (typeof content === "string") {
     return {
-      contents: [{
-        uri,
-        text: content
-      }]
+      contents: [mimeType === undefined ? { uri, text: content } : { uri, mimeType, text: content }]
     }
   } else if (content instanceof Uint8Array) {
     return {
-      contents: [{
-        uri,
-        blob: content
-      }]
+      contents: [mimeType === undefined ? { uri, blob: content } : { uri, mimeType, blob: content }]
     }
   }
   return content

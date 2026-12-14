@@ -22,7 +22,8 @@ import {
   Scheduler,
   Schema,
   Scope,
-  Stream
+  Stream,
+  Tracer
 } from "effect"
 import {
   ClusterError,
@@ -50,7 +51,8 @@ import * as EntityManager from "effect/cluster/internal/entityManager"
 import { EntityReaper } from "effect/cluster/internal/entityReaper"
 import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
-import { Rpc, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
+import { SqlError } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
   BoomError,
@@ -105,6 +107,168 @@ describe("Sharding startup", () => {
 // Use a nonzero assignment refresh interval when advancing through claim expiry
 // so the runner-storage sync loop does not busy-poll between clock ticks.
 describe("Sharding claim release regressions", { concurrent: false }, () => {
+  it.effect("holds a keep-alive across claim expirations until release while answering redundant requests", () =>
+    Effect.gen(function*() {
+      const claimed: Array<Snowflake.Snowflake> = []
+      const Holder = Entity.make("KeepAliveRedelivery", [Rpc.make("Enable"), Rpc.make("Release")])
+      const layer = Holder.toLayer(Effect.gen(function*() {
+        const address = yield* Entity.CurrentAddress
+        const keepAlive = (enabled: boolean) =>
+          Entity.keepAlive(enabled).pipe(Effect.provideService(Entity.CurrentAddress, address))
+        return Holder.of({
+          Enable: () => keepAlive(true),
+          Release: () => keepAlive(false)
+        })
+      })).pipe(Layer.provideMerge(CappedSharding({ refreshAssignmentsInterval: 60_000 }, (storage) => ({
+        ...storage,
+        unprocessedMessages: (shards, options) =>
+          Effect.tap(storage.unprocessedMessages(shards, options), (messages) =>
+            Effect.sync(() => {
+              for (const message of messages) claimed.push(message.envelope.requestId)
+            }))
+      }))))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const sharding = yield* Sharding.Sharding
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* Holder.client)("holder")
+        // Only keep-alives are persisted here, so the journal lists them in send order.
+        const replyCounts = () =>
+          driver.journal.map((envelope) => driver.requests.get(envelope.requestId)!.replies.length)
+
+        yield* client.Enable()
+        yield* sharding.pollStorage
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(replyCounts(), [0])
+        const original = Snowflake.Snowflake(driver.journal[0].requestId)
+        assert.deepStrictEqual(claimed, [original])
+
+        // Another enable has a distinct ID and must not replace the durable holder.
+        yield* client.Enable()
+        yield* sharding.pollStorage
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(replyCounts(), [0, 1])
+
+        for (let i = 0; i < 2; i++) {
+          claimed.length = 0
+          yield* TestClock.adjust("10 minutes")
+          yield* sharding.pollStorage
+          yield* TestClock.adjust(1)
+          assert.deepStrictEqual(claimed, [original], "storage must redeliver the held request after claim expiry")
+          assert.deepStrictEqual(replyCounts(), [0, 1], "redelivery must not answer the held keep-alive")
+        }
+
+        yield* client.Release()
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(replyCounts(), [1, 1], "release must answer the original request once")
+        yield* TestClock.adjust("10 minutes")
+        yield* sharding.pollStorage
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(replyCounts(), [1, 1], "completed keep-alives must not be answered again")
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("retains an unanswered keep-alive when disabled and immediately re-enabled", () =>
+    Effect.gen(function*() {
+      // Persisted handlers are required to trigger the race before the release fiber runs.
+      const Holder = Entity.make("KeepAliveSwap", [
+        Rpc.make("Enable"),
+        Rpc.make("Swap"),
+        Rpc.make("Release")
+      ]).annotateRpcs(ClusterSchema.Persisted, true)
+      const layer = Holder.toLayer(Effect.gen(function*() {
+        const address = yield* Entity.CurrentAddress
+        const keepAlive = (enabled: boolean) =>
+          Entity.keepAlive(enabled).pipe(Effect.provideService(Entity.CurrentAddress, address))
+        return Holder.of({
+          Enable: () => keepAlive(true),
+          Swap: () => keepAlive(false).pipe(Effect.andThen(keepAlive(true))),
+          Release: () => keepAlive(false)
+        })
+      })).pipe(Layer.provideMerge(CappedSharding({})))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* Holder.client)("holder")
+        const keepAliveReplyCounts = () =>
+          driver.journal.flatMap((envelope) =>
+            envelope._tag === "Request" && envelope.tag === Entity.KeepAliveRpc._tag
+              ? [driver.requests.get(envelope.requestId)!.replies.length]
+              : []
+          )
+
+        yield* client.Enable()
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(keepAliveReplyCounts(), [0])
+
+        yield* client.Swap()
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(keepAliveReplyCounts().sort(), [0, 1], "one keep-alive must stay unanswered")
+
+        yield* client.Release()
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(keepAliveReplyCounts(), [1, 1], "release must answer the retained keep-alive")
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("reactivates a held keep-alive after its runner scope closes without replying", () =>
+    Effect.gen(function*() {
+      const inner = yield* makeSharedMemoryStorage
+      const saved = yield* Queue.make<Snowflake.Snowflake>()
+      const activated = yield* Queue.make<void>()
+      let stopped = 0
+      const storage = MessageStorage.MessageStorage.of({
+        ...inner,
+        saveRequest: (message) =>
+          Effect.tap(inner.saveRequest(message), () =>
+            message.envelope.tag === Entity.KeepAliveRpc._tag
+              ? Queue.offer(saved, message.envelope.requestId)
+              : Effect.void)
+      })
+      const Holder = Entity.make("KeepAliveRecovery", [Rpc.make("Start")])
+      const holder = Holder.toLayer(Effect.gen(function*() {
+        yield* Effect.addFinalizer(() => Effect.sync(() => stopped++))
+        yield* Entity.keepAlive(true)
+        yield* Queue.offer(activated, void 0)
+        return Holder.of({ Start: () => Effect.void })
+      }))
+      const layer = RestartSharding(holder, storage, {
+        refreshAssignmentsInterval: 60_000,
+        entityTerminationTimeout: 0
+      })
+      const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
+      const runner = yield* Layer.buildWithScope(layer, scope)
+      yield* Effect.gen(function*() {
+        yield* advanceUntil((yield* Holder.client)("holder").Start())
+        yield* Queue.take(activated)
+        yield* TestClock.adjust(1)
+        yield* TestClock.adjust("10 minutes")
+        yield* (yield* Sharding.Sharding).pollStorage
+        yield* TestClock.adjust(1)
+      }).pipe(Effect.provide(runner))
+      const original = yield* Queue.take(saved)
+      assert.deepStrictEqual(yield* storage.repliesForUnfiltered([original]), [])
+
+      yield* advanceUntil(Scope.close(scope, Exit.void))
+      assert.strictEqual(stopped, 1, "closing the runner must stop the activation")
+      assert.deepStrictEqual(
+        yield* storage.repliesForUnfiltered([original]),
+        [],
+        "scope close must not acknowledge work"
+      )
+
+      // No client request on the new runner: the persisted keep-alive must activate it.
+      yield* Effect.gen(function*() {
+        yield* advanceUntil(Queue.take(activated))
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(yield* storage.repliesForUnfiltered([original]), [])
+        assert.strictEqual(stopped, 1, "the recovered activation must remain alive")
+      }).pipe(Effect.provide(layer))
+      assert.strictEqual(stopped, 2)
+    }))
+
   it.effect("keeps the claim of an active request replayed after an entity defect", () =>
     Effect.gen(function*() {
       const started = yield* Queue.make<number>()
@@ -567,6 +731,56 @@ describe.concurrent("Sharding", () => {
       const user = yield* client.GetUserVolatile({ id: 1 })
       expect(user).toEqual(new User({ id: 1, name: "User 1" }))
     }).pipe(Effect.provide(TestSharding)))
+
+  it.effect("qualifies client and server RPC spans with the entity type", () => {
+    const SharedGroup = RpcGroup.make(Rpc.make("get", { success: Schema.String }))
+    const Cart = Entity.fromRpcGroup("Cart", SharedGroup)
+    const Order = Entity.fromRpcGroup("Order", SharedGroup)
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      }
+    })
+    const layer = Layer.mergeAll(
+      Cart.toLayer(
+        { get: () => Effect.succeed("cart") },
+        {
+          spanAttributes: {
+            "effect.cluster.entity.type": "Order",
+            "effect.cluster.entity.id": "wrong-id"
+          }
+        }
+      ),
+      Order.toLayer({ get: () => Effect.succeed("order") })
+    ).pipe(Layer.provideMerge(UnregisteredSharding({})))
+
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      assert.strictEqual(yield* (yield* Cart.client)("cart-1").get(), "cart")
+      assert.strictEqual(yield* (yield* Order.client)("order-1").get(), "order")
+
+      const rpcSpans = spans.filter((span) => span.attributes.get("rpc.system.name") === "effect_rpc")
+      const observed = rpcSpans.map((span) => ({
+        kind: span.kind,
+        name: span.name,
+        method: span.attributes.get("rpc.method"),
+        entityType: span.attributes.get("effect.cluster.entity.type"),
+        entityId: span.attributes.get("effect.cluster.entity.id")
+      }))
+      assert.deepStrictEqual(observed, [
+        { kind: "client", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: undefined },
+        { kind: "server", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: "cart-1" },
+        { kind: "client", name: "Order/get", method: "Order/get", entityType: "Order", entityId: undefined },
+        { kind: "server", name: "Order/get", method: "Order/get", entityType: "Order", entityId: "order-1" }
+      ])
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Tracer.Tracer, tracer)
+    )
+  })
 
   it.effect("does not freeze the first caller's context into the entity server", () =>
     Effect.gen(function*() {
@@ -1412,11 +1626,10 @@ describe.concurrent("Sharding", () => {
     Effect.gen(function*() {
       const config = ShardingConfig.layer({
         entityMailboxCapacity: 10,
-        entityRegistrationTimeout: 6000,
+        entityRegistrationTimeout: 600,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: 100,
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const env = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -1426,7 +1639,7 @@ describe.concurrent("Sharding", () => {
         Layer.provide(config)
       )
       const delayedEnv = TestEntityNoState.pipe(
-        Layer.provide(Layer.effectDiscard(Effect.sleep(10_000))),
+        Layer.provide(Layer.effectDiscard(Effect.sleep(1000))),
         Layer.provideMerge(Sharding.layer),
         Layer.provide(RunnerStorage.layerMemory),
         Layer.provide(RunnerHealth.layerNoop),
@@ -1457,11 +1670,11 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild({ startImmediately: true })
       )
 
-      yield* TestClock.adjust(7500)
+      yield* TestClock.adjust(750)
       assert.strictEqual(driver.replyIds.size, 0)
       assert.strictEqual(driver.unprocessed.size, 1)
 
-      yield* TestClock.adjust(2500)
+      yield* TestClock.adjust(250)
       yield* Queue.offer(state.messages, void 0)
       yield* TestClock.adjust(100)
 
@@ -1471,17 +1684,16 @@ describe.concurrent("Sharding", () => {
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
       Layer.merge(TestEntityState.layer)
-    ))), 20_000)
+    ))))
 
   it.effect("reads durable messages from storage when a late entity registers", () =>
     Effect.gen(function*() {
       const config = ShardingConfig.layer({
         entityMailboxCapacity: 10,
-        entityRegistrationTimeout: 6000,
+        entityRegistrationTimeout: 600,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: "1 hour",
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const env = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -1531,14 +1743,12 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild({ startImmediately: true })
       )
 
-      // the startup storage read sees the message before the entity registers,
-      // and the entity registers while the claim reset is still pending
+      // Register the entity while the startup claim reset is pending.
       yield* TestClock.adjust(999)
       assert.isTrue(yield* Deferred.isDone(resetStarted))
       yield* TestClock.adjust(1)
 
-      // the reset must complete before the read woken by registration, without
-      // waiting for the poll interval or new client traffic
+      // Registration must trigger a read after the reset, without waiting for a poll or client traffic.
       yield* Deferred.succeed(releaseReset, void 0)
       yield* Queue.offer(state.messages, void 0)
       yield* TestClock.adjust(100)
@@ -1549,7 +1759,7 @@ describe.concurrent("Sharding", () => {
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
       Layer.merge(TestEntityState.layer)
-    ))), 20_000)
+    ))))
 
   it.effect("defects durable messages when no entity ever registers", () =>
     Effect.gen(function*() {
@@ -1558,8 +1768,7 @@ describe.concurrent("Sharding", () => {
         entityRegistrationTimeout: 1000,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: 100,
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const registeredEnv = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -1600,7 +1809,7 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild({ startImmediately: true })
       )
 
-      yield* TestClock.adjust(8000)
+      yield* TestClock.adjust(2500)
       assert.isTrue(warnings.some((message) =>
         globalThis.Array.isArray(message) && message.includes("Could not find entity manager for address, retrying")
       ))
@@ -1610,7 +1819,7 @@ describe.concurrent("Sharding", () => {
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
       Layer.merge(TestEntityState.layer)
-    ))), 20_000)
+    ))))
 
   it.effect("bounds local sends while entity registration is missing", () =>
     Effect.gen(function*() {
@@ -1773,6 +1982,25 @@ describe.concurrent("Sharding", () => {
       Layer.merge(TestEntityState.layer)
     ))))
 
+  it.effect("bounds a deduplicated stream by its slowest caller", () =>
+    Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      const state = yield* TestEntityState
+      const client = (yield* TestEntity.client)("1")
+      // never read, with room for one value
+      yield* client.StreamWithKey({ key: "shared" }, { asQueue: true, streamBufferSize: 1 })
+      const received: Array<number> = []
+      yield* client.StreamWithKey({ key: "shared" }).pipe(
+        Stream.runForEach((value) => Effect.sync(() => received.push(value))),
+        Effect.forkChild
+      )
+      for (let i = 0; i < 10; i++) {
+        yield* Queue.offer(state.streamMessages, void 0)
+        yield* TestClock.adjust(1000)
+      }
+      assert.deepStrictEqual(received, [0])
+    }).pipe(Effect.provide(TestSharding)))
+
   it.effect("client discard stores durable requests without waiting for replies", () =>
     Effect.gen(function*() {
       yield* TestClock.adjust(1)
@@ -1860,8 +2088,7 @@ describe.concurrent("Sharding", () => {
             entityMailboxCapacity: 10,
             entityTerminationTimeout: 0,
             entityMessagePollInterval: 5000,
-            sendRetryInterval: 100,
-            refreshAssignmentsInterval: 0
+            sendRetryInterval: 100
           }))
         ))
       )
@@ -2208,11 +2435,329 @@ describe.concurrent("Sharding", () => {
   )
 })
 
+describe("Sharding transaction retries", { concurrent: false }, () => {
+  it.effect("runs only the request again after a transient defect", () =>
+    Effect.gen(function*() {
+      const generations = yield* makeGenerations()
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        Effect.as(
+          generations.next,
+          TransactionEntity.of({
+            run: ({ payload }) => recordAttempt(calls, payload.id, 2)
+          })
+        ),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.strictEqual(yield* advanceUntil(client.run({ id: "flaky" })), "flaky")
+        assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky"])
+        assert.strictEqual(yield* Ref.get(generations.count), 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves other failures as the reply without running the request again", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) =>
+            Effect.suspend(() => {
+              calls.push(payload.id)
+              // Only a retryable `SqlError` defect runs the request again,
+              // not a typed failure or another error marked retryable.
+              return payload.id === "typed" ? Effect.fail(new RetryableError()) : Effect.die(new RetryableError())
+            })
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
+        const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
+        assert.strictEqual(typed._tag, "RetryableError")
+        assert.deepStrictEqual(calls, ["defect", "typed"])
+      }).pipe(Effect.provide(TransactionSharding(entityLayer)))
+    }))
+
+  it.effect("saves a client interrupt that arrives during the backoff", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      const saving = Latch.makeUnsafe()
+      yield* Effect.gen(function*() {
+        const driver = yield* MessageStorage.MemoryDriver
+        const client = (yield* TransactionEntity.client)("1")
+        const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(calls.length, 1)
+        yield* Fiber.interrupt(fiber).pipe(Effect.forkChild)
+        // The backoff ends while the interrupt is still being saved.
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 0)
+        yield* saving.open
+        yield* TestClock.adjust(60_000)
+        assert.strictEqual(driver.replyIds.size, 1)
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        saveReply: (reply) => Effect.andThen(saving.await, storage.saveReply(reply))
+      }))))
+    }))
+
+  it.effect("saves the defect when the transaction adds an interrupt", () =>
+    Effect.gen(function*() {
+      const calls: Array<string> = []
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({
+          run: ({ payload }) => recordAttempt(calls, payload.id, Infinity)
+        }),
+        { disableFatalDefects: true }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "flaky" })))))
+        assert.strictEqual(calls.length, 1)
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        withTransaction: (effect) =>
+          Effect.catchCause(
+            storage.withTransaction(effect),
+            (cause) => Effect.failCause(Cause.combine(cause, Cause.interrupt()))
+          )
+      }))))
+    }))
+
+  it.effect.each(
+    [
+      { stage: "BEGIN", error: "deadlock", disableFatalDefects: false, id: "ok", result: "ok", calls: 1, builds: 1 },
+      { stage: "BEGIN", error: "unknown", disableFatalDefects: false, id: "ok", result: "ok", calls: 1, builds: 2 },
+      { stage: "BEGIN", error: "unknown", disableFatalDefects: true, id: "ok", result: "Die", calls: 0, builds: 1 },
+      { stage: "COMMIT", error: "unknown", disableFatalDefects: true, id: "ok", result: "Die", calls: 1, builds: 1 },
+      // Commit lands; its ack and first reply lookup fail.
+      {
+        stage: "COMMIT ack",
+        error: "deadlock",
+        disableFatalDefects: true,
+        id: "ok",
+        result: "ok",
+        calls: 1,
+        builds: 1
+      },
+      { stage: "save", error: "deadlock", disableFatalDefects: true, id: "ok", result: "ok", calls: 2, builds: 1 },
+      {
+        stage: "ROLLBACK",
+        error: "unknown",
+        disableFatalDefects: true,
+        id: "typed",
+        result: "Fail",
+        calls: 1,
+        builds: 1
+      }
+    ] as const
+  )(
+    "settles a failed $stage ($error, disableFatalDefects: $disableFatalDefects)",
+    ({ builds, calls, disableFatalDefects, error, id, result, stage }) =>
+      Effect.gen(function*() {
+        const generations = yield* makeGenerations()
+        const handled: Array<string> = []
+        const entityLayer = TransactionEntity.toLayer(
+          Effect.as(generations.next, TransactionEntity.of({ run: ({ payload }) => runOrFail(handled, payload.id) })),
+          { disableFatalDefects, defectRetryPolicy }
+        )
+        const defect = sqlError(error)
+        let failed = false
+        const failOnce = () => !failed && (failed = true)
+        let lookupFailed = false
+
+        yield* Effect.gen(function*() {
+          const client = (yield* TransactionEntity.client)("1")
+          const exit = yield* advanceUntil(Effect.exit(client.run({ id })))
+          assert.strictEqual(Exit.isSuccess(exit) ? exit.value : exit.cause.reasons.map((r) => r._tag).join(), result)
+          assert.strictEqual(handled.length, calls)
+          assert.strictEqual(yield* Ref.get(generations.count), builds)
+        }).pipe(Effect.provide(TransactionSharding(
+          entityLayer,
+          (storage) => ({
+            saveReply: (reply) =>
+              MessageStorage.MemoryTransaction.use((inTransaction) =>
+                stage === "save" && inTransaction && failOnce()
+                  ? Effect.fail(new ClusterError.PersistenceError({ cause: defect }))
+                  : storage.saveReply(reply)
+              ),
+            withTransaction: (effect) =>
+              stage === "COMMIT ack"
+                ? Effect.tap(storage.withTransaction(effect), () => failOnce() ? Effect.die(defect) : Effect.void)
+                : storage.withTransaction(effect),
+            repliesForUnfiltered: (ids) =>
+              stage === "COMMIT ack" && failed && !lookupFailed && (lookupFailed = true)
+                ? Effect.fail(new ClusterError.PersistenceError({ cause: defect }))
+                : storage.repliesForUnfiltered(ids)
+          }),
+          (transaction, attempt) =>
+            attempt > 1
+              ? transaction
+              : stage === "BEGIN"
+              ? Effect.die(defect)
+              : stage === "COMMIT"
+              ? Effect.andThen(transaction, Effect.die(defect))
+              : stage === "ROLLBACK"
+              ? Effect.catchCause(transaction, () => Effect.die(defect))
+              : transaction
+        )))
+      })
+  )
+
+  it.effect("keeps saving a reply until storage recovers", () =>
+    Effect.gen(function*() {
+      const handled: Array<string> = []
+      let saves = 0
+      let interrupted = false
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({ run: ({ payload }) => runOrFail(handled, payload.id) }),
+        { disableFatalDefects: true, defectRetryPolicy }
+      )
+
+      yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        const error = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
+        assert.strictEqual(error._tag, "RetryableError")
+        assert.deepStrictEqual(handled, ["typed"])
+      }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+        saveReply: (reply) =>
+          ++saves < 10
+            ? Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))
+            : storage.saveReply(reply),
+        repliesForUnfiltered: (ids) =>
+          saves === 1 && !interrupted && (interrupted = true)
+            ? Effect.interrupt
+            : storage.repliesForUnfiltered(ids)
+      }))))
+    }))
+
+  it.effect("stops saving a reply once the entity shuts down", () =>
+    Effect.gen(function*() {
+      const failed = Latch.makeUnsafe()
+      const entityLayer = TransactionEntity.toLayer(
+        TransactionEntity.of({ run: ({ payload }) => runOrFail([], payload.id) }),
+        { disableFatalDefects: true }
+      )
+
+      const shutdown = yield* Effect.gen(function*() {
+        const client = (yield* TransactionEntity.client)("1")
+        yield* client.run({ id: "typed" }).pipe(Effect.forkChild)
+        yield* advanceUntil(failed.await)
+      }).pipe(
+        Effect.provide(TransactionSharding(entityLayer, (storage) => ({
+          saveReply: () =>
+            Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" }))),
+          repliesForUnfiltered: (ids) => failed.isOpen() ? Effect.never : storage.repliesForUnfiltered(ids)
+        }))),
+        Effect.forkChild
+      )
+      yield* advanceUntil(Fiber.join(shutdown))
+    }))
+
+  it.effect("stops saving a reply when shutdown starts during the retry delay", () =>
+    Effect.gen(function*() {
+      const unregistered = Latch.makeUnsafe()
+      const failed = Latch.makeUnsafe()
+      let saves = 0
+      const scope = yield* Scope.make()
+      const context = yield* Layer.buildWithScope(
+        TransactionSharding(
+          TransactionEntity.toLayer(
+            TransactionEntity.of({ run: ({ payload }) => runOrFail([], payload.id) }),
+            { disableFatalDefects: true, defectRetryPolicy: Schedule.spaced(1000) }
+          ),
+          () => ({
+            saveReply: () => {
+              saves++
+              return Effect.andThen(failed.open, Effect.fail(new ClusterError.PersistenceError({ cause: "failover" })))
+            }
+          }),
+          undefined,
+          // Keep shard locks held during shutdown.
+          (storage) => ({ unregister: (address) => Effect.andThen(unregistered.await, storage.unregister(address)) })
+        ),
+        scope
+      )
+      const client = (yield* TransactionEntity.client.pipe(Effect.provide(context)))("1")
+      yield* Effect.forkChild(Effect.provide(client.run({ id: "typed" }), context))
+      yield* advanceUntil(failed.await)
+
+      const shutdown = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
+      yield* TestClock.adjust(2000)
+      assert.strictEqual(saves, 1)
+      yield* unregistered.open
+      yield* advanceUntil(Fiber.join(shutdown))
+    }))
+})
+
+// Marked retryable, but not a `SqlError`.
+class RetryableError extends Schema.TaggedError<RetryableError>()("RetryableError", {}) {
+  get isRetryable() {
+    return true
+  }
+}
+
+const TransactionEntity = Entity.make("TransactionRetry", [
+  Rpc.make("run", { payload: { id: Schema.String }, success: Schema.String, error: RetryableError })
+    .annotate(ClusterSchema.Persisted, true)
+    .annotate(ClusterSchema.WithTransaction, true)
+])
+
+const runOrFail = (calls: Array<string>, id: string): Effect.Effect<string, RetryableError> =>
+  Effect.suspend(() => {
+    calls.push(id)
+    return id === "typed" ? Effect.fail(new RetryableError()) : Effect.succeed(id)
+  })
+
+const sqlError = (reason: "deadlock" | "unknown") =>
+  new SqlError.SqlError({
+    reason: reason === "deadlock"
+      ? new SqlError.DeadlockError({ cause: "deadlock" })
+      : new SqlError.UnknownError({ cause: "current transaction is aborted" })
+  })
+
+// Records an attempt, dying with a deadlock for the first `failures` attempts.
+const recordAttempt = (calls: Array<string>, id: string, failures: number): Effect.Effect<string> =>
+  Effect.suspend(() =>
+    calls.push(id) <= failures
+      ? Effect.die(sqlError("deadlock"))
+      : Effect.succeed(id)
+  )
+
+const TransactionSharding = <R>(
+  entityLayer: Layer.Layer<never, never, R>,
+  override?: (storage: MessageStorage.MessageStorage["Service"]) => Partial<MessageStorage.MessageStorage["Service"]>,
+  wrap: RollbackWrap = (transaction) => transaction,
+  runnerOverride?: (storage: RunnerStorage.RunnerStorage["Service"]) => Partial<RunnerStorage.RunnerStorage["Service"]>
+) =>
+  entityLayer.pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.updateService(RunnerStorage.RunnerStorage, (storage) => ({ ...storage, ...runnerOverride?.(storage) })),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.updateService(MessageStorage.MessageStorage, (storage) => ({ ...storage, ...override?.(storage) })),
+    Layer.provideMerge(RollbackMemoryStorage(wrap)),
+    Layer.provide(TestShardingConfig)
+  )
+
+type RollbackWrap = <A, E, R>(transaction: Effect.Effect<A, E, R>, attempt: number) => Effect.Effect<A, E, R>
+
 // Memory storage that discards replies saved inside a failed transaction, like
 // a SQL rollback. `wrap` runs around each transaction with its 1-based attempt.
-const RollbackMemoryStorage = (
-  wrap: <A, E, R>(transaction: Effect.Effect<A, E, R>, attempt: number) => Effect.Effect<A, E, R>
-) =>
+const RollbackMemoryStorage = (wrap: RollbackWrap) =>
   Layer.effect(
     MessageStorage.MessageStorage,
     Effect.gen(function*() {
@@ -2238,7 +2783,7 @@ const RollbackMemoryStorage = (
           })
       })
     })
-  ).pipe(Layer.provide([MessageStorage.MemoryDriver.layer, Snowflake.layerGenerator]))
+  ).pipe(Layer.provide(Snowflake.layerGenerator), Layer.provideMerge(MessageStorage.MemoryDriver.layer))
 
 const DefectRecoveryRun = Rpc.make("run", {
   payload: { id: Schema.String },
@@ -2672,7 +3217,7 @@ describe.concurrent("Sharding defect recovery", () => {
         )
         yield* Effect.gen(function*() {
           yield* Layer.buildWithScope(ClosingTargetLayer(state), targetScope)
-          // The target entity is resident while the caller waits on its queued request.
+          // Keep the target resident while the caller waits.
           yield* advanceUntil((yield* ClosingTarget.client)("1").Warm())
           yield* (yield* ClosingTargetCaller.client)("1").Call({ id: "call" }, { discard: true })
           yield* queued.await
@@ -2680,7 +3225,7 @@ describe.concurrent("Sharding defect recovery", () => {
         yield* advanceUntil(Scope.close(targetScope, Exit.void))
         // A caller left parked waits out `entityTerminationTimeout`.
         const closing = yield* Effect.forkChild(Scope.close(runnerScope, Exit.void), { startImmediately: true })
-        for (let i = 0; i < 100 && closing.pollUnsafe() === undefined; i++) yield* TestClock.adjust(1000)
+        yield* TestClock.adjust(100_000)
         yield* Fiber.join(closing)
         assert.deepStrictEqual(state, { children: 0, continued: [] })
 
@@ -2800,8 +3345,6 @@ describe.concurrent("Sharding active teardowns", () => {
       assert.strictEqual(journalInterrupts(driver), 0)
     }).pipe(Effect.provide(ActiveTeardownSharding({ entityMaxIdleTime: 1 }))))
 
-  // TestClock-driven reassignment can exhaust the wall-clock timeout when
-  // this test competes with the rest of this file in CI.
   it.effect("swallows persisted interrupts when the caller's shard is released", () =>
     Effect.gen(function*() {
       const storageState = makeFailoverStorageState()
@@ -2973,6 +3516,67 @@ describe.concurrent("Sharding active teardowns", () => {
       yield* storm(0)
       yield* storm(100)
     }).pipe(Effect.provide(ReapStormSharding)))
+
+  it.effect("completes a request sent as the idle reaper wakes at every interleaving", () =>
+    Effect.gen(function*() {
+      const failures: Array<[number, string]> = []
+      // Each budget shifts where the sender and the reaper interleave. The
+      // stale-lookup race only shows at a couple of budgets near 30.
+      for (let budget = 16; budget < 48; budget++) {
+        const exit = yield* sendAsReaperWakes(budget)
+        if (Exit.isFailure(exit)) failures.push([budget, String(exit.cause)])
+      }
+      assert.deepStrictEqual(failures, [])
+    }), 20_000)
+
+  it.effect("does not schedule reaper sleeps while idle and resumes eviction when an entity activates", () =>
+    Effect.gen(function*() {
+      const clock = yield* Clock.Clock
+      let sleeps = 0
+      const countingClock: Clock.Clock = {
+        ...clock,
+        sleep: (duration) =>
+          Effect.suspend(() => {
+            sleeps++
+            return clock.sleep(duration)
+          })
+      }
+
+      const layer = ReapStormEntity.toLayer(
+        { Ping: () => Effect.void },
+        { maxIdleTime: "10 seconds" }
+      ).pipe(Layer.provideMerge(UnregisteredSharding({
+        shardsPerGroup: 1,
+        shardLockRefreshInterval: "365 days",
+        shardLockExpiration: "365 days",
+        entityMessagePollInterval: "365 days",
+        refreshAssignmentsInterval: "365 days",
+        runnerHealthCheckInterval: "365 days"
+      })))
+
+      yield* Effect.gen(function*() {
+        yield* TestClock.adjust(1)
+        const sharding = yield* Sharding.Sharding
+        const makeClient = yield* ReapStormEntity.client
+
+        yield* makeClient("1").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+
+        sleeps = 0
+        yield* TestClock.adjust("1 day")
+        assert.strictEqual(sleeps, 0)
+
+        yield* makeClient("2").Ping()
+        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        yield* TestClock.adjust("1 minute")
+        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(Clock.Clock, countingClock)
+      )
+    }))
 })
 
 const ReapStormEntity = Entity.make("ReapStormEntity", [
@@ -2981,8 +3585,47 @@ const ReapStormEntity = Entity.make("ReapStormEntity", [
 
 const ReapStormEntityLayer = ReapStormEntity.toLayer({ Ping: () => Effect.void })
 
+const ReaperProbe = Entity.make("ReaperProbe", [
+  Rpc.make("Ping").annotate(ClusterSchema.Persisted, false),
+  Rpc.make("Hold").annotate(ClusterSchema.Persisted, false)
+])
+
+const ReaperProbeSharding = (gate: Deferred.Deferred<void>) =>
+  ReaperProbe.toLayer({
+    Ping: () => Effect.void,
+    Hold: () => Deferred.await(gate)
+  }, { maxIdleTime: 1000 }).pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.provide(MessageStorage.layerMemory),
+    Layer.provide(ShardingConfig.layer({ entityTerminationTimeout: 0 }))
+  )
+
+// Makes the entity idle, then sends `Hold` as the reaper wakes on its 5 second tick.
+const sendAsReaperWakes = Effect.fnUntraced(function*(budget: number) {
+  const gate = yield* Deferred.make<void>()
+  return yield* Effect.gen(function*() {
+    yield* TestClock.adjust(1)
+    const reapAt = (yield* Clock.currentTimeMillis) + 5000
+    const probe = (yield* ReaperProbe.client)("1")
+    yield* probe.Ping()
+    const held = yield* Effect.gen(function*() {
+      while ((yield* Clock.currentTimeMillis) < reapAt) yield* Effect.yieldNow
+      return yield* probe.Hold()
+    }).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust(reapAt - (yield* Clock.currentTimeMillis))
+    yield* Deferred.succeed(gate, undefined)
+    return yield* Fiber.join(held)
+  }).pipe(
+    Effect.provide(ReaperProbeSharding(gate)),
+    Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
+  )
+})
+
 describe.concurrent("Sharding residency cap", () => {
-  // Repeated TestClock adjustments need wall-clock headroom under concurrent Deno CI load.
+  // Allow extra wall-clock time for repeated clock advances under CPU contention.
   it.effect("bounds resident entities to maxResidentEntities", () =>
     Effect.gen(function*() {
       yield* TestClock.adjust(1)
@@ -3207,6 +3850,68 @@ describe("Sharding metrics", { concurrent: false }, () => {
 })
 
 describe("Sharding shard lock failover", { concurrent: false }, () => {
+  it.effect("unregisters during persistent lock failures despite successful empty probes", () =>
+    Effect.gen(function*() {
+      const storageState = makeFailoverStorageState()
+      let failing = false
+      const failure = Effect.fail(new ClusterError.PersistenceError({ cause: "lock connection failed" }))
+      const runnerStorage = Layer.effect(
+        RunnerStorage.RunnerStorage,
+        Effect.map(Clock.Clock, (clock) => {
+          const storage = makeFailoverStorage(storageState, clock)
+          return RunnerStorage.RunnerStorage.of({
+            ...storage,
+            acquire: (address, shards) => Effect.suspend(() => failing ? failure : storage.acquire(address, shards)),
+            refresh: (address, shardIds) =>
+              Effect.suspend(() => {
+                const shards = globalThis.Array.from(shardIds)
+                return failing && shards.length > 0 ? failure : storage.refresh(address, shards)
+              }),
+            release: (address, shard) => Effect.suspend(() => failing ? failure : storage.release(address, shard)),
+            releaseAll: (address) => Effect.suspend(() => failing ? failure : storage.releaseAll(address))
+          })
+        })
+      )
+      const layer = Sharding.layer.pipe(
+        Layer.provide(runnerStorage),
+        Layer.provide(RunnerHealth.layerNoop),
+        Layer.provide(Runners.layerNoop),
+        Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
+        Layer.provide(ShardingConfig.layer({
+          runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+          shardsPerGroup: 1,
+          shardLockExpiration: 300,
+          shardLockRefreshInterval: 1000,
+          entityTerminationTimeout: 0,
+          refreshAssignmentsInterval: 10
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const shardId = ShardId.make("default", 1)
+        while (!sharding.hasShardId(shardId)) {
+          yield* TestClock.adjust(10)
+        }
+
+        failing = true
+        yield* TestClock.adjust(1000)
+        const runnerAfterExpiration = storageState.runner
+        yield* TestClock.adjust(1000)
+        const runnerWhileStillFailing = storageState.runner
+
+        // Clear the fault before asserting so a failure cannot hang scope teardown.
+        failing = false
+        while (!sharding.hasShardId(shardId)) {
+          yield* TestClock.adjust(10)
+        }
+
+        assert.isUndefined(runnerAfterExpiration, "runner must unregister after persistent lock failures")
+        assert.isUndefined(runnerWhileStillFailing, "empty probes must not re-register the runner")
+        assert.isDefined(storageState.runner, "runner must re-register after lock storage recovers")
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("interrupts entities and reacquires shards after lock storage recovers", () =>
     Effect.gen(function*() {
       const warnings: Array<unknown> = []
@@ -3692,7 +4397,12 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         yield* TestClock.adjust(10_000)
         assert.deepStrictEqual(releases, [ShardId.make("default", 1)])
       }).pipe(
-        Effect.provide(TerminationSharding(entityLayer, storageState, { entityTerminationTimeout: 10_000 })),
+        Effect.provide(TerminationSharding(entityLayer, storageState, {
+          entityTerminationTimeout: 10_000,
+          entityMessagePollInterval: 100,
+          entityReplyPollInterval: 100,
+          refreshAssignmentsInterval: 100
+        })),
         Effect.scoped
       )
     }))
@@ -4090,6 +4800,73 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         )
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
+  it.effect("releases shards acquired as lock storage becomes unhealthy in one bulk release", () =>
+    Effect.gen(function*() {
+      const shardsPerGroup = 4
+      const storageState = makeFailoverStorageState({ otherRunnerHealthy: true })
+      const acquireGate = Latch.makeUnsafe(true)
+      const runnerStorage = Layer.effect(
+        RunnerStorage.RunnerStorage,
+        Effect.map(Clock.Clock, (clock) => {
+          const storage = makeFailoverStorage(storageState, clock)
+          return RunnerStorage.RunnerStorage.of({
+            ...storage,
+            acquire: (address, shardIds) => Effect.andThen(acquireGate.await, storage.acquire(address, shardIds))
+          })
+        })
+      )
+      const layer = Sharding.layer.pipe(
+        Layer.provide(runnerStorage),
+        Layer.provide(RunnerHealth.layerNoop),
+        Layer.provide(Runners.layerNoop),
+        Layer.provide([MessageStorage.layerMemory, Snowflake.layerGenerator]),
+        Layer.provide(ShardingConfig.layer({
+          runnerAddress: Option.some(RunnerAddress.make("localhost", 1234)),
+          shardsPerGroup,
+          shardLockExpiration: 300,
+          shardLockRefreshInterval: 1000,
+          entityTerminationTimeout: 0,
+          entityMessagePollInterval: 10,
+          refreshAssignmentsInterval: 10
+        }))
+      )
+
+      yield* Effect.gen(function*() {
+        const sharding = yield* Sharding.Sharding
+        const allShards = Array.makeBy(shardsPerGroup, (i) => ShardId.make("default", i + 1))
+        const ownedCount = () => allShards.filter((shardId) => sharding.hasShardId(shardId)).length
+        while (ownedCount() === 0) {
+          yield* TestClock.adjust(10)
+        }
+        assert.isBelow(ownedCount(), shardsPerGroup)
+        yield* TestClock.adjust(1000)
+
+        // Hang refresh and let acquire complete after lock storage turns unhealthy.
+        storageState.blackholed = true
+        acquireGate.closeUnsafe()
+        const refreshes = storageState.refreshCalls.length
+        while (storageState.refreshCalls.length === refreshes) {
+          yield* TestClock.adjust(1)
+        }
+        storageState.otherRunnerHealthy = false
+        while (ownedCount() > 0) {
+          yield* TestClock.adjust(1)
+        }
+        const acquires = storageState.acquireCalls.length
+        yield* acquireGate.open
+        while (storageState.acquireCalls.length === acquires) {
+          yield* TestClock.adjust(1)
+        }
+        assert.isAbove(storageState.acquireCalls.at(-1)!.shards.length, 0)
+
+        storageState.blackholed = false
+        while (ownedCount() < shardsPerGroup) {
+          yield* TestClock.adjust(10)
+        }
+        assert.deepStrictEqual(storageState.releaseCalls, [])
+        assert.strictEqual(storageState.releaseAllCalls.length, 1)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+    }))
 })
 
 describe("Sharding shard fencing", { concurrent: false }, () => {
@@ -4154,7 +4931,7 @@ interface ShardFence {
   // once set, lock refreshes no longer return any shard, while the runner's
   // periodic lock refresh is not due yet
   fenced: boolean
-  // the shards of each lock refresh made while fenced
+  // the shards of each refresh without a heartbeat made while fenced
   readonly refreshes: Array<ReadonlyArray<ShardId.ShardId>>
 }
 
@@ -4183,10 +4960,10 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     Effect.map(RunnerStorage.makeMemory, (storage) =>
       RunnerStorage.RunnerStorage.of({
         ...storage,
-        refresh: (address, shardIds) => {
+        refresh: (address, shardIds, options) => {
           const shards = globalThis.Array.from(shardIds)
           if (!fence.fenced) return storage.refresh(address, shards)
-          if (shards.length > 0) fence.refreshes.push(shards)
+          if (options?.heartbeat === false) fence.refreshes.push(shards)
           return Effect.succeed([])
         }
       }))
@@ -4322,8 +5099,9 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
         shardsPerGroup: 1,
         shardLockExpiration: 300,
         shardLockRefreshInterval: 1000,
-        // Keep 30 seconds of polling cheap
-        entityMessagePollInterval: 100
+        // Reduce timer wakes during the 30-second warning window.
+        entityMessagePollInterval: 100,
+        refreshAssignmentsInterval: 100
       }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(Metric.MetricRegistry, registry))
       // These finalizers run before either scope closes, even on assertion failure.
       const entityGate = yield* makeGate
@@ -4457,7 +5235,9 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       })
       const { sharding } = yield* buildSharding(storageState, {
         shardsPerGroup: 1,
-        shardLockRefreshInterval: 100
+        shardLockRefreshInterval: 100,
+        entityMessagePollInterval: 100,
+        refreshAssignmentsInterval: 100
       }).pipe(Effect.provide(Logger.layer([logger])))
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -5274,8 +6054,7 @@ const testConfigDefaults: Partial<ShardingConfig.ShardingConfig["Service"]> = {
   entityMailboxCapacity: 10,
   entityTerminationTimeout: 0,
   entityMessagePollInterval: 5000,
-  sendRetryInterval: 100,
-  refreshAssignmentsInterval: 0
+  sendRetryInterval: 100
 }
 
 const TestShardingConfig = ShardingConfig.layer(testConfigDefaults)

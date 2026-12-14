@@ -288,6 +288,12 @@ const make = Effect.gen(function*() {
   const selfShards = MutableHashSet.empty<ShardId>()
   // open while shard lock storage is healthy
   const shardLocksHealthyLatch = Latch.makeUnsafe(true)
+  // Empty liveness probes do not prove that the lock connection has recovered.
+  let shardLocksFailingSince: number | undefined
+  const shardLockExpirationMillis = Duration.toMillis(config.shardLockExpiration)
+  const shardLocksExpired = () =>
+    shardLocksFailingSince !== undefined &&
+    clock.currentTimeMillisUnsafe() - shardLocksFailingSince >= shardLockExpirationMillis
 
   // the active shards are the ones that we have acquired the lock for
   const acquiredShards = MutableHashSet.empty<ShardId>()
@@ -660,18 +666,18 @@ const make = Effect.gen(function*() {
         )
         // A forced release or a pending join can begin while `acquire` is in
         // flight, so re-check both. Shards locked meanwhile are released
-        // without running anything on them.
-        const forcedReleasePending = forcedShardReleasePending()
+        // without running anything on them, together when the release is forced.
+        const forcedRelease = !shardLocksHealthyLatch.isOpen() || forcedShardReleasePending()
         const joinsPending = MutableHashSet.size(pendingRunners) > 0
         for (const shardId of acquired) {
           if (
-            !shardLocksHealthyLatch.isOpen() ||
-            forcedReleasePending ||
+            forcedRelease ||
             joinsPending ||
             MutableHashSet.has(releasingShards, shardId) ||
             !MutableHashSet.has(selfShards, shardId)
           ) {
             MutableHashSet.add(releasingShards, shardId)
+            if (forcedRelease) MutableHashSet.add(forceReleasingShards, shardId)
             continue
           }
           MutableHashSet.add(acquiredShards, shardId)
@@ -699,6 +705,7 @@ const make = Effect.gen(function*() {
 
     const markShardLocksUnhealthy = (cause: Cause.Cause<unknown>) =>
       Effect.suspend(() => {
+        shardLocksFailingSince ??= clock.currentTimeMillisUnsafe()
         if (!shardLocksHealthyLatch.closeUnsafe()) return Effect.void
 
         const affectedShards = MutableHashSet.fromIterable([...acquiredShards, ...releasingShards])
@@ -738,7 +745,10 @@ const make = Effect.gen(function*() {
       const refreshed = [...acquiredShards, ...releasingShards]
       return Effect.map(
         runnerStorage.refresh(selfAddress, refreshed),
-        (acquired) => releaseLostShards(refreshed, acquired)
+        (acquired) => {
+          shardLocksFailingSince = undefined
+          return releaseLostShards(refreshed, acquired)
+        }
       )
     }).pipe(
       Effect.retry({
@@ -1472,7 +1482,11 @@ const make = Effect.gen(function*() {
 
     while (true) {
       // Ensure the current runner is registered
-      if (selfRunner && !isShutdown.current && !MutableHashMap.has(allRunners, selfRunner)) {
+      if (selfRunner && shardLocksExpired()) {
+        if (MutableHashMap.has(allRunners, selfRunner)) {
+          yield* withRegistrationLock(withTimeout(runnerStorage.unregister(selfRunner.address)))
+        }
+      } else if (selfRunner && !isShutdown.current && !MutableHashMap.has(allRunners, selfRunner)) {
         yield* withRegistrationLock(Effect.gen(function*() {
           if (isShutdown.current) return
           yield* Effect.logDebug("Registering runner", selfRunner)
@@ -1550,7 +1564,7 @@ const make = Effect.gen(function*() {
       healthyRunnerCount = MutableHashSet.size(healthyRunners)
 
       // Ensure the current runner is registered
-      if (selfRunner && !isShutdown.current && !MutableHashMap.has(allRunners, selfRunner)) {
+      if (selfRunner && !isShutdown.current && !shardLocksExpired() && !MutableHashMap.has(allRunners, selfRunner)) {
         continue
       }
 
@@ -1657,7 +1671,6 @@ const make = Effect.gen(function*() {
         })
       )
       const client = yield* RpcClient.makeNoSerialization(entity.protocol, {
-        spanPrefix: `${entity.type}.client`,
         disableTracing: !Context.get(entity.protocol.annotations, ClusterSchema.ClientTracingEnabled),
         supportsAck: true,
         generateRequestId: () => snowflakeGen.nextUnsafe() as any,
@@ -1992,15 +2005,17 @@ const make = Effect.gen(function*() {
   // interrupted, or never started because shutdown closed the scope, leaves
   // the reply for the shard's next owner. Concurrent writers on a shard share
   // one refresh, which outlives an interrupted writer. Entities draining from
-  // a released shard still hold its lock.
+  // a released shard still hold its lock. The refresh skips the heartbeat, so
+  // it does not write to the runners table inside the reply's transaction.
   const pendingLockChecks = new Map<ShardId, Fiber.Fiber<boolean>>()
+  const lockOnly = { heartbeat: false } as const
   const confirmShardLock = (runnerAddress: RunnerAddress, shardId: ShardId): Effect.Effect<boolean> =>
     Effect.suspend(() => {
       if (!MutableHashSet.has(acquiredShards, shardId) && !MutableHashSet.has(releasingShards, shardId)) {
         return Effect.succeed(false)
       }
       const pending = pendingLockChecks.get(shardId)
-      const check = pending ? Effect.succeed(pending) : runnerStorage.refresh(runnerAddress, [shardId]).pipe(
+      const check = pending ? Effect.succeed(pending) : runnerStorage.refresh(runnerAddress, [shardId], lockOnly).pipe(
         Effect.map((acquired) => {
           releaseLostShards([shardId], acquired)
           return acquired.includes(shardId)

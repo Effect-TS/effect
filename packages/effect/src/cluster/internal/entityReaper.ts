@@ -19,41 +19,47 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }> = []
-    const latch = yield* Latch.make()
+    const latch = Latch.makeUnsafe()
 
     const register = (options: {
       readonly maxIdleTime: number
       readonly servers: Map<EntityId, EntityState>
       readonly entities: ResourceMap<EntityAddress, EntityState, any>
     }) =>
-      Effect.suspend(() => {
+      Effect.sync(() => {
         currentResolution = Math.max(Math.min(currentResolution, options.maxIdleTime), 5000)
         registered.push(options)
-        return latch.open
       })
 
     const clock = yield* Clock
     yield* Effect.gen(function*() {
       while (true) {
+        yield* latch.await
         yield* Effect.sleep(currentResolution)
         const now = clock.currentTimeMillisUnsafe()
         for (const { entities, maxIdleTime, servers } of registered) {
           for (const state of servers.values()) {
-            const duration = now - state.lastActiveCheck
-            if (state.keepAliveEnabled || state.activeRequests.size > 0 || duration < maxIdleTime) {
-              continue
-            }
-            yield* Effect.forkChild(entities.removeIgnore(state.address))
+            if (!isIdle(state, now, maxIdleTime)) continue
+            // Recheck when the entry is detached, as a request may have arrived since.
+            yield* Effect.forkChild(
+              entities.removeIgnore(
+                state.address,
+                (current) => current === state && isIdle(state, clock.currentTimeMillisUnsafe(), maxIdleTime)
+              )
+            )
           }
         }
+        // Check and close without yielding to avoid losing an activation's wakeup.
+        if (registered.every(({ servers }) => servers.size === 0)) latch.closeUnsafe()
       }
-    }).pipe(
-      latch.whenOpen,
-      Effect.forkScoped
-    )
+    }).pipe(Effect.forkScoped)
 
-    return { register } as const
+    return { register, wakeUnsafe: () => latch.openUnsafe() } as const
   })
 }) {
   static readonly layer: Layer.Layer<EntityReaper> = Layer.effect(this)(this.make)
 }
+
+const isIdle = (state: EntityState, now: number, maxIdleTime: number): boolean =>
+  state.keepAliveRequestId === undefined && state.activeRequests.size === 0 &&
+  now - state.lastActiveCheck >= maxIdleTime

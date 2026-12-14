@@ -55,3 +55,6 @@
 "@effect/cli/CommandDescriptor#withDescription":
   replacement: "Command.withDescription"
   note: "Use the retained behavior; v4 descriptions are strings."
+"@effect/cli/CommandDescriptor#prompt":
+  replacement: "Command.make"
+  note: "The descriptor-level prompt command was removed. A v4 Prompt is an Effect, so run it inside a Command.make handler, or use Flag.withFallbackPrompt."

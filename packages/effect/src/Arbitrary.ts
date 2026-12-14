@@ -128,12 +128,50 @@ export interface SampleOptions {
 }
 
 /**
+ * Describes a generation limitation encountered during sampling or property checking.
+ *
+ * **Details**
+ *
+ * Use `_tag` to distinguish diagnostic variants and access their specific fields.
+ *
+ * @see {@link UnsupportedPatternDiagnostic}
+ * @stability unstable
+ * @category models
+ * @since 4.1.5
+ */
+export type GenerationDiagnostic = UnsupportedPatternDiagnostic
+
+/**
+ * Describes a pattern that could not guide construction at a visited schema location.
+ *
+ * **Details**
+ *
+ * The pattern remains a validation filter. Its presence does not prove that it caused exhaustion. Paths are relative
+ * to the schema passed to `Arbitrary.schema`; an empty path denotes its root. Array and tuple path segments identify
+ * schema elements rather than generated element indexes, and recursive schemas can produce repeated path segments.
+ * Arbitrary composition does not prepend its own keys or indexes to these paths.
+ *
+ * @see {@link GenerationDiagnostic}
+ * @stability unstable
+ * @category models
+ * @since 4.1.5
+ */
+export interface UnsupportedPatternDiagnostic {
+  readonly _tag: "UnsupportedPattern"
+  readonly path: ReadonlyArray<PropertyKey>
+  readonly source: string
+  readonly flags: string
+}
+
+/**
  * Describes sampling exhaustion before the requested number of values was generated.
  *
  * **Details**
  *
  * The effective `seed` can be passed to {@link sampleEffect} to reproduce the exhausted run, including when sampling
  * originally selected a seed from the Effect `Random` service.
+ * `diagnostics` contains deduplicated generation limitations encountered during this execution, or an empty array
+ * when none were encountered.
  *
  * @stability unstable
  * @category errors
@@ -144,6 +182,7 @@ export interface SampleError {
   readonly generated: number
   readonly discards: number
   readonly seed: string | number
+  readonly diagnostics: ReadonlyArray<GenerationDiagnostic>
 }
 
 /**
@@ -174,10 +213,24 @@ export type Replay = string
  *
  * **Details**
  *
- * `size` is the maximum local complexity scale. Checking starts with smaller values and grows to that size according
- * to completed runs; discarded attempts do not advance the progression. A single-run check uses the configured size.
- * Each unconstrained string, collection, or object property observes the current size independently. Recursive
- * branches instead consume one shared recursion allowance. Explicit Schema bounds and required members still apply.
+ * `size` is the largest size the runner requests for an attempt and defaults to 10. Each run has a starting size.
+ * With multiple runs, the first starts at zero and the last uses `size` exactly. Intermediate starting sizes
+ * are integers spaced approximately evenly between them.
+ * A single-run check uses `size` on every attempt.
+ *
+ * Until the first input is accepted, a multi-run check usually retries at zero. With a positive maximum, it tries
+ * size one after two rejections and a larger size again after every fourth rejection. That retry size doubles at
+ * rejections 4, 8, 16, 32, and so on, up to the configured maximum. For example, rejections 8 and 12 both lead
+ * to a retry at size four if the maximum allows it.
+ *
+ * After the first acceptance, each run tries its starting size first. If that attempt is rejected, all retries
+ * for that run use the larger of its starting size and the smallest size that has produced an accepted input
+ * so far. Rejections across all runs count toward the same `maxDiscards` limit.
+ *
+ * Separate strings, collections, and object properties may each use the requested size. A nested generator can use
+ * a larger size. For example, `Arbitrary.array` with `minLength: 2` gives its elements a size of at least two,
+ * even when the runner requests zero. Recursive branches share one recursion allowance. Explicit Schema bounds
+ * and required members still apply.
  *
  * `concurrency` is a positive safe integer, defaulting to `1`. It bounds the number of pending generated cases,
  * including evaluations that have completed ahead of an earlier case. Results are processed in generation order.
@@ -319,6 +372,8 @@ export interface Falsified<out A, out E> {
  *
  * The effective `seed` can be passed to {@link checkEffect} to reproduce the exhausted run, including when checking
  * originally selected a seed from the Effect `Random` service.
+ * `diagnostics` contains deduplicated generation limitations encountered during this execution, or an empty array
+ * when none were encountered.
  *
  * @stability unstable
  * @category models
@@ -329,6 +384,7 @@ export interface Exhausted {
   readonly runs: number
   readonly discards: number
   readonly seed: string | number
+  readonly diagnostics: ReadonlyArray<GenerationDiagnostic>
 }
 
 /**
@@ -392,9 +448,22 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
         `Replay: ${result.replay}`
     case "Exhausted":
       return `Property exhausted after ${result.runs} run(s) and ${result.discards} discard(s)\n` +
-        `Seed: ${Formatter.format(result.seed, { space: 2 })}`
+        `Seed: ${Formatter.format(result.seed, { space: 2 })}` +
+        result.diagnostics.map(formatGenerationDiagnostic).join("")
     case "ReplayMismatch":
       return `Property replay failed: ${result.reason}`
+  }
+}
+
+function formatGenerationDiagnostic(diagnostic: GenerationDiagnostic): string {
+  switch (diagnostic._tag) {
+    case "UnsupportedPattern":
+      return `\n\nPattern unavailable for constructive generation at ${
+        diagnostic.path.length === 0 ? "<root>" : Formatter.formatPath(diagnostic.path)
+      }:\n` +
+        `  /${diagnostic.source}/${diagnostic.flags}\n` +
+        "The pattern remains a validation filter.\n" +
+        "Consider adding a supported pattern to guide generation."
   }
 }
 
@@ -606,6 +675,8 @@ export const flatMap: {
  * Accepts a tuple or array, an iterable, or a record of Arbitraries. Tuple positions and record keys are preserved in
  * the generated value. Members are generated in a randomized internal order so recursive members share the generation
  * budget fairly, while shrinking changes one member at a time.
+ * Record inputs use own enumerable string and symbol properties.
+ * Non-enumerable and inherited properties are ignored.
  *
  * **Gotchas**
  *
@@ -617,14 +688,14 @@ export const flatMap: {
  * @category constructors
  * @since 4.0.0
  */
-export function all<const Input extends Iterable<Arbitrary<any>> | Record<string, Arbitrary<any>>>(
+export function all<const Input extends Iterable<Arbitrary<any>> | Record<PropertyKey, Arbitrary<any>>>(
   input: Input
 ): Arbitrary<
   [Input] extends [ReadonlyArray<Arbitrary<any>>] ? {
       -readonly [K in keyof Input]: [Input[K]] extends [Arbitrary<infer A>] ? A : never
     }
     : [Input] extends [Iterable<Arbitrary<infer A>>] ? Array<A>
-    : [Input] extends [Record<string, Arbitrary<any>>] ? {
+    : [Input] extends [Record<PropertyKey, Arbitrary<any>>] ? {
         -readonly [K in keyof Input]: [Input[K]] extends [Arbitrary<infer A>] ? A : never
       }
     : never

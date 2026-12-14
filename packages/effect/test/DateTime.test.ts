@@ -148,6 +148,12 @@ describe("DateTime", () => {
     strictEqual(DateTime.formatIso(DateTime.startOf(havanaNoon, "day")), "2025-11-02T04:00:00.000Z")
     const santiagoNoon = DateTime.makeZonedUnsafe("2025-04-05T15:00:00.000Z", { timeZone: "America/Santiago" })
     strictEqual(DateTime.formatIso(DateTime.endOf(santiagoNoon, "day")), "2025-04-06T03:59:59.999Z")
+    const torontoNoon = DateTime.makeZonedUnsafe("1919-03-30T17:00:00.000Z", { timeZone: "America/Toronto" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoNoon, "day")), "1919-03-31T04:29:59.999Z")
+    const torontoLastHour = DateTime.makeZonedUnsafe("1919-03-31T04:15:00.000Z", { timeZone: "America/Toronto" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoLastHour, "hour")), "1919-03-31T04:29:59.999Z")
+    const stJohnsNoon = DateTime.makeZonedUnsafe("1919-05-05T17:00:00.000Z", { timeZone: "America/St_Johns" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(stJohnsNoon, "day")), "1919-05-06T02:30:51.999Z")
   })
 
   describe("endOf", () => {
@@ -278,6 +284,34 @@ describe("DateTime", () => {
           "Thursday, January 1, 1970 at 12:00:00 AM Coordinated Universal Time"
         )
       }))
+
+    it("uses the DateTime zone when timeZone is undefined", { concurrent: false }, () => {
+      const utc = DateTime.makeUnsafe("2024-06-15T12:34:00Z")
+      const values = [
+        utc,
+        DateTime.setZoneNamedUnsafe(utc, "Asia/Tokyo"),
+        DateTime.setZoneOffset(utc, (5 * 60 + 45) * 60 * 1000)
+      ]
+      const options = { locale: "en-GB", timeStyle: "short", timeZone: undefined } as const
+      const expected = ["12:34", "21:34", "18:19"]
+      vi.stubEnv("TZ", "America/Los_Angeles")
+      try {
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
+        throws(() => DateTime.format(utc, { timeZone: null as any }), (err) => {
+          assertTrue(err instanceof RangeError)
+        })
+        // runtimes that reject fixed-offset time zones
+        const DateTimeFormat = Intl.DateTimeFormat
+        vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function(locales, opts) {
+          if (opts?.timeZone?.startsWith("+")) throw new RangeError("Invalid time zone")
+          return new DateTimeFormat(locales, opts)
+        })
+        deepStrictEqual(values.map(DateTime.format(options)), expected)
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
+      }
+    })
   })
 
   describe.skipIf(isDeno)("formatUtc", () => {
@@ -411,6 +445,25 @@ describe("DateTime", () => {
       })
       strictEqual(updated.toJSON(), "2023-06-25T00:00:00.000Z")
     })
+
+    it("preserves valid offset across DST transitions", () => {
+      const secondOneThirty = DateTime.makeZonedUnsafe("2025-11-02T06:30:15.250Z", {
+        timeZone: "America/New_York"
+      })
+      strictEqual(
+        DateTime.formatIso(DateTime.setParts(secondOneThirty, { second: 0, millisecond: 0 })),
+        "2025-11-02T06:30:00.000Z"
+      )
+      const afterRepeated = DateTime.makeZonedUnsafe("2025-11-02T08:30:15.250Z", {
+        timeZone: "America/New_York"
+      })
+      strictEqual(DateTime.formatIso(DateTime.setParts(afterRepeated, { hour: 1 })), "2025-11-02T06:30:15.250Z")
+      strictEqual(DateTime.formatIso(DateTime.setParts(secondOneThirty, { day: 1 })), "2025-11-01T05:30:15.250Z")
+      const afterGap = DateTime.makeZonedUnsafe("2025-03-10T06:30:15.250Z", {
+        timeZone: "America/New_York"
+      })
+      strictEqual(DateTime.formatIso(DateTime.setParts(afterGap, { day: 9 })), "2025-03-09T07:30:15.250Z")
+    })
   })
 
   describe("formatIso", () => {
@@ -533,12 +586,20 @@ describe("DateTime", () => {
     deepStrictEqual(d1, d2)
   })
 
-  // doesnt work in CI
-  it.skip("makeZonedUnsafe no options", () => {
-    const date = new Date("2024-07-21T20:12:34.112Z")
-    ;(date as any).getTimezoneOffset = () => -60
-    const dt = DateTime.makeZonedUnsafe(date)
-    deepStrictEqual(dt.zone, DateTime.zoneMakeOffset(60 * 60 * 1000))
+  it("makeZonedUnsafe uses the host offset when no options are given", { concurrent: false }, () => {
+    vi.stubEnv("TZ", "America/New_York")
+    try {
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000)
+      )
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-07-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-4 * 60 * 60 * 1000)
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("accepts GMT as a named timezone", () => {
@@ -556,6 +617,57 @@ describe("DateTime", () => {
     it("parses a compact offset without colon", () => {
       assertSome(DateTime.zoneFromString("+0530"), DateTime.zoneMakeOffset(5.5 * 60 * 60 * 1000))
       assertSome(DateTime.zoneFromString("-0530"), DateTime.zoneMakeOffset(-5.5 * 60 * 60 * 1000))
+    })
+
+    it("rejects out-of-range and malformed numeric offsets", () => {
+      assertSome(DateTime.zoneFromString("+23:59"), DateTime.zoneMakeOffset((23 * 60 + 59) * 60 * 1000))
+      for (const zone of ["+24:00", "+05:60", "+foo+03:00", "+05", "GMT+0"]) {
+        assertNone(DateTime.zoneFromString(zone))
+      }
+    })
+  })
+
+  describe("zoneMakeNamed", () => {
+    it("keeps the name of a renamed zone", () => {
+      for (const name of ["Europe/Kiev", "Europe/Kyiv", "Europe/Kiev", "Europe/Kyiv"]) {
+        strictEqual(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe(name)), name)
+      }
+      strictEqual(
+        DateTime.formatIsoZoned(DateTime.makeZonedUnsafe("2024-01-01T00:00:00Z", { timeZone: "Europe/Kyiv" })),
+        "2024-01-01T02:00:00.000+02:00[Europe/Kyiv]"
+      )
+      strictEqual(DateTime.zoneToString(DateTime.zoneMakeNamedUnsafe("europe/london")), "Europe/London")
+    })
+
+    const mapsRenamedZones =
+      new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Kyiv" }).resolvedOptions().timeZone ===
+        new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Kiev" }).resolvedOptions().timeZone
+
+    it.runIf(mapsRenamedZones)("treats a renamed zone and its old name as equal", () => {
+      const kyiv = DateTime.zoneMakeNamedUnsafe("Europe/Kyiv")
+      const kiev = DateTime.zoneMakeNamedUnsafe("Europe/Kiev")
+      assertTrue(Equal.equals(kyiv, kiev))
+      strictEqual(Hash.hash(kyiv), Hash.hash(kiev))
+    })
+
+    it("treats a zone from an older copy of effect as equal", () => {
+      const zone = DateTime.zoneMakeNamedUnsafe("Europe/London")
+      // Older copies store Intl's resolved identifier in `id` and have no `resolvedId`
+      const older = {
+        "~effect/DateTime/TimeZone": "~effect/DateTime/TimeZone",
+        _tag: "Named",
+        id: "Europe/London",
+        format: new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London" }),
+        [Hash.symbol]() {
+          return Hash.string(`Named:${this.id}`)
+        },
+        [Equal.symbol](that: unknown) {
+          return DateTime.isTimeZoneNamed(that) && this.id === that.id
+        }
+      }
+      assertTrue(Equal.equals(older, zone))
+      assertTrue(Equal.equals(zone, older))
+      strictEqual(Hash.hash(zone), Hash.hash(older))
     })
   })
 
@@ -682,23 +794,20 @@ describe("DateTime", () => {
       strictEqual(dt.toJSON(), "2024-01-01T01:00:00.000Z")
     })
 
-    it("treats strings with lowercase letters in comments as UTC", { concurrent: false }, () => {
-      const previousTZ = process.env.TZ
+    it.each([
+      ["Tue, 27 Jan 2026 17:14:06 (xyz)", "2026-01-27T17:14:06.000Z"],
+      ["2024-1-15", "2024-01-15T00:00:00.000Z"],
+      ["1/15/2024 10:00 PM", "2024-01-15T22:00:00.000Z"]
+    ])("reads zoneless %s as UTC", { concurrent: false }, (input, expected) => {
+      vi.stubEnv("TZ", "America/New_York")
       try {
-        process.env.TZ = "America/New_York"
         strictEqual(new Date("2026-01-27T17:14:06.000Z").getTimezoneOffset(), 300)
-        const input = "Tue, 27 Jan 2026 17:14:06 (xyz)"
-        const expected = "2026-01-27T17:14:06.000Z"
         deepStrictEqual(
           [DateTime.makeUnsafe(input).toJSON(), Option.map(DateTime.make(input), DateTime.formatIso)],
           [expected, Option.some(expected)]
         )
       } finally {
-        if (previousTZ === undefined) {
-          delete process.env.TZ
-        } else {
-          process.env.TZ = previousTZ
-        }
+        vi.unstubAllEnvs()
       }
     })
 
@@ -712,6 +821,11 @@ describe("DateTime", () => {
       strictEqual(dt.toJSON(), "2020-02-01T00:17:00.000Z")
     })
 
+    it("preserves a GMT offset before the year", () => {
+      const dt = DateTime.makeUnsafe("Jan 15 12:00 GMT-0500 2024")
+      strictEqual(dt.toJSON(), "2024-01-15T17:00:00.000Z")
+    })
+
     it("does not append Z to strings containing GMT", () => {
       const dt = DateTime.makeUnsafe("Tue, 27 Jan 2026 17:14:06 GMT")
       strictEqual(dt.toJSON(), "2026-01-27T17:14:06.000Z")
@@ -719,10 +833,27 @@ describe("DateTime", () => {
 
     it.each([
       ["2024-01-01T00:00:00z", "2024-01-01T00:00:00.000Z"],
-      ["Tue, 27 Jan 2026 17:14:06 gmt", "2026-01-27T17:14:06.000Z"]
-    ])("accepts lowercase UTC designators: %s", (input, expected) => {
+      ["Tue, 27 Jan 2026 17:14:06 gmt", "2026-01-27T17:14:06.000Z"],
+      ["2024-06-01 10:00:00 UTC", "2024-06-01T10:00:00.000Z"],
+      ["Sat, 01 Jun 2024 10:00:00 UT", "2024-06-01T10:00:00.000Z"],
+      ["June 1, 2024 10:00 est", "2024-06-01T15:00:00.000Z"]
+    ])("accepts trailing zone designators in any case: %s", (input, expected) => {
       strictEqual(DateTime.makeUnsafe(input).toJSON(), expected)
       assertSomeIso(DateTime.make(input), expected)
+    })
+
+    it.each([
+      ["Tue, 27 Jan 2026 17:14:06 -0500 (EST)", "2026-01-27T22:14:06.000Z"],
+      ["Tue, 27 Jan 2026 17:14:06 +0530 (India Standard Time)", "2026-01-27T11:44:06.000Z"],
+      ["Tue, 27 Jan 2026 17:14:06 -05 ", "2026-01-27T22:14:06.000Z"],
+      ["Tue, 27 Jan 2026 05:14:06 PM EST (Eastern Standard Time)", "2026-01-27T22:14:06.000Z"],
+      ["Tue, 27 Jan 2026 17:14:06 -0500 EST (Eastern Standard Time)", "2026-01-27T22:14:06.000Z"],
+      ["Tue, 27 Jan 2026 17:14:06 est\r\n", "2026-01-27T22:14:06.000Z"],
+      ["12:00:00 2024-01-01 (note)", "2024-01-01T12:00:00.000Z"],
+      ["2024-01-01 ", "2024-01-01T00:00:00.000Z"],
+      ["01-01-2024 (note)", "2024-01-01T00:00:00.000Z"]
+    ])("preserves zone interpretation before comments or whitespace: %s", (input, expected) => {
+      strictEqual(DateTime.makeUnsafe(input).toJSON(), expected)
     })
   })
 

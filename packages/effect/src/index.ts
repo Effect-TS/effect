@@ -129,6 +129,12 @@ export * as Chunk from "./Chunk.ts"
 export * as Clock from "./Clock.ts"
 
 /**
+ * @stability experimental
+ * @since 4.1.5
+ */
+export * as Codegen from "./Codegen.ts"
+
+/**
  * @stability stable
  * @since 4.0.0
  */
@@ -243,6 +249,12 @@ export * as Exit from "./Exit.ts"
 export * as Fiber from "./Fiber.ts"
 
 /**
+ * @stability experimental
+ * @since 4.2.1
+ */
+export * as FiberDiagnostics from "./FiberDiagnostics.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */
@@ -325,6 +337,12 @@ export * as HashSet from "./HashSet.ts"
  * @since 2.0.0
  */
 export * as HKT from "./HKT.ts"
+
+/**
+ * @stability experimental
+ * @since 4.0.0
+ */
+export * as IgnoreFile from "./IgnoreFile.ts"
 
 /**
  * @stability stable
@@ -489,6 +507,12 @@ export * as PartitionedSemaphore from "./PartitionedSemaphore.ts"
 export * as Path from "./Path.ts"
 
 /**
+ * @stability unstable
+ * @since 4.0.0
+ */
+export * as PathFilter from "./PathFilter.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */
@@ -541,6 +565,12 @@ export * as Queue from "./Queue.ts"
  * @since 4.0.0
  */
 export * as Random from "./Random.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.3
+ */
+export * as Rational from "./Rational.ts"
 
 /**
  * @stability stable
@@ -757,6 +787,12 @@ export * as Struct from "./Struct.ts"
  * @since 2.0.0
  */
 export * as SubscriptionRef from "./SubscriptionRef.ts"
+
+/**
+ * @stability experimental
+ * @since 4.1.2
+ */
+export * as Supervisor from "./Supervisor.ts"
 
 /**
  * @stability stable

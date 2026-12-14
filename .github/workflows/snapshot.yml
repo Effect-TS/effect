@@ -33,6 +33,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
         uses: ./.github/actions/setup
+        with:
+          rust: true
       - name: Set strip internals config
         run: |
           sed -i 's/"stripInternal": false/"stripInternal": true/' tsconfig.base.json
@@ -43,7 +45,11 @@ jobs:
           # Leave memory for the runner and package builds on the 8 GB runner.
           # The native TypeScript compiler uses Go's soft memory limit.
           GOMEMLIMIT: 4GiB
-        run: pnpm build
+        # Builds the projects one at a time first. In parallel, the larger ones
+        # together exceed the runner's memory. `pnpm build` then finds them up to date.
+        run: |
+          pnpm exec tsc -b tsconfig.packages.json --builders 1 --checkers 2
+          pnpm build
       - name: Create snapshot
         id: snapshot
-        run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/* ./packages/atom/* ./packages/ai/* ./packages/platform/* ./packages/sql/* ./packages/tools/*
+        run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/* ./packages/atom/* ./packages/ai/* ./packages/chat/* ./packages/platform/* ./packages/sql/* ./packages/tools/* ./packages/ui/*

@@ -9,7 +9,7 @@
   note: "Renamed and consolidated. V4 layerHttp registers the Streamable HTTP endpoint in the unified HttpRouter; pass a non-empty protocols array of adapters, such as [McpProtocol.v2025_06_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option."
 "@effect/ai/McpServer#layerStdio":
   replacement: "McpServer.layerStdio"
-  note: "Moved to effect/ai/McpServer. Pass a non-empty protocols array of adapters, such as [McpProtocol.v2025_06_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option."
+  note: "Moved to effect/ai/McpServer. Pass a non-empty protocols array of adapters, such as [McpProtocol.v2025_06_18], imported with McpProtocol from effect/ai, and registration layers as the registrations option. Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options."
 "@effect/ai/McpServer#run":
   replacement: "McpServer.run"
   note: "Moved to effect/ai/McpServer. Pass a non-empty protocols array of adapters, such as [McpProtocol.v2025_06_18], imported with McpProtocol from effect/ai; it remains the Effect-level runner over RpcServer.Protocol."

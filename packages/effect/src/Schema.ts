@@ -77,7 +77,7 @@ import * as Option_ from "./Option.ts"
 import * as Order from "./Order.ts"
 import * as Pipeable from "./Pipeable.ts"
 import * as Predicate from "./Predicate.ts"
-import * as Record_ from "./Record.ts"
+import * as Rational_ from "./Rational.ts"
 import * as Redacted_ from "./Redacted.ts"
 import * as RegExp_ from "./RegExp.ts"
 import * as Result_ from "./Result.ts"
@@ -535,14 +535,34 @@ export function declareConstructor<T, E = T, Iso = T>() {
     ) => Effect.Effect<T, SchemaIssue.Issue>,
     annotations?: Annotations.Declaration<T, TypeParameters>
   ): declareConstructor<T, E, TypeParameters, Iso> => {
-    return make(
-      new SchemaAST.Declaration(
-        typeParameters.map(SchemaAST.getAST),
-        (typeParameters) => run(typeParameters.map((ast) => make(ast)) as any),
-        annotations
-      )
-    )
+    return makeDeclaration<declareConstructor<T, E, TypeParameters, Iso>>(typeParameters, run, annotations)
   }
+}
+
+// Built-in declarations supply their public fields here so we only construct the final schema.
+function makeDeclaration<
+  S extends Constraint & { readonly ast: SchemaAST.Declaration },
+  P extends ReadonlyArray<Constraint> = S["~type.parameters"]
+>(
+  typeParameters: P,
+  run: (
+    typeParameters: { readonly [K in keyof P]: Codec<P[K]["Type"], P[K]["Encoded"]> }
+  ) => (
+    u: unknown,
+    self: SchemaAST.Declaration,
+    options: SchemaAST.ParseOptions
+  ) => Effect.Effect<S["Type"], SchemaIssue.Issue>,
+  annotations?: Annotations.Declaration<S["Type"], P>,
+  fields?: object
+): S {
+  return InternalMake.makeSchema(
+    new SchemaAST.Declaration(
+      typeParameters.map(SchemaAST.getAST),
+      (typeParameters) => run(typeParameters.map((ast) => InternalMake.makeSchema(ast)) as any),
+      annotations
+    ),
+    fields
+  )
 }
 /**
  * Type-level representation returned by {@link declare}.
@@ -591,7 +611,7 @@ export function declare<T, Iso = T>(
   is: (u: unknown) => u is T,
   annotations?: Annotations.Declaration<T> | undefined
 ): declare<T, Iso> {
-  return declareConstructor<T, T, Iso>()(
+  return makeDeclaration<declare<T, Iso>>(
     [],
     () => (input, ast, options) =>
       is(input) ?
@@ -2324,14 +2344,9 @@ export const encodeSync: <S extends ConstraintEncoder<unknown>>(
  *
  * **Details**
  *
- * This is the fundamental constructor for all schemas in the Effect Schema
- * library. It takes an AST node and wraps it in a fully-typed schema that
- * preserves all type information and provides the complete schema API.
- *
- * The `make` function is used internally to create all primitive schemas like
- * `String`, `Number`, `Boolean`, etc., as well as more complex schemas. It's
- * the bridge between the untyped AST representation and the strongly-typed
- * schema.
+ * Wraps the node with the same schema methods as built-in schemas like
+ * `String`, `Number` and `Boolean`. The optional object supplies additional
+ * fields that are preserved when the schema is rebuilt.
  *
  * @stability stable
  * @category constructors
@@ -2404,7 +2419,7 @@ interface optionalKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const optionalKey: optionalKeyLambda = Struct_.lambda<optionalKeyLambda>((schema) =>
-  make(SchemaAST.optionalKey(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.optionalKey(schema.ast), schema)
 )
 interface requiredKeyLambda extends Lambda {
   <S extends Constraint>(self: optionalKey<S>): S
@@ -2469,9 +2484,14 @@ interface optionalLambda extends Lambda {
  * @since 3.10.0
  */
 export const optional: optionalLambda = Struct_.lambda<optionalLambda>((self) => {
-  const schema = UndefinedOr(self)
-  return make(SchemaAST.optional(self.ast), { schema })
+  const ast = SchemaAST.optional(self.ast)
+  return InternalMake.makeLazyWrapper(ast, { ast, input: self, make: makeOptionalUnion, value: undefined })
 })
+
+function makeOptionalUnion(ast: SchemaAST.Union, self: Constraint): UndefinedOr<Constraint> {
+  return InternalMake.makeUnion(SchemaAST.replaceContext(ast, undefined), [self, Undefined] as const)
+}
+
 interface requiredLambda extends Lambda {
   <S extends Constraint>(self: optional<S>): S
   readonly "~lambda.out": this["~lambda.in"] extends optional<Constraint> ? this["~lambda.in"]["schema"]["members"][0]
@@ -2535,7 +2555,7 @@ interface mutableKeyLambda extends Lambda {
  * @since 4.0.0
  */
 export const mutableKey: mutableKeyLambda = Struct_.lambda<mutableKeyLambda>((schema) =>
-  make(SchemaAST.mutableKey(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.mutableKey(schema.ast), schema)
 )
 interface readonlyKeyLambda extends Lambda {
   <S extends Constraint>(self: mutableKey<S>): S
@@ -2570,8 +2590,8 @@ export interface toType<S extends Constraint> extends
     S["~type.mutability"],
     S["~type.optionality"],
     S["~type.constructor.default"],
-    S["~encoded.mutability"],
-    S["~encoded.optionality"]
+    S["~type.mutability"],
+    S["~type.optionality"]
   >
 {
   readonly "Type": S["Type"]
@@ -2596,7 +2616,7 @@ interface toTypeLambda extends Lambda {
  * @since 4.0.0
  */
 export const toType: toTypeLambda = Struct_.lambda<toTypeLambda>((schema) =>
-  make(SchemaAST.toType(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.toType(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link toEncoded}.
@@ -2610,8 +2630,8 @@ export interface toEncoded<S extends Constraint> extends
     SchemaAST.AST,
     toEncoded<S>,
     ReadonlyArray<Constraint>,
-    S["~type.mutability"],
-    S["~type.optionality"],
+    S["~encoded.mutability"],
+    S["~encoded.optionality"],
     S["~type.constructor.default"],
     S["~encoded.mutability"],
     S["~encoded.optionality"]
@@ -2639,7 +2659,7 @@ interface toEncodedLambda extends Lambda {
  * @since 4.0.0
  */
 export const toEncoded: toEncodedLambda = Struct_.lambda<toEncodedLambda>((schema) =>
-  make(SchemaAST.toEncoded(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.toEncoded(schema.ast), schema)
 )
 const FlipTypeId = "~effect/Schema/flip"
 /**
@@ -2705,7 +2725,7 @@ export function flip<S extends Top>(schema: S): flip<S> {
   if (isFlip$(schema)) {
     return schema.schema.rebuild(SchemaAST.flip(schema.ast))
   }
-  return make(SchemaAST.flip(schema.ast), { [FlipTypeId]: FlipTypeId, schema })
+  return InternalMake.makeSchema(SchemaAST.flip(schema.ast), { [FlipTypeId]: FlipTypeId, schema })
 }
 /**
  * Type-level representation returned by {@link Literal}.
@@ -2741,7 +2761,11 @@ export interface Literal<L extends SchemaAST.LiteralValue>
  * @since 3.10.0
  */
 export function Literal<L extends SchemaAST.LiteralValue>(literal: L): Literal<L> {
-  const out = make<Literal<L>>(new SchemaAST.Literal(literal), {
+  return makeLiteral(new SchemaAST.Literal(literal), literal)
+}
+
+function makeLiteral<L extends SchemaAST.LiteralValue>(ast: SchemaAST.Literal, literal: L): Literal<L> {
+  const out = InternalMake.makeLiteral<L>(ast, {
     literal,
     transform<L2 extends SchemaAST.LiteralValue>(to: L2): decodeTo<Literal<L2>, Literal<L>> {
       return out.pipe(decodeTo(Literal(to), {
@@ -2834,8 +2858,8 @@ function templateLiteralParts(parts: TemplateLiteral.Parts) {
   return parts.map((part) => isSchema(part) ? part.ast : new SchemaAST.Literal(part as TemplateLiteral.LiteralPart))
 }
 /**
- * Creates a schema that validates strings by matching ordered template literal
- * parts.
+ * Creates a schema that validates strings against a fixed-length tuple of
+ * template literal parts.
  *
  * **When to use**
  *
@@ -2849,6 +2873,9 @@ function templateLiteralParts(parts: TemplateLiteral.Parts) {
  * and bigint schema parts are applied while matching each segment.
  *
  * **Gotchas**
+ *
+ * Use an inline tuple or `as const` for `parts`. Widened arrays and open-ended
+ * tuples are unsupported despite being accepted by the signature.
  *
  * Parts must not contain encodings, including inside unions or nested templates.
  * Construction throws for transformed parts even when their decoded and encoded
@@ -2870,7 +2897,7 @@ function templateLiteralParts(parts: TemplateLiteral.Parts) {
  * @since 3.10.0
  */
 export function TemplateLiteral<const Parts extends TemplateLiteral.Parts>(parts: Parts): TemplateLiteral<Parts> {
-  return make(new SchemaAST.TemplateLiteral(templateLiteralParts(parts)), { parts })
+  return InternalMake.makeSchema(new SchemaAST.TemplateLiteral(templateLiteralParts(parts)), { parts })
 }
 /**
  * Namespace for {@link TemplateLiteralParser} helper types.
@@ -2919,7 +2946,8 @@ export interface TemplateLiteralParser<Parts extends TemplateLiteral.Parts> exte
   readonly parts: Parts
 }
 /**
- * Schema for parsing matched template literal strings into typed tuple parts.
+ * Parses strings into typed tuples using a fixed-length tuple of template
+ * literal parts.
  *
  * **When to use**
  *
@@ -2935,6 +2963,9 @@ export interface TemplateLiteralParser<Parts extends TemplateLiteral.Parts> exte
  * their transformations, checks, and decoding and encoding service requirements.
  *
  * **Gotchas**
+ *
+ * Use an inline tuple or `as const` for `parts`. Widened arrays and open-ended
+ * tuples are unsupported despite being accepted by the signature.
  *
  * Ambiguous templates use greedy segmentation with backtracking. Encoding a
  * tuple and decoding the resulting string can therefore produce a different
@@ -2957,7 +2988,7 @@ export interface TemplateLiteralParser<Parts extends TemplateLiteral.Parts> exte
 export function TemplateLiteralParser<const Parts extends TemplateLiteral.Parts>(
   parts: Parts
 ): TemplateLiteralParser<Parts> {
-  return make(SchemaAST.templateLiteralParser(templateLiteralParts(parts)), { parts })
+  return InternalMake.makeSchema(SchemaAST.templateLiteralParser(templateLiteralParts(parts)), { parts })
 }
 /**
  * Type-level representation returned by {@link Enum}.
@@ -2998,7 +3029,7 @@ export interface Enum<A extends { [x: string]: string | number }>
  * @since 4.0.0
  */
 export function Enum<const A extends { [x: string]: string | number }>(enums: A): Enum<A> {
-  return make(
+  return InternalMake.makeSchema(
     new SchemaAST.Enum(
       Object.keys(enums).filter(
         (key) => typeof enums[enums[key]] !== "number"
@@ -3022,7 +3053,7 @@ export interface Never extends Bottom<never, never, never, never, SchemaAST.Neve
  * @category schemas
  * @since 3.10.0
  */
-export const Never: Never = make(SchemaAST.never)
+export const Never: Never = InternalMake.makeSchema(SchemaAST.never)
 /**
  * Type-level representation of {@link Any}.
  *
@@ -3039,7 +3070,7 @@ export interface Any extends Bottom<any, any, never, never, SchemaAST.Any, Any> 
  * @category schemas
  * @since 3.10.0
  */
-export const Any: Any = make(SchemaAST.any)
+export const Any: Any = InternalMake.makeSchema(SchemaAST.any)
 /**
  * Type-level representation of {@link Unknown}.
  *
@@ -3061,7 +3092,7 @@ export interface Unknown extends Bottom<unknown, unknown, never, never, SchemaAS
  * @category schemas
  * @since 3.10.0
  */
-export const Unknown: Unknown = make(SchemaAST.unknown)
+export const Unknown: Unknown = InternalMake.makeSchema(SchemaAST.unknown)
 /**
  * Type-level representation of {@link Null}.
  *
@@ -3078,7 +3109,7 @@ export interface Null extends Bottom<null, null, never, never, SchemaAST.Null, N
  * @category schemas
  * @since 3.10.0
  */
-export const Null: Null = make(SchemaAST.null)
+export const Null: Null = InternalMake.makeSchema(SchemaAST.null)
 /**
  * Type-level representation of {@link Undefined}.
  *
@@ -3095,7 +3126,7 @@ export interface Undefined extends Bottom<undefined, undefined, never, never, Sc
  * @category schemas
  * @since 3.10.0
  */
-export const Undefined: Undefined = make(SchemaAST.undefined)
+export const Undefined: Undefined = InternalMake.makeSchema(SchemaAST.undefined)
 /**
  * Type-level representation of {@link String}.
  *
@@ -3111,7 +3142,7 @@ export interface String extends Bottom<string, string, never, never, SchemaAST.S
  * @category schemas
  * @since 4.0.0
  */
-export const String: String = make(SchemaAST.string)
+export const String: String = InternalMake.makeSchema(SchemaAST.string)
 
 /**
  * Type-level representation of {@link StringForLiteralAutocomplete}.
@@ -3189,7 +3220,7 @@ export interface Number extends Bottom<number, number, never, never, SchemaAST.N
  * @category schemas
  * @since 4.0.0
  */
-export const Number: Number = make(SchemaAST.number)
+export const Number: Number = InternalMake.makeSchema(SchemaAST.number)
 /**
  * Type-level representation of {@link Boolean}.
  *
@@ -3211,7 +3242,7 @@ export interface Boolean extends Bottom<boolean, boolean, never, never, SchemaAS
  * @category schemas
  * @since 4.0.0
  */
-export const Boolean: Boolean = make(SchemaAST.boolean)
+export const Boolean: Boolean = InternalMake.makeSchema(SchemaAST.boolean)
 /**
  * Type-level representation of {@link Symbol}.
  *
@@ -3228,7 +3259,7 @@ export interface Symbol extends Bottom<symbol, symbol, never, never, SchemaAST.S
  * @category schemas
  * @since 4.0.0
  */
-export const Symbol: Symbol = make(SchemaAST.symbol)
+export const Symbol: Symbol = InternalMake.makeSchema(SchemaAST.symbol)
 /**
  * Type-level representation of {@link BigInt}.
  *
@@ -3251,7 +3282,7 @@ export interface BigInt extends Bottom<bigint, bigint, never, never, SchemaAST.B
  * @category schemas
  * @since 4.0.0
  */
-export const BigInt: BigInt = make(SchemaAST.bigInt)
+export const BigInt: BigInt = InternalMake.makeSchema(SchemaAST.bigInt)
 /**
  * Type-level representation of {@link Void}.
  *
@@ -3280,7 +3311,7 @@ export interface Void extends Bottom<void, void, never, never, SchemaAST.Void, V
  * @category schemas
  * @since 3.10.0
  */
-export const Void: Void = make(SchemaAST.void)
+export const Void: Void = InternalMake.makeSchema(SchemaAST.void)
 /**
  * Type-level representation of {@link ObjectKeyword}.
  *
@@ -3297,7 +3328,7 @@ export interface ObjectKeyword extends Bottom<object, object, never, never, Sche
  * @category schemas
  * @since 4.0.0
  */
-export const ObjectKeyword: ObjectKeyword = make(SchemaAST.objectKeyword)
+export const ObjectKeyword: ObjectKeyword = InternalMake.makeSchema(SchemaAST.objectKeyword)
 /**
  * Type-level representation returned by {@link UniqueSymbol}.
  *
@@ -3333,7 +3364,7 @@ export interface UniqueSymbol<sym extends symbol>
  * @since 4.0.0
  */
 export function UniqueSymbol<const sym extends symbol>(symbol: sym): UniqueSymbol<sym> {
-  return make(new SchemaAST.UniqueSymbol(symbol))
+  return InternalMake.makeSchema(new SchemaAST.UniqueSymbol(symbol))
 }
 /**
  * Namespace for struct field type utilities.
@@ -3544,21 +3575,6 @@ export interface Struct<Fields extends Struct.Fields> extends BottomLazy<SchemaA
   ): Struct<Simplify<Readonly<To>>>
 }
 
-function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, fields: Fields): Struct<Fields> {
-  return make(ast, {
-    fields,
-    mapFields<To extends Struct.Fields>(
-      this: Struct<Fields>,
-      f: (fields: Fields) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Struct<To> {
-      const fields = f(this.fields)
-      return makeStruct(SchemaAST.struct(fields, options?.unsafePreserveChecks ? this.ast.checks : undefined), fields)
-    }
-  })
-}
 /**
  * Defines a struct schema from a map of field schemas.
  *
@@ -3566,11 +3582,14 @@ function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, 
  *
  * Each field value is a schema. Use {@link optionalKey} or {@link optional} to
  * mark fields as optional, and {@link mutableKey} to mark them as mutable.
+ * Field definitions are discovered from own enumerable string and symbol
+ * properties of `fields`. Non-enumerable and inherited definitions are ignored.
  *
  * The resulting schema's `Type` is a readonly object type with the fields'
  * decoded types. The `Encoded` form mirrors the field schemas' encoded types.
- * Declared fields may be inherited and are copied to own properties in the
- * output. The `__proto__` field is accepted only when it is an own property.
+ * Declared fields on the input may be non-enumerable or inherited and are copied
+ * to own properties in the output. The `__proto__` field is accepted only when
+ * it is an own property.
  * Parsing does not guarantee that output keys retain their input order.
  *
  * **Example** (Defining a basic struct)
@@ -3595,7 +3614,7 @@ function makeStruct<const Fields extends Struct.Fields>(ast: SchemaAST.Objects, 
  * @since 3.10.0
  */
 export function Struct<const Fields extends Struct.Fields>(fields: Fields): Struct<Fields> {
-  return makeStruct(SchemaAST.struct(fields, undefined), fields)
+  return InternalMake.makeStruct(SchemaAST.struct(fields), fields)
 }
 interface fieldsAssign<NewFields extends Struct.Fields> extends Lambda {
   <Fields extends Struct.Fields>(
@@ -3660,8 +3679,6 @@ export interface encodeKeys<
   >
 {}
 
-const canonicalPropertyKey = (key: PropertyKey): string | symbol =>
-  typeof key === "symbol" ? key : globalThis.String(key)
 /**
  * Renames struct keys in the encoded form without changing the decoded type.
  *
@@ -3672,6 +3689,10 @@ const canonicalPropertyKey = (key: PropertyKey): string | symbol =>
  * the renamed keys. Keys not present in the mapping are left unchanged.
  * If two existing fields would produce the same encoded key, construction
  * fails.
+ * Only own enumerable string and symbol properties of the schema's `fields`
+ * define fields to rename. Non-enumerable and inherited field definitions are
+ * ignored. For each selected field, an own entry in `mapping` is used even if
+ * that entry is non-enumerable; inherited mapping entries are ignored.
  *
  * **Example** (Renaming `name` to `full_name` in the encoded form)
  *
@@ -3697,16 +3718,13 @@ export function encodeKeys<
     const fields: any = {}
     const appliedMapping: any = Object.create(null)
     const reverseMapping: any = Object.create(null)
-    const seenEncodedKeys = new Set<string | symbol>()
-    for (const k of Reflect.ownKeys(self.fields)) {
+    for (const k of InternalRecord.ownEnumerableKeys(self.fields)) {
       const encoded = toEncoded(self.fields[k])
       const hasMapping = Object.hasOwn(mapping, k)
       const encodedKey = hasMapping ? (mapping as any)[k] as PropertyKey : k
-      const canonical = canonicalPropertyKey(encodedKey)
-      if (seenEncodedKeys.has(canonical)) {
+      if (Object.hasOwn(fields, encodedKey)) {
         throw new globalThis.Error(`Duplicate encoded keys: ${formatPropertyKey(encodedKey)}`)
       }
-      seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
         appliedMapping[k] = encodedKey
@@ -3731,6 +3749,10 @@ export function encodeKeys<
  * returns `Option`. On encoding the derived fields are stripped. This allows
  * computed or enriched fields to live in the decoded type without appearing in
  * the encoded form.
+ * Existing and added field definitions use own enumerable string and symbol
+ * properties; non-enumerable and inherited definitions are ignored. Derivation
+ * functions are looked up by the selected field names and may be non-enumerable
+ * or inherited.
  *
  * **Example** (Adding a computed `fullName` field)
  *
@@ -3760,14 +3782,15 @@ export function extendTo<S extends Struct<Struct.Fields>, const Fields extends S
   return (
     self: S
   ): decodeTo<Struct<Simplify<{ [K in keyof S["fields"]]: toType<S["fields"][K]> } & Fields>>, S> => {
-    const f = Record_.map(self.fields, toType)
+    const f = Struct_.map(self.fields, toType)
     const to = Struct({ ...f, ...fields })
+    const keys = InternalRecord.ownEnumerableKeys(fields)
     return self.pipe(decodeTo(
       to,
       SchemaTransformation.transform({
         decode: (input) => {
           const out: any = { ...input }
-          for (const k in fields) {
+          for (const k of keys) {
             const f = derive[k]
             const o = f(input)
             if (Option_.isSome(o)) {
@@ -3778,7 +3801,7 @@ export function extendTo<S extends Struct<Struct.Fields>, const Fields extends S
         },
         encode: (input) => {
           const out = { ...input }
-          for (const k in fields) {
+          for (const k of keys) {
             delete out[k]
           }
           return out
@@ -4025,7 +4048,7 @@ export function Record<Key extends Record.Key, Value extends Constraint>(
   key: Key,
   value: Value
 ): $Record<Key, Value> {
-  return make(SchemaAST.record(key.ast, value.ast), { key, value })
+  return InternalMake.makeSchema(SchemaAST.record(key.ast, value.ast), { key, value })
 }
 /**
  * Namespace for `StructWithRest` type utilities.
@@ -4213,10 +4236,13 @@ export interface StructWithRest<
   readonly records: Records
 }
 /**
- * Extends a struct schema with one or more record (index-signature) schemas,
- * producing a schema whose decoded type intersects the struct and all records.
+ * Extends a struct schema with a fixed-length tuple of record schemas, producing
+ * a schema whose decoded type intersects the struct and all records.
  *
  * **Gotchas**
+ *
+ * Keep `records` as a tuple using an inline literal or `as const`. Widened arrays
+ * and open-ended tuples are unsupported and can lose inferred index signatures.
  *
  * The base schema must have an object-shaped encoded type. Whole-object
  * transformations are not supported, even with an empty rest array. Apply
@@ -4255,7 +4281,10 @@ export function StructWithRest<
   schema: S,
   records: Records
 ): StructWithRest<S, Records> {
-  return make(SchemaAST.structWithRest(schema.ast, records.map(SchemaAST.getAST)), { schema, records })
+  return InternalMake.makeSchema(SchemaAST.structWithRest(schema.ast, records.map(SchemaAST.getAST)), {
+    schema,
+    records
+  })
 }
 /**
  * Namespace for `Tuple` type utilities.
@@ -4400,7 +4429,8 @@ export interface Tuple<Elements extends Tuple.Elements> extends
   readonly "Iso": Tuple.Iso<Elements>
   readonly elements: Elements
   /**
-   * Returns a new tuple with the elements modified by the provided function.
+   * Returns a new tuple with the elements modified by the provided function,
+   * which must return a fixed-length tuple.
    *
    * **Details**
    *
@@ -4423,23 +4453,13 @@ export interface Tuple<Elements extends Tuple.Elements> extends
   ): Tuple<Simplify<Readonly<To>>>
 }
 
-function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, elements: Elements): Tuple<Elements> {
-  return make(ast, {
-    elements,
-    mapElements<To extends Tuple.Elements>(
-      this: Tuple<Elements>,
-      f: (elements: Elements) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Tuple<Simplify<Readonly<To>>> {
-      const elements = f(this.elements)
-      return makeTuple(SchemaAST.tuple(elements, options?.unsafePreserveChecks ? this.ast.checks : undefined), elements)
-    }
-  })
-}
 /**
- * Defines a fixed-length tuple schema from an array of element schemas.
+ * Defines a tuple schema from a fixed-length tuple of element schemas.
+ *
+ * **Gotchas**
+ *
+ * Use an inline tuple or `as const`. Widened arrays and open-ended tuples are
+ * unsupported despite being accepted by the signature.
  *
  * **Example** (Defining a pair of string and number)
  *
@@ -4456,7 +4476,7 @@ function makeTuple<Elements extends Tuple.Elements>(ast: SchemaAST.Arrays, eleme
  * @since 3.10.0
  */
 export function Tuple<const Elements extends ReadonlyArray<Constraint>>(elements: Elements): Tuple<Elements> {
-  return makeTuple(SchemaAST.tuple(elements), elements)
+  return InternalMake.makeTuple(SchemaAST.tuple(elements), elements)
 }
 /**
  * Namespace for `TupleWithRest` type utilities.
@@ -4614,6 +4634,8 @@ export interface TupleWithRest<
  *
  * **Details**
  *
+ * The `rest` argument must be a non-empty fixed-length tuple of schemas.
+ *
  * The resulting tuple starts with the fixed elements from `schema`. The first
  * schema in `rest` is the repeatable element schema, and any additional schemas
  * in `rest` are required trailing tuple elements after the variadic segment. For
@@ -4642,7 +4664,7 @@ export function TupleWithRest<S extends Tuple<Tuple.Elements>, const Rest extend
   schema: S,
   rest: Rest
 ): TupleWithRest<S, Rest> {
-  return make(SchemaAST.tupleWithRest(schema.ast, rest.map(SchemaAST.getAST)), { schema, rest })
+  return InternalMake.makeSchema(SchemaAST.tupleWithRest(schema.ast, rest.map(SchemaAST.getAST)), { schema, rest })
 }
 /**
  * Type-level representation returned by {@link Array}.
@@ -4666,6 +4688,8 @@ export interface $Array<S extends Constraint> extends
   readonly "Iso": ReadonlyArray<S["Iso"]>
   readonly value: S
 }
+const noElements: ReadonlyArray<never> = []
+
 interface ArrayLambda extends Lambda {
   <S extends Constraint>(self: S): $Array<S>
   readonly "~lambda.out": this["~lambda.in"] extends Constraint ? $Array<this["~lambda.in"]> : never
@@ -4675,7 +4699,7 @@ interface ArrayLambda extends Lambda {
  * @since 4.0.0
  */
 const ArraySchema: ArrayLambda = Struct_.lambda<ArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [], [schema.ast]), { value: schema })
+  InternalMake.makeArray(new SchemaAST.Arrays(false, noElements, [schema.ast]), schema)
 )
 export {
   /**
@@ -4756,7 +4780,7 @@ interface NonEmptyArrayLambda extends Lambda {
  * @since 3.10.0
  */
 export const NonEmptyArray: NonEmptyArrayLambda = Struct_.lambda<NonEmptyArrayLambda>((schema) =>
-  make(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), { value: schema })
+  InternalMake.makeSchema(new SchemaAST.Arrays(false, [schema.ast], [schema.ast]), { value: schema })
 )
 /**
  * Type-level representation returned by {@link ArrayEnsure}.
@@ -4798,14 +4822,16 @@ export interface ArrayEnsure<S extends Constraint> extends decodeTo<$Array<toTyp
 export function ArrayEnsure<S extends Constraint>(schema: S): ArrayEnsure<S> {
   const many = ArraySchema(schema)
   const to = ArraySchema(toType(schema))
-  const one = decodeTo(
-    Tuple([Unknown]),
-    SchemaTransformation.transform({
-      decode: (value) => [value] as const,
+  const one = SchemaAST.decodeTo(
+    schema.ast,
+    SchemaAST.tuple([Unknown]),
+    SchemaTransformation.transform<readonly [S["Type"]], S["Type"]>({
+      decode: (value) => [value],
       encode: ([value]) => value
     })
-  )(schema)
-  return make(Union([one, many]).pipe(decodeTo(to)).ast, { from: Union([schema, many]), to })
+  )
+  const ast = SchemaAST.decodeTo(new SchemaAST.Union([one, many.ast]), to.ast, SchemaTransformation.passthrough())
+  return InternalMake.makeSchema(ast, { from: Union([schema, many]), to })
 }
 /**
  * Type-level representation returned by {@link UniqueArray}.
@@ -4898,7 +4924,7 @@ interface mutableLambda extends Lambda {
  * @since 3.10.0
  */
 export const mutable: mutableLambda = Struct_.lambda<mutableLambda>((schema) =>
-  make(SchemaAST.mutable(schema.ast), { schema })
+  InternalMake.makeWrapper(SchemaAST.mutable(schema.ast), schema)
 )
 /**
  * Type-level representation returned by {@link Union}.
@@ -4922,7 +4948,8 @@ export interface Union<Members extends ReadonlyArray<Constraint>> extends
   readonly "Iso": { [K in keyof Members]: Members[K]["Iso"] }[number]
   readonly members: Members
   /**
-   * Returns a new union with the members modified by the provided function.
+   * Returns a new union with the members modified by the provided function,
+   * which must return a fixed-length tuple.
    *
    * **Details**
    *
@@ -4945,36 +4972,21 @@ export interface Union<Members extends ReadonlyArray<Constraint>> extends
   ): Union<Simplify<Readonly<To>>>
 }
 
-function makeUnion<Members extends ReadonlyArray<Constraint>>(
-  ast: SchemaAST.Union<Members[number]["ast"]>,
-  members: Members
-): Union<Members> {
-  return make(ast, {
-    members,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Union<Members>,
-      f: (members: Members) => To,
-      options?: {
-        readonly unsafePreserveChecks?: boolean | undefined
-      } | undefined
-    ): Union<Simplify<Readonly<To>>> {
-      const members = f(this.members)
-      return makeUnion(
-        SchemaAST.union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : undefined),
-        members
-      )
-    }
-  })
-}
 /**
- * Creates a union schema from an array of member schemas. Members are tested in
- * order; the first match is returned.
+ * Creates a union schema from a fixed-length tuple of member schemas. Members
+ * are tested in order; the first match is returned.
  *
  * **Details**
  *
  * Optionally, specify `mode`:
  * - `"anyOf"` (default) — matches if any member matches.
  * - `"oneOf"` — matches if exactly one member matches.
+ *
+ * **Gotchas**
+ *
+ * Use an inline tuple or `as const`. Widened arrays, such as `Object.values(...)`
+ * or `.map(...)` results, and open-ended tuples are unsupported despite being
+ * accepted by the signature.
  *
  * **Example** (Defining a string or number union)
  *
@@ -4995,7 +5007,7 @@ export function Union<const Members extends ReadonlyArray<Constraint>>(
   members: Members,
   options?: SchemaAST.UnionOptions
 ): Union<Members> {
-  return makeUnion(SchemaAST.union(members, options, undefined), members)
+  return InternalMake.makeUnion(SchemaAST.union(members, options), members)
 }
 /**
  * Type-level representation returned by {@link Literals}.
@@ -5010,18 +5022,32 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
   readonly literals: L
   readonly members: { readonly [K in keyof L]: Literal<L[K]> }
   /**
-   * Map over the members of the union.
+   * Returns a new union with the members modified by the provided function,
+   * which must return a fixed-length tuple.
    */
   mapMembers<To extends ReadonlyArray<Constraint>>(f: (members: this["members"]) => To): Union<Simplify<Readonly<To>>>
 
   pick<const L2 extends ReadonlyArray<L[number]>>(literals: L2): Literals<L2>
 
+  /**
+   * Transforms each literal to the target literal at the same index.
+   *
+   * **Gotchas**
+   *
+   * Source and target literals must be fixed-length tuples of equal length.
+   * Widened arrays lose the length check and positional typing.
+   */
   transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
     to: L2
   ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }>
 }
 /**
- * Creates a union schema from an array of literal values.
+ * Creates a union schema from a fixed-length tuple of literal values.
+ *
+ * **Gotchas**
+ *
+ * Use an inline tuple or `as const` to preserve positions for `mapMembers` and
+ * `transform`. Widened arrays and open-ended tuples are unsupported.
  *
  * **Example** (Defining status codes)
  *
@@ -5038,26 +5064,30 @@ export interface Literals<L extends ReadonlyArray<SchemaAST.LiteralValue>>
  * @since 4.0.0
  */
 export function Literals<const L extends ReadonlyArray<SchemaAST.LiteralValue>>(literals: L): Literals<L> {
-  const members = literals.map(Literal) as { readonly [K in keyof L]: Literal<L[K]> }
-  return make(SchemaAST.union(members, undefined, undefined), {
-    literals,
-    members,
-    mapMembers<To extends ReadonlyArray<Constraint>>(
-      this: Literals<L>,
-      f: (members: Literals<L>["members"]) => To
-    ): Union<Simplify<Readonly<To>>> {
-      return Union(f(this.members))
-    },
-    pick<const L2 extends ReadonlyArray<L[number]>>(literals: L2): Literals<L2> {
-      return Literals(literals)
-    },
-    transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
-      to: L2
-    ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
-      return Union(members.map((member, index) => member.transform(to[index]))) as any
-    }
-  })
+  const members = literals.map(Literal) as Literals<L>["members"]
+  return InternalMake.makeSchema(
+    SchemaAST.union(members),
+    {
+      literals,
+      members,
+      mapMembers: mapLiterals,
+      pick: Literals,
+      transform<const L2 extends { readonly [I in keyof L]: SchemaAST.LiteralValue }>(
+        to: L2
+      ): Union<{ [I in keyof L]: decodeTo<Literal<L2[I]>, Literal<L[I]>> }> {
+        return Union(members.map((member, index) => member.transform(to[index]))) as any
+      }
+    } satisfies Pick<Literals<L>, "literals" | "members" | "mapMembers" | "pick" | "transform">
+  )
 }
+
+function mapLiterals<L extends ReadonlyArray<SchemaAST.LiteralValue>, To extends ReadonlyArray<Constraint>>(
+  this: Literals<L>,
+  f: (members: Literals<L>["members"]) => To
+): Union<Simplify<Readonly<To>>> {
+  return Union(f(this.members))
+}
+
 /**
  * Type-level representation returned by {@link NullOr}.
  *
@@ -5178,7 +5208,7 @@ export interface suspend<S extends Constraint> extends
  * @since 3.10.0
  */
 export function suspend<S extends Constraint>(f: () => S): suspend<S> {
-  return make(new SchemaAST.Suspend(() => f().ast))
+  return InternalMake.makeSchema(new SchemaAST.Suspend(() => f().ast))
 }
 /**
  * Attaches one or more filter checks to a schema without changing the
@@ -5254,7 +5284,10 @@ export function refine<S extends Constraint, T extends S["Type"]>(
   annotations?: Annotations.Filter
 ): (schema: S) => refine<T, S> {
   return (schema: S): refine<T, S> =>
-    make(SchemaAST.appendChecks(schema.ast, [SchemaAST.makeFilterByGuard(refinement, annotations)]), { schema })
+    InternalMake.makeWrapper(
+      SchemaAST.appendChecks(schema.ast, [SchemaAST.makeFilterByGuard(refinement, annotations)]),
+      schema
+    )
 }
 // A concrete key requires a property; broad and open template keys do not.
 type EnsureSingleBrandKey<K extends PropertyKey> = IsUnion<K> extends false
@@ -5287,7 +5320,7 @@ export interface brand<S extends Constraint, B extends string> extends
   readonly "EncodingServices": S["EncodingServices"]
   readonly "~type.make.in": S["~type.make.in"]
   readonly "~type.make": S["Type"] & Brand.Brand<B>
-  readonly "Iso": S["Type"] & Brand.Brand<B>
+  readonly "Iso": S["Iso"] & Brand.Brand<B>
   readonly schema: S
   readonly identifier: string
 }
@@ -5318,7 +5351,7 @@ export interface brand<S extends Constraint, B extends string> extends
  */
 export function brand<B extends string>(identifier: B & EnsureSingleBrandKey<B>) {
   return <S extends ConstraintRebuildable>(schema: S): brand<S["Rebuild"], B> =>
-    make(schema.ast, { schema, identifier })
+    InternalMake.makeSchema(schema.ast, { schema, identifier })
 }
 /**
  * Creates a branded schema from a {@link Brand.Constructor}, applying the
@@ -5415,9 +5448,9 @@ export function middlewareDecoding<S extends Constraint, RD>(
   ) => Effect.Effect<Option_.Option<S["Type"]>, SchemaIssue.Issue, RD>
 ) {
   return (schema: S): middlewareDecoding<S, RD> =>
-    make(
+    InternalMake.makeWrapper(
       SchemaAST.middlewareDecoding(schema.ast, new SchemaTransformation.Middleware(decode, identity)),
-      { schema }
+      schema
     )
 }
 /**
@@ -5484,9 +5517,9 @@ export function middlewareEncoding<S extends Constraint, RE>(
   ) => Effect.Effect<Option_.Option<S["Encoded"]>, SchemaIssue.Issue, RE>
 ) {
   return (schema: S): middlewareEncoding<S, RE> =>
-    make(
+    InternalMake.makeWrapper(
       SchemaAST.middlewareEncoding(schema.ast, new SchemaTransformation.Middleware(identity, encode)),
-      { schema }
+      schema
     )
 }
 /**
@@ -5691,16 +5724,13 @@ export function decodeTo<To extends Constraint, From extends Constraint, RD = ne
   } | undefined
 ) {
   return (from: From) => {
-    return make(
+    return InternalMake.makeDecodeTo<To, From, RD, RE>(
       SchemaAST.decodeTo(
         from.ast,
         to.ast,
         transformation ? SchemaTransformation.makeTransformation(transformation) : SchemaTransformation.passthrough()
       ),
-      {
-        from,
-        to
-      }
+      { from, to }
     )
   }
 }
@@ -5951,7 +5981,7 @@ export function withConstructorDefault<S extends Constraint & WithoutConstructor
   defaultValue: Effect.Effect<S["~type.make.in"], SchemaIssue.Issue>
 ) {
   return (schema: S): withConstructorDefault<S> =>
-    make(SchemaAST.withConstructorDefault(schema.ast, defaultValue), { schema })
+    InternalMake.makeWrapper(SchemaAST.withConstructorDefault(schema.ast, defaultValue), schema)
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultKey}.
@@ -5996,9 +6026,10 @@ function toIssueEffect<A, R>(
  *
  * **Details**
  *
- * The key uses `optionalKey` on the encoded side, so it may be absent from the
- * input object but **not** `undefined`. The default value is specified in terms
- * of the `Encoded` type (before any decoding transformations).
+ * The key uses `optionalKey` on the encoded side. A present value, including
+ * `undefined` when the field's encoded schema accepts it, follows the field's
+ * usual decoding. The default is specified as an `Encoded` value and is
+ * applied before the field's decoding transformations.
  *
  * Options:
  *
@@ -6028,13 +6059,13 @@ export function withDecodingDefaultKey<S extends Constraint, R = never>(
   defaultValue: Effect.Effect<S["Encoded"], SchemaError, R>,
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultKey<S, R> {
+  const fallback = Effect.mapEager(toIssueEffect(defaultValue), Option_.some)
+  const decode = SchemaGetter.transformOptionalEffect((input: Option_.Option<S["Encoded"]>) =>
+    Option_.isSome(input) ? Effect.succeed(input) : fallback
+  )
   const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
-  return (self: S): withDecodingDefaultKey<S, R> => {
-    return optionalKey(toEncoded(self)).pipe(decodeTo(self, {
-      decode: SchemaGetter.withDefault(toIssueEffect(defaultValue)),
-      encode
-    }))
-  }
+  return (self: S): withDecodingDefaultKey<S, R> =>
+    decodeTo<S, optionalKey<toEncoded<S>>, R>(self, { decode, encode })(optionalKey(toEncoded(self)))
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultTypeKey}.
@@ -6049,15 +6080,19 @@ export interface withDecodingDefaultTypeKey<S extends Constraint, R = never>
   readonly "Rebuild": withDecodingDefaultTypeKey<S, R>
 }
 /**
- * Makes a struct key optional on the `Encoded` side (`optionalKey`, so the
- * key may be absent but **not** `undefined`) and provides a default `Type`
- * value when the key is missing during decoding.
+ * Makes a struct key optional on the `Encoded` side and provides a default
+ * `Type` value when the key is still missing after the field's decoding
+ * transformations.
  *
  * **Details**
  *
  * Unlike {@link withDecodingDefaultKey}, the default value is specified in
  * terms of the `Type` (decoded) representation, so it does not need to go
  * through the decoding transformation.
+ *
+ * A present decoded value, including `undefined`, is preserved. If the field's
+ * decoding transformations turn a missing input key into a present value, the
+ * default is not applied.
  *
  * Options:
  *
@@ -6076,10 +6111,8 @@ export function withDecodingDefaultTypeKey<S extends Constraint, R = never>(
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultTypeKey<S, R> {
   return (self: S): withDecodingDefaultTypeKey<S, R> => {
-    return toType(self).pipe(
-      withDecodingDefaultKey<toType<S>, R>(defaultValue, options),
-      encodeTo(optionalKey(self))
-    )
+    const to = withDecodingDefaultKey<toType<S>, R>(defaultValue, options)(toType(self))
+    return decodeTo(to)(optionalKey(self))
   }
 }
 /**
@@ -6137,10 +6170,10 @@ export function withDecodingDefault<S extends Constraint, R = never>(
 ): (self: S) => withDecodingDefault<S, R> {
   const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
   return (self: S): withDecodingDefault<S, R> => {
-    return optional(toEncoded(self)).pipe(decodeTo(self, {
+    return decodeTo<S, optional<toEncoded<S>>, R>(self, {
       decode: SchemaGetter.withDefault(toIssueEffect(defaultValue)),
       encode
-    }))
+    })(optional(toEncoded(self)))
   }
 }
 /**
@@ -6188,10 +6221,8 @@ export function withDecodingDefaultType<S extends Constraint, R = never>(
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultType<S, R> {
   return (self: S): withDecodingDefaultType<S, R> => {
-    return toType(self).pipe(
-      withDecodingDefault<toType<S>, R>(defaultValue, options),
-      encodeTo(optional(self))
-    )
+    const to = withDecodingDefault<toType<S>, R>(defaultValue, options)(toType(self))
+    return decodeTo(to)(optional(self))
   }
 }
 /**
@@ -6226,7 +6257,13 @@ export interface tag<Tag extends SchemaAST.LiteralValue> extends withConstructor
  * @since 3.10.0
  */
 export function tag<Tag extends SchemaAST.LiteralValue>(literal: Tag): tag<Tag> {
-  return Literal(literal).pipe(withConstructorDefault(Effect.succeed(literal)))
+  const inner = new SchemaAST.Literal(literal)
+  return InternalMake.makeLazyWrapper(SchemaAST.tag(inner), {
+    ast: inner,
+    input: literal,
+    make: makeLiteral,
+    value: undefined
+  })
 }
 /**
  * Creates a literal `_tag` schema that is omitted from encoded output.
@@ -6382,7 +6419,7 @@ type TaggedUnionUtils<
    */
   readonly discriminants: { readonly [I in keyof Flattened]: Flattened[I]["Type"][Tag] }
   readonly cases: Simplify<{ [M in Flattened[number] as M["Type"][Tag]]: M }>
-  readonly isAnyOf: <const Keys>(
+  readonly isAnyOf: <const Keys extends Members[number]["Type"][Tag]>(
     keys: ReadonlyArray<Keys>
   ) => (value: Members[number]["Type"]) => value is Extract<Members[number]["Type"], { readonly [K in Tag]: Keys }>
   readonly guards: { [M in Flattened[number] as M["Type"][Tag]]: (u: unknown) => u is M["Type"] }
@@ -6408,14 +6445,17 @@ export type toTaggedUnion<
   Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>
 > = Union<Members> & TaggedUnionUtils<Tag, Members>
 /**
- * Augments an existing {@link Union} of tagged structs with utility methods and an ordered tuple of discriminant
- * values.
+ * Augments a {@link Union} of tagged structs or nested unions with utility methods
+ * and an ordered tuple of discriminant values.
  *
  * **Gotchas**
  *
- * Throws when multiple members use the same discriminant property key,
- * including members of nested unions. Numeric and string values such as `1`
- * and `"1"` count as duplicates.
+ * - Requires fixed-length member tuples, including in nested unions. Widened arrays
+ *   and open-ended tuples compile but are unsupported and can lose members from
+ *   `discriminants`, `cases`, `guards` and match handler types.
+ * - Throws when multiple members use the same discriminant property key,
+ *   including members of nested unions. Numeric and string values such as `1`
+ *   and `"1"` count as duplicates.
  *
  * **Example** (Adding tagged-union utilities to an existing union)
  *
@@ -6444,79 +6484,78 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
   return <const Members extends ReadonlyArray<Constraint & { readonly Type: { readonly [K in Tag]: PropertyKey } }>>(
     self: Union<Members>
   ): toTaggedUnion<Tag, Members> => {
-    const cases: Record<PropertyKey, unknown> = {}
-    const discriminants: Array<PropertyKey> = []
-    const discriminantKeys = new Set<string | symbol>()
-    const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
-    const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: Members[number]["Type"]) => keys.includes(value[tag])
+    return Object.assign(self, taggedUnionInfo(tag, self.members, {}, [])) as any
+  }
+}
 
-    walk(self)
+function taggedUnionInfo<Tag extends PropertyKey>(
+  tag: Tag,
+  members: ReadonlyArray<Constraint>,
+  cases: Record<PropertyKey, unknown>,
+  discriminants?: Array<PropertyKey>
+) {
+  const guards: Record<PropertyKey, (u: unknown) => boolean> = {}
+  const isAnyOf = (keys: ReadonlyArray<PropertyKey>) => (value: { readonly [K in Tag]: PropertyKey }) =>
+    keys.includes(value[tag])
 
-    return Object.assign(self, { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }) as any
+  members.forEach(walk)
 
-    function walk(schema: Constraint) {
-      const ast = schema.ast
+  return discriminants
+    ? { tag, cases, discriminants, isAnyOf, guards, match, matchOrElse }
+    : { tag, cases, isAnyOf, guards, match, matchOrElse }
 
-      if (
-        SchemaAST.isUnion(ast) && "members" in schema && globalThis.Array.isArray(schema.members) &&
-        schema.members.every(isSchema)
-      ) {
-        return schema.members.forEach(walk)
-      }
+  function walk(schema: Constraint) {
+    const ast = schema.ast
 
-      const sentinels = SchemaAST.collectSentinels(ast)
-      if (sentinels.length > 0) {
-        const literal = sentinels.find((s) => s.key === tag)?.literal
-        if (Predicate.isPropertyKey(literal)) {
-          const key = typeof literal === "number" ? globalThis.String(literal) : literal
-          if (discriminantKeys.has(key)) {
-            throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
-          }
-          discriminantKeys.add(key)
-          discriminants.push(literal)
-          InternalRecord.assignProperty(cases, literal, schema)
-          InternalRecord.assignProperty(guards, literal, SchemaParser.is(toType(schema)))
-          return
-        }
-      }
+    if (
+      SchemaAST.isUnion(ast) && "members" in schema && globalThis.Array.isArray(schema.members) &&
+      schema.members.every(isSchema)
+    ) {
+      return schema.members.forEach(walk)
+    }
 
+    const literal = SchemaAST.collectSentinels(ast).find((s) => s.key === tag)?.literal
+    if (!Predicate.isPropertyKey(literal)) {
       throw new globalThis.Error("No literal or unique symbol found")
     }
-
-    function match() {
-      if (arguments.length === 1) {
-        const cases = arguments[0]
-        return function(value: any) {
-          const key = value[tag]
-          const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-          return handler(value)
-        }
-      }
-      const value = arguments[0]
-      const cases = arguments[1]
-      const key = value[tag]
-      const handler = Object.hasOwn(cases, key) ? cases[key] : undefined
-      return handler(value)
+    if (Object.hasOwn(guards, literal)) {
+      throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
     }
-
-    function matchOrElse() {
-      if (arguments.length === 2) {
-        const cases = arguments[0]
-        const orElse = arguments[1]
-        return function(value: any) {
-          const key = value[tag]
-          const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-          return handler(value)
-        }
-      }
-      const value = arguments[0]
-      const cases = arguments[1]
-      const orElse = arguments[2]
-      const key = value[tag]
-      const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
-      return handler(value)
+    // TaggedUnion supplies its own cases, keyed by the original field names.
+    if (discriminants) {
+      discriminants.push(literal)
+      InternalRecord.assignProperty(cases, literal, schema)
     }
+    // Matching on the tag alone does not require the decoded type of each case.
+    let guard: ((input: unknown) => boolean) | undefined
+    InternalRecord.assignProperty(guards, literal, (input: unknown) => {
+      guard ??= SchemaParser.makeIs(SchemaAST.toType(ast))
+      return guard(input)
+    })
   }
+
+  function match() {
+    if (arguments.length === 1) {
+      const cases = arguments[0]
+      return (value: any) => matchTag(value, tag, cases)
+    }
+    return matchTag(arguments[0], tag, arguments[1])
+  }
+
+  function matchOrElse() {
+    if (arguments.length === 2) {
+      const cases = arguments[0]
+      const orElse = arguments[1]
+      return (value: any) => matchTag(value, tag, cases, orElse)
+    }
+    return matchTag(arguments[0], tag, arguments[1], arguments[2])
+  }
+}
+
+function matchTag(value: any, tag: PropertyKey, cases: Record<PropertyKey, any>, orElse?: (value: any) => any) {
+  const key = value[tag]
+  const handler = Object.hasOwn(cases, key) ? cases[key] ?? orElse : orElse
+  return handler(value)
 }
 /**
  * Type-level representation returned by {@link TaggedUnion}.
@@ -6537,10 +6576,10 @@ export interface TaggedUnion<Cases extends Record<string, Constraint>> extends
   readonly "EncodingServices": { [K in keyof Cases]: Cases[K]["EncodingServices"] }[keyof Cases]
   readonly "~type.make.in": { [K in keyof Cases]: Cases[K]["~type.make"] }[keyof Cases]
   readonly "~type.make": { [K in keyof Cases]: Cases[K]["~type.make"] }[keyof Cases]
-  readonly "Iso": { [K in keyof Cases]: Cases[K]["Type"] }[keyof Cases]
+  readonly "Iso": { [K in keyof Cases]: Cases[K]["Iso"] }[keyof Cases]
   readonly tag: "_tag"
   readonly cases: Cases
-  readonly isAnyOf: <const Keys>(
+  readonly isAnyOf: <const Keys extends keyof Cases>(
     keys: ReadonlyArray<Keys>
   ) => (value: Cases[keyof Cases]["Type"]) => value is Extract<Cases[keyof Cases]["Type"], { _tag: Keys }>
   readonly guards: { [K in keyof Cases]: (u: unknown) => u is Cases[K]["Type"] }
@@ -6585,9 +6624,8 @@ export function TaggedUnion<const CasesByTag extends Record<string, Struct.Field
     InternalRecord.assignProperty(cases, key, member)
     members.push(member)
   }
-  const union = Union(members)
-  const { tag, guards, isAnyOf, match, matchOrElse } = toTaggedUnion("_tag")(union)
-  return make(union.ast, { tag, cases, isAnyOf, guards, match, matchOrElse })
+  const ast = SchemaAST.union(members)
+  return InternalMake.makeSchema(ast, taggedUnionInfo("_tag", members, cases))
 }
 /**
  * Type-level representation returned by {@link Opaque}.
@@ -6763,6 +6801,18 @@ export const makeFilter: <T>(
   annotations?: Annotations.Filter | undefined,
   abort?: boolean
 ) => SchemaAST.Filter<T> = SchemaAST.makeFilter
+
+// Boolean checks do not need the code for normalizing custom filter issues.
+function makeFilterByPredicate<T>(
+  predicate: Predicate.Predicate<T>,
+  annotations: Annotations.Filter
+): SchemaAST.Filter<T> {
+  return new SchemaAST.Filter(
+    (input, _, options) => SchemaIssue.fromBoolean(predicate(input), input, options),
+    annotations
+  )
+}
+
 /**
  * A single failure reported by a filter predicate. Used as the element type
  * of the array arm of {@link FilterOutput}, and also accepted on its own.
@@ -6849,7 +6899,7 @@ const TRIMMED_PATTERN = "^\\S[\\s\\S]*\\S$|^\\S$|^$"
  */
 export function isTrimmed(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(TRIMMED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.trim() === s,
     {
       expected: "a string with no leading or trailing whitespace",
@@ -6858,7 +6908,6 @@ export function isTrimmed(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => ({ pattern: regExp.source }),
-      toCode: () => ({ runtime: "Schema.isTrimmed()" }),
       arbitraryConstraint: {
         patterns: [{ source: TRIMMED_PATTERN, flags: "" }]
       },
@@ -6893,12 +6942,8 @@ export function isPattern(
   const source = regExp.source
   const flags = regExp.flags
   const canExport = /^[dg]*uy?$/.test(flags)
-  const runtimeRegExp = flags === ""
-    ? `new globalThis.RegExp(${format(source)})`
-    : `new globalThis.RegExp(${format(source)}, ${format(flags)})`
   return SchemaAST.isPattern(regExp, {
     toJsonSchema: () => canExport ? { pattern: flags.endsWith("y") ? `^(?:${source})` : source } : [{}, true],
-    toCode: () => ({ runtime: `Schema.isPattern(${runtimeRegExp})` }),
     ...annotations
   })
 }
@@ -6922,10 +6967,7 @@ export function isPattern(
  * @since 4.0.0
  */
 export function isStringFinite(annotations?: Annotations.Filter): SchemaAST.Filter<string> {
-  return SchemaAST.isStringFinite({
-    toCode: () => ({ runtime: "Schema.isStringFinite()" }),
-    ...annotations
-  })
+  return SchemaAST.isStringFinite(annotations)
 }
 /**
  * Validates that a string is a signed base-10 integer literal for Effect's
@@ -6946,10 +6988,7 @@ export function isStringFinite(annotations?: Annotations.Filter): SchemaAST.Filt
  * @since 4.0.0
  */
 export function isStringBigInt(annotations?: Annotations.Filter): SchemaAST.Filter<string> {
-  return SchemaAST.isStringBigInt({
-    toCode: () => ({ runtime: "Schema.isStringBigInt()" }),
-    ...annotations
-  })
+  return SchemaAST.isStringBigInt(annotations)
 }
 /**
  * Validates that a string has the `Symbol(description)` format used by Effect's
@@ -6965,10 +7004,7 @@ export function isStringBigInt(annotations?: Annotations.Filter): SchemaAST.Filt
  * @since 4.0.0
  */
 export function isStringSymbol(annotations?: Annotations.Filter): SchemaAST.Filter<string> {
-  return SchemaAST.isStringSymbol({
-    toCode: () => ({ runtime: "Schema.isStringSymbol()" }),
-    ...annotations
-  })
+  return SchemaAST.isStringSymbol(annotations)
 }
 
 const getUUIDRegExp = (version?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8): globalThis.RegExp => {
@@ -7021,7 +7057,6 @@ export function isUUID(version?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8, annotations?: An
         payload: { version: version ?? null }
       },
       toJsonSchema: () => ({ pattern: regExp.source, format: "uuid" }),
-      toCode: () => ({ runtime: version === undefined ? "Schema.isUUID()" : `Schema.isUUID(${version})` }),
       ...annotations
     }
   )
@@ -7062,7 +7097,6 @@ export function isGUID(annotations?: Annotations.Filter) {
         id: "effect/schema/isGUID",
         payload: null
       },
-      toCode: () => ({ runtime: "Schema.isGUID()" }),
       ...annotations
     }
   )
@@ -7100,7 +7134,6 @@ export function isULID(annotations?: Annotations.Filter) {
         id: "effect/schema/isULID",
         payload: null
       },
-      toCode: () => ({ runtime: "Schema.isULID()" }),
       ...annotations
     }
   )
@@ -7145,7 +7178,6 @@ export function isAscii(annotations?: Annotations.Filter) {
         id: "effect/schema/isAscii",
         payload: null
       },
-      toCode: () => ({ runtime: "Schema.isAscii()" }),
       ...annotations
     }
   )
@@ -7173,7 +7205,7 @@ export function isBase64(annotations?: Annotations.Filter) {
   const pattern = "^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$"
   // `pattern` overflows the V8 stack on large inputs
   const regExp = /^[0-9a-zA-Z+/]*={0,2}$/
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.length % 4 === 0 && regExp.test(s),
     {
       expected: "a base64 encoded string",
@@ -7185,7 +7217,6 @@ export function isBase64(annotations?: Annotations.Filter) {
       arbitraryConstraint: {
         patterns: [{ source: pattern, flags: "" }]
       },
-      toCode: () => ({ runtime: "Schema.isBase64()" }),
       ...annotations
     }
   )
@@ -7214,7 +7245,7 @@ export function isBase64Url(annotations?: Annotations.Filter) {
   const pattern = "^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$"
   // `pattern` overflows the V8 stack on large inputs
   const regExp = /^[0-9a-zA-Z-_]*={0,2}$/
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => regExp.test(s) && (s.endsWith("=") ? s.length % 4 === 0 : s.length % 4 !== 1),
     {
       expected: "a base64url encoded string",
@@ -7226,7 +7257,6 @@ export function isBase64Url(annotations?: Annotations.Filter) {
       arbitraryConstraint: {
         patterns: [{ source: pattern, flags: "" }]
       },
-      toCode: () => ({ runtime: "Schema.isBase64Url()" }),
       ...annotations
     }
   )
@@ -7259,7 +7289,7 @@ export function isStartingWith(startsWith: string, annotations?: Annotations.Fil
   const formatted = JSON.stringify(startsWith)
   const regExp = new globalThis.RegExp(`^${RegExp_.escape(startsWith)}`)
   const jsonSchemaLiteral = startsWith.replace(/[\uD800-\uDBFF]$/, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.startsWith(startsWith),
     {
       expected: `a string starting with ${formatted}`,
@@ -7268,7 +7298,6 @@ export function isStartingWith(startsWith: string, annotations?: Annotations.Fil
         payload: { startsWith }
       },
       toJsonSchema: () => literalToJsonSchema(jsonSchemaLiteral, startsWith, `^${RegExp_.escape(jsonSchemaLiteral)}`),
-      toCode: () => ({ runtime: `Schema.isStartingWith(${format(startsWith)})` }),
       arbitraryConstraint: {
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
@@ -7293,7 +7322,7 @@ export function isEndingWith(endsWith: string, annotations?: Annotations.Filter)
   const formatted = JSON.stringify(endsWith)
   const regExp = new globalThis.RegExp(`${RegExp_.escape(endsWith)}$`)
   const jsonSchemaLiteral = endsWith.replace(/^[\uDC00-\uDFFF]/, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.endsWith(endsWith),
     {
       expected: `a string ending with ${formatted}`,
@@ -7302,7 +7331,6 @@ export function isEndingWith(endsWith: string, annotations?: Annotations.Filter)
         payload: { endsWith }
       },
       toJsonSchema: () => literalToJsonSchema(jsonSchemaLiteral, endsWith, `${RegExp_.escape(jsonSchemaLiteral)}$`),
-      toCode: () => ({ runtime: `Schema.isEndingWith(${format(endsWith)})` }),
       arbitraryConstraint: {
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
@@ -7328,7 +7356,7 @@ export function isIncluding(includes: string, annotations?: Annotations.Filter) 
   const formatted = JSON.stringify(includes)
   const regExp = new globalThis.RegExp(RegExp_.escape(includes))
   const jsonSchemaLiteral = includes.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "")
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.includes(includes),
     {
       expected: `a string including ${formatted}`,
@@ -7337,7 +7365,6 @@ export function isIncluding(includes: string, annotations?: Annotations.Filter) 
         payload: { includes }
       },
       toJsonSchema: () => literalToJsonSchema(jsonSchemaLiteral, includes, RegExp_.escape(jsonSchemaLiteral)),
-      toCode: () => ({ runtime: `Schema.isIncluding(${format(includes)})` }),
       arbitraryConstraint: {
         patterns: [{ source: regExp.source, flags: regExp.flags }]
       },
@@ -7362,7 +7389,7 @@ const UPPERCASED_PATTERN = "^[^a-z]*$"
  */
 export function isUppercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(UPPERCASED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.toUpperCase() === s,
     {
       expected: "a string with all characters in uppercase",
@@ -7371,7 +7398,6 @@ export function isUppercased(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => [{ pattern: regExp.source }, true],
-      toCode: () => ({ runtime: "Schema.isUppercased()" }),
       arbitraryConstraint: {
         patterns: [{ source: UPPERCASED_PATTERN, flags: "" }]
       },
@@ -7396,7 +7422,7 @@ const LOWERCASED_PATTERN = "^[^A-Z]*$"
  */
 export function isLowercased(annotations?: Annotations.Filter) {
   const regExp = new globalThis.RegExp(LOWERCASED_PATTERN)
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => s.toLowerCase() === s,
     {
       expected: "a string with all characters in lowercase",
@@ -7405,7 +7431,6 @@ export function isLowercased(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => [{ pattern: regExp.source }, true],
-      toCode: () => ({ runtime: "Schema.isLowercased()" }),
       arbitraryConstraint: {
         patterns: [{ source: LOWERCASED_PATTERN, flags: "" }]
       },
@@ -7429,7 +7454,7 @@ const CAPITALIZED_PATTERN = "^(?:[^a-z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isCapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => {
       const [first = ""] = s
       return first.toUpperCase() === first
@@ -7441,7 +7466,6 @@ export function isCapitalized(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => [{ pattern: CAPITALIZED_PATTERN }, true],
-      toCode: () => ({ runtime: "Schema.isCapitalized()" }),
       arbitraryConstraint: {
         patterns: [{ source: CAPITALIZED_PATTERN, flags: "" }]
       },
@@ -7465,7 +7489,7 @@ const UNCAPITALIZED_PATTERN = "^(?:[^A-Z][\\s\\S]*)?$"
  * @since 4.0.0
  */
 export function isUncapitalized(annotations?: Annotations.Filter) {
-  return makeFilter(
+  return makeFilterByPredicate(
     (s: string) => {
       const [first = ""] = s
       return first.toLowerCase() === first
@@ -7477,7 +7501,6 @@ export function isUncapitalized(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => [{ pattern: UNCAPITALIZED_PATTERN }, true],
-      toCode: () => ({ runtime: "Schema.isUncapitalized()" }),
       arbitraryConstraint: {
         patterns: [{ source: UNCAPITALIZED_PATTERN, flags: "" }]
       },
@@ -7502,7 +7525,7 @@ export interface Finite extends Number {
  * @category schemas
  * @since 3.10.0
  */
-export const Finite: Finite = make(SchemaAST.finite)
+export const Finite: Finite = InternalMake.makeSchema(SchemaAST.finite)
 /**
  * Validates that a number is finite (not `Infinity`, `-Infinity`, or `NaN`).
  *
@@ -7538,7 +7561,7 @@ export function makeIsGreaterThan<T>(options: {
   const gt = Order.isGreaterThan(options.order)
   const formatter = options.formatter ?? format
   return (exclusiveMinimum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gt(input, exclusiveMinimum),
       {
         expected: `a value greater than ${formatter(exclusiveMinimum)}`,
@@ -7569,7 +7592,7 @@ export function makeIsGreaterThanOrEqualTo<T>(options: {
   const gte = Order.isGreaterThanOrEqualTo(options.order)
   const formatter = options.formatter ?? format
   return (minimum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gte(input, minimum),
       {
         expected: `a value greater than or equal to ${formatter(minimum)}`,
@@ -7599,7 +7622,7 @@ export function makeIsLessThan<T>(options: {
   const lt = Order.isLessThan(options.order)
   const formatter = options.formatter ?? format
   return (exclusiveMaximum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => lt(input, exclusiveMaximum),
       {
         expected: `a value less than ${formatter(exclusiveMaximum)}`,
@@ -7630,7 +7653,7 @@ export function makeIsLessThanOrEqualTo<T>(options: {
   const lte = Order.isLessThanOrEqualTo(options.order)
   const formatter = options.formatter ?? format
   return (maximum: T, annotations?: Annotations.Filter) => {
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => lte(input, maximum),
       {
         expected: `a value less than or equal to ${formatter(maximum)}`,
@@ -7677,7 +7700,7 @@ export function makeIsBetween<T>(deriveOptions: {
   }, annotations?: Annotations.Filter) => {
     const gte = options.exclusiveMinimum ? greaterThan : greaterThanOrEqualTo
     const lte = options.exclusiveMaximum ? lessThan : lessThanOrEqualTo
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => gte(input, options.minimum) && lte(input, options.maximum),
       {
         expected: `a value between ${formatter(options.minimum)}${options.exclusiveMinimum ? " (excluded)" : ""} and ${
@@ -7712,7 +7735,7 @@ export function makeIsMultipleOf<T>(options: {
 }) {
   return (divisor: T, annotations?: Annotations.Filter) => {
     const formatter = options.formatter ?? format
-    return makeFilter<T>(
+    return makeFilterByPredicate<T>(
       (input) => options.remainder(input, divisor) === options.zero,
       {
         expected: `a value that is a multiple of ${formatter(divisor)}`,
@@ -7748,18 +7771,23 @@ function encodeNumberPayload(number: number): number {
  * @category validation
  * @since 4.0.0
  */
-export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThan({
-    order: Order.Number,
-    annotate: (exclusiveMinimum) => ({
+export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  exclusiveMinimum,
+  annotations
+) =>
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, exclusiveMinimum) === 1, input, options),
+    {
+      expected: `a value greater than ${exclusiveMinimum}`,
+      arbitraryConstraint: { order: Order.Number, minimum: exclusiveMinimum, exclusiveMinimum: true },
       representation: {
         id: "effect/schema/isGreaterThan",
         payload: { exclusiveMinimum: encodeNumberPayload(exclusiveMinimum) }
       },
       toJsonSchema: () => ({ exclusiveMinimum }),
-      toCode: () => ({ runtime: `Schema.isGreaterThan(${format(exclusiveMinimum)})` })
-    })
-  })
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is greater than or equal to the specified value
  * (inclusive).
@@ -7779,18 +7807,23 @@ export const isGreaterThan: (exclusiveMinimum: number, annotations?: Annotations
  * @category validation
  * @since 4.0.0
  */
-export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsGreaterThanOrEqualTo({
-    order: Order.Number,
-    annotate: (minimum) => ({
+export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  minimum,
+  annotations
+) =>
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, minimum) !== -1, input, options),
+    {
+      expected: `a value greater than or equal to ${minimum}`,
+      arbitraryConstraint: { order: Order.Number, minimum },
       representation: {
         id: "effect/schema/isGreaterThanOrEqualTo",
         payload: { minimum: encodeNumberPayload(minimum) }
       },
       toJsonSchema: () => ({ minimum }),
-      toCode: () => ({ runtime: `Schema.isGreaterThanOrEqualTo(${format(minimum)})` })
-    })
-  })
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is less than the specified value (exclusive).
  *
@@ -7810,18 +7843,23 @@ export const isGreaterThanOrEqualTo: (minimum: number, annotations?: Annotations
  * @category validation
  * @since 4.0.0
  */
-export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThan({
-    order: Order.Number,
-    annotate: (exclusiveMaximum) => ({
+export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  exclusiveMaximum,
+  annotations
+) =>
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, exclusiveMaximum) === -1, input, options),
+    {
+      expected: `a value less than ${exclusiveMaximum}`,
+      arbitraryConstraint: { order: Order.Number, maximum: exclusiveMaximum, exclusiveMaximum: true },
       representation: {
         id: "effect/schema/isLessThan",
         payload: { exclusiveMaximum: encodeNumberPayload(exclusiveMaximum) }
       },
       toJsonSchema: () => ({ exclusiveMaximum }),
-      toCode: () => ({ runtime: `Schema.isLessThan(${format(exclusiveMaximum)})` })
-    })
-  })
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is less than or equal to the specified value
  * (inclusive).
@@ -7841,18 +7879,23 @@ export const isLessThan: (exclusiveMaximum: number, annotations?: Annotations.Fi
  * @category validation
  * @since 4.0.0
  */
-export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> =
-  makeIsLessThanOrEqualTo({
-    order: Order.Number,
-    annotate: (maximum) => ({
+export const isLessThanOrEqualTo: (maximum: number, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = (
+  maximum,
+  annotations
+) =>
+  new SchemaAST.Filter<number>(
+    (input, _, options) => SchemaIssue.fromBoolean(Order.Number(input, maximum) !== 1, input, options),
+    {
+      expected: `a value less than or equal to ${maximum}`,
+      arbitraryConstraint: { order: Order.Number, maximum },
       representation: {
         id: "effect/schema/isLessThanOrEqualTo",
         payload: { maximum: encodeNumberPayload(maximum) }
       },
       toJsonSchema: () => ({ maximum }),
-      toCode: () => ({ runtime: `Schema.isLessThanOrEqualTo(${format(maximum)})` })
-    })
-  })
+      ...annotations
+    }
+  )
 /**
  * Validates that a number is within a specified range. The range boundaries can
  * be inclusive or exclusive based on the provided options.
@@ -7899,11 +7942,6 @@ export const isBetween: (options: {
       toJsonSchema: () => ({
         [exclusiveMinimum ? "exclusiveMinimum" : "minimum"]: options.minimum,
         [exclusiveMaximum ? "exclusiveMaximum" : "maximum"]: options.maximum
-      }),
-      toCode: () => ({
-        runtime: `Schema.isBetween({ minimum: ${format(options.minimum)}, maximum: ${
-          format(options.maximum)
-        }, exclusiveMinimum: ${format(exclusiveMinimum)}, exclusiveMaximum: ${format(exclusiveMaximum)} })`
       })
     }
   }
@@ -7935,7 +7973,7 @@ export function isMultipleOf(
     throw new globalThis.RangeError(`Expected a finite non-zero number, got ${globalThis.String(divisor)}`)
   }
   divisor = globalThis.Math.abs(divisor)
-  return makeFilter(
+  return makeFilterByPredicate(
     (input: number) => remainder(input, divisor) === 0,
     {
       expected: `a value that is a multiple of ${divisor}`,
@@ -7944,7 +7982,6 @@ export function isMultipleOf(
         payload: { divisor }
       },
       toJsonSchema: () => ({ multipleOf: divisor }),
-      toCode: () => ({ runtime: `Schema.isMultipleOf(${format(divisor)})` }),
       ...annotations
     }
   )
@@ -7969,8 +8006,8 @@ export function isMultipleOf(
  * @since 4.0.0
  */
 export function isInt(annotations?: Annotations.Filter) {
-  return makeFilter(
-    (n: number) => globalThis.Number.isSafeInteger(n),
+  return makeFilterByPredicate<number>(
+    globalThis.Number.isSafeInteger,
     {
       expected: "an integer",
       representation: {
@@ -7982,7 +8019,6 @@ export function isInt(annotations?: Annotations.Filter) {
         minimum: globalThis.Number.MIN_SAFE_INTEGER,
         maximum: globalThis.Number.MAX_SAFE_INTEGER
       }),
-      toCode: () => ({ runtime: "Schema.isInt()" }),
       arbitraryConstraint: {
         number: "integer"
       },
@@ -8104,9 +8140,6 @@ function encodeDatePayload(date: globalThis.Date): string {
   return date.toISOString()
 }
 
-function formatDateRuntime(date: globalThis.Date): string {
-  return `new globalThis.Date(${format(date.getTime())})`
-}
 /**
  * Validates that a Date is greater than the specified value (exclusive).
  *
@@ -8132,8 +8165,7 @@ export const isGreaterThanDate: (
         id: "effect/schema/isGreaterThanDate",
         payload: { exclusiveMinimum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isGreaterThanDate(${formatDateRuntime(exclusiveMinimum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8168,8 +8200,7 @@ export const isGreaterThanOrEqualToDate: (
         id: "effect/schema/isGreaterThanOrEqualToDate",
         payload: { minimum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isGreaterThanOrEqualToDate(${formatDateRuntime(minimum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8198,8 +8229,7 @@ export const isLessThanDate: (
         id: "effect/schema/isLessThanDate",
         payload: { exclusiveMaximum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isLessThanDate(${formatDateRuntime(exclusiveMaximum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8234,8 +8264,7 @@ export const isLessThanOrEqualToDate: (
         id: "effect/schema/isLessThanOrEqualToDate",
         payload: { maximum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isLessThanOrEqualToDate(${formatDateRuntime(maximum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8279,12 +8308,7 @@ export const isBetweenDate: (options: {
         id: "effect/schema/isBetweenDate",
         payload
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({
-        runtime: `Schema.isBetweenDate({ minimum: ${formatDateRuntime(options.minimum)}, maximum: ${
-          formatDateRuntime(options.maximum)
-        }, exclusiveMinimum: ${format(exclusiveMinimum)}, exclusiveMaximum: ${format(exclusiveMaximum)} })`
-      })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8313,8 +8337,7 @@ export const isGreaterThanBigInt: (
         id: "effect/schema/isGreaterThanBigInt",
         payload: { exclusiveMinimum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isGreaterThanBigInt(${format(exclusiveMinimum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8344,8 +8367,7 @@ export const isGreaterThanOrEqualToBigInt: (
         id: "effect/schema/isGreaterThanOrEqualToBigInt",
         payload: { minimum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isGreaterThanOrEqualToBigInt(${format(minimum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8374,8 +8396,7 @@ export const isLessThanBigInt: (
         id: "effect/schema/isLessThanBigInt",
         payload: { exclusiveMaximum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isLessThanBigInt(${format(exclusiveMaximum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8405,8 +8426,7 @@ export const isLessThanOrEqualToBigInt: (
         id: "effect/schema/isLessThanOrEqualToBigInt",
         payload: { maximum: encoded }
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isLessThanOrEqualToBigInt(${format(maximum)})` })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8445,12 +8465,7 @@ export const isBetweenBigInt: (options: {
         id: "effect/schema/isBetweenBigInt",
         payload
       },
-      toJsonSchema: () => [{}, true],
-      toCode: () => ({
-        runtime: `Schema.isBetweenBigInt({ minimum: ${format(options.minimum)}, maximum: ${
-          format(options.maximum)
-        }, exclusiveMinimum: ${format(exclusiveMinimum)}, exclusiveMaximum: ${format(exclusiveMaximum)} })`
-      })
+      toJsonSchema: () => [{}, true]
     }
   }
 })
@@ -8496,8 +8511,8 @@ export function isMinLength(minLength: number, annotations?: Annotations.Filter)
 }
 
 function makeIsMinLength(minLength: number, minCodePoints: number, annotations?: Annotations.Filter) {
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length >= minLength,
+  return new SchemaAST.Filter<{ readonly length: number }>(
+    (input, _, options) => SchemaIssue.fromBoolean(input.length >= minLength, input, options),
     {
       expected: `a value with a length of at least ${minLength}`,
       representation: {
@@ -8514,7 +8529,6 @@ function makeIsMinLength(minLength: number, minCodePoints: number, annotations?:
           : type === undefined
           ? [{ minLength: minCodePoints, minItems: minLength }, true]
           : [{}, true],
-      toCode: () => ({ runtime: `Schema.isMinLength(${minLength})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minLength
@@ -8571,8 +8585,8 @@ export function isNonEmpty(annotations?: Annotations.Filter) {
  */
 export function isMaxLength(maxLength: number, annotations?: Annotations.Filter) {
   maxLength = normalizeCardinality(maxLength)
-  return makeFilter<{ readonly length: number }>(
-    (input) => input.length <= maxLength,
+  return new SchemaAST.Filter<{ readonly length: number }>(
+    (input, _, options) => SchemaIssue.fromBoolean(input.length <= maxLength, input, options),
     {
       expected: `a value with a length of at most ${maxLength}`,
       representation: {
@@ -8587,7 +8601,6 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
           : type === undefined
           ? [{ maxLength, maxItems: maxLength }, true]
           : [{}, true],
-      toCode: () => ({ runtime: `Schema.isMaxLength(${maxLength})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         maxLength
@@ -8623,7 +8636,7 @@ export function isMaxLength(maxLength: number, annotations?: Annotations.Filter)
 export function isBetweenLength(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly length: number }>(
+  return makeFilterByPredicate<{ readonly length: number }>(
     (input) => input.length >= minimum && input.length <= maximum,
     {
       expected: minimum === maximum
@@ -8649,7 +8662,6 @@ export function isBetweenLength(minimum: number, maximum: number, annotations?: 
             maxItems: maximum
           }, true]
           : [{}, true],
-      toCode: () => ({ runtime: `Schema.isBetweenLength(${minimum}, ${maximum})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minLength: minimum,
@@ -8683,7 +8695,7 @@ export function isBetweenLength(minimum: number, maximum: number, annotations?: 
  */
 export function isMinCodePoints(minCodePoints: number, annotations?: Annotations.Filter) {
   minCodePoints = normalizeCardinality(minCodePoints)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => countCodePointsUpTo(input, minCodePoints) >= minCodePoints,
     {
       expected: `a string with at least ${minCodePoints} code points`,
@@ -8692,7 +8704,6 @@ export function isMinCodePoints(minCodePoints: number, annotations?: Annotations
         payload: { minCodePoints }
       },
       toJsonSchema: () => ({ minLength: minCodePoints }),
-      toCode: () => ({ runtime: `Schema.isMinCodePoints(${minCodePoints})` }),
       arbitraryConstraint: { minCodePoints },
       ...annotations
     }
@@ -8722,7 +8733,7 @@ export function isMinCodePoints(minCodePoints: number, annotations?: Annotations
  */
 export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations.Filter) {
   maxCodePoints = normalizeCardinality(maxCodePoints)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => countCodePointsUpTo(input, maxCodePoints + 1) <= maxCodePoints,
     {
       expected: `a string with at most ${maxCodePoints} code points`,
@@ -8731,7 +8742,6 @@ export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations
         payload: { maxCodePoints }
       },
       toJsonSchema: () => ({ maxLength: maxCodePoints }),
-      toCode: () => ({ runtime: `Schema.isMaxCodePoints(${maxCodePoints})` }),
       arbitraryConstraint: { maxCodePoints },
       ...annotations
     }
@@ -8762,7 +8772,7 @@ export function isMaxCodePoints(maxCodePoints: number, annotations?: Annotations
 export function isBetweenCodePoints(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<string>(
+  return makeFilterByPredicate<string>(
     (input) => {
       const count = countCodePointsUpTo(input, maximum + 1)
       return count >= minimum && count <= maximum
@@ -8776,7 +8786,6 @@ export function isBetweenCodePoints(minimum: number, maximum: number, annotation
         payload: { minimum, maximum }
       },
       toJsonSchema: () => ({ allOf: [{ minLength: minimum }, { maxLength: maximum }] }),
-      toCode: () => ({ runtime: `Schema.isBetweenCodePoints(${minimum}, ${maximum})` }),
       arbitraryConstraint: { minCodePoints: minimum, maxCodePoints: maximum },
       ...annotations
     }
@@ -8822,7 +8831,7 @@ function normalizeCardinality(value: number): number {
  */
 export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
   minSize = normalizeCardinality(minSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size >= minSize,
     {
       expected: `a value with a size of at least ${minSize}`,
@@ -8831,7 +8840,6 @@ export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
         payload: { minSize }
       },
       toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isMinSize(${minSize})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minSize
@@ -8863,7 +8871,7 @@ export function isMinSize(minSize: number, annotations?: Annotations.Filter) {
  */
 export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
   maxSize = normalizeCardinality(maxSize)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size <= maxSize,
     {
       expected: `a value with a size of at most ${maxSize}`,
@@ -8872,7 +8880,6 @@ export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
         payload: { maxSize }
       },
       toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isMaxSize(${maxSize})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         maxSize
@@ -8905,7 +8912,7 @@ export function isMaxSize(maxSize: number, annotations?: Annotations.Filter) {
 export function isBetweenSize(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<{ readonly size: number }>(
+  return makeFilterByPredicate<{ readonly size: number }>(
     (input) => input.size >= minimum && input.size <= maximum,
     {
       expected: minimum === maximum
@@ -8917,7 +8924,6 @@ export function isBetweenSize(minimum: number, maximum: number, annotations?: An
         payload: { minimum, maximum }
       },
       toJsonSchema: () => [{}, true],
-      toCode: () => ({ runtime: `Schema.isBetweenSize(${minimum}, ${maximum})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minSize: minimum,
@@ -8929,8 +8935,7 @@ export function isBetweenSize(minimum: number, maximum: number, annotations?: An
 }
 /**
  * Validates that an object contains at least the specified number of
- * properties. This includes both string and symbol keys when counting
- * properties.
+ * own enumerable properties, including both string and symbol keys.
  *
  * **Details**
  *
@@ -8953,8 +8958,8 @@ export function isBetweenSize(minimum: number, maximum: number, annotations?: An
  */
 export function isMinProperties(minProperties: number, annotations?: Annotations.Filter) {
   minProperties = normalizeCardinality(minProperties)
-  return makeFilter<object>(
-    (input) => Reflect.ownKeys(input).length >= minProperties,
+  return makeFilterByPredicate<object>(
+    (input) => InternalRecord.ownEnumerableKeys(input).length >= minProperties,
     {
       expected: `a value with at least ${minProperties === 1 ? "1 entry" : `${minProperties} entries`}`,
       representation: {
@@ -8962,7 +8967,6 @@ export function isMinProperties(minProperties: number, annotations?: Annotations
         payload: { minProperties }
       },
       toJsonSchema: ({ type }) => type === "object" ? { minProperties } : [{ minProperties }, true],
-      toCode: () => ({ runtime: `Schema.isMinProperties(${minProperties})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minProperties
@@ -8972,8 +8976,8 @@ export function isMinProperties(minProperties: number, annotations?: Annotations
   )
 }
 /**
- * Validates that an object contains at most the specified number of properties.
- * This includes both string and symbol keys when counting properties.
+ * Validates that an object contains at most the specified number of own
+ * enumerable properties, including both string and symbol keys.
  *
  * **Details**
  *
@@ -8996,8 +9000,8 @@ export function isMinProperties(minProperties: number, annotations?: Annotations
  */
 export function isMaxProperties(maxProperties: number, annotations?: Annotations.Filter) {
   maxProperties = normalizeCardinality(maxProperties)
-  return makeFilter<object>(
-    (input) => Reflect.ownKeys(input).length <= maxProperties,
+  return makeFilterByPredicate<object>(
+    (input) => InternalRecord.ownEnumerableKeys(input).length <= maxProperties,
     {
       expected: `a value with at most ${maxProperties === 1 ? "1 entry" : `${maxProperties} entries`}`,
       representation: {
@@ -9005,7 +9009,6 @@ export function isMaxProperties(maxProperties: number, annotations?: Annotations
         payload: { maxProperties }
       },
       toJsonSchema: ({ type }) => type === "object" ? { maxProperties } : [{ maxProperties }, true],
-      toCode: () => ({ runtime: `Schema.isMaxProperties(${maxProperties})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         maxProperties
@@ -9015,8 +9018,8 @@ export function isMaxProperties(maxProperties: number, annotations?: Annotations
   )
 }
 /**
- * Validates that an object contains between `minimum` and `maximum` properties (inclusive).
- * This includes both string and symbol keys when counting properties.
+ * Validates that an object contains between `minimum` and `maximum` own
+ * enumerable properties (inclusive), including both string and symbol keys.
  *
  * **Details**
  *
@@ -9040,8 +9043,11 @@ export function isMaxProperties(maxProperties: number, annotations?: Annotations
 export function isBetweenProperties(minimum: number, maximum: number, annotations?: Annotations.Filter) {
   minimum = normalizeCardinality(minimum)
   maximum = normalizeCardinality(maximum)
-  return makeFilter<object>(
-    (input) => Reflect.ownKeys(input).length >= minimum && Reflect.ownKeys(input).length <= maximum,
+  return makeFilterByPredicate<object>(
+    (input) => {
+      const size = InternalRecord.ownEnumerableKeys(input).length
+      return size >= minimum && size <= maximum
+    },
     {
       expected: minimum === maximum
         ? `a value with exactly ${minimum === 1 ? "1 entry" : `${minimum} entries`}`
@@ -9055,7 +9061,6 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
         type === "object"
           ? { minProperties: minimum, maxProperties: maximum }
           : [{ minProperties: minimum, maxProperties: maximum }, true],
-      toCode: () => ({ runtime: `Schema.isBetweenProperties(${minimum}, ${maximum})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       arbitraryConstraint: {
         minProperties: minimum,
@@ -9066,13 +9071,13 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
   )
 }
 /**
- * Validates that every own property key of an object satisfies the encoded side
+ * Validates that every own enumerable property key of an object satisfies the encoded side
  * of the provided key schema.
  *
  * **Details**
  *
- * This check uses `Reflect.ownKeys`, so symbol keys are validated in addition to
- * string property names.
+ * Checks both string and symbol keys. Non-enumerable and inherited properties
+ * are ignored.
  *
  * JSON Schema:
  * This check corresponds to `propertyNames` in JSON Schema. Effect checks the
@@ -9087,9 +9092,9 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
 export function isPropertyNames(keySchema: Constraint, annotations?: Annotations.Filter) {
   const propertyNames = toEncoded(keySchema)
   const parser = SchemaParser._issue(propertyNames.ast)
-  return makeFilter<object>(
+  return new SchemaAST.Filter<object>(
     (input, ast, options) => {
-      const keys = Reflect.ownKeys(input)
+      const keys = InternalRecord.ownEnumerableKeys(input)
       const issues: Array<SchemaIssue.Issue> = []
       for (const key of keys) {
         const issue = parser(key, options)
@@ -9098,10 +9103,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
           if (options.errors === "first") break
         }
       }
-      if (Arr.isArrayNonEmpty(issues)) {
-        return new SchemaIssue.Composite(ast, issues, input, options)
-      }
-      return true
+      return Arr.isArrayNonEmpty(issues) ? new SchemaIssue.Composite(ast, issues, input, options) : undefined
     },
     {
       expected: "an object with property names matching the schema",
@@ -9112,7 +9114,6 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
       },
       toJsonSchema: ({ schemas, type }) =>
         type === "object" ? { propertyNames: schemas[0] } : [{ propertyNames: schemas[0] }, true],
-      toCode: ({ schemas }) => ({ runtime: `Schema.isPropertyNames(${schemas[0].runtime})` }),
       [InternalAnnotations.STRUCTURAL_ANNOTATION_KEY]: true,
       ...annotations
     }
@@ -9135,7 +9136,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
  * @since 4.0.0
  */
 export function isUnique<T>(annotations?: Annotations.Filter) {
-  return makeFilter<ReadonlyArray<T>>(
+  return makeFilterByPredicate<ReadonlyArray<T>>(
     (input) => Arr.dedupe(input).length === input.length,
     {
       expected: "an array with unique items",
@@ -9144,7 +9145,6 @@ export function isUnique<T>(annotations?: Annotations.Filter) {
         payload: null
       },
       toJsonSchema: () => ({ uniqueItems: true }),
-      toCode: () => ({ runtime: "Schema.isUnique()" }),
       arbitraryConstraint: {
         uniqueBy: identity
       },
@@ -9169,7 +9169,7 @@ export function isUnique<T>(annotations?: Annotations.Filter) {
  * @since 4.0.0
  */
 export function isUniqueKey<Key, Value>(annotations?: Annotations.Filter) {
-  return makeFilter<ReadonlyArray<readonly [Key, Value]>>(
+  return makeFilterByPredicate<ReadonlyArray<readonly [Key, Value]>>(
     (input) => Arr.dedupe(input.map(([key]) => key)).length === input.length,
     {
       expected: "an array with unique keys",
@@ -9177,7 +9177,6 @@ export function isUniqueKey<Key, Value>(annotations?: Annotations.Filter) {
         id: "effect/schema/isUniqueKey",
         payload: null
       },
-      toCode: () => ({ runtime: "Schema.isUniqueKey()" }),
       arbitraryConstraint: {
         uniqueBy: (entry: readonly [Key, Value]) => entry[0]
       },
@@ -9321,12 +9320,6 @@ export function ErrorInstance(options?: ErrorOptions): ErrorInstance {
       id: "effect/schema/Error",
       payload: normalizedOptions ?? null
     },
-    toCode: () => ({
-      runtime: normalizedOptions !== undefined
-        ? `Schema.ErrorInstance(${format(normalizedOptions)})`
-        : `Schema.ErrorInstance()`,
-      Type: `globalThis.Error`
-    }),
     expected: "Error",
     toCodecJson: () => link<globalThis.Error>()(JsonError, SchemaTransformation.errorFromJsonError(normalizedOptions))
   })
@@ -9439,11 +9432,7 @@ export function ReadonlyMap<Key extends Constraint, Value extends Constraint>(
   key: Key,
   value: Value
 ): $ReadonlyMap<Key, Value> {
-  const schema = declareConstructor<
-    globalThis.ReadonlyMap<Key["Type"], Value["Type"]>,
-    globalThis.ReadonlyMap<Key["Encoded"], Value["Encoded"]>,
-    ReadonlyMapIso<Key, Value>
-  >()(
+  return makeDeclaration<$ReadonlyMap<Key, Value>>(
     [key, value],
     ([key, value]) => {
       const array = ArraySchema(Tuple([key, value]))
@@ -9465,10 +9454,6 @@ export function ReadonlyMap<Key extends Constraint, Value extends Constraint>(
         id: "effect/schema/ReadonlyMap",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.ReadonlyMap(${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `globalThis.ReadonlyMap<${typeParameters[0].Type}, ${typeParameters[1].Type}>`
-      }),
       expected: "ReadonlyMap",
       toCodec: ([key, value]) =>
         link<globalThis.Map<Key["Encoded"], Value["Encoded"]>>()(
@@ -9478,9 +9463,9 @@ export function ReadonlyMap<Key extends Constraint, Value extends Constraint>(
             encode: (map) => [...map.entries()]
           })
         )
-    }
+    },
+    { key, value }
   )
-  return make(schema.ast, { key, value })
 }
 /**
  * Type-level representation returned by {@link ReadonlySet}.
@@ -9517,11 +9502,7 @@ export type ReadonlySetIso<Value extends Constraint> = ReadonlyArray<Value["Iso"
  * @since 3.10.0
  */
 export function ReadonlySet<Value extends Constraint>(value: Value): $ReadonlySet<Value> {
-  const schema = declareConstructor<
-    globalThis.ReadonlySet<Value["Type"]>,
-    globalThis.ReadonlySet<Value["Encoded"]>,
-    ReadonlySetIso<Value>
-  >()(
+  return makeDeclaration<$ReadonlySet<Value>>(
     [value],
     ([value]) => {
       const array = ArraySchema(value)
@@ -9543,10 +9524,6 @@ export function ReadonlySet<Value extends Constraint>(value: Value): $ReadonlySe
         id: "effect/schema/ReadonlySet",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.ReadonlySet(${typeParameters[0].runtime})`,
-        Type: `globalThis.ReadonlySet<${typeParameters[0].Type}>`
-      }),
       expected: "ReadonlySet",
       toCodec: ([value]) =>
         link<globalThis.Set<Value["Encoded"]>>()(
@@ -9556,9 +9533,9 @@ export function ReadonlySet<Value extends Constraint>(value: Value): $ReadonlySe
             encode: (set) => [...set.values()]
           })
         )
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 /**
  * Type-level representation of {@link RegExp}.
@@ -9588,10 +9565,6 @@ export const RegExp: RegExp = instanceOf(
       id: "effect/schema/RegExp",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.RegExp`,
-      Type: `globalThis.RegExp`
-    }),
     expected: "RegExp",
     toCodecJson: () =>
       link<globalThis.RegExp>()(
@@ -9651,10 +9624,6 @@ export const URL: URL = instanceOf(
       id: "effect/schema/URL",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.URL`,
-      Type: `globalThis.URL`
-    }),
     expected: "URL",
     toCodecJson: () =>
       link<globalThis.URL>()(
@@ -9737,10 +9706,6 @@ export const Date: Date = declare(
       id: "effect/schema/Date",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.Date`,
-      Type: `globalThis.Date`
-    }),
     expected: "a valid Date",
     toCodecJson: () =>
       link<globalThis.Date>()(
@@ -9911,10 +9876,6 @@ export const File: File = instanceOf(globalThis.File, {
     id: "effect/schema/File",
     payload: null
   },
-  toCode: () => ({
-    runtime: `Schema.File`,
-    Type: `globalThis.File`
-  }),
   expected: "File",
   toCodecJson: () =>
     link<globalThis.File>()(
@@ -9992,10 +9953,6 @@ export const FormData: FormData = declare((u): u is globalThis.FormData => u ins
     id: "effect/schema/FormData",
     payload: null
   },
-  toCode: () => ({
-    runtime: `Schema.FormData`,
-    Type: `globalThis.FormData`
-  }),
   expected: "FormData",
   toCodecJson: () =>
     link<globalThis.FormData>()(
@@ -10152,10 +10109,6 @@ export const URLSearchParams: URLSearchParams = instanceOf(globalThis.URLSearchP
     id: "effect/schema/URLSearchParams",
     payload: null
   },
-  toCode: () => ({
-    runtime: `Schema.URLSearchParams`,
-    Type: `globalThis.URLSearchParams`
-  }),
   expected: "URLSearchParams",
   toCodecJson: () =>
     link<globalThis.URLSearchParams>()(
@@ -10279,7 +10232,7 @@ export interface NumberFromString extends decodeTo<Number, String> {
  * numbers.
  *
  * Encoding:
- * A number is encoded as a `string`.
+ * A number is encoded as a `string`, preserving negative zero as `"-0"`.
  *
  * @stability stable
  * @category schemas
@@ -10308,7 +10261,7 @@ export interface FiniteFromString extends decodeTo<Finite, String> {
  *   `-Infinity` values.
  *
  * Encoding:
- * - A finite number is encoded as a `string`.
+ * - A finite number is encoded as a `string`, preserving negative zero as `"-0"`.
  *
  * @stability stable
  * @category schemas
@@ -10356,7 +10309,7 @@ export interface BigIntFromString extends decodeTo<BigInt, String> {
  * @category schemas
  * @since 4.0.0
  */
-export const BigIntFromString: BigIntFromString = make<String>(SchemaAST.bigIntString).pipe(
+export const BigIntFromString: BigIntFromString = InternalMake.makeSchema<String>(SchemaAST.bigIntString).pipe(
   decodeTo(BigInt, SchemaTransformation.bigintFromString)
 )
 /**
@@ -10425,6 +10378,7 @@ export interface StringFromBase64 extends decodeTo<String, String> {
  *
  * Encoding:
  * - A `string` is encoded as a base64-encoded string.
+ * - Encoding fails if the string contains an unpaired UTF-16 surrogate.
  *
  * @stability stable
  * @category schemas
@@ -10455,6 +10409,7 @@ export interface StringFromBase64Url extends decodeTo<String, String> {
  *
  * Encoding:
  * - A `string` is encoded as a base64 (URL) encoded string.
+ * - Encoding fails if the string contains an unpaired UTF-16 surrogate.
  *
  * @stability stable
  * @category schemas
@@ -10485,6 +10440,7 @@ export interface StringFromHex extends decodeTo<String, String> {
  *
  * Encoding:
  * - A `string` is encoded as a hex string.
+ * - Encoding fails if the string contains an unpaired UTF-16 surrogate.
  *
  * @stability stable
  * @category schemas
@@ -10516,6 +10472,7 @@ export interface StringFromUriComponent extends decodeTo<String, String> {
  *
  * Encoding:
  * - A `string` is encoded as a URI component encoded string.
+ * - Encoding fails if the string contains an unpaired UTF-16 surrogate.
  *
  * **Example** (Decoding URI component strings)
  *
@@ -10661,10 +10618,6 @@ export const Uint8Array: Uint8Array = instanceOf(globalThis.Uint8Array<ArrayBuff
     id: "effect/schema/Uint8Array",
     payload: null
   },
-  toCode: () => ({
-    runtime: `Schema.Uint8Array`,
-    Type: `globalThis.Uint8Array`
-  }),
   expected: "Uint8Array",
   toCodecJson: () =>
     link<globalThis.Uint8Array<ArrayBufferLike>>()(
@@ -10907,11 +10860,6 @@ export const BigDecimal: BigDecimal = declare(
       id: "effect/schema/BigDecimal",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.BigDecimal`,
-      Type: `BigDecimal.BigDecimal`,
-      importDeclarations: [`import * as BigDecimal from "effect/BigDecimal"`]
-    }),
     expected: "BigDecimal",
     toCodecJson: () =>
       link<BigDecimal_.BigDecimal>()(
@@ -10965,6 +10913,112 @@ export const BigDecimalFromString: BigDecimalFromString = BigDecimalString.pipe(
 )
 
 // -----------------------------------------------------------------------------
+// Rational schemas
+// -----------------------------------------------------------------------------
+
+const rationalFromString: SchemaTransformation.Transformation<Rational_.Rational, string> = SchemaTransformation
+  .transformEffect<Rational_.Rational, string>({
+    decode: (s, options) => {
+      const result = Rational_.fromString(s)
+      return Option_.isNone(result)
+        ? Effect.fail(
+          new SchemaIssue.InvalidValue(
+            { expected: "a valid Rational string" },
+            s,
+            options
+          )
+        )
+        : Effect.succeed(result.value)
+    },
+    encode: (rational) => Effect.succeed(Rational_.format(rational))
+  })
+
+/**
+ * Type-level representation of {@link Rational}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.3
+ */
+export interface Rational extends declare<Rational_.Rational> {
+  readonly "Rebuild": Rational
+}
+
+const RationalString = String.annotate({ expected: "a string that will be decoded as a Rational" })
+
+/**
+ * Schema for `Rational` values.
+ *
+ * **Details**
+ *
+ * The JSON codec encodes a rational as its canonical `numerator/denominator`
+ * string.
+ *
+ * @see {@link RationalFromString} for parsing fraction strings into a Rational
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.1.3
+ */
+export const Rational: Rational = declare(
+  Rational_.isRational,
+  {
+    representation: {
+      id: "effect/schema/Rational",
+      payload: null
+    },
+    expected: "Rational",
+    toCodecArbitrary: () =>
+      linkDecoding<Rational_.Rational>()(
+        Struct({
+          numerator: BigInt,
+          denominator: BigInt.check(isGreaterThanOrEqualToBigInt(globalThis.BigInt(1)))
+        }),
+        SchemaGetter.transform(({ denominator, numerator }) => Rational_.makeUnsafe(numerator, denominator))
+      ),
+    toCodecJson: () =>
+      link<Rational_.Rational>()(
+        RationalString,
+        rationalFromString
+      ),
+    toFormatter: () => Rational_.format
+  }
+)
+
+/**
+ * Type-level representation of {@link RationalFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.3
+ */
+export interface RationalFromString extends decodeTo<Rational, String> {
+  readonly "Rebuild": RationalFromString
+}
+
+/**
+ * Schema that parses a fraction string into a `Rational`.
+ *
+ * **Details**
+ *
+ * Decoding accepts `[+-]digits` or `[+-]digits/[+-]digits` via
+ * `Rational.fromString`; reducible fractions and negative denominators are
+ * normalized, and a zero denominator is rejected. Encoding uses
+ * `Rational.format`, so the output is always a reduced `numerator/denominator`
+ * string.
+ *
+ * @see {@link Rational} for validating values that are already Rational values
+ * @see {@link BigDecimalFromString} for parsing decimal strings
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.1.3
+ */
+export const RationalFromString: RationalFromString = RationalString.pipe(
+  decodeTo(Rational, rationalFromString)
+)
+
+// -----------------------------------------------------------------------------
 // ByteSize schemas
 // -----------------------------------------------------------------------------
 
@@ -10998,11 +11052,6 @@ export const ByteSize: ByteSize = declare(
       id: "effect/schema/ByteSize",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.ByteSize`,
-      Type: `ByteSize.ByteSize`,
-      importDeclarations: [`import * as ByteSize from "effect/ByteSize"`]
-    }),
     expected: "ByteSize",
     toCodecJson: () =>
       link<ByteSize_.ByteSize>()(
@@ -11148,7 +11197,7 @@ export type CauseReasonIso<E extends Constraint, D extends Constraint> = {
   readonly error: E["Iso"]
 } | {
   readonly _tag: "Die"
-  readonly error: D["Iso"]
+  readonly defect: D["Iso"]
 } | {
   readonly _tag: "Interrupt"
   readonly fiberId: number | undefined
@@ -11178,11 +11227,7 @@ export function CauseReason<E extends Constraint, D extends Constraint>(
   error: E,
   defect: D
 ): CauseReason<E, D> {
-  const schema = declareConstructor<
-    Cause_.Reason<E["Type"]>,
-    Cause_.Reason<E["Encoded"]>,
-    CauseReasonIso<E, D>
-  >()(
+  return makeDeclaration<CauseReason<E, D>>(
     [error, defect],
     ([error, defect]) => (input, ast, options) => {
       if (!Cause_.isReason(input)) {
@@ -11214,11 +11259,6 @@ export function CauseReason<E extends Constraint, D extends Constraint>(
         id: "effect/schema/CauseReason",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.CauseReason(${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `Cause.Failure<${typeParameters[0].Type}, ${typeParameters[1].Type}>`,
-        importDeclarations: [`import * as Cause from "effect/Cause"`]
-      }),
       expected: "Cause.Failure",
       toCodec: ([error, defect]) =>
         link<Cause_.Reason<E["Encoded"]>>()(
@@ -11253,9 +11293,9 @@ export function CauseReason<E extends Constraint, D extends Constraint>(
             }
           })
         )
-    }
+    },
+    { error, defect }
   )
-  return make(schema.ast, { error, defect })
 }
 /**
  * Type-level representation returned by {@link Cause}.
@@ -11316,7 +11356,7 @@ export type CauseIso<E extends Constraint, D extends Constraint> = ReadonlyArray
  * @since 3.10.0
  */
 export function Cause<E extends Constraint, D extends Constraint>(error: E, defect: D): Cause<E, D> {
-  const schema = declareConstructor<Cause_.Cause<E["Type"]>, Cause_.Cause<E["Encoded"]>, CauseIso<E, D>>()(
+  return makeDeclaration<Cause<E, D>>(
     [error, defect],
     ([error, defect]) => {
       const failures = ArraySchema(CauseReason(error, defect))
@@ -11335,11 +11375,6 @@ export function Cause<E extends Constraint, D extends Constraint>(error: E, defe
         id: "effect/schema/Cause",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Cause(${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `Cause.Cause<${typeParameters[0].Type}, ${typeParameters[1].Type}>`,
-        importDeclarations: [`import * as Cause from "effect/Cause"`]
-      }),
       expected: "Cause",
       toCodec: ([error, defect]) =>
         link<Cause_.Cause<E["Encoded"]>>()(
@@ -11349,9 +11384,9 @@ export function Cause<E extends Constraint, D extends Constraint>(error: E, defe
             encode: ({ reasons: failures }) => failures
           })
         )
-    }
+    },
+    { error, defect }
   )
-  return make(schema.ast, { error, defect })
 }
 
 // -----------------------------------------------------------------------------
@@ -11362,7 +11397,7 @@ function chunkLink<Value>(values: Schema<ReadonlyArray<Value>>) {
   return link<Chunk_.Chunk<Value>>()(
     values,
     SchemaTransformation.transform({
-      decode: Chunk_.fromIterable,
+      decode: Chunk_.fromArrayUnsafe,
       encode: Arr.fromIterable
     })
   )
@@ -11409,11 +11444,7 @@ export type ChunkIso<Value extends Constraint> = ReadonlyArray<Value["Iso"]>
  * @since 3.10.0
  */
 export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
-  const schema = declareConstructor<
-    Chunk_.Chunk<Value["Type"]>,
-    Chunk_.Chunk<Value["Encoded"]>,
-    ChunkIso<Value>
-  >()(
+  return makeDeclaration<Chunk<Value>>(
     [value],
     ([value]) => {
       const values = ArraySchema(value)
@@ -11422,7 +11453,7 @@ export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
           return Effect.mapBothEager(
             SchemaParser.decodeUnknownEffect(values)(Arr.fromIterable(input), options),
             {
-              onSuccess: Chunk_.fromIterable,
+              onSuccess: Chunk_.fromArrayUnsafe,
               onFailure: (issue) => SchemaIssue.makeCompositeAtKey(ast, "values", issue, input, options)
             }
           )
@@ -11435,10 +11466,6 @@ export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
         id: "effect/schema/Chunk",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Chunk(${typeParameters[0].runtime})`,
-        Type: `Chunk.Chunk<${typeParameters[0].Type}>`
-      }),
       expected: "Chunk",
       toCodec: ([value]) => chunkLink(ArraySchema(value)),
       toCodecArbitrary: ({ constraint, typeParameters: [value] }) =>
@@ -11450,9 +11477,9 @@ export function Chunk<Value extends Constraint>(value: Value): Chunk<Value> {
           )
         ),
       toEquivalence: ([value]) => Chunk_.makeEquivalence(value)
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 
 // -----------------------------------------------------------------------------
@@ -11623,11 +11650,6 @@ export const DateTimeUtc: DateTimeUtc = declare(
       id: "effect/schema/DateTimeUtc",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.DateTimeUtc`,
-      Type: `DateTime.Utc`,
-      importDeclarations: [`import * as DateTime from "effect/DateTime"`]
-    }),
     expected: "DateTime.Utc",
     toCodecArbitrary: ({ constraint }) => {
       const [minimum, maximum] = dateTimeArbitraryBounds(
@@ -11853,11 +11875,6 @@ export const TimeZoneOffset: TimeZoneOffset = declare(
       id: "effect/schema/TimeZoneOffset",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.TimeZoneOffset`,
-      Type: `DateTime.TimeZone.Offset`,
-      importDeclarations: [`import * as DateTime from "effect/DateTime"`]
-    }),
     expected: "DateTime.TimeZone.Offset",
     toCodecJson: () =>
       link<DateTime.TimeZone.Offset>()(
@@ -11898,11 +11915,6 @@ export const TimeZoneNamed: TimeZoneNamed = declare(
       id: "effect/schema/TimeZoneNamed",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.TimeZoneNamed`,
-      Type: `DateTime.TimeZone.Named`,
-      importDeclarations: [`import * as DateTime from "effect/DateTime"`]
-    }),
     expected: "DateTime.TimeZone.Named",
     toCodecArbitrary: () =>
       linkDecoding<DateTime.TimeZone.Named>()(
@@ -11979,11 +11991,6 @@ export const TimeZone: TimeZone = declare(
       id: "effect/schema/TimeZone",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.TimeZone`,
-      Type: `DateTime.TimeZone`,
-      importDeclarations: [`import * as DateTime from "effect/DateTime"`]
-    }),
     expected: "DateTime.TimeZone",
     toCodecArbitrary: () =>
       linkDecoding<DateTime.TimeZone>()(
@@ -12064,11 +12071,6 @@ export const DateTimeZoned: DateTimeZoned = declare(
       id: "effect/schema/DateTimeZoned",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.DateTimeZoned`,
-      Type: `DateTime.Zoned`,
-      importDeclarations: [`import * as DateTime from "effect/DateTime"`]
-    }),
     expected: "DateTime.Zoned",
     toCodecArbitrary: ({ constraint }) => {
       const [minimum, maximum] = dateTimeArbitraryBounds(
@@ -13503,7 +13505,7 @@ export interface DomainName extends brand<String, "~effect/net/Host/DomainName">
  * @since 4.0.0
  */
 export const DomainName: DomainName = String.check(
-  makeFilter(Host_.isDomainName, { expected: "a normalized domain name" })
+  makeFilterByPredicate(Host_.isDomainName, { expected: "a normalized domain name" })
 ).pipe(brand("~effect/net/Host/DomainName")).annotate({ identifier: "DomainName" })
 
 /**
@@ -13551,7 +13553,7 @@ export interface ScopedIpv6Literal extends brand<String, "~effect/net/NetAddress
  * @since 4.0.0
  */
 export const ScopedIpv6Literal: ScopedIpv6Literal = String.check(
-  makeFilter(NetAddress_.isScopedIpv6Literal, { expected: "a canonical scoped IPv6 literal" })
+  makeFilterByPredicate(NetAddress_.isScopedIpv6Literal, { expected: "a canonical scoped IPv6 literal" })
 ).pipe(brand("~effect/net/NetAddress/ScopedIpv6Literal")).annotate({ identifier: "ScopedIpv6Literal" })
 
 /**
@@ -13807,11 +13809,6 @@ export const Duration: Duration = declare(
       id: "effect/schema/Duration",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.Duration`,
-      Type: `Duration.Duration`,
-      importDeclarations: [`import * as Duration from "effect/Duration"`]
-    }),
     expected: "Duration",
     toCodecJson: () =>
       link<Duration_.Duration>()(
@@ -14408,7 +14405,6 @@ export const DnsRecord: DnsRecord = Union([
 // Match operation parameters rather than object identity. RSA modulus length
 // affects generation only, so it is ignored here as on import.
 interface CryptoAlgorithm {
-  readonly _tag?: string
   readonly name: string
   readonly hash?: { readonly name: string }
   readonly modulusLength?: number
@@ -14418,20 +14414,6 @@ interface CryptoAlgorithm {
 const cryptoAlgorithmEquals = (self: CryptoAlgorithm, that: CryptoAlgorithm): boolean =>
   self === that ||
   (self.name === that.name && self.hash?.name === that.hash?.name && self.saltLength === that.saltLength)
-
-const cryptoDigestCode = (hash: { readonly name: string }) => `Digest.${hash.name.toLowerCase().replace("-", "")}`
-
-const cryptoAlgorithmCode = (family: string, algorithm: CryptoAlgorithm): string => {
-  if (algorithm.modulusLength === undefined || algorithm.hash === undefined || algorithm._tag === undefined) {
-    const code = `${family}.${algorithm.name}`
-    return algorithm.hash === undefined ? code : `{ ...${code}, hash: ${cryptoDigestCode(algorithm.hash)} }`
-  }
-  const factory = algorithm._tag.charAt(0).toLowerCase() + algorithm._tag.slice(1)
-  const saltLength = algorithm.saltLength === undefined ? "" : `, saltLength: ${algorithm.saltLength}`
-  return `${family}.${factory}({ hash: ${
-    cryptoDigestCode(algorithm.hash)
-  }, modulusLength: ${algorithm.modulusLength}${saltLength} })`
-}
 
 const cryptoAlgorithmPayload = (algorithm: CryptoAlgorithm): Json => {
   const payload: { [key: string]: Json } = { name: algorithm.name }
@@ -14448,7 +14430,6 @@ const declareCryptoKey = <K extends { readonly algorithm: CryptoAlgorithm }>(
   is: (u: unknown) => boolean,
   algorithm: CryptoAlgorithm
 ): declare<K> => {
-  const code = cryptoAlgorithmCode(family, algorithm)
   const forbidden = SchemaGetter.forbidden<never, unknown>(() =>
     `Cannot serialize ${family}.${type} values as JSON, use Schema.${name}FromFormat to read and write keys`
   )
@@ -14457,14 +14438,6 @@ const declareCryptoKey = <K extends { readonly algorithm: CryptoAlgorithm }>(
     {
       expected: `${family}.${type} for ${algorithm.name}`,
       representation: { id: `effect/crypto/${name}`, payload: cryptoAlgorithmPayload(algorithm) },
-      toCode: () => ({
-        runtime: `Schema.${name}(${code})`,
-        Type: `${family}.${type}`,
-        importDeclarations: [
-          `import * as ${family} from "effect/crypto/${family}"`,
-          ...(code.includes("Digest.") ? [`import * as Digest from "effect/crypto/Digest"`] : [])
-        ]
-      }),
       toCodecJson: () => link<K>()(Unknown, { decode: forbidden, encode: forbidden }),
       // Keys have no Arbitrary: linking to `Never` makes derivation fail.
       toCodecArbitrary: () => link<K>()(Never, { decode: forbidden, encode: forbidden }),
@@ -14863,7 +14836,8 @@ export const SignaturePublicKey = <A extends Signature_.Algorithm>(algorithm: A)
 
 /**
  * Schema that decodes a raw public key into a `Signature.PublicKey`: 32 bytes
- * for Ed25519, or an uncompressed SEC1 point for ECDSA.
+ * for Ed25519, an uncompressed SEC1 point for ECDSA, or the FIPS 204 encoding
+ * for ML-DSA.
  *
  * **Details**
  *
@@ -14878,7 +14852,7 @@ export const SignaturePublicKey = <A extends Signature_.Algorithm>(algorithm: A)
  * @since 4.0.0
  */
 export const SignaturePublicKeyFromBytes = <
-  A extends Signature_.Ed25519 | Signature_.Ecdsa
+  A extends Signature_.Ed25519 | Signature_.Ecdsa | Signature_.MlDsa
 >(algorithm: A): decodeTo<SignaturePublicKey<A>, Uint8Array> =>
   cryptoKeyFromBytes(
     "SignaturePublicKeyFromBytes",
@@ -14957,7 +14931,7 @@ export const SignaturePrivateKey = <A extends Signature_.Algorithm>(algorithm: A
   )
 
 /**
- * Schema that decodes an Ed25519 seed into a `Signature.PrivateKey`.
+ * Schema that decodes an Ed25519 or ML-DSA seed into a `Signature.PrivateKey`.
  *
  * **Details**
  *
@@ -14973,7 +14947,7 @@ export const SignaturePrivateKey = <A extends Signature_.Algorithm>(algorithm: A
  * @since 4.0.0
  */
 export const SignaturePrivateKeyFromBytes = <
-  A extends Signature_.Ed25519
+  A extends Signature_.Ed25519 | Signature_.MlDsa
 >(algorithm: A, options?: CryptoKeyOptions): decodeTo<SignaturePrivateKey<A>, Uint8Array> =>
   cryptoKeyFromBytes(
     "SignaturePrivateKeyFromBytes",
@@ -15500,11 +15474,7 @@ export function Exit<
   error: E,
   defect: D
 ): Exit<A, E, D> {
-  const schema = declareConstructor<
-    Exit_.Exit<A["Type"], E["Type"]>,
-    Exit_.Exit<A["Encoded"], E["Encoded"]>,
-    ExitIso<A, E, D>
-  >()(
+  return makeDeclaration<Exit<A, E, D>>(
     [value, error, defect],
     ([value, error, defect]) => {
       const cause = Cause(error, defect)
@@ -15537,13 +15507,6 @@ export function Exit<
         id: "effect/schema/Exit",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Exit(${typeParameters[0].runtime}, ${typeParameters[1].runtime}, ${
-          typeParameters[2].runtime
-        })`,
-        Type: `Exit.Exit<${typeParameters[0].Type}, ${typeParameters[1].Type}, ${typeParameters[2].Type}>`,
-        importDeclarations: [`import * as Exit from "effect/Exit"`]
-      }),
       expected: "Exit",
       toCodec: ([value, error, defect]) =>
         link<Exit_.Exit<A["Encoded"], E["Encoded"]>>()(
@@ -15563,9 +15526,9 @@ export function Exit<
                 : { _tag: "Failure", cause: exit.cause } as const
           })
         )
-    }
+    },
+    { value, error, defect }
   )
-  return make(schema.ast, { value, error, defect })
 }
 
 // -----------------------------------------------------------------------------
@@ -15798,11 +15761,7 @@ export function Graph<T extends Graph_.Kind, Node extends Constraint, Edge exten
   node: Node,
   edge: Edge
 ): Graph<T, Node, Edge> {
-  const schema = declareConstructor<
-    Graph_.Graph<Node["Type"], Edge["Type"], T>,
-    Graph_.Graph<Node["Encoded"], Edge["Encoded"], T>,
-    GraphIso<T, Node, Edge>
-  >()(
+  return makeDeclaration<Graph<T, Node, Edge>>(
     [node, edge],
     ([node, edge]) => {
       const encoded = graphEncodedSchema(type, node, edge)
@@ -15821,11 +15780,6 @@ export function Graph<T extends Graph_.Kind, Node extends Constraint, Edge exten
         id: "effect/schema/Graph",
         payload: type
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Graph(${format(type)}, ${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `Graph.Graph<${typeParameters[0].Type}, ${typeParameters[1].Type}, ${format(type)}>`,
-        importDeclarations: [`import * as Graph from "effect/Graph"`]
-      }),
       expected: `an immutable ${type} Graph`,
       toCodec: ([node, edge]) =>
         link<Graph_.Graph<Node["Encoded"], Edge["Encoded"], T>>()(
@@ -15837,9 +15791,9 @@ export function Graph<T extends Graph_.Kind, Node extends Constraint, Edge exten
         ),
       toCodecArbitrary: ({ typeParameters: [node, edge] }) => graphToArbitrary(type, node, edge),
       toEquivalence: ([node, edge]) => graphToEquivalence(node, edge)
-    }
+    },
+    { type, node, edge }
   )
-  return make(schema.ast, { type, node, edge })
 }
 
 // -----------------------------------------------------------------------------
@@ -15893,11 +15847,7 @@ export type HashMapIso<Key extends Constraint, Value extends Constraint> = Reado
  * @since 3.10.0
  */
 export function HashMap<Key extends Constraint, Value extends Constraint>(key: Key, value: Value): HashMap<Key, Value> {
-  const schema = declareConstructor<
-    HashMap_.HashMap<Key["Type"], Value["Type"]>,
-    HashMap_.HashMap<Key["Encoded"], Value["Encoded"]>,
-    HashMapIso<Key, Value>
-  >()(
+  return makeDeclaration<HashMap<Key, Value>>(
     [key, value],
     ([key, value]) => {
       const entries = ArraySchema(Tuple([key, value]))
@@ -15919,11 +15869,6 @@ export function HashMap<Key extends Constraint, Value extends Constraint>(key: K
         id: "effect/schema/HashMap",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.HashMap(${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `HashMap.HashMap<${typeParameters[0].Type}, ${typeParameters[1].Type}>`,
-        importDeclarations: [`import * as HashMap from "effect/HashMap"`]
-      }),
       expected: "HashMap",
       toCodec: ([key, value]) => hashMapLink(ArraySchema(Tuple([key, value]))),
       toCodecArbitrary: ({ constraint, typeParameters: [key, value] }) =>
@@ -15935,9 +15880,9 @@ export function HashMap<Key extends Constraint, Value extends Constraint>(key: K
           )
         ),
       toEquivalence: ([key, value]) => Equal.makeCompareMap(key, value)
-    }
+    },
+    { key, value }
   )
-  return make(schema.ast, { key, value })
 }
 
 // -----------------------------------------------------------------------------
@@ -15988,11 +15933,7 @@ export type HashSetIso<Value extends Constraint> = ReadonlyArray<Value["Iso"]>
  * @since 3.10.0
  */
 export function HashSet<Value extends Constraint>(value: Value): HashSet<Value> {
-  const schema = declareConstructor<
-    HashSet_.HashSet<Value["Type"]>,
-    HashSet_.HashSet<Value["Encoded"]>,
-    HashSetIso<Value>
-  >()(
+  return makeDeclaration<HashSet<Value>>(
     [value],
     ([value]) => {
       const values = ArraySchema(value)
@@ -16014,10 +15955,6 @@ export function HashSet<Value extends Constraint>(value: Value): HashSet<Value> 
         id: "effect/schema/HashSet",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.HashSet(${typeParameters[0].runtime})`,
-        Type: `HashSet.HashSet<${typeParameters[0].Type}>`
-      }),
       expected: "HashSet",
       toCodec: ([value]) => hashSetLink(ArraySchema(value)),
       toCodecArbitrary: ({ constraint, typeParameters: [value] }) =>
@@ -16029,9 +15966,9 @@ export function HashSet<Value extends Constraint>(value: Value): HashSet<Value> 
           )
         ),
       toEquivalence: ([value]) => Equal.makeCompareSet(value)
-    }
+    },
+    { value }
   )
-  return make(schema.ast, { value })
 }
 
 // -----------------------------------------------------------------------------
@@ -16082,39 +16019,40 @@ export type OptionIso<A extends Constraint> = {
  * @since 3.10.0
  */
 export function Option<A extends Constraint>(value: A): Option<A> {
-  const schema = declareConstructor<
-    Option_.Option<A["Type"]>,
-    Option_.Option<A["Encoded"]>,
-    OptionIso<A>
-  >()(
-    [value],
-    ([value]) => (input, ast, options) => {
-      if (Option_.isOption(input)) {
-        if (Option_.isNone(input)) {
-          return Effect.succeedNone
-        }
-        return Effect.mapBothEager(
-          SchemaParser.decodeUnknownEffect(value)(input.value, options),
-          {
-            onSuccess: Option_.some,
-            onFailure: (issue) => SchemaIssue.makeCompositeAtKey(ast, "value", issue, input, options)
+  return InternalMake.makeSchema(makeOptionAST<A>(value.ast), { value })
+}
+
+function makeOptionAST<A extends Constraint>(
+  child: SchemaAST.AST,
+  encoding?: SchemaAST.Encoding
+): SchemaAST.Declaration {
+  return new SchemaAST.Declaration(
+    [child],
+    ([field]) => {
+      const value = InternalMake.makeSchema<Codec<A["Type"], A["Encoded"]>>(field)
+      return (input, ast, options) => {
+        if (Option_.isOption(input)) {
+          if (Option_.isNone(input)) {
+            return Effect.succeedNone
           }
-        )
+          return Effect.mapBothEager(
+            SchemaParser.decodeUnknownEffect(value)(input.value, options),
+            {
+              onSuccess: Option_.some,
+              onFailure: (issue) => SchemaIssue.makeCompositeAtKey(ast, "value", issue, input, options)
+            }
+          )
+        }
+        return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
       }
-      return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
     },
     {
       representation: {
         id: "effect/schema/Option",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Option(${typeParameters[0].runtime})`,
-        Type: `Option.Option<${typeParameters[0].Type}>`,
-        importDeclarations: [`import * as Option from "effect/Option"`]
-      }),
       expected: "Option",
-      toCodec: ([value]) =>
+      toCodec: ([value]: readonly [ConstraintCodec<A["Encoded"], A["Encoded"]>]) =>
         link<Option_.Option<A["Encoded"]>>()(
           Union([
             Struct({ _tag: Literal("Some"), value }),
@@ -16125,10 +16063,42 @@ export function Option<A extends Constraint>(value: A): Option<A> {
             encode: (o) => (Option_.isSome(o) ? { _tag: "Some", value: o.value } as const : { _tag: "None" } as const)
           })
         )
-    }
+    },
+    undefined,
+    encoding
   )
-  return make(schema.ast, { value })
 }
+
+function optionFrom<S extends Constraint, From extends Constraint>(
+  schema: S,
+  from: From,
+  transformation: SchemaTransformation.Transformation<Option_.Option<NoInfer<S["Type"]>>, NoInfer<From["Type"]>>
+): decodeTo<Option<toType<S>>, From> {
+  const ast = makeOptionAST<toType<S>>(SchemaAST.toType(schema.ast), [new SchemaAST.Link(from.ast, transformation)])
+  return InternalMake.makeLazyTo<Option<toType<S>>, From, S>(ast, {
+    from,
+    ast,
+    input: schema,
+    make: makeValueTarget,
+    value: undefined
+  })
+}
+
+// Parsing only needs the declaration. Reading .to also needs the original value schema.
+function makeValueTarget<S extends Constraint, T extends Option<toType<S>> | Redacted<toType<S>>>(
+  ast: SchemaAST.Declaration,
+  schema: S
+): T {
+  return InternalMake.makeSchema<T>(SchemaAST.getContextOwner(ast), {
+    value: InternalMake.makeWrapper<toType<S>>(ast.typeParameters[0], schema)
+  })
+}
+
+// These transformations depend on neither the value schema nor user options.
+let optionFromNullOr: ReturnType<typeof SchemaTransformation.optionFromNullOr> | undefined
+let optionFromUndefinedOr: ReturnType<typeof SchemaTransformation.optionFromUndefinedOr> | undefined
+let optionFromOptionalKey: ReturnType<typeof SchemaTransformation.optionFromOptionalKey> | undefined
+let optionFromOptional: ReturnType<typeof SchemaTransformation.optionFromOptional> | undefined
 /**
  * Type-level representation returned by {@link OptionFromNullOr}.
  *
@@ -16152,10 +16122,7 @@ export interface OptionFromNullOr<S extends Constraint> extends decodeTo<Option<
  * @since 3.10.0
  */
 export function OptionFromNullOr<S extends Constraint>(schema: S): OptionFromNullOr<S> {
-  return NullOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromNullOr()
-  ))
+  return optionFrom(schema, NullOr(schema), optionFromNullOr ??= SchemaTransformation.optionFromNullOr())
 }
 /**
  * Type-level representation returned by {@link OptionFromUndefinedOr}.
@@ -16181,10 +16148,11 @@ export interface OptionFromUndefinedOr<S extends Constraint> extends decodeTo<Op
  * @since 3.10.0
  */
 export function OptionFromUndefinedOr<S extends Constraint>(schema: S): OptionFromUndefinedOr<S> {
-  return UndefinedOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromUndefinedOr()
-  ))
+  return optionFrom(
+    schema,
+    UndefinedOr(schema),
+    optionFromUndefinedOr ??= SchemaTransformation.optionFromUndefinedOr()
+  )
 }
 /**
  * Type-level representation returned by {@link OptionFromNullishOr}.
@@ -16216,10 +16184,7 @@ export function OptionFromNullishOr<S extends Constraint>(
     onNoneEncoding: null | undefined
   }
 ): OptionFromNullishOr<S> {
-  return NullishOr(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromNullishOr(options)
-  ))
+  return optionFrom(schema, NullishOr(schema), SchemaTransformation.optionFromNullishOr(options))
 }
 
 /**
@@ -16247,11 +16212,6 @@ export const Cookie: Cookie = declare(
       id: "effect/http/Cookie",
       payload: null
     },
-    toCode: () => ({
-      runtime: "Schema.Cookie",
-      Type: "Cookies.Cookie",
-      importDeclarations: [`import * as Cookies from "effect/http/Cookies"`]
-    }),
     expected: "Cookie"
   }
 )
@@ -16266,7 +16226,7 @@ export const Cookie: Cookie = declare(
 export interface Cookies extends
   declare<
     Cookies_.Cookies,
-    Record_.ReadonlyRecord<string, Cookies_.Cookie>
+    ReadonlyArray<Cookies_.Cookie>
   >
 {
   readonly "Rebuild": Cookies
@@ -16278,7 +16238,7 @@ export interface Cookies extends
  * **Details**
  *
  * JSON encoding uses `Set-Cookie` header strings, while isomorphic encoding uses
- * a readonly record of cookie values.
+ * the ordered array of cookies.
  *
  * @stability unstable
  * @category schemas
@@ -16291,11 +16251,6 @@ export const Cookies: Cookies = declare(
       id: "effect/http/Cookies",
       payload: null
     },
-    toCode: () => ({
-      runtime: "Schema.Cookies",
-      Type: "Cookies.Cookies",
-      importDeclarations: [`import * as Cookies from "effect/http/Cookies"`]
-    }),
     expected: "Cookies",
     toCodecJson: () =>
       link<Cookies_.Cookies>()(
@@ -16307,9 +16262,9 @@ export const Cookies: Cookies = declare(
       ),
     toCodecIso: () =>
       link<Cookies_.Cookies>()(
-        Record(String, Cookie),
+        ArraySchema(Cookie),
         SchemaTransformation.transform({
-          decode: Cookies_.fromReadonlyRecord,
+          decode: Cookies_.fromIterable,
           encode: (cookies) => cookies.cookies
         })
       )
@@ -16377,11 +16332,6 @@ export const Headers: Headers = declare(
       id: "effect/http/Headers",
       payload: null
     },
-    toCode: () => ({
-      runtime: "Schema.Headers",
-      Type: "Headers.Headers",
-      importDeclarations: [`import * as Headers from "effect/http/Headers"`]
-    }),
     expected: "Headers",
     toEquivalence: () => Headers_.Equivalence,
     toCodec: () =>
@@ -16430,7 +16380,7 @@ export const RetryAfter: RetryAfter = Union([
   Struct({
     _tag: tag("Duration"),
     duration: Duration.check(
-      makeFilter((d) => Duration_.isFinite(d) && !Duration_.isNegative(d), {
+      makeFilterByPredicate((d) => Duration_.isFinite(d) && !Duration_.isNegative(d), {
         expected: "a finite, non-negative duration"
       })
     )
@@ -16500,6 +16450,66 @@ export const RetryAfterFromString: RetryAfterFromString = String.annotate({
 )
 
 /**
+ * Type-level representation of {@link LinkHeaderFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.6
+ */
+export interface LinkHeaderFromString extends
+  decodeTo<
+    $Array<
+      Struct<{
+        readonly target: String
+        readonly rel: $Array<String>
+        readonly params: $Record<String, String>
+      }>
+    >,
+    String
+  >
+{
+  readonly "Rebuild": LinkHeaderFromString
+}
+
+/**
+ * Schema for `Link` header values (RFC 8288), decoded with
+ * `Headers.parseLink` and encoded with `Headers.formatLink`.
+ *
+ * **When to use**
+ *
+ * Use with `HttpClientResponse.schemaHeaders` or HTTP API header schemas
+ * that carry a `Link` header.
+ *
+ * **Details**
+ *
+ * Decoding never fails on a string, because `Headers.parseLink` is lenient.
+ *
+ * **Example** (Decoding a Link header)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ *
+ * const links = Schema.decodeSync(Schema.LinkHeaderFromString)('</items?page=2>; rel="next"')
+ * // => [{ target: "/items?page=2", rel: ["next"], params: {} }]
+ * ```
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.1.6
+ */
+export const LinkHeaderFromString: LinkHeaderFromString = String.annotate({
+  expected: "a Link header value"
+}).pipe(
+  decodeTo(
+    ArraySchema(Struct({ target: String, rel: ArraySchema(String), params: Record(String, String) })),
+    SchemaTransformation.transform<ReadonlyArray<Headers_.Link>, string>({
+      decode: Headers_.parseLink,
+      encode: Headers_.formatLink
+    })
+  )
+)
+
+/**
  * Type-level representation of {@link UrlParams}.
  *
  * @stability unstable
@@ -16533,11 +16543,6 @@ export const UrlParams: UrlParams = declare(
       id: "effect/http/UrlParams",
       payload: null
     },
-    toCode: () => ({
-      runtime: "Schema.UrlParams",
-      Type: "UrlParams.UrlParams",
-      importDeclarations: [`import * as UrlParams from "effect/http/UrlParams"`]
-    }),
     expected: "UrlParams",
     toEquivalence: () => UrlParams_.Equivalence,
     toCodec: () =>
@@ -16694,10 +16699,11 @@ export interface OptionFromOptionalKey<S extends Constraint> extends decodeTo<Op
  * @since 4.0.0
  */
 export function OptionFromOptionalKey<S extends Constraint>(schema: S): OptionFromOptionalKey<S> {
-  return optionalKey(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromOptionalKey()
-  ))
+  return optionFrom(
+    schema,
+    optionalKey(schema),
+    optionFromOptionalKey ??= SchemaTransformation.optionFromOptionalKey()
+  )
 }
 /**
  * Type-level representation returned by {@link OptionFromOptional}.
@@ -16724,10 +16730,7 @@ export interface OptionFromOptional<S extends Constraint> extends decodeTo<Optio
  * @since 4.0.0
  */
 export function OptionFromOptional<S extends Constraint>(schema: S): OptionFromOptional<S> {
-  return optional(schema).pipe(decodeTo(
-    Option(toType(schema)),
-    SchemaTransformation.optionFromOptional<any>()
-  ))
+  return optionFrom(schema, optional(schema), optionFromOptional ??= SchemaTransformation.optionFromOptional())
 }
 /**
  * Type-level representation returned by {@link OptionFromOptionalNullOr}.
@@ -16766,15 +16769,16 @@ export function OptionFromOptionalNullOr<S extends Constraint>(
   const noneValue = onNoneEncoding === null
     ? null as S["Type"] | null | undefined
     : undefined as S["Type"] | null | undefined
-  return optional(NullOr(schema)).pipe(decodeTo(
-    Option(toType(schema)),
+  return optionFrom(
+    schema,
+    optional(NullOr(schema)),
     SchemaTransformation.transformOptional<Option_.Option<S["Type"]>, S["Type"] | null | undefined>({
       decode: (oe) => oe.pipe(Option_.filter(Predicate.isNotNullish), Option_.some),
       encode: onNoneEncoding === "omit"
         ? Option_.flatten
         : (ot) => Option_.some(Option_.getOrElse(Option_.flatten(ot), () => noneValue))
     })
-  ))
+  )
 }
 
 // -----------------------------------------------------------------------------
@@ -16827,6 +16831,14 @@ export function Redacted<S extends Constraint>(value: S, options?: {
   readonly label?: string | undefined
   readonly disallowJsonEncode?: boolean | undefined
 }): Redacted<S> {
+  return InternalMake.makeSchema(makeRedactedAST<S>(value.ast, options), { value })
+}
+
+function makeRedactedAST<S extends Constraint>(
+  child: SchemaAST.AST,
+  options: Parameters<typeof Redacted>[1],
+  encoding?: SchemaAST.Encoding
+): SchemaAST.Declaration {
   const label = typeof options?.label === "string" ? options.label : undefined
   const disallowJsonEncode = options?.disallowJsonEncode === true
   const normalizedOptions: NormalizedRedactedOptions | undefined = label !== undefined
@@ -16834,59 +16846,55 @@ export function Redacted<S extends Constraint>(value: S, options?: {
     : disallowJsonEncode
     ? { disallowJsonEncode: true }
     : undefined
-  const decodeLabel = label !== undefined
-    ? SchemaParser.decodeUnknownEffect(Literal(label))
-    : undefined
-  const schema = declareConstructor<Redacted_.Redacted<S["Type"]>, Redacted_.Redacted<S["Encoded"]>>()(
-    [value],
-    ([value]) => (input, ast, poptions) => {
-      if (Redacted_.isRedacted(input)) {
-        const label: Effect.Effect<void, SchemaIssue.Issue, never> = decodeLabel !== undefined
-          ? Effect.mapErrorEager(
-            decodeLabel(input.label, poptions),
-            (issue) => new SchemaIssue.Pointer(["label"], issue)
-          )
-          : Effect.void
-        return Effect.flatMapEager(
-          label,
-          () =>
-            Effect.mapBothEager(
-              SchemaParser.decodeUnknownEffect(value)(Redacted_.value(input), poptions),
-              {
-                onSuccess: (value) => Redacted_.make(value, { label: input.label }),
-                onFailure: () => {
-                  return new SchemaIssue.Composite(
-                    ast,
-                    [
-                      new SchemaIssue.Pointer(
-                        ["value"],
-                        new SchemaIssue.InvalidValue(undefined, input, poptions)
-                      )
-                    ],
-                    input,
-                    poptions
-                  )
-                }
-              }
+  return new SchemaAST.Declaration(
+    [child],
+    ([field]) => {
+      const decodeValue = SchemaParser.run<S["Type"], never>(field)
+      const decodeLabel = label !== undefined
+        ? SchemaParser.run<string, never>(new SchemaAST.Literal(label))
+        : undefined
+      return (input, ast, poptions) => {
+        if (Redacted_.isRedacted(input)) {
+          const checkLabel: Effect.Effect<void, SchemaIssue.Issue, never> = decodeLabel !== undefined
+            ? Effect.mapErrorEager(
+              decodeLabel(input.label, poptions),
+              (issue) => new SchemaIssue.Pointer(["label"], issue)
             )
-        )
+            : Effect.void
+          return Effect.flatMapEager(
+            checkLabel,
+            () =>
+              Effect.mapBothEager(
+                decodeValue(Redacted_.value(input), poptions),
+                {
+                  onSuccess: (value) => Redacted_.make(value, { label: input.label }),
+                  onFailure: () => {
+                    return new SchemaIssue.Composite(
+                      ast,
+                      [
+                        new SchemaIssue.Pointer(
+                          ["value"],
+                          new SchemaIssue.InvalidValue(undefined, input, poptions)
+                        )
+                      ],
+                      input,
+                      poptions
+                    )
+                  }
+                }
+              )
+          )
+        }
+        return Effect.fail(new SchemaIssue.InvalidType(ast, input, poptions))
       }
-      return Effect.fail(new SchemaIssue.InvalidType(ast, input, poptions))
     },
     {
       representation: {
         id: "effect/schema/Redacted",
         payload: normalizedOptions ?? null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: normalizedOptions !== undefined
-          ? `Schema.Redacted(${typeParameters[0].runtime}, ${format(normalizedOptions)})`
-          : `Schema.Redacted(${typeParameters[0].runtime})`,
-        Type: `Redacted.Redacted<${typeParameters[0].Type}>`,
-        importDeclarations: [`import * as Redacted from "effect/Redacted"`]
-      }),
       expected: "Redacted",
-      toCodecJson: ([value]) =>
+      toCodecJson: ([value]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
         link<Redacted_.Redacted<S["Encoded"]>>()(
           value,
           {
@@ -16899,10 +16907,11 @@ export function Redacted<S extends Constraint>(value: S, options?: {
               SchemaGetter.transform(Redacted_.value)
           }
         ),
-      toEquivalence: ([value]) => Redacted_.makeEquivalence(value)
-    }
+      toEquivalence: ([value]: readonly [Equivalence.Equivalence<S["Type"]>]) => Redacted_.makeEquivalence(value)
+    },
+    undefined,
+    encoding
   )
-  return make(schema.ast, { value })
 }
 /**
  * Type-level representation returned by {@link RedactedFromValue}.
@@ -16928,21 +16937,27 @@ export function RedactedFromValue<S extends Constraint>(value: S, options?: {
   readonly label?: string | undefined
   readonly disallowEncode?: boolean | undefined
 }): RedactedFromValue<S> {
-  return decodeTo<Redacted<toType<S>>, S>(
-    Redacted(toType(value), {
-      label: options?.label,
-      disallowJsonEncode: options?.disallowEncode
-    }),
-    {
-      decode: SchemaGetter.transform((t) => Redacted_.make(t, { label: options?.label })),
-      encode: options?.disallowEncode ?
-        SchemaGetter.forbidden((oe) =>
-          "Cannot encode Redacted" +
-          (Option_.isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")
-        ) :
-        SchemaGetter.transform(Redacted_.value)
-    }
-  )(value)
+  const transformation = SchemaTransformation.makeTransformation<Redacted_.Redacted<S["Type"]>, S["Type"]>({
+    decode: SchemaGetter.transform((t) => Redacted_.make(t, { label: options?.label })),
+    encode: options?.disallowEncode ?
+      SchemaGetter.forbidden((oe) =>
+        "Cannot encode Redacted" +
+        (Option_.isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")
+      ) :
+      SchemaGetter.transform(Redacted_.value)
+  })
+  const ast = makeRedactedAST<toType<S>>(
+    SchemaAST.toType(value.ast),
+    { label: options?.label, disallowJsonEncode: options?.disallowEncode },
+    [new SchemaAST.Link(value.ast, transformation)]
+  )
+  return InternalMake.makeLazyTo<Redacted<toType<S>>, S, S>(ast, {
+    from: value,
+    ast,
+    input: value,
+    make: makeValueTarget,
+    value: undefined
+  })
 }
 
 // -----------------------------------------------------------------------------
@@ -16998,11 +17013,7 @@ export function Result<A extends Constraint, E extends Constraint>(
   success: A,
   failure: E
 ): Result<A, E> {
-  const schema = declareConstructor<
-    Result_.Result<A["Type"], E["Type"]>,
-    Result_.Result<A["Encoded"], E["Encoded"]>,
-    ResultIso<A, E>
-  >()(
+  return makeDeclaration<Result<A, E>>(
     [success, failure],
     ([success, failure]) => (input, ast, options) => {
       if (!Result_.isResult(input)) {
@@ -17026,11 +17037,6 @@ export function Result<A extends Constraint, E extends Constraint>(
         id: "effect/schema/Result",
         payload: null
       },
-      toCode: ({ typeParameters }) => ({
-        runtime: `Schema.Result(${typeParameters[0].runtime}, ${typeParameters[1].runtime})`,
-        Type: `Result.Result<${typeParameters[0].Type}, ${typeParameters[1].Type}>`,
-        importDeclarations: [`import * as Result from "effect/Result"`]
-      }),
       expected: "Result",
       toCodec: ([success, failure]) =>
         link<Result_.Result<A["Encoded"], E["Encoded"]>>()(
@@ -17047,9 +17053,9 @@ export function Result<A extends Constraint, E extends Constraint>(
                 : { _tag: "Failure", failure: r.failure } as const
           })
         )
-    }
+    },
+    { success, failure }
   )
-  return make(schema.ast, { success, failure })
 }
 
 // -----------------------------------------------------------------------------
@@ -17107,11 +17113,6 @@ export const SemVer: SemVer = declare(
       id: "effect/schema/SemVer",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.SemVer`,
-      Type: `SemVer.SemVer`,
-      importDeclarations: [`import * as SemVer from "effect/SemVer"`]
-    }),
     expected: "SemVer",
     toCodecArbitrary: () =>
       linkDecoding<SemVer_.SemVer>()(
@@ -17187,11 +17188,6 @@ export const SemVerRange: SemVerRange = declare(
       id: "effect/schema/SemVerRange",
       payload: null
     },
-    toCode: () => ({
-      runtime: `Schema.SemVerRange`,
-      Type: `SemVerRange.SemVerRange`,
-      importDeclarations: [`import * as SemVerRange from "effect/SemVerRange"`]
-    }),
     expected: "SemVerRange",
     toCodecArbitrary: () =>
       linkDecoding<SemVerRange_.SemVerRange>()(
@@ -17372,8 +17368,23 @@ function makeClass<
   annotations: Annotations.Declaration<Self, readonly [S]> | undefined,
   proto: ((identifier: string) => object) | undefined
 ): any {
-  const getClassSchema = getClassSchemaFactory(struct, identifier, annotations)
-  const ClassTypeId = getClassTypeId(identifier) // HMR support
+  const ClassTypeId = `~effect/Schema/Class/${identifier}` // HMR support
+  type To = declareConstructor<Self, S["Encoded"], readonly [S]>
+  let node: SchemaAST.Declaration | undefined
+  let schema: decodeTo<To, S> | undefined
+
+  // Embedding a class in another schema only requires its declaration.
+  function getClassAST(self: typeof out): SchemaAST.Declaration {
+    return node ??= makeClassAST(self, struct, identifier, ClassTypeId, annotations)
+  }
+
+  function getClassSchema(self: typeof out): decodeTo<To, S> {
+    const ast = getClassAST(self)
+    return schema ??= InternalMake.makeDecodeTo(ast, {
+      from: struct,
+      to: InternalMake.makeSchema<To>(SchemaAST.getContextOwner(ast))
+    })
+  }
 
   const out = class extends Inherited {
     constructor(...[input, options]: ReadonlyArray<any>) {
@@ -17397,7 +17408,7 @@ function makeClass<
     static readonly fields = struct.fields
 
     static get ast(): SchemaAST.Declaration {
-      return getClassSchema(this).ast
+      return getClassAST(this)
     }
     static pipe() {
       return Pipeable.pipeArguments(this, arguments)
@@ -17407,7 +17418,7 @@ function makeClass<
     }
     static make(input: S["~type.make.in"], options?: MakeOptions): Self {
       return SchemaParser.makeClassSync(
-        SchemaAST.toType(getClassSchema(this).ast),
+        SchemaAST.toType(getClassAST(this)),
         input ?? {},
         options,
         (fields) => makeClassTrusted(this, fields)
@@ -17435,13 +17446,13 @@ function makeClass<
         schema: Struct.Fields | Struct<Struct.Fields>,
         annotations?: Annotations.Declaration<any, readonly [any]>
       ) => {
-        const extension = isStruct(schema) ? schema : Struct(schema)
-        const fields = { ...struct.fields, ...extension.fields }
+        const isStructExtension = isStruct(schema)
+        const fields = { ...struct.fields, ...(isStructExtension ? schema.fields : schema) }
         const ast = SchemaAST.struct(fields, struct.ast.checks, { identifier })
         return makeClass(
           this,
           identifier,
-          makeStruct(SchemaAST.appendChecks(ast, extension.ast.checks), fields),
+          InternalMake.makeStruct(isStructExtension ? SchemaAST.appendChecks(ast, schema.ast.checks) : ast, fields),
           annotations,
           proto
         )
@@ -17481,53 +17492,41 @@ function getClassTransformation(self: new(...args: ReadonlyArray<any>) => any) {
   )
 }
 
-function getClassTypeId(identifier: string) {
-  return `~effect/Schema/Class/${identifier}`
-}
-
-function getClassSchemaFactory<S extends Constraint>(
+function makeClassAST<S extends Constraint>(
+  self: (new(...args: ReadonlyArray<any>) => any) & { readonly identifier: string },
   from: S,
   identifier: string,
+  ClassTypeId: string,
   annotations: Annotations.Declaration<any, readonly [S]> | undefined
-) {
-  let memo: decodeTo<declareConstructor<any, S["Encoded"], readonly [S]>, S> | undefined
-  return <Self extends (new(...args: ReadonlyArray<any>) => any) & { readonly identifier: string }>(
-    self: Self
-  ): decodeTo<declareConstructor<Self, S["Encoded"], readonly [S]>, S> => {
-    if (memo !== undefined) {
-      return memo
-    }
-    const ClassTypeId = getClassTypeId(identifier)
-    const isClassValue: Predicate.Predicate<unknown> = (input) =>
-      input instanceof self || Predicate.hasProperty(input, ClassTypeId)
-    const transformation = getClassTransformation(self)
-    const to = make<declareConstructor<Self, S["Encoded"], readonly [S]>>(
-      new SchemaAST.Declaration(
-        [from.ast],
-        () => (input, ast, options) => {
-          return isClassValue(input) ?
-            Effect.succeed(input) :
-            Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-        },
-        {
-          identifier,
-          [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: (
-            [from]: readonly [SchemaAST.AST]
-          ): SchemaAST.ConstructorDescriptor => ({
-            isConstructed: isClassValue,
-            link: new SchemaAST.Link(from, transformation)
-          }),
-          toCodec: ([from]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
-            new SchemaAST.Link(from.ast, transformation),
-          toEquivalence: ([from]: readonly [Equivalence.Equivalence<S["Type"]>]) => from,
-          toFormatter: ([from]: readonly [Formatter<S["Type"]>]) => (t: Self) => `${self.identifier}(${from(t)})`,
-          [InternalAnnotations.SENTINELS_ANNOTATION_KEY]: SchemaAST.collectSentinels(from.ast),
-          ...annotations
-        }
-      )
-    )
-    return memo = decodeTo<declareConstructor<Self, S["Encoded"], readonly [S]>, S>(to, transformation)(from)
-  }
+): SchemaAST.Declaration {
+  const isClassValue: Predicate.Predicate<unknown> = (input) =>
+    input instanceof self || Predicate.hasProperty(input, ClassTypeId)
+  const transformation = getClassTransformation(self)
+  return new SchemaAST.Declaration(
+    [from.ast],
+    () => (input, ast, options) => {
+      return isClassValue(input) ?
+        Effect.succeed(input) :
+        Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+    },
+    {
+      identifier,
+      [InternalAnnotations.CONSTRUCTOR_ANNOTATION_KEY]: (
+        [from]: readonly [SchemaAST.AST]
+      ): SchemaAST.ConstructorDescriptor => ({
+        isConstructed: isClassValue,
+        link: new SchemaAST.Link(from, transformation)
+      }),
+      toCodec: ([from]: readonly [ConstraintCodec<S["Encoded"], S["Encoded"]>]) =>
+        new SchemaAST.Link(from.ast, transformation),
+      toEquivalence: ([from]: readonly [Equivalence.Equivalence<S["Type"]>]) => from,
+      toFormatter: ([from]: readonly [Formatter<S["Type"]>]) => (t: S["Type"]) => `${self.identifier}(${from(t)})`,
+      [InternalAnnotations.SENTINELS_ANNOTATION_KEY]: SchemaAST.collectSentinels(from.ast),
+      ...annotations
+    },
+    undefined,
+    [new SchemaAST.Link(from.ast, transformation)]
+  )
 }
 
 function isStruct(schema: Struct.Fields | Struct<Struct.Fields>): schema is Struct<Struct.Fields> {
@@ -17842,14 +17841,15 @@ export function overrideToFormatter<S extends Top>(toFormatter: () => Formatter<
   return (self: S): S["Rebuild"] => self.annotate({ toFormatter })
 }
 /**
- * Derives a string formatter function from a schema. The formatter converts
- * a value to its human-readable string representation, recursing into structs,
- * arrays, and unions.
+ * Derives a string formatter from the decoded type side of a schema. The
+ * formatter converts decoded values to human-readable strings, recursing into
+ * structs, arrays, and unions.
  *
  * **Details**
  *
- * The optional `onBefore` hook lets you intercept specific AST nodes before
- * the default formatting logic runs.
+ * The optional `onBefore` hook receives type-side AST nodes with encoding
+ * transformations removed, before the default formatting logic runs.
+ * Use {@link toEncoded} before this function to format encoded values.
  *
  * @stability stable
  * @category formatting
@@ -17879,9 +17879,13 @@ export function overrideToEquivalence<S extends Top>(toEquivalence: () => Equiva
   return (self: S): S["Rebuild"] => self.annotate({ toEquivalence })
 }
 /**
- * Derives an `Equivalence` from a schema. Two values are considered equal when
- * every field (and nested field) compares equal according to the schema
- * structure.
+ * Derives an `Equivalence` from the decoded type side of a schema. Two decoded
+ * values are considered equal when every field and nested field compares equal
+ * according to the schema structure.
+ *
+ * **Details**
+ *
+ * Use {@link toEncoded} before this function to compare encoded values.
  *
  * **Example** (Comparing structs)
  *
@@ -18515,11 +18519,11 @@ export function overrideToCodecIso<S extends Constraint, Iso>(
   }
 ) {
   return (schema: S): overrideToCodecIso<S, Iso> => {
-    return make(
+    return InternalMake.makeWrapper(
       SchemaAST.annotate(schema.ast, {
         toCodecIso: () => new SchemaAST.Link(to.ast, SchemaTransformation.makeTransformation(transformation))
       }),
-      { schema }
+      schema
     )
   }
 }
@@ -18635,12 +18639,7 @@ export interface JsonObject {
  * @category schemas
  * @since 4.0.0
  */
-export const Json: Codec<Json> = make(SchemaAST.annotate(SchemaAST.Json, {
-  toCode: () => ({
-    runtime: "Schema.Json",
-    Type: "Schema.Json"
-  })
-}))
+export const Json: Codec<Json> = InternalMake.makeSchema(SchemaAST.Json)
 /**
  * Schema for readonly string-keyed records whose values are JSON-compatible.
  *
@@ -18705,12 +18704,7 @@ const JsonError = Struct({
  * @category schemas
  * @since 4.0.0
  */
-export const MutableJson: Codec<MutableJson> = make(SchemaAST.annotate(SchemaAST.MutableJson, {
-  toCode: () => ({
-    runtime: "Schema.MutableJson",
-    Type: "Schema.MutableJson"
-  })
-}))
+export const MutableJson: Codec<MutableJson> = InternalMake.makeSchema(SchemaAST.MutableJson)
 /**
  * Resolves the typed annotations from a schema. The term "resolve" (rather
  * than "get") reflects the lookup strategy: if the schema has checks, the
@@ -18738,6 +18732,27 @@ export function resolveAnnotations<S extends Constraint>(
 export function resolveAnnotationsKey<S extends Constraint>(schema: S): Annotations.Key<S["Type"]> | undefined {
   return schema.ast.context?.annotations
 }
+
+interface DeclarationCodeGenerationAnnotations {
+  /**
+   * Generates runtime and TypeScript source for this declaration.
+   *
+   * @stability experimental
+   * @since 4.0.0
+   */
+  readonly toCode?: SchemaRepresentation.Generation.Declaration | undefined
+}
+
+interface FilterCodeGenerationAnnotations {
+  /**
+   * Generates runtime source for this filter.
+   *
+   * @stability experimental
+   * @since 4.0.0
+   */
+  readonly toCode?: SchemaRepresentation.Generation.Check | undefined
+}
+
 /**
  * The `Annotations` namespace groups all annotation interfaces used to attach
  * metadata to schemas. Annotations control documentation, validation messages,
@@ -18932,7 +18947,7 @@ export declare namespace Annotations {
    * @since 4.0.0
    */
   interface Declaration<T, TypeParameters extends ReadonlyArray<Constraint> = readonly []>
-    extends Bottom<T, TypeParameters>
+    extends Bottom<T, TypeParameters>, DeclarationCodeGenerationAnnotations
   {
     readonly representation?: SchemaRepresentation.RepresentationAnnotation | undefined
     /**
@@ -18994,7 +19009,6 @@ export declare namespace Annotations {
     readonly toCodecArbitrary?: ToArbitrary.Declaration<T, TypeParameters> | undefined
     readonly toEquivalence?: ToEquivalence.Declaration<T, TypeParameters> | undefined
     readonly toFormatter?: ToFormatter.Declaration<T, TypeParameters> | undefined
-    readonly toCode?: SchemaRepresentation.Generation.Declaration | undefined
     /**
      * Used to collect sentinels from a Declaration SchemaAST.
      *
@@ -19010,7 +19024,16 @@ export declare namespace Annotations {
    * @category models
    * @since 4.0.0
    */
-  interface Filter extends Augment {
+  interface Filter extends Augment, FilterCodeGenerationAnnotations {
+    /**
+     * Identifies this check's behavior for persistence and code generation.
+     *
+     * Built-in `effect/schema/*` identities must describe the corresponding
+     * built-in check exactly, including its payload. Compilers may replace the
+     * filter function with the built-in validation, so it must not impose
+     * additional restrictions or have required side effects. Use a custom
+     * identity for different behavior.
+     */
     readonly representation?: SchemaRepresentation.CheckRepresentationAnnotation<SchemaAST.AST> | undefined
     /**
      * Compiles this filter to a JSON Schema fragment.
@@ -19032,7 +19055,6 @@ export declare namespace Annotations {
      * @see {@link SchemaRepresentation.ToJsonSchema.CheckOutput} for the result contract
      */
     readonly toJsonSchema?: SchemaRepresentation.ToJsonSchema.Check | undefined
-    readonly toCode?: SchemaRepresentation.Generation.Check | undefined
     /**
      * Complete message to use when this filter or refinement fails.
      *

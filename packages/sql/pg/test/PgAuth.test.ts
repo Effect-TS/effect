@@ -168,5 +168,42 @@ describe("PgAuth", () => {
         () => PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage))
       )
     })
+
+    it("reuses a matching salted password", () => {
+      const goldenStarted = success(PgAuth.scramInit({ password: scram.password, nonce: scram.clientNonce }))
+      const goldenContinued = success(
+        PgAuth.scramContinue(goldenStarted.state, encoder.encode(scram.serverFirstMessage))
+      )
+
+      const started = success(PgAuth.scramInit({ password: "wrong", nonce: scram.clientNonce }))
+      const continued = success(
+        PgAuth.scramContinue(
+          started.state,
+          encoder.encode(scram.serverFirstMessage),
+          goldenContinued.saltedPassword
+        )
+      )
+      assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
+      assert.strictEqual(continued.saltedPassword, goldenContinued.saltedPassword)
+      success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
+    })
+
+    it("re-derives when the cached salt or iteration count differs", () => {
+      const started = success(PgAuth.scramInit({ password: scram.password, nonce: scram.clientNonce }))
+      for (
+        const stale of [
+          { salt: "AAAAAAAAAAAAAAAAAAAAAA==", iterations: 4096, bytes: new Uint8Array(32) },
+          { salt: "DBRmN4Xi9iMOo1tZfsi+Hg==", iterations: 4097, bytes: new Uint8Array(32) }
+        ]
+      ) {
+        const continued = success(
+          PgAuth.scramContinue(started.state, encoder.encode(scram.serverFirstMessage), stale)
+        )
+        assert.strictEqual(decoder.decode(continued.response), scram.clientFinalMessage)
+        assert.strictEqual(continued.saltedPassword.salt, "DBRmN4Xi9iMOo1tZfsi+Hg==")
+        assert.strictEqual(continued.saltedPassword.iterations, 4096)
+        success(PgAuth.scramFinish(continued.state, encoder.encode(scram.serverFinalMessage)))
+      }
+    })
   })
 })

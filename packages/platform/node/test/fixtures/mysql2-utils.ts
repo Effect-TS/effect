@@ -1,22 +1,50 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import type { StartedMySqlContainer } from "@testcontainers/mysql"
 import { MySqlContainer } from "@testcontainers/mysql"
-import { Context, Data, Effect, Layer, Redacted, String } from "effect"
+import { Clock, Context, Data, Effect, Layer, Redacted, String } from "effect"
+import { SqlClient } from "effect/sql"
 
 export class ContainerError extends Data.TaggedError("ContainerError")<{
   cause: unknown
 }> {}
 
-const makeMysqlContainer = () =>
-  new MySqlContainer("mysql:lts").withHealthCheck({
-    test: [
-      "CMD-SHELL",
-      "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin ping --protocol TCP --host 127.0.0.1 --user root --silent"
-    ],
-    interval: 250,
-    timeout: 1000,
-    retries: 1000
+let databases = 0
+
+const runAdmin = (container: StartedMySqlContainer, statements: ReadonlyArray<string>) =>
+  SqlClient.SqlClient.use((sql) => Effect.forEach(statements, (statement) => sql.unsafe(statement), { discard: true }))
+    .pipe(
+      Effect.provide(MysqlClient.layer({ url: Redacted.make(container.getConnectionUri(true)) })),
+      Effect.timeout("10 seconds"),
+      Effect.orDie,
+      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue())
+    )
+
+const clientLayer = (container: StartedMySqlContainer, database: string) =>
+  MysqlClient.layer({
+    host: container.getHost(),
+    port: container.getPort(),
+    database,
+    username: container.getUsername(),
+    password: Redacted.make(container.getUserPassword())
   })
+
+const makeMysqlContainer = () =>
+  new MySqlContainer("mysql:lts")
+    // lets the non-root test user create the triggers some tests use to pause statements
+    .withCommand([
+      "--log-bin-trust-function-creators=1",
+      "--innodb-flush-log-at-trx-commit=0",
+      "--sync-binlog=0"
+    ])
+    .withHealthCheck({
+      test: [
+        "CMD-SHELL",
+        "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin ping --protocol TCP --host 127.0.0.1 --user root --silent"
+      ],
+      interval: 250,
+      timeout: 1000,
+      retries: 1000
+    })
 
 export class MysqlContainer extends Context.Service<
   MysqlContainer,
@@ -38,6 +66,31 @@ export class MysqlContainer extends Context.Service<
       return MysqlClient.layer({
         url: Redacted.make(container.getConnectionUri())
       })
+    })
+  )
+
+  static clientForDatabase = (database: string) =>
+    Layer.unwrap(
+      Effect.gen(function*() {
+        const container = yield* MysqlContainer
+        return clientLayer(container, database)
+      })
+    )
+
+  /** Client for a fresh database on the shared container, dropped on close. */
+  static layerClientDatabase = Layer.unwrap(
+    Effect.gen(function*() {
+      const container = yield* MysqlContainer
+      const database = `test_${++databases}`
+      const user = `'${container.getUsername()}'@'%'`
+      yield* Effect.acquireRelease(
+        runAdmin(container, [
+          `CREATE DATABASE ${database}`,
+          `GRANT ALL ON \`${database}\`.* TO ${user}`
+        ]),
+        () => runAdmin(container, [`DROP DATABASE IF EXISTS ${database}`])
+      )
+      return clientLayer(container, database)
     })
   )
 

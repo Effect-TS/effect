@@ -52,3 +52,6 @@
 "@effect/platform/Command#workingDirectory":
   replacement: "ChildProcess.setCwd"
   note: "Use the renamed command combinator."
+"@effect/platform/Command#make":
+  replacement: "ChildProcess.make"
+  note: "Pass arguments as an array with ChildProcess.make(command, args, options) instead of as rest parameters, or use the tagged template form."

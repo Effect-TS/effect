@@ -544,6 +544,10 @@ describe("Cause", () => {
       assert.strictEqual(combined.reasons[0], first)
       assert.strictEqual(combined.reasons[1], second)
       assert.strictEqual(Cause.combine(combined, Cause.fromReasons([duplicate])), combined)
+      assert.deepStrictEqual(
+        Cause.combine(Cause.fromReasons([first, duplicate]), Cause.fromReasons([second])).reasons,
+        [first, second]
+      )
     })
 
     it("merges two causes (data-first)", () => {
@@ -580,6 +584,29 @@ describe("Cause", () => {
       assert.strictEqual(errors.length, 1)
       assert.ok(errors[0] instanceof Error)
       assert.ok(errors[0].message.includes("boom"))
+    })
+
+    it("preserves every frame of a headerless Safari stack", () => {
+      const first = "throwsHere@https://example.com/app.js:10:5"
+      for (const stack of [first, `${first}\ncaller@https://example.com/app.js:20:3`]) {
+        const error = new Error("boom")
+        error.stack = stack
+        assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, `Error: boom\n${stack}`)
+      }
+    })
+
+    it("strips a V8 header followed by CRLF", () => {
+      const error = new Error("boom")
+      error.stack = "Error: boom\r\n    at throwsHere (app.js:10:5)"
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(error))[0].stack, "Error: boom\n    at throwsHere (app.js:10:5)")
+    })
+
+    it("strips a name-only V8 header when the message is empty", () => {
+      const error = new Error()
+      error.stack = "Error\n    at throwsHere (app.js:10:5)"
+      const [pretty] = Cause.prettyErrors(Cause.fail(error))
+      assert.strictEqual(pretty.stack, "Error: \n    at throwsHere (app.js:10:5)")
+      assert.strictEqual(Cause.prettyErrors(Cause.fail(pretty))[0].stack, pretty.stack)
     })
 
     it("converts Fail with string to Error", () => {
@@ -730,6 +757,22 @@ describe("Cause", () => {
       const original = Cause.fail("error")
       Cause.annotate(original, Context.empty())
       assert.strictEqual(original.reasons.length, 1)
+    })
+
+    it("hashes a reason's error or defect before its annotations", () => {
+      class Key extends Context.Service<Key, object>()("Key") {}
+      const order: Array<string> = []
+      const value = (name: string) => ({
+        [Hash.symbol]() {
+          order.push(name)
+          return 0
+        }
+      })
+      for (const cause of [Cause.fail(value("payload")), Cause.die(value("payload"))]) {
+        order.length = 0
+        Hash.hash(Cause.annotate(cause, Context.make(Key, value("annotation"))).reasons[0])
+        assert.deepStrictEqual(order, ["payload", "annotation"])
+      }
     })
   })
 

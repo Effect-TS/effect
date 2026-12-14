@@ -1,11 +1,12 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
-  "incremental": false,
+  "incremental": true,
   "includes": ["**/*.{ts,tsx,js,jsx,json,md}"],
   "indentWidth": 2,
   "lineWidth": 120,
   "newLineKind": "lf",
   "typescript": {
+    "associations": ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     "semiColons": "asi",
     "quoteStyle": "alwaysDouble",
     "trailingCommas": "never",
@@ -13,7 +14,7 @@
     "arrowFunction.useParentheses": "force"
   },
   "excludes": [
-    "LLMS.md",
+    "**/LLMS.md",
     "**/dist",
     "**/build",
     "**/docs",
@@ -22,6 +23,7 @@
     "**/CHANGELOG.md",
     "packages/effect/src/StandardSchema.ts",
     "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
+    "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",
     "!scratchpad/**/*",
     "**/.*",
     "!.agents",

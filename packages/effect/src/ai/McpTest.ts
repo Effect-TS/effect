@@ -44,15 +44,20 @@ import * as McpServer from "./McpServer.ts"
  * encoding, in delivery order. Server-to-client requests (elicitation, sampling, roots) are
  * rejected with a method-not-found error.
  *
+ * On `2026-07-28`, `callTool` and `getPrompt` fail with `McpSchema.InputRequired`
+ * when a handler pauses for input. The error carries `inputRequests` and
+ * `requestState`. To resume, call the method again with `inputResponses` and
+ * the unchanged `requestState`.
+ *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface Client {
+export interface Client<Version extends McpProtocol.ProtocolVersion = McpProtocol.ProtocolVersion> {
   /**
    * The protocol version negotiated during the handshake.
    */
-  readonly protocolVersion: McpProtocol.ProtocolVersion
+  readonly protocolVersion: Version
   /**
    * The `McpServer` service the client is connected to, for registering
    * capabilities or emitting notifications from a test.
@@ -67,8 +72,8 @@ export interface Client {
     request?: typeof McpSchema.ListTools.payloadSchema.Type
   ) => Effect.Effect<McpSchema.ListToolsResult, McpSchema.McpError>
   readonly callTool: (
-    request: typeof McpSchema.CallTool.payloadSchema.Type
-  ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpError>
+    request: typeof McpSchema.CallTool.payloadSchema.Type & InputContinuation<Version>
+  ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpError | InputPause<Version>>
   readonly listResources: (
     request?: typeof McpSchema.ListResources.payloadSchema.Type
   ) => Effect.Effect<McpSchema.ListResourcesResult, McpSchema.McpError>
@@ -88,14 +93,48 @@ export interface Client {
     request?: typeof McpSchema.ListPrompts.payloadSchema.Type
   ) => Effect.Effect<McpSchema.ListPromptsResult, McpSchema.McpError>
   readonly getPrompt: (
-    request: typeof McpSchema.GetPrompt.payloadSchema.Type
-  ) => Effect.Effect<McpSchema.GetPromptResult, McpSchema.McpError>
+    request: typeof McpSchema.GetPrompt.payloadSchema.Type & InputContinuation<Version>
+  ) => Effect.Effect<McpSchema.GetPromptResult, McpSchema.McpError | InputPause<Version>>
   readonly complete: (
     request: typeof McpSchema.Complete.payloadSchema.Type
   ) => Effect.Effect<McpSchema.CompleteResult, McpSchema.McpError>
   readonly setLevel: (
     request: typeof McpSchema.SetLevel.payloadSchema.Type
   ) => Effect.Effect<void, McpSchema.McpError>
+}
+
+interface MakeClientOptions<Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>> {
+  readonly protocols: Protocols
+  readonly name?: string | undefined
+  readonly version?: string | undefined
+  readonly instructions?: string | undefined
+  readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
+  readonly clientInfo?: McpSchema.Implementation | undefined
+  readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
+}
+
+type MakeClientEffect<
+  Version extends McpProtocol.ProtocolVersion,
+  Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+  RE,
+  RR
+> = Effect.Effect<
+  Client<Version>,
+  Cause.IllegalArgumentError | RE,
+  | Scope.Scope
+  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | McpServer.McpRequest.From<
+    "Requires",
+    Exclude<McpServer.McpRequest.Only<"Requires", RR>, McpServer.ProvidedServices<Protocols>>
+  >
+>
+
+// Only the stateless `2026-07-28` protocol can pause a request for client input.
+type InputPause<Version> = [Version] extends [McpProtocol.StatefulProtocolVersion] ? never : McpSchema.InputRequired
+
+type InputContinuation<Version> = [Version] extends [McpProtocol.StatefulProtocolVersion] ? {} : {
+  readonly inputResponses?: Readonly<Record<string, McpSchema.McpInputResponse>> | undefined
+  readonly requestState?: string | undefined
 }
 
 /**
@@ -150,43 +189,40 @@ export interface Client {
  * @category constructors
  * @since 4.0.0
  */
-export const makeClient: <
-  const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
-  RA = never,
-  RE = never,
-  RR = never
->(
-  registrations: Layer.Layer<RA, RE, RR>,
-  options: {
-    readonly protocols: Protocols
-    readonly protocolVersion?: Protocols[number]["protocolVersion"] | undefined
-    readonly name?: string | undefined
-    readonly version?: string | undefined
-    readonly instructions?: string | undefined
-    readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
-    readonly clientInfo?: McpSchema.Implementation | undefined
-    readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
-  }
-) => Effect.Effect<
-  Client,
-  Cause.IllegalArgumentError | RE,
-  | Scope.Scope
-  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  | McpServer.McpRequest.From<
-    "Requires",
-    Exclude<McpServer.McpRequest.Only<"Requires", RR>, McpServer.ProvidedServices<Protocols>>
-  >
-> = Effect.fnUntraced(function*(
+export const makeClient: {
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion?: undefined }
+  ): MakeClientEffect<Protocols[0]["protocolVersion"], Protocols, RE, RR>
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never,
+    const Version extends Protocols[number]["protocolVersion"] = Protocols[number]["protocolVersion"]
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion: Version }
+  ): MakeClientEffect<Version, Protocols, RE, RR>
+  <
+    const Protocols extends Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>,
+    RA = never,
+    RE = never,
+    RR = never,
+    const Version extends Protocols[number]["protocolVersion"] = Protocols[number]["protocolVersion"]
+  >(
+    registrations: Layer.Layer<RA, RE, RR>,
+    options: MakeClientOptions<Protocols> & { readonly protocolVersion?: Version | undefined }
+  ): MakeClientEffect<Version | Protocols[0]["protocolVersion"], Protocols, RE, RR>
+} = Effect.fnUntraced(function*(
   registrations: Layer.Layer<any, any, any>,
-  options: {
-    readonly protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>
+  options: MakeClientOptions<Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>> & {
     readonly protocolVersion?: string | undefined
-    readonly name?: string | undefined
-    readonly version?: string | undefined
-    readonly instructions?: string | undefined
-    readonly extensions?: NonNullable<McpSchema.ServerCapabilities["extensions"]> | undefined
-    readonly clientInfo?: McpSchema.Implementation | undefined
-    readonly clientCapabilities?: McpSchema.ClientCapabilities | undefined
   }
 ) {
   const selected = options.protocolVersion === undefined
@@ -327,7 +363,7 @@ export const makeClient: <
     }
   }))
   let nextRequestId = 1
-  const rpc = yield* RpcClient.make(McpSchema.ClientRequestRpcs, {
+  const rpc = yield* RpcClient.make(ClientRpcs, {
     spanPrefix: "McpTest",
     generateRequestId: () => RpcMessage.RequestId(nextRequestId++)
   }).pipe(Effect.provideService(RpcClient.Protocol, protocol))
@@ -349,14 +385,14 @@ export const makeClient: <
     notifications,
     ping: Effect.asVoid(orDieClientError(rpc.ping(undefined))),
     listTools: (request) => orDieClientError(rpc["tools/list"](request)),
-    callTool: (request) => orDieClientError(rpc["tools/call"](request)),
+    callTool: (request) => failInputRequired(orDieClientError(rpc["tools/call"](request))),
     listResources: (request) => orDieClientError(rpc["resources/list"](request)),
     listResourceTemplates: (request) => orDieClientError(rpc["resources/templates/list"](request)),
     readResource: (request) => orDieClientError(rpc["resources/read"](request)),
     subscribe: (request) => Effect.asVoid(orDieClientError(rpc["resources/subscribe"](request))),
     unsubscribe: (request) => Effect.asVoid(orDieClientError(rpc["resources/unsubscribe"](request))),
     listPrompts: (request) => orDieClientError(rpc["prompts/list"](request)),
-    getPrompt: (request) => orDieClientError(rpc["prompts/get"](request)),
+    getPrompt: (request) => failInputRequired(orDieClientError(rpc["prompts/get"](request))),
     complete: (request) => orDieClientError(rpc["completion/complete"](request)),
     setLevel: (request) => Effect.asVoid(orDieClientError(rpc["logging/setLevel"](request)))
   })
@@ -365,6 +401,43 @@ export const makeClient: <
 const serialization = RpcSerialization.jsonRpc()
 
 const defaultClientInfo: McpSchema.Implementation = { name: "McpTest", version: "1.0.0" }
+
+// The shared RPC schemas omit input pauses and continuation fields needed by `2026-07-28`.
+const InputRequiredResult = Schema.Struct({
+  resultType: Schema.Literal("input_required"),
+  inputRequests: Schema.optional(Schema.Record(Schema.String, McpSchema.McpInputRequest)),
+  requestState: Schema.optional(Schema.String)
+})
+
+const inputContinuation = {
+  inputResponses: Schema.optional(
+    Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))
+  ),
+  requestState: Schema.optional(Schema.String)
+}
+
+const ClientRpcs = McpSchema.ClientRequestRpcs.omit("tools/call", "prompts/get").add(
+  McpSchema.CallTool
+    .setPayload({ ...McpSchema.CallTool.payloadSchema.fields, ...inputContinuation })
+    .setSuccess(Schema.Union([McpSchema.CallToolResult, InputRequiredResult])),
+  McpSchema.GetPrompt
+    .setPayload({ ...McpSchema.GetPrompt.payloadSchema.fields, ...inputContinuation })
+    .setSuccess(Schema.Union([McpSchema.GetPromptResult, InputRequiredResult]))
+)
+
+const failInputRequired = <A, E>(
+  effect: Effect.Effect<A | typeof InputRequiredResult.Type, E>
+): Effect.Effect<A, E | McpSchema.InputRequired> =>
+  Effect.flatMap(
+    effect,
+    (result) =>
+      Predicate.hasProperty(result, "resultType") && result.resultType === "input_required"
+        ? Effect.fail(McpSchema.InputRequired.make({
+          inputRequests: result.inputRequests,
+          requestState: result.requestState
+        }))
+        : Effect.succeed(result as A)
+  )
 
 const encodeClientCapabilities = Schema.encodeSync(Schema.toCodecJson(McpSchema.ClientCapabilities))
 const encodeImplementation = Schema.encodeSync(Schema.toCodecJson(McpSchema.Implementation))

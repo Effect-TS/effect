@@ -1,7 +1,5 @@
 /**
  * MCP v2026-07-28 wire schemas.
- *
- * @internal
  */
 import * as Rpc from "../../../rpc/Rpc.ts"
 import * as RpcGroup from "../../../rpc/RpcGroup.ts"
@@ -344,60 +342,10 @@ export const ListRootsResult = Schema.Struct({ roots: Schema.Array(Root) })
 /**
  * @internal
  */
-export const StringSchema = Previous.StringSchema
-/**
- * @internal
- */
-export const NumberSchema = Previous.NumberSchema
-/**
- * @internal
- */
-export const BooleanSchema = Previous.BooleanSchema
-/**
- * @internal
- */
-export const SingleSelectEnumSchema = Previous.SingleSelectEnumSchema
-/**
- * @internal
- */
-export const MultiSelectEnumSchema = Previous.MultiSelectEnumSchema
-/**
- * @internal
- */
-export const LegacyTitledEnumSchema = Previous.LegacyTitledEnumSchema
-/**
- * @internal
- */
-export const EnumSchema = Schema.Union([
-  LegacyTitledEnumSchema,
-  SingleSelectEnumSchema,
-  MultiSelectEnumSchema
-])
-/**
- * @internal
- */
-export const PrimitiveSchemaDefinition = Schema.Union([
-  EnumSchema,
-  StringSchema,
-  NumberSchema,
-  BooleanSchema
-])
-/**
- * @internal
- */
-export const RequestedSchema = Schema.Struct({
-  $schema: optional(Schema.String),
-  type: Schema.Literal("object"),
-  properties: Schema.Record(Schema.String, PrimitiveSchemaDefinition),
-  required: optional(Schema.Array(Schema.String))
-})
-/**
- * @internal
- */
 export const ElicitRequestFormParams = Schema.Struct({
   mode: optional(Schema.Literal("form")),
   message: Schema.String,
-  requestedSchema: RequestedSchema
+  requestedSchema: Previous.RequestedSchema
 })
 /**
  * @internal
@@ -629,14 +577,12 @@ export class GetPrompt extends Rpc.make("prompts/get", {
 /**
  * @internal
  */
-export const ListToolsResult = Schema.StructWithRest(
-  Schema.Struct({
-    ...PaginatedResult,
-    ...CacheableResult,
-    tools: Schema.Array(Tool)
-  }),
-  [UnknownObject]
-)
+export const ListToolsResult = Schema.Struct({
+  ...PaginatedResult,
+  ...CacheableResult,
+  // Already JSON-encoded by the protocol adapter; a rest signature would re-walk them.
+  tools: Schema.Any
+})
 /**
  * @internal
  */

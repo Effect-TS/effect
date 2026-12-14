@@ -45,7 +45,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type * as FileSystem from "effect/FileSystem"
-import { flow, type LazyArg } from "effect/Function"
+import { constVoid, flow, type LazyArg } from "effect/Function"
 import * as Cookies from "effect/http/Cookies"
 import * as Etag from "effect/http/Etag"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
@@ -108,17 +108,22 @@ export interface Options extends Net.ListenOptions {
   /**
    * Skips the `gracefulShutdownTimeout` wait, so shutdown interrupts request
    * fibers as soon as the server stops serving. Uninterruptible handlers still
-   * run to completion.
+   * run to completion. Upgraded connections are destroyed right after their
+   * close is initiated, so a WebSocket close frame or queued writes may not
+   * reach the peer. Use a short `gracefulShutdownTimeout` instead when clients
+   * need them.
    *
    * @default false
    */
   readonly disablePreemptiveShutdown?: boolean | undefined
   /**
    * Bounds how long shutdown waits for the server to close its connections
-   * before it interrupts the remaining request fibers. Handlers run
-   * uninterruptibly unless wrapped in `Effect.interruptible` or served by
-   * interruptible `HttpRouter` routes, so shutdown still waits for them after
-   * the timeout.
+   * before it interrupts the remaining request fibers. When shutdown starts,
+   * WebSockets are sent a close frame with code 1001 (Going Away) and other
+   * upgraded connections are ended. Any still open after the wait are
+   * destroyed. Handlers run uninterruptibly unless wrapped in
+   * `Effect.interruptible` or served by interruptible `HttpRouter` routes, so
+   * shutdown still waits for them after the timeout.
    *
    * @default "20 seconds"
    */
@@ -129,10 +134,23 @@ export interface Options extends Net.ListenOptions {
    * `permessage-deflate` compression or tune payload limits, e.g.
    * `websocket: { perMessageDeflate: true }`.
    *
+   * **Details**
+   *
+   * `highWaterMark` is not forwarded. It sets how many inbound bytes may wait
+   * for a reader pull before the connection is paused (64 KiB by default).
+   *
+   * `closeTimeout` is how many milliseconds a peer gets to answer a close
+   * frame before its connection is destroyed. It defaults to 500 instead of
+   * `ws`'s 30000, so a half-open connection does not hold its socket or delay
+   * shutdown.
+   *
    * @stability unstable
    */
   readonly websocket?:
-    | Omit<NodeWS.ServerOptions, "noServer" | "server" | "host" | "port" | "path">
+    | Omit<NodeWS.ServerOptions, "noServer" | "server" | "host" | "port" | "path"> & {
+      readonly highWaterMark?: number | undefined
+      readonly closeTimeout?: number | undefined
+    }
     | undefined
 }
 
@@ -217,7 +235,16 @@ export const make = Effect.fnUntraced(function*(
       orElse: () => Effect.void
     })
 
-  yield* Scope.addFinalizer(scope, shutdown)
+  // Return 503 instead of dropping requests while no other `request` listener is attached.
+  const unavailable = (_request: Http.IncomingMessage, response: Http.ServerResponse) => {
+    if (server.listenerCount("request") > 1) return
+    response.writeHead(503, { "cache-control": "no-store", "retry-after": "1" })
+    response.end("service unavailable")
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => server.on("request", unavailable)),
+    () => Effect.ensuring(shutdown, Effect.sync(() => server.off("request", unavailable)))
+  )
 
   yield* Effect.callback<void, ServeError>((resume) => {
     function onError(cause: Error) {
@@ -238,8 +265,10 @@ export const make = Effect.fnUntraced(function*(
     )
   const boundAddress = yield* effectAddress
 
+  const { highWaterMark, ...wsOptions } = options.websocket ?? {}
+  const serverOptions = { ...wsOptions, closeTimeout: wsOptions.closeTimeout ?? closeGracePeriod, noServer: true }
   const wss = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocketServer({ ...options.websocket, noServer: true })),
+    Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (wss) =>
       Effect.callback<void>((resume) => {
         wss.close(() => resume(Effect.void))
@@ -260,24 +289,47 @@ export const make = Effect.fnUntraced(function*(
       }) as Effect.Effect<(nodeRequest: Http.IncomingMessage, nodeResponse: Http.ServerResponse) => void>)
       const upgradeHandler = yield* makeUpgradeHandler(wss, httpApp, {
         middleware: middleware as any,
-        scope
+        scope,
+        highWaterMark
       })
+      // Upgraded connections need a close signal before `server.close` can drain them.
+      let upgradesClosed = false
+      const upgradedSockets = new Set<Duplex>()
+      const trackedUpgrade = (request: Http.IncomingMessage, socket: Duplex, head: Buffer) => {
+        if (upgradesClosed) {
+          socket.destroy()
+          return
+        }
+        upgradedSockets.add(socket)
+        socket.once("close", () => upgradedSockets.delete(socket))
+        upgradeHandler(request, socket, head)
+      }
       const checkContinueHandler = (request: Http.IncomingMessage, response: Http.ServerResponse) => {
         pendingContinue.add(request)
         handler(request, response)
       }
-      yield* Scope.addFinalizerExit(serveScope, () =>
-        Effect.ensuring(
+      yield* Scope.addFinalizerExit(serveScope, () => {
+        upgradesClosed = true
+        for (const socket of upgradedSockets) {
+          const ws = upgradedWebSockets.get(socket)
+          if (ws) ws.close(1001)
+          else socket.end()
+        }
+        return Effect.ensuring(
           preemptiveShutdown,
           Effect.sync(() => {
+            for (const socket of upgradedSockets) {
+              socket.destroy()
+            }
             server.off("request", handler)
             server.off("checkContinue", checkContinueHandler)
-            server.off("upgrade", upgradeHandler)
+            server.off("upgrade", trackedUpgrade)
           })
-        ))
+        )
+      })
       server.on("request", handler)
       server.on("checkContinue", checkContinueHandler)
-      server.on("upgrade", upgradeHandler)
+      server.on("upgrade", trackedUpgrade)
     })
   })
 })
@@ -327,6 +379,7 @@ export const makeHandler = <
       // The HTTP/2 compatibility API mirrors the members the adapter uses.
       const nodeRequest = request as Http.IncomingMessage
       const nodeResponse = response as Http.ServerResponse
+      nodeRequest.on("error", constVoid)
       if (nodeRequest.httpVersionMajor === 1) {
         // Prepended so it runs before Node's own `finish` listener drains or destroys.
         nodeResponse.prependListener("finish", () => teardownBody(nodeRequest, nodeResponse))
@@ -385,6 +438,13 @@ export const makeUpgradeHandler = <
   options: {
     readonly scope: Scope.Scope
     readonly middleware?: Middleware.HttpMiddleware.Applied<App, E, R> | undefined
+    /**
+     * Inbound WebSocket bytes that may wait for a reader pull before the
+     * connection is paused.
+     *
+     * @default 65536
+     */
+    readonly highWaterMark?: number | undefined
   }
 ): Effect.Effect<
   (nodeRequest: Http.IncomingMessage, socket: Duplex, head: Buffer) => void,
@@ -399,13 +459,18 @@ export const makeUpgradeHandler = <
       socket: Duplex,
       head: Buffer
     ) {
+      nodeRequest.on("error", constVoid)
       const protocol = nodeRequest.headers.upgrade
       const isWebSocket = protocol === undefined || protocol.toLowerCase() === "websocket"
       let body: Readable | undefined
       if (!isWebSocket && legacyUpgradeBody) {
         if (nodeRequest.headers["transfer-encoding"] !== undefined) {
           socket.on("error", () => {})
-          socket.end("HTTP/1.1 411 Length Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+          // Nothing reads the socket after an upgrade, so close it once the 411 is sent.
+          socket.end(
+            "HTTP/1.1 411 Length Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            () => socket.destroy()
+          )
           return
         }
         const framed = Upgrade.frameBody(socket, head, Number(nodeRequest.headers["content-length"] ?? 0))
@@ -421,14 +486,15 @@ export const makeUpgradeHandler = <
             nodeResponse_.end()
           } else {
             nodeResponse_.assignSocket(socket as any)
+            // Nothing reads the socket after an upgrade, so close it once the response is sent.
             nodeResponse_.on("finish", () => {
-              socket.end()
+              socket.end(() => socket.destroy())
             })
           }
         }
         return nodeResponse_
       }
-      const webSocketUpgrade = Socket.fromWebSocket(Effect.flatMap(
+      const acquireWebSocket = Effect.flatMap(
         lazyWss,
         (wss) =>
           Effect.acquireRelease(
@@ -448,12 +514,17 @@ export const makeUpgradeHandler = <
               wss.handleUpgrade(nodeRequest, socket, head, (ws) => {
                 socket.off("close", onClose)
                 state.response = upgradedResponse
+                upgradedWebSockets.set(socket, ws)
                 resume(Effect.succeed(ws))
               })
             }),
             (ws, exit) => Effect.sync(() => ws.close(closeCode(exit)))
           )
-      ))
+      )
+      const webSocketUpgrade = Socket.fromWebSocket(acquireWebSocket, {
+        highWaterMark: options.highWaterMark,
+        disableReconnects: true
+      })
       const state: UpgradeState = {
         body,
         response: undefined,
@@ -498,6 +569,9 @@ export const makeUpgradeHandler = <
     })
   })
 }
+
+// Lets shutdown find a socket's WebSocket, as `WebSocketServer.clients` is optional.
+const upgradedWebSockets = new WeakMap<Duplex, NodeWS.WebSocket>()
 
 // Node 26 parses the body of an upgrade request (nodejs/node#60016).
 const legacyUpgradeBody = Number(process.versions.node.split(".")[0]) < 26
@@ -885,7 +959,7 @@ export const layerTest: Layer.Layer<
       Layer.provide(Layer.succeed(FetchHttpClient.RequestInit)({ keepalive: false }))
     )
   ),
-  Layer.provideMerge(layer(http.createServer, { port: 0 }))
+  Layer.provideMerge(layer(http.createServer, { port: 0, host: "127.0.0.1" }))
 )
 
 // -----------------------------------------------------------------------------
@@ -963,12 +1037,13 @@ const writeResponse = (
       return end(nodeResponse, response)
     }
     case "Raw": {
-      const piped = typeof body.body === "object" && body.body !== null && "pipe" in body.body &&
-        typeof body.body.pipe === "function"
+      const raw = body.body
+      const piped = raw instanceof ReadableStream ||
+        (typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function")
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          try: (signal) => pipeTo(body.body as Readable, nodeResponse, headers, signal),
+          try: (signal) => pipeTo(raw as Readable | ReadableStream, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
@@ -983,7 +1058,7 @@ const writeResponse = (
           Effect.tapCause(handleCause(nodeResponse, response))
         )
       }
-      return endAndAwait(nodeResponse, body.body).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
+      return endAndAwait(nodeResponse, raw).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
     }
     case "Uint8Array": {
       writeHead(nodeResponse, response, headers)
@@ -1001,7 +1076,7 @@ const writeResponse = (
       const formHeaders = { ...headers, ...Object.fromEntries(r.headers) }
       writeHead(nodeResponse, response, formHeaders)
       return Effect.tryPromise({
-        try: (signal) => pipeTo(Readable.fromWeb(r.body as any), nodeResponse, formHeaders, signal),
+        try: (signal) => pipeTo(r.body!, nodeResponse, formHeaders, signal),
         catch: (cause) =>
           new HttpServerError({
             reason: new ResponseError({
@@ -1093,7 +1168,8 @@ const withoutConnectionHeaders = (
 // Unread request body discarded after the response to keep the connection alive. Past this it closes.
 const maxDrainBytes = 256 * 1024
 
-// Time the client gets to read the response after the FIN, before a destroy can reset the connection.
+// Time the client gets to read the response after the FIN, or to answer a WebSocket close frame,
+// before a destroy can reset the connection.
 const closeGracePeriod = 500
 
 // Decided when the headers are written, while `Connection: close` can still be sent. A streaming
@@ -1158,6 +1234,11 @@ const cancelResponseBody = (body: HttpServerResponse["body"]): Effect.Effect<voi
   if (stream instanceof Readable) {
     return Effect.sync(() => stream.destroy())
   }
+  if (stream instanceof ReadableStream) {
+    return Effect.sync(() => {
+      stream.cancel().catch(constVoid)
+    })
+  }
   return Effect.void
 }
 
@@ -1195,12 +1276,14 @@ const end = (
 }
 
 // Check lengths before writing: Node's strictContentLength throws uncaught inside pipeline.
+// Call after `writeHead`, so a rejected head can still cancel an unlocked Web stream.
 const pipeTo = (
-  readable: Readable,
+  source: Readable | ReadableStream,
   nodeResponse: Http.ServerResponse,
   headers: Record<string, string | Array<string>>,
   signal: AbortSignal
 ): Promise<void> => {
+  const readable = source instanceof ReadableStream ? Readable.fromWeb(source as any) : source
   const contentLength = headers["content-length"]
   if (typeof contentLength !== "string") {
     return pipeline(readable, nodeResponse, { signal })

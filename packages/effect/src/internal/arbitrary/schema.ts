@@ -10,10 +10,13 @@ import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaGetter from "../../SchemaGetter.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
+import type { Mutable } from "../../Types.ts"
 import * as InternalArray from "../array.ts"
+import { done } from "../core.ts"
 import { effectIsExit } from "../effect.ts"
 import { errorWithPath } from "../errors.ts"
 import * as InternalRecord from "../record.ts"
+import * as InternalMake from "../schema/make.ts"
 import { sample as arraySample } from "./array.ts"
 import * as BigDecimalArbitrary from "./bigDecimal.ts"
 import * as BigIntArbitrary from "./bigInt.ts"
@@ -50,6 +53,20 @@ function arbitraryError(what: string, path: ReadonlyArray<PropertyKey>) {
   return errorWithPath(`Unable to derive an arbitrary for ${what}`, path)
 }
 
+function recordUnsupportedPatterns(
+  { diagnosticPath: path, diagnostics }: Model.GenerationState,
+  patterns: ReadonlyArray<Schema.Annotations.ToArbitrary.Pattern>
+): void {
+  if (diagnostics === undefined) return
+  for (const { flags, source } of patterns) {
+    const seen = diagnostics.some((diagnostic) =>
+      diagnostic._tag === "UnsupportedPattern" && diagnostic.source === source && diagnostic.flags === flags &&
+      diagnostic.path.length === path.length && diagnostic.path.every((key, index) => key === path[index])
+    )
+    if (!seen) diagnostics.push({ _tag: "UnsupportedPattern", path, source, flags })
+  }
+}
+
 function sumCosts(costs: Iterable<number>): number {
   let out = 0
   for (const cost of costs) {
@@ -60,13 +77,14 @@ function sumCosts(costs: Iterable<number>): number {
 }
 
 function mergeOrderedBound<T>(
-  order: Order.Order<T>,
+  order: Order.Order<T> | undefined,
   self: T | undefined,
   selfExclusive: boolean | undefined,
   that: T | undefined,
   thatExclusive: boolean | undefined,
   takeComparison: -1 | 1
 ): readonly [T | undefined, boolean | undefined] {
+  if (order === undefined) return [that ?? self, thatExclusive ?? selfExclusive]
   if (that === undefined || self === undefined) {
     return that === undefined ? [self, selfExclusive] : [that, thatExclusive]
   }
@@ -78,12 +96,19 @@ function mergeOrderedBound<T>(
     : [self, selfExclusive]
 }
 
-function mergeMinimum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.max(self, that)
-}
+const cardinalityKeys = [
+  ["minLength", "maxLength"],
+  ["minCodePoints", "maxCodePoints"],
+  ["minSize", "maxSize"],
+  ["minProperties", "maxProperties"]
+] as const
 
-function mergeMaximum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.min(self, that)
+function mergeCardinalityBound(
+  self: number | undefined,
+  that: number | undefined,
+  select: (a: number, b: number) => number
+): number | undefined {
+  return self === undefined ? that : that === undefined ? self : select(self, that)
 }
 
 function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstraint): FilterConstraint {
@@ -91,34 +116,34 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
   if (self?.order !== undefined && that.order !== undefined && self.order !== that.order) {
     throw new Error("Cannot merge ordered arbitrary constraints with different Order instances")
   }
-  const [minimum, exclusiveMinimum] = order === undefined
-    ? [that.minimum ?? self?.minimum, that.exclusiveMinimum ?? self?.exclusiveMinimum]
-    : mergeOrderedBound(
-      order,
-      self?.minimum,
-      self?.exclusiveMinimum,
-      that.minimum,
-      that.exclusiveMinimum,
-      -1
-    )
-  const [maximum, exclusiveMaximum] = order === undefined
-    ? [that.maximum ?? self?.maximum, that.exclusiveMaximum ?? self?.exclusiveMaximum]
-    : mergeOrderedBound(
-      order,
-      self?.maximum,
-      self?.exclusiveMaximum,
-      that.maximum,
-      that.exclusiveMaximum,
-      1
-    )
-  const minLength = mergeMinimum(self?.minLength, that.minLength)
-  const maxLength = mergeMaximum(self?.maxLength, that.maxLength)
-  const minCodePoints = mergeMinimum(self?.minCodePoints, that.minCodePoints)
-  const maxCodePoints = mergeMaximum(self?.maxCodePoints, that.maxCodePoints)
-  const minSize = mergeMinimum(self?.minSize, that.minSize)
-  const maxSize = mergeMaximum(self?.maxSize, that.maxSize)
-  const minProperties = mergeMinimum(self?.minProperties, that.minProperties)
-  const maxProperties = mergeMaximum(self?.maxProperties, that.maxProperties)
+  const [minimum, exclusiveMinimum] = mergeOrderedBound(
+    order,
+    self?.minimum,
+    self?.exclusiveMinimum,
+    that.minimum,
+    that.exclusiveMinimum,
+    -1
+  )
+  const [maximum, exclusiveMaximum] = mergeOrderedBound(
+    order,
+    self?.maximum,
+    self?.exclusiveMaximum,
+    that.maximum,
+    that.exclusiveMaximum,
+    1
+  )
+  const out: Mutable<FilterConstraint> = {}
+  if (order !== undefined) out.order = order
+  if (minimum !== undefined) out.minimum = minimum
+  if (exclusiveMinimum === true) out.exclusiveMinimum = true
+  if (maximum !== undefined) out.maximum = maximum
+  if (exclusiveMaximum === true) out.exclusiveMaximum = true
+  for (const [minKey, maxKey] of cardinalityKeys) {
+    const min = mergeCardinalityBound(self?.[minKey], that[minKey], Math.max)
+    const max = mergeCardinalityBound(self?.[maxKey], that[maxKey], Math.min)
+    if (min !== undefined) out[minKey] = min
+    if (max !== undefined) out[maxKey] = max
+  }
   const patterns = self?.patterns === undefined
     ? that.patterns
     : that.patterns === undefined
@@ -133,24 +158,10 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
     ? "finite"
     : undefined
   const uniqueBy = that.uniqueBy ?? self?.uniqueBy
-  return {
-    ...(order === undefined ? undefined : { order }),
-    ...(minimum === undefined ? undefined : { minimum }),
-    ...(exclusiveMinimum === true ? { exclusiveMinimum: true } : undefined),
-    ...(maximum === undefined ? undefined : { maximum }),
-    ...(exclusiveMaximum === true ? { exclusiveMaximum: true } : undefined),
-    ...(minLength === undefined ? undefined : { minLength }),
-    ...(maxLength === undefined ? undefined : { maxLength }),
-    ...(minCodePoints === undefined ? undefined : { minCodePoints }),
-    ...(maxCodePoints === undefined ? undefined : { maxCodePoints }),
-    ...(minSize === undefined ? undefined : { minSize }),
-    ...(maxSize === undefined ? undefined : { maxSize }),
-    ...(minProperties === undefined ? undefined : { minProperties }),
-    ...(maxProperties === undefined ? undefined : { maxProperties }),
-    ...(patterns === undefined ? undefined : { patterns }),
-    ...(number === undefined ? undefined : { number }),
-    ...(uniqueBy === undefined ? undefined : { uniqueBy })
-  }
+  if (patterns !== undefined) out.patterns = patterns
+  if (number !== undefined) out.number = number
+  if (uniqueBy !== undefined) out.uniqueBy = uniqueBy
+  return out
 }
 
 function collectChecks(checks: SchemaAST.Checks | undefined, inherited: FilterConstraint | undefined): Checks {
@@ -193,13 +204,9 @@ function applyFilters(
 
 function validateConstraint(constraint: FilterConstraint | undefined, path: ReadonlyArray<PropertyKey>): void {
   if (constraint === undefined) return
-  const cardinalities = [
-    [constraint.minLength, constraint.maxLength],
-    [constraint.minCodePoints, constraint.maxCodePoints],
-    [constraint.minSize, constraint.maxSize],
-    [constraint.minProperties, constraint.maxProperties]
-  ] as const
-  for (const [minimum, maximum] of cardinalities) {
+  for (const [minKey, maxKey] of cardinalityKeys) {
+    const minimum = constraint[minKey]
+    const maximum = constraint[maxKey]
     if (
       minimum !== undefined && (!Number.isSafeInteger(minimum) || minimum < 0) ||
       maximum !== undefined && (!Number.isSafeInteger(maximum) || maximum < 0) ||
@@ -365,10 +372,7 @@ function builtInDeclarationLink(
 
 function lengthBounds(
   constraint: FilterConstraint | undefined,
-  keys: readonly [
-    minimum: "minLength" | "minCodePoints" | "minSize" | "minProperties",
-    maximum: "maxLength" | "maxCodePoints" | "maxSize" | "maxProperties"
-  ],
+  keys: typeof cardinalityKeys[number],
   path: ReadonlyArray<PropertyKey>,
   label: string
 ): readonly [minimum: number, maximum: number | undefined] {
@@ -714,25 +718,79 @@ const generateRepeatedUniqueValues = (
   return loop()
 }
 
-function shrinkString(value: string, minimum: number): ReadonlyArray<string> {
-  const values = value.length <= minimum
-    ? []
-    : [
-      value.slice(0, minimum),
-      value.slice(0, Math.max(minimum, Math.floor(value.length / 2))),
-      value.slice(0, -1)
-    ]
-  // fast-check v4.9.0 builds strings from shrinkable units (MIT). Effect keeps UTF-16 code units as its string domain
-  // and applies its integer-halving shrink toward the Effect-owned null-unit target.
-  // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/arbitrary/string.ts
-  for (let index = 0; index < value.length; index++) {
-    for (const candidate of shrinkInteger(value.charCodeAt(index), 0, true)) {
-      values.push(
-        value.slice(0, index) + globalThis.String.fromCharCode(candidate.value) + value.slice(index + 1)
-      )
+interface StringShrink {
+  readonly value: string
+  readonly start: number
+  readonly limit: number
+}
+
+function stringSample(
+  value: string,
+  options: {
+    readonly minimumLength: number
+    readonly minimumCodePoints: number | undefined
+    readonly pattern: Regexp.Compiled | undefined
+  }
+): Model.Sample<string> {
+  const { minimumCodePoints, pattern } = options
+  const minimum = Math.max(options.minimumLength, pattern?.minimumLength ?? 0)
+  const codePoints = minimumCodePoints !== undefined
+  const minimumUnits = minimumCodePoints ?? minimum
+  const sample = ({ value, start, limit }: StringShrink): Model.Sample<string> =>
+    Model.makeSampleWithLazyShrinks(value, () => {
+      const candidates = shrinks(value, start, limit)
+      const seen = new Set([value])
+      return Effect.suspend(() => {
+        for (let next = candidates.next(); !next.done; next = candidates.next()) {
+          const candidate = next.value.value
+          // Reject pattern mismatches here so they do not consume the runner's shrink budget.
+          if (candidate.length < minimum || seen.has(candidate) || pattern?.test(candidate) === false) continue
+          seen.add(candidate)
+          return Effect.succeed(sample(next.value))
+        }
+        return done()
+      })
+    })
+  function* shrinks(value: string, start: number, limit: number): Generator<StringShrink> {
+    if (pattern !== undefined) {
+      for (const candidate of pattern.shrink(value, minimum)) {
+        yield { value: candidate, start: 0, limit: infinity }
+      }
+    }
+    const units = codePoints ? Array.from(value) : value.split("")
+    const length = units.length
+    // Each removed unit costs at least one UTF-16 code unit.
+    const removable = Math.min(length - minimumUnits, value.length - minimum)
+    const edit = (index: number, count: number, limit: number, insert = ""): StringShrink => {
+      const prefix = units.slice(0, index).join("")
+      const value = prefix + insert + units.slice(index + count).join("")
+      // Joining a trailing high surrogate to a low surrogate changes the preceding code point.
+      const start = codePoints && index > 0 && value.codePointAt(prefix.length - 1)! > 0xffff ? index - 1 : index
+      return { value, start, limit }
+    }
+    if (start === 0) {
+      for (let count = removable; count > 0; count = Math.floor(count / 2)) {
+        yield { value: units.slice(0, length - count).join(""), start: 0, limit }
+      }
+    }
+    // Follows the removal order of `array.ts` (fast-check v4.9.0's ArrayArbitrary, MIT).
+    // Resume at the changed unit, retaining the accepted deletion size there;
+    // suffix truncations must preserve that cap too.
+    for (let index = start, cap = limit; index < length; index++, cap = infinity) {
+      for (let count = Math.min(length - index, removable, cap); count > 0; count = Math.floor(count / 2)) {
+        yield edit(index, count, count)
+      }
+      // Structural pattern candidates already canonicalise characters.
+      if (pattern !== undefined) continue
+      // Unit simplification follows fast-check v4.9.0's string arbitrary (MIT), halving toward the null unit.
+      // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/arbitrary/string.ts
+      const code = units[index].codePointAt(0)!
+      for (let gap = code; gap > 0; gap = Math.floor(gap / 2)) {
+        yield edit(index, 1, 0, globalThis.String.fromCodePoint(code - gap))
+      }
     }
   }
-  return [...new Set(values)].filter((candidate) => candidate !== value)
+  return sample({ value, start: 0, limit: infinity })
 }
 
 // Edge-case injection is inspired by fast-check v4.9.0's cached dangerous slices (MIT). The concrete corpus is
@@ -972,6 +1030,26 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
   const nodes: Array<Model.Compiled<any>> = []
   const suspendBodies = new Map<Model.Compiled<any>, Model.Compiled<any>>()
   const pending: Array<() => void> = []
+  let hasUnsupportedPatterns = false
+  const pathNodes: Array<readonly [Model.Compiled<any>, Model.Compiled<any>]> = []
+  const atPath = (compiled: Model.Compiled<any>, key: PropertyKey): Model.Compiled<any> => {
+    const node = Model.makeCompiled(
+      [compiled],
+      () => compiled.minCost,
+      (state) =>
+        compiled.generate(
+          state.diagnostics === undefined ? state : {
+            ...state,
+            diagnosticPath: [...state.diagnosticPath, key]
+          }
+        )
+    )
+    // Scalar index-signature specializations can also be compiled during generation.
+    node.minCost = compiled.minCost
+    nodes.push(node)
+    pathNodes.push([node, compiled])
+    return node
+  }
   const recur = (
     ast: SchemaAST.AST,
     path: ReadonlyArray<PropertyKey>,
@@ -1017,6 +1095,13 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     return placeholder
   }
 
+  const recurAt = (
+    ast: SchemaAST.AST,
+    path: ReadonlyArray<PropertyKey>,
+    key: PropertyKey,
+    inherited?: FilterConstraint
+  ): Model.Compiled<any> => atPath(recur(ast, [...path, key], inherited), key)
+
   const compileBase = (
     ast: SchemaAST.AST,
     path: ReadonlyArray<PropertyKey>,
@@ -1048,10 +1133,13 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
         )
       case "String": {
         const patterns: Array<Regexp.Compiled> = []
+        const unsupported: Array<Schema.Annotations.ToArbitrary.Pattern> = []
         for (const candidate of constraint?.patterns ?? []) {
           const pattern = Regexp.compile(candidate)
           if (pattern !== undefined) patterns.push(pattern)
+          else unsupported.push(candidate)
         }
+        if (unsupported.length > 0) hasUnsupportedPatterns = true
         let [minimum, maximum = infinity] = lengthBounds(constraint, ["minLength", "maxLength"], path, "string")
         const hasCodePoints = constraint?.minCodePoints !== undefined || constraint?.maxCodePoints !== undefined
         let [minCodePoints, maxCodePoints = infinity] = lengthBounds(
@@ -1073,6 +1161,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
           [],
           () => 0,
           (state) => {
+            recordUnsupportedPatterns(state, unsupported)
             const pattern = patterns.length === 0
               ? undefined
               : patterns.length === 1
@@ -1091,12 +1180,11 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
               : randomString(state, minimum, upper)
             if (value === undefined) return Model.discarded
             return state.shrinks
-              ? Model.sampleFromShrink(
-                value,
-                pattern === undefined
-                  ? (value) => shrinkString(value, minimum)
-                  : (value) => pattern.shrink(value, minimum)
-              )
+              ? stringSample(value, {
+                minimumLength: minimum,
+                minimumCodePoints: hasCodePoints ? minCodePoints : undefined,
+                pattern
+              })
               : Model.makeSample(value)
           }
         )
@@ -1205,7 +1293,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
         )
       }
       case "TemplateLiteral": {
-        const parts = ast.parts.map((part, index) => recur(part, [...path, index], finiteNumberConstraint))
+        const parts = ast.parts.map((part, index) => recurAt(part, path, index, finiteNumberConstraint))
         return Model.makeCompiled(
           parts,
           () => sumCosts(parts.map((part) => part.minCost)),
@@ -1276,12 +1364,12 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     const uniqueBy = constraint?.uniqueBy
     const elements = ast.elements.map((element, index) => ({
       optional: SchemaAST.isOptional(element),
-      compiled: recur(element, [...path, index])
+      compiled: recurAt(element, path, index)
     }))
     const requiredCount = elements.findIndex((element) => element.optional)
     const required = requiredCount === -1 ? elements.length : requiredCount
     const optional = elements.length - required
-    const rest = ast.rest.map((element, index) => recur(element, [...path, elements.length + index]))
+    const rest = ast.rest.map((element, index) => recurAt(element, path, elements.length + index))
     const head = rest[0]
     const tail = rest.slice(1)
     const [minimum, maximum] = lengthBounds(constraint, ["minLength", "maxLength"], path, "array")
@@ -1433,16 +1521,17 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
       const constraint = collectChecks(index.type.checks, undefined).constraint
       return constraint === undefined ? [] : [{ index, position, constraint }]
     })
-    const compileIndexedValue = (type: SchemaAST.AST, path: ReadonlyArray<PropertyKey>) => {
-      const compiled = recur(type, path)
+    const compileIndexedValue = (type: SchemaAST.AST, schemaKey: PropertyKey) => {
+      const valuePath = [...path, schemaKey]
+      const compiled = recurAt(type, path, schemaKey)
       // Scalar specializations have no recursive dependencies and keep the same minimum cost.
       const candidates = type._tag === "String" || type._tag === "Number" || type._tag === "BigInt"
         ? constrainedIndexes.filter(({ index }) => index.type !== type && index.type._tag === type._tag)
         : []
       const specializations = new Map<string, Model.Compiled<any>>()
-      const forKey = (key: PropertyKey): Model.Compiled<any> => {
+      const forKey = (propertyKey: PropertyKey): Model.Compiled<any> => {
         if (candidates.length === 0) return compiled
-        const input = { [key]: undefined }
+        const input = { [propertyKey]: undefined }
         const matching = candidates.filter(({ index }) =>
           SchemaAST.getIndexSignatureKeys(input, index.parameter).length > 0
         )
@@ -1455,9 +1544,10 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
           let inherited: FilterConstraint | undefined
           for (const match of matching) inherited = mergeConstraint(inherited, match.constraint)
           const checks = collectChecks(type.checks, inherited)
-          specialized = compileBase(type, path, checks.constraint)
+          specialized = compileBase(type, valuePath, checks.constraint)
           specialized.minCost = 0
           applyFilters(specialized, type, checks.filters)
+          specialized = atPath(specialized, schemaKey)
         } catch {
           // Incompatible scalar constraints keep the original generator and indexed validation.
         }
@@ -1472,7 +1562,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     const properties = ast.propertySignatures.map((property) => ({
       property,
       optional: SchemaAST.isOptional(property.type),
-      compiled: compileIndexedValue(property.type, [...path, property.name]).forKey(property.name)
+      compiled: compileIndexedValue(property.type, property.name).forKey(property.name)
     }))
     const propertyNames = new Set<PropertyKey>(
       properties.map(({ property }) =>
@@ -1480,9 +1570,9 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
       )
     )
     const indexes = ast.indexSignatures.map((index, position) => {
-      const value = compileIndexedValue(index.type, [...path, `index-${position}-value`])
+      const value = compileIndexedValue(index.type, `index-${position}-value`)
       return {
-        parameter: recur(index.parameter, [...path, `index-${position}-key`]),
+        parameter: recurAt(index.parameter, path, `index-${position}-key`),
         value: value.compiled,
         valueForKey: value.forKey
       }
@@ -1566,6 +1656,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)
             }
             return Effect.gen(function*() {
+              const indexKeys = new Set<PropertyKey>()
               for (let position = 0; position < indexCount; position++) {
                 const futureReserved = (indexCount - position - 1) * minimumIndexCost
                 const eligible = indexes.filter((index) =>
@@ -1587,10 +1678,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   const normalized = normalizePropertyKeySample(keyAttempt)
                   if (normalized === undefined) return Model.discarded
                   keySample = normalized
-                  if (
-                    !propertyNames.has(keySample.value) &&
-                    !entries.some((entry) => entry.key === keySample.value)
-                  ) break
+                  if (!propertyNames.has(keySample.value) && !indexKeys.has(keySample.value)) break
                   if (retries++ >= 10) return Model.discarded
                   state.budget.remaining = budget
                   keyAttempt = yield* Model.toEffectGeneration(
@@ -1601,6 +1689,7 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
                   Model.generateWithReservedBudget(index.valueForKey(keySample.value), state, futureReserved)
                 )
                 if (value._tag === "Discarded") return Model.discarded
+                indexKeys.add(keySample.value)
                 entries.push({ key: keySample.value, keySample, sample: value, removable: true })
               }
               return objectSample(entries, minimum, state.nullPrototype, propertyNames, state.shrinks)
@@ -1617,8 +1706,8 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
     constraint: FilterConstraint | undefined
   ): Model.Compiled<any> => {
     validateConstraint(constraint, path)
-    const typeParameters = ast.typeParameters.map((parameter, index) => recur(parameter, [...path, index]))
-    const parameters = ast.typeParameters.map((parameter) => Schema.make(SchemaAST.toType(parameter)))
+    const typeParameters = ast.typeParameters.map((parameter, index) => recurAt(parameter, path, index))
+    const parameters = ast.typeParameters.map((parameter) => InternalMake.makeSchema(SchemaAST.toType(parameter)))
     const getArbitrary = ast.annotations?.toCodecArbitrary
     const representation = (ast.annotations as Schema.Annotations.Declaration<any> | undefined)?.representation
     if (typeof getArbitrary !== "function" && representation?.id === "effect/schema/BigDecimal") {
@@ -1675,6 +1764,10 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
 
   const root = recur(rootAst, [])
   for (let index = 0; index < pending.length; index++) pending[index]()
+  // Schemas without unsupported patterns need no path tracking while generating values.
+  if (!hasUnsupportedPatterns) {
+    for (const [node, compiled] of pathNodes) node.generate = compiled.generate
+  }
   const dependents = analyzeDependencyGraph(nodes, suspendBodies)
   const recursiveQueue = nodes.filter((node) => node.recursive)
   for (let index = 0; index < recursiveQueue.length; index++) {

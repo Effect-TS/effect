@@ -24,6 +24,7 @@ import * as Effect from "../Effect.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
+import * as Semaphore from "../Semaphore.ts"
 import * as Migrator from "../sql/Migrator.ts"
 import * as SqlClient from "../sql/SqlClient.ts"
 import type { Connection } from "../sql/SqlConnection.ts"
@@ -81,10 +82,14 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   // id of vtgate's lock connection for the session, which vtgate replaces
   // once the session releases all of its locks. A lock of the session's own
   // pins that connection and reads its id.
+  // Keep MySQL advisory-lock statements unprepared: vtgate fetches fields
+  // during prepare through its regular query path, which can start an async
+  // lock heartbeat. Executing the statement then races that heartbeat on the
+  // same tablet connection (ER_QUERY_INTERRUPTED: transaction in use).
   const pinLockSession = Effect.fnUntraced(function*(conn: Connection, pinLock?: string) {
     while (true) {
       const name = pinLock ?? `cluster:pid:${(Math.random() * Number.MAX_SAFE_INTEGER) | 0}`
-      const taken = (yield* conn.executeValues(
+      const taken = (yield* conn.executeValuesUnprepared(
         `SELECT GET_LOCK('${name}', 10), IS_USED_LOCK('${name}')`,
         []
       ))[0] as [1 | null, number]
@@ -145,7 +150,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         // borrowed, even if setup fails below.
         const borrowedWaitTimeout = Number((yield* conn.executeValues("SELECT @@SESSION.wait_timeout", []))[0][0])
         yield* Scope.addFinalizerExit(scope, () =>
-          conn.executeRaw("SELECT RELEASE_ALL_LOCKS()", []).pipe(
+          conn.executeValuesUnprepared("SELECT RELEASE_ALL_LOCKS()", []).pipe(
             Effect.andThen(conn.executeRaw(`SET SESSION wait_timeout = ${borrowedWaitTimeout}`, [])),
             Effect.timeout(lockOperationInterval),
             Effect.interruptible,
@@ -290,6 +295,11 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       `.values
   })
 
+  const heartbeatOnPool = sql.onDialectOrElse({
+    mysql: () => !disableAdvisoryLocks,
+    orElse: () => false
+  })
+
   const execWithLockConn = <A>(effect: Statement.Statement<A>): Effect.Effect<unknown, SqlError> => {
     if (!lockConn) return effect
     const [query, params] = effect.compile()
@@ -329,7 +339,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
   })
 
   const mysqlHeldLocks = Effect.fnUntraced(function*(conn: Connection, pid: number, shardIds: ReadonlyArray<string>) {
-    const takenLocks = (yield* conn.executeValues(`SELECT ${allMySqlTakenLocks}`, []))[0] as Array<number | null>
+    const takenLocks = (yield* conn.executeValuesUnprepared(`SELECT ${allMySqlTakenLocks}`, []))[0] as Array<
+      number | null
+    >
     const held: Array<string> = []
     const notHeld: Array<string> = []
     for (let i = 0; i < shardIds.length; i++) {
@@ -405,7 +417,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
           if (toAcquire.length === 0) {
             return acquiredShardIds
           }
-          const results = (yield* conn.executeValues(`SELECT ${mysqlLocks(toAcquire)}`, []))[0] as Array<number>
+          const results = (yield* conn.executeValuesUnprepared(`SELECT ${mysqlLocks(toAcquire)}`, []))[0] as Array<
+            number
+          >
           for (let i = 0; i < results.length; i++) {
             if (results[i] === 1) {
               acquiredShardIds.push(toAcquire[i])
@@ -512,7 +526,9 @@ const makeStorage = Effect.fnUntraced(function*(options: {
     orElse: () => (s: string) => `'${s}'`
   })
   const stringLiteral = (s: string) => sql.literal(wrapString(s))
-  const stringLiteralArr = (arr: ReadonlyArray<string>) => sql.literal(`(${arr.map(wrapString).join(",")})`)
+  // An empty refresh would otherwise produce `IN ()`.
+  const stringLiteralArr = (arr: ReadonlyArray<string>) =>
+    sql.literal(arr.length === 0 ? "(NULL)" : `(${arr.map(wrapString).join(",")})`)
 
   // An advisory lock refresh only confirms the locks the current lock session
   // holds. A replaced session has lost its predecessor's locks, possibly to
@@ -575,14 +591,58 @@ const makeStorage = Effect.fnUntraced(function*(options: {
 
   // On failure, replace the connection ready at entry. If none was ready,
   // retry only a failed rebuild, leaving pending or newly ready connections alone.
-  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
+  // Operations on the lock connection run one at a time, and the deadline
+  // starts once an operation has the connection, so waiting for it never
+  // replaces it.
+  const lockConnPermit = Semaphore.makeUnsafe(1)
+  // Set when a lock operation or a heartbeat fails, until a refresh succeeds
+  // on the lock connection.
+  let recovering = false
+  const markRecovering = () => {
+    recovering = true
+    return Effect.void
+  }
+  const withLockOperationDeadline = <A, E, R>(operation: Effect.Effect<A, E, R>) => {
+    const run = Effect.suspend(() => {
       const ready = lockConn?.getUnsafe()
       return Effect.onError(withDeadline(operation), () => {
         if (ready !== undefined) return rebuildLockConn(ready)
         return lockConn?.getUnsafe() === undefined ? rebuildLockConn() : Effect.void
       })
     })
+    return Effect.onError(lockConn ? lockConnPermit.withPermit(run) : run, markRecovering)
+  }
+
+  // A refresh without a heartbeat joins the lock check still waiting for the
+  // lock connection, so at most one check runs and one waits, whatever the
+  // number of shards. A check that has started reading takes no more shards.
+  const lockChecks = new Map<string, {
+    readonly shardIds: Set<string>
+    readonly fiber: Fiber.Fiber<ReadonlyArray<string>, SqlError | Cause.TimeoutError>
+  }>()
+  const checkLocks = (address: string, shardIds: ReadonlyArray<string>) =>
+    Effect.suspend((): Effect.Effect<ReadonlyArray<string>, SqlError | Cause.TimeoutError> => {
+      const waiting = lockChecks.get(address)
+      if (waiting) {
+        for (const shardId of shardIds) waiting.shardIds.add(shardId)
+        return Fiber.join(waiting.fiber)
+      }
+      const batch = new Set(shardIds)
+      let started = false
+      return withLockOperationDeadline(Effect.suspend(() => {
+        started = true
+        lockChecks.delete(address)
+        return refreshShards(address, Array.from(batch))
+      })).pipe(
+        Effect.forkIn(layerScope, { startImmediately: true }),
+        Effect.flatMap((fiber) => {
+          if (!started && fiber.pollUnsafe() === undefined) lockChecks.set(address, { shardIds: batch, fiber })
+          return Fiber.join(fiber)
+        })
+      )
+    }).pipe(
+      Effect.map((held) => shardIds.filter((shardId) => held.includes(shardId)))
+    )
 
   const releaseShard = sql.onDialectOrElse({
     pg: () => {
@@ -613,8 +673,8 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         useLockConn(Effect.fnUntraced(function*(conn, pid) {
           const lockName = lockNames.get(shardId)!
           while (true) {
-            yield* conn.executeRaw(`SELECT RELEASE_LOCK('${lockName}')`, [])
-            const takenLocks = yield* conn.executeValues(
+            yield* conn.executeValuesUnprepared(`SELECT RELEASE_LOCK('${lockName}')`, [])
+            const takenLocks = yield* conn.executeValuesUnprepared(
               `SELECT IS_USED_LOCK('${lockName}')`,
               []
             )
@@ -640,7 +700,7 @@ const makeStorage = Effect.fnUntraced(function*(options: {
       disableAdvisoryLocks
         ? sql`DELETE FROM ${locksTableSql} WHERE address = ${address}`.pipe(execWithLockConn)
         : useLockConn(Effect.fnUntraced(function*(conn, _pid, session) {
-          yield* conn.executeRaw("SELECT RELEASE_ALL_LOCKS()", [])
+          yield* conn.executeValuesUnprepared("SELECT RELEASE_ALL_LOCKS()", [])
           // Releasing every lock also releases the pin, so take it again.
           const pinned = yield* pinLockSession(conn, session.pinLock)
           session.pid = pinned.pid
@@ -691,24 +751,42 @@ const makeStorage = Effect.fnUntraced(function*(options: {
         withTracerDisabled
       ),
 
-    refresh: (address, shardIds) => {
-      const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
-      // An empty refresh is the liveness probe used while lock storage is
-      // unhealthy. Run it on the shared pool, so a wedged reserved lock
-      // connection cannot block recovery.
-      if (shardIds.length === 0) {
-        return withDeadline(heartbeat).pipe(
-          Effect.as([]),
-          PersistenceError.refail,
-          withTracerDisabled
-        )
+    refresh: (address, shardIds, options) => {
+      // Without a lock connection the check runs in the caller's context,
+      // which is the reply's transaction when it has one.
+      if (options?.heartbeat === false) {
+        return (lockConn ? checkLocks(address, shardIds) : withLockOperationDeadline(refreshShards(address, shardIds)))
+          .pipe(
+            PersistenceError.refail,
+            withTracerDisabled
+          )
       }
-      return withLockOperationDeadline(
-        heartbeat.pipe(
-          execWithLockConn,
-          Effect.andThen(refreshShards(address, shardIds))
+      const heartbeat = sql`UPDATE ${runnersTableSql} SET last_heartbeat = ${sqlNow} WHERE address = ${address}`
+      return Effect.suspend(() => {
+        // A runner without shards only writes its heartbeat, on the shared
+        // pool, so its lock connection stays idle and the server can end a
+        // session holding locks the runner does not know of. After a failure,
+        // an empty refresh is the liveness probe, and runs on the lock
+        // connection like any other refresh.
+        if (shardIds.length === 0 && !recovering) {
+          return Effect.as(withDeadline(heartbeat), [])
+        }
+        // Ordinary queries can start vtgate's asynchronous lock heartbeat, so on
+        // the MySQL advisory-lock session the heartbeat uses the pool. It runs
+        // before the wait for the lock connection, which lock checks made inside
+        // pooled transactions also wait for.
+        return Effect.map(
+          heartbeatOnPool
+            ? Effect.andThen(withDeadline(heartbeat), withLockOperationDeadline(refreshShards(address, shardIds)))
+            : withLockOperationDeadline(Effect.andThen(execWithLockConn(heartbeat), refreshShards(address, shardIds))),
+          (held) => {
+            recovering = false
+            return held
+          }
         )
-      ).pipe(
+      }).pipe(
+        // A heartbeat that fails on the pool does not replace the lock connection.
+        Effect.onError(markRecovering),
         PersistenceError.refail,
         withTracerDisabled
       )

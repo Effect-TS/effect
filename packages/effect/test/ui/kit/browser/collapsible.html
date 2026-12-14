@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <style>
+      .panel {
+        height: var(--collapsible-panel-height);
+        overflow: hidden;
+        transition: height 200ms, opacity 200ms;
+      }
+      .panel[data-starting-style],
+      .panel[data-ending-style] {
+        height: 0;
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./collapsible.ts"></script>
+  </body>
+</html>

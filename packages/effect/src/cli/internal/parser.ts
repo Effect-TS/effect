@@ -58,26 +58,7 @@ export const parseArgs = (
   Effect.gen(function*() {
     const { tokens, trailingOperands: afterEndOfOptions } = lexResult
     const newCommandPath = [...commandPath, command.name]
-
-    const commandImpl = toImpl(command)
-    const singles = commandImpl.config.flags.flatMap(Param.extractSingleParams)
-    const flagParams = singles.filter(Param.isFlagParam)
-    const flagRegistry = createFlagRegistry(flagParams)
-
-    const inheritedSingles = commandImpl.contextConfig.flags.flatMap(Param.extractSingleParams)
-    const inheritedFlagParams = inheritedSingles.filter(Param.isFlagParam)
-    const inheritedFlagRegistry = createFlagRegistry(inheritedFlagParams)
-    const inheritedNames = new Set(inheritedFlagParams.map((param) => param.name))
-
-    const context: CommandContext = {
-      command,
-      commandPath: newCommandPath,
-      flagRegistry,
-      inheritedFlagRegistry,
-      localFlagNames: flagParams.filter((param) => !inheritedNames.has(param.name)).map((param) => param.name)
-    }
-
-    const result = scanCommandLevel(tokens, context)
+    const result = scanCommandLevel(tokens, makeCommandContext(command, newCommandPath))
 
     if (result._tag === "Leaf") {
       return {
@@ -104,6 +85,20 @@ export const parseArgs = (
     }
   })
 
+/**
+ * Returns the subset of `tokens` left for the selected command once its
+ * ancestors have consumed subcommand names and inherited flags.
+ *
+ * @internal
+ */
+export const getSelectedCommandTokens = (
+  tokens: ReadonlyArray<Token>,
+  command: Command.Any
+): ReadonlyArray<Token> => {
+  const result = scanCommandLevel(tokens, makeCommandContext(command, []))
+  return result._tag === "Leaf" ? tokens : getSelectedCommandTokens(result.childTokens, result.sub)
+}
+
 /* ========================================================================== */
 /* Types                                                                      */
 /* ========================================================================== */
@@ -119,8 +114,10 @@ type FlagMap = Record<string, Array<string>>
 /**
  * Registry of known flags for a command level.
  * Enables O(1) lookup of flag definitions by name or alias.
+ *
+ * @internal
  */
-type FlagRegistry = {
+export type FlagRegistry = {
   /** All flag params declared at this command level */
   readonly params: ReadonlyArray<FlagParam>
   /** Maps canonical names and aliases → flag param */
@@ -234,8 +231,10 @@ const makeCursor = (tokens: ReadonlyArray<Token>): TokenCursor => {
 /**
  * Long name that sets a boolean flag to `false`, or `undefined` when the flag
  * has no negated form.
+ *
+ * @internal
  */
-const negatedName = (param: FlagParam): string | undefined =>
+export const negatedName = (param: FlagParam): string | undefined =>
   !Primitive.isBoolean(param.primitiveType) || param.negation === false
     ? undefined
     : param.negation ?? `no-${param.name}`
@@ -341,8 +340,10 @@ const createFlagAccumulator = (params: ReadonlyArray<FlagParam>): FlagAccumulato
 /* Token Classification                                                       */
 /* ========================================================================== */
 
-type FlagToken = Extract<Token, { _tag: "LongOption" | "ShortOption" }>
-type ResolvedFlag = {
+/** @internal */
+export type FlagToken = Extract<Token, { _tag: "LongOption" | "ShortOption" }>
+/** @internal */
+export type ResolvedFlag = {
   readonly param: FlagParam
   readonly negated: boolean
 }
@@ -371,7 +372,8 @@ const isFlagToken = (t: Token): t is FlagToken => t._tag === "LongOption" || t._
 
 const getFlagName = (t: FlagToken): string => t._tag === "LongOption" ? t.name : t.flag
 
-const resolveFlag = (
+/** @internal */
+export const resolveFlag = (
   token: FlagToken,
   registry: FlagRegistry
 ): ResolvedFlag | undefined => {
@@ -944,6 +946,19 @@ const processValue = (
 /* ========================================================================== */
 /* Command Level Scanning                                                     */
 /* ========================================================================== */
+
+const makeCommandContext = (command: Command.Any, commandPath: ReadonlyArray<string>): CommandContext => {
+  const flagParams = extractFlagParams(command)
+  const inheritedFlagParams = extractContextFlagParams(command)
+  const inheritedNames = new Set(inheritedFlagParams.map((param) => param.name))
+  return {
+    command,
+    commandPath,
+    flagRegistry: createFlagRegistry(flagParams),
+    inheritedFlagRegistry: createFlagRegistry(inheritedFlagParams),
+    localFlagNames: flagParams.filter((param) => !inheritedNames.has(param.name)).map((param) => param.name)
+  }
+}
 
 /**
  * Scans a single command level, processing all tokens.
