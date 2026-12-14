@@ -53,7 +53,7 @@
  * parent's item value as `parentItem`. Apply both parts to the item that
  * opens it, `menu.item({ element: submenu.submenuTrigger(h.div), value })`,
  * and own its `open` like the root's. Picking an item in a submenu closes
- * every menu above it.
+ * every menu above it after the submenu's events.
  *
  * The positioner is a manual popover, so it renders in the top layer and
  * needs no portal. The browser gives a popover a border, padding, a
@@ -758,6 +758,7 @@ const MenuMessage = UiSchema.TaggedEnum({
   ChangedSubmenus: { submenus: Schema.Array(Submenu) },
   ChangedParent: { parent: ParentState },
   RequestedCloseByChild: { reason: MenuChangeReason },
+  CompletedWaitForChildEvents: { reason: MenuChangeReason },
   MovedViewport: { direction: Schema.String },
   SettledViewport: {},
   SettledTriggerChange: {},
@@ -874,6 +875,13 @@ const WaitBeforeLongPress = wait(
 const WaitBeforeContextGrace = wait(
   "WaitBeforeContextGrace",
   MenuMessage.CompletedWaitBeforeContextGrace
+)
+
+// A child's send applies before its emits, so closing now would drop its `Picked`.
+const WaitForChildEvents = Command.make(
+  "WaitForChildEvents",
+  { args: { reason: MenuChangeReason } },
+  ({ reason }) => Effect.succeed(MenuMessage.CompletedWaitForChildEvents({ reason }))
 )
 
 interface Reads {
@@ -2889,7 +2897,8 @@ export const Menu = Html.component({
       }
       return next
     },
-    RequestedCloseByChild: ($, { reason }) =>
+    RequestedCloseByChild: ($, { reason }) => $.run(WaitForChildEvents.make({ reason })),
+    CompletedWaitForChildEvents: ($, { reason }) =>
       $.props.open
         ? closeTree(
           $.model,

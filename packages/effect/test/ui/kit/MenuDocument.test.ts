@@ -542,9 +542,9 @@ describe("Menu in a document", { concurrent: false }, () => {
         "share RequestedOpen trigger-press",
         "share RequestedClose escape-key",
         "share RequestedOpen trigger-press",
-        "root RequestedClose item-press",
         "share Picked email",
-        "share RequestedClose item-press"
+        "share RequestedClose item-press",
+        "root RequestedClose item-press"
       ])
     }))
 
@@ -582,8 +582,8 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.isFalse(shown("positioner"))
       assert.strictEqual(document.activeElement, byId("trigger"))
       assert.deepStrictEqual(log().slice(-2), [
-        "root RequestedClose escape-key",
-        "share RequestedClose escape-key"
+        "share RequestedClose escape-key",
+        "root RequestedClose escape-key"
       ])
     }))
 

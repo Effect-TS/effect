@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing"
 import { Command, type Component, type Mount, Route, Router, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
-import { DirectionProvider, Menu, type MenuEvents, menuFilter, type MenuProps, MenuTrigger } from "effect/ui/kit"
+import { DirectionProvider, Menu, MenuEvents, menuFilter, type MenuProps, MenuTrigger } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
 
 type Parts = Component.Headless.Parts<typeof Menu>
@@ -258,6 +258,62 @@ const Page = Html.component({
         })
         : null
     )
+})
+
+const ShareMenu = Html.component({
+  name: "ShareMenu",
+  model: Schema.Null,
+  message: MenuEvents,
+  events: MenuEvents
+}).make({
+  init: () => null,
+  update: ($, event) => $.emit(event),
+  parts: (p) =>
+    p.child(Menu, {
+      props: { open: true, parentItem: "share", items: [{ value: "email", label: "Email" }] },
+      onEmit: (event) => event,
+      parts: (menu) => menu
+    })
+})
+
+const SharePage = Html.component({
+  name: "SharePage",
+  model: Schema.Struct({ open: Schema.Boolean, log: Schema.Array(Schema.String) }),
+  message: Schema.Struct({ menu: Schema.String, event: MenuEvents })
+}).make({
+  init: () => ({ open: true, log: [] }),
+  update: ($, { event, menu }) =>
+    event._tag === "Picked" || event._tag === "RequestedClose"
+      ? {
+        open: $.model.open && !(menu === "root" && event._tag === "RequestedClose"),
+        log: [...$.model.log, menu + " " + event._tag]
+      }
+      : $.model,
+  view: (h, model) =>
+    Menu(h, {
+      props: { open: model.open, items: [{ value: "share", label: "Share" }] },
+      onEmit: (event) => ({ menu: "root", event }),
+      view: (menu) =>
+        h.div(
+          menu.trigger({ element: h.button }).children("Open"),
+          model.open
+            ? menu.positioner(h.div).children(
+              menu.popup(h.div).children(ShareMenu(h, {
+                onEmit: (event) => ({ menu: "share", event }),
+                view: (share) =>
+                  h.div(
+                    menu.item({ element: share.submenuTrigger(h.div), value: "share" }).children("Share"),
+                    share.positioner(h.div).children(
+                      share.popup(h.div).children(
+                        share.item({ element: h.div.attr("data-testid", "email"), value: "email" }).children("Email")
+                      )
+                    )
+                  )
+              }))
+            )
+            : null
+        )
+    })
 })
 
 describe("Menu", () => {
@@ -617,6 +673,19 @@ describe("Menu", () => {
         dismissed("item-press")
       )
     }))
+
+  it.effect("a pick in a submenu is reported before the menus above it close, even when closing removes the submenu", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(SharePage, {})
+      yield* TestHost.settle
+      Locator.fire(root.get(item("email")), "click", pointer("mouse"))
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.log, [
+        "share Picked",
+        "share RequestedClose",
+        "root RequestedClose"
+      ])
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("disabled ignores presses on the trigger, the items and the filter, and a link doesn't navigate", () =>
     Effect.gen(function*() {
