@@ -1,7 +1,6 @@
 /** @internal */
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
-import { type CallSite, capture as callSite } from "../../internal/stackTrace.ts"
 import * as Layer from "../../Layer.ts"
 import type * as Mount from "../Mount.ts"
 import * as Locator from "../testing/Locator.ts"
@@ -9,7 +8,7 @@ import type * as Play from "../testing/Play.ts"
 import * as TestHost from "../testing/TestHost.ts"
 import * as caseRun from "./caseRun.ts"
 import * as scene from "./scene.ts"
-import { atSite } from "./steps.ts"
+import { atSite, callSite } from "./steps.ts"
 import * as engine from "./story.ts"
 
 /** @internal */
@@ -123,9 +122,9 @@ export class PlayCursor {
 
   step(
     step: string,
-    body: (action: Play.Action) => void | Iterable<void>,
-    site = callSite((this.play as any)[step])
+    body: (action: Play.Action) => void | Iterable<void>
   ): Effect.Effect<void, Play.StepError> {
+    const site = callSite((this.play as any)[step], this.step)
     const name = this.name(step)
     const run = <A>(f: () => A) => Effect.sync(() => atSite(site, f))
     return Effect.gen({ self: this }, function*() {
@@ -199,32 +198,33 @@ export class PlayCursor {
       readonly [name: string]: (...args: Array<any>) => Play.Matcher
     }
   ): object {
+    const { root, settle } = this
+    const listed = () => this.listed()
     return scene.makeExpectation(
       this.name("expect"),
       locator,
       matchers,
-      (method) => {
-        const site = callSite(method)
-        return (check) =>
-          Effect.andThen(
-            this.settle,
-            Effect.sync(() =>
-              atSite(
-                site,
-                () =>
-                  check(
-                    this.root.all(locator),
-                    this.root.container,
-                    this.listed()
-                  )
-              )
+      function run(check, method) {
+        const site = callSite(method, run)
+        return Effect.andThen(
+          settle,
+          Effect.sync(() =>
+            atSite(
+              site,
+              () =>
+                check(
+                  root.all(locator),
+                  root.container,
+                  listed()
+                )
             )
           )
+        )
       }
     )
   }
 
-  finish(site: CallSite): Effect.Effect<void> {
+  finish(site: Error): Effect.Effect<void> {
     return Effect.andThen(
       Effect.orDie(this.settle),
       Effect.sync(() =>
@@ -254,7 +254,7 @@ class PlaySteps {
     const locator = typeof target === "string" ? Locator.text(target) : target
     return this.#cursor.step("click", (action) => {
       action.send(action.find(locator), "click", scene.pointer)
-    }, callSite(this.click))
+    })
   }
   fire(
     locator: Locator.Locator,
@@ -263,7 +263,7 @@ class PlaySteps {
   ): Effect.Effect<void, Play.StepError> {
     return this.#cursor.step("fire", (action) => {
       action.send(action.find(locator), event, payload)
-    }, callSite(this.fire))
+    })
   }
 
   mounted(
@@ -324,9 +324,9 @@ class PlaySteps {
 export const custom = <Steps extends object>(
   options: Play.CustomOptions<Steps, any, any> & {
     readonly around?: Play.AroundOptions<Steps, any, any, any>["around"]
-  },
-  site = callSite(options.caller)
+  }
 ): Effect.Effect<any, Play.StepError, any> => {
+  const site = callSite(options.caller, custom)
   const { layer, ...c } = options.start as caseRun.Start
   const run = Effect.gen(function*() {
     const testHost = yield* TestHost.TestHost

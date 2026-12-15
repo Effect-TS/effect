@@ -13,7 +13,7 @@
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import type { Headers } from "../http/Headers.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import { Scope } from "../Scope.ts"
@@ -325,11 +325,8 @@ export const Service = <
   let creationError: globalThis.Error | undefined
   if (limit !== 0) {
     setStackTraceLimit(2)
-    try {
-      creationError = new globalThis.Error()
-    } finally {
-      setStackTraceLimit(limit)
-    }
+    creationError = new globalThis.Error()
+    setStackTraceLimit(limit)
   }
 
   function ServiceClass() {}

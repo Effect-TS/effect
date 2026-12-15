@@ -15,7 +15,7 @@ import * as Duration from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import { identity } from "./Function.ts"
 import * as InternalRecord from "./internal/record.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
 import * as Layer from "./Layer.ts"
 import type * as Option from "./Option.ts"
 import * as RcMap from "./RcMap.ts"
@@ -469,11 +469,8 @@ export const Service = <Self>() =>
   let creationError: Error | undefined
   if (limit !== 0) {
     setStackTraceLimit(2)
-    try {
-      creationError = new globalThis.Error()
-    } finally {
-      setStackTraceLimit(limit)
-    }
+    creationError = new globalThis.Error()
+    setStackTraceLimit(limit)
   }
 
   function TagClass() {}

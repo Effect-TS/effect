@@ -1,5 +1,10 @@
 import type * as Tracer from "../Tracer.ts"
-import { getStackTraceLimit, lazyFrame, setStackTraceLimit } from "./stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "./stackTraceLimit.ts"
+
+/** @internal */
+export interface ErrorWithStackTraceLimit {
+  stackTraceLimit?: number | undefined
+}
 
 /** @internal */
 export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
@@ -14,15 +19,28 @@ export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
   if (limit === 0 && options?.captureStackTrace !== true) {
     return { ...options, captureStackTrace: false } as A
   }
-  let traceError: globalThis.Error
   setStackTraceLimit(3)
-  try {
-    traceError = new Error()
-  } finally {
-    setStackTraceLimit(limit)
-  }
+  const traceError = new Error()
+  setStackTraceLimit(limit)
   return {
     ...options,
-    captureStackTrace: lazyFrame(traceError, 3)
+    captureStackTrace: spanCleaner(() => traceError.stack)
   } as A
 }
+
+/** @internal */
+export const makeStackCleaner = (line: number) => (stack: () => string | undefined): () => string | undefined => {
+  let cache: string | undefined
+  return () => {
+    if (cache !== undefined) return cache
+    const trace = stack()
+    if (!trace) return undefined
+    const lines = trace.split("\n")
+    if (lines[line] !== undefined) {
+      cache = lines[line].trim()
+      return cache
+    }
+  }
+}
+
+const spanCleaner = makeStackCleaner(3)

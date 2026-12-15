@@ -595,14 +595,6 @@ describe("Cause", () => {
       }
     })
 
-    it("preserves a single-line stack header for a multiline message", () => {
-      const error = new Error("boom\n    at Generator.next")
-      error.stack = "Error: boom     at Generator.next\n    at caller (app.js:10:5)"
-      const [pretty] = Cause.prettyErrors(Cause.die(error))
-      assert.strictEqual(pretty.message, error.message)
-      assert.strictEqual(pretty.stack, error.stack)
-    })
-
     it("strips a V8 header followed by CRLF", () => {
       const error = new Error("boom")
       error.stack = "Error: boom\r\n    at throwsHere (app.js:10:5)"

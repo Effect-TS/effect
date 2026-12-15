@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Preserve caller locations in UI tests and Effect traces across runtimes, including when stack headers are missing or messages span multiple lines.
+Report the calling line for failed UI test steps and end checks on Bun.

@@ -23,7 +23,7 @@ import type { LazyArg } from "../Function.ts"
 import { constant, constTrue, constVoid, dual } from "../Function.ts"
 import type * as Inspectable from "../Inspectable.ts"
 import { PipeInspectableProto } from "../internal/core.ts"
-import { getStackTraceLimit, stackLine } from "../internal/stackTrace.ts"
+import { getStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as MutableHashMap from "../MutableHashMap.ts"
 import * as Option from "../Option.ts"
@@ -1687,7 +1687,7 @@ function makeLabel(name: string, error: Error | undefined): readonly [name: stri
     enumerable: true,
     get: () => {
       if (error !== undefined) {
-        location = stackLine(error, 5) ?? ""
+        location = error.stack?.split("\n")[5] ?? ""
         error = undefined
       }
       return location

@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, References, Schema } from "effect"
-import * as StackTrace from "effect/internal/stackTrace"
 import { Atom } from "effect/reactivity"
 import { vi } from "vitest"
 
@@ -56,86 +55,6 @@ const countStackReads = <A>(run: () => A): [A, () => number] => {
 }
 
 describe("stack capture", { concurrent: false }, () => {
-  it("retains the caller when captureStackTrace is unavailable", () => {
-    const original = Object.getOwnPropertyDescriptor(Error, "captureStackTrace")
-    if (original && !original.configurable) return
-    function boundary() {
-      return StackTrace.capture(boundary)
-    }
-    try {
-      Reflect.deleteProperty(Error, "captureStackTrace")
-      assert.include(StackTrace.frames(boundary()), "StackCapture.test.ts")
-    } finally {
-      if (original) Object.defineProperty(Error, "captureStackTrace", original)
-    }
-  })
-
-  it("reads a tracing frame once and leaves the original line intact for labels", () => {
-    let reads = 0
-    const site = {
-      get stack() {
-        reads++
-        return "Error\n    at wrapper\n    at caller"
-      }
-    }
-    const frame = StackTrace.lazyFrame(site, 2)
-    assert.strictEqual(reads, 0)
-    assert.strictEqual(frame(), "at caller")
-    assert.strictEqual(frame(), "at caller")
-    assert.strictEqual(reads, 1)
-    assert.strictEqual(StackTrace.stackLine(site, 2), "    at caller")
-  })
-
-  it("selects the same caller with or without a native stack header", () => {
-    for (
-      const stack of [
-        "Error\nwrapper@bundle.js:1:1\ncaller@bundle.js:2:1\nparent@bundle.js:3:1",
-        "Error: \nwrapper@bundle.js:1:1\ncaller@bundle.js:2:1\nparent@bundle.js:3:1",
-        "wrapper@bundle.js:1:1\ncaller@bundle.js:2:1\nparent@bundle.js:3:1"
-      ]
-    ) {
-      assert.strictEqual(StackTrace.lazyFrame({ stack }, 2)(), "caller@bundle.js:2:1")
-      assert.strictEqual(StackTrace.stackLine({ stack }, 1), "wrapper@bundle.js:1:1")
-      assert.isUndefined(StackTrace.stackLine({ stack }, 4))
-    }
-  })
-
-  it("ignores unavailable frames when the stack formatter throws", () => {
-    let reads = 0
-    const site = {
-      get stack(): string {
-        reads++
-        throw new Error("formatter failed")
-      }
-    }
-    const frame = StackTrace.lazyFrame(site, 1)
-    assert.isUndefined(frame())
-    assert.isUndefined(frame())
-    assert.strictEqual(reads, 1)
-    assert.strictEqual(StackTrace.frames(site), "")
-  })
-
-  it("restores the limit when capturing an Effect.fn definition throws", () => {
-    const original = globalThis.Error
-    const limit = original.stackTraceLimit
-    const failure = new Error("capture failed")
-    let caught: unknown
-    try {
-      globalThis.Error = new Proxy(original, {
-        construct() {
-          throw failure
-        }
-      })
-      Effect.fn("test")
-    } catch (error) {
-      caught = error
-    } finally {
-      globalThis.Error = original
-    }
-    assert.strictEqual(caught, failure)
-    assert.strictEqual(Error.stackTraceLimit, limit)
-  })
-
   it("module loading bounds probes and restores the stack trace limit", async () => {
     const original = globalThis.Error
     const previous = original.stackTraceLimit

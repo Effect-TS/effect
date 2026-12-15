@@ -24,7 +24,7 @@ import type * as HttpClientResponse from "../http/HttpClientResponse.ts"
 import type * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRespondable from "../http/HttpServerRespondable.ts"
 import type { HttpServerResponse } from "../http/HttpServerResponse.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import { hasProperty } from "../Predicate.ts"
 import type * as Schema from "../Schema.ts"
@@ -381,11 +381,8 @@ export const Service = <
   let creationError: globalThis.Error | undefined
   if (limit !== 0) {
     setStackTraceLimit(2)
-    try {
-      creationError = new globalThis.Error()
-    } finally {
-      setStackTraceLimit(limit)
-    }
+    creationError = new globalThis.Error()
+    setStackTraceLimit(limit)
   }
 
   class Service extends Context.Service<Self, any>()(id) {}

@@ -71,7 +71,6 @@
 import type * as Arbitrary from "../../Arbitrary.ts"
 import type * as Cause from "../../Cause.ts"
 import type * as Effect from "../../Effect.ts"
-import { capture as callSite } from "../../internal/stackTrace.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Schema from "../../Schema.ts"
 import type * as Scope from "../../Scope.ts"
@@ -404,7 +403,7 @@ export const make = <C extends AnyComponent>(
   props: Component.Props<C>
 ): Effect.Effect<Steps<C>, never, Scope.Scope> =>
   cursor.scoped(
-    callSite(make),
+    make,
     () =>
       new StepsImpl(
         "Story",
@@ -620,7 +619,7 @@ export const check = <
   options?: CheckOptions<C, O>
 ): Effect.Effect<void> =>
   runner.check(
-    callSite(check),
+    check,
     component as unknown as Component.Any,
     (component) => start(component as unknown as C, props) as any,
     options as runner.Options | undefined
@@ -852,7 +851,7 @@ export const explore = <
   options: ExploreOptions<C, O>
 ): Explored =>
   search.explore(
-    callSite(explore),
+    explore,
     (state) => new StepsImpl("Story", state),
     component as unknown as Component.Any,
     props,

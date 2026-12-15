@@ -119,8 +119,8 @@ import {
   TracerTimingEnabled,
   UnhandledLogLevel
 } from "./references.ts"
-import { getStackTraceLimit, lazyFrame, setStackTraceLimit, stackHeader, stripHeader } from "./stackTrace.ts"
-import { addSpanStackTrace } from "./tracer.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "./stackTraceLimit.ts"
+import { addSpanStackTrace, makeStackCleaner } from "./tracer.ts"
 
 // ----------------------------------------------------------------------------
 // Cause
@@ -429,13 +429,15 @@ const cleanErrorStack = (
   annotations: ReadonlyMap<string, unknown> | undefined
 ): string => {
   const message = `${error.name}: ${error.message}`
-  const normalized = stackHeader(error.name, error.message)
-  // Preserve a single-line header when the producer separated a multiline
-  // message from its frames. Never scan that message for internal frames.
-  const suffix = normalized !== message ? stripHeader(stack, normalized) : undefined
-  const out = [suffix !== undefined ? normalized : message]
-  stack = suffix ?? stripHeader(stack, message) ?? stripHeader(stack, error.toString()) ?? stack
-  if (stack.startsWith("\n")) stack = stack.slice(1)
+  for (const header of [message, error.toString()]) {
+    if (!stack.startsWith(header)) continue
+    const end = header.length
+    if (stack.length === end || stack[end] === "\n" || stack.startsWith("\r\n", end)) {
+      stack = stack.slice(end + (stack[end] === "\r" ? 2 : 1))
+      break
+    }
+  }
+  const out: Array<string> = [message]
   for (const line of stack ? stack.split("\n") : []) {
     if (/Generator\.next|~effect\/(?:Effect|Utils)/.test(line)) {
       break
@@ -1433,6 +1435,8 @@ const defineFunctionLength = <F extends Function>(length: number, fn: F): F =>
     configurable: true
   })
 
+const fnStackCleaner = makeStackCleaner(2)
+
 /** @internal */
 export const fn: typeof Effect.fn = function() {
   const nameFirst = typeof arguments[0] === "string"
@@ -1444,11 +1448,8 @@ export const fn: typeof Effect.fn = function() {
   let defError: Error | undefined
   if (prevLimit !== 0) {
     setStackTraceLimit(2)
-    try {
-      defError = new globalThis.Error()
-    } finally {
-      setStackTraceLimit(prevLimit)
-    }
+    defError = new globalThis.Error()
+    setStackTraceLimit(prevLimit)
   }
 
   if (curried) {
@@ -1476,7 +1477,7 @@ const makeFn = (
 ) => {
   const body = fnBody(bodyOrOptions, pipeables)
   const definitionName = `${name} (definition)`
-  const definitionStack = defError ? lazyFrame(defError, 2) : constUndefined
+  const definitionStack = defError ? fnStackCleaner(() => defError.stack) : constUndefined
   const definitionFrame = (prev: StackFrame | undefined): StackFrame => ({
     name: definitionName,
     stack: definitionStack,
@@ -1486,7 +1487,7 @@ const makeFn = (
   // which forked fibers inheriting the frame would otherwise keep alive.
   const makeCallFrame = (callError: Error | undefined) => (prev: StackFrame | undefined): StackFrame => ({
     name,
-    stack: callError ? lazyFrame(callError, 2) : constUndefined,
+    stack: callError ? fnStackCleaner(() => callError.stack) : constUndefined,
     parent: definitionFrame(prev)
   })
   const captureCallSite = options?.captureStackTrace !== false
@@ -1509,11 +1510,8 @@ const makeFn = (
       let callError: Error | undefined
       if (prevLimit !== 0) {
         setStackTraceLimit(2)
-        try {
-          callError = new globalThis.Error()
-        } finally {
-          setStackTraceLimit(prevLimit)
-        }
+        callError = new globalThis.Error()
+        setStackTraceLimit(prevLimit)
       }
       frame = makeCallFrame(callError)
     }

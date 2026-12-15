@@ -21,7 +21,7 @@ import { identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
 import * as UrlParams from "../http/UrlParams.ts"
 import * as internalGraphQL from "../internal/graphql.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "../internal/stackTraceLimit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import type * as Pull from "../Pull.ts"
@@ -906,13 +906,9 @@ const makeTestMethod = (operation: GraphQL.Any, handler: ErasedTestHandler | und
   if (handler === undefined) {
     const unimplemented = () => {
       const prevLimit = getStackTraceLimit()
-      let error: globalThis.Error
       setStackTraceLimit(2)
-      try {
-        error = new Error(`GraphQLClient: Unimplemented operation "${operation.name}"`)
-      } finally {
-        setStackTraceLimit(prevLimit)
-      }
+      const error = new Error(`GraphQLClient: Unimplemented operation "${operation.name}"`)
+      setStackTraceLimit(prevLimit)
       error.name = "UnimplementedError"
       return subscription ? Stream.die(error) : Effect.die(error)
     }

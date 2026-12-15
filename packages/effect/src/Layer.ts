@@ -21,7 +21,7 @@ import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constUndefined, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internalEffect from "./internal/effect.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTrace.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
 import * as internalTracer from "./internal/tracer.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
@@ -2393,13 +2393,9 @@ const mockImpl = <I, S extends object>(service: Context.Key<I, S>, implementatio
           return target[prop as keyof S]
         }
         const prevLimit = getStackTraceLimit()
-        let error: globalThis.Error
         setStackTraceLimit(2)
-        try {
-          error = new Error(`${service.key}: Unimplemented method "${prop.toString()}"`)
-        } finally {
-          setStackTraceLimit(prevLimit)
-        }
+        const error = new Error(`${service.key}: Unimplemented method "${prop.toString()}"`)
+        setStackTraceLimit(prevLimit)
         error.name = "UnimplementedError"
         return makeUnimplemented(error)
       },

@@ -142,19 +142,19 @@ export const makeExpectation = <A>(
   step: string,
   locator: Locator.Locator,
   matchers: { readonly [name: string]: (...args: Array<any>) => Matcher },
-  run: (method: Function) => (
+  run: (
     check: (
       nodes: ReadonlyArray<Locator.Node>,
       root: Locator.Node,
       listed?: Locator.Node
-    ) => void
+    ) => void,
+    method: Function
   ) => A
 ): object => {
   const out: { [name: string]: (...args: Array<any>) => A } = {}
   for (const [name, make] of Object.entries(matchers)) {
-    const method = (...args: Array<any>): A => {
-      // Capture the caller before a tail call can discard the method frame.
-      return run(method)((nodes, root, listed = root) => {
+    const method = (...args: Array<any>): A =>
+      run((nodes, root, listed = root) => {
         const failure = make(...args)(nodes, root)
         if (failure !== undefined) {
           throw new Error(
@@ -163,8 +163,7 @@ export const makeExpectation = <A>(
             }`
           )
         }
-      })
-    }
+      }, method)
     out[name] = method
   }
   return out
@@ -749,7 +748,7 @@ export class SceneCursor extends Cursor {
     locator: Locator.Locator,
     matchers: { readonly [name: string]: (...args: Array<any>) => Matcher }
   ): object {
-    return makeExpectation(this.name("expect"), locator, matchers, () => (check) => {
+    return makeExpectation(this.name("expect"), locator, matchers, (check) => {
       check(this.state.all(locator), this.state.root)
       return this
     })

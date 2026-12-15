@@ -7,7 +7,6 @@
  */
 import * as Arbitrary from "../../Arbitrary.ts"
 import * as Effect from "../../Effect.ts"
-import type { CallSite } from "../../internal/stackTrace.ts"
 import * as Option from "../../Option.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
@@ -16,7 +15,7 @@ import type * as Component from "../Component.ts"
 import * as Query from "../Query.ts"
 import type { Pending } from "../testing/Steps.ts"
 import { isNoop, isNoopSchema, noop } from "./noop.ts"
-import { atSite, type Cursor } from "./steps.ts"
+import { atSite, callSite, type Cursor } from "./steps.ts"
 import * as engine from "./story.ts"
 import * as rules from "./storyRules.ts"
 
@@ -369,11 +368,12 @@ const report = (
  * @internal
  */
 export const check = (
-  site: CallSite,
+  site: Function,
   component: Component.Any,
   start: (component: Component.Any) => Story,
   options: Options = {}
 ): Effect.Effect<void> => {
+  const where = callSite(site, check)
   const messages = options.messages ?? (component.message as Schema.Top)
   const ctx: Context = {
     start,
@@ -395,7 +395,7 @@ export const check = (
       result._tag === "Passed" ?
         Effect.void :
         Effect.sync(() =>
-          atSite(site, () => {
+          atSite(where, () => {
             throw new Error(
               result._tag === "Falsified" &&
                 result.failure._tag === "PropertyError"
