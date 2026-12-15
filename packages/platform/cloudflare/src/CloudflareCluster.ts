@@ -192,10 +192,12 @@ export class ClusterPeers extends Context.Service<ClusterPeers, {
 class RegistryHandle {
   readonly #registry: Registrations
 
+  /** @internal */
   constructor(registry: Registrations) {
     this.#registry = registry
   }
 
+  /** @internal */
   static get(handle: RegistryHandle) {
     return handle.#registry
   }
