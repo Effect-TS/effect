@@ -43,8 +43,8 @@ export interface Run<A, E> {
   readonly exit: Exit.Exit<A, E> | undefined
 }
 
-const callHistory = new WeakMap<object, ReadonlyArray<Call<any, unknown>>>()
-const runHistory = new WeakMap<object, ReadonlyArray<Run<unknown, unknown>>>()
+const callHistory = new WeakMap<object, Array<Call<any, unknown>>>()
+const runHistory = new WeakMap<object, Array<Run<unknown, unknown>>>()
 
 /**
  * Returns whether a value records function calls or Effect executions.
@@ -56,6 +56,27 @@ const runHistory = new WeakMap<object, ReadonlyArray<Run<unknown, unknown>>>()
 export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (callHistory.has(u) || runHistory.has(u))
 
 type Fn = (...args: Array<any>) => any
+
+/**
+ * Clears the live history of a function or Effect spy while preserving its
+ * implementation. Throws a `TypeError` for a value that is not a spy.
+ *
+ * **Details**
+ *
+ * Previously returned argument snapshots are unchanged. In-flight calls and
+ * runs still finish, but their records stay out of the cleared history.
+ *
+ * @see {@link calls}
+ * @see {@link runs}
+ * @stability unstable
+ * @category combinators
+ * @since 4.2.2
+ */
+export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void => {
+  const history = callHistory.get(spy) ?? runHistory.get(spy)
+  if (history === undefined) throw new TypeError("Expected a spy")
+  history.length = 0
+}
 
 const makeFunction = <F extends Fn>(f: F, receiver?: object): F => {
   const calls: Array<Call<ReadonlyArray<unknown>, unknown>> = []

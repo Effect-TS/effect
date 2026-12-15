@@ -35,6 +35,30 @@ describe("Spy", () => {
     assert.deepStrictEqual(calls.map((call) => call.result), [Result.succeed(undefined), Result.succeed(undefined)])
   })
 
+  it("clears live calls and preserves snapshots and the implementation", () => {
+    const double = Spy.make((n: number) => n * 2)
+    const calls = Spy.calls(double)
+    double(1)
+    const args = Spy.args(double)
+    Spy.clear(double)
+    assert.lengthOf(calls, 0)
+    assert.deepStrictEqual(args, [[1]])
+    assert.strictEqual(double(2), 4)
+    assert.deepStrictEqual(calls, [{ args: [2], result: Result.succeed(4) }])
+  })
+
+  it.effect("keeps cleared runs out of the live history when they finish", () =>
+    Effect.gen(function*() {
+      const wait = Spy.effect(Effect.never)
+      const fiber = yield* Effect.forkChild(wait, { startImmediately: true })
+      const runs = Spy.runs(wait)
+      const run = runs[0]
+      Spy.clear(wait)
+      yield* Fiber.interrupt(fiber)
+      assert.deepStrictEqual(run.exit, yield* Fiber.await(fiber))
+      assert.lengthOf(runs, 0)
+    }))
+
   it("preserves the receiver, name, members and return identity", () => {
     const named = Object.assign(function named(this: { n: number }, n: number) {
       this.n += n
@@ -77,6 +101,7 @@ describe("Spy", () => {
     assert.throws(() => Spy.calls(Math.abs), TypeError)
     assert.throws(() => Spy.args(Math.abs), TypeError)
     assert.throws(() => Spy.runs(Effect.void), TypeError)
+    assert.throws(() => Spy.clear(Math.abs), TypeError)
     assert.isFalse(Spy.isSpy(null))
   })
 
