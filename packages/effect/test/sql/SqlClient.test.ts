@@ -48,8 +48,6 @@ let harnessIdCounter = 0
  *
  * `acquire` runs before the connection is handed over and `duringBegin` inside
  * `begin`, so a test can make either take time.
- *
- * `interruptibleBegin` is passed through to `makeWithTransaction`.
  */
 const makeHarness = (options: {
   readonly spanAttributes?: ReadonlyArray<readonly [string, unknown]> | undefined
@@ -571,62 +569,38 @@ describe("SqlClient", () => {
         assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "closeConnection"])
       }))
 
-    it.effect.each([true, false])(
-      "rolls back a top-level begin interrupted in flight without running the body (interruptibleBegin: %s)",
+    it.effect.each([true, undefined])(
+      "interrupts an in-flight BEGIN only when enabled (interruptibleBegin: %s)",
       (interruptibleBegin) =>
         Effect.gen(function*() {
-          const started = yield* Deferred.make<void>()
           const answer = yield* Deferred.make<void>()
-          const interrupted = yield* Deferred.make<void>()
-          const harness = makeHarness({
-            interruptibleBegin,
-            duringBegin: Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(answer))
+          const { calls, withTransaction } = makeHarness({ interruptibleBegin, duringBegin: Deferred.await(answer) })
+          const fiber = yield* Effect.forkChild(withTransaction(Effect.sync(() => calls.push("body"))), {
+            startImmediately: true
           })
-          let executed = false
-          const fiber = yield* Effect.forkChild(harness.withTransaction(Effect.sync(() => {
-            executed = true
-          })))
-          yield* Deferred.await(started)
-
-          const interrupting = yield* Effect.forkChild(
-            Effect.andThen(Fiber.interrupt(fiber), Deferred.succeed(interrupted, undefined))
-          )
+          yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
           yield* Effect.yieldNow
-          const interruptedBeforeAnswer = yield* Deferred.isDone(interrupted)
-
-          // Answer begin before asserting, so the regression fails rather than hanging.
+          const releasedBeforeAnswer = calls.includes("closeConnection")
           yield* Deferred.succeed(answer, undefined)
-          yield* Fiber.join(interrupting)
+
           const exit = yield* Fiber.await(fiber)
-          assert.strictEqual(interruptedBeforeAnswer, interruptibleBegin)
+          assert.strictEqual(releasedBeforeAnswer, interruptibleBegin === true)
           assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
-          assert.isFalse(executed)
-          assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+          assert.deepStrictEqual(calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
         })
     )
 
-    it.effect("skips begin when interrupted during an uninterruptible acquire with interruptibleBegin", () =>
+    it.effect("skips BEGIN when interrupted during acquisition with interruptibleBegin", () =>
       Effect.gen(function*() {
-        const acquiring = yield* Deferred.make<void>()
         const acquired = yield* Deferred.make<void>()
-        const harness = makeHarness({
-          interruptibleBegin: true,
-          acquire: Effect.andThen(Deferred.succeed(acquiring, undefined), Deferred.await(acquired))
-        })
-        let executed = false
-        const fiber = yield* Effect.forkChild(harness.withTransaction(Effect.sync(() => {
-          executed = true
-        })))
-        yield* Deferred.await(acquiring)
-
-        const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber))
-        yield* Effect.yieldNow
+        const { calls, withTransaction } = makeHarness({ interruptibleBegin: true, acquire: Deferred.await(acquired) })
+        const fiber = yield* Effect.forkChild(withTransaction(Effect.void), { startImmediately: true })
+        yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
         yield* Deferred.succeed(acquired, undefined)
-        yield* Fiber.join(interrupting)
+
         const exit = yield* Fiber.await(fiber)
         assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
-        assert.isFalse(executed)
-        assert.deepStrictEqual(harness.calls, ["acquireConnection", "closeConnection"])
+        assert.deepStrictEqual(calls, ["acquireConnection", "closeConnection"])
       }))
 
     it.effect("rolls back when the wrapped effect fails after a successful begin", () =>
