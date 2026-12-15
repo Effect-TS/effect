@@ -349,6 +349,8 @@ function recordInsufficientLength(
   diagnostics.push({ _tag: "InsufficientLength", path, minimum, length })
 }
 
+const maxUnfoldRejections = 100
+
 /** @internal */
 export function unfold<S, C extends Arbitrary<any>, A>(
   options: Parameters<typeof unfoldArbitrary<S, C, A>>[0]
@@ -358,60 +360,112 @@ export function unfold<S, C extends Arbitrary<any>, A>(
   const { minimum, maximum } = lengthBounds("unfold", options)
 
   const shrink = (items: ReadonlyArray<Model.Retained<D>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
-    Effect.map(Arrays.edits(items, minimum, start), (edit) => {
-      if (edit._tag === "Discarded") return edit
-      // Keep only accepted decisions so a later edit cannot resurrect a skipped step.
-      const kept: Array<Model.Retained<D>> = []
-      const values: Array<A> = []
-      let current = initial()
-      for (const item of edit.children) {
-        if (choose(current, values.length) === undefined) break
-        const result = step(current, item.value, values.length)
-        if (Option.isNone(result)) continue
-        kept.push(item)
-        values.push(result.value[0])
-        current = result.value[1]
-      }
-      if (values.length < minimum) return Model.discarded
-      // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
-      return Model.makeSample(values, shrink(kept, kept.length < edit.children.length ? 0 : edit.elementStart))
-    })
-
-  return make(Model.makeGenerator(
-    0,
-    Effect.fnUntraced(function*(state: Model.GenerationState) {
-      const length = Model.randomLength(state, minimum, Math.min(maximum, Math.max(minimum, state.size)))
-      const decisions: Array<Model.Sample<D>> = []
-      const values: Array<A> = []
-      let current = initial()
-      for (let index = 0; index < length; index++) {
-        const choice = choose(current, index)
-        if (choice === undefined) break
-        const child = choice.gen
-        const residual = state.budget.remaining
-        for (let retry = 0; retry < 100; retry++) {
-          const childState = makeGenerationState(state, state.random, residual + child.minCost)
-          const attempt = yield* Model.toEffectGeneration(child.generate(childState))
-          if (attempt._tag === "Discarded") return attempt
-          const result = step(current, attempt.value, index)
+    Arrays.shrinkEdits(
+      items,
+      minimum,
+      (next, nextStart) => {
+        // Keep only accepted decisions so a later edit cannot resurrect a skipped step.
+        const kept: Array<Model.Retained<D>> = []
+        const values: Array<A> = []
+        let current = initial()
+        let ready = false
+        for (const item of next) {
+          if (!ready) {
+            if (choose(current, values.length) === undefined) break
+            ready = true
+          }
+          const result = step(current, item.value, values.length)
           if (Option.isNone(result)) continue
-          state.budget.remaining = Math.min(residual, childState.budget.remaining)
-          if (state.shrinks) decisions.push(attempt)
+          kept.push(item)
           values.push(result.value[0])
           current = result.value[1]
-          break
+          ready = false
         }
-        if (values.length === index) break
-      }
+        if (values.length < minimum) return Model.discarded
+        const nextShrinks = kept.length > minimum || kept.some((item) => item.shrinks !== undefined)
+          // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
+          ? shrink(kept, kept.length < next.length ? 0 : nextStart)
+          : undefined
+        return Model.makeSample(values, nextShrinks)
+      },
+      start
+    )
+
+  return make(Model.makeGenerator(0, (state) => {
+    const length = Model.randomLength(state, minimum, Math.min(maximum, Math.max(minimum, state.size)))
+    if (length === 0) return Model.makeSample([])
+    const decisions: Array<Model.Sample<D>> | undefined = state.shrinks ? [] : undefined
+    const values: Array<A> = []
+    let current = initial()
+    let index = 0
+    let retry = 0
+    let child: Model.Generator<D> | undefined
+    let residual = 0
+    let childState: Model.GenerationState | undefined
+
+    const finish = (): Model.Attempt<Array<A>> => {
       if (values.length < minimum) {
         recordInsufficientLength(state, minimum, values.length)
         return Model.discarded
       }
-      return state.shrinks
-        ? Model.makeSampleWithLazyShrinks(values, () => shrink(decisions.map(Model.retain)))
-        : Model.makeSample(values)
-    })
-  ))
+      if (
+        decisions === undefined ||
+        (decisions.length <= minimum && !decisions.some((decision) => decision.shrinks !== undefined))
+      ) {
+        return Model.makeSample(values)
+      }
+      return Model.makeSampleWithLazyShrinks(values, () => shrink(decisions.map(Model.retain)))
+    }
+
+    const accept = (attempt: Model.Attempt<D>): number => {
+      if (attempt._tag === "Discarded") return -1
+      const result = step(current, attempt.value, index)
+      if (Option.isNone(result)) return 0
+      state.budget.remaining = Math.min(residual, childState!.budget.remaining)
+      if (decisions !== undefined) decisions.push(attempt)
+      values.push(result.value[0])
+      current = result.value[1]
+      child = undefined
+      return 1
+    }
+
+    const loop = (): Model.Generation<Array<A>> => {
+      while (index < length) {
+        if (child === undefined) {
+          const choice = choose(current, index)
+          if (choice === undefined) break
+          child = choice.gen
+          residual = state.budget.remaining
+          childState = makeGenerationState(state, state.random, residual + child.minCost)
+          retry = 0
+        }
+        while (retry < maxUnfoldRejections) {
+          retry++
+          childState!.budget.remaining = residual + child.minCost
+          const generated = child.generate(childState!)
+          if (!Model.isAttempt(generated)) {
+            return Effect.flatMapEager(generated, (attempt) => {
+              const status = accept(attempt)
+              if (status < 0) return Effect.succeed(Model.discarded)
+              if (status > 0) index++
+              else if (retry >= maxUnfoldRejections) return Effect.succeed(finish())
+              return Model.toEffectGeneration(loop())
+            })
+          }
+          const status = accept(generated)
+          if (status < 0) return Model.discarded
+          if (status > 0) {
+            index++
+            break
+          }
+        }
+        if (child !== undefined) break
+      }
+      return finish()
+    }
+
+    return loop()
+  }))
 }
 
 /** @internal */
@@ -608,6 +662,9 @@ const evaluateProperty = <A, E, R>(
   })
 }
 
+const pullNext = <A>(pull: Model.ShrinkPull<Model.Attempt<A>>): Effect.Effect<Model.Attempt<A> | undefined> =>
+  Effect.catchCause(pull, Model.onTypedFailure(() => Effect.succeed(undefined)))
+
 const shrink = Effect.fnUntraced(function*<A, E, R>(
   initial: Model.Sample<A>,
   initialFailure: PropertyFailure<E>,
@@ -627,7 +684,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
     let found: Model.Sample<A> | undefined
     while (inspected < maximum) {
       if (current.shrinks === undefined) break
-      const candidate = yield* Model.pullNext(current.shrinks)
+      const candidate = yield* pullNext(current.shrinks)
       if (candidate === undefined) break
       inspected++
       const attempt = candidate
@@ -660,7 +717,7 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
     let selected: Model.Sample<A> | undefined
     let index = 0
     while (index <= targetIndex) {
-      const candidate = yield* Model.pullNext(current.shrinks)
+      const candidate = yield* pullNext(current.shrinks)
       if (candidate === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
       if (candidate._tag === "Discarded") continue
       if (index === targetIndex) selected = candidate

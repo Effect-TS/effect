@@ -12,19 +12,14 @@ export interface Shape {
   readonly minimum: number
 }
 
-interface Edit<A> {
-  readonly _tag: "Edit"
-  readonly children: ReadonlyArray<Model.Retained<A>>
-  readonly elementStart: number
-}
-
 /** @internal */
-export function edits<A>(
+export function shrinkEdits<A, B>(
   children: ReadonlyArray<Model.Retained<A>>,
   minimum: number,
+  onEdit: (children: ReadonlyArray<Model.Retained<A>>, elementStart: number) => Model.Attempt<B>,
   elementStart = 0,
   tuple?: Shape
-): Model.ShrinkPull<Edit<A> | Model.Discarded> {
+): Model.ShrinkPull<Model.Attempt<B>> {
   const fixed = tuple?.fixedCount ?? 0
   const repeatEnd = children.length - (tuple?.tailCount ?? 0)
   // Only trailing optional fields can disappear, and only once the rest is empty.
@@ -38,43 +33,43 @@ export function edits<A>(
   // Unlike a suffix-local minimum, the whole-array minimum lets us remove interior elements
   // even when a retained prefix already accounts for part of the required length.
   // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/arbitrary/_internals/ArrayArbitrary.ts
-  return Effect.gen(function*() {
-    if (removableOptional > 0) {
-      const count = removableOptional
-      removableOptional = Math.floor(count / 2)
-      return { _tag: "Edit", children: children.slice(0, -count), elementStart: 0 } as const
-    }
-    while (index < children.length) {
-      removable ??= index >= fixed && index < repeatEnd
-        ? Math.min(repeatEnd - index, children.length - minimum)
-        : 0
-      if (removable > 0) {
-        const count = removable
-        removable = Math.floor(count / 2)
-        return {
-          _tag: "Edit",
-          children: children.slice(0, index).concat(children.slice(index + count)),
-          elementStart: 0
-        } as const
+  const loop = (): Model.ShrinkPull<Model.Attempt<B>> =>
+    Effect.suspend(() => {
+      if (removableOptional > 0) {
+        const count = removableOptional
+        removableOptional = Math.floor(count / 2)
+        return Effect.succeed(onEdit(children.slice(0, -count), 0))
       }
-      if (index >= elementStart) itemShrinks ??= children[index].shrinks?.()
-      if (itemShrinks !== undefined) {
-        const item = yield* Model.pullNext(itemShrinks)
-        if (item !== undefined) {
-          if (item._tag === "Discarded") return item
-          return {
-            _tag: "Edit",
-            children: InternalArray.replaceAt(children, index, item),
-            elementStart: index
-          } as const
+      while (index < children.length) {
+        removable ??= index >= fixed && index < repeatEnd
+          ? Math.min(repeatEnd - index, children.length - minimum)
+          : 0
+        if (removable > 0) {
+          const count = removable
+          removable = Math.floor(count / 2)
+          return Effect.succeed(onEdit(children.slice(0, index).concat(children.slice(index + count)), 0))
         }
-        itemShrinks = undefined
+        if (index >= elementStart) itemShrinks ??= children[index].shrinks?.()
+        if (itemShrinks !== undefined) {
+          return Effect.matchCauseEffect(itemShrinks, {
+            onFailure: Model.onTypedFailure(() => {
+              itemShrinks = undefined
+              removable = undefined
+              index++
+              return loop()
+            }),
+            onSuccess: (item) =>
+              Effect.succeed(
+                item._tag === "Discarded" ? item : onEdit(InternalArray.replaceAt(children, index, item), index)
+              )
+          })
+        }
+        index++
+        removable = undefined
       }
-      index++
-      removable = undefined
-    }
-    return yield* done()
-  })
+      return done()
+    })
+  return loop()
 }
 
 /** @internal */
@@ -89,9 +84,12 @@ export function sample<A>(
     return Model.productSample(children, (children) => children.map((child) => child.value))
   }
   const shrink = (items: ReadonlyArray<Model.Retained<A>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
-    Effect.map(edits(items, shape.minimum, start, shape), (edit) =>
-      edit._tag === "Discarded"
-        ? edit
-        : Model.makeSample(edit.children.map((child) => child.value), shrink(edit.children, edit.elementStart)))
+    shrinkEdits(
+      items,
+      shape.minimum,
+      (next, nextStart) => Model.makeSample(next.map((child) => child.value), shrink(next, nextStart)),
+      start,
+      shape
+    )
   return Model.makeSampleWithLazyShrinks(value, () => shrink(children.map(Model.retain)))
 }

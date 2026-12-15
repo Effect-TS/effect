@@ -50,36 +50,26 @@ describe("Arbitrary", () => {
     >()
   })
 
-  it("infers the state, decision and output of unfold independently", () => {
+  it("infers state, mixed decisions, and outputs for unfold", () => {
+    const number = Arbitrary.schema(Schema.Number)
+    const text = Arbitrary.schema(Schema.String)
     const values = Arbitrary.unfold({
       initial: () => 0,
       choose: (n, index) => {
         expect(n).type.toBe<number>()
         expect(index).type.toBe<number>()
-        return n < 3 ? Arbitrary.schema(Schema.Boolean) : undefined
+        return n > 5 ? undefined : n === 0 ? number : text
       },
       step: (n, decision, index) => {
         expect(n).type.toBe<number>()
-        expect(decision).type.toBe<boolean>()
+        expect(decision).type.toBe<number | string>()
         expect(index).type.toBe<number>()
-        return decision ? Option.some([String(n), n + 1] as const) : Option.none()
+        return typeof decision === "string"
+          ? Option.some([decision, n + 1] as const)
+          : Option.none()
       }
     })
     expect(values).type.toBe<Arbitrary.Arbitrary<Array<string>>>()
-  })
-
-  it("infers every decision type that choose can return", () => {
-    const number = Arbitrary.schema(Schema.Number)
-    const text = Arbitrary.schema(Schema.String)
-    const values = Arbitrary.unfold({
-      initial: () => 0,
-      choose: (n) => n > 5 ? undefined : n === 0 ? number : text,
-      step: (n, decision) => {
-        expect(decision).type.toBe<number | string>()
-        return Option.some([decision, n + 1])
-      }
-    })
-    expect(values).type.toBe<Arbitrary.Arbitrary<Array<number | string>>>()
     expect(Arbitrary.unfold).type.not.toBeCallableWith({
       initial: () => 0,
       choose: () => number,

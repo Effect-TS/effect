@@ -52,8 +52,25 @@ describe("Arbitrary generation diagnostics", () => {
       )
     }))
 
-  it.effect("distinguishes sequences with the same minimum by their positions in all", () =>
+  it.effect("reports InsufficientLength with longest prefixes at root and nested all positions", () =>
     Effect.gen(function*() {
+      const varying = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (n) => n === 0 ? Arbitrary.schema(Schema.Boolean) : Arbitrary.Constant(false),
+        step: (n, extend) => n < 2 ? Option.some([extend, extend ? 1 : 2] as const) : Option.none(),
+        minLength: 3
+      })
+      const rootResult = yield* Arbitrary.checkEffect(varying, () => true, { maxDiscards: 8, seed: 42 })
+      assert.strictEqual(rootResult._tag, "Exhausted")
+      if (rootResult._tag !== "Exhausted") return
+      assert.deepStrictEqual(rootResult.diagnostics, [
+        { _tag: "InsufficientLength", path: [], minimum: 3, length: 2 }
+      ])
+      assert.include(
+        Arbitrary.formatCheckFailure(rootResult)!,
+        "Sequence generation stopped at 2 element(s) before the minimum of 3."
+      )
+
       const sequence = (limit: number) =>
         Arbitrary.unfold({
           initial: () => 0,
