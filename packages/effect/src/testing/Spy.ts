@@ -16,10 +16,11 @@
 import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
+import { dual, identity } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Result from "../Result.ts"
-import type { Mutable } from "../Types.ts"
+import type { Mutable, NoInfer } from "../Types.ts"
 
 /**
  * A function call with its arguments and a result containing the returned
@@ -287,11 +288,11 @@ export const effect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A
     const run: Mutable<Run<A, E>> = { exit: undefined }
     const index = runs.entries.push(run) - 1
     notify(runs, index)
-    return Effect.onExit(effect, (exit) =>
-      Effect.sync(() => {
-        run.exit = exit
-        if (runs.entries[index] === run) notify(runs, index)
-      }))
+    return Effect.onExitPrimitive(effect, (exit) => {
+      run.exit = exit
+      if (runs.entries[index] === run) notify(runs, index)
+      return undefined
+    })
   })
   runHistory.set(spy, runs)
   return spy
@@ -350,7 +351,7 @@ const awaitCount = <A>(history: History<A>, count: number): Effect.Effect<void> 
   if (!Number.isSafeInteger(count) || count < 0) {
     return Effect.die(new RangeError("Expected a non-negative safe integer"))
   }
-  return count === 0 ? Effect.void : Effect.asVoid(awaitRecord(history, (entry) => entry, count - 1))
+  return count === 0 ? Effect.void : Effect.asVoid(awaitRecord(history, identity, count - 1))
 }
 
 /**
@@ -363,13 +364,15 @@ const awaitCount = <A>(history: History<A>, count: number): Effect.Effect<void> 
  * @category sequencing
  * @since 4.2.2
  */
-export const awaitCalls = (spy: Fn, count: number): Effect.Effect<void> =>
-  Effect.suspend(() => awaitCount(getCalls(spy), count))
+export const awaitCalls: {
+  (count: number): (spy: Fn) => Effect.Effect<void>
+  (spy: Fn, count: number): Effect.Effect<void>
+} = dual(2, (spy: Fn, count: number) => Effect.suspend(() => awaitCount(getCalls(spy), count)))
 
 /**
  * Waits for the first call whose argument tuple satisfies the predicate,
  * checking recorded calls in order before waiting for new ones. The returned
- * record may still be in progress.
+ * record may still be in progress. A refinement narrows its `args` tuple.
  *
  * **Details**
  *
@@ -397,11 +400,25 @@ export const awaitCalls = (spy: Fn, count: number): Effect.Effect<void> =>
  * @category sequencing
  * @since 4.2.2
  */
-export const awaitCall = <Args extends ReadonlyArray<unknown>, A>(
+export const awaitCall: {
+  <Args extends ReadonlyArray<unknown>, B extends Args>(
+    refinement: Predicate.Refinement<Args, B>
+  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<B, A>>
+  <Args extends ReadonlyArray<unknown>>(
+    predicate: Predicate.Predicate<Args>
+  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Args, A>>
+  <Args extends ReadonlyArray<unknown>, A, B extends Args>(
+    spy: (...args: Args) => A,
+    refinement: Predicate.Refinement<Args, B>
+  ): Effect.Effect<Call<B, A>>
+  <Args extends ReadonlyArray<unknown>, A>(
+    spy: (...args: Args) => A,
+    predicate: Predicate.Predicate<NoInfer<Args>>
+  ): Effect.Effect<Call<Args, A>>
+} = dual(2, <Args extends ReadonlyArray<unknown>, A>(
   spy: (...args: Args) => A,
   predicate: Predicate.Predicate<Args>
-): Effect.Effect<Call<Args, A>> =>
-  Effect.suspend(() => awaitRecord(getCalls(spy), (call) => predicate(call.args) ? call : undefined))
+) => Effect.suspend(() => awaitRecord(getCalls(spy), (call) => predicate(call.args) ? call : undefined)))
 
 /**
  * Waits until an Effect spy has started at least `count` runs, including
@@ -413,8 +430,13 @@ export const awaitCall = <Args extends ReadonlyArray<unknown>, A>(
  * @category sequencing
  * @since 4.2.2
  */
-export const awaitRuns = <A, E, R>(spy: Effect.Effect<A, E, R>, count: number): Effect.Effect<void> =>
-  Effect.suspend(() => awaitCount(getRuns(spy), count))
+export const awaitRuns: {
+  (count: number): <A, E, R>(spy: Effect.Effect<A, E, R>) => Effect.Effect<void>
+  <A, E, R>(spy: Effect.Effect<A, E, R>, count: number): Effect.Effect<void>
+} = dual(
+  2,
+  <A, E, R>(spy: Effect.Effect<A, E, R>, count: number) => Effect.suspend(() => awaitCount(getRuns(spy), count))
+)
 
 /**
  * Waits for a completed run whose `Exit` satisfies the predicate. Checks
@@ -423,17 +445,46 @@ export const awaitRuns = <A, E, R>(spy: Effect.Effect<A, E, R>, count: number): 
  * **Details**
  *
  * The matching exit is returned as a value, including failures and
- * interruptions. If the predicate throws, only the waiting fiber dies.
+ * interruptions. A refinement such as `Exit.isFailure` narrows the result.
+ * If the predicate throws, only the waiting fiber dies.
+ *
+ * **Example** (Reading the cause of a failed run)
+ *
+ * ```ts import.meta.vitest
+ * import { Cause, Effect, Exit } from "effect"
+ * import { Spy } from "effect/testing"
+ *
+ * const attempt = Effect.fail("busy").pipe(Spy.effect)
+ * await Effect.runPromiseExit(attempt)
+ *
+ * const failure = await Effect.runPromise(attempt.pipe(Spy.awaitExit(Exit.isFailure)))
+ * Cause.squash(failure.cause) // => "busy"
+ * ```
  *
  * @see {@link awaitRuns}
  * @stability unstable
  * @category sequencing
  * @since 4.2.2
  */
-export const awaitExit = <A, E, R>(
+export const awaitExit: {
+  <A, E, B extends Exit.Exit<A, E>>(
+    refinement: Predicate.Refinement<Exit.Exit<A, E>, B>
+  ): (spy: Effect.Effect<A, E, unknown>) => Effect.Effect<B>
+  <A, E>(
+    predicate: Predicate.Predicate<Exit.Exit<A, E>>
+  ): (spy: Effect.Effect<A, E, unknown>) => Effect.Effect<Exit.Exit<A, E>>
+  <A, E, R, B extends Exit.Exit<A, E>>(
+    spy: Effect.Effect<A, E, R>,
+    refinement: Predicate.Refinement<Exit.Exit<A, E>, B>
+  ): Effect.Effect<B>
+  <A, E, R>(
+    spy: Effect.Effect<A, E, R>,
+    predicate: Predicate.Predicate<Exit.Exit<NoInfer<A>, NoInfer<E>>>
+  ): Effect.Effect<Exit.Exit<A, E>>
+} = dual(2, <A, E, R>(
   spy: Effect.Effect<A, E, R>,
   predicate: Predicate.Predicate<Exit.Exit<A, E>>
-): Effect.Effect<Exit.Exit<A, E>> =>
+) =>
   Effect.suspend(() =>
     awaitRecord(getRuns(spy), ({ exit }) => exit !== undefined && predicate(exit) ? exit : undefined)
-  )
+  ))

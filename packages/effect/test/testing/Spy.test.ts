@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Exit, Fiber, Layer, Result, Schedule } from "effect"
-import { Spy } from "effect/testing"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, pipe, Result, Schedule } from "effect"
+import { Spy, TestClock } from "effect/testing"
 
 class Store extends Context.Service<Store, {
   readonly get: (key: string) => Effect.Effect<string>
@@ -93,6 +93,21 @@ describe("Spy", () => {
       assert.strictEqual(yield* Fiber.join(second), Spy.calls(send)[1])
     }))
 
+  it.effect("composes pipeable waits with timeout and releases the listener", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[string]>()
+      const ready = Spy.make(([status]: [string]) => status === "ready")
+      const wait = pipe(send, Spy.awaitCall(ready), Effect.timeoutOption("1 second"))
+      const fiber = yield* Effect.forkChild(wait, { startImmediately: true })
+      send("starting")
+      yield* TestClock.adjust("1 second")
+      assert.isTrue(Option.isNone(yield* Fiber.join(fiber)))
+      send("ready")
+      yield* pipe(send, Spy.awaitCalls(2))
+      assert.lengthOf(Spy.calls(ready), 1)
+      assert.isTrue(Option.isSome(yield* wait))
+    }))
+
   it.effect("removes interrupted waiters", () =>
     Effect.gen(function*() {
       const send = Spy.make<[number]>()
@@ -165,7 +180,7 @@ describe("Spy", () => {
       assert.strictEqual(yield* Fiber.join(completion), Spy.runs(wait)[1].exit)
       yield* Fiber.interrupt(first)
       assert.strictEqual(yield* Spy.awaitExit(wait, Exit.isFailure), Spy.runs(wait)[0].exit)
-      yield* Spy.awaitRuns(wait, 2)
+      yield* wait.pipe(Spy.awaitRuns(2))
     }))
 
   it.effect("returns matching failures as values and skips successes", () =>
@@ -174,11 +189,13 @@ describe("Spy", () => {
       const attempt = Spy.effect(Effect.flatMap(Effect.service(Status), (status) =>
         status === "busy" ? Effect.fail(status) : Effect.succeed(status)))
       yield* Effect.provideService(attempt, Status, "ready")
-      assert.isTrue(Exit.isSuccess(yield* Spy.awaitExit(attempt, Exit.isSuccess)))
+      const success = yield* attempt.pipe(Spy.awaitExit(Exit.isSuccess))
+      assert.strictEqual(success.value, "ready")
       const waiter = yield* Effect.forkChild(Spy.awaitExit(attempt, Exit.isFailure), { startImmediately: true })
       assert.isUndefined(waiter.pollUnsafe())
       yield* Effect.exit(Effect.provideService(attempt, Status, "busy"))
-      assert.deepStrictEqual(yield* Fiber.join(waiter), Exit.fail("busy"))
+      const failure = yield* Fiber.join(waiter)
+      assert.strictEqual(Cause.squash(failure.cause), "busy")
     }))
 
   it.effect("accepts zero and rejects invalid counts and non-spies when run", () =>

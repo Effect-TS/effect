@@ -1,4 +1,4 @@
-import { Context, Effect, Exit, type Layer } from "effect"
+import { Context, Effect, Exit, type Layer, pipe } from "effect"
 import { Spy } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -37,12 +37,29 @@ describe("Spy", () => {
       Effect.Effect<Spy.Call<[a: number, b: string], number>>
     >()
     expect(Spy.awaitRuns(read, 1)).type.toBe<Effect.Effect<void>>()
-    expect(Spy.awaitExit(read, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
+    expect(Spy.awaitExit(read, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
+    expect(read.pipe(Spy.awaitExit(Exit.isSuccess))).type.toBe<Effect.Effect<Exit.Success<number, string>>>()
+    expect(read.pipe(Spy.awaitExit(() => true))).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
+    const waitForFailure = Spy.awaitExit(Exit.isFailure)
+    expect(waitForFailure(read)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
+    expect(read.pipe(Spy.awaitRuns(1))).type.toBe<Effect.Effect<void>>()
     expect(Spy.clear).type.toBeCallableWith(read)
     expect(Spy.clear).type.toBeCallableWith(add)
     expect(Spy.awaitCall).type.not.toBeCallableWith(add, ([n]: [string]) => n === "a")
     expect(Spy.awaitRuns).type.not.toBeCallableWith(add, 1)
     expect(Spy.awaitCalls).type.not.toBeCallableWith(read, 1)
+  })
+
+  it("preserves argument refinements and return types in both forms", () => {
+    const isFirst = (args: [number, string]): args is [1, string] => args[0] === 1
+    const waitForFirst = Spy.awaitCall(isFirst)
+    expect(waitForFirst(add)).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
+    expect(Spy.awaitCall(add, isFirst)).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
+    expect(pipe(add, Spy.awaitCall(isFirst))).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
+    expect(pipe(add, Spy.awaitCall(([n, s]) => n === s.length))).type.toBe<
+      Effect.Effect<Spy.Call<[number, string], number>>
+    >()
+    expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
   })
 
   it("rejects constructors and mismatched history readers", () => {
