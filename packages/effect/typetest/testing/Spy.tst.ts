@@ -34,12 +34,17 @@ describe("Spy", () => {
   })
 
   it("keeps service types and Effect channels", () => {
-    const service = { get: (key: string) => Effect.succeed(key) }
-    expect(Spy.wrap(service)).type.toBe<typeof service>()
-    expect(Spy.wrap(service, { receiver: "wrapper", exclude: ["get"] })).type.toBe<typeof service>()
-    expect(Spy.wrap).type.not.toBeCallableWith(service, { exclude: ["missing"] })
-    expect(Spy.layer).type.not.toBeCallableWith(Store, { exclude: ["missing"] })
-    expect(Spy.layer(Store)).type.toBe<Layer.Layer<Store, never, Store>>()
+    const service = { get: (key: string) => Effect.succeed(key), name: "store", size: Effect.succeed(1), Store }
+    expect(Spy.wrap(service, ["get"])).type.toBe<typeof service>()
+    expect(Spy.layer(Store, ["get"])).type.toBe<Layer.Layer<Store, never, Store>>()
+    expect(Spy.wrap).type.not.toBeCallableWith(service)
+    expect(Spy.layer).type.not.toBeCallableWith(Store)
+    expect(Spy.wrap).type.not.toBeCallableWith(service, ["missing"])
+    expect(Spy.wrap).type.not.toBeCallableWith(service, ["name"])
+    expect(Spy.wrap).type.not.toBeCallableWith(service, ["size"])
+    expect(Spy.wrap).type.not.toBeCallableWith(service, ["Store"])
+    expect(Spy.wrap).type.not.toBeCallableWith({ Item: Map }, ["Item"])
+    expect(Spy.layer).type.not.toBeCallableWith(Store, ["missing"])
     const read: Effect.Effect<string, string, Store> = Effect.fail("missing")
     expect(Spy.effect(read)).type.toBe<Effect.Effect<string, string, Store>>()
     expect(Spy.runs(Spy.effect(read))).type.toBe<ReadonlyArray<Spy.Run<string, string>>>()
