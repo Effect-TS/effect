@@ -153,6 +153,37 @@ describe("SchemaAST", () => {
       strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))("item-a"), "item-a")
     })
 
+    it("combines key flags on both sides of a transformation without changing the source", () => {
+      const source = Schema.NumberFromString.ast
+      const value = Effect.succeed(0)
+      const annotated = SchemaAST.annotateKey(source, { title: "Amount" })
+      const field = SchemaAST.withConstructorDefault(annotated, value)
+      const optional = SchemaAST.optionalKey(field)
+      const both = SchemaAST.mutableKey(optional)
+
+      strictEqual(SchemaAST.optionalKey(field), optional)
+      strictEqual(SchemaAST.optionalKey(both), both)
+      strictEqual(SchemaAST.mutableKey(both), both)
+      strictEqual(both.context?.constructorDefault, value)
+      strictEqual(both.context?.annotations, annotated.context?.annotations)
+      for (const side of [both, SchemaAST.getLastEncoding(both)]) {
+        strictEqual(SchemaAST.isOptional(side), true)
+        strictEqual(SchemaAST.isMutable(side), true)
+      }
+      strictEqual(SchemaAST.isMutable(optional), false)
+      strictEqual(SchemaAST.isOptional(field), false)
+      strictEqual(source.context, undefined)
+      strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
+    })
+
+    it("makes the encoded key optional when the decoded key is already optional", () => {
+      const source = SchemaAST.replaceContext(Schema.NumberFromString.ast, new SchemaAST.Context(true, false))
+      const optional = SchemaAST.optionalKey(source)
+
+      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(optional)), true)
+      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(source)), false)
+    })
+
     it("restores the outer context without restoring an earlier encoding", () => {
       const source = Schema.NumberFromString.ast
       const optional = SchemaAST.optionalKey(source)

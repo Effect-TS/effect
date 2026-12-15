@@ -2731,37 +2731,23 @@ type IndexSignatureParameter =
   | TemplateLiteral
   | Union<IndexSignatureParameter>
 
-function isIndexSignatureParameterSide(ast: AST): ast is IndexSignatureParameter {
-  switch (ast._tag) {
+function isIndexSignatureParameterSide(ast: AST, encoded: boolean): boolean {
+  const side = encoded ? getLastEncoding(ast) : ast
+  switch (side._tag) {
     case "String":
     case "Number":
     case "Symbol":
     case "TemplateLiteral":
       return true
     case "Union":
-      return ast.types.every(isIndexSignatureParameterSide)
-    default:
-      return false
-  }
-}
-
-function isIndexSignatureParameterEncodedSide(ast: AST): boolean {
-  const encoded = getLastEncoding(ast)
-  switch (encoded._tag) {
-    case "String":
-    case "Number":
-    case "Symbol":
-    case "TemplateLiteral":
-      return true
-    case "Union":
-      return encoded.types.every(isIndexSignatureParameterEncodedSide)
+      return side.types.every((member) => isIndexSignatureParameterSide(member, encoded))
     default:
       return false
   }
 }
 
 function isIndexSignatureParameter(ast: AST): ast is IndexSignatureParameter {
-  return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast)
+  return isIndexSignatureParameterSide(ast, false) && isIndexSignatureParameterSide(ast, true)
 }
 
 /**
@@ -4565,21 +4551,28 @@ export function mapOrSame<A>(as: ReadonlyArray<A>, f: (a: A) => A): ReadonlyArra
 
 function updateContext<A extends AST>(
   ast: A,
-  optional = isOptional(ast),
-  mutable = isMutable(ast),
+  flag?: "isOptional" | "isMutable",
+  encoding = ast.encoding,
   constructorDefault = ast.context?.constructorDefault,
   annotations = ast.context?.annotations
 ): A {
-  return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations))
+  // The new context cannot be identical to the node's or its owner's context.
+  const previous = ast.context
+  const context = new Context(
+    flag === "isOptional" || !!previous?.isOptional,
+    flag === "isMutable" || !!previous?.isMutable,
+    constructorDefault,
+    annotations
+  )
+  return copyBody(ast, { context, encoding })
 }
 
 function setContextFlag(key: "isOptional" | "isMutable") {
-  const optional = key === "isOptional" ? true : undefined
-  const mutable = key === "isMutable" ? true : undefined
-  const set: <A extends AST>(ast: A) => A = memoizeIdempotent(<A extends AST>(ast: A): A =>
-    last(ast.context?.[key] ? ast : updateContext(ast, optional, mutable))
-  )
-  const last = applyToLastLink(set)
+  const set: <A extends AST>(ast: A) => A = memoize(<A extends AST>(ast: A): A => {
+    // Apply the flag to both sides of a transformation in a single copy of this node.
+    const encoding = ast.encoding && updateLastLink(ast.encoding, set)
+    return ast.context?.[key] ? replaceEncoding(ast, encoding) : updateContext(ast, key, encoding)
+  })
   return set
 }
 
@@ -4647,10 +4640,11 @@ export function decodeTo<A extends AST>(
   return appendTransformation(from, transformation, to)
 }
 
-function parseParameter(ast: AST): {
-  literals: ReadonlyArray<PropertyKey>
-  parameters: ReadonlyArray<AST>
-} {
+/** @internal */
+export function record(key: AST, value: AST): Objects {
+  if (key._tag !== "Union" && isIndexSignatureParameterSide(key, false)) {
+    return new Objects([], [new IndexSignature(key, value)])
+  }
   const literals: Array<PropertyKey> = []
   const parameters: Array<AST> = []
   function addLiteral(literal: PropertyKey) {
@@ -4684,16 +4678,10 @@ function parseParameter(ast: AST): {
         parameters.push(ast)
     }
   }
-  go(ast)
-  return { literals, parameters }
-}
-
-/** @internal */
-export function record(key: AST, value: AST): Objects {
-  const { literals, parameters: indexSignatures } = parseParameter(key)
+  go(key)
   return new Objects(
     checkDuplicatePropertyNames(literals.map((literal) => new PropertySignature(literal, value))),
-    indexSignatures.map((parameter) => new IndexSignature(parameter, value))
+    parameters.map((parameter) => new IndexSignature(parameter, value))
   )
 }
 
