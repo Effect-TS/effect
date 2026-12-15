@@ -40,7 +40,7 @@ import * as Scope from "effect/Scope"
 import type * as SqlClient from "effect/sql/SqlClient"
 import * as Stream from "effect/Stream"
 import { WorkflowEngine } from "effect/workflow/WorkflowEngine"
-import * as Programs from "./CloudflareDurableObjectPrograms.ts"
+import type * as Programs from "./CloudflareDurableObjectPrograms.ts"
 import * as CloudflarePersistedQueue from "./CloudflarePersistedQueue.ts"
 import * as CloudflareWorkflowEngine from "./CloudflareWorkflowEngine.ts"
 import { setWithEviction } from "./internal/boundedMap.ts"
@@ -188,6 +188,37 @@ export class ClusterPeers extends Context.Service<ClusterPeers, {
   readonly queue: (name: string) => Stub<Programs.ClusterDurableQueueProgram>
   readonly singleton: (name: string) => Stub<Programs.ClusterSingletonProgram>
 }>()("@effect/platform-cloudflare/CloudflareCluster/ClusterPeers") {}
+
+/**
+ * Resolves entity peers by canonical object name for keep-alive and scheduled replies.
+ *
+ * @stability experimental
+ * @category services
+ * @since 4.2.2
+ */
+export class EntityPeers extends Context.Service<EntityPeers, {
+  readonly getByName: (name: string) => {
+    readonly hold: () => Promise<void>
+    readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
+  }
+}>()(
+  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/EntityPeers"
+) {}
+
+/**
+ * Resolves parent workflows by canonical object name to resume them after completion.
+ *
+ * @stability experimental
+ * @category services
+ * @since 4.2.2
+ */
+export class WorkflowPeers extends Context.Service<WorkflowPeers, {
+  readonly getByName: (name: string) => {
+    readonly resume: (mode?: Programs.ClusterWorkflowWakeMode) => Promise<void>
+  }
+}>()(
+  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/WorkflowPeers"
+) {}
 
 class RegistryHandle {
   readonly #registry: Registrations
@@ -735,8 +766,8 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
   | WorkflowEngine
   | PersistedQueue.PersistedQueueFactory
   | ClusterRegistry
-  | Programs.EntityPeers
-  | Programs.WorkflowPeers,
+  | EntityPeers
+  | WorkflowPeers,
   never,
   ClusterPeers
 > =>
@@ -746,8 +777,8 @@ export const layerFromPeers = (options: PeerOptions): Layer.Layer<
     return Layer.mergeAll(
       clusterLayer({ options, peers, registrations: registry }),
       Layer.succeed(ClusterRegistry, new RegistryHandle(registry)),
-      Layer.succeed(Programs.EntityPeers, { getByName: (name) => peers.entity(name) }),
-      Layer.succeed(Programs.WorkflowPeers, { getByName: (name) => peers.workflow(name) })
+      Layer.succeed(EntityPeers, { getByName: (name) => peers.entity(name) }),
+      Layer.succeed(WorkflowPeers, { getByName: (name) => peers.workflow(name) })
     )
   }))
 

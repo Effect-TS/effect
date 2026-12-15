@@ -27,7 +27,7 @@ import * as EntityType from "effect/cluster/EntityType"
 import * as ShardId from "effect/cluster/ShardId"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import { ClusterRegistry, defaultRegistry, getRegistry } from "./CloudflareCluster.ts"
+import { ClusterRegistry, defaultRegistry, EntityPeers, getRegistry, WorkflowPeers } from "./CloudflareCluster.ts"
 import { decodeName, encodeName } from "./internal/clusterName.ts"
 import { makeEntityKeepAlive } from "./internal/entityKeepAlive.ts"
 import { keepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
@@ -91,36 +91,7 @@ export class Alarms
   )
 {}
 
-/**
- * Resolves entity peers by canonical object name for keep-alive and scheduled replies.
- *
- * @stability experimental
- * @category services
- * @since 4.2.2
- */
-export class EntityPeers extends Context.Service<EntityPeers, {
-  readonly getByName: (name: string) => {
-    readonly hold: () => Promise<void>
-    readonly deliverReply: (requestId: string, reply: string) => Promise<boolean>
-  }
-}>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/EntityPeers"
-) {}
-
-/**
- * Resolves parent workflows by canonical object name to resume them after completion.
- *
- * @stability experimental
- * @category services
- * @since 4.2.2
- */
-export class WorkflowPeers extends Context.Service<WorkflowPeers, {
-  readonly getByName: (name: string) => {
-    readonly resume: (mode?: ClusterWorkflowWakeMode) => Promise<void>
-  }
-}>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/WorkflowPeers"
-) {}
+export { EntityPeers, WorkflowPeers }
 
 const provideStorage = (storage: DurableObjectStorage) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
