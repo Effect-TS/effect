@@ -337,17 +337,21 @@ export function unfold<S, A>(
   const { initial, generate, next, requires } = options
   const { minimum, maximum } = lengthBounds("unfold", options)
 
-  const repair = (items: ReadonlyArray<Model.Retained<A>>) => {
-    const valid: Array<Model.Retained<A>> = []
-    let current = initial()
-    for (const item of items) {
-      if (generate(current, valid.length) === undefined) break
-      if (requires !== undefined && !requires(current, item.value)) continue
-      valid.push(item)
-      current = next(current, item.value)
-    }
-    return valid
-  }
+  const shrink = (items: ReadonlyArray<Model.Retained<A>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
+    Effect.map(Arrays.edits(items, minimum, start), (edit) => {
+      if (edit._tag === "Discarded") return edit
+      // Shrink the surviving elements so later edits cannot bring back an invalid step.
+      const valid: Array<Model.Retained<A>> = []
+      let current = initial()
+      for (const item of edit.children) {
+        if (generate(current, valid.length) === undefined) break
+        if (requires !== undefined && !requires(current, item.value)) continue
+        valid.push(item)
+        current = next(current, item.value)
+      }
+      if (valid.length < minimum) return Model.discarded
+      return Model.makeSample(valid.map((item) => item.value), shrink(valid, edit.elementStart))
+    })
 
   return make(Model.makeGenerator(
     0,
@@ -391,18 +395,10 @@ export function unfold<S, A>(
         }
         return Model.discarded
       }
-      return Arrays.sample(
-        items,
-        {
-          fixedCount: 0,
-          optionalCount: 0,
-          repeatCount: items.length,
-          tailCount: 0,
-          minimum
-        },
-        state.shrinks,
-        repair
-      )
+      const value = items.map((item) => item.value)
+      return state.shrinks
+        ? Model.makeSampleWithLazyShrinks(value, () => shrink(items.map(Model.retain)))
+        : Model.makeSample(value)
     })
   ))
 }
@@ -601,9 +597,6 @@ const evaluateProperty = <A, E, R>(
   })
 }
 
-const pullNext = <A>(pull: Model.ShrinkPull<Model.Attempt<A>>): Effect.Effect<Model.Attempt<A> | undefined> =>
-  Effect.catchCause(pull, Model.onTypedFailure(() => Effect.succeed(undefined)))
-
 const shrink = Effect.fnUntraced(function*<A, E, R>(
   initial: Model.Sample<A>,
   initialFailure: PropertyFailure<E>,
@@ -623,7 +616,7 @@ const shrink = Effect.fnUntraced(function*<A, E, R>(
     let found: Model.Sample<A> | undefined
     while (inspected < maximum) {
       if (current.shrinks === undefined) break
-      const candidate = yield* pullNext(current.shrinks)
+      const candidate = yield* Model.pullNext(current.shrinks)
       if (candidate === undefined) break
       inspected++
       const attempt = candidate
@@ -656,7 +649,7 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
     let selected: Model.Sample<A> | undefined
     let index = 0
     while (index <= targetIndex) {
-      const candidate = yield* pullNext(current.shrinks)
+      const candidate = yield* Model.pullNext(current.shrinks)
       if (candidate === undefined) return { _tag: "ReplayMismatch", reason: "ShrinkPathUnavailable" } as const
       if (candidate._tag === "Discarded") continue
       if (index === targetIndex) selected = candidate

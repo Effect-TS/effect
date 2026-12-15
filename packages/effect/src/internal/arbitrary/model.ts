@@ -140,6 +140,10 @@ export function toEffectGeneration<A>(self: Generation<A>): Effect.Effect<Attemp
 }
 
 /** @internal */
+export const pullNext = <A>(pull: ShrinkPull<A>): Effect.Effect<A | undefined> =>
+  Effect.catchCause(pull, onTypedFailure(() => Effect.succeed(undefined)))
+
+/** @internal */
 export function pullFromArray<A>(values: ReadonlyArray<A>): ShrinkPull<A> {
   let index = 0
   return Effect.suspend(() => index >= values.length ? done() : Effect.succeed(values[index++]))
